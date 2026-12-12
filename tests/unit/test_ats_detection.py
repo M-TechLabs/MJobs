@@ -4,6 +4,62 @@ from services.ats_detection.detector import detect_ats
 
 
 class ATSDetectionTests(unittest.TestCase):
+    def test_provider_specific_html_signatures_identify_custom_careers_pages(self):
+        cases = (
+            ("greenhouse", '<div id="grnhse_app"></div>'),
+            ("lever", '<div id="lever-jobs-container"></div>'),
+            ("ashby", '<main class="ashby-job-board"></main>'),
+            ("smartrecruiters", '<div class="smartrecruiters-jobs"></div>'),
+            ("workable", '<section id="workable-jobs"></section>'),
+        )
+        for provider, html in cases:
+            with self.subTest(provider=provider):
+                result = detect_ats("https://careers.acme.example/jobs", html)
+                self.assertEqual(result.status, "MATCH")
+                self.assertEqual(result.provider, provider)
+                self.assertIn("HTML_SIGNATURE", result.evidence)
+                self.assertEqual(result.visible_careers_url,
+                                 "https://careers.acme.example/jobs")
+                self.assertFalse(result.application_supported)
+
+    def test_html_signature_requires_exact_structural_token_not_prose_or_substring(self):
+        for html in (
+            "<p>Greenhouse uses a job board</p>",
+            '<div class="custom-grnhse_app-wrapper"></div>',
+            '<div data-provider="lever-jobs-container"></div>',
+        ):
+            with self.subTest(html=html):
+                self.assertEqual(detect_ats("https://careers.acme.example/jobs", html).status,
+                                 "NO_MATCH")
+
+    def test_known_provider_ui_with_matching_html_and_api_stays_a_match(self):
+        result = detect_ats(
+            "https://jobs.smartrecruiters.com/acme",
+            '<div class="smartrecruiters-jobs"></div>'
+            '<script src="https://api.smartrecruiters.com/v1/companies/acme/postings"></script>',
+        )
+        self.assertEqual(result.status, "MATCH")
+        self.assertEqual(result.provider, "smartrecruiters")
+        self.assertFalse(result.application_supported)
+
+    def test_conflicting_html_and_stronger_provider_script_api_require_review(self):
+        result = detect_ats(
+            "https://careers.acme.example/jobs",
+            '<div id="lever-jobs-container"></div>'
+            '<script src="https://api.smartrecruiters.com/v1/companies/acme/postings"></script>',
+        )
+        self.assertEqual(result.status, "AMBIGUOUS")
+        self.assertIsNone(result.provider)
+        self.assertEqual({candidate.provider for candidate in result.candidates},
+                         {"lever", "smartrecruiters"})
+        lever = next(candidate for candidate in result.candidates if candidate.provider == "lever")
+        self.assertIn("HTML_SIGNATURE", lever.evidence)
+        smartrecruiters = next(candidate for candidate in result.candidates
+                               if candidate.provider == "smartrecruiters")
+        self.assertIn("PUBLIC_API", smartrecruiters.evidence)
+        self.assertGreater(smartrecruiters.confidence, lever.confidence)
+        self.assertFalse(result.application_supported)
+
     def test_invalid_or_deceptive_direct_and_redirect_hosts_are_not_evidence(self):
         for url in (
             "https://jobs.lever.co.attacker.example/acme",

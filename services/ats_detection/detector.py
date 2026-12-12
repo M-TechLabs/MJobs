@@ -120,6 +120,16 @@ _MIN_CONFIDENCE = 0.72
 _CONFIGURATION_ATTRIBUTES = {"data-ats", "data-provider", "data-ats-provider", "data-career-provider"}
 _METADATA_KEYS = {"ats", "atsprovider", "provider", "boardprovider", "recruitingplatform"}
 
+# Stable, provider-specific DOM hooks. Match complete id/class tokens rather
+# than prose or substrings, which are easy for unrelated pages to contain.
+_HTML_SIGNATURE_TOKENS = {
+    "greenhouse": {"grnhse_app", "greenhouse-job-board"},
+    "lever": {"lever-jobs-container"},
+    "ashby": {"ashby-job-board"},
+    "smartrecruiters": {"smartrecruiters-jobs"},
+    "workable": {"workable-jobs"},
+}
+
 
 def _host(url: str) -> str:
     try:
@@ -187,6 +197,17 @@ def _metadata_provider_values(value):
     return found
 
 
+def _html_signature_providers(soup: BeautifulSoup) -> set[str]:
+    tokens = set()
+    for tag in soup.find_all(True):
+        for name in ("id", "class"):
+            raw = tag.attrs.get(name, ())
+            values = raw if isinstance(raw, list) else [raw]
+            tokens.update(str(value).casefold() for value in values)
+    return {provider for provider, signatures in _HTML_SIGNATURE_TOKENS.items()
+            if tokens.intersection(signatures)}
+
+
 def detect_ats(visible_careers_url: str, html: str = "", *,
                redirect_chain=()) -> ATSDetectionResult:
     """Identify a platform from corroborating URL/page evidence, without fetching."""
@@ -218,6 +239,9 @@ def detect_ats(visible_careers_url: str, html: str = "", *,
             add(signature.provider, "URL_STRUCTURE")
 
     soup = BeautifulSoup(str(html or "")[:2_000_000], "html.parser")
+    for provider in _html_signature_providers(soup):
+        add(provider, "HTML_SIGNATURE")
+
     for provider, parser in (('greenhouse', greenhouse_board_tenants), ('lever', lever_board_tenants)):
         try:
             if len(parser(current_url, html, tags=('a', 'iframe'))) == 1:
@@ -290,7 +314,10 @@ def detect_ats(visible_careers_url: str, html: str = "", *,
     candidates = tuple(ranked)
     if not candidates:
         return ATSDetectionResult("NO_MATCH", None, 0.0, current_url, (), ())
-    if len(candidates) > 1 and candidates[0].confidence - candidates[1].confidence < 0.1:
+    # A confident provider must not hide a second, independently detected ATS.
+    # Enrollment is provider-specific, so cross-provider disagreement requires
+    # review even when one candidate has stronger signals.
+    if len(candidates) > 1:
         return ATSDetectionResult("AMBIGUOUS", None, candidates[0].confidence,
                                   current_url, (), candidates)
     best = candidates[0]
