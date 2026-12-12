@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-232",
+  "issue": 233,
+  "result": "PASS",
+  "scope": "Literal server-side Jobs pagination. The browser requests bounded pages and explicitly loads the next page.",
+  "accepted_main": "d19760a6ed9a81f8a42bb82fd0846053549994a1",
+  "accepted_tree": "dbd7a31654689df1d21fa104321ceaa763809c51",
+  "recorded_at_utc": "2026-12-12T23:24:29Z",
+  "implementation": {
+    "pull_request": "https://github.com/MulattoTech/MJobs/pull/1222",
+    "tested_head": "2818c43ba201b8163cd200a038d036bdb6fdbf57",
+    "merge": "c45de5221197b4c324d2feb24892870c1e7bf134"
+  },
+  "verification": {
+    "current_synthetic_backend": {
+      "status": "PASS",
+      "command": "python -m pytest tests/integration/test_jobs_pagination_stability.py -q",
+      "tests_passed": 8,
+      "subtests_passed": 27,
+      "test_sha256": "79bec66d8c985f70b1760a00aa89930bfe1d613adf868228af6211ea3f52989a"
+    },
+    "current_web_build": {
+      "status": "PASS",
+      "command": "npm --offline --prefix apps/web run build",
+      "lock_sha256": "c4b647fb70e0faa1534b37ad13c285ecf6a32687a910a396a0d03f57edcb7980",
+      "index_sha256": "9958d6e23a86b726ce944393e93bf3b1a6551dff199496263cf2e4522655c93f"
+    },
+    "retained_browser": {
+      "status": "PASS_SCOPE_EQUIVALENT",
+      "source": "2cbc86950984135b66b4d41b38dbcd020b26ce9c",
+      "node": "tests/browser/test_jobs_pagination.py::JobsPaginationBrowserTests::test_keyboard_appends_real_priority_page_once",
+      "seconds": 4.873,
+      "shard_file": "browser-2.xml",
+      "shard_sha256": "bd94ae724f903ac2916c812323d78a1a3969837290a2fb4fffaf6799829e0639",
+      "shard_result": "FAIL for an unrelated dashboard history case",
+      "assertions": [
+        "Two returned cards at fixture-requested page size.",
+        "Keyboard activates the continuation once with the server cursor.",
+        "The next page includes the remaining result, preserves order and prior selection, and removes the continuation after the last page.",
+        "No outside-origin browser request."
+      ],
+      "unchanged_inputs": [
+        "apps/web and apps/api",
+        "packages/persistence and services/jobs",
+        "services/discovery/manual_capture.py",
+        "pagination browser and fixture test sources",
+        "Python and frontend dependency manifests"
+      ],
+      "observed_other_changes": "The ATS detector loads transitively but its changed detection logic does not execute in this manual-capture and Jobs listing fixture."
+    },
+    "fresh_current_browser": {
+      "status": "NOT_RUN",
+      "reason": "The host capacity gate stopped admission before Chromium launched.",
+      "last_sample_central": "2026-12-12 17:15:03",
+      "cpu_mean_percent": 89.08
+    }
+  },
+  "limitations": [
+    "Fixture proof uses synthetic SQLite and local Chromium. The historical browser case PASS does not turn the historical full shard green.",
+    "Offset-based continuation can shift when data changes concurrently, as documented by PR #1222.",
+    "Live PostgreSQL pagination, production deployment, current full suite, and hosted checks were not run."
+  ],
+  "submissions": "OFF"
+}

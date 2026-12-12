@@ -2970,9 +2970,11 @@
     },
     {
       "requirement_id": "MJ-REQ-232",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-12-mj-req-232-pagination-acceptance.json"
+      ],
+      "note": "Protected PR #1222 delivered bounded server-side Jobs cursor continuation. At d19760a6, eight focused synthetic API tests and 27 subtests passed and the offline web build passed. The retained passing keyboard browser case has equivalent exercised source and dependency inputs; the fresh browser run was NOT_RUN because of host capacity. Offset cursors may shift after concurrent changes. No live PostgreSQL or release claim.",
       "priority": "P2",
       "area": "performance_learning_history",
       "category": "major-feature"
