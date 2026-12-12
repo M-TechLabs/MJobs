@@ -88,24 +88,14 @@ def _requirements(*rows):
 
 def _insert_match(connection, *, job_id, profile_id, profile_version, score,
                   requirements, ref_prefix, scoring_version):
-    skill_raw_score = round((score - 15.0) / 0.8, 2)
     score_rows = [
         {
-            "dimension": "skills", "weight": 80.0, "raw_score": skill_raw_score,
-            "weighted_contribution": round(skill_raw_score * 0.8, 2),
+            "dimension": "skills", "weight": 100.0, "raw_score": score,
+            "weighted_contribution": score,
             "explanation": "Approved skills support this saved match score.",
             "provenance": {
                 "source": "APPROVED_PROFILE_SKILLS",
                 "evidence_ref": f"{ref_prefix}:approved-skills",
-            },
-        },
-        {
-            "dimension": "title", "weight": 20.0, "raw_score": 75.0,
-            "weighted_contribution": 15.0,
-            "explanation": "The title signal is a comparison aid, not a qualification.",
-            "provenance": {
-                "source": "SAVED_ROLE_PROFILE",
-                "evidence_ref": f"{ref_prefix}:title",
             },
         },
     ]
