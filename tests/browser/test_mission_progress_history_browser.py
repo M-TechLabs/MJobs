@@ -9,16 +9,26 @@ from unittest.mock import patch
 from playwright.sync_api import sync_playwright
 import uvicorn
 
+from tools.agent_dashboard import server as mission_server
 from tools.agent_dashboard.model_catalog import ModelCatalog,_choice
 from tools.agent_dashboard.server import create_app
 
 ROOT=Path(__file__).resolve().parents[2]
 
-def test_historical_dashboard_expand_hover_and_capture(tmp_path):
+def test_historical_dashboard_expand_hover_and_capture(tmp_path, monkeypatch):
     with patch.object(ModelCatalog,"_discover",return_value=(
         [_choice("gpt-6-luna","Luna",["high"],"high")],"fixture"
     )):
-        app=create_app(ROOT,mission_instance=True,progress_history_db=tmp_path/"acceptance.db")
+        monkeypatch.setattr(mission_server, "published_origin", lambda _root: None)
+        monkeypatch.setattr(
+            mission_server.MissionControl, "_remote_sha",
+            lambda _self: (None, "Synthetic fixture; no remote request"),
+        )
+        app=create_app(
+            ROOT, mission_instance=True,
+            progress_history_db=tmp_path/"acceptance.db",
+            acceptance_history_db=tmp_path/"archive.db",
+        )
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0))
             port=sock.getsockname()[1]
