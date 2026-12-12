@@ -1,13 +1,20 @@
 """The registered source-candidate API keeps review profile-bound and passive."""
 from pathlib import Path
+import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import MetaData, Table, create_engine, select
 from fastapi.testclient import TestClient
 
 from apps.api.main import create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, upsert
+from services.company_discovery.sources import upsert_company_job_source
+from services.discovery.company_feed import import_company_feed_jobs
 from tests.integration.test_spine import PROFILE
 
 
@@ -104,6 +111,19 @@ class SourceCandidateReviewApiContractTests(unittest.TestCase):
         self.assertEqual(len(readback_candidate["review_history"]), 1)
         self.assertFalse(readback_candidate["collection_enabled"])
 
+        later_capture = self.client.post("/source-candidates", json={
+            "profile_id": "fixture",
+            "request_id": "review-contract-later-capture",
+            "source_url": "https://referrer.example.invalid/jobs/1",
+            "application_url": "https://jobs.example.invalid/apply/1",
+            "discovery_origin": "A later passive report",
+            "observed_hops": [],
+        })
+        self.assertEqual(later_capture.status_code, 201, later_capture.text)
+        self.assertEqual(later_capture.json()["candidate"]["state"], "BLOCKED")
+        self.assertEqual(len(later_capture.json()["candidate"]["review_history"]), 1)
+        self.assertFalse(later_capture.json()["candidate"]["collection_enabled"])
+
         foreign_review = self.client.put(
             f"/profiles/other/source-candidates/{candidate_id}/review",
             json={**review_payload, "request_id": "foreign-profile-review"},
@@ -118,10 +138,198 @@ class SourceCandidateReviewApiContractTests(unittest.TestCase):
         final_counts = passive_counts()
         self.assertEqual(final_counts["review"], after_first_review["review"])
         self.assertEqual(final_counts["candidate"], 1)
-        self.assertEqual(final_counts["observation"], 1)
+        self.assertEqual(final_counts["observation"], 2)
         self.assertEqual(final_counts["job"], 0)
         self.assertEqual(final_counts["application"], 0)
         self.assertEqual(final_counts["collector_source"], 0)
+
+    def _source_candidate_from_feed(self, *, tenant, candidate_url):
+        company_id = f"integration-evidence-{tenant}"
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": company_id, "name": f"Evidence {tenant}",
+                "domain": "feeds.example.invalid",
+            })
+        endpoint = f"https://feeds.example.invalid/{tenant}/jobs.json"
+        source = upsert_company_job_source(
+            self.store, company_id=company_id, provider="rss",
+            tenant_identifier=tenant, public_api_url=endpoint,
+            collection_strategy="PUBLIC_JSON",
+        )
+        import_company_feed_jobs(
+            self.store, company_id=company_id, source_id=source["id"],
+            provider="rss", tenant=tenant, endpoint=endpoint,
+            strategy="PUBLIC_JSON", profile_id="fixture", fetch_available=True, items=[{
+                "id": "role-1", "title": "Synthetic role",
+                "description": "Synthetic collection evidence only.",
+                "url": candidate_url,
+            }],
+        )
+        candidate = next(row for row in self.client.get(
+            "/source-candidates", params={"profile_id": "fixture"},
+        ).json()["candidates"] if row["domain"] == candidate_url.split("/")[2])
+        with self.store.engine.connect() as connection:
+            observation = connection.execute(select(
+                m.source_quality_observations,
+            ).where(
+                m.source_quality_observations.c.company_source_id == source["id"],
+            )).mappings().one()
+        return candidate, dict(observation)
+
+    @staticmethod
+    def _review_payload(state, request_id, **extra):
+        return {
+            "state": state,
+            "site_type": "ATS",
+            "reason": "Synthetic durable source evidence was reviewed.",
+            "api_feed_evidence_status": "UNKNOWN",
+            "api_feed_evidence_reference": None,
+            "api_feed_evidence_note": "No live feed inspection was performed.",
+            "access_terms_note": "Terms are unknown.",
+            "capabilities_limits_note": "Collection remains separately controlled.",
+            "expected_value_maintenance_note": "Synthetic fixture has no production value.",
+            "request_id": request_id,
+            **extra,
+        }
+
+    def test_integrated_requires_queued_exact_tenant_capture_and_successful_observation(self):
+        candidate, correct_evidence = self._source_candidate_from_feed(
+            tenant="board-one", candidate_url="https://jobs.example.invalid/apply/1",
+        )
+        other_candidate, wrong_tenant_evidence = self._source_candidate_from_feed(
+            tenant="board-two", candidate_url="https://other-jobs.example.invalid/apply/2",
+        )
+        self.assertNotEqual(candidate["id"], other_candidate["id"])
+        url = f"/profiles/fixture/source-candidates/{candidate['id']}/evaluation"
+
+        direct = self.client.put(url, json=self._review_payload(
+            "INTEGRATED", "integrated-before-queue",
+            integration_observation_id=correct_evidence["id"],
+        ))
+        self.assertEqual(direct.status_code, 422, direct.text)
+        self.assertEqual(direct.json()["detail"]["code"], "SOURCE_CANDIDATE_EVALUATION_INVALID")
+
+        queued = self.client.put(url, json=self._review_payload(
+            "INTEGRATION_QUEUED", "queue-before-integration",
+        ))
+        self.assertEqual(queued.status_code, 200, queued.text)
+        wrong = self.client.put(url, json=self._review_payload(
+            "INTEGRATED", "wrong-tenant-evidence",
+            integration_observation_id=wrong_tenant_evidence["id"],
+        ))
+        self.assertEqual(wrong.status_code, 422, wrong.text)
+        self.assertEqual(wrong.json()["detail"]["code"], "SOURCE_CANDIDATE_EVALUATION_INVALID")
+
+        integrated = self.client.put(url, json=self._review_payload(
+            "INTEGRATED", "integrated-with-evidence",
+            integration_observation_id=correct_evidence["id"],
+        ))
+        self.assertEqual(integrated.status_code, 200, integrated.text)
+        self.assertEqual(integrated.json()["candidate"]["state"], "INTEGRATED")
+        self.assertEqual(integrated.json()["candidate"]["integration_observation_id"],
+                         correct_evidence["id"])
+        self.assertEqual(integrated.json()["evaluation"]["integration_observation_id"],
+                         correct_evidence["id"])
+        self.assertFalse(integrated.json()["candidate"]["collection_enabled"])
+        replay = self.client.put(url, json=self._review_payload(
+            "INTEGRATED", "integrated-with-evidence",
+            integration_observation_id=correct_evidence["id"],
+        ))
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), integrated.json())
+
+    def test_failed_observation_cannot_integrate_candidate(self):
+        candidate, evidence = self._source_candidate_from_feed(
+            tenant="board-failed", candidate_url="https://jobs.failed.example.invalid/apply/1",
+        )
+        url = f"/profiles/fixture/source-candidates/{candidate['id']}/evaluation"
+        queued = self.client.put(url, json=self._review_payload(
+            "INTEGRATION_QUEUED", "queue-failed-evidence",
+        ))
+        self.assertEqual(queued.status_code, 200, queued.text)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.source_quality_observations.update().where(
+                m.source_quality_observations.c.id == evidence["id"],
+            ).values(succeeded=False, available=False, error_code="FIXTURE_FAILURE"))
+        rejected = self.client.put(url, json=self._review_payload(
+            "INTEGRATED", "failed-evidence",
+            integration_observation_id=evidence["id"],
+        ))
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+        self.assertEqual(rejected.json()["detail"]["code"], "SOURCE_CANDIDATE_EVALUATION_INVALID")
+        readback = self.client.get(url)
+        self.assertEqual(readback.json()["candidate"]["state"], "INTEGRATION_QUEUED")
+        self.assertFalse(readback.json()["candidate"]["collection_enabled"])
+
+
+class SourceCandidateIntegrationEvidenceMigrationTests(unittest.TestCase):
+    def test_sqlite_upgrade_preserves_legacy_rows_and_downgrade_refuses_link_loss(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            url = f"sqlite:///{(Path(directory) / 'candidate-evidence.db').as_posix()}"
+            config = Config(str(root / "alembic.ini"))
+            config.set_main_option("script_location", str(root / "migrations"))
+            config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+            engine = create_engine(url)
+            try:
+                with patch.dict(os.environ, {"MJOBS_DATABASE_URL": url}):
+                    command.upgrade(config, "20261210ss01")
+                    with engine.begin() as connection:
+                        legacy = MetaData()
+                        profiles = Table("career_profiles", legacy, autoload_with=connection)
+                        candidates = Table("source_candidates", legacy, autoload_with=connection)
+                        reviews = Table("source_candidate_reviews", legacy, autoload_with=connection)
+                        connection.execute(profiles.insert().values(
+                            id="legacy", name="Legacy", email="legacy@example.invalid", version="v1"))
+                        connection.execute(candidates.insert().values(
+                            id="legacy-candidate", profile_id="legacy", domain="legacy.example",
+                            display_name="legacy.example", state="INTEGRATION_QUEUED",
+                            first_seen_at="2026-12-01T00:00:00Z",
+                            last_seen_at="2026-12-01T00:00:00Z", collection_enabled=False,
+                            integration_issue=77))
+                        connection.execute(reviews.insert().values(
+                            id="legacy-review", candidate_id="legacy-candidate", profile_id="legacy",
+                            state="INTEGRATION_QUEUED", site_type="UNKNOWN", reason="Legacy review",
+                            api_feed_evidence_status="UNKNOWN", api_feed_evidence_reference=None,
+                            api_feed_evidence_note="Unknown", access_terms_note="Unknown",
+                            capabilities_limits_note="Unknown", expected_value_maintenance_note="Unknown",
+                            integration_issue=77, reviewed_at="2026-12-01T00:00:00Z"))
+                    command.upgrade(config, "head")
+                    with engine.begin() as connection:
+                        connection.execute(m.companies.insert().values(
+                            id="evidence-company", name="Evidence company",
+                            domain="feeds.example.invalid"))
+                        connection.execute(m.company_sources.insert().values(
+                            id="evidence-source", company_id="evidence-company", provider="rss",
+                            tenant="board-one", endpoint="https://feeds.example.invalid/board-one/jobs.json",
+                            discovered_automatically=False, collection_strategy="PUBLIC_JSON"))
+                        connection.execute(m.source_quality_observations.insert().values(
+                            id="durable-evidence", company_source_id="evidence-source",
+                            source_endpoint="https://feeds.example.invalid/board-one/jobs.json",
+                            observed_at="2026-12-02T00:00:00+00:00", succeeded=True, available=True))
+                        connection.execute(m.source_candidates.update().where(
+                            m.source_candidates.c.id == "legacy-candidate",
+                        ).values(integration_observation_id="durable-evidence"))
+                        connection.execute(m.source_candidate_reviews.update().where(
+                            m.source_candidate_reviews.c.id == "legacy-review",
+                        ).values(integration_observation_id="durable-evidence"))
+                    with engine.connect() as connection:
+                        candidate = connection.execute(select(m.source_candidates)).mappings().one()
+                        review = connection.execute(select(m.source_candidate_reviews)).mappings().one()
+                        self.assertEqual(candidate["integration_issue"], 77)
+                        self.assertEqual(review["integration_issue"], 77)
+                        self.assertEqual(candidate["integration_observation_id"], "durable-evidence")
+                        self.assertEqual(review["integration_observation_id"], "durable-evidence")
+                        self.assertFalse(candidate["collection_enabled"])
+                    with self.assertRaisesRegex(
+                            RuntimeError, "Refusing to discard source-candidate integration evidence links"):
+                        command.downgrade(config, "20261210ss01")
+                    with engine.connect() as connection:
+                        self.assertEqual(connection.execute(select(
+                            m.source_candidate_reviews.c.integration_observation_id,
+                        )).scalar_one(), "durable-evidence")
+            finally:
+                engine.dispose()
 
 
 if __name__ == "__main__":

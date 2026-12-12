@@ -390,6 +390,7 @@ source_candidates = table(
     Column("collection_enabled", Boolean, nullable=False, server_default=false()),
     Column("review_reason", String(1000)),
     Column("integration_issue", Integer),
+    Column("integration_observation_id", ForeignKey("source_quality_observations.id")),
     constraints=(
         UniqueConstraint("profile_id", "domain", name="uq_source_candidate_profile_domain"),
         CheckConstraint("site_type IN ('JOB_BOARD', 'EMPLOYER', 'ATS', 'UNKNOWN')",
@@ -442,6 +443,7 @@ source_candidate_reviews = table(
     Column("capabilities_limits_note", String(1000), nullable=False),
     Column("expected_value_maintenance_note", String(1000), nullable=False),
     Column("integration_issue", Integer),
+    Column("integration_observation_id", ForeignKey("source_quality_observations.id")),
     Column("reviewed_at", String(64), nullable=False),
     constraints=(CheckConstraint("state IN ('NEEDS_REVIEW', 'INTEGRATION_QUEUED', 'INTEGRATED', 'BLOCKED', 'REJECTED')",
                                  name="ck_source_candidate_review_state"),

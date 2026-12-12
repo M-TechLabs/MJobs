@@ -22,7 +22,7 @@ from services.source_candidates.catalogue import (
 class SourceCandidateEvaluationInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
-    state: Literal["NEEDS_REVIEW", "INTEGRATION_QUEUED", "BLOCKED", "REJECTED"]
+    state: Literal["NEEDS_REVIEW", "INTEGRATION_QUEUED", "INTEGRATED", "BLOCKED", "REJECTED"]
     site_type: Literal["JOB_BOARD", "EMPLOYER", "ATS", "UNKNOWN"]
     reason: str = Field(min_length=1, max_length=1000)
     api_feed_evidence_status: Literal["PUBLIC_DOCUMENTED", "UNKNOWN", "BLOCKED"]
@@ -32,6 +32,7 @@ class SourceCandidateEvaluationInput(BaseModel):
     capabilities_limits_note: str = Field(min_length=1, max_length=1000)
     expected_value_maintenance_note: str = Field(min_length=1, max_length=1000)
     integration_issue: int | None = Field(default=None, strict=True, ge=1, le=2147483647)
+    integration_observation_id: str | None = Field(default=None, min_length=1, max_length=128)
     request_id: str = Field(min_length=1, max_length=128)
 
     @model_validator(mode="after")
@@ -52,6 +53,11 @@ class SourceCandidateEvaluationInput(BaseModel):
         if (self.integration_issue is not None
                 and self.state != "INTEGRATION_QUEUED"):
             raise ValueError("An issue link is allowed only for a queued integration")
+        if (self.state == "INTEGRATED") != (self.integration_observation_id is not None):
+            raise ValueError("Integrated state requires durable source observation evidence")
+        if (self.integration_observation_id is not None
+                and self.integration_observation_id != self.integration_observation_id.strip()):
+            raise ValueError("Integration evidence identifier must not be padded")
         return self
 
 
@@ -145,7 +151,7 @@ def create_source_candidate_evaluation_router(store) -> APIRouter:
                 value.api_feed_evidence_note, value.access_terms_note,
                 value.capabilities_limits_note,
                 value.expected_value_maintenance_note,
-                value.integration_issue,
+                value.integration_issue, value.integration_observation_id,
             )
         except SourceCandidateConflict:
             raise HTTPException(
