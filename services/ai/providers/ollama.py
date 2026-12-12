@@ -13,8 +13,12 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from services.ai.providers import AIProviderError, ProviderCapabilities
-from services.ai.providers.transport import _shutdown_response_socket, request_guard
+from services.ai.providers import AIProviderError, ProviderCapabilities, _check_provider_cancellation
+from services.ai.telemetry import (
+    AIAdmissionCancelledError, AIBudgetExceededError, AIConcurrencyLimitError,
+    AIRequestRateLimitError, get_default_telemetry_engine,
+)
+from services.ai.providers.transport import request_guard
 
 
 DEFAULT_BASE_URL = "http://127.0.0.1:11434"
@@ -121,65 +125,130 @@ class OllamaProvider:
             raise AIProviderError("AI_PROVIDER_CANCELLED")
 
         start_time = time.monotonic()
-        client = None
-        try:
-            client = self._client_factory(
-                trust_env=False,
-                timeout=httpx.Timeout(float(timeout_seconds)),
-            )
-            with client, request_guard(client, deadline=start_time + float(timeout_seconds),
-                                       cancellation_event=cancellation_event) as guard:
-                with client.stream("POST", self.endpoint, json=payload,
-                                   extensions={"trace": guard.trace}) as response:
-                    guard.bind_response(response)
-                    if cancellation_event is not None and cancellation_event.is_set():
-                        _shutdown_response_socket(response, guard=guard)
-                        raise AIProviderError("AI_PROVIDER_CANCELLED")
-                    if not 200 <= response.status_code < 300:
-                        raise AIProviderError("AI_PROVIDER_HTTP_ERROR")
-                    body = bytearray()
-                    for chunk in response.iter_bytes(chunk_size=64 * 1024):
-                        if cancellation_event is not None and cancellation_event.is_set():
-                            raise AIProviderError("AI_PROVIDER_CANCELLED")
-                        if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
-                            raise AIProviderError("AI_PROVIDER_RESPONSE_TOO_LARGE")
-                        body.extend(chunk)
-                    if cancellation_event is not None and cancellation_event.is_set():
-                        raise AIProviderError("AI_PROVIDER_CANCELLED")
-        except AIProviderError as error:
-            if cancellation_event is not None and cancellation_event.is_set():
-                raise AIProviderError("AI_PROVIDER_CANCELLED") from None
-            raise error
-        except httpx.TimeoutException:
-            if cancellation_event is not None and cancellation_event.is_set():
-                raise AIProviderError("AI_PROVIDER_CANCELLED") from None
-            raise AIProviderError("AI_PROVIDER_TIMEOUT") from None
-        except httpx.TransportError:
-            if cancellation_event is not None and cancellation_event.is_set():
-                raise AIProviderError("AI_PROVIDER_CANCELLED") from None
-            raise AIProviderError("AI_PROVIDER_UNAVAILABLE") from None
-        except Exception:
-            if cancellation_event is not None and cancellation_event.is_set():
-                raise AIProviderError("AI_PROVIDER_CANCELLED") from None
-            raise AIProviderError("AI_PROVIDER_UNAVAILABLE") from None
+        deadline = start_time + float(timeout_seconds)
+        engine = get_default_telemetry_engine()
+        request_sent = False
+        prompt_tokens = None
+        completion_tokens = None
+        recorded = False
 
-        if cancellation_event is not None and cancellation_event.is_set():
-            raise AIProviderError("AI_PROVIDER_CANCELLED")
+        def record_attempt(status, error_code=None):
+            nonlocal recorded
+            if recorded:
+                return
+            # A telemetry sink can fail after writing; retrying could double count.
+            recorded = True
+            try:
+                engine.record_attempt(
+                    task=task, provider=self.name, model=model,
+                    latency_ms=(time.monotonic() - start_time) * 1000,
+                    status=status, error_code=error_code,
+                    request_sent=request_sent,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                )
+            except Exception:
+                pass  # Telemetry must not expose or replace inference results.
 
         try:
-            envelope = json.loads(
-                body.decode("utf-8"), object_pairs_hook=_unique_object,
-                parse_constant=_reject_constant,
-            )
-            if (not isinstance(envelope, dict)
-                    or type(envelope.get("done")) is not bool
-                    or envelope["done"] is not True
-                    or not isinstance(envelope.get("response"), str)
-                    or not envelope["response"].strip()):
-                raise ValueError("invalid provider response")
-            return envelope["response"]
-        except Exception:
-            raise AIProviderError("AI_PROVIDER_RESPONSE_INVALID") from None
+            _check_provider_cancellation(cancellation_event)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AIProviderError("AI_PROVIDER_TIMEOUT")
+            with engine.acquire_slot(
+                self.name, task, timeout_seconds=remaining,
+                cancellation_event=cancellation_event,
+            ):
+                try:
+                    try:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise AIProviderError("AI_PROVIDER_TIMEOUT")
+                        client = self._client_factory(
+                            trust_env=False, timeout=httpx.Timeout(remaining),
+                        )
+                        with client, request_guard(
+                            client, deadline=deadline, cancellation_event=cancellation_event,
+                        ) as guard:
+                            guard.check()
+                            # This records dispatch, not proof of remote receipt.
+                            engine.mark_request_sent()
+                            request_sent = True
+                            with client.stream(
+                                "POST", self.endpoint, json=payload,
+                                extensions={"trace": guard.trace},
+                            ) as response:
+                                guard.bind_response(response)
+                                guard.check()
+                                if not 200 <= response.status_code < 300:
+                                    raise AIProviderError("AI_PROVIDER_HTTP_ERROR")
+                                body = bytearray()
+                                for chunk in response.iter_bytes(chunk_size=64 * 1024):
+                                    guard.check()
+                                    if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
+                                        raise AIProviderError("AI_PROVIDER_RESPONSE_TOO_LARGE")
+                                    body.extend(chunk)
+                                guard.check()
+                    except AIProviderError:
+                        raise
+                    except httpx.TimeoutException:
+                        _check_provider_cancellation(cancellation_event)
+                        raise AIProviderError("AI_PROVIDER_TIMEOUT") from None
+                    except httpx.TransportError:
+                        _check_provider_cancellation(cancellation_event)
+                        raise AIProviderError("AI_PROVIDER_UNAVAILABLE") from None
+                    except Exception:
+                        _check_provider_cancellation(cancellation_event)
+                        raise AIProviderError("AI_PROVIDER_UNAVAILABLE") from None
+
+                    _check_provider_cancellation(cancellation_event)
+                    try:
+                        envelope = json.loads(
+                            body.decode("utf-8"), object_pairs_hook=_unique_object,
+                            parse_constant=_reject_constant,
+                        )
+                        if not isinstance(envelope, dict):
+                            raise ValueError("response must be an object")
+                        # Ollama reports these counts in /api/generate; invalid values stay unknown.
+                        p_count = envelope.get("prompt_eval_count")
+                        e_count = envelope.get("eval_count")
+                        if type(p_count) is int and p_count >= 0:
+                            prompt_tokens = p_count
+                        if type(e_count) is int and e_count >= 0:
+                            completion_tokens = e_count
+                        if (type(envelope.get("done")) is not bool
+                                or envelope["done"] is not True
+                                or not isinstance(envelope.get("response"), str)
+                                or not envelope["response"].strip()):
+                            raise ValueError("invalid provider response")
+                    except Exception:
+                        raise AIProviderError("AI_PROVIDER_RESPONSE_INVALID") from None
+
+                    record_attempt("SUCCESS")
+                    return envelope["response"]
+                except Exception as error:
+                    code = (
+                        error.code if isinstance(error, AIProviderError)
+                        else "AI_PROVIDER_RATE_LIMIT" if isinstance(error, AIRequestRateLimitError)
+                        else "AI_PROVIDER_UNAVAILABLE"
+                    )
+                    record_attempt("FAILED", code)
+                    raise AIProviderError(code) from None
+        except Exception as error:
+            if isinstance(error, AIBudgetExceededError):
+                code, status = "AI_PROVIDER_BUDGET_EXCEEDED", "BUDGET_STOP"
+            elif isinstance(error, AIConcurrencyLimitError):
+                code, status = "AI_PROVIDER_CONCURRENCY_LIMIT", "RATE_LIMITED"
+            elif isinstance(error, AIRequestRateLimitError):
+                code, status = "AI_PROVIDER_RATE_LIMIT", "RATE_LIMITED"
+            elif isinstance(error, AIAdmissionCancelledError):
+                code, status = "AI_PROVIDER_CANCELLED", "FAILED"
+            elif isinstance(error, AIProviderError):
+                code, status = error.code, "FAILED"
+            else:
+                code, status = "AI_PROVIDER_UNAVAILABLE", "FAILED"
+            record_attempt(status, code)
+            raise AIProviderError(code) from None
 
 
 __all__ = ["OllamaProvider"]
