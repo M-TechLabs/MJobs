@@ -246,9 +246,12 @@ raise SystemExit(progress.main())
 
         refused_resume = self.cli("resume")
         self.assertNotEqual(refused_resume.returncode, 0)
-        self.assertIn(
-            "Implementation journal cannot resume: Outputs journal current_phase disagrees with latest milestone",
+        self.assertEqual(refused_resume.stdout, "")
+        self.assertEqual(
             refused_resume.stderr,
+            "Progress journal cannot resume: Canonical implementation journal is valid, "
+            "but its derived output is stale or corrupt; run `python -m "
+            "tools.verification.progress sync` to repair it\n",
         )
         self.assertEqual((self.state.read_bytes(), self.output.read_bytes()),
                          (canonical_before, output_before))
@@ -372,6 +375,90 @@ raise SystemExit(progress.main())
                 refused = self.cli("sync")
                 self.assertNotEqual(refused.returncode, 0)
                 self.assertEqual((self.state.read_bytes(), self.output.read_bytes()), before)
+
+    def test_sync_and_resume_refuse_malformed_canonical_without_fallback_or_leak(self):
+        derived = self.output.read_bytes()
+        malformed_states = (
+            b'{"private_note":"SENSITIVE_JOURNAL_SENTINEL"',
+            b'{\xff',
+            b'["SENSITIVE_JOURNAL_SENTINEL"]',
+        )
+
+        for canonical in malformed_states:
+            for command in ("sync", "resume"):
+                with self.subTest(canonical=canonical, command=command):
+                    self.state.write_bytes(canonical)
+                    completed = self.cli(command)
+                    self.assertNotEqual(completed.returncode, 0)
+                    self.assertIn("Progress journal cannot", completed.stderr)
+                    for stream in (completed.stdout, completed.stderr):
+                        self.assertNotIn("Traceback", stream)
+                        self.assertNotIn("SENSITIVE_JOURNAL_SENTINEL", stream)
+                    self.assertEqual(completed.stdout, "")
+                    self.assertEqual(self.state.read_bytes(), canonical)
+                    self.assertEqual(self.output.read_bytes(), derived)
+
+    def test_sync_and_resume_refuse_invalid_checkpoint_without_leaking_path(self):
+        canonical_state = json.loads(self.state.read_text(encoding="utf-8"))
+        marker = "SENSITIVE_PRIVATE_EVIDENCE_PATH_SENTINEL"
+        canonical_state["last_safe_checkpoint"]["evidence_path"] = marker
+        canonical_state["milestone_journal"][-1]["last_safe_checkpoint"]["evidence_path"] = marker
+        canonical = json.dumps(canonical_state).encode("utf-8")
+        derived = self.output.read_bytes()
+        self.state.write_bytes(canonical)
+
+        for command in ("sync", "resume"):
+            with self.subTest(command=command):
+                completed = self.cli(command)
+                self.assertNotEqual(completed.returncode, 0)
+                self.assertEqual(completed.stdout, "")
+                self.assertIn("Checkpoint evidence is missing", completed.stderr)
+                self.assertIn("restore a valid checkpoint", completed.stderr)
+                self.assertNotIn("Traceback", completed.stderr)
+                self.assertNotIn(marker, completed.stdout + completed.stderr)
+                self.assertEqual(self.state.read_bytes(), canonical)
+                self.assertEqual(self.output.read_bytes(), derived)
+
+    def test_resume_refuses_private_evidence_path_from_explicit_or_fallback_output(self):
+        marker = "SENSITIVE_OUTPUT_EVIDENCE_PATH_SENTINEL"
+        payload = json.loads(self.output.read_text(encoding="utf-8"))
+        payload["last_safe_checkpoint"]["evidence_path"] = marker
+        invalid_output = json.dumps(payload).encode("utf-8")
+        self.output.write_bytes(invalid_output)
+
+        explicit = self.cli("resume", "--source", self.output)
+        self.assertNotEqual(explicit.returncode, 0)
+        self.assertEqual(explicit.stdout, "")
+        self.assertIn("Checkpoint evidence is missing", explicit.stderr)
+        self.assertIn("repair the selected outputs journal", explicit.stderr)
+        self.assertNotIn(marker, explicit.stdout + explicit.stderr)
+        self.assertNotIn("Traceback", explicit.stderr)
+        self.assertEqual(self.output.read_bytes(), invalid_output)
+
+        self.state.unlink()
+        fallback = self.cli("resume")
+        self.assertNotEqual(fallback.returncode, 0)
+        self.assertEqual(fallback.stdout, "")
+        self.assertIn("Checkpoint evidence is missing", fallback.stderr)
+        self.assertIn("repair the selected outputs journal", fallback.stderr)
+        self.assertNotIn(marker, fallback.stdout + fallback.stderr)
+        self.assertNotIn("Traceback", fallback.stderr)
+        self.assertEqual(self.output.read_bytes(), invalid_output)
+        self.assertFalse(self.state.exists())
+
+    def test_sync_and_resume_refuse_empty_canonical_milestone_list_cleanly(self):
+        canonical = json.dumps({"schema_version": 1, "milestone_journal": []}).encode("utf-8")
+        derived = self.output.read_bytes()
+        self.state.write_bytes(canonical)
+        for command in ("sync", "resume"):
+            with self.subTest(command=command):
+                refused = self.cli(command)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertEqual(refused.stdout, "")
+                self.assertIn("Implementation milestone journal is empty or missing", refused.stderr)
+                self.assertNotIn("Traceback", refused.stderr)
+                self.assertEqual(self.state.read_bytes(), canonical)
+                self.assertEqual(self.output.read_bytes(), derived)
 
     def test_failed_output_replacement_preserves_files_and_allows_explicit_retry(self):
         self.interrupt_after_canonical_replace()
