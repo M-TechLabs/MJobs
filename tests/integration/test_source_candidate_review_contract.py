@@ -4,17 +4,23 @@ import os
 import tempfile
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import MetaData, Table, create_engine, select
+from sqlalchemy import MetaData, Table, create_engine, select, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
 from fastapi.testclient import TestClient
 
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
 from services.company_discovery.sources import upsert_company_job_source
+from services.company_discovery.quality import record_observation
 from services.discovery.company_feed import import_company_feed_jobs
+from services.discovery.sources.collect import configure_source
+from services.source_candidates.catalogue import record_capture
 from tests.integration.test_spine import PROFILE
 
 
@@ -261,6 +267,61 @@ class SourceCandidateReviewApiContractTests(unittest.TestCase):
         self.assertEqual(readback.json()["candidate"]["state"], "INTEGRATION_QUEUED")
         self.assertFalse(readback.json()["candidate"]["collection_enabled"])
 
+    def test_configured_source_quality_observation_integrates_exact_tenant_capture(self):
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "configured-source-company", "name": "Configured source fixture",
+                "domain": "source.example.invalid",
+            })
+        source_id = configure_source(
+            self.store, "fixture-board", provider="remotive",
+        )
+        endpoint = "https://source.example.invalid/fixture-board/jobs.json"
+        job_id = "configured-source-evidence-job"
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert().values(
+                id=job_id, company_id="configured-source-company",
+                requisition="fixture-role", title="Synthetic role",
+                description="Synthetic fixture data.", skills=[], location="Remote",
+                remote_type="REMOTE",
+                attributes={"source_id": source_id, "provider": "remotive",
+                            "tenant": "fixture-board"},
+            ))
+            evidence_id = record_observation(
+                connection, configured_source_id=source_id, source_endpoint=endpoint,
+                observed_at="2026-12-12T12:00:00+00:00", succeeded=True,
+                available=True, enumerated=1, accepted=1, completeness_sum=1.0,
+                salary_known=0,
+            )
+            candidate_id = record_capture(
+                connection, profile_id="fixture", request_id="configured-source-capture",
+                job_id=job_id, application_id=None, discovery_origin=None,
+                source_url=endpoint,
+                application_url="https://jobs.configured.example.invalid/apply/1",
+                capture_method="SUPPORTED_COLLECTION",
+            )
+        with self.store.engine.connect() as connection:
+            evidence = connection.execute(select(m.source_quality_observations).where(
+                m.source_quality_observations.c.id == evidence_id,
+            )).mappings().one()
+            self.assertEqual(evidence["configured_source_id"], source_id)
+            self.assertIsNone(evidence["company_source_id"])
+
+        url = f"/profiles/fixture/source-candidates/{candidate_id}/evaluation"
+        queued = self.client.put(url, json=self._review_payload(
+            "INTEGRATION_QUEUED", "configured-source-queue",
+        ))
+        self.assertEqual(queued.status_code, 200, queued.text)
+        integrated = self.client.put(url, json=self._review_payload(
+            "INTEGRATED", "configured-source-integrate",
+            integration_observation_id=evidence_id,
+        ))
+        self.assertEqual(integrated.status_code, 200, integrated.text)
+        self.assertEqual(integrated.json()["candidate"]["state"], "INTEGRATED")
+        self.assertEqual(integrated.json()["candidate"]["integration_observation_id"], evidence_id)
+        self.assertEqual(integrated.json()["evaluation"]["integration_observation_id"], evidence_id)
+        self.assertFalse(integrated.json()["candidate"]["collection_enabled"])
+
 
 class SourceCandidateIntegrationEvidenceMigrationTests(unittest.TestCase):
     def test_sqlite_upgrade_preserves_legacy_rows_and_downgrade_refuses_link_loss(self):
@@ -295,6 +356,17 @@ class SourceCandidateIntegrationEvidenceMigrationTests(unittest.TestCase):
                             capabilities_limits_note="Unknown", expected_value_maintenance_note="Unknown",
                             integration_issue=77, reviewed_at="2026-12-01T00:00:00Z"))
                     command.upgrade(config, "head")
+                    with engine.connect() as connection:
+                        legacy_candidate = connection.execute(select(m.source_candidates).where(
+                            m.source_candidates.c.id == "legacy-candidate",
+                        )).mappings().one()
+                        legacy_review = connection.execute(select(m.source_candidate_reviews).where(
+                            m.source_candidate_reviews.c.id == "legacy-review",
+                        )).mappings().one()
+                        self.assertEqual(legacy_candidate["integration_issue"], 77)
+                        self.assertEqual(legacy_review["integration_issue"], 77)
+                        self.assertIsNone(legacy_candidate["integration_observation_id"])
+                        self.assertIsNone(legacy_review["integration_observation_id"])
                     with engine.begin() as connection:
                         connection.execute(m.companies.insert().values(
                             id="evidence-company", name="Evidence company",
@@ -330,6 +402,73 @@ class SourceCandidateIntegrationEvidenceMigrationTests(unittest.TestCase):
                         )).scalar_one(), "durable-evidence")
             finally:
                 engine.dispose()
+
+
+@unittest.skipUnless(os.environ.get("MJOBS_TEST_POSTGRES_URL"),
+                     "Requires guarded disposable loopback MJOBS_TEST_POSTGRES_URL fixture")
+class SourceCandidateIntegrationEvidencePostgreSQLMigrationTests(unittest.TestCase):
+    def test_upgrade_preserves_legacy_rows_with_null_integration_links(self):
+        url = make_url(os.environ["MJOBS_TEST_POSTGRES_URL"])
+        if (not url.drivername.startswith("postgresql")
+                or url.host not in ("localhost", "127.0.0.1", "::1")
+                or url.query or not url.database or not url.database.startswith("mjobs_test_")):
+            raise ValueError("Requires a loopback disposable mjobs_test PostgreSQL URL")
+
+        root = Path(__file__).resolve().parents[2]
+        schema = "source_candidate_evidence_" + uuid4().hex
+        admin = create_engine(url, poolclass=NullPool)
+        try:
+            with admin.begin() as connection:
+                connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+            scoped_url = url.update_query_dict({
+                "options": "-csearch_path=" + schema + " -clock_timeout=5000 -cstatement_timeout=30000",
+            }).render_as_string(hide_password=False)
+            config = Config(str(root / "alembic.ini"))
+            config.set_main_option("script_location", str(root / "migrations"))
+            config.set_main_option("sqlalchemy.url", scoped_url.replace("%", "%%"))
+            with patch.dict(os.environ, {"MJOBS_DATABASE_URL": scoped_url}):
+                command.upgrade(config, "20261210ss01")
+                engine = create_engine(scoped_url, poolclass=NullPool)
+                try:
+                    with engine.begin() as connection:
+                        legacy = MetaData()
+                        profiles = Table("career_profiles", legacy, autoload_with=connection)
+                        candidates = Table("source_candidates", legacy, autoload_with=connection)
+                        reviews = Table("source_candidate_reviews", legacy, autoload_with=connection)
+                        connection.execute(profiles.insert().values(
+                            id="legacy", name="Legacy", email="legacy@example.invalid", version="v1"))
+                        connection.execute(candidates.insert().values(
+                            id="legacy-candidate", profile_id="legacy", domain="legacy.example",
+                            display_name="legacy.example", state="INTEGRATION_QUEUED",
+                            first_seen_at="2026-12-01T00:00:00Z",
+                            last_seen_at="2026-12-01T00:00:00Z", collection_enabled=False,
+                            integration_issue=77))
+                        connection.execute(reviews.insert().values(
+                            id="legacy-review", candidate_id="legacy-candidate", profile_id="legacy",
+                            state="INTEGRATION_QUEUED", site_type="UNKNOWN", reason="Legacy review",
+                            api_feed_evidence_status="UNKNOWN", api_feed_evidence_reference=None,
+                            api_feed_evidence_note="Unknown", access_terms_note="Unknown",
+                            capabilities_limits_note="Unknown", expected_value_maintenance_note="Unknown",
+                            integration_issue=77, reviewed_at="2026-12-01T00:00:00Z"))
+                    command.upgrade(config, "head")
+                    with engine.connect() as connection:
+                        candidate = connection.execute(select(m.source_candidates).where(
+                            m.source_candidates.c.id == "legacy-candidate",
+                        )).mappings().one()
+                        review = connection.execute(select(m.source_candidate_reviews).where(
+                            m.source_candidate_reviews.c.id == "legacy-review",
+                        )).mappings().one()
+                        self.assertEqual(candidate["integration_issue"], 77)
+                        self.assertEqual(review["integration_issue"], 77)
+                        self.assertIsNone(candidate["integration_observation_id"])
+                        self.assertIsNone(review["integration_observation_id"])
+                        self.assertFalse(candidate["collection_enabled"])
+                finally:
+                    engine.dispose()
+        finally:
+            with admin.begin() as connection:
+                connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+            admin.dispose()
 
 
 if __name__ == "__main__":
