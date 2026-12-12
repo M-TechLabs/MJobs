@@ -134,8 +134,8 @@ class CompanyCareerCandidateTests(unittest.TestCase):
 
     def test_ambiguous_ats_on_discovered_career_page_is_reviewed_without_enrollment(self):
         self.pages['/team/openings'] = (
-            '<a href="https://boards.greenhouse.io/example">Greenhouse jobs</a>'
-            '<a href="https://jobs.lever.co/example">Lever jobs</a>')
+            '<div id="lever-jobs-container"></div>'
+            '<script src="https://api.smartrecruiters.com/v1/companies/example/postings"></script>')
 
         _, result = self.run_discovery()
 
@@ -148,6 +148,8 @@ class CompanyCareerCandidateTests(unittest.TestCase):
                 m.audit.c.action == 'COMPANY_ATS_DETECTION_REVIEW')).mappings().one()
         self.assertEqual(review['payload']['status'], 'AMBIGUOUS')
         self.assertIsNone(review['payload']['provider'])
+        self.assertEqual({item['provider'] for item in review['payload']['candidates']},
+                         {'lever', 'smartrecruiters'})
 
     def test_unsupported_detected_ats_is_not_enrolled(self):
         self.pages['/team/openings'] = (
