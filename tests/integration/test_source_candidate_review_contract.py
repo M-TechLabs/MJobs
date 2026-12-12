@@ -3,7 +3,7 @@ from pathlib import Path
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
 
 from alembic import command
@@ -22,6 +22,19 @@ from services.discovery.company_feed import import_company_feed_jobs
 from services.discovery.sources.collect import configure_source
 from services.source_candidates.catalogue import record_capture
 from tests.integration.test_spine import PROFILE
+
+
+def _create_fixture_schema(admin, schema):
+    with admin.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    return True
+
+
+def _drop_fixture_schema_if_created(admin, schema, created):
+    if not created:
+        return
+    with admin.begin() as connection:
+        connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
 
 
 class SourceCandidateReviewApiContractTests(unittest.TestCase):
@@ -417,9 +430,9 @@ class SourceCandidateIntegrationEvidencePostgreSQLMigrationTests(unittest.TestCa
         root = Path(__file__).resolve().parents[2]
         schema = "source_candidate_evidence_" + uuid4().hex
         admin = create_engine(url, poolclass=NullPool)
+        schema_created = False
         try:
-            with admin.begin() as connection:
-                connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+            schema_created = _create_fixture_schema(admin, schema)
             scoped_url = url.update_query_dict({
                 "options": "-csearch_path=" + schema + " -clock_timeout=5000 -cstatement_timeout=30000",
             }).render_as_string(hide_password=False)
@@ -466,9 +479,27 @@ class SourceCandidateIntegrationEvidencePostgreSQLMigrationTests(unittest.TestCa
                 finally:
                     engine.dispose()
         finally:
-            with admin.begin() as connection:
-                connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
-            admin.dispose()
+            try:
+                _drop_fixture_schema_if_created(admin, schema, schema_created)
+            finally:
+                admin.dispose()
+
+
+class PostgreSQLSchemaOwnershipGuardTests(unittest.TestCase):
+    def test_failed_create_commit_does_not_attempt_schema_drop(self):
+        admin = Mock()
+        transaction = MagicMock()
+        admin.begin.return_value = transaction
+        transaction.__enter__.return_value = Mock()
+        transaction.__exit__.side_effect = RuntimeError("CREATE commit failed")
+        schema_created = False
+
+        with self.assertRaisesRegex(RuntimeError, "CREATE commit failed"):
+            schema_created = _create_fixture_schema(admin, "scripted-create-failure")
+        self.assertFalse(schema_created)
+
+        _drop_fixture_schema_if_created(admin, "scripted-create-failure", schema_created)
+        self.assertEqual(admin.begin.call_count, 1)
 
 
 if __name__ == "__main__":
