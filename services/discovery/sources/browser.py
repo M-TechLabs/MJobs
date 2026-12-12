@@ -9,25 +9,30 @@ import ipaddress
 import json
 import os
 import re
+import time
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
+import httpx
 
 from services.discovery.sources.contract import (
     CollectionStrategy, SearchBatch, SourceCapabilities, SourceCapability,
     SourceCompany, SourceItem,
 )
 from services.discovery.sources.errors import SourceError
+from services.discovery.sources.http_transport import SourceTransport
 from services.discovery.sources.structured_text import structured_text
 
 
 _TENANT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z", re.ASCII)
 _MAX_CONFIG_BYTES = 8192
 _MAX_PAGES = 100
-_MAX_PAGE_HTML_CHARS = 2_000_000
+MAX_DOCUMENT_BYTES = 2_000_000
 _MAX_JSON_LD_CHARS = 512_000
 _MAX_ITEMS_PER_PAGE = 100
 _MAX_TOTAL_ITEMS = 10_000
+MAX_SAME_ORIGIN_REQUESTS = 128
+_STREAM_CHUNK_BYTES = 64 * 1024
 
 
 def _origin(value: object) -> str:
@@ -141,6 +146,66 @@ class BrowserCollection:
     def health(self):
         return self.status
 
+    def _fetch_document(self, url: str) -> tuple[bytes, str]:
+        """Read one already-origin-checked document with byte and time ceilings."""
+        if _origin_from_url(url) != self.origin:
+            raise SourceError("SOURCE_REDIRECT_BLOCKED")
+        remaining = getattr(self.check, "remaining_seconds")
+        timeout = min(float(self.request_timeout), remaining())
+        deadline = time.monotonic() + timeout
+
+        def bounded_check():
+            self.check()
+            if time.monotonic() >= deadline:
+                raise SourceError("SOURCE_TIME_LIMIT")
+
+        bounded_check()
+        transport = SourceTransport(bounded_check)
+        content = bytearray()
+        try:
+            with httpx.Client(
+                    transport=transport, timeout=timeout, follow_redirects=False,
+                    trust_env=False,
+                    headers={"Accept": "text/html,application/xhtml+xml",
+                             "User-Agent": "MJobs-Discovery/1.0 read-only"}) as client:
+                bounded_check()
+                with client.stream("GET", url) as response:
+                    bounded_check()
+                    if response.is_redirect:
+                        raise SourceError("SOURCE_REDIRECT_BLOCKED")
+                    if response.status_code >= 500:
+                        raise SourceError("SOURCE_SERVER_ERROR")
+                    if response.status_code != 200:
+                        raise SourceError("SOURCE_UNAVAILABLE")
+                    media_type = response.headers.get(
+                        "content-type", "").partition(";")[0].strip().casefold()
+                    if media_type not in {"text/html", "application/xhtml+xml"}:
+                        raise SourceError("SOURCE_PAYLOAD_INVALID")
+                    encoding = response.headers.get("content-encoding", "identity").strip().casefold()
+                    if encoding not in {"", "identity"}:
+                        raise SourceError("SOURCE_PAYLOAD_INVALID")
+                    lengths = response.headers.get_list("content-length")
+                    if lengths:
+                        if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
+                            raise SourceError("SOURCE_PAYLOAD_INVALID")
+                        if len(lengths[0]) > 12 or int(lengths[0]) > MAX_DOCUMENT_BYTES:
+                            raise SourceError("SOURCE_PAYLOAD_LIMIT")
+                    for chunk in response.iter_raw(chunk_size=_STREAM_CHUNK_BYTES):
+                        bounded_check()
+                        if len(content) + len(chunk) > MAX_DOCUMENT_BYTES:
+                            raise SourceError("SOURCE_PAYLOAD_LIMIT")
+                        content.extend(chunk)
+                    bounded_check()
+                    return bytes(content), media_type
+        except SourceError:
+            raise
+        except httpx.TimeoutException:
+            self.check()
+            raise SourceError("SOURCE_TIMEOUT") from None
+        except httpx.HTTPError:
+            self.check()
+            raise SourceError("SOURCE_NETWORK_ERROR") from None
+
     def search(self) -> SearchBatch:
         if not callable(getattr(self.check, "consume_page", None)):
             raise SourceError("PAGE_BUDGET_REQUIRED")
@@ -156,7 +221,8 @@ class BrowserCollection:
         items: list[SourceItem] = []
         page_url = self.origin + "/"
         seen_urls: set[str] = set()
-        blocked_routes: list[bool] = []
+        route_failures: list[SourceError] = []
+        same_origin_requests = 0
         first_company: SourceCompany | None = None
         complete_inventory = False
         try:
@@ -167,18 +233,63 @@ class BrowserCollection:
                 browser = playwright.chromium.launch(headless=True,
                                                      timeout=launch_timeout)
                 try:
-                    context = browser.new_context(service_workers="block")
+                    context = browser.new_context(
+                        service_workers="block", java_script_enabled=False,
+                    )
 
                     def route_guard(route):
+                        nonlocal same_origin_requests
                         request = route.request
                         request_url = request.url
                         method = getattr(request, "method", "GET")
-                        if (_origin_from_url(request_url) != self.origin
-                                or method != "GET"):
-                            blocked_routes.append(True)
+                        if _origin_from_url(request_url) != self.origin:
+                            route_failures.append(SourceError("SOURCE_REDIRECT_BLOCKED"))
                             route.abort()
-                        else:
-                            route.continue_()
+                            return
+                        same_origin_requests += 1
+                        if same_origin_requests > MAX_SAME_ORIGIN_REQUESTS:
+                            route_failures.append(SourceError("SOURCE_BLOCKED"))
+                            route.abort()
+                            return
+                        if method != "GET":
+                            route_failures.append(SourceError("SOURCE_BLOCKED"))
+                            route.abort()
+                            return
+                        if getattr(request, "resource_type", "document") != "document":
+                            route.abort()
+                            return
+                        is_navigation = getattr(request, "is_navigation_request", None)
+                        frame = getattr(request, "frame", None)
+                        if (not callable(is_navigation) or not is_navigation()
+                                or frame is None or getattr(frame, "parent_frame", None) is not None
+                                or request_url != page_url):
+                            route_failures.append(SourceError("SOURCE_BLOCKED"))
+                            route.abort()
+                            return
+                        try:
+                            body, media_type = self._fetch_document(request_url)
+                            route.fulfill(
+                                status=200,
+                                headers={"content-type": media_type,
+                                         "content-length": str(len(body)),
+                                         "cache-control": "no-store"},
+                                body=body,
+                            )
+                        except SourceError as failure:
+                            route_failures.append(failure)
+                            route.abort()
+                        except Exception as failure:
+                            from services.agents.registry import AgentToolError
+                            from workers.operations import (
+                                OperationCancelled, OperationControlUnavailable,
+                                OperationTimedOut,
+                            )
+                            if isinstance(failure, (AgentToolError, OperationCancelled,
+                                                    OperationControlUnavailable, OperationTimedOut)):
+                                route.abort()
+                                raise
+                            route_failures.append(SourceError("SOURCE_NETWORK_ERROR"))
+                            route.abort()
 
                     context.route("**/*", route_guard)
                     route_web_socket = getattr(context, "route_web_socket", None)
@@ -186,7 +297,7 @@ class BrowserCollection:
                         raise SourceError("BROWSER_RUNTIME_UNAVAILABLE")
 
                     def block_web_socket(web_socket):
-                        blocked_routes.append(True)
+                        route_failures.append(SourceError("SOURCE_BLOCKED"))
                         web_socket.close(code=1008, reason="read-only collection")
 
                     route_web_socket("**/*", block_web_socket)
@@ -204,8 +315,8 @@ class BrowserCollection:
                             response = page.goto(page_url, wait_until="domcontentloaded",
                                                  timeout=timeout_ms)
                             self.check()
-                            if blocked_routes:
-                                raise SourceError("SOURCE_REDIRECT_BLOCKED")
+                            if route_failures:
+                                raise route_failures[0]
                             if response is None or response.status >= 400:
                                 raise SourceError("BROWSER_PAGE_UNAVAILABLE")
                             timeout_ms = max(1, min(
@@ -215,7 +326,8 @@ class BrowserCollection:
                             page.set_default_timeout(timeout_ms)
                             page.set_default_navigation_timeout(timeout_ms)
                             content = page.content()
-                            if not isinstance(content, str) or len(content) > _MAX_PAGE_HTML_CHARS:
+                            if (not isinstance(content, str)
+                                    or len(content.encode("utf-8")) > MAX_DOCUMENT_BYTES):
                                 raise SourceError("BROWSER_PAGE_TOO_LARGE")
                             script_values = page.locator(
                                 'script[type="application/ld+json"]'
@@ -282,8 +394,8 @@ class BrowserCollection:
                         context.close()
                 finally:
                     browser.close()
-            if blocked_routes:
-                raise SourceError("SOURCE_REDIRECT_BLOCKED")
+            if route_failures:
+                raise route_failures[0]
             self.status = "HEALTHY"
             return SearchBatch(endpoint=self.origin + "/", items=tuple(items),
                                source_company=first_company,
@@ -292,9 +404,9 @@ class BrowserCollection:
             self.status = failure.code
             raise
         except Exception as failure:
-            if blocked_routes:
-                self.status = "SOURCE_REDIRECT_BLOCKED"
-                raise SourceError(self.status) from None
+            if route_failures:
+                self.status = route_failures[0].code
+                raise route_failures[0] from None
             from services.agents.registry import AgentToolError
             from workers.operations import OperationCancelled, OperationControlUnavailable, OperationTimedOut
             if isinstance(failure, AgentToolError):
