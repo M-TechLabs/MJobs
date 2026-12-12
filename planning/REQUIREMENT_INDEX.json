@@ -2898,7 +2898,7 @@
       "priority": "P2",
       "area": "performance_learning_history",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-233",
@@ -3447,8 +3447,8 @@
   ],
   "summary": {
     "PARTIAL": 87,
-    "PASS": 212,
-    "NOT_RUN": 126
+    "PASS": 213,
+    "NOT_RUN": 125
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

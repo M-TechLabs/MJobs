@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "MJ-REF-039-RECORDING-VERIFIED-20261120-d9b89794",
+  "current_milestone": "20261212-mj-req-232-pagination-acceptance",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3046,12 +3046,51 @@
         "git_commit": "d9e3bf11aa135a58bc1aa786edddae8cec478f66",
         "evidence_path": "docs/evidence/2026-11-20-job-comparison-acceptance.json"
       }
+    },
+    {
+      "milestone_id": "20261212-mj-req-232-pagination-acceptance",
+      "timestamp": "2026-12-12T23:24:29Z",
+      "current_phase": "MJobs protected delivery and issue acceptance",
+      "completed_steps": [
+        "Verified the merged server-side Jobs pagination contract for issue #233 using current synthetic integration and build plus scope-equivalent retained browser evidence."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-12-mj-req-232-pagination-acceptance.json"
+      ],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg"
+      ],
+      "tests_completed": [
+        "tests/integration/test_jobs_pagination_stability.py: 8 passed, 27 subtests at d19760a6.",
+        "Offline web build at d19760a6: PASS.",
+        "Prior exact pagination keyboard browser case: PASS on equivalent exercised source inputs."
+      ],
+      "tests_remaining": [
+        "Fresh exact-current Chromium pagination rerun was not admitted under the resource gate.",
+        "Live PostgreSQL pagination, full suite, hosted CI and deployment not run."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Offset-based pages can shift when the listing changes before refresh.",
+        "Acceptance scope is server-side Jobs pagination only."
+      ],
+      "last_safe_checkpoint": {
+        "evidence_path": "docs/evidence/2026-12-12-mj-req-232-pagination-acceptance.json",
+        "git_commit": "d19760a6ed9a81f8a42bb82fd0846053549994a1"
+      }
     }
   ],
-  "current_phase": "MJ-REF-039 full-criterion acceptance and accurate latest-milestone reporting verified locally; protected recording integration pending.",
+  "current_phase": "MJobs protected delivery and issue acceptance",
   "last_safe_checkpoint": {
-    "git_commit": "d9e3bf11aa135a58bc1aa786edddae8cec478f66",
-    "evidence_path": "docs/evidence/2026-11-20-job-comparison-acceptance.json"
+    "evidence_path": "docs/evidence/2026-12-12-mj-req-232-pagination-acceptance.json",
+    "git_commit": "d19760a6ed9a81f8a42bb82fd0846053549994a1"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",
