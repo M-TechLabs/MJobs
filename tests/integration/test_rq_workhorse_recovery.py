@@ -210,28 +210,40 @@ class WorkhorseFixtureAdmissionTests(unittest.TestCase):
         case = RqWorkhorseRecoveryTests("test_abandoned_execution_maintenance_redelivers_to_fresh_production_workhorse")
         case.redis = Mock()
         case.redis.pttl.return_value = 60000
-        for outcome in ("recovered", "finished_without_maintenance", "wrong_failure", "never_redelivered"):
+        for outcome in ("recovered", "sql_pending_then_recovered",
+                        "finished_without_maintenance", "wrong_failure", "never_redelivered"):
             with self.subTest(outcome=outcome):
                 clock = [0.0]
                 missing_once = [False]
+                reads = []
 
                 def status(**_kwargs):
                     if outcome == "finished_without_maintenance":
                         return "finished"
-                    if outcome == "recovered" and clock[0] >= 60 and not missing_once[0]:
+                    if outcome in {"recovered", "sql_pending_then_recovered"} and clock[0] >= 60 and not missing_once[0]:
                         missing_once[0] = True
                         raise InvalidJobOperation("Stable-ID delete/enqueue gap")
-                    return "finished" if outcome == "recovered" and clock[0] >= 60 else "failed"
+                    return "finished" if outcome in {"recovered", "sql_pending_then_recovered"} and clock[0] >= 60 else "failed"
+
+                def read(_identifier):
+                    reads.append(clock[0])
+                    if outcome == "sql_pending_then_recovered" and clock[0] < 30:
+                        return {"state": "QUEUED"}
+                    return {"state": "COMPLETED"}
 
                 job = SimpleNamespace(execution_registry=SimpleNamespace(key="rq:executions:owned"),
                                       get_status=status, refresh=lambda: None,
                                       exc_info="OtherError" if outcome == "wrong_failure" else "AbandonedJobError")
                 with patch("time.monotonic", side_effect=lambda: clock[0]), patch(
                         "time.sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)), patch.object(
-                        case, "read", return_value={"state": "COMPLETED"}), patch.object(
+                        case, "read", side_effect=read), patch.object(
                         case, "recovery_snapshot", return_value={"owned_status": "synthetic"}), patch("builtins.print") as output:
-                    if outcome == "recovered":
+                    if outcome in {"recovered", "sql_pending_then_recovered"}:
                         case.await_recovery("owned", job, "COMPLETED")
+                        if outcome == "sql_pending_then_recovered":
+                            self.assertGreaterEqual(clock[0], 30)
+                            self.assertTrue(any(timestamp < 30 for timestamp in reads))
+                            self.assertTrue(missing_once[0], "Completion was accepted without exercising the transient RQ gap")
                         self.assertGreaterEqual(clock[0], 60)
                         self.assertLess(clock[0], 90)
                         self.assertTrue(missing_once[0])
