@@ -157,13 +157,47 @@ describe('search history API client', () => {
   });
 
   it.each([
+    { duplicates: null, posting_activity: { new: 0, unchanged: 3, updated: 0 } },
+    { duplicates: 0, posting_activity: { new: 0, unchanged: 3, updated: 0 } },
+    { duplicates: 2, posting_activity: { new: 1, unchanged: 1, updated: 1 } },
+  ])('preserves duplicates=$duplicates independently of unchanged postings', async ({ duplicates, posting_activity }) => {
+    const client = createSearchHistoryClient({
+      fetchImpl: vi.fn().mockResolvedValue(jsonResponse({
+        profile_id: 'profile-1',
+        items: [{ ...record, status: 'COMPLETED', errors: [], results: 3, new_jobs: posting_activity.new,
+          duplicates, posting_activity }],
+        next_cursor: null,
+      })),
+    });
+
+    const result = await client.loadHistory('profile-1', { limit: 1 });
+
+    expect(result.items[0]).toMatchObject({ status: 'COMPLETED', results: 3, duplicates, posting_activity });
+  });
+
+  it.each([undefined, -1, 0.5, '3', false, Number.MAX_SAFE_INTEGER + 1])(
+    'rejects invalid duplicates=%s even with valid posting activity', async duplicates => {
+      const client = createSearchHistoryClient({
+        fetchImpl: vi.fn().mockResolvedValue(jsonResponse({
+          profile_id: 'profile-1',
+          items: [{ ...record, status: 'COMPLETED', errors: [], duplicates,
+            posting_activity: { new: 2, unchanged: 7, updated: 3 } }],
+          next_cursor: null,
+        })),
+      });
+
+      await expect(client.loadHistory('profile-1'))
+        .rejects.toMatchObject({ kind: 'INVALID_RESPONSE', retryable: false });
+    });
+
+  it.each([
     ['missing key', { new: 1, unchanged: 1 }],
     ['extra key', { new: 1, unchanged: 1, updated: 0, other: 0 }],
     ['negative count', { new: -1, unchanged: 1, updated: 0 }],
     ['fractional count', { new: 1.5, unchanged: 0, updated: 0 }],
     ['unsafe count', { new: Number.MAX_SAFE_INTEGER + 1, unchanged: 0, updated: 0 }],
     ['inconsistent total', { new: 1, unchanged: 1, updated: 1 }],
-    ['inconsistent unchanged count', { new: 2, unchanged: 7, updated: 3 }],
+    ['null unchanged count', { new: 2, unchanged: null, updated: 10 }],
     ['above backend counter limit', { new: 1_000_000_001, unchanged: 0, updated: 0 }],
   ])('rejects malformed posting activity (%s)', async (_case, posting_activity) => {
     const client = createSearchHistoryClient({

@@ -45,16 +45,16 @@ type ApiSearchHistoryRecord = Omit<SearchHistoryRecord, 'errors' | 'error_detail
 type PostingActivity = { new: number; unchanged: number; updated: number };
 const MAX_CURSOR_LENGTH = 512;
 
-function postingActivityOrUndefined(value: unknown, status: string, results: number | null,
-  duplicates: number | null): PostingActivity | undefined {
+function postingActivityOrUndefined(value: unknown, status: string, results: number | null): PostingActivity | undefined {
   if (value === undefined) return undefined;
+  // Source activity partitions the results. Duplicates are measured independently and may be unknown.
   if (!isRecord(value) || Object.keys(value).length !== 3 ||
       !nonnegativeCountOrNull(value.new) || value.new === null ||
       !nonnegativeCountOrNull(value.unchanged) || value.unchanged === null ||
       !nonnegativeCountOrNull(value.updated) || value.updated === null ||
-      status !== 'COMPLETED' || results === null || duplicates === null ||
+      status !== 'COMPLETED' || results === null ||
       value.new > 1_000_000_000 || value.unchanged > 1_000_000_000 || value.updated > 1_000_000_000 ||
-      value.new + value.unchanged + value.updated !== results || value.unchanged !== duplicates) {
+      value.new + value.unchanged + value.updated !== results) {
     throw invalidResponse();
   }
   return { new: value.new, unchanged: value.unchanged, updated: value.updated };
@@ -160,10 +160,7 @@ function normalizeRecord(value: unknown, profileId: string): SearchHistoryRecord
     throw invalidResponse();
   }
   const apiRecord = value as unknown as ApiSearchHistoryRecord;
-  const postingActivity = postingActivityOrUndefined(
-    value.posting_activity, String(value.status), value.results as number | null,
-    value.duplicates as number | null,
-  );
+  const postingActivity = postingActivityOrUndefined(value.posting_activity, apiRecord.status, apiRecord.results);
   return {
     id: apiRecord.id,
     profile_id: profileId,
