@@ -159,6 +159,19 @@ class LLMTelemetryUnitTests(unittest.TestCase):
     def test_default_engine_has_no_implicit_budget_stop(self):
         self.assertIsNone(get_default_telemetry_engine().get_summary()["budget_ceiling_usd"])
 
+    def test_unsent_rate_reservation_rolls_back_but_sent_failure_consumes_limit(self):
+        engine = LLMTelemetryEngine(
+            global_request_rate_limit=1, rate_window_seconds=10, budget_ceiling_usd=None
+        )
+        with engine.acquire_slot("synthetic"):
+            pass
+        with engine.acquire_slot("synthetic"):
+            engine.mark_request_sent()
+        with self.assertRaises(Exception) as error:
+            with engine.acquire_slot("other"):
+                pass
+        self.assertEqual(str(error.exception), "AI_PROVIDER_RATE_LIMIT")
+
     def test_cancellation_observer_exceptions_do_not_leak_admission_slots(self):
         class RaisingObserver:
             def __init__(self, raise_on_call):

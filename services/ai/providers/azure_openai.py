@@ -14,6 +14,7 @@ import httpx
 from services.ai.providers import AIProviderError, ProviderCapabilities, _check_provider_cancellation
 from services.ai.telemetry import (
     AIAdmissionCancelledError, AIBudgetExceededError, AIConcurrencyLimitError,
+    AIRequestRateLimitError,
     get_default_telemetry_engine,
 )
 from services.ai.providers.endpoint_security import secure_base_url
@@ -191,6 +192,7 @@ class AzureOpenAIProvider:
                                                    cancellation_event=cancellation_event) as guard:
                             guard.check()
                             # This marks transport dispatch, not proof of remote receipt.
+                            engine.mark_request_sent()
                             request_sent = True
                             with client.stream("POST", endpoint, json=payload, headers=headers,
                                                follow_redirects=False, extensions={"trace": guard.trace}) as response:
@@ -257,7 +259,11 @@ class AzureOpenAIProvider:
                     record_attempt("SUCCESS")
                     return content.strip()
                 except Exception as error:
-                    code = error.code if isinstance(error, AIProviderError) else "AI_PROVIDER_UNAVAILABLE"
+                    code = (
+                        error.code if isinstance(error, AIProviderError)
+                        else "AI_PROVIDER_RATE_LIMIT" if isinstance(error, AIRequestRateLimitError)
+                        else "AI_PROVIDER_UNAVAILABLE"
+                    )
                     # Settle known usage while the slot is held, before another call can
                     # pass the budget check. The outer handler will not record it twice.
                     record_attempt("FAILED", code)
@@ -267,6 +273,8 @@ class AzureOpenAIProvider:
                 code, status = "AI_PROVIDER_BUDGET_EXCEEDED", "BUDGET_STOP"
             elif isinstance(error, AIConcurrencyLimitError):
                 code, status = "AI_PROVIDER_CONCURRENCY_LIMIT", "RATE_LIMITED"
+            elif isinstance(error, AIRequestRateLimitError):
+                code, status = "AI_PROVIDER_RATE_LIMIT", "RATE_LIMITED"
             elif isinstance(error, AIAdmissionCancelledError):
                 code, status = "AI_PROVIDER_CANCELLED", "FAILED"
             elif isinstance(error, AIProviderError):

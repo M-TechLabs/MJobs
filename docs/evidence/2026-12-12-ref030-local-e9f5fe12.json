@@ -1,0 +1,180 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REF-030",
+  "issue": 400,
+  "evidence_scope": "local scoped coverage and offline provider-task matrix only",
+  "source": {
+    "revision": "e9f5fe1251ecb3a2fac23dc54235cd1c3ef08c79",
+    "tree": "2d2b5f6568a0a144a21e64f3c0cbab12edab52d9",
+    "parent": "cdf47df71935a4e457b01a11c65df544613069bb",
+    "policy_path": "tools/ci/coverage_policy.json",
+    "policy_sha256": "2BA8254C46F0A231487624FB149AD73E1EC4D0BB24325CC91A80BA4CCAA3D548"
+  },
+  "historical_baselines": {
+    "source_bound": {
+      "revision": "45fe33e6fd06acbadaf5d1199a7ce168d40c4baf",
+      "backend": {
+        "covered_lines": 354,
+        "total_lines": 394,
+        "percent": 89.85
+      },
+      "frontend": {
+        "covered_lines": 19,
+        "total_lines": 30,
+        "percent": 63.33
+      },
+      "evidence_path": "docs/evidence/2026-11-04-web-9907da-ref030-coverage.md"
+    },
+    "unverified_documented_claim": {
+      "backend": {
+        "covered_lines": 364,
+        "total_lines": 405,
+        "percent": 89.88
+      },
+      "source_revision": null,
+      "report_sha256": null,
+      "note": "Later policy text claimed this value without a source revision or measured report; it is retained as an unverified claim and is not assigned to a source snapshot."
+    }
+  },
+  "backend": {
+    "status": "PASS",
+    "metric": "statement lines; coverage.py branch measurement enabled",
+    "minimum_percent": 85,
+    "covered_lines": 371,
+    "total_lines": 414,
+    "percent": 89.61,
+    "sources": [
+      {
+        "path": "services/ai/tasks.py",
+        "covered_lines": 113,
+        "total_lines": 130
+      },
+      {
+        "path": "services/ai/prompt_versioning.py",
+        "covered_lines": 111,
+        "total_lines": 131
+      },
+      {
+        "path": "services/ai/structured_output.py",
+        "covered_lines": 91,
+        "total_lines": 94
+      },
+      {
+        "path": "services/ai/providers/__init__.py",
+        "covered_lines": 56,
+        "total_lines": 59
+      }
+    ],
+    "tests": {
+      "modules": [
+        "tests/unit/test_ai_prompt_versioning.py",
+        "tests/unit/test_ai_providers.py",
+        "tests/unit/test_ai_structured_output.py",
+        "tests/unit/test_ai_task_configuration.py",
+        "tests/unit/test_ci_coverage_gate.py"
+      ],
+      "passed": 54,
+      "subtests_passed": 39,
+      "failed": 0,
+      "skipped": 0
+    },
+    "commands": [
+      "python -B -m coverage run --branch --source=services/ai -m pytest -q -p no:cacheprovider tests/unit/test_ai_prompt_versioning.py tests/unit/test_ai_providers.py tests/unit/test_ai_structured_output.py tests/unit/test_ai_task_configuration.py tests/unit/test_ci_coverage_gate.py",
+      "python -B -m coverage json -o <private-temp>/backend-coverage.json",
+      "python -B -m tools.ci.coverage_gate --kind backend --report <private-temp>/backend-coverage.json --output <private-temp>/backend-coverage-gate.json"
+    ],
+    "versions": {
+      "coverage": "7.17.1",
+      "pytest": "9.0.3"
+    }
+  },
+  "frontend": {
+    "status": "PASS",
+    "metric": "V8 line coverage",
+    "minimum_percent": 60,
+    "covered_lines": 19,
+    "total_lines": 30,
+    "percent": 63.33,
+    "sources": [
+      {
+        "path": "apps/web/src/ai-provider-settings.tsx",
+        "covered_lines": 8,
+        "total_lines": 17
+      },
+      {
+        "path": "apps/web/src/ai-prompt-versioning.tsx",
+        "covered_lines": 11,
+        "total_lines": 13
+      }
+    ],
+    "tests": {
+      "modules": [
+        "apps/web/src/ai-provider-settings.test.tsx",
+        "apps/web/src/ai-prompt-versioning.test.tsx"
+      ],
+      "passed_files": 2,
+      "passed_tests": 6,
+      "failed": 0,
+      "skipped": 0,
+      "scope_note": "Two focused test modules only; this is not the full Vitest suite or full CI workflow."
+    },
+    "commands": [
+      "npm ci --prefix apps/web --offline --ignore-scripts --no-audit --no-fund",
+      "npm run test:coverage --prefix apps/web -- --maxWorkers=1 --no-file-parallelism src/ai-provider-settings.test.tsx src/ai-prompt-versioning.test.tsx --coverage.reportsDirectory=<private-temp>/web-coverage",
+      "python -B -m tools.ci.coverage_gate --kind frontend --report <private-temp>/web-coverage/coverage-summary.json --output <private-temp>/frontend-coverage-gate.json"
+    ],
+    "versions": {
+      "node": "24.24.0",
+      "npm": "11.21.3",
+      "vitest": "5.0.3",
+      "coverage_v8": "5.0.3"
+    }
+  },
+  "offline_provider_task_matrix": {
+    "status": "PASS",
+    "providers": 6,
+    "tasks": 7,
+    "combinations": 42,
+    "structured_combinations": 24,
+    "text_combinations": 18,
+    "live_model_calls": 0,
+    "caller_fixture_only_tasks": [
+      "company_summarization",
+      "requirement_extraction"
+    ],
+    "command": "python -B -m tools.ci.provider_task_matrix --output <private-temp>/provider-task-matrix.json"
+  },
+  "artifacts": [
+    {
+      "name": "backend-coverage.json",
+      "sha256": "238162b3f3a010b0a1894c56d82784d3ede9166a3c37ff57f999f2f1fcc27d2a",
+      "retained_content": "sanitized aggregate and per-file values only"
+    },
+    {
+      "name": "backend-coverage-gate.json",
+      "sha256": "26335da53d7a3364f06e6be4c216e2b295dcad5f61ae981e0e83621ca498d16e",
+      "retained_content": "sanitized gate receipt values only"
+    },
+    {
+      "name": "provider-task-matrix.json",
+      "sha256": "ec28230e6a671e92675431b85c8b61edc559b22dd7911a514555b1ac0354a8a7",
+      "retained_content": "sanitized matrix totals only"
+    },
+    {
+      "name": "coverage-summary.json",
+      "sha256": "2f62f8d288d7a42605db086b44147d71f2d05bf63e801719f5f3eb6fd643e712",
+      "retained_content": "sanitized aggregate and per-file values only"
+    },
+    {
+      "name": "frontend-coverage-gate.json",
+      "sha256": "2b60747ad6b4545e59b55d3a4e881898e803ee32245b1e4558a50dae3d608203",
+      "retained_content": "sanitized gate receipt values only"
+    }
+  ],
+  "limits": [
+    "Local exact-source evidence only; hosted CI and independent review are not represented.",
+    "Frontend evidence covers two selected test modules and does not claim full web-suite, lint, typecheck, build, browser, or whole-product acceptance.",
+    "No live provider, model, network collection, or external application submission was used.",
+    "Measurement UTC timestamp was not captured and is intentionally omitted."
+  ]
+}

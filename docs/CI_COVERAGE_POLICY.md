@@ -17,10 +17,22 @@ source is absent, duplicated, malformed, or unsafe.
 | Backend AI contracts | `services/ai/tasks.py`, `services/ai/prompt_versioning.py`, `services/ai/structured_output.py`, `services/ai/providers/__init__.py` | Statement lines, collected with coverage.py branch measurement enabled | 85% |
 | Frontend AI settings | `src/ai-provider-settings.tsx`, `src/ai-prompt-versioning.tsx` under `apps/web` | V8 line coverage | 60% |
 
-The initial local baseline on the source revision recorded in the acceptance
-evidence was 89.88% backend (364/405 statement lines) and 63.33% frontend (19/30
-lines). The selected files and floors are deliberately explicit so a later
-policy change can be reviewed alongside its test and baseline changes.
+The source-revision-identified initial local evidence is recorded in
+[`docs/evidence/2026-11-04-web-9907da-ref030-coverage.md`](evidence/2026-11-04-web-9907da-ref030-coverage.md):
+on base `45fe33e6fd06acbadaf5d1199a7ce168d40c4baf`, it reports 354/394 backend
+lines (89.85%) and 19/30 frontend lines (63.33%). A later version of this policy
+document stated 364/405 backend lines (89.88%) without identifying a source
+revision or report; that figure is retained here as an unverified historical
+claim and is not reconciled to the 45fe33e6 measurement. Do not use it as a
+source-bound baseline. The floors remain the explicit 85% backend and 60%
+frontend thresholds in `tools/ci/coverage_policy.json`.
+
+The separately scoped local measurement on candidate
+`e9f5fe1251ecb3a2fac23dc54235cd1c3ef08c79` is preserved in
+[`docs/evidence/2026-12-12-ref030-local-e9f5fe12.json`](evidence/2026-12-12-ref030-local-e9f5fe12.json).
+It measures only the named backend and frontend AI targets; the frontend result
+uses two focused test modules rather than the full web suite. Neither local
+measurement represents repository-wide coverage or hosted CI acceptance.
 
 Generated, vendor, private, and dependency code is outside the selected source
 scope. The gate rejects source paths containing `generated`, `vendor`,

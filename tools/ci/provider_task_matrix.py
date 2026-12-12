@@ -64,6 +64,10 @@ _FORBIDDEN_FIXTURE_TEXT = ("sk-", "ghp_", "bearer ", "password=", "api_key=")
 class MatrixError(ValueError):
     """Only stable CI classifications, never input or generated text."""
 
+    def __init__(self, code: str, *, details: dict[str, Any] | None = None):
+        super().__init__(code)
+        self.details = details or {}
+
 
 def _object(path: Path) -> dict[str, Any]:
     try:
@@ -224,7 +228,10 @@ def validate_matrix(payload: dict[str, Any]) -> dict[str, Any]:
         raise MatrixError("MATRIX_TASKS_INVALID")
     tasks = [entry["task"] for entry in entries]
     if len(tasks) != len(set(tasks)) or set(tasks) != set(AI_TASKS):
-        raise MatrixError("MATRIX_TASK_COVERAGE_INCOMPLETE")
+        missing_tasks = sorted(set(AI_TASKS) - set(tasks))
+        raise MatrixError("MATRIX_TASK_COVERAGE_INCOMPLETE", details={
+            "task_ids": missing_tasks,
+        })
     combinations = payload["combinations"]
     if (not isinstance(combinations, list) or any(
             not isinstance(pair, dict) or set(pair) != {"provider", "task"}
@@ -232,21 +239,32 @@ def validate_matrix(payload: dict[str, Any]) -> dict[str, Any]:
             or not isinstance(pair.get("task"), str) for pair in combinations)):
         raise MatrixError("MATRIX_PAIRS_INVALID")
     pairs = [(pair["provider"], pair["task"]) for pair in combinations]
-    if len(pairs) != len(set(pairs)) or set(pairs) != set(product(providers, tasks)):
-        raise MatrixError("MATRIX_PAIR_COVERAGE_INCOMPLETE")
+    expected_pairs = set(product(providers, tasks))
+    if len(pairs) != len(set(pairs)) or set(pairs) != expected_pairs:
+        missing = sorted(expected_pairs - set(pairs))
+        duplicates = sorted(pair for pair in set(pairs) if pairs.count(pair) > 1)
+        raise MatrixError("MATRIX_PAIR_COVERAGE_INCOMPLETE", details={
+            "scope": "declared_enabled_providers_x_declared_tasks",
+            "missing_pairs": [dict(provider=provider, task=task) for provider, task in missing],
+            "duplicate_pairs": [dict(provider=provider, task=task) for provider, task in duplicates],
+        })
 
     registry = PromptRegistry()
     fixtures: dict[str, tuple[str, str, type[StrictAIResult] | None]] = {}
     for entry in entries:
         task = entry["task"]
         schema_name = entry.get("schema")
-        if schema_name != _SCHEMA_NAMES[task]:
-            raise MatrixError("TASK_SCHEMA_CONTRACT_MISMATCH")
-        model = _model_for(schema_name)
-        if schema_name != "text" and model is None:
-            raise MatrixError("TASK_SCHEMA_CONTRACT_MISMATCH")
-        prompt = _prompt_for(entry, registry)
-        raw = _result_for(entry, model)
+        try:
+            if schema_name != _SCHEMA_NAMES[task]:
+                raise MatrixError("TASK_SCHEMA_CONTRACT_MISMATCH")
+            model = _model_for(schema_name)
+            if schema_name != "text" and model is None:
+                raise MatrixError("TASK_SCHEMA_CONTRACT_MISMATCH")
+            prompt = _prompt_for(entry, registry)
+            raw = _result_for(entry, model)
+        except MatrixError as error:
+            error.details.setdefault("task_ids", [task])
+            raise
         fixtures[task] = (prompt, raw, model)
 
     structured = 0
@@ -297,6 +315,7 @@ def main(argv: list[str] | None = None) -> int:
         code = 0
     except MatrixError as error:
         receipt = {"schema_version": 1, "status": "ERROR", "error_code": str(error)}
+        receipt.update(error.details)
         code = 2
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n",

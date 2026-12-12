@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import re
 from uuid import uuid4
+from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy import select
 
@@ -118,5 +119,9 @@ def record_known_feed_failure(store, *, company_id, career_url, endpoint, strate
             m.company_sources.c.career_url == _url(career_url, 'CAREER_URL'),
             m.company_sources.c.endpoint == _url(endpoint, 'ENDPOINT'))).scalars().all()
         for source_id in sources:
+            parsed_endpoint = urlsplit(endpoint)
+            diagnostic_endpoint = urlunsplit((parsed_endpoint.scheme, parsed_endpoint.netloc,
+                                               parsed_endpoint.path, '', ''))
             record_observation(c, company_source_id=source_id, succeeded=False,
-                               available=available, error_code=error_code, source_endpoint=endpoint)
+                               available=available, error_code=error_code,
+                               source_endpoint=diagnostic_endpoint)

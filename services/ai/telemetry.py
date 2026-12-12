@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from math import isfinite
 import threading
 import time
+import re
 from typing import Generator, Literal, Mapping, TypedDict
 
 
@@ -91,6 +92,15 @@ class AIConcurrencyLimitError(RuntimeError):
         self.limit = limit
 
 
+class AIRequestRateLimitError(RuntimeError):
+    """Raised when a provider or global request window is exhausted."""
+
+    def __init__(self, provider: str, limit: int) -> None:
+        super().__init__("AI_PROVIDER_RATE_LIMIT")
+        self.provider = provider
+        self.limit = limit
+
+
 class AttemptRecord(TypedDict):
     attempt_id: str
     task: str
@@ -121,6 +131,10 @@ class TaskUsageSummary(TypedDict):
     unknown_usage_calls: int
     unknown_cost_calls: int
     avg_latency_ms: float
+    budget_ceiling_usd: float | None
+    budget_spend_usd: float
+    budget_warning_triggered: bool
+    budget_cost_status: Literal["KNOWN", "UNKNOWN"]
 
 
 class ProviderTelemetryReport(TypedDict):
@@ -133,6 +147,10 @@ class ProviderTelemetryReport(TypedDict):
     unknown_usage_calls: int
     unknown_cost_calls: int
     error_rate: float
+    budget_ceiling_usd: float | None
+    budget_spend_usd: float
+    budget_warning_triggered: bool
+    budget_cost_status: Literal["KNOWN", "UNKNOWN"]
 
 
 class AggregateTelemetryReport(TypedDict):
@@ -163,21 +181,90 @@ class LLMTelemetryEngine:
         *,
         global_concurrency_limit: int = 8,
         provider_concurrency_limits: Mapping[str, int] | None = None,
+        global_request_rate_limit: int | None = None,
+        provider_request_rate_limits: Mapping[str, int] | None = None,
+        rate_window_seconds: float = 60.0,
         budget_ceiling_usd: float | None = 10.0,
         budget_warning_threshold: float = 0.8,
+        task_budget_ceilings_usd: Mapping[str, float] | None = None,
+        provider_budget_ceilings_usd: Mapping[str, float] | None = None,
     ) -> None:
         self.global_concurrency_limit = max(1, int(global_concurrency_limit))
         self.provider_concurrency_limits = {
             k.casefold(): max(1, int(v)) for k, v in (provider_concurrency_limits or {}).items()
         }
+        self.global_request_rate_limit = global_request_rate_limit
+        self.provider_request_rate_limits = {
+            k.casefold(): max(1, int(v)) for k, v in (provider_request_rate_limits or {}).items()
+        }
+        self.rate_window_seconds = max(0.001, float(rate_window_seconds))
+        self._rate_window_started = 0.0
+        self._global_rate_count = 0
+        self._provider_rate_counts: dict[str, int] = {}
+        self._global_rate_reserved = 0
+        self._provider_rate_reserved: dict[str, int] = {}
+        self._rate_reservation = threading.local()
         self.budget_ceiling_usd = budget_ceiling_usd
         self.budget_warning_threshold = budget_warning_threshold
+        self.task_budget_ceilings_usd = self._validated_budgets(task_budget_ceilings_usd or {})
+        self.provider_budget_ceilings_usd = self._validated_budgets(provider_budget_ceilings_usd or {})
 
         self._lock = threading.Lock()
         self._active_global: int = 0
         self._active_by_provider: dict[str, int] = {}
         self._attempts: list[AttemptRecord] = []
         self._total_cost_usd: float = 0.0
+        self._task_costs: dict[str, float] = {}
+        self._provider_costs: dict[str, float] = {}
+        self._unknown_cost_tasks: set[str] = set()
+        self._unknown_cost_providers: set[str] = set()
+
+    @staticmethod
+    def _safe_dimension(value: str) -> str:
+        normalized = value.casefold().strip()
+        if len(normalized) <= 64 and re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", normalized):
+            return normalized
+        return "other"
+
+    @staticmethod
+    def _validated_budgets(values: Mapping[str, float]) -> dict[str, float]:
+        result = {}
+        for name, ceiling in values.items():
+            if not isinstance(name, str) or not name.strip() or isinstance(ceiling, bool):
+                raise ValueError("Invalid AI budget configuration")
+            try:
+                amount = float(ceiling)
+            except (TypeError, ValueError):
+                raise ValueError("Invalid AI budget configuration") from None
+            if not isfinite(amount) or amount <= 0:
+                raise ValueError("Invalid AI budget configuration")
+            safe_name = LLMTelemetryEngine._safe_dimension(name)
+            if safe_name == "other":
+                raise ValueError("Invalid AI budget configuration")
+            result[safe_name] = amount
+        return result
+
+    def _check_budget(self, task: str, provider: str) -> None:
+        for scope, ceiling, spent, uncertain in (
+            ("task", self.task_budget_ceilings_usd.get(task.casefold().strip()),
+             self._task_costs.get(task.casefold().strip(), 0.0), task.casefold().strip() in self._unknown_cost_tasks),
+            ("provider", self.provider_budget_ceilings_usd.get(provider.casefold().strip()),
+             self._provider_costs.get(provider.casefold().strip(), 0.0), provider.casefold().strip() in self._unknown_cost_providers),
+        ):
+            if ceiling is not None and (spent >= ceiling or uncertain):
+                raise AIBudgetExceededError(f"AI {scope} budget exhausted", spent, ceiling)
+
+    def budget_warning_triggered_for(self, *, task: str, provider: str) -> bool:
+        with self._lock:
+            return (
+                task.casefold().strip() in self.task_budget_ceilings_usd
+                and self._task_costs.get(task.casefold().strip(), 0.0)
+                    >= self.task_budget_ceilings_usd[task.casefold().strip()] * self.budget_warning_threshold
+            ) or (
+                provider.casefold().strip() in self.provider_budget_ceilings_usd
+                and self._provider_costs.get(provider.casefold().strip(), 0.0)
+                    >= self.provider_budget_ceilings_usd[provider.casefold().strip()] * self.budget_warning_threshold
+            )
 
     @contextmanager
     def acquire_slot(
@@ -217,6 +304,7 @@ class LLMTelemetryEngine:
                         current_cost=self._total_cost_usd,
                         budget_limit=self.budget_ceiling_usd,
                     )
+                self._check_budget(task, p_norm)
 
             while time.monotonic() < deadline:
                 check_cancellation()
@@ -231,11 +319,26 @@ class LLMTelemetryEngine:
                             current_cost=self._total_cost_usd,
                             budget_limit=self.budget_ceiling_usd,
                         )
+                    self._check_budget(task, p_norm)
+                    now = time.monotonic()
+                    if now - self._rate_window_started >= self.rate_window_seconds:
+                        self._rate_window_started = now
+                        self._global_rate_count = 0
+                        self._provider_rate_counts.clear()
+                    provider_rate_limit = self.provider_request_rate_limits.get(p_norm)
+                    if provider_rate_limit is not None and self._provider_rate_counts.get(p_norm, 0) + self._provider_rate_reserved.get(p_norm, 0) >= provider_rate_limit:
+                        raise AIRequestRateLimitError(provider, provider_rate_limit)
+                    if self.global_request_rate_limit is not None and self._global_rate_count + self._global_rate_reserved >= self.global_request_rate_limit:
+                        raise AIRequestRateLimitError("global", self.global_request_rate_limit)
                     provider_limit = self.provider_concurrency_limits.get(p_norm, self.global_concurrency_limit)
                     provider_active = self._active_by_provider.get(p_norm, 0)
                     if self._active_global < self.global_concurrency_limit and provider_active < provider_limit:
                         self._active_global += 1
                         self._active_by_provider[p_norm] = provider_active + 1
+                        self._global_rate_reserved += 1
+                        self._provider_rate_reserved[p_norm] = self._provider_rate_reserved.get(p_norm, 0) + 1
+                        self._rate_reservation.provider = p_norm
+                        self._rate_reservation.pending = True
                         acquired = True
 
                 if acquired:
@@ -263,8 +366,29 @@ class LLMTelemetryEngine:
         finally:
             if acquired:
                 with self._lock:
+                    if getattr(self._rate_reservation, "pending", False):
+                        self._global_rate_reserved = max(0, self._global_rate_reserved - 1)
+                        self._provider_rate_reserved[p_norm] = max(0, self._provider_rate_reserved.get(p_norm, 1) - 1)
+                        self._rate_reservation.pending = False
                     self._active_global = max(0, self._active_global - 1)
                     self._active_by_provider[p_norm] = max(0, self._active_by_provider.get(p_norm, 1) - 1)
+
+    def mark_request_sent(self) -> None:
+        """Commit an admitted rate reservation immediately before transport dispatch."""
+        if not getattr(self._rate_reservation, "pending", False):
+            return
+        provider = self._rate_reservation.provider
+        with self._lock:
+            now = time.monotonic()
+            if now - self._rate_window_started >= self.rate_window_seconds:
+                self._rate_window_started = now
+                self._global_rate_count = 0
+                self._provider_rate_counts.clear()
+            self._global_rate_reserved = max(0, self._global_rate_reserved - 1)
+            self._provider_rate_reserved[provider] = max(0, self._provider_rate_reserved.get(provider, 1) - 1)
+            self._global_rate_count += 1
+            self._provider_rate_counts[provider] = self._provider_rate_counts.get(provider, 0) + 1
+            self._rate_reservation.pending = False
 
     def record_attempt(
         self,
@@ -297,8 +421,8 @@ class LLMTelemetryEngine:
 
         record: AttemptRecord = {
             "attempt_id": "",
-            "task": str(task),
-            "provider": str(provider),
+            "task": self._safe_dimension(str(task)),
+            "provider": self._safe_dimension(str(provider)),
             "model": str(model),
             "latency_ms": round(max(0.0, float(latency_ms)), 2),
             "status": status,
@@ -318,6 +442,18 @@ class LLMTelemetryEngine:
             record["attempt_id"] = f"att-{len(self._attempts) + 1}-{int(time.time() * 1000)}"
             self._attempts.append(record)
             self._total_cost_usd = round(self._total_cost_usd + (cost or 0.0), 6)
+            task_key = record["task"]
+            provider_key = record["provider"]
+            if cost is None and request_sent:
+                self._unknown_cost_tasks.add(task_key)
+                self._unknown_cost_providers.add(provider_key)
+            elif cost is not None:
+                self._task_costs[task_key] = round(self._task_costs.get(task_key, 0.0) + cost, 6)
+                self._provider_costs[provider_key] = round(self._provider_costs.get(provider_key, 0.0) + cost, 6)
+
+        # Call-scoped receipt listeners are isolated from aggregate engine state.
+        from services.ai.usage_receipt import capture_attempt
+        capture_attempt(record)
 
         return record
 
@@ -328,6 +464,10 @@ class LLMTelemetryEngine:
             active_glob = self._active_global
             active_by_p = dict(self._active_by_provider)
             total_cost = self._total_cost_usd
+            task_costs = dict(self._task_costs)
+            provider_costs = dict(self._provider_costs)
+            unknown_tasks = set(self._unknown_cost_tasks)
+            unknown_providers = set(self._unknown_cost_providers)
 
         total_calls = len(attempts)
         successful = sum(1 for a in attempts if a["status"] == "SUCCESS")
@@ -361,6 +501,10 @@ class LLMTelemetryEngine:
                     "unknown_usage_calls": 0,
                     "unknown_cost_calls": 0,
                     "error_rate": 0.0,
+                    "budget_ceiling_usd": self.provider_budget_ceilings_usd.get(p),
+                    "budget_spend_usd": provider_costs.get(p, 0.0),
+                    "budget_warning_triggered": self._warning_for(provider_costs.get(p, 0.0), self.provider_budget_ceilings_usd.get(p)),
+                    "budget_cost_status": "UNKNOWN" if p in unknown_providers else "KNOWN",
                 }
             rep = by_provider[p]
             rep["total_calls"] += 1
@@ -373,6 +517,17 @@ class LLMTelemetryEngine:
             p_attempts = [a for a in attempts if a["provider"] == p]
             p_failed = sum(1 for a in p_attempts if a["status"] != "SUCCESS")
             rep["error_rate"] = round(p_failed / len(p_attempts), 3) if p_attempts else 0.0
+        for p, ceiling in self.provider_budget_ceilings_usd.items():
+            if p not in by_provider:
+                by_provider[p] = {
+                    "provider": p, "active_concurrency": active_by_p.get(p, 0),
+                    "concurrency_limit": self.provider_concurrency_limits.get(p, self.global_concurrency_limit),
+                    "total_calls": 0, "total_tokens": 0, "total_cost_usd": 0.0,
+                    "unknown_usage_calls": 0, "unknown_cost_calls": 0, "error_rate": 0.0,
+                    "budget_ceiling_usd": ceiling, "budget_spend_usd": provider_costs.get(p, 0.0),
+                    "budget_warning_triggered": self._warning_for(provider_costs.get(p, 0.0), ceiling),
+                    "budget_cost_status": "UNKNOWN" if p in unknown_providers else "KNOWN",
+                }
 
         # Group by task
         by_task: dict[str, TaskUsageSummary] = {}
@@ -390,6 +545,10 @@ class LLMTelemetryEngine:
                     "unknown_usage_calls": 0,
                     "unknown_cost_calls": 0,
                     "avg_latency_ms": 0.0,
+                    "budget_ceiling_usd": self.task_budget_ceilings_usd.get(t),
+                    "budget_spend_usd": task_costs.get(t, 0.0),
+                    "budget_warning_triggered": self._warning_for(task_costs.get(t, 0.0), self.task_budget_ceilings_usd.get(t)),
+                    "budget_cost_status": "UNKNOWN" if t in unknown_tasks else "KNOWN",
                 }
             ts = by_task[t]
             ts["total_calls"] += 1
@@ -411,6 +570,17 @@ class LLMTelemetryEngine:
                 if t_attempts
                 else 0.0
             )
+        for t, ceiling in self.task_budget_ceilings_usd.items():
+            if t not in by_task:
+                by_task[t] = {
+                    "total_calls": 0, "successful_calls": 0, "failed_calls": 0,
+                    "total_prompt_tokens": 0, "total_completion_tokens": 0, "total_tokens": 0,
+                    "total_cost_usd": 0.0, "unknown_usage_calls": 0, "unknown_cost_calls": 0,
+                    "avg_latency_ms": 0.0, "budget_ceiling_usd": ceiling,
+                    "budget_spend_usd": task_costs.get(t, 0.0),
+                    "budget_warning_triggered": self._warning_for(task_costs.get(t, 0.0), ceiling),
+                    "budget_cost_status": "UNKNOWN" if t in unknown_tasks else "KNOWN",
+                }
 
         return {
             "total_calls": total_calls,
@@ -432,10 +602,78 @@ class LLMTelemetryEngine:
             "recent_attempts": attempts[-20:],
         }
 
+    def _warning_for(self, spend: float, ceiling: float | None) -> bool:
+        return ceiling is not None and spend >= ceiling * self.budget_warning_threshold
+
 
 # Global default telemetry engine instance
-_DEFAULT_ENGINE = LLMTelemetryEngine(budget_ceiling_usd=None)
+_DEFAULT_ENGINE: LLMTelemetryEngine | None = None
+_DEFAULT_ENGINE_LOCK = threading.Lock()
+
+
+def _optional_positive_int(name: str) -> int | None:
+    raw = __import__("os").environ.get(name)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError(f"Invalid AI telemetry setting: {name}") from None
+    if value < 1:
+        raise ValueError(f"Invalid AI telemetry setting: {name}")
+    return value
+
+
+def _budget_settings(name: str) -> dict[str, float]:
+    import json
+    import os
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return {}
+    try:
+        value = json.loads(raw)
+        if not isinstance(value, dict):
+            raise ValueError
+        return LLMTelemetryEngine._validated_budgets(value)
+    except (ValueError, TypeError):
+        raise ValueError(f"Invalid AI telemetry setting: {name}") from None
 
 
 def get_default_telemetry_engine() -> LLMTelemetryEngine:
+    global _DEFAULT_ENGINE
+    if _DEFAULT_ENGINE is None:
+        with _DEFAULT_ENGINE_LOCK:
+            if _DEFAULT_ENGINE is None:
+                import os
+                provider_limits = {}
+                for env_name, provider_name in (
+                    ("MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE", "openai-compatible"),
+                    ("MJOBS_AI_RATE_LIMIT_AZURE_OPENAI", "azure-openai"),
+                ):
+                    limit = _optional_positive_int(env_name)
+                    if limit is not None:
+                        provider_limits[provider_name] = limit
+                raw_window = os.environ.get("MJOBS_AI_RATE_WINDOW_SECONDS", "60")
+                try:
+                    window = float(raw_window)
+                except ValueError:
+                    raise ValueError("Invalid AI telemetry setting: MJOBS_AI_RATE_WINDOW_SECONDS") from None
+                if not isfinite(window) or window <= 0:
+                    raise ValueError("Invalid AI telemetry setting: MJOBS_AI_RATE_WINDOW_SECONDS")
+                raw_warning = os.environ.get("MJOBS_AI_BUDGET_WARNING_THRESHOLD", "0.8")
+                try:
+                    warning = float(raw_warning)
+                except ValueError:
+                    raise ValueError("Invalid AI telemetry setting: MJOBS_AI_BUDGET_WARNING_THRESHOLD") from None
+                if not isfinite(warning) or not 0 < warning < 1:
+                    raise ValueError("Invalid AI telemetry setting: MJOBS_AI_BUDGET_WARNING_THRESHOLD")
+                _DEFAULT_ENGINE = LLMTelemetryEngine(
+                    budget_ceiling_usd=None,
+                    global_request_rate_limit=_optional_positive_int("MJOBS_AI_RATE_LIMIT_GLOBAL"),
+                    provider_request_rate_limits=provider_limits,
+                    rate_window_seconds=window,
+                    task_budget_ceilings_usd=_budget_settings("MJOBS_AI_TASK_BUDGETS_USD"),
+                    provider_budget_ceilings_usd=_budget_settings("MJOBS_AI_PROVIDER_BUDGETS_USD"),
+                    budget_warning_threshold=warning,
+                )
     return _DEFAULT_ENGINE

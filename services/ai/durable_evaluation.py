@@ -209,9 +209,11 @@ def evaluate_for_operation(store, operation, check):
             from services.ai.providers import AIProviderError
             cancellation = Cancellation()
             try:
-                evaluation = router.generate_structured(task=AITask.JOB_SCORING,
-                    prompt=_prompt(candidate), timeout_seconds=min(30, remaining()),
-                    result_model=AIJobEvaluation, cancellation_event=cancellation)
+                from services.ai.usage_receipt import capture_usage_receipt
+                with capture_usage_receipt() as usage_receipt:
+                    evaluation = router.generate_structured(task=AITask.JOB_SCORING,
+                        prompt=_prompt(candidate), timeout_seconds=min(30, remaining()),
+                        result_model=AIJobEvaluation, cancellation_event=cancellation)
             except AIProviderError as error:
                 if cancellation.failure is not None:
                     raise cancellation.failure
@@ -231,7 +233,10 @@ def evaluate_for_operation(store, operation, check):
                 require_snapshot_credentials(connection, operation['entity_id'], snapshot)
                 states = dict(connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
                     m.ai_evaluation_batches.c.id == operation['id'])).scalar_one())
-                states[candidate.job_id] = {'state': 'COMPLETED', 'result': evaluation.model_dump()}
+                states[candidate.job_id] = {
+                    'state': 'COMPLETED', 'result': evaluation.model_dump(),
+                    'usage_receipt': usage_receipt,
+                }
                 connection.execute(update(m.ai_evaluation_batches).where(
                     m.ai_evaluation_batches.c.id == operation['id']).values(candidate_states=states))
         remaining()

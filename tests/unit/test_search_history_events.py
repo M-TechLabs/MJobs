@@ -130,7 +130,7 @@ class SearchHistoryEventTests(unittest.TestCase):
                     self.assertEqual(runs[0]["campaign_snapshot"]["id"], search_id)
                     self.assertEqual(runs[0]["campaign_snapshot"]["criteria"], {"remote": "REQUIRED"})
                     self.assertEqual(runs[0]["posting_activity"], {"new": 2, "unchanged": 1, "updated": 1})
-                    self.assertEqual(runs[0]["duplicates"], 1)
+                    self.assertEqual(runs[0]["duplicates"], 2)
                     self.assertEqual(list_search_history(reopened, "other-profile")["runs"], [])
                 finally:
                     reopened.engine.dispose()

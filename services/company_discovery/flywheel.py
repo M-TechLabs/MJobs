@@ -378,7 +378,9 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         feeds = (_career_feed_candidates(careers, homepage.url,
                  require_explicit_job_feed=detected.status == "MATCH")
                  if not supported_api and detected.status != "AMBIGUOUS" else [])
-        for feed in feeds:
+        first_feed_result = None
+        feed_failures = []
+        for feed_index, feed in enumerate(feeds, start=1):
             check()
             feed_available = None
             try:
@@ -389,9 +391,19 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 record_known_feed_failure(store, company_id=resolved['company_id'],
                     career_url=str(careers.url), endpoint=feed['url'], strategy=feed['strategy'],
                     available=False, error_code='SOURCE_UNAVAILABLE')
+                status = failure.status_code if isinstance(failure, PublicHTTPStatusError) else None
+                recoverable_after_success = (first_feed_result is not None
+                    and (not isinstance(failure, PublicFetchError)
+                         or isinstance(failure, PublicHTTPStatusError) and 500 <= status < 600))
                 if isinstance(failure, PublicFetchError) and not (
-                        isinstance(failure, PublicHTTPStatusError) and failure.status_code in {404, 410}):
+                        isinstance(failure, PublicHTTPStatusError) and status in {404, 410}
+                        or recoverable_after_success):
                     raise
+                failure_code = (failure.code if isinstance(failure, PublicFetchError) else
+                                'SOURCE_HTTP_ERROR' if isinstance(failure, httpx.HTTPError) else
+                                'SOURCE_UNAVAILABLE')
+                feed_failures.append({"feed_index": feed_index, "strategy": feed['strategy'],
+                                      "error_code": failure_code})
                 continue
             company_domain = normalize_domain(str(homepage.url)) or ""
             source_provider = "rss" if feed["strategy"] == "RSS" else "json_feed"
@@ -519,13 +531,21 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                     "collection_strategy": feed["strategy"], "jobs_enumerated": len(feed_jobs),
                     "jobs_imported": jobs_imported,
                 })
-            return {
+            result = {
                 "company": resolved, "company_source_id": source_record["id"],
                 "provider": source_provider, "tenant": source_tenant,
                 "careers_url": str(careers.url), "endpoint": feed["url"],
                 "jobs": feed_jobs, "jobs_enumerated": len(feed_jobs), "jobs_imported": jobs_imported,
                 "company_domain": company_domain,
             }
+            if feed_failures:
+                result["feed_errors"] = list(feed_failures)
+            if first_feed_result is None:
+                first_feed_result = result
+        if first_feed_result is not None:
+            if feed_failures:
+                first_feed_result["feed_errors"] = list(feed_failures)
+            return first_feed_result
         native_provider = None
         if native_apply_proof:
             from services.ats_detection.board_links import greenhouse_board_tenants, lever_board_tenants

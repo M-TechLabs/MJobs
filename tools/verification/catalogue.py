@@ -6,6 +6,35 @@ from pathlib import Path
 import re
 
 from tools.verification.pr_queue import validate_policy
+from tools.ci.provider_task_matrix import MATRIX, MatrixError, _object, validate_matrix
+
+
+def validate_provider_task_matrix(root: Path) -> list[str]:
+    """Validate the repository fixture from an explicit verification root."""
+    matrix_path = root / MATRIX.relative_to(MATRIX.parents[2])
+    try:
+        validate_matrix(_object(matrix_path))
+    except (MatrixError, ValueError) as error:
+        details = getattr(error, "details", {})
+        missing = details.get("missing_pairs", [])
+        pair_ids = ", ".join(
+            f'{pair["provider"]}/{pair["task"]}' for pair in missing
+            if isinstance(pair, dict)
+            and isinstance(pair.get("provider"), str)
+            and isinstance(pair.get("task"), str)
+            and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", pair["provider"])
+            and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", pair["task"])
+        )
+        suffix = f"; missing pairs: {pair_ids}" if pair_ids else ""
+        task_ids = details.get("task_ids", [])
+        known_tasks = sorted({
+            task for task in task_ids
+            if isinstance(task, str)
+            and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", task)
+        })[:8]
+        task_suffix = f"; missing tasks: {', '.join(known_tasks)}" if known_tasks else ""
+        return [f"Provider/task fixture completeness failed: {error}{suffix}{task_suffix}"]
+    return []
 
 
 def validate_catalogue(root: Path) -> list[str]:
@@ -243,7 +272,8 @@ def _check_commercial_cycles(errors, features, reference_ids):
 
 
 if __name__ == "__main__":
-    problems = validate_catalogue(Path(__file__).resolve().parents[2])
+    root = Path(__file__).resolve().parents[2]
+    problems = validate_provider_task_matrix(root) + validate_catalogue(root)
     for problem in problems:
         print(problem)
     print(f"Catalogue validation: {'FAIL' if problems else 'PASS'}")

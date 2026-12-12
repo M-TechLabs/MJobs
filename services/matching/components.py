@@ -200,11 +200,12 @@ def _evaluate_skills(job: Mapping[str, Any], profile: Mapping[str, Any], *, requ
         return None, f"No normalized {'required' if required_only else 'preferred'} skills detected.", {"source": "UNKNOWN"}
 
     score = round(100.0 * len(matched_skills) / len(recognized_skills), 2)
+    missing_skills = [skill for skill in recognized_skills if skill not in matched_skills]
     label = "Required" if required_only else "Preferred"
     return (
         score,
         f"{label} skill evidence covers {len(matched_skills)} of {len(recognized_skills)} recognized skills ({score:.1f}%).",
-        {"source": f"APPROVED_{label.upper()}_SKILLS", "matched": matched_skills, "total": len(recognized_skills)},
+        {"source": f"APPROVED_{label.upper()}_SKILLS", "matched": matched_skills, "matched_skills": matched_skills, "missing_skills": missing_skills, "total": len(recognized_skills)},
     )
 
 

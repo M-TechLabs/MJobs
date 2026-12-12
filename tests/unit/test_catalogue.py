@@ -3,12 +3,60 @@ import json
 from pathlib import Path
 import unittest
 
-from tools.verification.catalogue import validate_catalogue
+from tools.verification.catalogue import validate_catalogue, validate_provider_task_matrix
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 class CatalogueTests(unittest.TestCase):
+    def test_provider_matrix_verifier_fails_closed_for_missing_and_malformed_input(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            matrix = root / "tools/ci/provider_task_matrix.json"
+            matrix.parent.mkdir(parents=True)
+            self.assertIn("MATRIX_INPUT_INVALID", validate_provider_task_matrix(root)[0])
+            matrix.write_text("{ malformed", encoding="utf-8")
+            self.assertIn("MATRIX_INPUT_INVALID", validate_provider_task_matrix(root)[0])
+
+    def test_provider_matrix_verifier_reports_missing_pairs_on_alternate_root(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            matrix = root / "tools/ci/provider_task_matrix.json"
+            matrix.parent.mkdir(parents=True)
+            payload = json.loads((ROOT / "tools/ci/provider_task_matrix.json").read_text())
+            payload["combinations"].pop()
+            matrix.write_text(json.dumps(payload), encoding="utf-8")
+            errors = validate_provider_task_matrix(root)
+            self.assertIn("MATRIX_PAIR_COVERAGE_INCOMPLETE", errors[0])
+            self.assertIn("azure/company_summarization", errors[0])
+
+    def test_provider_matrix_verifier_reports_bounded_missing_task_ids(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            matrix = root / "tools/ci/provider_task_matrix.json"
+            matrix.parent.mkdir(parents=True)
+            payload = json.loads((ROOT / "tools/ci/provider_task_matrix.json").read_text())
+            omitted = sorted(entry["task"] for entry in payload["tasks"])[::2]
+            payload["tasks"] = [entry for entry in payload["tasks"] if entry["task"] not in omitted]
+            matrix.write_text(json.dumps(payload), encoding="utf-8")
+            error = validate_provider_task_matrix(root)[0]
+            self.assertIn("MATRIX_TASK_COVERAGE_INCOMPLETE", error)
+            self.assertEqual(error.split("; missing tasks: ", 1)[1], ", ".join(omitted[:8]))
+
+    def test_provider_matrix_verifier_keeps_malformed_input_error_stable(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            matrix = root / "tools/ci/provider_task_matrix.json"
+            matrix.parent.mkdir(parents=True)
+            matrix.write_text("{ malformed", encoding="utf-8")
+            self.assertEqual(validate_provider_task_matrix(root), [
+                "Provider/task fixture completeness failed: MATRIX_INPUT_INVALID"
+            ])
+
     def test_real_catalogue_covers_every_requirement(self):
         self.assertEqual(validate_catalogue(ROOT), [])
 

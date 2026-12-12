@@ -159,7 +159,6 @@ def build_search_history_record(
         except ValueError:
             return record
         record["posting_activity"] = activity
-        record["duplicates"] = activity["unchanged"]
     return record
 
 

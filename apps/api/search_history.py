@@ -85,7 +85,7 @@ def _project_run(run, profile_id: str, *, omit_legacy_del_label: bool = False):
             activity = normalize_posting_activity(run["posting_activity"], item["results"])
         except ValueError:
             _error(500, "SEARCH_HISTORY_RESPONSE_INVALID")
-        if item["status"] != "COMPLETED" or item["duplicates"] != activity["unchanged"]:
+        if item["status"] != "COMPLETED":
             _error(500, "SEARCH_HISTORY_RESPONSE_INVALID")
         item["posting_activity"] = activity
     return item

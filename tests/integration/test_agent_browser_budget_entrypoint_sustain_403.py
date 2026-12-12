@@ -244,6 +244,9 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
 
         self.assertEqual(result["status"], "BLOCKED", result)
         self.assertEqual(result["error_category"], "REVIEW_REQUIRED", result)
+        database_url = self.store.url
+        self.store.engine.dispose()
+        self.store = Store(database_url)
         operation, terminal, jobs = self._saved(operation_id)
         self.assertEqual(operation["attempt_count"], 1)
         self.assertEqual(operation["retry_count"], 0)

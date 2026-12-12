@@ -72,9 +72,13 @@ def classify_strength_from_clause(text: str) -> RequirementStrength:
     """Classify the requirement strength from sentence/clause phrasing."""
     folded = text.casefold()
 
-    # Negations of mandatory
-    if re.search(r"\b(?:not|never|no longer)\s+(?:strictly\s+)?(?:required|mandatory)\b", folded):
-        return "PREFERRED" if re.search(r"\b(?:preferred|desired|plus)\b", folded) else "UNKNOWN"
+    # Negation must take precedence over positive mandatory wording in the same clause.
+    if re.search(r"\b(?:not|never|no longer)\s+(?:strictly\s+)?(?:required|mandatory|essential)\b", folded):
+        if re.search(r"\b(?:preferred|desired|plus)\b", folded):
+            return "PREFERRED"
+        if re.search(r"\b(?:nice to have|bonus|optional)\b", folded):
+            return "NICE_TO_HAVE"
+        return "UNKNOWN"
 
     if re.search(r"\b(required|must have|mandatory|essential|minimum qualification)\b", folded):
         return "REQUIRED"
@@ -84,6 +88,25 @@ def classify_strength_from_clause(text: str) -> RequirementStrength:
         return "NICE_TO_HAVE"
 
     return "UNKNOWN"
+
+
+def _classify_skill_mentions(skill: str, description: str) -> RequirementStrength:
+    """Reconcile every clause mentioning one skill without promoting conflicts."""
+    clauses = re.split(r"(?<=[.?!;])\s+|[\r\n]+", description)
+    strengths = [
+        classify_strength_from_clause(clause)
+        for clause in clauses
+        if re.search(rf"\b{re.escape(skill)}\b", clause, re.I)
+    ]
+    if not strengths:
+        return "UNKNOWN"
+
+    affirmed = {strength for strength in strengths if strength != "UNKNOWN"}
+    if len(affirmed) > 1:
+        return "UNKNOWN"
+    if affirmed == {"REQUIRED"} and "UNKNOWN" in strengths:
+        return "UNKNOWN"
+    return next(iter(affirmed)) if affirmed else "UNKNOWN"
 
 
 def _candidate_verified_skills(profile: Mapping[str, Any]) -> set[str]:
@@ -191,12 +214,7 @@ def extract_qualification_items(
         if s_name and s_name.casefold() not in seen_names:
             seen_names.add(s_name.casefold())
             # Find context in description to classify strength
-            strength: RequirementStrength = "UNKNOWN"
-            if description:
-                # Find sentence mentioning this skill
-                match = re.search(rf"[^.?!;\n]*\b{re.escape(s_name)}\b[^.?!;\n]*", description, re.I)
-                if match:
-                    strength = classify_strength_from_clause(match.group(0))
+            strength = _classify_skill_mentions(s_name, description)
 
             cid = canonical_skill_id(s_name)
             is_covered = (cid and cid in verified_skills) or s_name.casefold() in verified_skills

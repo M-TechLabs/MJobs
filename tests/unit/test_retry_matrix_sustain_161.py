@@ -217,6 +217,12 @@ class RetryMatrixTests(unittest.TestCase):
             "SOURCE_PAYLOAD_INVALID", "SOURCE_UNAVAILABLE")]
         failures += [RuntimeError("SOURCE_TIMEOUT HTTP 503 DNS_TIMEOUT"),
                      ValueError("temporary browser crash"), TimeoutError("AI timeout")]
+        # The same generic remote exception may represent a malformed
+        # response or an interrupted exchange; its type alone cannot prove
+        # that replay is safe, and free-form messages are not policy inputs.
+        failures += [httpx.RemoteProtocolError("malformed response"),
+                     httpx.RemoteProtocolError("connection interrupted"),
+                     httpx.LocalProtocolError("local protocol configuration failure")]
         for kind in ("DISCOVER", "COMPANY_DISCOVER"):
             for failure in failures:
                 with self.subTest(kind=kind, failure=repr(failure)):

@@ -172,7 +172,7 @@ def _normalize_run(value: Any) -> dict:
         run["search_profile_id"] = search_profile_id
     if "posting_activity" in value:
         activity = normalize_posting_activity(value["posting_activity"], run["results"])
-        if status != "COMPLETED" or run["duplicates"] != activity["unchanged"]:
+        if status != "COMPLETED":
             raise ValueError("SEARCH_HISTORY_POSTING_ACTIVITY_INVALID")
         run["posting_activity"] = activity
     if _CAMPAIGN_FIELDS <= set(value):
