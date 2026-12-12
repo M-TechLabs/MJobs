@@ -12,7 +12,9 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
 from services.discovery.pipeline import discover
+from services.discovery.search_history import list_search_history, record_search_history
 from services.tracking.recently_viewed import MAX_AGE_DAYS, MAX_VIEWS_PER_PROFILE, record_job_view
+from services.tracking.jobs import set_job_disposition
 from tests.integration.test_spine import PROFILE
 
 
@@ -49,6 +51,26 @@ class RecentlyViewedTests(unittest.TestCase):
         self.assertEqual(before["items"], [])
         self.assertEqual(before["max_items"], MAX_VIEWS_PER_PROFILE)
         self.assertEqual(before["retention_days"], MAX_AGE_DAYS)
+
+        search_run = {
+            "run_id": "recent-view-independence",
+            "profile_id": "fixture",
+            "source": "synthetic",
+            "query": "synthetic role",
+            "filters": {},
+            "started_at": "2026-11-01T00:00:00Z",
+            "finished_at": "2026-11-01T00:00:01Z",
+            "status": "COMPLETED",
+            "results": 0,
+            "new_jobs": 0,
+            "duplicates": 0,
+            "errors": [],
+        }
+        record_search_history(self.store, search_run)
+        saved_before = set_job_disposition(
+            self.store, "other", self.job_id, "SAVED", "recent-view-preserve-save",
+        )
+        search_history_before = list_search_history(self.store, "fixture")["runs"]
         self.assertEqual(self.client.get(f"/jobs/{self.job_id}",
                                          params={"profile_id": "fixture"}).status_code, 200)
         self.assertEqual(self.client.get(self.path()).json()["items"], [])
@@ -72,6 +94,13 @@ class RecentlyViewedTests(unittest.TestCase):
         self.assertTrue(rows[0]["company"])
         self.assertEqual(self.client.get(
             f"/profiles/fixture/jobs/{self.job_id}/tracking").json()["disposition"], "ACTIVE")
+        self.assertEqual(self.visit(profile="other").status_code, 201)
+        self.assertEqual(self.client.get(
+            f"/profiles/other/jobs/{self.job_id}/tracking").json()["disposition"],
+            saved_before["disposition"],
+        )
+        self.assertEqual(len(self.client.get(self.path("other")).json()["items"]), 1)
+        self.assertEqual(list_search_history(self.store, "fixture")["runs"], search_history_before)
         with self.store.engine.connect() as connection:
             self.assertEqual(connection.execute(select(func.count()).select_from(m.audit).where(
                 m.audit.c.action.in_(("JOB_DISPOSITION", "JOB_NOTE")))).scalar_one(),
@@ -152,13 +181,16 @@ class RecentlyViewedTests(unittest.TestCase):
     def test_clear_expired_only_history_preserves_other_profile(self):
         self.assertEqual(self.visit().status_code, 201)
         self.assertEqual(self.visit(profile="other").status_code, 201)
+        old_time = (datetime.now(timezone.utc) - timedelta(days=MAX_AGE_DAYS + 1)).isoformat()
         with self.store.engine.begin() as connection:
-            connection.execute(update(m.profile_job_views).values(
-                viewed_at=(datetime.now(timezone.utc) - timedelta(days=MAX_AGE_DAYS + 1)).isoformat()))
+            connection.execute(update(m.profile_job_views).where(
+                m.profile_job_views.c.profile_id == "fixture").values(viewed_at=old_time))
             other_before = connection.execute(select(m.profile_job_views).where(
                 m.profile_job_views.c.profile_id == "other")).mappings().all()
         self.assertEqual(self.client.get(self.path()).json()["items"], [])
-        self.assertEqual(self.client.get(self.path("other")).json()["items"], [])
+        other_recent = self.client.get(self.path("other")).json()["items"]
+        self.assertEqual(len(other_recent), 1)
+        self.assertEqual(other_recent[0]["job_id"], self.job_id)
         self.assertEqual(self.client.delete(self.path()).json(),
                          {"profile_id": "fixture", "cleared": 1})
         with self.store.engine.connect() as connection:
