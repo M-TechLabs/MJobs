@@ -83,6 +83,44 @@ class ProfileImportTests(unittest.TestCase):
                        {'preferences':{'work_arrangements':['UNKNOWN']}}):
             self.assertEqual(self.put_profile(dict(PROFILE, **change)).status_code, 422)
 
+    def test_rejected_profile_validation_redacts_contact_and_fact_text_without_writing(self):
+        contact_marker = 'SYN_CONTACT_7Q4'
+        contact_tail = 'CONTACT_TAIL_8P2'
+        fact_marker = 'SYN_FACT_4R9'
+        fact_tail = 'FACT_TAIL_2K6'
+        invalid_cases = (
+            (dict(contact={'first_name': contact_marker + ('c' * 301) + contact_tail},
+                  facts=[]), contact_marker, contact_tail, ['body', '[field]', '[field]']),
+            (dict(contact={}, facts=[dict(id='synthetic', kind='skill',
+                  text=fact_marker + ('f' * 10001) + fact_tail, source='Manual entry',
+                  confidence=100, verified=False, user_approved=False)]),
+             fact_marker, fact_tail, ['body', '[field]', 0, '[field]']),
+        )
+        for change, marker, tail, expected_location in invalid_cases:
+            response = self.put_profile(dict(PROFILE, **change))
+            self.assertEqual(response.status_code, 422)
+            errors = response.json()['detail']
+            self.assertEqual(len(errors), 1)
+            self.assertEqual(errors[0]['type'], 'string_too_long')
+            self.assertEqual(errors[0]['loc'], expected_location)
+            response_body = response.text
+            self.assertFalse(marker in response_body)
+            self.assertFalse(tail in response_body)
+            self.assertEqual(self.store.profiles(), [])
+            with self.store.engine.connect() as connection:
+                self.assertEqual(connection.execute(select(m.profile_versions)).all(), [])
+
+        valid = dict(PROFILE,
+                     contact={'first_name': 'Synthetic Example'},
+                     facts=[dict(id='synthetic', kind='skill', text='Synthetic skill entry',
+                                 source='Manual entry', confidence=100,
+                                 verified=False, user_approved=False)])
+        accepted = self.put_profile(valid)
+        self.assertEqual(accepted.status_code, 200)
+        saved = self.client.get('/profiles/fixture').json()
+        self.assertEqual(saved['contact']['first_name'], 'Synthetic Example')
+        self.assertEqual(saved['facts'][0]['text'], 'Synthetic skill entry')
+
     def test_complete_career_profile_survives_restart_without_approving_answers(self):
         contact = dict(first_name='Alex', middle_name='Q', last_name='Example', preferred_name='Al',
                        phones=['+1 202 555 0142'], city='Tulsa', state='OK', postal_code='74101',
