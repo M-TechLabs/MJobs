@@ -214,6 +214,126 @@ class AnswerMatchingApiSustain220Tests(unittest.TestCase):
         )
         self.assertNotIn("synthetic only", response.text)
 
+    def test_work_authorization_paraphrases_route_to_explicit_review_only(self):
+        self.store.answers = [approved_answer(
+            "authorization", "Are you authorized to work in the US?", "true",
+        )]
+        response = self.client.post(self.url, json={
+            "question": "Are you legally authorized for employment in the United States?",
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body["review_gate"]["review_required"])
+        self.assertEqual(body["review_gate"]["reason"], "SENSITIVE_QUESTION")
+        self.assertEqual(body["candidates"], [])
+        self.assertNotIn('"true"', response.text)
+
+    def test_explicit_authorization_values_never_become_similarity_answers(self):
+        question = "Are you authorized to work in the US?"
+        for value in ("true", "false", "unknown"):
+            with self.subTest(value=value):
+                self.store.answers = [approved_answer("auth", question, value)]
+                response = self.client.post(self.url, json={"question": question})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertTrue(response.json()["review_gate"]["review_required"])
+                self.assertEqual(response.json()["candidates"], [])
+                self.assertNotIn(f'"text":"{value}"', response.text)
+
+    def test_missing_and_explicit_false_both_require_review_without_disclosure(self):
+        question = "Are you authorized to work in the US?"
+        cases = (
+            ("missing", []),
+            ("explicit-false", [approved_answer("auth-false", question, "false")]),
+        )
+        for label, answers in cases:
+            with self.subTest(value=label):
+                self.store.answers = answers
+                response = self.client.post(self.url, json={"question": question})
+                self.assertEqual(response.status_code, 200, response.text)
+                body = response.json()
+                self.assertTrue(body["review_gate"]["review_required"])
+                self.assertEqual(body["review_gate"]["reason"], "SENSITIVE_QUESTION")
+                self.assertEqual(body["candidates"], [])
+                self.assertNotIn('"false"', response.text)
+
+    def test_negated_authorization_question_remains_review_gated(self):
+        question = "Are you not authorized to work in the US?"
+        self.store.answers = [approved_answer(
+            "positive-auth", "Are you authorized to work in the US?", "true",
+        )]
+        response = self.client.post(self.url, json={"question": question})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["review_gate"]["review_required"])
+        self.assertEqual(response.json()["review_gate"]["reason"], "SENSITIVE_QUESTION")
+        self.assertEqual(response.json()["candidates"], [])
+        self.assertNotIn('"true"', response.text)
+
+    def test_country_mismatch_does_not_match_authorization_value(self):
+        self.store.answers = [approved_answer(
+            "canada-auth", "Are you authorized to work in Canada?", "true",
+        )]
+        response = self.client.post(self.url, json={
+            "question": "Are you authorized to work in the US?",
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["review_gate"]["review_required"])
+        self.assertEqual(response.json()["candidates"], [])
+        self.assertNotIn('"true"', response.text)
+
+    def test_edited_authorization_value_rejects_stale_fingerprint(self):
+        question = "Are you authorized to work in the US?"
+        self.store.answers = [approved_answer("auth", question, "true")]
+        initial = self.client.post(self.url, json={"question": question})
+        self.assertEqual(initial.status_code, 200, initial.text)
+        old_fingerprint = initial.json()["review_gate"]["fingerprint"]
+        self.store.answers = [approved_answer("auth", question, "false")]
+
+        stale = self.client.post(self.url, json={
+            "question": question,
+            "expected_fingerprint": old_fingerprint,
+        })
+        self.assertEqual(stale.status_code, 200, stale.text)
+        self.assertTrue(stale.json()["review_gate"]["review_required"])
+        self.assertEqual(stale.json()["review_gate"]["reason"], "CHANGED_ANSWER")
+        self.assertEqual(stale.json()["candidates"], [])
+        self.assertNotIn('"false"', stale.text)
+
+    def test_conflicting_authorization_values_stay_review_required(self):
+        question = "Are you authorized to work in the US?"
+        self.store.answers = [
+            approved_answer("auth-yes", question, "true"),
+            approved_answer("auth-no", "Are you legally authorized for employment in the United States?", "false"),
+        ]
+        response = self.client.post(self.url, json={"question": question})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["review_gate"]["review_required"])
+        self.assertEqual(response.json()["candidates"], [])
+        self.assertNotIn('"true"', response.text)
+        self.assertNotIn('"false"', response.text)
+
+    def test_sponsorship_is_not_work_authorization_and_remains_rejected(self):
+        response = self.client.post(self.url, json={
+            "question": "Will you now or in the future require sponsorship?",
+        })
+        self.assertEqual(response.status_code, 422, response.text)
+
+    def test_other_legal_prompts_route_to_human_review_without_answer_values(self):
+        cases = (
+            ("sponsorship", "Will you now or in the future require sponsorship?"),
+            ("conflict", "Do you have any conflict of interest to disclose?"),
+            ("non-compete", "Are you subject to a non-compete obligation?"),
+            ("salary", "What are your salary expectations?"),
+        )
+        for label, question in cases:
+            with self.subTest(category=label):
+                response = self.client.post(self.url, json={"question": question})
+                self.assertEqual(response.status_code, 422, response.text)
+                detail = response.json()["detail"]
+                self.assertEqual(detail["code"], "ANSWER_MATCH_SENSITIVE_QUESTION")
+                self.assertTrue(detail["review_gate"]["review_required"])
+                self.assertEqual(detail["review_gate"]["reason"], "SENSITIVE_QUESTION")
+                self.assertNotIn("synthetic", response.text)
+
     def test_invalid_payload_and_cross_profile_access_fail_closed(self):
         invalid = self.client.post(self.url, json={"question": " "})
         self.assertEqual(invalid.status_code, 422, invalid.text)

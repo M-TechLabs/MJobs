@@ -4,6 +4,16 @@ Provider implementations live behind the provider-neutral contract in `services/
 
 ## Remote transport boundary
 
+AI provider request rates can be bounded process-locally with the optional
+environment settings `MJOBS_AI_RATE_LIMIT_GLOBAL`,
+`MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE`, `MJOBS_AI_RATE_LIMIT_AZURE_OPENAI`,
+and `MJOBS_AI_RATE_WINDOW_SECONDS`. Limits are positive integers and the window
+is a positive finite number of seconds; invalid values fail closed when the
+shared telemetry engine is initialized. Unset limits preserve legacy unlimited
+rate behavior. An admitted request reserves capacity atomically, commits it
+immediately before transport dispatch, and releases the reservation if cancelled
+or expired before dispatch. These limits apply independently in each process.
+
 OpenAI, OpenAI-compatible and Azure OpenAI endpoints require HTTPS for remote
 hosts. Plain HTTP is allowed only for literal loopback IPs, such as
 `127.0.0.1` or `[::1]`; hostnames (including `localhost`), private LAN addresses
@@ -36,3 +46,16 @@ Legacy and runtime-configured plans preserve their existing transport settings.
 Preview/history expose only the source and fixed destination. Synthetic tests
 exercise the actual router/adapter and a separate worker process; live inference
 and paid calls remain unverified and are never part of automated tests.
+
+Optional process-local estimated-spend controls use JSON object settings
+`MJOBS_AI_TASK_BUDGETS_USD` and `MJOBS_AI_PROVIDER_BUDGETS_USD` (task/provider
+name to positive USD ceiling) plus `MJOBS_AI_BUDGET_WARNING_THRESHOLD` (finite
+fraction strictly between zero and one, default `0.8`). Warnings are advisory;
+ceilings reject the next call before transport. Unavailable cost provenance
+under a scoped budget stops further calls in that scope instead of counting
+unknown as zero. Each actual fallback request is charged once to its task and
+provider scopes; the totals are not added together as a second charge. These
+controls are process-local estimates and reset when the process restarts.
+Stops apply to spend already recorded by the engine; requests admitted concurrently
+before that spend is recorded can overshoot a ceiling. These estimates do not
+reserve a maximum possible provider charge and do not guarantee a hard spend cap.

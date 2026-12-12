@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-12T19:04:42Z",
+  "record_type": "local_rechecks",
+  "repository": "MulattoTech/MJobs",
+  "source": {
+    "base_sha": "95073e5af56058286a5f12f9c06358ef41ff41f5",
+    "tested_sha": "95073e5af56058286a5f12f9c06358ef41ff41f5",
+    "tested_tree": "ecb8b7cacc432519e6dc051a31ee4c9760c3e74d",
+    "branch": "WITHHELD (machine-local scratch branch identifier)",
+    "environment": "Windows; CPython 3.12.10 64-bit; pytest; executable normalized to python -B; no network or service access used",
+    "executable_normalization": "The absolute Python interpreter path was normalized to the portable invocation python -B; the CPython version and command arguments are retained.",
+    "source_files_sha256": {
+      "tests/unit/test_matching_requirements_sustain_219.py": "6f3067b7b37ceb65586682d52ba70a1ae5d277a7881e09c187de33ac7b8c31c8",
+      "tests/unit/test_document_fact_trace_sustain_270.py": "267c5a00fcfd3ee786b86e557f7825c380d21a159c36e939f55d3aacd1ac51ff",
+      "tests/unit/test_email_notification_provider.py": "89ca24388d193b92c0d7b14b24d5e4a25800e45c0e2e4686b21ce300bd0b6c4c",
+      "tests/unit/test_slack_notification_provider.py": "5b34bf179b55471ff1f8f676ae26a7d06761f5437ec9cc4acbaE73994f453d62",
+      "tests/unit/test_slack_provider.py": "bda69c7d6abaeda32978e27b25c7dfaE5721607b6854060ad172f5c0adc43af4"
+    }
+  },
+  "requirements": [
+    {
+      "requirement_id": "MJ-REQ-218",
+      "issue": "https://github.com/MulattoTech/MJobs/issues/219",
+      "coverage": "The exact matching unit module was collected and executed: 9 cases covering missing required/preferred skills, unverified required skills, remote and salary mismatch, seniority mismatch, education required/preferred, and incomplete preferred degrees.",
+      "result": "PASS for the selected 9 local cases",
+      "not_tested": ["All matching behavior outside the named module and cases", "Whole-requirement independent review or hosted exact-head evidence"]
+    },
+    {
+      "requirement_id": "MJ-REQ-269",
+      "issue": "https://github.com/MulattoTech/MJobs/issues/270",
+      "coverage": "The exact document fact trace unit module was collected and executed: 7 cases covering missing/foreign/detached fact identity, missing caller provenance, deterministic bounded serialization without raw text, and tampered approval provenance.",
+      "result": "PASS for the selected 7 local cases",
+      "not_tested": ["Integration and browser document generation/history flows", "Live model quality", "Whole-requirement independent review or hosted exact-head evidence"]
+    },
+    {
+      "requirement_id": "MJ-REQ-204.N01",
+      "parent_requirement": "MJ-REQ-204",
+      "issue": "https://github.com/MulattoTech/MJobs/issues/362",
+      "coverage": "Offline email notification provider unit tests ran with test doubles as part of the combined selection.",
+      "result": "PASS for the selected local provider tests",
+      "not_tested": ["Real SMTP delivery or inbox receipt", "Live credentials/configuration or deployment", "Parent MJ-REQ-204 acceptance"]
+    },
+    {
+      "requirement_id": "MJ-REQ-204.N04",
+      "parent_requirement": "MJ-REQ-204",
+      "issue": "https://github.com/MulattoTech/MJobs/issues/365",
+      "coverage": "Offline Slack provider unit tests ran with test doubles as part of the combined selection.",
+      "result": "PASS for the selected local provider tests",
+      "not_tested": ["Real Slack network delivery or recipient receipt", "Live credentials/configuration or deployment", "Parent MJ-REQ-204 acceptance"]
+    }
+  ],
+  "validation": [
+    {
+      "command": "python -B -m pytest -p no:cacheprovider tests/unit/test_matching_requirements_sustain_219.py tests/unit/test_document_fact_trace_sustain_270.py tests/unit/test_email_notification_provider.py tests/unit/test_slack_notification_provider.py tests/unit/test_slack_provider.py -q",
+      "result": "PASS",
+      "summary": "91 passed, 0 failed, 0 skipped, 0 errors in 2.66s; no live network, real messages, or external writes."
+    },
+    {
+      "command": "python -B -m pytest -p no:cacheprovider --collect-only -q tests/unit/test_matching_requirements_sustain_219.py tests/unit/test_document_fact_trace_sustain_270.py",
+      "result": "PASS",
+      "summary": "Exactly 16 tests collected: 9 matching and 7 document fact trace cases."
+    },
+    {
+      "command": "gh run view 40263302872 --json databaseId,headSha,status,conclusion,url",
+      "result": "OBSERVED",
+      "summary": "Run 40263302872 completed successfully at head a46454d223167329287e6d74f4fc7d810dd2742e; artifact count was not exposed by this gh view query. This historical run is not evidence for the local tested revision."
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS"
+    }
+  ],
+  "historical_vs_current": "Current observations are limited to the local test commands above. The no-artifacts observation for run 40263302872 is historical context supplied for this assignment and is not recast as a current provider failure or as evidence for this tested revision.",
+  "integration_owner_substitutions": [
+    "Replace any prior tested_sha, tested_tree, branch, test-path identities and test-source hashes with the values in this receipt when citing these local rechecks.",
+    "Keep run 40263302872's head a46454d223167329287e6d74f4fc7d810dd2742e and its artifact limitation attached to that historical run; do not cite it as validation of 95073e5.",
+    "Retain real email/Slack delivery and receipt as NOT_RUN; these tests used offline test doubles.",
+    "Do not promote parent MJ-REQ-204 from these provider unit tests or change acceptance matrices/ledgers from this receipt."
+  ]
+}

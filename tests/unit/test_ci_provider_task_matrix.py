@@ -68,6 +68,15 @@ class ProviderTaskMatrixTests(unittest.TestCase):
                 change(value)
                 self.assert_invalid(value, code)
 
+    def test_missing_task_rows_report_sorted_task_ids(self):
+        value = deepcopy(self.original)
+        omitted = {"job_parsing", "company_summarization", "cover_letters"}
+        value["tasks"] = [row for row in value["tasks"] if row["task"] not in omitted]
+        with self.assertRaises(MatrixError) as error:
+            validate_matrix(value)
+        self.assertEqual(str(error.exception), "MATRIX_TASK_COVERAGE_INCOMPLETE")
+        self.assertEqual(error.exception.details["task_ids"], sorted(omitted))
+
     def test_prompt_target_source_and_fixture_mismatch_fails_closed(self):
         cases = (
             (1, lambda row: row.update(prompt_origin="caller_fixture"),
@@ -191,6 +200,33 @@ class ProviderTaskMatrixTests(unittest.TestCase):
                 "schema_version": 1, "status": "ERROR", "error_code": "MATRIX_INPUT_INVALID",
             })
             self.assertNotIn("PRIVATE_FIXTURE", failure.read_text(encoding="utf-8"))
+
+    def test_missing_pair_receipt_names_exact_scope_and_missing_pair_ids(self):
+        with tempfile.TemporaryDirectory(prefix="mjobs-matrix-fixture-") as root:
+            folder = Path(root)
+            matrix = folder / "matrix.json"
+            output = folder / "receipt.json"
+            value = deepcopy(self.original)
+            value["combinations"].pop()
+            matrix.write_text(json.dumps(value), encoding="utf-8")
+            self.assertEqual(main(["--matrix", str(matrix), "--output", str(output)]), 2)
+            receipt = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(receipt["scope"], "declared_enabled_providers_x_declared_tasks")
+            self.assertEqual(receipt["missing_pairs"], [{
+                "provider": value["providers"][-1], "task": value["tasks"][-1]["task"],
+            }])
+
+    def test_prompt_and_schema_failures_name_the_affected_task(self):
+        for mutate in (
+            lambda value: value["tasks"][0].update(schema="text"),
+            lambda value: value["tasks"][0].update(prompt_origin="caller_fixture"),
+        ):
+            with self.subTest(mutate=mutate):
+                value = deepcopy(self.original)
+                mutate(value)
+                with self.assertRaises(MatrixError) as error:
+                    validate_matrix(value)
+                self.assertEqual(error.exception.details["task_ids"], ["job_parsing"])
 
 
 if __name__ == "__main__":

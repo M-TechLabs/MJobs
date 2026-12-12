@@ -6,12 +6,14 @@ import socketserver
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from cli import verify_readiness as cli
 from cli.verification_checks import CHECKS, DRY_RUN_CHECKS, new_report, validate_report
+from services.ai.providers import transport
 
 
 REVISION = "a" * 40
@@ -234,15 +236,52 @@ def test_runtime_body_is_bounded_and_compressed_bodies_are_not_decompressed(monk
         assert body.chunks == 0
 
 
+@pytest.mark.parametrize("setup_seconds, expected_ready", [(.125, True), (.25, False)])
+def test_client_setup_consumes_the_absolute_runtime_budget(monkeypatch, setup_seconds, expected_ready):
+    now = 100.0
+    clock = SimpleNamespace(monotonic=lambda: now)
+    monkeypatch.setattr(cli, "time", clock)
+    monkeypatch.setattr(transport, "time", clock)
+    requests = []
+
+    def respond(request):
+        requests.append(request.url.path)
+        return json_stream(ready_payload())
+
+    client = httpx.Client(base_url="http://127.0.0.1:18801", transport=httpx.MockTransport(respond))
+
+    def construct(**kwargs):
+        nonlocal now
+        assert kwargs["timeout"] == .25
+        now += setup_seconds
+        return client
+
+    monkeypatch.setattr(cli.httpx, "Client", construct)
+    result = cli.collect_readiness("http://127.0.0.1:18801", timeout=.25)
+    assert client.is_closed
+    assert requests == (["/readiness"] if expected_ready else [])
+    assert result["ready"] is expected_ready
+
+
 @pytest.mark.parametrize("phase", ["headers", "body"])
-def test_real_slow_drip_is_stopped_by_absolute_runtime_deadline(phase):
+def test_real_slow_drip_is_stopped_by_absolute_runtime_deadline(monkeypatch, phase):
     release = threading.Event()
     connected = threading.Event()
+    dripped = threading.Event()
+    headers_received = threading.Event()
+
+    # Preload the CA bundle before timing the socket. Keep the real client,
+    # its per-request timeout, and the production guard on a fresh transport.
+    network = httpx.HTTPTransport(trust_env=False)
+    client = httpx.Client
+    monkeypatch.setattr(cli.httpx, "Client", lambda **kwargs: client(
+        **kwargs, transport=network, event_hooks={"response": [lambda response: headers_received.set()]}))
 
     class Handler(socketserver.BaseRequestHandler):
         def handle(self):
             self.request.settimeout(2)
-            self.request.recv(4096)
+            if not self.request.recv(4096):
+                return
             connected.set()
             prefix = (b"HTTP/1.1 200 OK\r\nX-Slow: " if phase == "headers" else
                       b"HTTP/1.1 200 OK\r\nContent-Length: 9999\r\n\r\n{")
@@ -250,6 +289,7 @@ def test_real_slow_drip_is_stopped_by_absolute_runtime_deadline(phase):
                 self.request.sendall(prefix)
                 while not release.wait(.02):
                     self.request.sendall(b" ")
+                    dripped.set()
             except OSError:
                 pass
 
@@ -264,9 +304,12 @@ def test_real_slow_drip_is_stopped_by_absolute_runtime_deadline(phase):
             result = cli.collect_readiness(f"http://127.0.0.1:{server.server_address[1]}", timeout=.25)
             elapsed = time.monotonic() - started
             assert connected.is_set(), "fixture did not reach the measured transport phase"
+            assert dripped.is_set(), "server never sent a continuation byte"
+            assert headers_received.is_set() == (phase == "body")
             assert elapsed < 1.0, (phase, elapsed)
             assert not result["ready"]
-            assert not any(t.name == "mjobs-request-deadline" for t in threading.enumerate())
+            assert not any(t.name in ("mjobs-request-deadline", "mjobs-request-clock")
+                           for t in threading.enumerate())
         finally:
             release.set()
             server.shutdown()

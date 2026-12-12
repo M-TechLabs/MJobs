@@ -6,6 +6,7 @@ from sqlalchemy import select
 from packages.persistence import models as m
 from services.ai.consumer import AIJobInput
 from services.ai.cost_controls import CandidateScore
+from services.ai.usage_receipt import project_usage_receipts
 from services.discovery.jobs_query_policy import resolve_jobs_query
 from services.discovery.matching import build_explanation
 from services.matching.selected_search_scoring import compose_selected_search_match
@@ -110,6 +111,10 @@ def evaluation_history(store, profile_id, limit=20, *, run_id=None):
     """Expose provenance from the already durable private snapshot, owner scoped.
 
     Legacy runs without a batch/scope remain readable as profile-wide results.
+    Usage receipts describe only completed candidate attempts persisted with a
+    completed evaluation run. Failed or interrupted CALL_STARTED operations
+    remain visible through operation status, are excluded from this history,
+    and may have unknown provider spend; no estimate is synthesized for them.
     No criteria or candidate text leaks through generic operation metadata.
     """
     from services.ai.provider_credentials import public_access
@@ -128,6 +133,9 @@ def evaluation_history(store, profile_id, limit=20, *, run_id=None):
         snapshot = batch.get('snapshot', {})
         candidates = {row['job_id']: row for row in snapshot.get('candidates', [])}
         run['provider_access'] = public_access(snapshot.get('provider_binding'))
+        usage = project_usage_receipts(batch.get('candidate_states', {}))
+        if usage['attempt_count']:
+            run['usage'] = usage
         run['search_scope'] = snapshot.get('search_scope')
         run['scoring_basis'] = snapshot.get('scoring_basis')
         for item in run['evaluations']:

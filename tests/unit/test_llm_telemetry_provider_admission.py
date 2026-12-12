@@ -9,7 +9,7 @@ from unittest.mock import patch
 import httpx
 
 from services.ai.providers import AIProviderError, AzureOpenAIProvider, OpenAICompatibleProvider
-from services.ai.telemetry import LLMTelemetryEngine
+from services.ai.telemetry import AIBudgetExceededError, AIRequestRateLimitError, LLMTelemetryEngine
 
 
 class ProviderTelemetryAdmissionTests(unittest.TestCase):
@@ -18,6 +18,186 @@ class ProviderTelemetryAdmissionTests(unittest.TestCase):
             (OpenAICompatibleProvider, "services.ai.providers.openai_compatible"),
             (AzureOpenAIProvider, "services.ai.providers.azure_openai"),
         )
+
+    def test_rate_cap_is_applied_before_provider_transport_and_window_resets(self):
+        requests = []
+        now = [10.0]
+        engine = LLMTelemetryEngine(
+            global_request_rate_limit=3,
+            provider_request_rate_limits={"openai-compatible": 1},
+            rate_window_seconds=5,
+            budget_ceiling_usd=None,
+        )
+        provider = OpenAICompatibleProvider(client_factory=lambda **kw: httpx.Client(
+            transport=httpx.MockTransport(
+                lambda req: requests.append(req) or httpx.Response(200, json={
+                    "choices": [{"message": {"content": "ok"}}]
+                })
+            ), **kw
+        ))
+        with patch("services.ai.telemetry.time.monotonic", side_effect=lambda: now[0]), patch(
+            "services.ai.providers.openai_compatible.get_default_telemetry_engine", return_value=engine
+        ):
+            self.assertEqual(provider.generate(task="score", model="gpt-4o", prompt="safe", timeout_seconds=1), "ok")
+            with self.assertRaises(AIProviderError) as error:
+                provider.generate(task="score", model="gpt-4o", prompt="safe", timeout_seconds=1)
+            self.assertEqual(error.exception.code, "AI_PROVIDER_RATE_LIMIT")
+            self.assertEqual(len(requests), 1)
+            now[0] += 5
+            self.assertEqual(provider.generate(task="score", model="gpt-4o", prompt="safe", timeout_seconds=1), "ok")
+        self.assertEqual(len(requests), 2)
+        rejected = engine.get_summary()["recent_attempts"][1]
+        self.assertEqual(rejected["status"], "RATE_LIMITED")
+        self.assertFalse(rejected["request_sent"])
+
+    def test_global_rate_cap_allows_independent_provider_until_global_limit(self):
+        now = [1.0]
+        engine = LLMTelemetryEngine(global_request_rate_limit=1, rate_window_seconds=10, budget_ceiling_usd=None)
+        with patch("services.ai.telemetry.time.monotonic", side_effect=lambda: now[0]):
+            with engine.acquire_slot("one"):
+                engine.mark_request_sent()
+            with self.assertRaises(AIRequestRateLimitError) as error:
+                with engine.acquire_slot("two"):
+                    pass
+        self.assertEqual(str(error.exception), "AI_PROVIDER_RATE_LIMIT")
+
+    def test_rate_limited_providers_do_not_construct_or_send_transport(self):
+        for provider_type, module in self._cases():
+            with self.subTest(provider=provider_type.name):
+                engine = LLMTelemetryEngine(
+                    provider_request_rate_limits={provider_type.name: 1},
+                    rate_window_seconds=30,
+                    budget_ceiling_usd=None,
+                )
+                transport_calls = []
+                provider = provider_type(client_factory=lambda **kwargs: transport_calls.append(kwargs))
+                with engine.acquire_slot(provider_type.name):
+                    engine.mark_request_sent()
+                with patch(f"{module}.get_default_telemetry_engine", return_value=engine):
+                    with self.assertRaises(AIProviderError) as error:
+                        provider.generate(
+                            task="scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1
+                        )
+                self.assertEqual(error.exception.code, "AI_PROVIDER_RATE_LIMIT")
+                self.assertEqual(transport_calls, [])
+
+    def test_task_provider_budget_warning_independence_and_unknown_cost_stop(self):
+        engine = LLMTelemetryEngine(
+            task_budget_ceilings_usd={"scoring": 1.0},
+            provider_budget_ceilings_usd={"openai-compatible": 0.5},
+            budget_warning_threshold=0.2,
+            budget_ceiling_usd=None,
+        )
+        engine.record_attempt(task="scoring", provider="openai-compatible", model="gpt-4o",
+                              latency_ms=1, status="SUCCESS", prompt_tokens=100_000,
+                              completion_tokens=0)
+        self.assertTrue(engine.budget_warning_triggered_for(task="scoring", provider="other"))
+        # Task ceiling is independent: another provider may proceed.
+        with engine.acquire_slot("other", "scoring"):
+            pass
+        # Unknown cost under a provider cap blocks further spending instead of
+        # treating unavailable metadata as a zero-dollar call.
+        engine.record_attempt(task="other", provider="openai-compatible", model="unknown-alias",
+                              latency_ms=1, status="SUCCESS", prompt_tokens=1, completion_tokens=1)
+        with self.assertRaises(AIBudgetExceededError):
+            with engine.acquire_slot("openai-compatible", "other"):
+                pass
+
+    def test_exhausted_task_budget_stops_real_provider_call_before_transport(self):
+        sent = []
+        engine = LLMTelemetryEngine(
+            task_budget_ceilings_usd={"scoring": 0.1},
+            budget_warning_threshold=0.5,
+            budget_ceiling_usd=None,
+        )
+        provider = OpenAICompatibleProvider(client_factory=lambda **kw: httpx.Client(
+            transport=httpx.MockTransport(lambda req: sent.append(req) or httpx.Response(200, json={
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 100_000, "completion_tokens": 0},
+            })), **kw
+        ))
+        with patch("services.ai.providers.openai_compatible.get_default_telemetry_engine", return_value=engine):
+            self.assertEqual(provider.generate(task="scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1), "ok")
+            self.assertTrue(engine.budget_warning_triggered_for(task="scoring", provider=provider.name))
+            with self.assertRaises(AIProviderError) as error:
+                provider.generate(task="scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1)
+        self.assertEqual(error.exception.code, "AI_PROVIDER_BUDGET_EXCEEDED")
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(engine.get_summary()["total_cost_usd"], 0.25)
+        summary = engine.get_summary()
+        self.assertTrue(summary["by_task"]["scoring"]["budget_warning_triggered"])
+        self.assertEqual(summary["by_task"]["scoring"]["budget_spend_usd"], 0.25)
+        self.assertEqual(summary["by_task"]["scoring"]["budget_cost_status"], "KNOWN")
+
+    def test_summary_exposes_scoped_warning_boundaries_unknown_and_disabled(self):
+        engine = LLMTelemetryEngine(
+            task_budget_ceilings_usd={"task-a": 1.0},
+            provider_budget_ceilings_usd={"provider-a": 1.0},
+            budget_warning_threshold=0.5,
+            budget_ceiling_usd=None,
+        )
+        engine.record_attempt(task="task-a", provider="provider-a", model="gpt-4o",
+                              latency_ms=1, status="SUCCESS", prompt_tokens=100_000, completion_tokens=0)
+        below = engine.get_summary()
+        self.assertFalse(below["budget_warning_triggered"])
+        self.assertFalse(below["by_task"]["task-a"]["budget_warning_triggered"])
+        engine.record_attempt(task="task-a", provider="provider-a", model="gpt-4o",
+                              latency_ms=1, status="SUCCESS", prompt_tokens=100_000, completion_tokens=0)
+        at_threshold = engine.get_summary()
+        self.assertTrue(at_threshold["by_task"]["task-a"]["budget_warning_triggered"])
+        self.assertTrue(at_threshold["by_provider"]["provider-a"]["budget_warning_triggered"])
+        engine.record_attempt(task="task-a", provider="provider-a", model="gpt-4o",
+                              latency_ms=1, status="SUCCESS", prompt_tokens=100_000, completion_tokens=0)
+        self.assertEqual(engine.get_summary()["by_task"]["task-a"]["budget_spend_usd"], 0.75)
+        engine.record_attempt(task="unrelated", provider="unrelated", model="gpt-4o",
+                              latency_ms=1, status="SUCCESS", prompt_tokens=300_000, completion_tokens=0)
+        over = engine.get_summary()
+        self.assertIsNone(over["by_task"]["unrelated"]["budget_ceiling_usd"])
+        self.assertFalse(over["by_task"]["unrelated"]["budget_warning_triggered"])
+        self.assertTrue(over["by_task"]["task-a"]["budget_warning_triggered"])
+        unknown = LLMTelemetryEngine(task_budget_ceilings_usd={"task-a": 2}, budget_ceiling_usd=None)
+        unknown.record_attempt(task="task-a", provider="provider-a", model="alias-private",
+                               latency_ms=1, status="SUCCESS", prompt_tokens=1, completion_tokens=1)
+        report = unknown.get_summary()["by_task"]["task-a"]
+        self.assertEqual(report["budget_spend_usd"], 0.0)
+        self.assertEqual(report["budget_cost_status"], "UNKNOWN")
+        disabled = LLMTelemetryEngine(budget_ceiling_usd=None).get_summary()
+        self.assertFalse(disabled["budget_warning_triggered"])
+
+    def test_overlapping_admitted_calls_can_overshoot_until_spend_is_recorded(self):
+        import threading
+        engine = LLMTelemetryEngine(
+            task_budget_ceilings_usd={"scoring": 0.1}, budget_ceiling_usd=None
+        )
+        barrier = threading.Barrier(2)
+        failures = []
+
+        def admitted_call():
+            try:
+                with engine.acquire_slot("p", "scoring"):
+                    engine.mark_request_sent()
+                    barrier.wait(timeout=2)
+            except Exception as error:
+                failures.append(error)
+
+        workers = [threading.Thread(target=admitted_call) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=3)
+        self.assertEqual(failures, [])
+        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        for _ in range(2):
+            engine.record_attempt(task="scoring", provider="p", model="gpt-4o",
+                                  latency_ms=1, status="SUCCESS", prompt_tokens=100_000,
+                                  completion_tokens=0)
+        report = engine.get_summary()
+        self.assertEqual(report["by_task"]["scoring"]["budget_spend_usd"], 0.5)
+        with self.assertRaises(AIBudgetExceededError):
+            with engine.acquire_slot("p", "scoring"):
+                pass
+        restarted = LLMTelemetryEngine(task_budget_ceilings_usd={"scoring": 0.1}, budget_ceiling_usd=None)
+        self.assertEqual(restarted.get_summary()["by_task"]["scoring"]["budget_spend_usd"], 0.0)
 
     def test_provider_cap_blocks_transport_and_records_rejection(self):
         for provider_type, module in self._cases():

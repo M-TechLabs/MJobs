@@ -118,6 +118,16 @@ def _stored_contributions(components: Any, resolution) -> list[dict]:
 
     profile = resolution.profile
     if profile is None:
+        # Legacy writers may name their own source for the skills baseline.
+        # UNKNOWN cannot substantiate a scored contribution.
+        if result and (
+            len(result) != 1
+            or result[0]["dimension"] != "skills"
+            or result[0]["weight"] != 100
+            or result[0]["raw_score"] is None
+            or result[0]["provenance"]["source"].casefold() == "unknown"
+        ):
+            _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
         return result
 
     expected_weights = dict(profile["weights"])
@@ -220,6 +230,11 @@ def _validate_current_evidence(job: Any, profile: dict, criteria: Any, match: An
     current_by_dimension = {
         row["dimension"]: row for row in current["scoring_contributions"]
     }
+    # The scorer includes the skills fallback when every signal is unknown.
+    # Disabled dimensions never produce reasons, even when they add zero points.
+    if (match["score"] != current["score"]
+            or stored_by_dimension.keys() - current_by_dimension.keys()):
+        _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
     fields = ("weight", "raw_score", "weighted_contribution", "explanation", "provenance")
     for dimension, expected in current_by_dimension.items():
         saved = stored_by_dimension.get(dimension)

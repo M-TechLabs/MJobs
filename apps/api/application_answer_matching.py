@@ -8,6 +8,7 @@ from fastapi import APIRouter, Body, HTTPException
 from sqlalchemy.exc import NoResultFound
 
 from services.answers.review import assess_answer_review, is_review_sensitive_question
+from services.answers.explicit_value_policy import recognize_explicit_question
 from services.career_profile.story_bank import StoryBankError, list_stories
 from services.documents import answers as answer_service
 from services.documents.tailor import target_fingerprint
@@ -168,7 +169,8 @@ def create_application_answer_matching_router(store) -> APIRouter:
                      or re.fullmatch(r"[0-9a-f]{64}", payload["expected_fingerprint"]) is None)):
             raise HTTPException(422, {"code": "ANSWER_MATCH_INVALID_REVIEW_FINGERPRINT"})
         question = payload["question"].strip()
-        if is_review_sensitive_question(question):
+        explicit_question = recognize_explicit_question(question)
+        if is_review_sensitive_question(question) and explicit_question is None:
             raise HTTPException(422, {
                 "code": "ANSWER_MATCH_SENSITIVE_QUESTION",
                 "review_gate": {

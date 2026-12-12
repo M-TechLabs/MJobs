@@ -21,9 +21,48 @@ from services.ai.providers import (
     create_provider,
 )
 from services.ai.telemetry import get_default_telemetry_engine
+import services.ai.telemetry as ai_telemetry
 
 
 class AIProvidersFactoryTests(unittest.TestCase):
+    def test_runtime_rate_settings_configure_shared_provider_engine(self):
+        settings = {
+            "MJOBS_AI_RATE_LIMIT_GLOBAL": "3",
+            "MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE": "2",
+            "MJOBS_AI_RATE_LIMIT_AZURE_OPENAI": "1",
+            "MJOBS_AI_RATE_WINDOW_SECONDS": "12.5",
+        }
+        with patch.dict("os.environ", settings, clear=False), patch.object(ai_telemetry, "_DEFAULT_ENGINE", None):
+            compatible = create_provider("openai-compatible")
+            azure = create_provider("azure-openai")
+            engine = get_default_telemetry_engine()
+            self.assertIsNot(compatible, azure)
+            self.assertIs(engine, get_default_telemetry_engine())
+            self.assertEqual(engine.global_request_rate_limit, 3)
+            self.assertEqual(engine.provider_request_rate_limits, {"openai-compatible": 2, "azure-openai": 1})
+            self.assertEqual(engine.rate_window_seconds, 12.5)
+
+    def test_invalid_runtime_rate_setting_fails_closed(self):
+        with patch.dict("os.environ", {"MJOBS_AI_RATE_LIMIT_GLOBAL": "0"}, clear=False), patch.object(ai_telemetry, "_DEFAULT_ENGINE", None):
+            with self.assertRaisesRegex(ValueError, "MJOBS_AI_RATE_LIMIT_GLOBAL"):
+                get_default_telemetry_engine()
+
+    def test_runtime_budget_settings_validate_and_configure_shared_engine(self):
+        settings = {
+            "MJOBS_AI_TASK_BUDGETS_USD": '{"scoring": 1.25}',
+            "MJOBS_AI_PROVIDER_BUDGETS_USD": '{"openai-compatible": 0.75}',
+            "MJOBS_AI_BUDGET_WARNING_THRESHOLD": "0.6",
+        }
+        with patch.dict("os.environ", settings, clear=False), patch.object(ai_telemetry, "_DEFAULT_ENGINE", None):
+            create_provider("openai-compatible")
+            engine = get_default_telemetry_engine()
+            self.assertEqual(engine.task_budget_ceilings_usd, {"scoring": 1.25})
+            self.assertEqual(engine.provider_budget_ceilings_usd, {"openai-compatible": 0.75})
+            self.assertEqual(engine.budget_warning_threshold, 0.6)
+        with patch.dict("os.environ", {"MJOBS_AI_TASK_BUDGETS_USD": '{"scoring": 0}'}, clear=False), patch.object(ai_telemetry, "_DEFAULT_ENGINE", None):
+            with self.assertRaisesRegex(ValueError, "MJOBS_AI_TASK_BUDGETS_USD"):
+                get_default_telemetry_engine()
+
     def test_factory_creates_all_supported_providers(self):
         self.assertIsInstance(create_provider("disabled"), DisabledAIProvider)
         self.assertIsInstance(create_provider("ollama"), OllamaProvider)

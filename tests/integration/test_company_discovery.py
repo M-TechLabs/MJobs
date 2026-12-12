@@ -1,5 +1,6 @@
 """Dedicated company-resolution, trigger, and flywheel acceptance."""
 from pathlib import Path
+import hashlib
 import os
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
+from services.company_discovery.requests import record_discovery_requests
 from services.company_discovery.resolution import resolve_company
 from services.company_discovery.triggers import queue_company_discovery
 from tests.integration.test_spine import PROFILE
@@ -829,6 +831,134 @@ class CompanyDiscoveryTests(unittest.TestCase):
             )
         self.assertEqual(result["status"], "ALREADY_MONITORED")
         self.assertIsNone(result["operation_id"])
+
+
+class UsefulJobDiscoveryTests(unittest.TestCase):
+    """Exercise batch admission from persisted job evidence, without a collector or worker."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.url = f"sqlite:///{(Path(directory.name) / 'admission.db').as_posix()}"
+        self.store = Store(self.url)
+        self.addCleanup(lambda: self.store.engine.dispose())
+        self.store.migrate()
+        self.store.bind_workspace_mode("PERSONAL")
+        self.store.save_profile(PROFILE)
+
+    def _seed_matched_job(self, company):
+        from services.company_discovery.domains import record_company_domain
+
+        stamp = "2026-12-01T00:00:00Z"
+        endpoint = f"https://board.example/{company}/feed"
+        url = f"https://board.example/{company}/jobs/1"
+        job_id = f"job-{company}"
+        profile = self.store.profile("fixture")
+        with self.store.engine.begin() as connection:
+            connection.execute(m.companies.insert().values(id=company, name=f"{company} Systems", domain=""))
+            connection.execute(m.company_sources.insert().values(
+                id=f"board-{company}", company_id=company, provider="rss", tenant=company,
+                endpoint=endpoint, collection_strategy="RSS", discovered_automatically=True,
+                last_success=stamp))
+            connection.execute(m.jobs.insert().values(
+                id=job_id, company_id=company, requisition="1", title="Python Engineer",
+                description="Python and SQL", skills=["Python", "SQL"], location="Remote",
+                remote_type="REMOTE", attributes={"source_resolution": {"selected_candidate_id": company}}))
+            connection.execute(m.matches.insert().values(
+                id=company, job_id=job_id, profile_id=profile["id"], profile_version=profile["version"],
+                score=95, missing=[], components={}))
+            connection.execute(m.postings.insert().values(
+                id=company, job_id=job_id, source="board", source_job_id=job_id,
+                source_url=endpoint, application_url=url, raw={}, fetched_at=stamp))
+            connection.execute(m.posting_snapshots.insert().values(
+                id=company, posting_id=company, raw={}, sha256=hashlib.sha256(b"{}").hexdigest(),
+                retrieved_at=stamp))
+            connection.execute(m.source_quality_observations.insert().values(
+                id=company, company_source_id=f"board-{company}", source_endpoint=endpoint,
+                observed_at=stamp, succeeded=True, available=True))
+            connection.execute(m.posting_value_candidates.insert().values(
+                id=company, posting_id=company, posting_snapshot_id=company,
+                company_source_id=f"board-{company}", quality_observation_id=company,
+                normalized={"attributes": {"source_endpoint": endpoint}},
+                observed_at=stamp, application_url=url))
+        record_company_domain(self.store, company, f"{company}.example",
+                              "FIRST_PARTY_JOB_LINK", ["Synthetic first-party evidence"])
+        return job_id
+
+    def _reopen(self):
+        self.store.engine.dispose()
+        self.store = Store(self.url)
+
+    def _admit(self, jobs, new_companies=()):
+        profile = self.store.profile("fixture")
+        with self.store.engine.begin() as connection:
+            record_discovery_requests(connection, jobs, profile, new_company_ids=new_companies)
+
+    def _only_pending_discovery(self):
+        with self.store.engine.connect() as connection:
+            request = connection.execute(select(m.company_discovery_requests)).mappings().one()
+            operation = connection.execute(select(m.operations)).mappings().one()
+            authorized = connection.execute(select(m.audit.c.entity_id).where(
+                m.audit.c.action == "COMPANY_DISCOVERY_REQUEST_AUTHORIZED")).scalar_one()
+        self.assertEqual(authorized, request["id"])
+        self.assertEqual(request["trigger_job_id"], "job-new")
+        self.assertEqual(request["company_id"], "new")
+        self.assertEqual(request["state"], "QUEUED")
+        self.assertEqual(request["authorization"], "VERIFIED_DOMAIN")
+        self.assertEqual(request["highest_match_score"], 95)
+        self.assertIn("PREVIOUSLY_UNSEEN_COMPANY", request["reasons"])
+        self.assertIn("HIGH_MATCH_JOB", request["reasons"])
+        self.assertEqual(operation["kind"], "COMPANY_DISCOVER")
+        self.assertEqual(operation["state"], "QUEUED")
+        self.assertEqual(operation["entity_id"], "new")
+        self.assertEqual(operation["id"], request["operation_id"])
+        self.assertEqual(operation["params"]["discovery_request_id"], request["id"])
+        self.assertEqual(operation["params"]["discovery_request_revision"], request["revision"])
+        self.assertEqual(operation["params"]["candidate"]["company_website"], "https://new.example/")
+        return request["id"], request["revision"], operation["id"]
+
+    def test_mixed_batch_queues_only_unmonitored_employer_across_restart_and_replay(self):
+        from services.company_discovery.monitoring import configure_monitoring, source_version
+        from services.company_discovery.sources import upsert_company_job_source
+        from services.discovery.search_profiles import save_search_profile
+
+        known = self._seed_matched_job("known")
+        save_search_profile(self.store, dict(
+            id="all", profile_id="fixture", name="All sources", source_ids=[]))
+        direct = upsert_company_job_source(
+            self.store, company_id="known", provider="rss", tenant_identifier="known",
+            career_url="https://known.example/careers", feed_url="https://known.example/feed",
+            collection_strategy="RSS", last_success="2026-12-01T00:00:00Z")
+        # Without an active monitor the same job qualifies, even without the new-company flag.
+        profile = self.store.profile("fixture")
+        with self.store.engine.connect() as connection:
+            record_discovery_requests(connection, [known], profile)
+            self.assertEqual(connection.execute(select(m.operations.c.entity_id)).scalar_one(), "known")
+            connection.rollback()
+        monitor = configure_monitoring(self.store, direct["id"], source_version(direct), 0, 3600)
+        self.assertTrue(monitor["enabled"])
+        new = self._seed_matched_job("new")
+        self._admit([known, new], {"new"})
+        first = self._only_pending_discovery()
+        self._reopen()
+        self.assertEqual(self._only_pending_discovery(), first)
+        self._admit([new, known])
+        self._reopen()
+        self.assertEqual(self._only_pending_discovery(), first)
+
+    def test_failed_enqueue_rolls_back_and_readmission_queues_once(self):
+        job = self._seed_matched_job("new")
+        with patch("services.company_discovery.requests.enqueue_operation",
+                   side_effect=RuntimeError("synthetic enqueue failure")) as enqueue:
+            with self.assertRaisesRegex(RuntimeError, "synthetic enqueue failure"):
+                self._admit([job], {"new"})
+            enqueue.assert_called_once()
+        self._reopen()
+        self.assertEqual(self.store.count("company_discovery_requests"), 0)
+        self.assertEqual(self.store.count("worker_operations"), 0)
+        self._admit([job], {"new"})
+        self._reopen()
+        self._only_pending_discovery()
 
 
 if __name__ == "__main__":

@@ -202,6 +202,25 @@ def rank_jobs_by_application_priority(store, profile_id: str, jobs: list[dict[st
 
     observed_now = now or datetime.now(timezone.utc)
     for row in jobs:
+        attributes = row.get("attributes")
+        attributes = attributes if isinstance(attributes, Mapping) else {}
+        lifecycle = attributes.get("lifecycle")
+        lifecycle = lifecycle if isinstance(lifecycle, Mapping) else {}
+        lifecycle_status = str(attributes.get("status", "UNKNOWN")).upper()
+        lifecycle_authority = lifecycle.get("authority")
+        recognized_authority = (
+            lifecycle_authority
+            if isinstance(lifecycle_authority, str)
+            and lifecycle_authority in {"DIRECT_EMPLOYER", "VERIFIED_ATS", "VERIFIED_EMPLOYER"}
+            else None
+        )
+        authoritative = (lifecycle_status in {"ACTIVE", "POSSIBLY_ACTIVE", "REMOVED", "EXPIRED", "FILLED", "CLOSED"}
+                         and recognized_authority is not None)
+        row["application_priority_lifecycle_evidence"] = (
+            f"Authoritative {lifecycle_status} lifecycle status ({recognized_authority})"
+            if authoritative else "Lifecycle status UNKNOWN for ordering: authoritative structured evidence unavailable."
+        )
+        row["application_priority_closed"] = authoritative and lifecycle_status in {"REMOVED", "EXPIRED", "FILLED", "CLOSED"}
         match = {"score": row.get("match_score"), "components": row.get("match_components")}
         result = explain_application_priority(
             _signals(row, match, posting_times[row["id"]], row["id"], applied,
@@ -217,6 +236,7 @@ def rank_jobs_by_application_priority(store, profile_id: str, jobs: list[dict[st
         score = row["application_priority_score"]
         match_score = row.get("match_score")
         return (
+            row["application_priority_closed"],
             score is None,
             -(score if score is not None else 0.0),
             match_score is None,

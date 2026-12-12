@@ -21,6 +21,7 @@ the 12-dimension matching components engine.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from fractions import Fraction
 from math import isfinite
 from typing import Any, Mapping, Sequence, TypedDict
 
@@ -110,7 +111,7 @@ class WeightModel:
     def __post_init__(self) -> None:
         for dim in CONFIGURABLE_DIMENSIONS:
             val = getattr(self, dim)
-            if not isinstance(val, (int, float)) or not isfinite(val) or val < 0.0:
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not isfinite(val) or val < 0.0:
                 raise ValueError(f"Weight for '{dim}' must be a non-negative finite number, got {val}")
 
     @property
@@ -122,15 +123,42 @@ class WeightModel:
 
     def normalized(self) -> "WeightModel":
         """Return a new WeightModel scaled to sum to exactly 100.0%."""
-        total = self.total_weight
-        if total <= 0:
-            raise ValueError("Cannot normalize weights with zero total weight")
-        scale = 100.0 / total
-        scaled = {dim: round(getattr(self, dim) * scale, 2) for dim in CONFIGURABLE_DIMENSIONS}
-        # Correct rounding drift on last element
-        diff = round(100.0 - sum(scaled.values()), 2)
-        scaled["title"] = round(scaled["title"] + diff, 2)
+        raw = {dim: float(getattr(self, dim)) for dim in CONFIGURABLE_DIMENSIONS}
+        scaled = _allocate_normalized_weights(
+            raw, zero_error="Cannot normalize weights with zero total weight",
+        )
         return WeightModel(**scaled)
+
+
+_NORMALIZED_TOTAL_UNITS = 10_000
+
+
+def _allocate_normalized_weights(
+    weights: Mapping[str, float],
+    *,
+    zero_error: str = "Total weight across all dimensions must be greater than zero",
+) -> dict[str, float]:
+    """Scale weights to 100.00 using exact rational largest-remainder allocation."""
+    exact_weights = {dim: Fraction(weights[dim]) for dim in CONFIGURABLE_DIMENSIONS}
+    total = sum(exact_weights.values())
+    if total <= 0:
+        raise ValueError(zero_error)
+
+    units: dict[str, int] = {}
+    remainders: list[tuple[Fraction, Fraction, int, str]] = []
+    for idx, dim in enumerate(CONFIGURABLE_DIMENSIONS):
+        exact_units = (exact_weights[dim] * _NORMALIZED_TOTAL_UNITS) / total
+        floored = exact_units.numerator // exact_units.denominator
+        units[dim] = floored
+        remainders.append((exact_units - floored, exact_weights[dim], -idx, dim))
+
+    remaining = _NORMALIZED_TOTAL_UNITS - sum(units.values())
+    if remaining > 0:
+        remainders.sort(reverse=True)
+        for _, _, _, dim in remainders[:remaining]:
+            units[dim] += 1
+
+    return {dim: units[dim] / 100.0 for dim in CONFIGURABLE_DIMENSIONS}
 
 
 def validate_weights(weights: Mapping[str, Any]) -> dict[str, float]:
@@ -157,12 +185,7 @@ def validate_weights(weights: Mapping[str, Any]) -> dict[str, float]:
 def normalize_weights(weights: Mapping[str, Any]) -> dict[str, float]:
     """Normalize input weights so their sum equals exactly 100.0."""
     valid = validate_weights(weights)
-    total = sum(valid.values())
-    scale = 100.0 / total
-    scaled = {dim: round(valid[dim] * scale, 2) for dim in CONFIGURABLE_DIMENSIONS}
-    drift = round(100.0 - sum(scaled.values()), 2)
-    scaled["title"] = round(scaled["title"] + drift, 2)
-    return scaled
+    return _allocate_normalized_weights(valid)
 
 
 def to_component_dimension_weights(

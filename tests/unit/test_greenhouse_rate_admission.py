@@ -6,6 +6,8 @@ from unittest.mock import patch
 import httpx
 
 from services.discovery.sources import greenhouse
+from services.discovery.sources.errors import SourceError
+from services.discovery.sources.lever import Lever
 from workers.operations import OperationCancelled, OperationControlUnavailable, OperationTimedOut
 
 
@@ -23,6 +25,42 @@ class AdmissionClock:
 
 
 class GreenhouseRateAdmissionTests(unittest.TestCase):
+    def test_retry_after_handoff_and_source_admission_are_isolated(self):
+        clock = AdmissionClock()
+        requests = []
+        counts = {"greenhouse": 0, "lever": 0}
+
+        def handler(request):
+            provider = "lever" if "api.lever.co" in request.url.host else "greenhouse"
+            counts[provider] += 1
+            requests.append((provider, clock.now))
+            if provider == "greenhouse" and counts[provider] == 1:
+                return httpx.Response(429, headers={"Retry-After": "120"}, request=request)
+            return httpx.Response(200, json={"jobs": []}, request=request)
+
+        transport = httpx.MockTransport(handler)
+        board = greenhouse.Greenhouse("example", rate_limit=600)
+        lever = Lever("global:example", rate_limit=600)
+        with patch.object(greenhouse, "time", clock), patch.object(
+                greenhouse, "SourceTransport", side_effect=lambda _check: transport):
+            with self.assertRaises(SourceError) as raised:
+                board._request("/jobs")
+
+            # The adapter surfaces provider cooldown to collection scheduling;
+            # it must not retry or delay the independent source's own budget.
+            self.assertEqual(raised.exception.code, "SOURCE_RATE_LIMITED")
+            self.assertEqual(raised.exception.retry_seconds, 120)
+            self.assertEqual(counts, {"greenhouse": 1, "lever": 0})
+            self.assertEqual(lever._request("", {"mode": "json"}), {"jobs": []})
+            self.assertEqual(clock.now, 0.0)
+            self.assertEqual(board._request("/jobs"), {"jobs": []})
+
+        self.assertEqual(counts, {"greenhouse": 2, "lever": 1})
+        self.assertEqual(requests[0], ("greenhouse", 0.0))
+        self.assertEqual(requests[1], ("lever", 0.0))
+        self.assertAlmostEqual(requests[2][1], 0.1)
+        self.assertEqual(requests[2][0], "greenhouse")
+
     def test_delayed_client_setup_does_not_consume_request_spacing(self):
         clock = AdmissionClock()
         dispatches = []
