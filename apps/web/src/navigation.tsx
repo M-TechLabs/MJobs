@@ -233,7 +233,7 @@ export function MainNavigation({
     <nav aria-label="Main navigation">
       {MAIN_TABS.map(renderTab)}
     </nav>
-    <details ref={workspaceTools} className="workspace-tools" open={WORKSPACE_TABS.includes(tab)}>
+    <details ref={workspaceTools} className="workspace-tools">
       <summary>Workspace tools</summary>
       <nav aria-label="Workspace tools">{WORKSPACE_TABS.map(renderTab)}</nav>
     </details>

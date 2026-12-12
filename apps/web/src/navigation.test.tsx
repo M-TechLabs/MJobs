@@ -33,6 +33,8 @@ describe('primary navigation destinations', () => {
     expect(details().open).toBe(true);
     expect(within(container).getByRole('button', {name: 'AI Settings'}).getAttribute('aria-current')).toBe('page');
     render('Jobs');
+    expect(details().open).toBe(true);
+    expect(within(container).getByRole('button', {name: 'AI Settings'})).toBeTruthy();
     render('Profile');
     expect(details().open).toBe(true);
     act(() => root.unmount());

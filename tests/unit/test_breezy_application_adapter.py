@@ -173,8 +173,8 @@ class BreezyApplicationAdapterTests(unittest.TestCase):
                 class Implementation:
                     async def count(self):
                         return 1
-                    async def evaluate(inner_self, script, arg=None):
-                        evaluations.append(3500)
+                    async def evaluate(inner_self, script, arg=None, timeout=None):
+                        evaluations.append(timeout)
                         if len(evaluations) == 1:
                             return controls
                         if len(evaluations) == 2:

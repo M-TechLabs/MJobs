@@ -49,8 +49,8 @@ class ProbeLocator:
             async def count(inner_self):
                 return self.count()
 
-            async def evaluate(inner_self, expression, arg=None):
-                return self.evaluate(expression, arg)
+            async def evaluate(inner_self, expression, arg=None, timeout=None):
+                return self.evaluate(expression, arg, timeout=timeout)
 
             async def evaluate_all(inner_self, expression, arg=None):
                 return self.evaluate_all(expression, arg)

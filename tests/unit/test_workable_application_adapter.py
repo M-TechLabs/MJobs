@@ -144,10 +144,13 @@ class WorkableApplicationAdapterTests(unittest.TestCase):
 
             _impl_obj = Implementation()
 
+        evaluations = []
+
         class Form:
             def __init__(self):
                 class Implementation:
-                    async def evaluate(inner_self, script):
+                    async def evaluate(inner_self, script, arg=None, timeout=None):
+                        evaluations.append((arg, timeout))
                         return [state]
                 self._impl_obj = Implementation()
 
@@ -171,6 +174,7 @@ class WorkableApplicationAdapterTests(unittest.TestCase):
 
         result = self.adapter.analyze_page(Page(), check=Budget())
 
+        self.assertEqual(evaluations, [(None, 2250)])
         self.assertEqual(result["status"], "PASS")
         self.assertTrue(result["fields"][0]["visible"])
 
