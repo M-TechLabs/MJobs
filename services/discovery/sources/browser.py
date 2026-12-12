@@ -31,7 +31,7 @@ MAX_DOCUMENT_BYTES = 2_000_000
 _MAX_JSON_LD_CHARS = 512_000
 _MAX_ITEMS_PER_PAGE = 100
 _MAX_TOTAL_ITEMS = 10_000
-MAX_SAME_ORIGIN_REQUESTS = 128
+MAX_ROUTED_REQUESTS = 128
 _STREAM_CHUNK_BYTES = 64 * 1024
 
 
@@ -221,8 +221,9 @@ class BrowserCollection:
         items: list[SourceItem] = []
         page_url = self.origin + "/"
         seen_urls: set[str] = set()
-        route_failures: list[SourceError] = []
-        same_origin_requests = 0
+        routed_request_count = 0
+        first_route_failure: SourceError | None = None
+        fetch_permit_url: str | None = None
         first_company: SourceCompany | None = None
         complete_inventory = False
         try:
@@ -237,22 +238,27 @@ class BrowserCollection:
                         service_workers="block", java_script_enabled=False,
                     )
 
+                    def record_route_failure(failure: SourceError):
+                        nonlocal first_route_failure
+                        if first_route_failure is None:
+                            first_route_failure = failure
+
                     def route_guard(route):
-                        nonlocal same_origin_requests
+                        nonlocal routed_request_count, fetch_permit_url
                         request = route.request
                         request_url = request.url
-                        method = getattr(request, "method", "GET")
-                        if _origin_from_url(request_url) != self.origin:
-                            route_failures.append(SourceError("SOURCE_REDIRECT_BLOCKED"))
+                        routed_request_count += 1
+                        if routed_request_count > MAX_ROUTED_REQUESTS:
+                            record_route_failure(SourceError("SOURCE_BLOCKED"))
                             route.abort()
                             return
-                        same_origin_requests += 1
-                        if same_origin_requests > MAX_SAME_ORIGIN_REQUESTS:
-                            route_failures.append(SourceError("SOURCE_BLOCKED"))
+                        method = getattr(request, "method", "GET")
+                        if _origin_from_url(request_url) != self.origin:
+                            record_route_failure(SourceError("SOURCE_REDIRECT_BLOCKED"))
                             route.abort()
                             return
                         if method != "GET":
-                            route_failures.append(SourceError("SOURCE_BLOCKED"))
+                            record_route_failure(SourceError("SOURCE_BLOCKED"))
                             route.abort()
                             return
                         if getattr(request, "resource_type", "document") != "document":
@@ -262,10 +268,13 @@ class BrowserCollection:
                         frame = getattr(request, "frame", None)
                         if (not callable(is_navigation) or not is_navigation()
                                 or frame is None or getattr(frame, "parent_frame", None) is not None
-                                or request_url != page_url):
-                            route_failures.append(SourceError("SOURCE_BLOCKED"))
+                                or request_url != page_url
+                                or fetch_permit_url != request_url):
+                            record_route_failure(SourceError("SOURCE_BLOCKED"))
                             route.abort()
                             return
+                        # The page permit is one-use and is consumed before source I/O.
+                        fetch_permit_url = None
                         try:
                             body, media_type = self._fetch_document(request_url)
                             route.fulfill(
@@ -276,7 +285,7 @@ class BrowserCollection:
                                 body=body,
                             )
                         except SourceError as failure:
-                            route_failures.append(failure)
+                            record_route_failure(failure)
                             route.abort()
                         except Exception as failure:
                             from services.agents.registry import AgentToolError
@@ -288,7 +297,7 @@ class BrowserCollection:
                                                     OperationControlUnavailable, OperationTimedOut)):
                                 route.abort()
                                 raise
-                            route_failures.append(SourceError("SOURCE_NETWORK_ERROR"))
+                            record_route_failure(SourceError("SOURCE_NETWORK_ERROR"))
                             route.abort()
 
                     context.route("**/*", route_guard)
@@ -297,7 +306,9 @@ class BrowserCollection:
                         raise SourceError("BROWSER_RUNTIME_UNAVAILABLE")
 
                     def block_web_socket(web_socket):
-                        route_failures.append(SourceError("SOURCE_BLOCKED"))
+                        nonlocal routed_request_count
+                        routed_request_count += 1
+                        record_route_failure(SourceError("SOURCE_BLOCKED"))
                         web_socket.close(code=1008, reason="read-only collection")
 
                     route_web_socket("**/*", block_web_socket)
@@ -306,17 +317,21 @@ class BrowserCollection:
                         for _ in range(_MAX_PAGES):
                             self.check()
                             self.check.consume_page()
+                            fetch_permit_url = page_url
                             timeout_ms = max(1, min(
                                 self.request_timeout * 1000,
                                 int(remaining() * 1000),
                             ))
                             page.set_default_timeout(timeout_ms)
                             page.set_default_navigation_timeout(timeout_ms)
-                            response = page.goto(page_url, wait_until="domcontentloaded",
-                                                 timeout=timeout_ms)
+                            try:
+                                response = page.goto(page_url, wait_until="domcontentloaded",
+                                                     timeout=timeout_ms)
+                            finally:
+                                fetch_permit_url = None
                             self.check()
-                            if route_failures:
-                                raise route_failures[0]
+                            if first_route_failure is not None:
+                                raise first_route_failure
                             if response is None or response.status >= 400:
                                 raise SourceError("BROWSER_PAGE_UNAVAILABLE")
                             timeout_ms = max(1, min(
@@ -394,8 +409,8 @@ class BrowserCollection:
                         context.close()
                 finally:
                     browser.close()
-            if route_failures:
-                raise route_failures[0]
+            if first_route_failure is not None:
+                raise first_route_failure
             self.status = "HEALTHY"
             return SearchBatch(endpoint=self.origin + "/", items=tuple(items),
                                source_company=first_company,
@@ -404,9 +419,9 @@ class BrowserCollection:
             self.status = failure.code
             raise
         except Exception as failure:
-            if route_failures:
-                self.status = route_failures[0].code
-                raise route_failures[0] from None
+            if first_route_failure is not None:
+                self.status = first_route_failure.code
+                raise first_route_failure from None
             from services.agents.registry import AgentToolError
             from workers.operations import OperationCancelled, OperationControlUnavailable, OperationTimedOut
             if isinstance(failure, AgentToolError):

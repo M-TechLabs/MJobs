@@ -4,6 +4,8 @@ from pathlib import Path
 import json
 import os
 import tempfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import unittest
@@ -16,7 +18,7 @@ from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.sources.browser import (
-    BrowserCollection, MAX_DOCUMENT_BYTES, MAX_SAME_ORIGIN_REQUESTS,
+    BrowserCollection, MAX_DOCUMENT_BYTES, MAX_ROUTED_REQUESTS,
 )
 from services.discovery.sources.collect import configure_source
 from services.discovery.sources.errors import SourceError
@@ -80,6 +82,11 @@ class _FixturePage:
 
     def goto(self, url, **_kwargs):
         self.url = url
+        if self.context.stale_document_request:
+            stale = _Route(f"{url}stale")
+            self.context.route_handler(stale)
+            self.context.routes.append((stale.request.url, stale.action))
+            return _Response()
         route = _Route(url)
         self.context.route_handler(route)
         self.context.routes.append((url, route.action))
@@ -91,6 +98,10 @@ class _FixturePage:
             extra = _Route(f"{ORIGIN}/asset/{index}", resource_type="image")
             self.context.route_handler(extra)
             self.context.routes.append((extra.request.url, extra.action))
+        for index in range(self.context.off_origin_extra_requests):
+            extra = _Route(f"https://outside.invalid/asset/{index}")
+            self.context.route_handler(extra)
+            self.context.routes.append((extra.request.url, extra.action))
         if self.context.external_request:
             external = _Route("https://outside.invalid/tracker")
             self.context.route_handler(external)
@@ -99,6 +110,10 @@ class _FixturePage:
             subframe = _Route(f"{ORIGIN}/embedded", parent_frame=object())
             self.context.route_handler(subframe)
             self.context.routes.append((subframe.request.url, subframe.action))
+        if self.context.duplicate_main_frame_request:
+            duplicate = _Route(url)
+            self.context.route_handler(duplicate)
+            self.context.routes.append((duplicate.request.url, duplicate.action))
         return _Response()
 
     def content(self):
@@ -123,7 +138,10 @@ class _FixtureContext:
         self.fulfilled_documents = []
         self.context_options = None
         self.same_origin_extra_requests = 0
+        self.off_origin_extra_requests = 0
         self.subframe_document_request = False
+        self.duplicate_main_frame_request = False
+        self.stale_document_request = False
 
     def route(self, _pattern, handler):
         self.route_handler = handler
@@ -193,6 +211,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         }
         self.browser_context = _FixtureContext(self.fixture_pages)
         self.fetched_documents = []
+        self.browser_instance = None
         disabled = (
             "lever", "greenhouse", "testedrecruits", "remotive", "wwr",
             "yubhub", "remoteok", "arbeitnow", "usajobs", "browser",
@@ -200,8 +219,10 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
 
         def fixture_factory(source, *, transport=None, check=None):
             self.assertIsNone(transport)
-            return BrowserCollection(source["tenant"], check=check,
-                                     trusted_origin=ORIGIN)
+            self.browser_instance = BrowserCollection(
+                source["tenant"], check=check, trusted_origin=ORIGIN,
+            )
+            return self.browser_instance
 
         self.registry = SourceAdapterRegistry(
             (("browser_fixture", fixture_factory),), disabled=disabled,
@@ -361,7 +382,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
                       self.browser_context.routes)
 
     def test_same_origin_request_ceiling_is_enforced_for_subresources(self):
-        self.browser_context.same_origin_extra_requests = MAX_SAME_ORIGIN_REQUESTS
+        self.browser_context.same_origin_extra_requests = MAX_ROUTED_REQUESTS
         operation_id = self._queued_operation()
 
         result = self._execute(operation_id)
@@ -373,7 +394,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
                          "SOURCE_BLOCKED")
         self.assertEqual(self.browser_context.routes[0], (f"{ORIGIN}/", "fulfill"))
-        self.assertEqual(len(self.browser_context.routes), MAX_SAME_ORIGIN_REQUESTS + 1)
+        self.assertEqual(len(self.browser_context.routes), MAX_ROUTED_REQUESTS + 1)
         self.assertEqual(self.browser_context.routes[-1][1], "abort")
 
     def test_same_origin_subframe_document_is_denied_before_source_transport(self):
@@ -389,6 +410,78 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
                          "SOURCE_BLOCKED")
         self.assertEqual(self.fetched_documents, [f"{ORIGIN}/"])
         self.assertEqual(self.browser_context.routes[-1], (f"{ORIGIN}/embedded", "abort"))
+
+    def test_denied_off_origin_request_flood_counts_every_request_and_keeps_first_failure(self):
+        self.browser_context.off_origin_extra_requests = MAX_ROUTED_REQUESTS + 2
+        operation_id = self._queued_operation()
+
+        result = self._execute(operation_id)
+
+        self.assertEqual(result["status"], "DEAD_LETTERED", result)
+        self.assertEqual(self.browser_instance.status, "SOURCE_REDIRECT_BLOCKED")
+        _operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+        self.assertEqual(jobs, [])
+        self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                         "SOURCE_BLOCKED")
+        self.assertEqual(len(self.browser_context.routes),
+                         1 + self.browser_context.off_origin_extra_requests)
+        self.assertEqual(self.browser_context.routes[0], (f"{ORIGIN}/", "fulfill"))
+        self.assertTrue(all(action == "abort" for _url, action in self.browser_context.routes[1:]))
+        self.assertEqual(self.fetched_documents, [f"{ORIGIN}/"])
+
+    def test_duplicate_same_page_main_frame_request_consumes_permit_once(self):
+        self.browser_context.duplicate_main_frame_request = True
+        operation_id = self._queued_operation()
+
+        result = self._execute(operation_id)
+
+        self.assertEqual(result["status"], "DEAD_LETTERED", result)
+        _operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+        self.assertEqual(jobs, [])
+        self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                         "SOURCE_BLOCKED")
+        self.assertEqual(self.fetched_documents, [f"{ORIGIN}/"])
+        self.assertEqual(self.browser_context.routes[-1], (f"{ORIGIN}/", "abort"))
+
+    def test_stale_main_frame_url_cannot_use_current_page_permit(self):
+        self.browser_context.stale_document_request = True
+        operation_id = self._queued_operation()
+
+        result = self._execute(operation_id)
+
+        self.assertEqual(result["status"], "DEAD_LETTERED", result)
+        self.assertEqual(self.fetched_documents, [])
+        self.assertEqual(self.browser_context.routes, [(f"{ORIGIN}/stale", "abort")])
+
+    def test_redirect_response_is_rejected_before_body_read(self):
+        class _Check:
+            def __call__(self):
+                pass
+
+            def remaining_seconds(self):
+                return 5
+
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        response.is_redirect = True
+        response.status_code = 302
+        response.headers = httpx.Headers({"location": "https://outside.invalid/"})
+        response.iter_raw = Mock(side_effect=AssertionError("redirect body must not be read"))
+        client = Mock()
+        client.__enter__ = Mock(return_value=client)
+        client.__exit__ = Mock(return_value=False)
+        client.stream.return_value = response
+
+        with patch("services.discovery.sources.browser.httpx.Client", return_value=client):
+            source = BrowserCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
+            with self.assertRaises(SourceError) as failure:
+                source._fetch_document(ORIGIN + "/")
+
+        self.assertEqual(failure.exception.code, "SOURCE_REDIRECT_BLOCKED")
+        response.iter_raw.assert_not_called()
+        response.__exit__.assert_called_once()
+        client.__exit__.assert_called_once()
 
     def test_document_size_rejection_happens_before_body_read_and_closes_resources(self):
         class _Check:
@@ -451,6 +544,75 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         self.assertEqual(failure.exception.code, "SOURCE_PAYLOAD_LIMIT")
         response.__exit__.assert_called_once()
         client.__exit__.assert_called_once()
+
+    @unittest.skipUnless(
+        os.environ.get("MJOBS_BROWSER_BUDGET_403_LIVE") == "1",
+        "set MJOBS_BROWSER_BUDGET_403_LIVE=1 only in a coordinated Chromium slot",
+    )
+    def test_opt_in_real_playwright_default_registry_loopback_discovery(self):
+        item = json.loads(_posting("fixture-live-403", "Synthetic Systems Administrator"))
+        item["url"] = "http://127.0.0.1/fixture-live-403"
+        structured = json.dumps(item).replace("</", "<\\/")
+        fixture_html = (
+            "<html><body>"
+            f"<script type='application/ld+json'>{structured}</script>"
+            "<script>document.querySelector('script[type=\"application/ld+json\"]').textContent='[]';</script>"
+            "</body></html>"
+        ).encode("utf-8")
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = fixture_html if self.path == "/" else b"not found"
+                self.send_response(200 if self.path == "/" else 404)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, _format, *_args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        server.daemon_threads = True
+        origin = f"http://127.0.0.1:{server.server_address[1]}"
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            environment = {
+                **self.environment,
+                "MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({"fixture": origin}),
+            }
+            with patch.dict(os.environ, environment):
+                source_id = configure_source(self.store, "fixture", provider="browser")
+                request = {
+                    "profile_id": "fixture",
+                    "source_id": source_id,
+                    "max_pages": 1,
+                    "collection_contract": {
+                        "expected_count": 1,
+                        "tail_key": "id",
+                        "expected_tail": "fixture-live-403",
+                        "required_item_fields": ["id", "position", "company"],
+                    },
+                }
+                with TestClient(create_app(
+                        self.store, "http://127.0.0.1:1", self.root,
+                        operation_mode="FIXTURE")) as client:
+                    response = client.post("/discovery", json=request)
+                self.assertEqual(response.status_code, 202, response.text)
+                operation_id = response.json()["operation_id"]
+                result = execute_operation(operation_id)
+            self.assertEqual(result["status"], "COMPLETED", result)
+            operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+            self.assertEqual(operation["state"], "COMPLETED")
+            self.assertEqual(len(jobs), 1)
+            self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                             "SUCCESS_ARTIFACT_VERIFIED")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+            self.assertFalse(thread.is_alive(), "loopback fixture server did not stop")
 
 
 if __name__ == "__main__":
