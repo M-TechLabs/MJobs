@@ -127,6 +127,17 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
         ):
             with self.subTest(question=question):
                 response = self.client.post(self._url(), json={"question": question})
+                if question == "Are you legally authorized to work in the United States?":
+                    # Explicitly recognized legal questions remain available for
+                    # human review, but must never receive reusable saved values.
+                    self.assertEqual(response.status_code, 200, response.text)
+                    body = response.json()
+                    self.assertEqual(body["review_gate"]["reason"],
+                                     "SENSITIVE_QUESTION")
+                    self.assertTrue(body["review_gate"]["review_required"])
+                    self.assertEqual(body["candidates"], [])
+                    self.assertNotIn("medical-question", response.text)
+                    continue
                 self.assertEqual(response.status_code, 422, response.text)
                 self.assertEqual(response.json()["detail"]["review_gate"]["reason"],
                                  "SENSITIVE_QUESTION")
