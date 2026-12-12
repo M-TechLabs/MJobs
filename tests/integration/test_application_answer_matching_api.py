@@ -277,8 +277,18 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                 invalid = self.client.post(self._url(), json=body)
                 self.assertEqual(invalid.status_code, 422, invalid.text)
 
+        legal_review = self.client.post(self._url(), json={
+            "question": "Are you legally authorized to work in the United States?",
+        })
+        self.assertEqual(legal_review.status_code, 200, legal_review.text)
+        legal_body = legal_review.json()
+        self.assertEqual(legal_body["review_gate"]["reason"], "SENSITIVE_QUESTION")
+        self.assertTrue(legal_body["review_gate"]["review_required"])
+        self.assertEqual(len(legal_body["review_gate"]["fingerprint"]), 64)
+        self.assertEqual(legal_body["candidates"], [])
+        self.assertNotIn("medical-question", legal_review.text)
+
         for question in (
-            "Are you legally authorized to work in the United States?",
             "Do you have a medical condition?",
             "What is your ethnicity?",
         ):

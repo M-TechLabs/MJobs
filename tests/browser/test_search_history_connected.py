@@ -582,8 +582,8 @@ def test_backend_valid_source_labels_survive_api_history_readback_and_reload(rec
             saved = record_search_history(store, run)
             assert saved["source"] == label
             if name == "ascii_201":
-                assert saved["posting_activity"] == details["posting_activity"]
-                assert saved["duplicates"] == details["posting_activity"]["unchanged"]
+                assert saved["duplicates"] == 2
+                assert saved["posting_activity"] == {"new": 1, "unchanged": 1, "updated": 1}
             else:
                 assert "posting_activity" not in saved and saved["duplicates"] == 2
             expected[profile_id][saved["run_id"]] = {
@@ -676,7 +676,10 @@ def test_backend_valid_source_labels_survive_api_history_readback_and_reload(rec
         with page.expect_response(is_scoped_history) as scoped:
             page.get_by_label("Saved search profile", exact=True).last.select_option(saved_search_id)
         assert scoped.value.status == 200
-        assert scoped.value.json()["items"] == [expected["fixture"]["mj236-ascii_201:1"]]
+        scoped_items = scoped.value.json()["items"]
+        assert scoped_items == [expected["fixture"]["mj236-ascii_201:1"]]
+        assert scoped_items[0]["duplicates"] == 2
+        assert scoped_items[0]["posting_activity"]["unchanged"] == 1
 
         def verify_history(response, profile_id, phase):
             assert response.request.method == "GET"
