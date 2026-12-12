@@ -224,7 +224,10 @@ def test_campaign_unavailable_does_not_render_zero_totals(tmp_path):
         row.wait_for(state="attached")
         row.locator(":scope > summary").click()
         body = row.locator(".progress-drilldown .progress-item").filter(has_text="MJ-REQ-292")
-        unavailable = body.locator("details.campaign-details > p.campaign-unavailable")
+        # The loading placeholder has the same class and prefix as the final error.
+        unavailable = body.locator("details.campaign-details > p.campaign-unavailable").filter(
+            has_text="Campaign response is missing or malformed."
+        )
         unavailable.wait_for(state="attached")
         assert unavailable.get_by_text("Campaign details unavailable", exact=False).count() == 1
         assert body.get_by_text("0 VERIFIED PASS", exact=False).count() == 0
