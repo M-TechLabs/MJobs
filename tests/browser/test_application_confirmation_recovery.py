@@ -79,7 +79,7 @@ class ConfirmationRecoveryBrowserTests(unittest.TestCase):
                         page.goto(origin, wait_until="domcontentloaded")
                         page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                         page.reload(wait_until="domcontentloaded")
-                        page.get_by_role("button", name="Applications", exact=False).click()
+                        page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                         page.get_by_role("region", name="Application pipeline").get_by_role(
                             "button", name=job["title"], exact=False).click()
                         panel = page.get_by_role("region", name="Verify uncertain mock submission", exact=True)
@@ -98,7 +98,7 @@ class ConfirmationRecoveryBrowserTests(unittest.TestCase):
                         reference = reopened.application(app_id)["confirmation"]["reference_number"]
                         expect(panel).to_contain_text(reference)
                         page.reload(wait_until="domcontentloaded")
-                        page.get_by_role("button", name="Applications", exact=False).click()
+                        page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                         page.get_by_role("region", name="Application pipeline").get_by_role(
                             "button", name=job["title"], exact=False).click()
                         expect(page.locator("pre").filter(has_text=reference)).to_be_visible()

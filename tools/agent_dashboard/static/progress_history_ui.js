@@ -518,7 +518,10 @@ function onProgress(data,markup) {
   live=data;
   const changed=rawMarkup!==markup;
   rawMarkup=markup;
-  if(!data.publication || !campaignData?.available || campaignRevision!==data.publication.revision) void refreshCampaigns();
+  // Campaign snapshots can change while the published acceptance revision stays
+  // constant, so poll alongside the five-second progress refresh. The response
+  // signature below prevents unchanged data from rebuilding the open disclosures.
+  void refreshCampaigns();
   const id=data.history_capture?.snapshot_id;
   if(!timeline.length || (id && !timeline.some(p=>p.id===id))) {
     void refresh();

@@ -62,6 +62,10 @@ describe('connected saved operation progress', () => {
     expect(request).not.toHaveBeenCalled();
     await act(async () => source.onmessage?.({data: JSON.stringify({operations: [row('RUNNING')]})}));
     expect(container.textContent).toContain('In progress');
+    await act(async () => source.onmessage?.({data: JSON.stringify({operations: [
+      {...row('QUEUED', 'later'), operation_type:'PREPARE', job_id:'job-1', job_label:'Example Later role'},
+    ]})}));
+    expect(container.textContent).toContain('Example Later role');
     await advance(10000);
     expect(request).not.toHaveBeenCalled();
 
@@ -186,5 +190,21 @@ describe('connected saved operation progress', () => {
     await advance(2000);
     expect(request).toHaveBeenCalledTimes(2);
     expect(container.textContent).toContain('Completed');
+  });
+
+  it('renders labels from refreshed snapshots and clears them on profile switch', async () => {
+    const request = vi.fn().mockResolvedValueOnce({operations:[]})
+      .mockResolvedValueOnce({operations:[{...row('QUEUED'),operation_type:'PREPARE',job_id:'job-1',job_label:'Example Systems Later role'}]})
+      .mockResolvedValue({operations:[{...row('QUEUED'),operation_type:'PREPARE',entity_id:'profile-2'}]});
+    await render('profile-1',request);
+    await flush();
+    expect(container.textContent).not.toContain('Later role');
+    await clickRefresh();
+    await flush();
+    expect(container.textContent).toContain('Example Systems Later role');
+    await render('profile-2',request);
+    await flush();
+    expect(container.textContent).toContain('Entity: Unavailable');
+    expect(container.textContent).not.toContain('Later role');
   });
 });

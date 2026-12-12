@@ -5,6 +5,8 @@ export type OperationProgressRecord = {
   operation_id: string;
   operation_type: string;
   entity_id: string;
+  job_id?: string;
+  job_label?: string;
   state: string;
   current_step?: string | null;
   progress?: number | null;
@@ -21,6 +23,8 @@ export type OperationProgressRecord = {
 
 export type OperationProgressProps = {
   operations: OperationProgressRecord[];
+  /** Profile-scoped job labels supplied by the current workspace readback. */
+  jobLabels?: Readonly<Record<string, string>>;
   loading?: boolean;
   error?: unknown;
   recovered?: boolean;
@@ -152,7 +156,7 @@ function preparationBasis(priority: NonNullable<OperationProgressRecord['prepara
   return 'Date evidence for the initial order is unknown.';
 }
 
-function OperationCard({ operation }: { operation: OperationProgressRecord }) {
+function OperationCard({ operation, jobLabels }: { operation: OperationProgressRecord; jobLabels?: Readonly<Record<string, string>> }) {
   const priority = operation.operation_type === 'PREPARE' ? operation.preparation_priority : null;
   const priorityLabels = ['Highest', 'High', 'Normal', 'Deferred', 'Low', 'Unknown evidence'];
   const priorityValid = priority && Number.isInteger(priority.tier) && priority.tier >= 0 && priority.tier <= 5
@@ -168,7 +172,9 @@ function OperationCard({ operation }: { operation: OperationProgressRecord }) {
     <div className="toolbar">
       <div>
         <h3>{operationTypeLabel(operation.operation_type)}</h3>
-        <p>Entity: <code>{entityLabel(operation.entity_id)}</code></p>
+        <p>Entity: <code>{operation.operation_type === 'PREPARE'
+          ? (operation.job_id && (operation.job_label || jobLabels?.[operation.job_id])) || 'Unavailable'
+          : entityLabel(operation.entity_id)}</code></p>
       </div>
       <span className={`tag${state.tone === 'attention' ? ' alert' : ''}`} aria-label={`Operation status: ${state.label}`}>
         {state.label}
@@ -203,7 +209,7 @@ function OperationCard({ operation }: { operation: OperationProgressRecord }) {
   </article>;
 }
 
-export function OperationProgress({ operations, loading = false, error, recovered = false }: OperationProgressProps) {
+export function OperationProgress({ operations, jobLabels, loading = false, error, recovered = false }: OperationProgressProps) {
   return <section className="panel" aria-labelledby="operation-progress-title">
     <div className="toolbar">
       <div>
@@ -216,7 +222,7 @@ export function OperationProgress({ operations, loading = false, error, recovere
     {!loading && !error && recovered && <p role="status">Saved operations were recovered. Their latest recorded state is shown below.</p>}
     {!loading && !error && operations.length === 0 && <p>No operations to show.</p>}
     {!loading && !error && operations.length > 0 && <div aria-label="Operation list">
-      {operations.map(operation => <OperationCard key={operation.operation_id} operation={operation} />)}
+      {operations.map(operation => <OperationCard key={operation.operation_id} operation={operation} jobLabels={jobLabels} />)}
     </div>}
   </section>;
 }

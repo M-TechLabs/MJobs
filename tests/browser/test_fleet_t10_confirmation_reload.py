@@ -74,7 +74,7 @@ class FleetT10ConfirmationReloadTests(unittest.TestCase):
                         page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                         def open_application():
                             page.reload(wait_until="domcontentloaded")
-                            page.get_by_role("button", name="Applications", exact=False).click()
+                            page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                             page.get_by_role("region", name="Application pipeline").get_by_role(
                                 "button", name=job["title"], exact=False).click()
                             return page.get_by_role("region", name="Verify uncertain mock submission", exact=True)

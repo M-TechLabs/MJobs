@@ -264,7 +264,7 @@ class MatchFeedbackWorkflowBrowserTests(unittest.TestCase):
                     page.set_default_timeout(8000)
                     page.goto(origin, wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
-                    page.get_by_role("button", name="Jobs").click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Jobs").click()
                     page.get_by_label("Saved search profile", exact=True).select_option(
                         "fixture-feedback-search",
                     )
@@ -381,7 +381,7 @@ class MatchFeedbackWorkflowBrowserTests(unittest.TestCase):
                     # Reload must repopulate saved feedback by GET for this exact
                     # profile/job pair; matching history reads remain local/read-only.
                     page.reload(wait_until="domcontentloaded")
-                    page.get_by_role("button", name="Jobs").click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Jobs").click()
                     page.get_by_label("Saved search profile", exact=True).select_option(
                         "fixture-feedback-search",
                     )
@@ -424,7 +424,7 @@ class MatchFeedbackWorkflowBrowserTests(unittest.TestCase):
                     )).to_have_count(0)
 
                     page.get_by_label("Active profile", exact=True).select_option("other")
-                    page.get_by_role("button", name="Jobs").click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Jobs").click()
                     page.get_by_label("Saved search profile", exact=True).select_option(
                         "other-feedback-search",
                     )

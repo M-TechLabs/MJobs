@@ -82,7 +82,7 @@ class MultipageApplicationRecoveryBrowserTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _open_application(self, page):
-        page.get_by_role("button", name="Applications", exact=False).click()
+        page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
         page.get_by_role("region", name="Not tracked").get_by_role(
             "button", name=self.job["title"], exact=False).click()
         return page.get_by_role("region", name="Multi-page application review")

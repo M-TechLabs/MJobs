@@ -88,7 +88,7 @@ class LocalOriginPrivacyBrowserTests(unittest.TestCase):
                     page.goto(origin, wait_until="domcontentloaded")
                     page.get_by_label("Active profile", exact=True).select_option("fixture")
                     page.get_by_role("button", name="Sources", exact=True).click()
-                    page.get_by_role("button", name="Use remote IT infrastructure example", exact=True).click()
+                    page.get_by_role("button", name="Use Remote IT / Infrastructure", exact=True).click()
                     name = "Private synthetic sibling-origin search"
                     page.get_by_label("Search name", exact=True).fill(name)
                     page.get_by_role("button", name="Save search", exact=True).click()

@@ -92,7 +92,7 @@ def test_main_review_click_reaches_worker_and_survives_reload_without_values():
                 def open_application():
                     page.goto(origin, wait_until="domcontentloaded")
                     page.get_by_label("Active profile", exact=True).select_option("fixture")
-                    page.get_by_role("button", name="Applications", exact=False).click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                     pipeline = page.get_by_role("region", name="Application pipeline", exact=True)
                     pipeline.get_by_role("button", name=job["title"], exact=False).click()
                     expect(page.get_by_role("heading", name="Application details", exact=True)).to_be_visible()

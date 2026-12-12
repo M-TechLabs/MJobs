@@ -188,8 +188,8 @@ class TeamtailorApplicationAdapterTests(unittest.TestCase):
                 class Implementation:
                     async def count(inner_self):
                         return int(selector == "input, select, textarea")
-                    async def evaluate(inner_self, script, arg=None):
-                        evaluations.append((selector, "bounded"))
+                    async def evaluate(inner_self, script, arg=None, timeout=None):
+                        evaluations.append((selector, "bounded", arg, timeout))
                         return [{
                             "user_visible": True,
                             "user_editable": True,
@@ -228,7 +228,7 @@ class TeamtailorApplicationAdapterTests(unittest.TestCase):
         with patch("services.applications.adapters.teamtailor.analyze_form_page",
                    return_value=analysis):
             result = self.adapter.analyze_page(Page(), check=budget)
-        self.assertEqual(evaluations, [("form", "bounded")])
+        self.assertEqual(evaluations, [("form", "bounded", None, 3500)])
         self.assertGreater(budget.remaining_calls, 1)
         self.assertEqual(result["fields"][0]["user_visible"], True)
         self.assertEqual(result["fields"][0]["user_editable"], True)

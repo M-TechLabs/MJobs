@@ -8,6 +8,39 @@ import { describe, expect, it, vi } from 'vitest';
 import { MAIN_TABS, MainNavigation } from './navigation';
 
 describe('primary navigation destinations', () => {
+  it('opens for a newly selected workspace destination while respecting explicit collapse', () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const onNavigate = vi.fn();
+    const render = (tab: navigation.Tab, jobsCount = 0) => act(() => root.render(
+      <MainNavigation tab={tab} jobsCount={jobsCount} applicationsCount={0}
+        reviewQueueCount={0} onNavigate={onNavigate} />,
+    ));
+    const details = () => container.querySelector('details')!;
+    const summary = () => within(container).getByText('Workspace tools');
+
+    render('Dashboard');
+    expect(details().open).toBe(false);
+    render(navigation.firstRunNavigationTarget('create-profile')!.tab);
+    expect(details().open).toBe(true);
+    expect(within(container).getByRole('button', {name: 'Profile'}).getAttribute('aria-current')).toBe('page');
+    act(() => fireEvent.click(summary()));
+    expect(details().open).toBe(false);
+    render('Profile', 1); // A profile/data refresh must not override the user's choice.
+    expect(details().open).toBe(false);
+    render(navigation.firstRunNavigationTarget('configure-ai')!.tab);
+    expect(details().open).toBe(true);
+    expect(within(container).getByRole('button', {name: 'AI Settings'}).getAttribute('aria-current')).toBe('page');
+    render('Jobs');
+    expect(details().open).toBe(true);
+    expect(within(container).getByRole('button', {name: 'AI Settings'})).toBeTruthy();
+    render('Profile');
+    expect(details().open).toBe(true);
+    act(() => root.unmount());
+    container.remove();
+  });
+
   it('shows the requested destinations first and routes them to working screens', () => {
     const html = renderToStaticMarkup(
       <MainNavigation

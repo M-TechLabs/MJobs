@@ -369,7 +369,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     self.assertTrue(any(item["id"] == "concurrent-answer" for item in saved["answers"]))
 
                     page.reload(wait_until="domcontentloaded")
-                    page.get_by_role("button", name="Applications", exact=False).click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                     page.get_by_role("region", name="Not tracked", exact=True).get_by_role(
                         "button", name=job["title"], exact=False).click()
                     historical = latest_preflight(store, application_id)
@@ -381,7 +381,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     page.get_by_role("button", name="Review Queue", exact=False).click()
                     persisted_queue = page.get_by_role("region", name="Application review queue")
                     expect(persisted_queue).not_to_contain_text(QUESTION)
-                    page.get_by_role("button", name="Applications", exact=False).click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                     page.get_by_role("region", name="Not tracked", exact=True).get_by_role(
                         "button", name=job["title"], exact=False).click()
                     # Historical preflight cannot authorize new reviews. Manual
@@ -423,7 +423,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     self.assertEqual(exported.value.status, 201)
                     self.assertEqual(exported.value.json()["external_submission"], "OFF")
                     page.reload(wait_until="domcontentloaded")
-                    page.get_by_role("button", name="Applications", exact=False).click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                     page.get_by_role("region", name="Not tracked", exact=True).get_by_role(
                         "button", name=job["title"], exact=False).click()
                     export_document = page.get_by_role("region", name="application-answer-export version 1")

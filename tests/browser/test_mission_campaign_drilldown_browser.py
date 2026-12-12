@@ -43,10 +43,45 @@ def _run_browser(tmp_path, campaign_response, exercise):
                     page.set_default_timeout(18000)
                     calls = []
                     page.on("pageerror", lambda err: calls.append("pageerror:" + str(err)))
+                    # The page's base acceptance view must be available before the
+                    # campaign enhancement can run. Keep this synthetic and explicitly
+                    # labeled; it does not read or claim repository acceptance evidence.
+                    revision = "fixture-revision"
+                    metric = {"pass": 0, "partial": 39, "not_run": 21,
+                              "total": 60, "accepted_percent": 0}
+                    progress = {
+                        "available": True, "observed_at": "2026-11-06T16:00:00Z",
+                        "source": "SYNTHETIC BROWSER FIXTURE", "source_root": "test fixture",
+                        "original": metric, "reference": {"pass": 0, "partial": 0,
+                            "not_run": 0, "total": 0, "accepted_percent": 0},
+                        "original_as_of": "2026-11-06", "reference_as_of": "2026-11-06",
+                        "release_readiness": "NOT ACCEPTED", "milestone": "Synthetic fixture",
+                        "caveat": "Synthetic browser fixture only.",
+                        "git": {"local_main_sha": revision, "checkout_head_sha": revision,
+                            "github_main_sha": None, "checkout_branch": "fixture",
+                            "published_matches_local_main": None, "note": "Synthetic fixture."},
+                        "checkpoint": {"current": False, "checkout_head_sha": revision,
+                            "checked_at": "2026-11-06T16:00:00Z"},
+                        "publication": {"revision": revision, "status": "fixture"},
+                        "areas": [], "priorities": [{"name": "P0", **metric}],
+                    }
+                    page.route("**/api/progress", lambda route: route.fulfill(status=200, json=progress))
+                    point = {"id": 1, "at": "2026-11-06T16:00:00Z", "reason": "synthetic fixture",
+                             "original": metric, "reference": progress["reference"]}
+                    detail = {"id": 1, "at": point["at"], "data": {"requirements": {
+                        "MJ-REQ-292": {"id": "MJ-REQ-292", "title": "Synthetic campaign",
+                                       "status": "PARTIAL", "priority": "P0",
+                                       "area": "applications"}
+                    }}}
+                    page.route("**/api/progress/history?**", lambda route: route.fulfill(
+                        status=200, json={"points": [point]}))
+                    page.route("**/api/progress/history/1", lambda route: route.fulfill(
+                        status=200, json=detail))
                     def serve_campaign(route):
                         sequence = 1 + calls.count("campaign")
                         calls.append("campaign")
                         result = campaign_response(sequence) if callable(campaign_response) else campaign_response
+                        result = {**result, "publication": {"revision": revision}}
                         route.fulfill(status=200, json=result)
                     page.route("**/api/progress/campaigns", serve_campaign)
                     response = page.goto(f"http://127.0.0.1:{port}/", wait_until="domcontentloaded")

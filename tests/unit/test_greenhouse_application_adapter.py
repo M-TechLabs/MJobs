@@ -88,8 +88,8 @@ class GreenhouseApplicationAdapterTests(unittest.TestCase):
             def __init__(self):
                 self.calls = []
                 class Implementation:
-                    async def evaluate(inner_self, script, arg=None):
-                        self.calls.append("bounded")
+                    async def evaluate(inner_self, script, arg=None, timeout=None):
+                        self.calls.append(("bounded", arg, timeout))
                         return [{"validates": True, "valid": True}]
                 self._impl_obj = Implementation()
 
@@ -128,7 +128,7 @@ class GreenhouseApplicationAdapterTests(unittest.TestCase):
         with patch.object(self.adapter, "analyze_page", return_value=analysis):
             result = self.adapter.validate_page(mock_page, analysis, check=budget)
         self.assertEqual(result, {"status": "PASS", "reason": None})
-        self.assertEqual(mock_locator.calls, ["bounded"])
+        self.assertEqual(mock_locator.calls, [("bounded", None, 3500)])
         self.assertEqual(budget.remaining_calls, 1)
 
     def test_validate_page_re_raises_cancellation_on_eval_failure(self):
@@ -212,8 +212,8 @@ class GreenhouseApplicationAdapterTests(unittest.TestCase):
             def __init__(self):
                 self.calls = []
                 class Implementation:
-                    async def evaluate(inner_self, script, arg=None):
-                        self.calls.append("bounded")
+                    async def evaluate(inner_self, script, arg=None, timeout=None):
+                        self.calls.append(("bounded", arg, timeout))
                         return [{"tag": "input", "name": "email", "input_type": "email",
                                  "labels": ["Email"], "options": []}]
                 self._impl_obj = Implementation()
@@ -255,7 +255,7 @@ class GreenhouseApplicationAdapterTests(unittest.TestCase):
         budget = BudgetCheck()
         result = self.adapter.analyze_page(MockPage(), check=budget)
         self.assertEqual(result["status"], "PASS")
-        self.assertEqual(mock_form.calls, ["bounded"])
+        self.assertEqual(mock_form.calls, [("bounded", None, 4200)])
         self.assertGreaterEqual(budget.remaining_calls, 1)
 
     def test_analyze_page_re_raises_cancellation_on_dom_eval_failure(self):

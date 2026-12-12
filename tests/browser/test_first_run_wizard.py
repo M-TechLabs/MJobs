@@ -59,10 +59,24 @@ class FirstRunWizardBrowserTests(unittest.TestCase):
                 origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
                 app = create_app(store, source_origin, root,
                                  "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
+                readback_gate = {"profile_id": None, "route": None, "continued": False, "holding": False}
+                refresh_requests = []
+                refresh_lock = threading.Lock()
+                release_profile_refresh = threading.Event()
+
+                @app.get("/__fixture__/profile-refresh-pending")
+                async def profile_refresh_pending():
+                    with refresh_lock:
+                        return {"count": len(refresh_requests)}
 
                 @app.middleware("http")
                 async def delay_profile_refresh(request, call_next):
                     if request.method == "GET" and request.url.path == "/applications":
+                        if readback_gate["holding"]:
+                            with refresh_lock:
+                                refresh_requests.append(str(request.url))
+                            if not await asyncio.to_thread(release_profile_refresh.wait, 30):
+                                raise RuntimeError("Timed out waiting to release profile refresh")
                         await asyncio.sleep(0.75)
                     if request.method == "GET" and request.url.path == "/jobs":
                         with collection_refresh_lock:
@@ -143,6 +157,25 @@ class FirstRunWizardBrowserTests(unittest.TestCase):
                             else:
                                 route.continue_()
 
+                        def save_profile_with_readback_gate(route):
+                            if route.request.method != "PUT" or readback_gate["profile_id"]:
+                                route.fallback()
+                                return
+                            profile_id = route.request.post_data_json["id"]
+                            response = route.fetch()
+                            if response.status == 200:
+                                readback_gate["profile_id"] = profile_id
+                            route.fulfill(response=response)
+
+                        def delay_profile_readback_route(route):
+                            if (route.request.method == "GET" and readback_gate["profile_id"]
+                                    and urlsplit(route.request.url).path ==
+                                    "/profiles/" + readback_gate["profile_id"]
+                                    and readback_gate["route"] is None):
+                                readback_gate["route"] = route
+                            else:
+                                route.fallback()
+
                         def run_fixture_collection(route):
                             request = route.request
                             collect_bodies.append(request.post_data_json)
@@ -186,9 +219,17 @@ class FirstRunWizardBrowserTests(unittest.TestCase):
                             route.fulfill(response=response)
 
                         context.route("**/*", local_only)
+                        context.route(origin + "/profiles", save_profile_with_readback_gate)
+                        context.route(origin + "/profiles/*", delay_profile_readback_route)
                         context.route(origin + "/sources/**/collect", run_fixture_collection)
                         context.route(origin + "/discovery", run_fixture_discovery)
                         page = context.new_page()
+                        page.expose_function("fixtureReadbackRoutePending", lambda: readback_gate["route"] is not None)
+                        application_readbacks = []
+                        page.on("response", lambda response: application_readbacks.append(response.url)
+                                if response.request.method == "GET" and response.status == 200
+                                and urlsplit(response.url).path == "/applications" else None)
+                        page.expose_function("fixtureApplicationsReadbackCount", lambda: len(application_readbacks))
                         page.set_default_timeout(12000)
                         document_requests = []
                         page.on("request", lambda request: document_requests.append(request.url)
@@ -225,17 +266,45 @@ class FirstRunWizardBrowserTests(unittest.TestCase):
                         page.get_by_label("Full name", exact=True).fill("Example Applicant")
                         page.get_by_label("Email", exact=True).fill("imported@example.invalid")
                         page.locator("label").filter(has_text="Work arrangements").locator("select").select_option("REMOTE")
-                        page.get_by_role("button", name="Save profile", exact=True).click()
+                        # Drain the initial empty-profile refresh before arming the
+                        # first save, so its requests cannot satisfy the gate.
+                        page.wait_for_function("async () => await window.fixtureApplicationsReadbackCount() >= 1")
+                        try:
+                            # Pause the first save's profile GET after its successful
+                            # PUT, then hold both refreshes it can trigger: action()
+                            # and the profile-change effect. The form can still mount.
+                            with page.expect_request(lambda request:
+                                    request.method == "GET" and readback_gate["profile_id"] is not None
+                                    and request.url == origin + "/profiles/" + readback_gate["profile_id"]) as readback:
+                                with page.expect_response(lambda response:
+                                        response.request.method == "PUT"
+                                        and response.url == origin + "/profiles") as saved_profile:
+                                    page.get_by_role("button", name="Save profile", exact=True).click()
+                            self.assertEqual(saved_profile.value.status, 200, saved_profile.value.text())
+                            page.wait_for_function("async () => await window.fixtureReadbackRoutePending()")
+                            readback_gate["holding"] = True
+                            with page.expect_response(lambda response: response.request == readback.value) as readback_response:
+                                readback_gate["route"].continue_()
+                                readback_gate["continued"] = True
+                            profile_id = readback_gate["profile_id"]
+                            self.assertTrue(profile_id)
+                            self.assertEqual(readback_response.value.status, 200, readback_response.value.text())
+                            self.assertEqual(readback_response.value.json()["id"], profile_id)
+                            expect(page.get_by_role("status").filter(has_text="Profile saved")).to_be_visible()
+                            self.assertEqual(page.get_by_label("Active profile", exact=True).input_value(), profile_id)
+                            self.assertEqual(store.profile(profile_id)["facts"], [])
+                            page.wait_for_function("async () => (await (await fetch('/__fixture__/profile-refresh-pending')).json()).count >= 2")
+                            page.get_by_role("button", name="Sources", exact=True).click()
+                            save_search = page.get_by_role("button", name="Save search", exact=True)
+                            expect(save_search).to_be_disabled()
+                        finally:
+                            readback_gate["holding"] = False
+                            release_profile_refresh.set()
+                            if readback_gate["route"] is not None and not readback_gate["continued"]:
+                                readback_gate["route"].continue_()
                         expect(page.get_by_role("status").filter(has_text="Profile saved")).to_be_visible()
-                        profile_id = page.get_by_label("Active profile", exact=True).input_value()
-                        self.assertTrue(profile_id)
+                        self.assertEqual(page.get_by_label("Active profile", exact=True).input_value(), profile_id)
                         self.assertEqual(store.profile(profile_id)["facts"], [])
-
-                        # The success notice precedes action()'s refresh/readback.
-                        # Keep an actual Sources submission from racing that busy window.
-                        page.get_by_role("button", name="Sources", exact=True).click()
-                        save_search = page.get_by_role("button", name="Save search", exact=True)
-                        self.assertFalse(save_search.is_enabled())
                         wait_for_ui_action_idle(page, "Save search")
                         page.get_by_label("Search name", exact=True).fill("Busy state readiness probe")
                         page.get_by_label("Include titles", exact=True).fill("Synthetic Engineer")

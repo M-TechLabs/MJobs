@@ -57,7 +57,7 @@ class ExternalApplicationCaptureBrowserTests(unittest.TestCase):
                     page.goto(origin, wait_until="domcontentloaded")
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     page.reload(wait_until="domcontentloaded")
-                    page.get_by_role("button", name="Applications").click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications").click()
                     page.get_by_label("External application company", exact=True).fill(
                         "Synthetic Referral Employer")
                     page.get_by_label("External application title", exact=True).fill(
@@ -79,7 +79,7 @@ class ExternalApplicationCaptureBrowserTests(unittest.TestCase):
                     self.assertEqual(store.count("worker_operations"), 0)
 
                     page.reload(wait_until="domcontentloaded")
-                    page.get_by_role("button", name="Applications").click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications").click()
                     card = page.locator(".job-card").filter(has_text="Systems Administrator")
                     expect(card).to_contain_text("Externally reported")
                     card.click()
@@ -87,7 +87,7 @@ class ExternalApplicationCaptureBrowserTests(unittest.TestCase):
                         "External application reported via REFERRAL")
 
                     page.get_by_label("Active profile", exact=True).select_option("other")
-                    page.get_by_role("button", name="Applications").click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications").click()
                     expect(page.locator(".job-card").filter(
                         has_text="Systems Administrator")).to_have_count(0)
                     self.assertEqual(external_requests, [])

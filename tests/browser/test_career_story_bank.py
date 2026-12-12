@@ -258,12 +258,10 @@ class CareerStoryBankBrowserTests(unittest.TestCase):
 
     @staticmethod
     def open_story_bank(page):
-        navigation = page.get_by_role("navigation")
-        tab = navigation.get_by_role(
-            "button",
-            name=re.compile(r"^(?:career stories|career story bank|story bank)$", re.IGNORECASE),
-        )
-        tab.click()
+        tools = page.get_by_text("Workspace tools", exact=True)
+        if not page.get_by_role("button", name="Career Stories", exact=True).is_visible():
+            tools.click()
+        page.get_by_role("button", name="Career Stories", exact=True).click()
         expect(page.get_by_role("region", name="Career story bank", exact=True)).to_be_visible()
 
     @staticmethod

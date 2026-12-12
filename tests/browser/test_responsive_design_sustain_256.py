@@ -104,9 +104,11 @@ class ResponsiveJobsBrowserTests(unittest.TestCase):
                                         "button", name=f"Fixture Company {title}",
                                         exact=True)).to_be_visible()
 
-                                # DOM order, not fixture sort order, defines Tab traversal.
+                                # Each card's bulk checkbox precedes its card in DOM focus order.
                                 first, second = cards.nth(0), cards.nth(1)
                                 first.focus()
+                                expect(first).to_be_focused()
+                                page.keyboard.press("Tab")
                                 page.keyboard.press("Tab")
                                 expect(second).to_be_focused()
                                 visits.expect_open("fixture", job_ids[second.locator(".job-card-title").inner_text()])
@@ -117,6 +119,7 @@ class ResponsiveJobsBrowserTests(unittest.TestCase):
                                 detail = page.locator(".job-detail")
                                 expect(detail.locator(":scope > h2")).to_have_text(
                                     second.locator(".job-card-title").inner_text())
+                                page.keyboard.press("Shift+Tab")
                                 page.keyboard.press("Shift+Tab")
                                 expect(first).to_be_focused()
                                 visits.expect_open("fixture", job_ids[first.locator(".job-card-title").inner_text()])

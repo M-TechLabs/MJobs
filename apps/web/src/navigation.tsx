@@ -211,6 +211,12 @@ export function MainNavigation({
   reviewQueueCount,
   onNavigate,
 }: MainNavigationProps) {
+  const workspaceTools = React.useRef<HTMLDetailsElement>(null);
+  React.useEffect(() => {
+    // Reopen for a newly selected destination, but leave manual collapse alone
+    // on unrelated rerenders (including profile or count refreshes).
+    if (WORKSPACE_TABS.includes(tab) && workspaceTools.current) workspaceTools.current.open = true;
+  }, [tab]);
   const renderTab = (item: Tab) => <button
     key={item}
     data-navigation-destination={navigationSurface(item)}
@@ -227,7 +233,7 @@ export function MainNavigation({
     <nav aria-label="Main navigation">
       {MAIN_TABS.map(renderTab)}
     </nav>
-    <details className="workspace-tools">
+    <details ref={workspaceTools} className="workspace-tools">
       <summary>Workspace tools</summary>
       <nav aria-label="Workspace tools">{WORKSPACE_TABS.map(renderTab)}</nav>
     </details>

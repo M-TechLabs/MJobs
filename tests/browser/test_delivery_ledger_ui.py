@@ -98,6 +98,8 @@ def test_browser_delivery_timeline_and_search():
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto("http://mjobs.local/", wait_until="domcontentloaded")
+        # Load the same safe render/scroll helper used by the dashboard shell.
+        page.add_script_tag(path=str(HTML.parent / "mission_view.js"))
         page.add_script_tag(path=str(SCRIPT))
         page.locator(".ledger-record").first.wait_for(timeout=8000)
         assert page.locator(".ledger-record").count() == 4
