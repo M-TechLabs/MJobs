@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import ipaddress
+import re
 from urllib.parse import urlsplit
 
 from sqlalchemy import select, text
@@ -23,6 +24,7 @@ VERIFIED_METHODS = {
     "FIRST_PARTY_JOB_LINK", "VERIFIED_EXISTING_DOMAIN", "ATS_COMPANY_METADATA",
     "OFFICIAL_CAREER_REDIRECT", "OFFICIAL_STRUCTURED_METADATA",
 }
+_DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 METHOD_CONFIDENCE = {
     "FIRST_PARTY_JOB_LINK": 0.99,
     "VERIFIED_EXISTING_DOMAIN": 0.99,
@@ -49,32 +51,72 @@ METHOD_PRIORITY = {
 
 def normalize_domain(value):
     """Return a normalized public-looking hostname without fetching it."""
-    raw = str(value or "").strip()
-    if not raw:
+    if not isinstance(value, str):
+        return ""
+    raw = value.strip()
+    if not raw or len(raw) > 2000 or any(ord(char) < 32 or ord(char) == 127 for char in raw):
         return ""
     try:
         parsed = urlsplit(raw if "://" in raw else "https://" + raw)
-        host = (parsed.hostname or "").casefold().rstrip(".").removeprefix("www.")
-        # User-info, unusual ports, local names, and non-web schemes are not company domains.
-        if parsed.scheme not in {"http", "https"} or not host or parsed.username or parsed.password:
+        # User-info, unusual ports, whitespace/backslash in netloc, local names, and non-web schemes are not company domains.
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None
+                or "\\" in parsed.netloc or any(char.isspace() for char in parsed.netloc)
+                or parsed.port not in (None, 80, 443)):
             return ""
-        if parsed.port not in (None, 80, 443) or "." not in host:
+        raw_host = parsed.hostname.casefold()
+        if raw_host.endswith(".."):
             return ""
-        if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        host = raw_host.rstrip(".").removeprefix("www.")
+        if (not host or "." not in host or host == "localhost"
+                or host.endswith((".localhost", ".local", ".internal"))):
             return ""
         try:
             ipaddress.ip_address(host)
             return ""
         except ValueError:
             pass
+        encoded = host.encode("idna").decode("ascii").casefold().rstrip(".").removeprefix("www.")
+        if (not encoded or len(encoded) > 253 or "." not in encoded
+                or encoded == "localhost" or encoded.endswith((".localhost", ".local", ".internal"))):
+            return ""
+        labels = encoded.split(".")
+        if any(not _DOMAIN_LABEL.fullmatch(label) for label in labels) or labels[-1].isdigit():
+            return ""
         return host
-    except ValueError:
+    except (UnicodeError, ValueError):
         return ""
+
+
+def _canonical_domain_key(domain):
+    """Return the lowercase ASCII IDNA key used to correlate equivalent spellings."""
+    return domain.encode("idna").decode("ascii").casefold().rstrip(".")
+
+
+def _equivalent_domains(domain):
+    """Return equivalent normalized spellings without rewriting stored values."""
+    variants = [domain]
+    try:
+        ascii_host = _canonical_domain_key(domain)
+        if ascii_host:
+            variants.append(ascii_host)
+            unicode_host = ascii_host.encode("ascii").decode("idna").casefold().rstrip(".")
+            if unicode_host:
+                variants.append(unicode_host)
+    except UnicodeError:
+        pass
+    return tuple(dict.fromkeys(variants))
 
 
 def is_aggregator_domain(host):
     host = normalize_domain(host)
-    return any(host == domain or host.endswith("." + domain) for domain in AGGREGATOR_HOSTS)
+    if not host:
+        return False
+    return any(
+        candidate == domain or candidate.endswith("." + domain)
+        for candidate in _equivalent_domains(host)
+        for domain in AGGREGATOR_HOSTS
+    )
 
 
 def lock_domain_evidence(connection, host):
@@ -83,10 +125,17 @@ def lock_domain_evidence(connection, host):
     if not domain:
         raise ValueError("COMPANY_DOMAIN_INVALID")
     if connection.dialect.name == "postgresql":
-        digest = hashlib.sha256(b"mjobs-domain-evidence-v1\0" + domain.encode("utf-8")).digest()
+        canonical = _canonical_domain_key(domain)
+        digest = hashlib.sha256(b"mjobs-domain-evidence-v1\0" + canonical.encode("utf-8")).digest()
         key = int.from_bytes(digest[:8], "big", signed=True)
         connection.execute(text("SELECT pg_advisory_xact_lock(:domain_key)"), {"domain_key": key})
-    query = select(m.company_domains).where(m.company_domains.c.domain == domain).order_by(m.company_domains.c.id)
+    equivalents = _equivalent_domains(domain)
+    domain_filter = (
+        m.company_domains.c.domain == equivalents[0]
+        if len(equivalents) == 1
+        else m.company_domains.c.domain.in_(equivalents)
+    )
+    query = select(m.company_domains).where(domain_filter).order_by(m.company_domains.c.id)
     if connection.dialect.name == "postgresql":
         query = query.with_for_update()
     return [dict(row) for row in connection.execute(query).mappings()]
@@ -99,9 +148,19 @@ def resolve_official_domain(candidates):
     for candidate in candidates or []:
         if not isinstance(candidate, dict):
             continue
-        host = normalize_domain(candidate.get("domain") or candidate.get("url"))
-        method = str(candidate.get("method") or "").upper()
-        source_type = str(candidate.get("source_type") or "").upper()
+        domain_value = candidate.get("domain")
+        raw_target = candidate.get("url") if domain_value is None or domain_value == "" else domain_value
+        host = normalize_domain(raw_target)
+        raw_method = candidate.get("method")
+        method = raw_method.strip().upper() if isinstance(raw_method, str) else ""
+        raw_source_type = candidate.get("source_type")
+        if raw_source_type is not None and not isinstance(raw_source_type, str):
+            continue
+        source_type = (
+            re.sub(r"[^A-Z0-9]+", "_", raw_source_type.upper()).strip("_")
+            if raw_source_type
+            else ""
+        )
         if (not host or is_aggregator_domain(host) or source_type in blocked_sources
                 or method not in METHOD_CONFIDENCE):
             continue
@@ -155,13 +214,16 @@ def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNV
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
-        current = next((row for row in lock_domain_evidence(connection, host)
-                        if row["company_id"] == company_id), None)
+        owner_rows = [row for row in lock_domain_evidence(connection, host)
+                      if row["company_id"] == company_id]
+        if len(owner_rows) > 1:
+            raise ValueError("COMPANY_DOMAIN_AMBIGUOUS")
+        current = owner_rows[0] if owner_rows else None
         if current:
             if current["verified"] and not verified:
                 return dict(current)
             data = {
-                "id": current["id"], "company_id": company_id, "domain": host,
+                "id": current["id"], "company_id": company_id, "domain": current["domain"],
                 "confidence": max(float(current["confidence"]), confidence),
                 "verified": bool(current["verified"] or verified),
                 "verification_method": method if verified else current["verification_method"],

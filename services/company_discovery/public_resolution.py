@@ -5,7 +5,7 @@ from sqlalchemy import select
 from packages.persistence import models as m
 from packages.persistence.store import identity
 from services.company_discovery.domains import (normalize_domain, is_aggregator_domain,
-    lock_domain_evidence, VERIFIED_METHODS)
+    lock_domain_evidence, VERIFIED_METHODS, _equivalent_domains)
 from services.company_discovery.public_client import PublicCompanyClient, PublicFetchError
 
 
@@ -26,7 +26,8 @@ def resolve_public_company(store, candidate, *, connection=None, lock_verified=F
         if lock_verified:
             lock_domain_evidence(connection, domain)
         query=select(m.company_domains).where(
-            m.company_domains.c.domain==domain,m.company_domains.c.verified.is_(True))
+            m.company_domains.c.domain.in_(_equivalent_domains(domain)),
+            m.company_domains.c.verified.is_(True))
         matches=list(connection.execute(query).mappings())
         matches=[row for row in matches if row['verification_method'] in VERIFIED_METHODS and row['evidence']]
         owners={row['company_id'] for row in matches}
