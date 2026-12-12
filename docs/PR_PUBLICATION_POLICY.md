@@ -77,35 +77,97 @@ headRefOid,statusCheckRollup,mergeable`). Never treat missing, queued, stale or
 skipped checks as PASS. A report without a candidate is inventory only;
 `publication_checked` distinguishes it from publication preflight.
 
-## Publication and CI execution are separate
+## Local validation gate while GitHub Actions are disabled
 
-Audit at baseline `06ffb07a207dc68b42b565870f67fc3eb67aae03`: Actions enabled;
-no repository self-hosted runners returned. Hosted runners use ubuntu-24.04.
-Fast, integration, synthetic acceptance, dependency/security and other workflows
-use separate workflow/PR concurrency groups. Superseded runs may cancel only
-within their existing group; no cross-PR cancellation is introduced. Browser
-regression has matrix `max-parallel: 4`; integration has `max-parallel: 3`.
-These limits apply **per matrix/run**, not globally. Non-matrix jobs do not support
-`strategy.max-parallel`; workflow concurrency provides a single running group,
-not a 4–6-slot semaphore. Account/organization runner quotas are external controls.
+Repository GitHub Actions are disabled. Treat retained workflow files and old
+hosted run results as reference only; do not dispatch, enable, rerun, or claim a
+hosted check. The required custom status context is exactly **MJobs / local change
+validation**. It records an authorized operator's evidence; it is not a GitHub
+Actions check, independent review, integration approval, or production/submission
+authorization. Preserve current base, PR, thread-resolution, deletion and
+force-push protections. Do not bypass required checks or change rulesets.
 
-Aim for 4–6 simultaneous expensive jobs where supported by existing matrices and
-operator scheduling. This policy does not claim to enforce that aggregate target.
-Keep heavy manual workflows bounded and stagger their authorized dispatches;
-publishing 32 PRs may queue many required checks. No billing/quota changes, new
-runner/services, check skipping, unrelated cancellation, or security/required-gate
-weakening is authorized. Existing pip/npm caches are reused; this PR adds
-`requirements.lock` to the fast Python cache key while retaining `requirements.txt`
-and test requirements. The lockfile includes `requirements.txt`, the authoritative
-pin set; both wrapper and pins now invalidate that cache. Other pip caches already
-key the authoritative pins. No scheduling change is justified by this audit.
+For each PR, capture the full tested HEAD and current protected base SHA. Fetch the
+base using ordinary read access, record `git rev-parse origin/main`, and verify
+the PR's declared base/ref and `git merge-base --is-ancestor origin/main HEAD`.
+If the base advances, the candidate changes, or the branch no longer includes the
+current base, stop and rebase through the authorized workflow, then repeat checks
+on the new exact HEAD. Never reuse a result from an older SHA. Record commit
+provenance (`python -m tools.verification.commit_provenance --commit HEAD`), the
+changed paths, applicable focused tests, affected integration/browser tests, and
+local equivalents of previous checks. Select tests from the actual diff and user
+flows; database, Redis, and browser cases are needed when those paths are affected.
 
-Main is protected by active history safety and verified integration rulesets
-(legacy branch-protection endpoint returns 404). Baseline requires CI / required,
-Integration / PostgreSQL and Redis, Disposable Compose / mock end-to-end,
-Dependencies / introduced vulnerabilities, Security / secret scan, strict checks,
-thread resolution and no bypass actors. Preserve these rules. Native/local review
-does not substitute for required checks or authorize integration.
+Example shell preflight and evidence commands (run in the checked-out PR worktree):
+
+```bash
+git fetch origin main
+git rev-parse HEAD
+git rev-parse origin/main
+git merge-base --is-ancestor origin/main HEAD
+git diff --check origin/main...HEAD
+git diff --name-status origin/main...HEAD
+python -m tools.verification.commit_provenance --commit HEAD
+python -m pytest -q <affected-test-files>
+```
+
+PowerShell equivalent:
+
+```powershell
+git fetch origin main
+$head = git rev-parse HEAD
+$base = git rev-parse origin/main
+git merge-base --is-ancestor origin/main HEAD
+git diff --check origin/main...HEAD
+git diff --name-status origin/main...HEAD
+python -m tools.verification.commit_provenance --commit HEAD
+python -m pytest -q <affected-test-files>
+```
+
+Run applicable local equivalents of catalogue/progress validation, unit tests,
+frontend build, and integration/browser checks when the change affects those
+contracts. Root `AGENTS.md` commands are starting points, not a blanket requirement
+to run every expensive suite. If browser or Docker checks are unavailable or
+prohibited, report `NOT_RUN` and why. When a check fails, compare exact base and
+candidate to identify a pre-existing failure; record both results, never suppress
+the test, and do not count a baseline failure as a candidate pass. An independent
+non-author reviewer must inspect the exact diff, tested SHA, commands/results,
+baseline comparison, limitations, provenance, and rollback before status reporting.
+
+Only the authorized repository owner/operator may report the custom context, and
+only after verifying current PR head/base, exact tested SHA, clean applicable
+results, independent review, resolved review threads, and the evidence URL. Recheck
+these facts immediately before reporting; if the head or base changed, results are
+stale and the gate must be repeated. Never expose a write token to PR code, tests,
+actions, or an untrusted contributor. This commit-status call is a manual operator
+action; never run it from PR-controlled code:
+
+```bash
+head='<verified full tested PR head SHA>'
+evidence_url='<reviewable PR evidence URL>'
+gh api --method POST "repos/MulattoTech/MJobs/statuses/${head}" \
+  -f state=success \
+  -f context='MJobs / local change validation' \
+  -f description='Base <verified full base SHA>; local results verified; review complete' \
+  -f target_url="$evidence_url"
+```
+
+Report `state=failure` when an applicable check fails; do not report success for
+incomplete evidence. Verify the resulting commit status context, state, target URL,
+and exact SHA with a read-only API query. Never describe this commit status as a
+hosted workflow/check run or use it to waive a separately required check.
+
+The only active required status is **MJobs / local change validation**. A PR must
+use the strict current base and ordinary PR process, have all review threads
+resolved, and preserve no-bypass rules plus deletion and force-push protections.
+The former hosted checks **CI / required**, **Integration / PostgreSQL and Redis**,
+**Disposable Compose / mock end-to-end**, **Dependencies / introduced
+vulnerabilities**, and **Security / secret scan** are historical only and do not
+represent active required statuses. If the authorized ruleset owner changes
+required rules, reconcile this policy with the live rules before proceeding; preserve existing
+protections and treat any unavailable required status as a blocker until an
+authorized gate is available. Never bypass a required status or treat this local
+status as release or integration authorization.
 
 ## Consumers and verification
 
@@ -116,8 +178,9 @@ it does not enforce capacity. Agent skill manifest/validator and work-history
 classification reference the path, not its numerical cap. Historical plans and
 evidence remain historical. No old runtime capacity consumer was found beyond
 the policy JSON; workers must use this preflight instead of raw PR counts or title
-queries. CI's existing unit/catalogue jobs execute the regressions/shape validation;
-live admission stays with the authorized owner, not an elevated PR workflow.
+queries. Local policy/skill validators check documentation and command references;
+execute application tests separately and report exact outcomes. Live admission
+stays with the authorized owner, not PR-controlled automation.
 
 ```powershell
 python -m pytest -q tests/unit/test_pr_queue.py tests/unit/test_catalogue.py tests/unit/test_agent_skills.py
