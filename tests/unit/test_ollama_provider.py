@@ -1,5 +1,6 @@
 """The Ollama provider is loopback-only, bounded, and synthetic-testable."""
 import json
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -105,6 +106,87 @@ class OllamaProviderTests(unittest.TestCase):
         self.assertEqual(summary["recent_attempts"][-1]["status"], "FAILED")
         self.assertTrue(summary["recent_attempts"][-1]["request_sent"])
         self.assertNotIn("PRIVATE_RESPONSE", str(summary))
+
+    def test_exhausted_configured_budget_blocks_client_and_transport(self):
+        from services.ai.providers import AIProviderError, OllamaProvider
+
+        engine = LLMTelemetryEngine(budget_ceiling_usd=0)
+        client_constructions = []
+        requests = []
+
+        def client_factory(**kwargs):
+            client_constructions.append(True)
+            return httpx.Client(transport=httpx.MockTransport(
+                lambda request: requests.append(request) or httpx.Response(
+                    200, json={"response": "unexpected", "done": True},
+                ),
+            ), **kwargs)
+
+        provider = OllamaProvider(client_factory=client_factory)
+        with patch("services.ai.providers.ollama.get_default_telemetry_engine", return_value=engine):
+            with self.assertRaises(AIProviderError) as error:
+                provider.generate(task="scoring", model="fixture", prompt="synthetic",
+                                  timeout_seconds=1)
+
+        self.assertEqual(error.exception.code, "AI_PROVIDER_BUDGET_EXCEEDED")
+        self.assertEqual(client_constructions, [])
+        self.assertEqual(requests, [])
+        summary = engine.get_summary()
+        self.assertEqual(summary["total_calls"], 1)
+        self.assertEqual(summary["active_concurrency"], 0)
+        attempt = summary["recent_attempts"][-1]
+        self.assertEqual(attempt["status"], "BUDGET_STOP")
+        self.assertEqual(attempt["error_code"], "AI_PROVIDER_BUDGET_EXCEEDED")
+        self.assertFalse(attempt["request_sent"])
+        self.assertEqual(attempt["usage_provenance"], "NOT_SENT")
+
+    def test_mid_attempt_cancellation_records_sanitized_failure_and_releases_slot(self):
+        from services.ai.providers import AIProviderError, OllamaProvider
+
+        engine = LLMTelemetryEngine(global_concurrency_limit=1, budget_ceiling_usd=None)
+        cancelled = threading.Event()
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            if len(requests) == 1:
+                cancelled.set()
+                return httpx.Response(200, json={
+                    "response": "PRIVATE_RESPONSE", "done": True,
+                    "prompt_eval_count": 17, "eval_count": 8,
+                })
+            return httpx.Response(200, json={
+                "response": "synthetic success", "done": True,
+                "prompt_eval_count": 2, "eval_count": 1,
+            })
+
+        provider = OllamaProvider(client_factory=lambda **kwargs: httpx.Client(
+            transport=httpx.MockTransport(respond), **kwargs,
+        ))
+        with patch("services.ai.providers.ollama.get_default_telemetry_engine", return_value=engine):
+            with self.assertRaises(AIProviderError) as error:
+                provider.generate(task="scoring", model="fixture", prompt="synthetic",
+                                  timeout_seconds=1, cancellation_event=cancelled)
+
+            # A follow-up admitted generation proves cancellation released the single slot.
+            self.assertEqual(provider.generate(
+                task="scoring", model="fixture", prompt="synthetic",
+                timeout_seconds=1,
+            ), "synthetic success")
+
+        self.assertEqual(error.exception.code, "AI_PROVIDER_CANCELLED")
+        self.assertEqual(len(requests), 2)
+        summary = engine.get_summary()
+        self.assertEqual(summary["total_calls"], 2)
+        self.assertEqual(summary["active_concurrency"], 0)
+        aborted = summary["recent_attempts"][-2]
+        self.assertEqual(aborted["status"], "FAILED")
+        self.assertEqual(aborted["error_code"], "AI_PROVIDER_CANCELLED")
+        self.assertTrue(aborted["request_sent"])
+        self.assertEqual(aborted["usage_provenance"], "UNAVAILABLE")
+        self.assertIsNone(aborted["estimated_cost"])
+        self.assertNotIn("PRIVATE_RESPONSE", json.dumps(aborted))
+        self.assertNotIn("synthetic", json.dumps(aborted))
 
     def test_factory_registers_local_provider_without_changing_disabled_defaults(self):
         from services.ai.providers import (
