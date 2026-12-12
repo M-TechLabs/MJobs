@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import tempfile
 from time import monotonic, sleep
 
@@ -21,6 +22,37 @@ OUTPUT_STATE_PATH = ROOT / DEFAULT_OUTPUT_JOURNAL
 JOURNAL_LOCK_NAME = ".implementation-progress.lock"
 JOURNAL_LOCK_TIMEOUT_SECONDS = 3.0
 JOURNAL_BUSY = "Implementation journal is busy; retry after the active writer finishes"
+
+
+class JournalFormatError(ValueError):
+    """Sanitized error for unreadable or structurally invalid journal JSON."""
+
+
+class JournalSemanticError(ValueError):
+    """Sanitized error for a readable journal that fails semantic validation."""
+
+
+def _safe_validation_category(errors: list[str], *, output: bool = False) -> str:
+    """Map known validator messages to fixed categories without echoing data."""
+    categories = (
+        ("Current phase disagrees", "Current phase disagrees with the latest milestone"),
+        ("Checkpoint evidence is missing", "Checkpoint evidence is missing or outside the repository"),
+        ("Implementation milestone journal is empty or missing",
+         "Implementation milestone journal is empty or missing"),
+    )
+    for error in errors:
+        for prefix, category in categories:
+            if error.startswith(prefix):
+                return category
+    if output:
+        return "Outputs journal is invalid"
+    return "Canonical implementation journal is invalid"
+
+
+class JournalDerivedConsistencyError(ValueError):
+    """Sanitized error when the canonical journal is sound but its copy is not."""
+
+
 LIST_FIELDS = (
     "completed_steps", "files_added", "files_modified", "tests_completed",
     "tests_remaining", "migrations_applied", "live_integrations_tested",
@@ -176,6 +208,20 @@ def _sync_directory(directory: Path) -> None:
         os.close(descriptor)
 
 
+def _read_journal_json(path: Path, description: str) -> dict:
+    """Read a journal without exposing malformed or private file contents."""
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise JournalFormatError(
+            f"{description} is not valid UTF-8 JSON; restore a valid canonical checkpoint "
+            "before syncing or resuming"
+        ) from None
+    if not isinstance(value, dict):
+        raise JournalFormatError(f"{description} must be a JSON object")
+    return value
+
+
 def write_atomic_json(target_path: Path, data: dict) -> None:
     """Flush JSON, replace it atomically, then flush its POSIX directory entry."""
     target_path = target_path.resolve()
@@ -309,15 +355,22 @@ def sync_implementation_state(root: Path = ROOT, output_path: Path | None = None
         raise FileNotFoundError(f"State file not found: {state_file}")
     target = _output_journal_target(state_file, output_path)
     with _journal_lock(state_file):
-        state = json.loads(state_file.read_text(encoding="utf-8"))
+        state = _read_journal_json(state_file, "Canonical implementation journal")
         entries = state.get("milestone_journal")
         if not isinstance(entries, list) or not entries:
-            raise ValueError("Implementation milestone journal is empty or missing")
+            errors = ["Implementation milestone journal is empty or missing"]
+            raise JournalSemanticError(
+                _safe_validation_category(errors)
+                + "; restore a valid checkpoint before syncing"
+            )
         # Explicit sync validates the authoritative source independently of a
         # stale/corrupt derivative. Keep that source snapshot stable until publish.
         errors = _validate_journal_state(root, state, check_outputs=False)
         if errors:
-            raise ValueError("Cannot sync from invalid journal: " + "; ".join(errors))
+            raise JournalSemanticError(
+                _safe_validation_category(errors)
+                + "; restore a valid checkpoint before syncing"
+            )
         latest = entries[-1]
         machine_state = extract_machine_readable_state(latest, state)
         # A writer may have exited or failed after replacing canonical state but
@@ -352,7 +405,10 @@ def _resume_from_outputs_journal(root: Path, payload: dict) -> dict:
             if not target.is_relative_to(root) or not target.is_file():
                 errors.append(f"Checkpoint evidence is missing or outside repository: {evidence}")
     if errors:
-        raise ValueError("Outputs implementation journal cannot resume: " + "; ".join(errors))
+        raise JournalSemanticError(
+            _safe_validation_category(errors, output=True)
+            + "; repair the selected outputs journal or sync a valid canonical checkpoint"
+        )
     return {
         "schema_version": payload.get("schema_version", 1),
         "current_milestone": payload.get("milestone_id", "RESUMED_FROM_OUTPUTS_JOURNAL"),
@@ -376,9 +432,18 @@ def _resume_from_outputs_journal(root: Path, payload: dict) -> dict:
 
 def _resume_from_canonical_journal(root: Path, state: dict) -> dict:
     """Summarize the same canonical snapshot validated under the caller's lock."""
-    errors = _validate_journal_state(root, state)
-    if errors:
-        raise ValueError("Implementation journal cannot resume: " + "; ".join(errors))
+    canonical_errors = _validate_journal_state(root, state, check_outputs=False)
+    if canonical_errors:
+        raise JournalSemanticError(
+            _safe_validation_category(canonical_errors)
+            + "; restore a valid checkpoint before syncing or resuming"
+        )
+    consistency_errors = _validate_journal_state(root, state)
+    if consistency_errors:
+        raise JournalDerivedConsistencyError(
+            "Canonical implementation journal is valid, but its derived output is stale or "
+            "corrupt; run `python -m tools.verification.progress sync` to repair it"
+        )
     latest = state["milestone_journal"][-1]
     return {
         "schema_version": state.get("schema_version"),
@@ -402,30 +467,30 @@ def resume_snapshot(root: Path = ROOT, source_path: Path | None = None) -> dict:
             raise FileNotFoundError(f"Source state file not found: {source}")
         if source == state_file:
             with _journal_lock(source):
-                payload = json.loads(source.read_text(encoding="utf-8"))
+                payload = _read_journal_json(source, "Canonical implementation journal")
                 if "milestone_journal" in payload:
                     return _resume_from_canonical_journal(root, payload)
                 return _resume_from_outputs_journal(root, payload)
-        payload = json.loads(source.read_text(encoding="utf-8"))
+        payload = _read_journal_json(source, "Progress journal")
         if "milestone_journal" in payload:
             # The first read selects the coordination file only. Reload and
             # validate the actual returned snapshot after acquiring ownership.
             with _journal_lock(source):
-                payload = json.loads(source.read_text(encoding="utf-8"))
+                payload = _read_journal_json(source, "Canonical implementation journal")
                 return _resume_from_canonical_journal(root, payload)
         if state_file.is_file():
             # Explicit output reads also wait for the canonical publisher.
             with _journal_lock(state_file):
-                payload = json.loads(source.read_text(encoding="utf-8"))
+                payload = _read_journal_json(source, "Outputs journal")
                 return _resume_from_outputs_journal(root, payload)
         return _resume_from_outputs_journal(root, payload)
 
     if state_file.is_file():
         with _journal_lock(state_file):
-            state = json.loads(state_file.read_text(encoding="utf-8"))
+            state = _read_journal_json(state_file, "Canonical implementation journal")
             return _resume_from_canonical_journal(root, state)
     elif outputs_file.is_file():
-        payload = json.loads(outputs_file.read_text(encoding="utf-8"))
+        payload = _read_journal_json(outputs_file, "Outputs journal")
         return _resume_from_outputs_journal(root, payload)
     else:
         raise FileNotFoundError(f"Neither implementation state nor output journal found in {root}")
@@ -494,11 +559,20 @@ def main() -> int:
             state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
             errors = _validate_journal_state(ROOT, state)
     elif args.command == "sync":
-        synced = sync_implementation_state(ROOT, output_path=args.output)
+        try:
+            synced = sync_implementation_state(ROOT, output_path=args.output)
+        except (JournalFormatError, JournalSemanticError) as error:
+            print(f"Progress journal cannot sync: {error}", file=sys.stderr)
+            return 2
         print(f"Synchronized implementation state to {synced}")
         return 0
     elif args.command == "resume":
-        print(json.dumps(resume_snapshot(ROOT, source_path=args.source), indent=2, ensure_ascii=False))
+        try:
+            snapshot = resume_snapshot(ROOT, source_path=args.source)
+        except (JournalFormatError, JournalSemanticError, JournalDerivedConsistencyError) as error:
+            print(f"Progress journal cannot resume: {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(snapshot, indent=2, ensure_ascii=False))
         return 0
     else:
         errors = validate_journal(ROOT, journal_path=args.state)

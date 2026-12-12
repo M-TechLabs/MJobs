@@ -1,3 +1,12 @@
+## 2026-12-12 local validation and recovery
+
+Protected main `c45de5221197b4c324d2feb24892870c1e7bf134` includes PR #1219 browser recovery, #1220 discovery and matching fixes, #1221 local validation guidance, and #1222 Jobs pagination and employer identity.
+
+The latest PR tree matches `2818c43b`. Its recorded local results are 79 pytest tests, 168 subtests, 66 frontend tests, and two Chromium cases passing. The current candidate adds journal recovery diagnostics and project guidance, with combined verification recorded on its PR.
+
+The separate full unit run retains 15 known Windows backup permission setup failures. PostgreSQL, Linux queue recovery, and release verification remain outstanding. No acceptance matrix changes, hosted automation, or real submissions were performed.
+
+The next priority is scoped recovery proof and the remaining acceptance gaps.
 ## PR #1116 refresh checkpoint — 2026-12-06
 
 - Draft #1116 was refreshed from PR head `c5d6e2481d850d2d4f176a1a4400c8ce95c0407b` onto current protected `origin/main` `6b12b477e8a80b2e191418d55126435ed5896d38` with a clean merge. The two evidence records remain attributed to their exact historical tested sources.
