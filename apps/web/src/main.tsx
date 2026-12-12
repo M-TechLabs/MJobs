@@ -358,6 +358,13 @@ function App() {
   const editorRef = useRef(editor);
   editorRef.current = editor;
   const [jobs,setJobs] = useState<Job[]>([]);
+  const [jobsNextCursor,setJobsNextCursor] = useState<string|null>(null);
+  const [jobsHasMore,setJobsHasMore] = useState(false);
+  const [jobsLoadingMore,setJobsLoadingMore] = useState(false);
+  const [jobsLoadMoreError,setJobsLoadMoreError] = useState('');
+  const [jobsPaginationTruncated,setJobsPaginationTruncated] = useState(false);
+  const [jobsPaginationScope,setJobsPaginationScope] = useState<{profileId:string;queryKey:string}|null>(null);
+  const jobsLoadingMoreRef = useRef(false);
   const [jobsCollectionReceipt,setJobsCollectionReceipt] = useState<JobsCollectionReceipt|null>(null);
   const [jobsSearchScope,setJobsSearchScope] = useState<{
     profileId:string;searchProfileId:string;queryKey:string;sequence:number;membershipContext?:JobsMembershipContext;
@@ -368,6 +375,7 @@ function App() {
   const [searchReceiptLookupState,setSearchReceiptLookupState]=useState<{profileId:string;searchProfileId:string;lookup:SearchReceiptLookup}|null>(null);
   const [searchReceiptRevision,setSearchReceiptRevision]=useState(0);
   const [selectedJobIds,setSelectedJobIds] = useState<string[]>([]);
+  const selectedJobIdsVersion = useRef(0);
   const [viewsRevision,setViewsRevision] = useState(0);
   const [showDismissed,setShowDismissed] = useState(false);
   const [showBlacklisted,setShowBlacklisted] = useState(false);
@@ -380,7 +388,7 @@ function App() {
   const [apps,setApps] = useState<Application[]>([]);
   const [selectedApplicationIds,setSelectedApplicationIds] = useState<string[]>([]);
   const [bulkApplicationStatus,setBulkApplicationStatus] = useState<BulkApplicationStatus>('');
-  useEffect(()=>{setSelectedJobIds([]);setSelectedApplicationIds([]);setBulkApplicationStatus('');},[profileId]);
+  useEffect(()=>{resetSelectedJobIds();setSelectedApplicationIds([]);setBulkApplicationStatus('');},[profileId]);
   const [externalCompany,setExternalCompany]=useState('');
   const [externalTitle,setExternalTitle]=useState('');
   const [externalUrl,setExternalUrl]=useState('');
@@ -661,7 +669,7 @@ function App() {
     return()=>window.removeEventListener('popstate',restore);
   },[]);
   const profileListSequence = useRef(0);
-  const jobsSequence = useRef(0); const detailSequence = useRef(0); const appSequence = useRef(0); const applicationTrackingSequence = useRef(0); const editorSequence = useRef(0); const applicationRestoreProfile = useRef(''); const reviewQueueSequence = useRef(0); const documentArchiveSequence = useRef(0);
+  const jobsSequence = useRef(0); const jobsPageAppendSequence = useRef(0); const detailSequence = useRef(0); const appSequence = useRef(0); const applicationTrackingSequence = useRef(0); const editorSequence = useRef(0); const applicationRestoreProfile = useRef(''); const reviewQueueSequence = useRef(0); const documentArchiveSequence = useRef(0);
   const searchReceiptSequence = useRef(0);
   const navigationSequence = useRef(0);
   const pendingNavigationAnchor = useRef('');
@@ -757,13 +765,29 @@ function App() {
       if(sequence===companyDiscoveryQueueSequence.current&&id===profileRef.current)setCompanyDiscoveryQueueLoading(false);
     }
   }
-  async function loadJobs(id=profileId,onCurrentError?:(error:unknown)=>void) {
-    const sequence=++jobsSequence.current; const current=queryRef.current;
-    const params = new URLSearchParams({q:current.q,sort:current.sort});
+  function resetJobsListState() {
+    ++jobsPageAppendSequence.current;
+    jobsLoadingMoreRef.current=false;
+    setJobs([]);setJobsNextCursor(null);setJobsHasMore(false);setJobsLoadingMore(false);setJobsPaginationScope(null);setJobsLoadMoreError('');setJobsPaginationTruncated(false);
+  }
+  async function loadJobs(id=profileId,onCurrentError?:(error:unknown)=>void,cursor?:string) {
+    const current=queryRef.current;
     const requestedSearchId=current.searchProfileId;
     const queryKey=JSON.stringify(current);
-    const isCurrent=()=>sequence===jobsSequence.current&&id===profileRef.current&&
-      requestedSearchId===queryRef.current.searchProfileId&&queryKey===JSON.stringify(queryRef.current);
+    const isAppend=cursor!==undefined;
+    const selectionVersion=selectedJobIdsVersion.current;
+    if(isAppend){
+      if(!cursor||!jobsPaginationScope||jobsPaginationScope.profileId!==id||jobsPaginationScope.queryKey!==queryKey||jobsLoadingMoreRef.current)return;
+      jobsLoadingMoreRef.current=true;setJobsLoadingMore(true);
+    }else{
+      jobsLoadingMoreRef.current=false;setJobsLoadingMore(false);
+    }
+    // Keep jobsSequence fixed during page appends so comparison scope and selected rows stay intact.
+    const sequence=isAppend?jobsSequence.current:++jobsSequence.current;
+    const appendSequence=++jobsPageAppendSequence.current;
+    const params = new URLSearchParams({q:current.q,sort:current.sort});
+    const isCurrent=()=>sequence===jobsSequence.current&&appendSequence===jobsPageAppendSequence.current&&
+      id===profileRef.current&&requestedSearchId===queryRef.current.searchProfileId&&queryKey===JSON.stringify(queryRef.current);
     const selectedSearchProfile=searchProfiles.find(search=>search.id===requestedSearchId&&search.profile_id===id);
     const selectedSearchProfileActive=!!selectedSearchProfile;
     if(current.title)params.set('title',current.title);if(current.company)params.set('company',current.company);
@@ -788,25 +812,49 @@ function App() {
     if(current.showDismissed||selectedSearchProfile?.criteria.job_filters?.include_dismissed===true)
       params.set('include_dismissed',String(current.showDismissed));
     params.set('include_blacklisted',String(current.showBlacklisted));
+    const requestParams=new URLSearchParams(params);
+    if(isAppend)requestParams.set('cursor',cursor);
     try {
-      const result=await api<{jobs:Job[];membership_context?:JobsMembershipContext}>('/jobs?'+params);
+      const result=await api<{jobs:Job[];next_cursor?:string|null;has_more?:boolean;pagination_truncated?:boolean;membership_context?:JobsMembershipContext}>('/jobs?'+requestParams);
       if(!isCurrent())return;
       const membershipContext=selectedSearchProfileActive&&result.membership_context!==undefined
         ?requireJobsMembership(result.membership_context,id,requestedSearchId,params):undefined;
       setComparisonRefreshScope(null);
-      setJobs(result.jobs);
-      setJobsSearchScope(selectedSearchProfileActive?{
-        profileId:id,searchProfileId:requestedSearchId,queryKey,sequence,membershipContext,
-      }:null);
+      setJobsLoadMoreError('');
+      if(isAppend){
+        setJobs(existing=>{
+          const seen=new Set(existing.map(job=>job.id));
+          return [...existing,...result.jobs.filter(job=>!seen.has(job.id))];
+        });
+      }else{
+        if(selectedJobIdsVersion.current===selectionVersion)resetSelectedJobIds();
+        setJobs(result.jobs);
+        setJobsSearchScope(selectedSearchProfileActive?{
+          profileId:id,searchProfileId:requestedSearchId,queryKey,sequence,membershipContext,
+        }:null);
+      }
+      const nextCursor=typeof result.next_cursor==='string'&&result.next_cursor?result.next_cursor:null;
+      setJobsNextCursor(nextCursor);
+      setJobsHasMore(Boolean(result.has_more&&nextCursor));
+      setJobsPaginationTruncated(Boolean(result.pagination_truncated&&!nextCursor));
+      setJobsPaginationScope(nextCursor?{profileId:id,queryKey}:null);
     } catch(error) {
       if(!isCurrent())return;
+      if(isAppend){
+        setJobsLoadMoreError(error instanceof Error?error.message:String(error));
+        return;
+      }
       if(!onCurrentError)throw error;
       onCurrentError(error);
+    } finally {
+      if(sequence===jobsSequence.current&&appendSequence===jobsPageAppendSequence.current){
+        jobsLoadingMoreRef.current=false;setJobsLoadingMore(false);
+      }
     }
   }
   function refreshJobsAfterComparison() {
     ++detailSequence.current;
-    setError('');setJobs([]);setDetail(null);setJobsSearchScope(null);
+    setError('');resetJobsListState();setDetail(null);setJobsSearchScope(null);
     void loadJobs(profileId,error=>setError(String(error)));
   }
   function setSelectedSearchProfile(id:string,owner=profileId) {
@@ -1180,7 +1228,7 @@ function App() {
   useEffect(()=>{const sequence=++credentialSequence.current;if(!profileId||contentTab!=='AI Settings')return;const selected=profileId;void api<{credentials:ProviderCredential[]}>(`/profiles/${encodeURIComponent(selected)}/provider-credentials`).then(result=>{if(sequence===credentialSequence.current&&profileRef.current===selected)setProviderCredentials(result.credentials);}).catch(e=>{if(sequence===credentialSequence.current&&profileRef.current===selected)setError(String(e));});},[profileId,tab]);
   useEffect(()=>{setAICostPlan(null);},[selectedSearchProfileId]);
   useEffect(()=>{setAICostPolicy(defaultAICostPolicy());setAICostPlan(null);setAICostHistory([]);setAICostReady(false);setAICostLoading(!!profileId);if(!profileId)return;const selected=profileId;void api<{policy:AICostPolicy}>(`/profiles/${encodeURIComponent(selected)}/ai-cost-policy`).then(result=>{if(profileRef.current===selected){setAICostPolicy(result.policy);setAICostReady(true);}}).catch(e=>{if(profileRef.current===selected)setError(String(e));}).finally(()=>{if(profileRef.current===selected)setAICostLoading(false);});void api<{runs:AICostEvaluationResult[]}>(`/profiles/${encodeURIComponent(selected)}/ai-cost-plan/evaluations`).then(result=>{if(profileRef.current===selected)setAICostHistory(result.runs.map(run=>({...run,document_candidate_ids:[],documents_created:0,deterministic_matches_unchanged:true})));}).catch(e=>{if(profileRef.current===selected)setError(String(e));});},[profileId]);
-  useEffect(() => {++jobsSequence.current;++detailSequence.current;setJobs([]);setDetail(null);setComparisonRefreshScope(null);const timer=setTimeout(()=>void loadJobs(profileId,error=>setError(String(error))),250);return()=>clearTimeout(timer);},[q,title,company,locationText,salaryMin,salaryMax,salaryPeriod,salaryPolicy,minMatchScore,experienceLevel,employmentType,skillId,educationRequirement,clearanceLevel,applicationLinkStatus,applicationPipelineStatus,applicationCapability,dateWindow,dateStart,dateEnd,atsProvider,jobSourceId,sort,remote,provider,profileId,showDismissed,showBlacklisted,selectedSearchProfileId,reviewJobsRevision]);
+  useEffect(() => {resetSelectedJobIds();++jobsSequence.current;++detailSequence.current;resetJobsListState();setDetail(null);setComparisonRefreshScope(null);const timer=setTimeout(()=>void loadJobs(profileId,error=>setError(String(error))),250);return()=>clearTimeout(timer);},[q,title,company,locationText,salaryMin,salaryMax,salaryPeriod,salaryPolicy,minMatchScore,experienceLevel,employmentType,skillId,educationRequirement,clearanceLevel,applicationLinkStatus,applicationPipelineStatus,applicationCapability,dateWindow,dateStart,dateEnd,atsProvider,jobSourceId,sort,remote,provider,profileId,showDismissed,showBlacklisted,selectedSearchProfileId,reviewJobsRevision]);
   useEffect(()=>{
     const sequence=++searchReceiptSequence.current;
     const selected=searchProfiles.find(search=>search.id===selectedSearchProfileId&&search.profile_id===profileId);
@@ -1436,7 +1484,12 @@ function App() {
     });
   }
   function toggleSelectedJob(id:string, selected:boolean) {
+    ++selectedJobIdsVersion.current;
     setSelectedJobIds(current=>selected?(current.includes(id)?current:[...current,id]):current.filter(value=>value!==id));
+  }
+  function resetSelectedJobIds() {
+    ++selectedJobIdsVersion.current;
+    setSelectedJobIds([]);
   }
   function toggleSelectedApplication(id:string, selected:boolean) {
     setSelectedApplicationIds(current=>selected?(current.includes(id)?current:[...current,id]):current.filter(value=>value!==id));
@@ -1699,7 +1752,7 @@ function App() {
     setApplicationLoading(null);setCompanyRequestsLoading(false);
     profileBaselineRef.current=null;
     pendingApplicationRestore.current=null;
-    setDetail(null);setJobs([]);setJobNoteDraft('');setJobNoteRequestId(crypto.randomUUID());setAIDocumentPreparation(null);setAIDocumentReviewConsent({});setSourceCandidates([]);setSourceReportUrl('');setSourceReportOrigin('');
+    setDetail(null);resetJobsListState();setJobNoteDraft('');setJobNoteRequestId(crypto.randomUUID());setAIDocumentPreparation(null);setAIDocumentReviewConsent({});setSourceCandidates([]);setSourceReportUrl('');setSourceReportOrigin('');
     jobDispositionRequestIds.current.clear();applicationStatusRequestIds.current.clear();setSelectedApp(null);setRequestedApplicationReadback(null);setSuccessfulApplicationReadback(null);setAnswerExportText(null);applicationRestoreProfile.current='';setApplicationTracking(null);setApplicationStatusDraft('');setApplicationNoteDraft('');setApplicationNoteRequestId(crypto.randomUUID());externalCaptureRequestId.current=crypto.randomUUID();setExternalCompany('');setExternalTitle('');setExternalUrl('');setExternalSourceUrl('');setExternalOrigin('');setExternalDescription('');setExternalAppliedAt(localDateTimeInput());setAnswerDrafts([]);
     setApps([]);setDocs([]);setResumes([]);setOps([]);setCompanySources([]);
     setDiscoveryRequests([]);setSearchProfiles([]);clearSearchScheduleDrafts();setActiveOp('');
@@ -2294,7 +2347,7 @@ function App() {
         </p>}
         {profileId&&<RecentlyViewedPanel key={profileId} profileId={profileId} refreshToken={viewsRevision} onOpenJob={jobId=>{void showJob(jobId).catch(error=>setError(String(error)));}}/>}
         <BulkJobActions selectedJobIds={jobs.filter(job=>selectedJobIds.includes(job.id)).map(job=>job.id)} profileAvailable={!!profileId} disabled={!!busy} onSave={ids=>setBulkJobDisposition(ids,'SAVED')} onHide={ids=>setBulkJobDisposition(ids,'HIDDEN')} onQueueApplications={bulkQueueApplications}/>
-        <div className="job-grid"><div className="job-list">{jobs.map(job=><JobCard job={{...job,remote_type:(showScopedSearchEvidence?job.search_evidence?.work_arrangement:undefined)??job.remote_type}} applicationStatus={apps.find(application=>application.profile_id===profileId&&application.job_id===job.id)?.pipeline_status} footerItems={[...(showScopedSearchEvidence&&job.search_evidence?.remote_residence?[{text:remoteResidenceLabel(job.search_evidence.remote_residence)}]:[]),{text:job.attributes.fictional?'Fictional demo':job.provider==='manual'?'Manual capture':'Application provider route',className:'tag '+(job.attributes.fictional?'fictional':'')},...(job.provider.toLowerCase().includes('yubhub')||job.posting_sources?.some(source=>source.toLowerCase().includes('yubhub'))?[{text:'Data by YubHub · yubhub.co',className:'tag'}]:[]),...(job.application_priority_score!==undefined?[{text:`Application priority ${job.application_priority_score===null?'unknown':`${job.application_priority_score} · ${job.application_priority_band}`}`}]:[]),{text:`${job.posting_count} posting${job.posting_count===1?'':'s'}`}]} provenance={{postingSources:job.posting_sources,routeProvider:job.provider}} bulkSelection={{id:job.id,selected:selectedJobIds.includes(job.id),disabled:!!busy||!profileId,onChange:selected=>toggleSelectedJob(job.id,selected)}} selected={detail?.id===job.id} key={job.id} onActivate={()=>void showJob(job.id).catch(e=>setError(String(e)))}/>)}{jobs.length===0&&(activeSavedSearch&&!activeSearchViewOnly?<SavedSearchJobsEmptyState searchName={activeSavedSearch.name} enabledSourceCount={enabledSourcesForSearch(activeSavedSearch,sources).length} sourcesLoaded={searchProfilesLoadedFor===profileId} lookup={currentSearchReceiptLookup} onManageSources={()=>setTab('Sources')} onCaptureJob={()=>setManualCaptureOpen(true)}/>:<section className="empty" aria-label={activeSearchViewOnly?`Empty jobs for ${activeSavedSearch?.name}`:undefined}><h2>No matching jobs yet.</h2><p>{activeSearchViewOnly?'Adjust these filters to see jobs already in the workspace.':operationMode==='FIXTURE'?'Clear your filters, load a fictional demo, or configure a public job board in Sources.':'Clear your filters or configure a public job board in Sources.'}</p>{!activeSearchViewOnly&&<><button onClick={()=>setTab('Sources')}>Manage sources</button>{' '}</>}<button onClick={()=>setManualCaptureOpen(true)}>Capture a job</button></section>)}</div>
+        <div className="job-grid"><div className="job-list">{jobs.map(job=><JobCard job={{...job,remote_type:(showScopedSearchEvidence?job.search_evidence?.work_arrangement:undefined)??job.remote_type}} applicationStatus={apps.find(application=>application.profile_id===profileId&&application.job_id===job.id)?.pipeline_status} footerItems={[...(showScopedSearchEvidence&&job.search_evidence?.remote_residence?[{text:remoteResidenceLabel(job.search_evidence.remote_residence)}]:[]),{text:job.attributes.fictional?'Fictional demo':job.provider==='manual'?'Manual capture':'Application provider route',className:'tag '+(job.attributes.fictional?'fictional':'')},...(job.provider.toLowerCase().includes('yubhub')||job.posting_sources?.some(source=>source.toLowerCase().includes('yubhub'))?[{text:'Data by YubHub · yubhub.co',className:'tag'}]:[]),...(job.application_priority_score!==undefined?[{text:`Application priority ${job.application_priority_score===null?'unknown':`${job.application_priority_score} · ${job.application_priority_band}`}`}]:[]),{text:`${job.posting_count} posting${job.posting_count===1?'':'s'}`}]} provenance={{postingSources:job.posting_sources,routeProvider:job.provider}} bulkSelection={{id:job.id,selected:selectedJobIds.includes(job.id),disabled:!!busy||!profileId,onChange:selected=>toggleSelectedJob(job.id,selected)}} selected={detail?.id===job.id} key={job.id} onActivate={()=>void showJob(job.id).catch(e=>setError(String(e)))}/>)}{(jobsHasMore&&jobsNextCursor||jobsLoadingMore||jobsLoadMoreError||jobsPaginationTruncated)&&<div className="toolbar" role="region" aria-label="Jobs pagination">{jobsLoadMoreError&&<div role="alert" className="alert"><strong>Could not load more jobs</strong><p>{jobsLoadMoreError}</p></div>}{jobsLoadingMore&&<p role="status" aria-live="polite">Loading more jobs…</p>}{jobsPaginationTruncated&&<p role="status" className="muted">Maximum page depth reached. Narrow filters or sort to view more matches.</p>}{jobsHasMore&&jobsNextCursor&&<button type="button" disabled={!!busy||jobsLoadingMore} onClick={()=>void loadJobs(profileId,undefined,jobsNextCursor)}>{jobsLoadingMore?'Loading more jobs…':jobsLoadMoreError?'Retry loading more jobs':'Load more jobs'}</button>}</div>}{jobs.length===0&&(activeSavedSearch&&!activeSearchViewOnly?<SavedSearchJobsEmptyState searchName={activeSavedSearch.name} enabledSourceCount={enabledSourcesForSearch(activeSavedSearch,sources).length} sourcesLoaded={searchProfilesLoadedFor===profileId} lookup={currentSearchReceiptLookup} onManageSources={()=>setTab('Sources')} onCaptureJob={()=>setManualCaptureOpen(true)}/>:<section className="empty" aria-label={activeSearchViewOnly?`Empty jobs for ${activeSavedSearch?.name}`:undefined}><h2>No matching jobs yet.</h2><p>{activeSearchViewOnly?'Adjust these filters to see jobs already in the workspace.':operationMode==='FIXTURE'?'Clear your filters, load a fictional demo, or configure a public job board in Sources.':'Clear your filters or configure a public job board in Sources.'}</p>{!activeSearchViewOnly&&<><button onClick={()=>setTab('Sources')}>Manage sources</button>{' '}</>}<button onClick={()=>setManualCaptureOpen(true)}>Capture a job</button></section>)}</div>
         <section className="job-detail" key={detail?.id||'empty'}>{detail?<><span className="eyebrow">{detail.company}</span><h2>{detail.title}</h2><p>{detail.location} · {detailSearchEvidence?.work_arrangement??detail.remote_type}</p>{detailSearchEvidence?.remote_residence&&<p className="muted" aria-label="Remote location eligibility">{remoteResidenceLabel(detailSearchEvidence.remote_residence)}</p>}{(detail.provider.toLowerCase().includes('yubhub')||detail.postings?.some(posting=>posting.source.toLowerCase().includes('yubhub')))&&<p className="muted">Data by <a href="https://yubhub.co" target="_blank" rel="noopener noreferrer">YubHub</a>. Job details are supplied by YubHub; employer identity and application routes require separate verification.</p>}<JobSalary job={detail}/><JobDetailFacts job={detail}/>{profileId&&<section className="panel" aria-label="Job tracking"><h3>Track this job</h3><p>Current status: <strong>{detail.tracking?.disposition||'ACTIVE'}</strong></p><div className="toolbar"><button disabled={!!busy} onClick={()=>void updateJobDisposition(detail.tracking?.disposition==='SAVED'?'ACTIVE':'SAVED')}>{detail.tracking?.disposition==='SAVED'?'Unsave job':'Save job'}</button>{' '}<button disabled={!!busy} onClick={()=>void updateJobDisposition(detail.tracking?.disposition==='HIDDEN'?'ACTIVE':'HIDDEN')}>{detail.tracking?.disposition==='HIDDEN'?'Restore hidden job':'Hide job'}</button>{' '}<button disabled={!!busy} onClick={()=>void updateJobDisposition(detail.tracking?.disposition==='NOT_INTERESTED'?'ACTIVE':'NOT_INTERESTED')}>{detail.tracking?.disposition==='NOT_INTERESTED'?'Clear not interested':'Not interested'}</button></div><form onSubmit={event=>{event.preventDefault();void addJobNote();}}><label htmlFor="job-note">Private job note</label><textarea id="job-note" aria-label="Job note" maxLength={4000} value={jobNoteDraft} onChange={event=>{setJobNoteDraft(event.target.value);setJobNoteRequestId(crypto.randomUUID());}}/><button className="primary" disabled={!!busy||!jobNoteDraft.trim()}>Add note</button></form><h4>Tracking history</h4>{detail.tracking?.history?.length?<ol aria-label="Job tracking history">{detail.tracking.history.map((event,index)=><li key={event.id||`${event.type}-${event.timestamp}-${index}`}><strong>{event.type==='note'?'Note':'Status: '+event.disposition}</strong>{event.text&&<p>{event.text}</p>}<small>{stamp(event.timestamp)}</small></li>)}</ol>:<p className="muted">No status changes or notes yet.</p>}</section>}{profileId&&detail.company_id&&<CompanyPreferences key={`${profileId}:${detail.company_id}`} profileId={profileId} companyId={detail.company_id} companyName={detail.company} jobId={detail.id} client={companyPreferenceClient} onPreferenceSaved={()=>{void loadJobs(profileId).catch(error=>setError(String(error)));}}/>}<div className="divider"/><h3>Why this match?</h3>{detail.match?<><strong className="big-score">{detail.match.score}%{matchCategory(detail.match.score)&&` · ${matchCategory(detail.match.score)}`}</strong><p>Weighted coverage of detected skill evidence; this is not a qualification assessment.</p>{detail.match.components.skill_evidence_coverage&&<section className="panel" role="group" aria-label="Base skill evidence coverage"><h4>Base skill evidence coverage</h4>{detail.match.components.skill_evidence_coverage.possible_weight>0?<p><strong>{detail.match.components.skill_evidence_coverage.covered_weight.toFixed(2)} / {detail.match.components.skill_evidence_coverage.possible_weight.toFixed(2)} weighted skill evidence ({detail.match.components.skill_evidence_coverage.percentage}%)</strong></p>:<p>No detected skills are available to compare.</p>}<p className="muted">This is the base skill coverage score. A selected saved-search scoring profile may adjust the displayed match score.</p></section>}{detail.match.components.fit_factors?.length?<><h4>Other fit signals</h4><p className="muted">Informational comparisons from explicit profile preferences and known job attributes; these do not change the score.</p><ul aria-label="Additional fit signals">{detail.match.components.fit_factors.map(factor=><li key={factor.id}><strong>{factor.label} — {factor.status.replaceAll('_',' ')}</strong><span className="muted">. {factor.explanation} This does not change the score.</span></li>)}</ul></>:null}<p><strong>Supported by approved facts:</strong> {detail.match.components.matched?.join(', ')||'None'}</p><p><strong>Not found in approved profile facts:</strong> {detail.match.missing.join(', ')||'None detected'}</p>{detail.match.components.requirements?.length?<ul aria-label="Skill match explanation">{detail.match.components.requirements.map((row,index)=><li key={row.skill+index}><strong>{row.skill}</strong> — {row.strength.replaceAll('_',' ')}; {row.profile_evidence==='APPROVED'?'supported by an approved fact':'no approved profile evidence'}{row.weight!==undefined&&row.covered_weight!==undefined&&<span> — covered weight {row.covered_weight.toFixed(2)} / {row.weight.toFixed(2)}</span>}<span className="muted">. {row.explanation}</span></li>)}</ul>:null}{detail.match.components.limitation&&<p className="muted">{detail.match.components.limitation}</p>}</>:<p>Unscored — select a profile and refresh matches to calculate a score.</p>}
             {profileId&&<div className="matching-explanation-with-lens">
               {selectedSearchProfileId&&<MatchingExplanationWorkflow key={`${profileId}:${selectedSearchProfileId}:${detail.id}`} profileId={profileId} searchProfileId={selectedSearchProfileId} jobId={detail.id} client={matchingExplanationClient} onRefresh={()=>refreshSelectedMatchData(profileId)}/>}

@@ -1,0 +1,176 @@
+"""A malformed monitored feed requires review without blocking sibling imports."""
+import copy
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from sqlalchemy import select
+
+from packages.persistence import models as m
+from packages.persistence.store import Store, identity, upsert
+from services.company_discovery.monitoring import (
+    configure_monitoring, schedule_company_sources, source_version,
+)
+from services.company_discovery.sources import upsert_company_job_source
+from services.discovery.search_profiles import save_search_profile
+from tests.integration.test_spine import PROFILE
+from workers.tasks import execute_operation
+
+
+class MonitoredSourceChangeIsolationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.url = f"sqlite:///{(self.root / 'source-change.db').as_posix()}"
+        self.store = Store(self.url)
+        self.store.migrate()
+        self.store.bind_workspace_mode("PERSONAL")
+        self.store.save_profile(copy.deepcopy(PROFILE))
+        save_search_profile(self.store, dict(
+            id="all-sources", profile_id="fixture", name="All sources", source_ids=[]))
+        self.env = dict(
+            MJOBS_DATABASE_URL=self.url,
+            MJOBS_OPERATION_MODE="PERSONAL",
+            MJOBS_REDIS_URL="redis://127.0.0.1:1/0",
+            MJOBS_OUTPUT_DIR=str(self.root / "out"),
+        )
+
+        primary_origin = "https://monitored.example"
+        self.primary_company = identity("public-company-origin", primary_origin)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, dict(
+                id=self.primary_company, name="Monitored Employer", domain=""))
+        self.primary_source = upsert_company_job_source(
+            self.store,
+            company_id=self.primary_company,
+            provider="json_feed",
+            tenant_identifier=self.primary_company,
+            career_url=primary_origin + "/careers",
+            public_api_url=primary_origin + "/jobs.json",
+            collection_strategy="PUBLIC_JSON",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=.88,
+        )
+        self.sibling_source = upsert_company_job_source(
+            self.store,
+            company_id=self.primary_company,
+            provider="rss",
+            tenant_identifier=self.primary_company,
+            career_url=primary_origin + "/careers",
+            feed_url=primary_origin + "/jobs.xml",
+            collection_strategy="RSS",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=.88,
+        )
+        self.source_snapshot = {
+            key: self.primary_source[key]
+            for key in ("id", "company_id", "provider", "tenant", "career_url",
+                        "endpoint", "collection_strategy", "enabled")
+        }
+        configure_monitoring(
+            self.store, self.primary_source["id"], source_version(self.primary_source), 0, 3600)
+        configure_monitoring(
+            self.store, self.sibling_source["id"], source_version(self.sibling_source), 0, 3600)
+
+    def tearDown(self):
+        self.store.engine.dispose()
+        self.temp.cleanup()
+
+    def test_malformed_monitored_feed_requires_rediscovery_while_sibling_imports(self):
+        scheduled = schedule_company_sources(self.store)["scheduled"]
+        self.assertEqual(len(scheduled), 2)
+        operation_ids = {row["source_id"]: row["operation_id"] for row in scheduled}
+        primary_operation_id = operation_ids[self.primary_source["id"]]
+        sibling_operation_id = operation_ids[self.sibling_source["id"]]
+
+        primary_origin = "https://monitored.example"
+        requests = []
+
+        def monitored_fetch(url, _deadline):
+            requests.append(url)
+            request = httpx.Request("GET", url)
+            if request.url.path == "/robots.txt":
+                text = "User-agent: *\nAllow: /"
+            elif request.url.path == "/careers":
+                text = (
+                    '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+                    '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+                )
+            elif request.url.path == "/jobs.json":
+                # Syntactically valid but unsupported JSON Feed structure.
+                text = '{"version":"https://jsonfeed.org/version/1.1","items":"changed"}'
+            elif request.url.path == "/jobs.xml":
+                text = (
+                    '<rss version="2.0"><channel><item><guid>sibling-role</guid>'
+                    '<title>Sibling Engineer</title>'
+                    '<link>https://monitored.example/jobs/sibling-role</link>'
+                    '<description>Python services</description></item></channel></rss>'
+                )
+            elif request.url.path == "/jobs/sibling-role":
+                text = "<html>No structured identity</html>"
+            else:
+                self.fail(f"scheduled refresh fetched an unsupported URL: {url}")
+            return httpx.Response(200, text=text, request=request)
+
+        with patch.dict(os.environ, self.env), patch(
+                "services.company_discovery.public_client.PublicCompanyClient._request_once",
+                side_effect=monitored_fetch):
+            result = execute_operation(primary_operation_id)
+
+        self.assertEqual(result["status"], "BLOCKED", result)
+        self.assertEqual(requests, [primary_origin + "/robots.txt", primary_origin + "/careers",
+                                    primary_origin + "/jobs.json"])
+        monitor = self._monitor(self.store, self.primary_source["id"])
+        self.assertEqual(monitor["status"], "REDISCOVERY_REQUIRED")
+        self.assertIsNotNone(monitor["rediscovery_operation_id"])
+        with self.store.engine.connect() as connection:
+            primary_after = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == self.primary_source["id"])).mappings().one())
+            rediscovery = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == monitor["rediscovery_operation_id"])).mappings().one())
+        self.assertEqual({key: primary_after[key] for key in self.source_snapshot}, self.source_snapshot)
+        self.assertEqual(rediscovery["state"], "QUEUED")
+        self.assertEqual(rediscovery["params"]["trigger_reason"], "KNOWN_SOURCE_BROKEN")
+        self.assertNotIn(primary_origin + "/jobs.xml", requests)
+        self.assertEqual(self.store.count("canonical_jobs"), 0)
+
+        with patch.dict(os.environ, self.env), patch(
+                "services.company_discovery.public_client.PublicCompanyClient._request_once",
+                side_effect=monitored_fetch):
+            sibling_result = execute_operation(sibling_operation_id)
+        self.assertEqual(sibling_result["status"], "COMPLETED", sibling_result)
+        self.assertEqual(requests[3:], [
+            primary_origin + "/robots.txt",
+            primary_origin + "/careers",
+            primary_origin + "/jobs.xml",
+            primary_origin + "/jobs/sibling-role",
+        ])
+        sibling_monitor = self._monitor(self.store, self.sibling_source["id"])
+        self.assertEqual(sibling_monitor["status"], "HEALTHY")
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+
+        self.store.engine.dispose()
+        self.store = Store(self.url)
+        with self.store.engine.connect() as connection:
+            primary_readback = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == self.primary_source["id"])).mappings().one())
+            rediscovery_readback = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == monitor["rediscovery_operation_id"])).mappings().one())
+            jobs = [dict(row) for row in connection.execute(select(m.jobs)).mappings()]
+        self.assertEqual({key: primary_readback[key] for key in self.source_snapshot}, self.source_snapshot)
+        self.assertEqual(rediscovery_readback["state"], "QUEUED")
+        self.assertEqual([job["requisition"] for job in jobs], ["sibling-role"])
+        self.assertEqual(self._monitor(self.store, self.primary_source["id"])["status"],
+                         "REDISCOVERY_REQUIRED")
+        self.assertEqual(self._monitor(self.store, self.sibling_source["id"])["status"], "HEALTHY")
+
+    @staticmethod
+    def _monitor(store, source_id):
+        with store.engine.connect() as connection:
+            return dict(connection.execute(select(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == source_id)).mappings().one())
