@@ -4,9 +4,108 @@ import unittest
 from unittest.mock import patch
 
 import httpx
+from services.ai.telemetry import LLMTelemetryEngine
 
 
 class OllamaProviderTests(unittest.TestCase):
+    def test_success_records_documented_usage_counts(self):
+        from services.ai.providers import OllamaProvider
+
+        engine = LLMTelemetryEngine(budget_ceiling_usd=None)
+        provider = OllamaProvider(client_factory=lambda **kwargs: httpx.Client(
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, json={
+                "response": "synthetic", "done": True,
+                "prompt_eval_count": 17, "eval_count": 9,
+            })), **kwargs,
+        ))
+        with patch("services.ai.providers.ollama.get_default_telemetry_engine", return_value=engine):
+            self.assertEqual(provider.generate(
+                task="scoring", model="fixture", prompt="synthetic",
+                timeout_seconds=1,
+            ), "synthetic")
+
+        summary = engine.get_summary()
+        self.assertEqual(summary["total_calls"], 1)
+        attempt = summary["recent_attempts"][-1]
+        self.assertEqual(attempt["status"], "SUCCESS")
+        self.assertEqual(attempt["prompt_tokens"], 17)
+        self.assertEqual(attempt["completion_tokens"], 9)
+        self.assertEqual(attempt["total_tokens"], 26)
+        self.assertEqual(attempt["usage_provenance"], "PROVIDER_REPORTED")
+        self.assertEqual(attempt["estimated_cost"], 0.0)
+
+    def test_missing_or_invalid_usage_stays_unknown(self):
+        from services.ai.providers import OllamaProvider
+
+        for usage in ({}, {"prompt_eval_count": -1, "eval_count": True},
+                      {"prompt_eval_count": "17", "eval_count": "0"}):
+            with self.subTest(usage=usage):
+                engine = LLMTelemetryEngine(budget_ceiling_usd=None)
+                provider = OllamaProvider(client_factory=lambda **kwargs: httpx.Client(
+                    transport=httpx.MockTransport(lambda request: httpx.Response(
+                        200, json={"response": "synthetic", "done": True, **usage},
+                    )), **kwargs,
+                ))
+                with patch("services.ai.providers.ollama.get_default_telemetry_engine", return_value=engine):
+                    provider.generate(task="scoring", model="fixture", prompt="synthetic",
+                                      timeout_seconds=1)
+                attempt = engine.get_summary()["recent_attempts"][-1]
+                self.assertIsNone(attempt["prompt_tokens"])
+                self.assertIsNone(attempt["completion_tokens"])
+                self.assertIsNone(attempt["total_tokens"])
+                self.assertEqual(attempt["usage_provenance"], "UNAVAILABLE")
+                self.assertIsNone(attempt["estimated_cost"])
+
+    def test_telemetry_cap_rejects_before_transport(self):
+        from services.ai.providers import AIProviderError, OllamaProvider
+
+        requests = []
+        engine = LLMTelemetryEngine(
+            global_concurrency_limit=2, provider_concurrency_limits={"ollama": 1},
+            budget_ceiling_usd=None,
+        )
+        provider = OllamaProvider(client_factory=lambda **kwargs: httpx.Client(
+            transport=httpx.MockTransport(lambda request: requests.append(request)
+                                          or httpx.Response(200, json={
+                                              "response": "synthetic", "done": True,
+                                          })), **kwargs,
+        ))
+        with patch("services.ai.providers.ollama.get_default_telemetry_engine", return_value=engine):
+            with engine.acquire_slot("ollama"):
+                with self.assertRaises(AIProviderError) as error:
+                    provider.generate(task="scoring", model="fixture", prompt="synthetic",
+                                      timeout_seconds=0.02)
+        self.assertEqual(error.exception.code, "AI_PROVIDER_CONCURRENCY_LIMIT")
+        self.assertEqual(requests, [])
+        summary = engine.get_summary()
+        self.assertEqual(summary["total_calls"], 1)
+        self.assertEqual(summary["active_concurrency"], 0)
+        attempt = summary["recent_attempts"][-1]
+        self.assertEqual(attempt["status"], "RATE_LIMITED")
+        self.assertFalse(attempt["request_sent"])
+        self.assertEqual(attempt["usage_provenance"], "NOT_SENT")
+
+    def test_transport_error_records_once_and_releases_admission_slot(self):
+        from services.ai.providers import AIProviderError, OllamaProvider
+
+        engine = LLMTelemetryEngine(global_concurrency_limit=1, budget_ceiling_usd=None)
+        provider = OllamaProvider(client_factory=lambda **kwargs: httpx.Client(
+            transport=httpx.MockTransport(lambda request: httpx.Response(
+                503, text="PRIVATE_RESPONSE", request=request,
+            )), **kwargs,
+        ))
+        with patch("services.ai.providers.ollama.get_default_telemetry_engine", return_value=engine):
+            with self.assertRaises(AIProviderError) as error:
+                provider.generate(task="scoring", model="fixture", prompt="synthetic",
+                                  timeout_seconds=1)
+        self.assertEqual(error.exception.code, "AI_PROVIDER_HTTP_ERROR")
+        summary = engine.get_summary()
+        self.assertEqual(summary["total_calls"], 1)
+        self.assertEqual(summary["active_concurrency"], 0)
+        self.assertEqual(summary["recent_attempts"][-1]["status"], "FAILED")
+        self.assertTrue(summary["recent_attempts"][-1]["request_sent"])
+        self.assertNotIn("PRIVATE_RESPONSE", str(summary))
+
     def test_factory_registers_local_provider_without_changing_disabled_defaults(self):
         from services.ai.providers import (
             DisabledAIProvider, OllamaProvider, ProviderCapabilities, create_provider,
