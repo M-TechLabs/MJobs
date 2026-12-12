@@ -26,8 +26,7 @@ export function OperationProgressConnected({profileId,request=defaultProgressReq
   return <ProfileProgress key={profileId===null?'none':JSON.stringify(profileId)} profileId={profileId}
     request={request} streamFactory={streamFactory} requestsInFlight={requestsInFlight.current}/>;
 }
-function ProfileProgress({profileId,request,streamFactory,requestsInFlight}:{profileId:string|null;request:ProgressRequest;
-  streamFactory:ProgressStreamFactory;requestsInFlight:Set<string>}){
+function ProfileProgress({profileId,request,streamFactory,requestsInFlight}:{profileId:string|null;request:ProgressRequest;streamFactory:ProgressStreamFactory;requestsInFlight:Set<string>}){
   const [generation,setGeneration]=useState(0);
   const [state,setState]=useState<{loading:boolean;error:boolean;operations:OperationProgressRecord[]}>({loading:false,error:false,operations:[]});
   const refresh=useCallback(()=>setGeneration(value=>value+1),[]);

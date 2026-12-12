@@ -15,7 +15,7 @@ from services.operations.profile_scope import operation_profile_scope
 
 
 _PUBLIC_FIELDS = (
-    "operation_id", "operation_type", "entity_id", "state", "current_step",
+    "operation_id", "operation_type", "entity_id", "job_id", "job_label", "state", "current_step",
     "progress", "started_at", "updated_at", "completed_at", "retry_count",
     "recovery_summary", "next_attempt_at", "preparation_priority", "error_category",
 )
@@ -50,12 +50,39 @@ def _read_profile_progress(store, profile_id: str, limit: int):
             ).order_by(m.operations.c.updated_at.desc(), m.operations.c.id.desc())
             .limit(limit)
         ).mappings())
+        candidates = {
+            row["params"].get("job_id") for row in rows
+            if row.get("kind") == "PREPARE" and isinstance(row.get("params"), dict)
+            and isinstance(row["params"].get("job_id"), str)
+            and 0 < len(row["params"]["job_id"]) <= 128
+            and row["params"]["job_id"].isprintable()
+        }
+        associated_jobs = {}
+        if candidates:
+            job_rows = connection.execute(select(m.jobs.c.id, m.jobs.c.title, m.companies.c.name).select_from(
+                m.matches.join(m.jobs, m.matches.c.job_id == m.jobs.c.id)
+                .join(m.companies, m.jobs.c.company_id == m.companies.c.id)
+            ).where(
+                m.matches.c.profile_id == profile_id,
+                m.matches.c.job_id.in_(candidates),
+            ).distinct()).all()
+            associated_jobs = {job.id: (job.name, job.title) for job in job_rows}
 
     operations = []
     for row in rows:
         # The service read model excludes raw params, error details and metadata.
         # Keep this API allowlist fixed if the internal model gains new fields.
-        public = operation_progress_read_model(row)
+        job_id = None
+        params = row.get("params")
+        candidate = params.get("job_id") if row.get("kind") == "PREPARE" and isinstance(params, dict) else None
+        if isinstance(candidate, str) and candidate in associated_jobs:
+            job_id = candidate
+        public = operation_progress_read_model(row, job_id=job_id)
+        if job_id is not None:
+            company, title = associated_jobs[job_id]
+            if all(isinstance(part, str) and part.strip() and part.isprintable()
+                   for part in (company, title)):
+                public["job_label"] = f"{company.strip()} {title.strip()}"
         operations.append({field: public[field] for field in _PUBLIC_FIELDS if field in public})
     return {"operations": operations}
 

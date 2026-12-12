@@ -84,7 +84,7 @@ def operation_public_record(row):
     return result
 
 
-def _read_model(row):
+def _read_model(row, *, job_id=None):
     from services.matching.preparation_priority import public_priority
     priority = public_priority(row, now() if row["state"] == "QUEUED" else row["started_at"] or now())
     metadata = _sanitize_recovery_metadata(operation_public_record(row)["recovery_metadata"] or {})
@@ -93,7 +93,7 @@ def _read_model(row):
         not isinstance(current_step, str) or not _STEP_CODE.fullmatch(current_step)
     ):
         current_step = None
-    return {
+    result = {
         "operation_id": row["id"],
         "operation_type": row["kind"],
         "entity_id": row["entity_id"],
@@ -109,6 +109,15 @@ def _read_model(row):
         "error_category": operation_public_record(row)["error_category"],
         **({"preparation_priority": priority} if priority is not None else {}),
     }
+    if (row.get("kind") == "PREPARE" and isinstance(job_id, str)
+            and 0 < len(job_id) <= 128 and job_id.isprintable()):
+        result["job_id"] = job_id
+    return result
+
+
+def operation_progress_read_model(row, *, job_id=None):
+    """Project a persisted operation row to safe progress fields."""
+    return _read_model(row, job_id=job_id)
 
 
 def get_operation_progress(store, operation_id):
@@ -123,9 +132,9 @@ def get_operation_progress(store, operation_id):
     return operation_progress_read_model(row)
 
 
-def operation_progress_read_model(row):
+def operation_progress_read_model(row, *, job_id=None):
     """Project a persisted operation row to safe progress fields."""
-    return _read_model(row)
+    return _read_model(row, job_id=job_id)
 
 
 def record_operation_progress(store, operation_id, *, current_step, progress, state=None,

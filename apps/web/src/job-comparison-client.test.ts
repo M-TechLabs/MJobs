@@ -131,6 +131,18 @@ describe('job comparison client', () => {
     }
   });
 
+  it('requires an explicitly cleared application filter in the echoed Jobs scope', () => {
+    const params = new URLSearchParams('application_link_status=&title=Engineer&sort=score');
+    const context = {
+      version: 2, profile_id: profileId, search_profile_id: searchProfileId,
+      query: { application_link_status: '', title: 'Engineer' },
+    };
+    expect(requireJobsMembership(context, profileId, searchProfileId, params)).toEqual(context);
+    expect(() => requireJobsMembership(
+      { ...context, query: { title: 'Engineer' } }, profileId, searchProfileId, params,
+    )).toThrow(JobComparisonClientError);
+  });
+
   it('rejects a foreign, malformed or conflicting view before sending any comparison', async () => {
     const fetchImpl = vi.fn();
     const client = createJobComparisonClient(fetchImpl);

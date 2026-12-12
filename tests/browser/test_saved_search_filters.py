@@ -532,7 +532,7 @@ class SavedSearchFiltersBrowserTests(unittest.TestCase):
                             route.abort()
                         else:
                             parts = urlsplit(route.request.url)
-                            query = dict(parse_qsl(parts.query))
+                            query = dict(parse_qsl(parts.query, keep_blank_values=True))
                             if parts.path == "/jobs" and query.get("search_profile_id") == "limited-semantic":
                                 # Exercise the real selected-search UI against a one-row API page.
                                 query["limit"] = "1"
@@ -565,6 +565,15 @@ class SavedSearchFiltersBrowserTests(unittest.TestCase):
                             "/jobs?" in response.url and "search_profile_id=limited-semantic" in response.url) as limited:
                         selected_search.select_option("limited-semantic")
                     self.assertEqual([job["title"] for job in limited.value.json()["jobs"]], ["Python Developer"])
+                    forwarded = dict(parse_qsl(urlsplit(limited.value.request.url).query, keep_blank_values=True))
+                    self.assertEqual(forwarded["limit"], "1")
+                    for cleared_filter in ("q", "application_link_status", "application_pipeline_status",
+                                           "application_capability"):
+                        self.assertEqual(forwarded[cleared_filter], "")
+                    membership = limited.value.json()["membership_context"]
+                    for cleared_filter in ("q", "application_link_status", "application_pipeline_status",
+                                           "application_capability"):
+                        self.assertEqual(membership["query"][cleared_filter], "")
                     expect(python_card).to_be_visible()
                     expect(page.get_by_label("Posted within", exact=True)).to_have_value("LAST_7_DAYS")
                     with page.expect_response(lambda response:
@@ -859,10 +868,41 @@ class SavedSearchFiltersBrowserTests(unittest.TestCase):
                     self.assertIn("salary_period=HOUR", page.url)
                     self.assertIn("salary_policy=ALLOW_UNKNOWN", page.url)
                     page.get_by_label("Saved search name", exact=True).fill("Hourly salary transparency")
-                    page.get_by_role("button", name="Save current filters", exact=True).click()
+                    with page.expect_response(lambda response:
+                            urlsplit(response.url).path == "/search-profiles"
+                            and response.request.method == "GET"
+                            and dict(parse_qsl(urlsplit(response.url).query)).get("profile_id") == "fixture", timeout=5000) as refreshed_searches:
+                        with page.expect_response(lambda response:
+                                response.url == origin + "/search-profiles"
+                                and response.request.method == "PUT", timeout=5000) as saved_response:
+                            page.get_by_role("button", name="Save current filters", exact=True).click()
+                        self.assertEqual(saved_response.value.status, 200, saved_response.value.text())
+                    hourly_search_id = saved_response.value.json()["id"]
+                    self.assertEqual(refreshed_searches.value.status, 200)
+                    hourly_search = next(row for row in refreshed_searches.value.json()["search_profiles"]
+                                         if row["id"] == hourly_search_id)
+                    self.assertEqual(hourly_search["name"], "Hourly salary transparency")
+                    self.assertEqual(hourly_search["criteria"]["job_filters"]["salary_min"], "25")
+                    self.assertEqual(hourly_search["criteria"]["job_filters"]["salary_period"], "HOUR")
+                    self.assertEqual(hourly_search["criteria"]["job_filters"]["salary_policy"], "ALLOW_UNKNOWN")
                     saved = filters.get_by_label("Saved search profile", exact=True)
                     expect(saved.locator("option", has_text="Hourly salary transparency")).to_have_count(1)
-                    page.reload(wait_until="domcontentloaded")
+                    expect(saved).to_have_value(hourly_search_id)
+                    with page.expect_response(lambda response:
+                            urlsplit(response.url).path == "/search-profiles"
+                            and response.request.method == "GET"
+                            and dict(parse_qsl(urlsplit(response.url).query)).get("profile_id") == "fixture", timeout=5000) as reloaded_searches:
+                        page.reload(wait_until="domcontentloaded")
+                    self.assertEqual(reloaded_searches.value.status, 200)
+                    reloaded_hourly_search = next(row for row in reloaded_searches.value.json()["search_profiles"]
+                                                  if row["id"] == hourly_search_id)
+                    self.assertEqual(reloaded_hourly_search["name"], "Hourly salary transparency")
+                    self.assertEqual(reloaded_hourly_search["criteria"]["job_filters"],
+                                     hourly_search["criteria"]["job_filters"])
+                    expect(saved.locator("option", has_text="Hourly salary transparency")).to_have_count(1)
+                    # URL salary values can appear before saved-search hydration reapplies
+                    # the selected search. Wait for that restoration before editing them.
+                    expect(saved).to_have_value(hourly_search_id)
                     expect(page.get_by_label("Salary unit", exact=True)).to_have_value("HOUR")
                     expect(page.get_by_label("Salary availability", exact=True)).to_have_value("ALLOW_UNKNOWN")
                     expect(page.get_by_label("Minimum hourly salary (USD)", exact=True)).to_have_value("25")
