@@ -141,7 +141,7 @@ class LeverFormReviewBrowserTests(unittest.TestCase):
 
                     page.on("request", record_request)
                     page.goto(origin, wait_until="domcontentloaded")
-                    page.get_by_role("button", name="Applications", exact=False).click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                     pipeline = page.get_by_role("region", name="Application pipeline")
                     pipeline.get_by_role("button", name=job["title"], exact=False).click()
 
@@ -204,7 +204,7 @@ class LeverFormReviewBrowserTests(unittest.TestCase):
                     # A full app reload and reopening the persisted Lever application
                     # must recover the completed safe inspection from durable state.
                     page.reload(wait_until="domcontentloaded")
-                    page.get_by_role("button", name="Applications", exact=False).click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                     pipeline = page.get_by_role("region", name="Application pipeline")
                     pipeline.get_by_role("button", name=job["title"], exact=False).click()
                     application_review = page.get_by_role(

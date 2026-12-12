@@ -62,6 +62,12 @@ def test_native_validation_blocks_upload_then_actual_adapter_selects_exact_bytes
         upload_fixture_documents(page, contract, current=inputs)
     assert page.locator("input[type=file]").evaluate_all("nodes => nodes.map(n => n.files.length)") == [0, 0]
     page.locator('[name="email"]').fill(inputs["profile"]["email"])
+    if inputs["provider"] == "lever":
+        with pytest.raises(OwnedATSFixtureError, match="OWNED_ATS_ADAPTER_REVIEW_REQUIRED"):
+            upload_fixture_documents(page, contract, current=inputs)
+        assert page.locator("input[type=file]").evaluate_all("nodes => nodes.map(n => n.files.length)") == [0, 0]
+        assert adapter.capabilities()["submission"] is False
+        return
     result = upload_fixture_documents(page, contract, current=inputs)
     assert result["verification"] == "BROWSER_SELECTED_BYTES"
     assert result["external_submission_enabled"] is False
@@ -322,10 +328,25 @@ def test_facade_forwards_real_upload_and_confirmation_then_caller_recovers_witho
     )
     forwarding = forwarding_for_server(upstream_fixture)
     frozen_transport = freeze_forwarding(**forwarding)
+    from workers.operations import OperationTimedOut
+
+    class FiniteDeadline:
+        expires = time.monotonic() + 30
+
+        def remaining_seconds(self):
+            return self.expires - time.monotonic()
+
+        def __call__(self):
+            if self.remaining_seconds() <= 0:
+                raise OperationTimedOut("owned fixture deadline expired")
+
+    deadline = FiniteDeadline()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         try:
-            with open_fixture_facade(browser, frozen_transport, current=forwarding) as facade:
+            with open_fixture_facade(browser, frozen_transport, current=forwarding,
+                                     check=deadline) as facade:
+                assert facade.remaining_seconds() > 0
                 page = facade.context.new_page()
                 page.goto(forwarding["virtual_origin"] + "/form")
                 inputs = fixture_inputs(provider)
@@ -382,6 +403,7 @@ def test_facade_rechecks_current_origin_before_forwarding_any_request(upstream_f
         browser = playwright.chromium.launch(headless=True)
         try:
             with open_fixture_facade(browser, freeze_forwarding(**forwarding), current=forwarding) as facade:
+                assert not callable(getattr(facade, "remaining_seconds", None))
                 forwarding["upstream_origin"] = "http://127.0.0.1:1"
                 page = facade.context.new_page()
                 with pytest.raises(PlaywrightError):
@@ -446,6 +468,7 @@ def test_facade_preserves_operation_timeout_when_pending_upstream_request_times_
         try:
             with open_fixture_facade(browser, freeze_forwarding(**forwarding), current=forwarding,
                                      check=deadline) as facade:
+                assert callable(getattr(facade, "remaining_seconds", None))
                 page = facade.context.new_page()
                 deadline.expires = time.monotonic() + 0.15
                 with pytest.raises(PlaywrightError):

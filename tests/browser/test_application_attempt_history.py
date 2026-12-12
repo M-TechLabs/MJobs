@@ -75,7 +75,7 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     for _ in range(2):
                         page.reload(wait_until="domcontentloaded")
-                        page.get_by_role("button", name="Applications", exact=False).click()
+                        page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                         page.get_by_role("region", name="Application pipeline").get_by_role(
                             "button", name=job["title"], exact=False).click()
                         panel = page.get_by_role("region", name="Durable attempt history", exact=True)

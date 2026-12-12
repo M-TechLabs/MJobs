@@ -94,7 +94,7 @@ class ManualAuthSessionBrowserTests(unittest.TestCase):
                             page.goto(origin, wait_until="domcontentloaded")
                             page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                             page.reload(wait_until="domcontentloaded")
-                            page.get_by_role("button", name="Applications", exact=False).click()
+                            page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                             board = page.get_by_role("region", name="Application pipeline")
                             card = board.get_by_role("region", name="Not tracked", exact=True).get_by_role(
                                 "button", name=job["title"], exact=False)

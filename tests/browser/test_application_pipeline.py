@@ -421,7 +421,7 @@ class ApplicationPipelineBrowserTests(unittest.TestCase):
                     if crash_kind == "browser":
                         await resumed.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                         await resumed.reload(wait_until="domcontentloaded")
-                    await resumed.get_by_role("button", name="Applications", exact=False).click()
+                    await resumed.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                     resumed_board = resumed.get_by_role("region", name="Application pipeline")
                     applied = resumed_board.get_by_role(
                         "region", name="Recruiter Contact", exact=True).get_by_role(

@@ -504,6 +504,9 @@ class _OwnedFixtureFacade:
         self._error = None
         self._control_error = None
         self._page = None
+        remaining_seconds = getattr(check, "remaining_seconds", None)
+        if callable(remaining_seconds):
+            self.remaining_seconds = remaining_seconds
         self.context = browser.new_context(service_workers="block", accept_downloads=False)
         try:
             self.context.route("**/*", self._forward)
@@ -524,10 +527,6 @@ class _OwnedFixtureFacade:
 
     def __call__(self):
         self.assert_healthy()
-
-    def remaining_seconds(self):
-        remaining = getattr(self._check, "remaining_seconds", None)
-        return remaining() if callable(remaining) else 5
 
     def assert_healthy(self):
         if self._control_error is not None:

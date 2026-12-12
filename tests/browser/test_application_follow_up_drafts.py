@@ -93,7 +93,7 @@ class ApplicationFollowUpDraftBrowserTests(unittest.TestCase):
                         page.goto(origin, wait_until="domcontentloaded")
                         page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                         page.reload(wait_until="domcontentloaded")
-                        page.get_by_role("button", name="Applications", exact=False).click()
+                        page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                         eligible_card = page.locator(
                             ".application-pipeline .job-card").filter(has_text=jobs[0]["title"])
                         expect(eligible_card).to_be_visible()
@@ -132,7 +132,7 @@ class ApplicationFollowUpDraftBrowserTests(unittest.TestCase):
                             "button", name="Submit", exact=False).count(), 0)
 
                         page.reload(wait_until="domcontentloaded")
-                        page.get_by_role("button", name="Applications", exact=False).click()
+                        page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                         eligible_card = page.locator(
                             ".application-pipeline .job-card").filter(has_text=jobs[0]["title"])
                         expect(eligible_card).to_be_visible()

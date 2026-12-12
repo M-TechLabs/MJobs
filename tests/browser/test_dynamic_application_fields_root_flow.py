@@ -135,7 +135,7 @@ class DynamicApplicationFieldsRootFlowTests(unittest.TestCase):
                     page.reload(wait_until="domcontentloaded")
                     page.get_by_label("Active profile", exact=True).select_option("fixture")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
-                    page.get_by_role("button", name="Applications", exact=False).click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                     page.locator(".job-card").filter(has_text=job["title"]).click()
 
                     expect(page.get_by_role("heading", name="Application details", exact=True)).to_be_visible()
@@ -182,7 +182,7 @@ class DynamicApplicationFieldsRootFlowTests(unittest.TestCase):
                     self.assertFalse(any(method != "GET" for method, _ in requests), requests)
 
                     page.reload(wait_until="domcontentloaded")
-                    page.get_by_role("button", name="Applications", exact=False).click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                     page.locator(".job-card").filter(has_text=job["title"]).click()
                     connected = page.get_by_role("region", name="Dynamic application form review", exact=True)
                     form = page.get_by_role("region", name="Dynamic application form", exact=True)
@@ -229,7 +229,7 @@ class DynamicApplicationFieldsRootFlowTests(unittest.TestCase):
                     page.set_default_timeout(8000)
                     page.on("pageerror", lambda error: page_errors.append(str(error)))
                     page.goto(origin, wait_until="domcontentloaded")
-                    page.get_by_role("button", name="Applications", exact=False).click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                     page.locator(".job-card").filter(has_text=job["title"]).click()
                     connected = page.get_by_role(
                         "region", name="Dynamic application form review", exact=True)
@@ -448,7 +448,7 @@ def test_repeatable_selects_require_current_choices_and_fresh_reviews(
             sessionStorage.setItem(key, JSON.stringify(draft));
             return key;
         }""", draft)
-        page.get_by_role("button", name="Applications", exact=False).click()
+        page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
         page.locator(".job-card").filter(has_text=job["title"]).click()
         expect(page.get_by_role("heading", name="Application details", exact=True)).to_be_visible()
         connected = page.get_by_role("region", name="Dynamic application form review", exact=True)

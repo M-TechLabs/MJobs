@@ -116,7 +116,7 @@ class FleetT14ReviewBindingTests(unittest.TestCase):
                         page.on("pageerror", lambda error: errors.append(str(error)))
 
                         def open_application():
-                            page.get_by_role("button", name="Applications", exact=False).click()
+                            page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                             page.get_by_role("region", name="Application pipeline").get_by_role(
                                 "button", name=job["title"], exact=False).click()
                             return page.get_by_role("region", name="Application form review")

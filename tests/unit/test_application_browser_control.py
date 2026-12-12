@@ -68,7 +68,7 @@ class _NativeLocator:
     async def _count(self):
         return int(self.selector in {"form", "input, select, textarea"})
 
-    async def _evaluate(self, *args):
+    async def _evaluate(self, *args, timeout=None):
         self.page.evaluations += 1
         if self.page.failure is not None:
             raise self.page.failure
@@ -186,3 +186,26 @@ class ApplicationBrowserControlTests(unittest.TestCase):
         page = _NativePage()
         self.assertEqual(call_bounded_browser_operation(
             page, page.locator("form"), "count", check=_Budget()), 1)
+
+    def test_budgeted_evaluate_receives_native_timeout_but_count_does_not(self):
+        class Locator:
+            def __init__(self):
+                self._impl_obj = self
+                self.seen = []
+
+            async def count(self):
+                self.seen.append(("count", None))
+                return 1
+
+            async def evaluate(self, expression, arg, timeout):
+                assert arg is None
+                self.seen.append(("evaluate", timeout))
+                return []
+
+        locator = Locator()
+        page = SimpleNamespace(_sync=asyncio.run)
+        check = _Budget()
+        self.assertEqual(call_bounded_browser_operation(page, locator, "count", check=check), 1)
+        self.assertEqual(call_bounded_browser_operation(
+            page, locator, "evaluate", "() => []", check=check), [])
+        self.assertEqual(locator.seen, [("count", None), ("evaluate", 1000)])

@@ -632,7 +632,7 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                         and row["profile_version"] == saved_profile["version"]
                         and row["state"] == "DRY_RUN_COMPLETE"
                         for row in history["attempts"]))
-                    page.get_by_role("button", name="Applications", exact=False).click()
+                    page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                     pipeline = page.get_by_role("region", name="Application pipeline")
                     pipeline.get_by_role("button", name=job["title"], exact=False).click()
                     expect(page.get_by_role(

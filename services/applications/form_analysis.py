@@ -36,9 +36,16 @@ def call_bounded_browser_operation(page, locator, method: str, *args, check=None
 
     async def run_with_deadline():
         try:
-            return await asyncio.wait_for(
-                async_operation(*args), timeout=timeout / 1000
-            )
+            if method == "evaluate":
+                if len(args) == 1:
+                    operation_result = async_operation(args[0], None, timeout)
+                elif len(args) == 2:
+                    operation_result = async_operation(args[0], args[1], timeout)
+                else:
+                    operation_result = async_operation(*args, timeout=timeout)
+            else:
+                operation_result = async_operation(*args)
+            return await asyncio.wait_for(operation_result, timeout=timeout / 1000)
         except OperationTimedOut:
             # OperationTimedOut subclasses TimeoutError; preserve the durable
             # worker-control exception instead of treating it as wait_for's timer.

@@ -92,7 +92,7 @@ class ControlledMultipageDryRunBrowserTests(unittest.TestCase):
 
                     def open_panel():
                         page.goto(origin, wait_until="domcontentloaded")
-                        page.get_by_role("button", name="Applications", exact=False).click()
+                        page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                         page.get_by_role("region", name="Application pipeline").get_by_role(
                             "button", name=job["title"], exact=False
                         ).click()
