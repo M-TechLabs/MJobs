@@ -799,6 +799,60 @@ class JobsListQuery(JobsMembershipQuery):
     sort: Literal["score", "newest", "company", "title", "salary_high", "salary_low",
                   "application_priority"] = "score"
     limit: int = Field(default=200, ge=1, le=500)
+    cursor: str | None = Field(default=None, min_length=1, max_length=512)
+
+    @staticmethod
+    def max_cursor_offset(sort: str = "score") -> int:
+        return 499 if sort == "application_priority" else 1_000_000
+
+    @staticmethod
+    def pagination_scope(profile_id: str | None, search_profile_id: str | None, sort: str,
+                         query: JobsMembershipQuery, criteria: dict | None) -> str:
+        payload = {
+            "profile_id": profile_id,
+            "search_profile_id": search_profile_id,
+            "sort": sort,
+            "query": query.model_dump(exclude_unset=True, mode="json"),
+            "criteria": criteria,
+        }
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    @staticmethod
+    def encode_cursor(scope: str, offset: int) -> str:
+        import base64
+
+        raw = json.dumps(
+            {"v": 1, "scope": scope, "offset": offset},
+            sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        ).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).decode("ascii")
+
+    @classmethod
+    def decode_cursor(cls, cursor: str, expected_scope: str, *, max_offset: int | None = None) -> int:
+        import base64
+        import binascii
+
+        upper_bound = cls.max_cursor_offset() if max_offset is None else max_offset
+        try:
+            raw_bytes = cursor.encode("ascii")
+            decoded = base64.b64decode(raw_bytes, altchars=b"-_", validate=True)
+            if base64.urlsafe_b64encode(decoded).decode("ascii") != cursor:
+                raise ValueError()
+            payload = json.loads(decoded.decode("utf-8"))
+            if (
+                not isinstance(payload, dict)
+                or set(payload) != {"v", "scope", "offset"}
+                or type(payload["v"]) is not int
+                or payload["v"] != 1
+                or payload["scope"] != expected_scope
+                or type(payload["offset"]) is not int
+                or not 1 <= payload["offset"] <= upper_bound
+            ):
+                raise ValueError()
+            return payload["offset"]
+        except (ValueError, TypeError, UnicodeDecodeError, binascii.Error):
+            raise HTTPException(422, "Invalid jobs pagination cursor") from None
 
 
 def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379/0",
@@ -1872,8 +1926,16 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
 
     @app.get("/jobs")
     def jobs(request: Request, params: Annotated[JobsListQuery, Query()]):
-        profile_id, search_profile_id, sort, limit = (
-            params.profile_id, params.search_profile_id, params.sort, params.limit,
+        """Return bounded, scope-pinned /jobs pages.
+
+        Continuation cursors encode an offset within the validated query scope;
+        concurrent inserts, deletes, or match-score changes between page fetches
+        can cause offset drift until the caller refreshes from page 1. When
+        sort='application_priority', ranking runs across the top 500 candidates
+        before slicing pages inside that 500-item window.
+        """
+        profile_id, search_profile_id, sort, limit, cursor = (
+            params.profile_id, params.search_profile_id, params.sort, params.limit, params.cursor,
         )
         if sort == "application_priority" and not profile_id:
             raise HTTPException(422, "Application-priority sorting requires a career profile")
@@ -1892,21 +1954,47 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             raise HTTPException(404, "Career profile not found") from None
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-        result_limit = 500 if sort == "application_priority" else limit
-        database_sort = "score" if sort == "application_priority" else sort
-        rows = store.jobs(profile_id=profile_id, sort=database_sort, limit=result_limit, **options)
-        if profile_id and "row_filter" not in options:
+        scope = JobsListQuery.pagination_scope(profile_id, search_profile_id, sort, query, criteria)
+        max_offset = JobsListQuery.max_cursor_offset(sort)
+        offset = JobsListQuery.decode_cursor(cursor, scope, max_offset=max_offset) if cursor is not None else 0
+        if sort == "application_priority":
+            candidates = store.jobs(
+                profile_id=profile_id, sort="score", limit=500, offset=0, **options,
+            )
+            from apps.api.application_priority import rank_jobs_by_application_priority
+            try:
+                ranked = rank_jobs_by_application_priority(store, profile_id, candidates)
+            except (LookupError, TypeError, ValueError):
+                raise HTTPException(502, "Application-priority ranking is temporarily unavailable") from None
+            if cursor is not None and offset >= len(ranked):
+                raise HTTPException(409, "Jobs pagination cursor points past available results; refresh the listing")
+            rows = ranked[offset:offset + limit]
+            has_more_rows = offset + len(rows) < len(ranked)
+            cursor_limit_reached = has_more_rows and (offset + limit > max_offset)
+            next_cursor = (
+                JobsListQuery.encode_cursor(scope, offset + limit)
+                if has_more_rows and rows and not cursor_limit_reached
+                else None
+            )
+        else:
+            rows = store.jobs(
+                profile_id=profile_id, sort=sort, limit=limit + 1, offset=offset, **options,
+            )
+            if cursor is not None and not rows:
+                raise HTTPException(409, "Jobs pagination cursor points past available results; refresh the listing")
+            has_more_rows = len(rows) > limit
+            rows = rows[:limit]
+            cursor_limit_reached = has_more_rows and (offset + limit > max_offset)
+            next_cursor = (
+                JobsListQuery.encode_cursor(scope, offset + limit)
+                if has_more_rows and rows and not cursor_limit_reached
+                else None
+            )
+        if profile_id and "row_filter" not in options and rows:
             from services.tracking.jobs import list_job_tracking
             tracking = list_job_tracking(store, profile_id, [row["id"] for row in rows])
             for row in rows:
                 row["tracking"] = tracking[row["id"]]
-        if sort == "application_priority":
-            from apps.api.application_priority import rank_jobs_by_application_priority
-            try:
-                rows = rank_jobs_by_application_priority(store, profile_id, rows)
-            except (LookupError, TypeError, ValueError):
-                raise HTTPException(502, "Application-priority ranking is temporarily unavailable") from None
-            rows = rows[:limit]
         if rows:
             job_ids = [row["id"] for row in rows]
             with store.engine.connect() as connection:
@@ -1946,7 +2034,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             for row in rows:
                 row["posting_sources"] = sources_by_job.get(row["id"], [])
                 row["routes"] = routes_by_job.get(row["id"], [])
-        response = {"jobs": rows}
+        response = {"jobs": rows, "next_cursor": next_cursor, "has_more": has_more_rows}
+        if cursor_limit_reached:
+            response["pagination_truncated"] = True
         if search_profile and profile_id:
             response["membership_context"] = JobsMembershipContext(
                 version=2, profile_id=profile_id, search_profile_id=search_profile["id"], query=query,

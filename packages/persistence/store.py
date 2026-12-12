@@ -896,9 +896,19 @@ class Store:
              ats_provider=None, application_link_status=None, application_pipeline_status=None,
              application_capability=None, exclude_company_ids=None, job_ids=None, search_criteria=None,
              row_filter=None, exclude_closed=False, arrangement_basis="STORED", search_at=None,
-             connection=None):
+             connection=None, offset=0):
+        """Query canonical jobs with bounded SQL/Python slicing and deduplicated current matches.
+
+        Offset pagination is stateless across requests: concurrent job inserts,
+        deletes, or score updates can shift rows across page boundaries (offset
+        drift) until the caller refreshes from page 1.
+        """
         if limit is None and job_ids is None:
             raise ValueError("Jobs query without a result limit requires explicit job IDs")
+        if type(offset) is not int or offset < 0 or offset > 1_000_000:
+            raise ValueError("Jobs query offset must be between 0 and 1000000")
+        if limit is None and offset:
+            raise ValueError("Jobs query offset requires a result limit")
         # The general Work location facet follows the arrangement displayed
         # in a saved search. Exact remote subtype filters still use source data.
         scoped_arrangement = (remote_type if arrangement_basis == "EVALUATED" and search_criteria is not None
@@ -919,6 +929,16 @@ class Store:
             profile = self.profile(profile_id, connection=connection) if profile_id else None
             counts = select(m.postings.c.job_id, func.count().label("posting_count")).group_by(m.postings.c.job_id).subquery()
             display_routes = select(m.routes.c.job_id, func.min(m.routes.c.id).label("route_id")).group_by(m.routes.c.job_id).subquery()
+            # job_matches has no DB uniqueness constraint; pick one row per job for the active profile version.
+            current_matches = (
+                select(m.matches.c.job_id, func.max(m.matches.c.id).label("match_id"))
+                .where(
+                    m.matches.c.profile_id == profile_id,
+                    m.matches.c.profile_version == (profile["version"] if profile else ""),
+                )
+                .group_by(m.matches.c.job_id)
+                .subquery()
+            )
             selected_columns = [m.jobs, m.companies.c.name.label("company"), m.routes.c.provider,
                 m.routes.c.url.label("application_url"),
                 counts.c.posting_count, m.matches.c.score.label("match_score"), m.matches.c.components.label("match_components"), m.matches.c.missing,
@@ -933,8 +953,8 @@ class Store:
                 .join(display_routes, display_routes.c.job_id == m.jobs.c.id)
                 .join(m.routes, m.routes.c.id == display_routes.c.route_id)
                 .outerjoin(counts, counts.c.job_id == m.jobs.c.id)
-                .outerjoin(m.matches, (m.matches.c.job_id == m.jobs.c.id) & (m.matches.c.profile_id == profile_id) &
-                           (m.matches.c.profile_version == (profile["version"] if profile else "")))
+                .outerjoin(current_matches, current_matches.c.job_id == m.jobs.c.id)
+                .outerjoin(m.matches, m.matches.c.id == current_matches.c.match_id)
                 .outerjoin(m.applications, (m.applications.c.job_id == m.jobs.c.id) & (m.applications.c.profile_id == profile_id)))
             if job_ids is not None:
                 statement = statement.where(m.jobs.c.id.in_(job_ids))
@@ -1324,13 +1344,12 @@ class Store:
                 dated_rows.sort(key=lambda item: item[0], reverse=True)
                 ordered_rows = [row for _, row in dated_rows] + unknown_rows
                 if application_capability is not None or search_criteria is not None or row_filter is not None:
+                    selected_limit = None if limit is None else offset + limit
                     ordered_rows = self._select_job_rows(
-                        connection, ordered_rows, application_capability, limit, search_criteria, row_filter,
+                        connection, ordered_rows, application_capability, selected_limit, search_criteria, row_filter,
                         scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis, search_at=search_at,
                     )
-                else:
-                    ordered_rows = ordered_rows[:limit]
-                return ordered_rows
+                return ordered_rows[offset:] if limit is None else ordered_rows[offset:offset + limit]
             elif sort in {"salary_high", "salary_low"}:
                 attributes = m.jobs.c.attributes
                 currency_is_usd = attributes["salary_currency"].as_string() == "USD"
@@ -1377,13 +1396,18 @@ class Store:
                 # The filter can stop before exhausting the SQL iterator. Close
                 # its cursor deterministically rather than retaining a read
                 # transaction/file handle until generator garbage collection.
-                with connection.execute(statement) as result:
+                selected_limit = None if limit is None else offset + limit
+                with connection.execute(statement.execution_options(yield_per=100)) as result:
                     rows = (canonical_job_view(dict(row)) for row in result.mappings())
-                    return self._select_job_rows(
-                        connection, rows, application_capability, limit, search_criteria, row_filter,
+                    selected = self._select_job_rows(
+                        connection, rows, application_capability, selected_limit, search_criteria, row_filter,
                         scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis, search_at=search_at,
                     )
-            return [canonical_job_view(dict(row)) for row in connection.execute(statement.limit(limit)).mappings()]
+                return selected[offset:] if limit is None else selected[offset:offset + limit]
+            bounded_statement = statement if limit is None else statement.limit(limit)
+            if offset:
+                bounded_statement = bounded_statement.offset(offset)
+            return [canonical_job_view(dict(row)) for row in connection.execute(bounded_statement).mappings()]
 
     @staticmethod
     def _select_job_rows(connection, rows, expected, limit, search_criteria=None, row_filter=None,

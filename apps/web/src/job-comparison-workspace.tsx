@@ -454,14 +454,22 @@ export function JobComparisonWorkspaceView({
 }
 
 type WorkspaceModel=JobComparisonLoadResult&{scopeKey:string;requestKey:string};
-type WorkspaceSelection={scopeKey:string;jobIds:string[]};
+type WorkspaceSelection={scopeKey:string;recordsKey:string;jobIds:string[]};
 
 function emptyModel(scopeKey:string,jobIds:string[],state:JobComparisonState='idle'):WorkspaceModel {
   return {scopeKey,requestKey:JSON.stringify(jobIds),state,response:null,error:null};
 }
 
-function makeScopeKey(profileId:string|null,searchProfileId:string|null,jobs:readonly JobComparisonChoice[]):string {
-  return JSON.stringify([profileId,searchProfileId,jobs.map(job=>[job.job_id,job.title,job.company])]);
+function makeScopeKey(profileId:string|null,searchProfileId:string|null):string {
+  return JSON.stringify([profileId,searchProfileId]);
+}
+
+function makeRecordsKey(jobs:readonly JobComparisonChoice[],jobIds:readonly string[]):string {
+  const byId=new Map(jobs.map(job=>[job.job_id,job]));
+  return JSON.stringify(jobIds.map(jobId=>{
+    const job=byId.get(jobId);
+    return job?[job.job_id,job.title,job.company]:[jobId,null];
+  }));
 }
 
 export function JobComparisonWorkspace({
@@ -472,21 +480,31 @@ export function JobComparisonWorkspace({
   availableJobs:readonly JobComparisonChoice[];
   onCompare:JobComparisonCallback;
 }) {
-  const scopeKey=makeScopeKey(profileId,searchProfileId,availableJobs);
-  const [selection,setSelection]=useState<WorkspaceSelection>({scopeKey,jobIds:[]});
+  const scopeKey=makeScopeKey(profileId,searchProfileId);
+  const [selection,setSelection]=useState<WorkspaceSelection>({scopeKey:'',recordsKey:'',jobIds:[]});
+  const currentRecordsKey=makeRecordsKey(availableJobs,selection.jobIds);
   const [model,setModel]=useState<WorkspaceModel>(()=>emptyModel(scopeKey,[]));
   const [selectionError,setSelectionError]=useState<string|null>(null);
   const requestVersion=useRef(0);
-  const selectedJobIds=selection.scopeKey===scopeKey?selection.jobIds:[];
-  const visibleModel=model.scopeKey===scopeKey&&model.requestKey===JSON.stringify(selectedJobIds)
+  const selectionIsCurrent=selection.scopeKey===scopeKey&&selection.recordsKey===currentRecordsKey;
+  const selectedJobIds=selectionIsCurrent?selection.jobIds:[];
+  const visibleModel=selectionIsCurrent&&model.scopeKey===scopeKey&&model.requestKey===JSON.stringify(selectedJobIds)
     ?model:emptyModel(scopeKey,selectedJobIds);
 
   useEffect(()=>{
     requestVersion.current+=1;
-    setSelection({scopeKey,jobIds:[]});
+    setSelection({scopeKey,recordsKey:'',jobIds:[]});
     setModel(emptyModel(scopeKey,[]));
     setSelectionError(null);
   },[scopeKey]);
+
+  useEffect(()=>{
+    if(selection.scopeKey===scopeKey&&selection.recordsKey===currentRecordsKey) return;
+    requestVersion.current+=1;
+    setSelection({scopeKey,recordsKey:makeRecordsKey(availableJobs,[]),jobIds:[]});
+    setModel(emptyModel(scopeKey,[]));
+    setSelectionError(null);
+  },[scopeKey,selection.scopeKey,selection.recordsKey,currentRecordsKey,availableJobs]);
 
   const updateSelection=(jobIds:string[])=>{
     requestVersion.current+=1;
@@ -494,9 +512,10 @@ export function JobComparisonWorkspace({
       setSelectionError('Select no more than 10 jobs at a time.');
       return;
     }
-    setSelection({scopeKey,jobIds});
+    const nextScopeKey=makeScopeKey(profileId,searchProfileId);
+    setSelection({scopeKey:nextScopeKey,recordsKey:makeRecordsKey(availableJobs,jobIds),jobIds});
     setSelectionError(null);
-    setModel(emptyModel(scopeKey,jobIds));
+    setModel(emptyModel(nextScopeKey,jobIds));
   };
 
   const compare=async()=>{
