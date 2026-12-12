@@ -103,6 +103,146 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
             },
         )
 
+    def _synthetic_reviewed_files(self):
+        application_root = self.output / self.application_id
+        artifact_root = application_root / "reviewed-synthetic-control"
+        artifact_root.mkdir(parents=True, exist_ok=True)
+        files = {}
+        hashes = {}
+        for extension in ("docx", "pdf", "txt"):
+            relative = f"reviewed-synthetic-control/cover-letter.{extension}"
+            data = f"synthetic {extension} receipt".encode("ascii")
+            (application_root / relative).write_bytes(data)
+            files[extension] = relative
+            hashes[extension] = hashlib.sha256(data).hexdigest()
+        return {"files": files, "sha256": hashes}
+
+    def test_windows_saved_artifacts_accept_synthetic_handle_bound_files(self):
+        self.assertEqual(os.name, "nt")
+        record = self._synthetic_reviewed_files()
+        reviewed_cover_letter._validate_saved_artifacts(
+            self.output, self.application_id, record,
+        )
+
+    @unittest.skipUnless(os.name == "nt", "Windows configured-root check")
+    def test_windows_reader_receives_configured_root_not_resolved_probe(self):
+        configured_root = self.output.absolute()
+        configured_application_root = configured_root / self.application_id
+        redirected_root = self.root / "synthetic-resolved-root"
+        redirected_application_root = redirected_root / self.application_id
+        real_resolve = type(configured_root).resolve
+
+        def resolve(path, *args, **kwargs):
+            if path == configured_root:
+                return redirected_root
+            if path == configured_application_root:
+                return redirected_application_root
+            return real_resolve(path, *args, **kwargs)
+
+        data = b"synthetic receipt"
+        files = {extension: f"cover-letter.{extension}"
+                 for extension in ("docx", "pdf", "txt")}
+        hashes = {extension: hashlib.sha256(data).hexdigest() for extension in files}
+        with (patch.object(type(configured_root), "resolve", autospec=True, side_effect=resolve),
+              patch.object(reviewed_cover_letter, "_read_confined_artifact_windows",
+                           return_value=data) as read):
+            reviewed_cover_letter._validate_saved_artifacts(
+                self.output, self.application_id,
+                {"files": files, "sha256": hashes},
+            )
+        self.assertEqual(read.call_args_list[0].args[0], configured_application_root)
+        self.assertNotEqual(read.call_args_list[0].args[0], redirected_application_root)
+
+    def test_windows_saved_artifact_metadata_refusal_is_sanitized(self):
+        self.assertEqual(os.name, "nt")
+        record = self._synthetic_reviewed_files()
+        with (patch.object(reviewed_cover_letter, "_windows_handle_info",
+                           side_effect=ValueError("private synthetic metadata")),
+              self.assertRaises(reviewed_cover_letter.ReviewedCoverLetterError) as caught):
+            reviewed_cover_letter._validate_saved_artifacts(
+                self.output, self.application_id, record,
+            )
+        self.assertEqual(caught.exception.code, "COVER_LETTER_REVIEW_PATH_INVALID")
+
+    def test_non_windows_saved_artifacts_keep_original_path_read_branch(self):
+        record = self._synthetic_reviewed_files()
+        with (patch.object(reviewed_cover_letter, "_uses_windows_confined_reader",
+                           return_value=False),
+              patch.object(reviewed_cover_letter, "_read_confined_artifact_windows",
+                           side_effect=AssertionError("Windows reader called")) as reader):
+            reviewed_cover_letter._validate_saved_artifacts(
+                self.output, self.application_id, record,
+            )
+            bad_record = {
+                **record,
+                "sha256": {key: "0" * 64 for key in record["sha256"]},
+            }
+            with self.assertRaises(reviewed_cover_letter.ReviewedCoverLetterError) as caught:
+                reviewed_cover_letter._validate_saved_artifacts(
+                    self.output, self.application_id, bad_record,
+                )
+            self.assertEqual(caught.exception.code,
+                             "COVER_LETTER_REVIEW_CONTENT_CHANGED")
+        reader.assert_not_called()
+
+    def test_saved_artifact_validation_preserves_scope_error_before_reader(self):
+        files = {extension: f"../outside/cover-letter.{extension}"
+                 for extension in ("docx", "pdf", "txt")}
+        hashes = {extension: "0" * 64 for extension in files}
+        with patch.object(reviewed_cover_letter, "_read_confined_artifact_windows") as read:
+            with self.assertRaises(reviewed_cover_letter.ReviewedCoverLetterError) as caught:
+                reviewed_cover_letter._validate_saved_artifacts(
+                    self.output, self.application_id,
+                    {"files": files, "sha256": hashes},
+                )
+        self.assertEqual(caught.exception.code, "COVER_LETTER_REVIEW_PATH_INVALID")
+        read.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Windows handle cleanup check")
+    def test_windows_reader_closes_handle_when_metadata_is_indeterminate(self):
+        import ctypes
+        from unittest.mock import MagicMock
+
+        kernel = MagicMock()
+        kernel.CreateFileW.return_value = 31337
+        with (patch.object(ctypes, "WinDLL", return_value=kernel),
+              patch.object(reviewed_cover_letter, "_windows_handle_info",
+                           side_effect=ValueError("indeterminate metadata")),
+              patch("msvcrt.open_osfhandle") as wrap_handle):
+            with self.assertRaises(ValueError):
+                reviewed_cover_letter._read_confined_artifact_windows(
+                    Path("C:/synthetic-root"), "receipt.txt",
+                )
+        wrap_handle.assert_not_called()
+        kernel.CloseHandle.assert_called_once_with(31337)
+
+    @unittest.skipUnless(os.name == "nt", "Windows descriptor cleanup check")
+    def test_windows_reader_closes_descriptor_when_fdopen_fails(self):
+        import ctypes
+        import msvcrt
+        from unittest.mock import MagicMock
+
+        kernel = MagicMock()
+        next_handle = iter((401, 402, 403))
+        kernel.CreateFileW.side_effect = lambda *args: next(next_handle)
+        final_paths = iter((
+            "\\Device\\HarddiskVolume1",
+            "\\Device\\HarddiskVolume1\\synthetic-root",
+            "\\Device\\HarddiskVolume1\\synthetic-root\\receipt.txt",
+        ))
+        with (patch.object(ctypes, "WinDLL", return_value=kernel),
+              patch.object(reviewed_cover_letter, "_windows_handle_info",
+                           side_effect=lambda *_args, **_kwargs: next(final_paths)),
+              patch.object(msvcrt, "open_osfhandle", return_value=515),
+              patch.object(reviewed_cover_letter.os, "fdopen", side_effect=OSError("fdopen refused")),
+              patch.object(reviewed_cover_letter.os, "close") as close_fd):
+            with self.assertRaises(OSError):
+                reviewed_cover_letter._read_confined_artifact_windows(
+                    Path("C:/synthetic-root"), "receipt.txt",
+                )
+        close_fd.assert_called_once_with(515)
+        self.assertEqual(kernel.CloseHandle.call_count, 2)
+
     def _crash_after_review_directory_publish(self):
         class SimulatedProcessCrash(BaseException):
             pass

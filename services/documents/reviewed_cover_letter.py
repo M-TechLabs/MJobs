@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 from pathlib import Path
+from pathlib import PurePosixPath
 from uuid import uuid4
 
 from docx import Document
@@ -64,9 +66,131 @@ def _saved_artifact_path(application_root: Path, relative: object) -> Path:
     return path
 
 
+def _uses_windows_confined_reader() -> bool:
+    return os.name == "nt"
+
+
+def _windows_handle_info(handle, *, directory: bool) -> str:
+    """Return a normalized path for a disk handle, refusing uncertain metadata."""
+    import ctypes
+    from ctypes import wintypes
+
+    class AttributeTagInfo(ctypes.Structure):
+        _fields_ = [("attributes", wintypes.DWORD), ("reparse_tag", wintypes.DWORD)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    get_info = kernel.GetFileInformationByHandleEx
+    get_info.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    get_info.restype = wintypes.BOOL
+    info = AttributeTagInfo()
+    if not get_info(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+        raise OSError(ctypes.get_last_error(), "file handle metadata unavailable")
+    is_directory = bool(info.attributes & 0x10)
+    if (info.attributes & 0x400) or is_directory != directory:
+        raise ValueError("file handle type is unsafe")
+    get_type = kernel.GetFileType
+    get_type.argtypes = [wintypes.HANDLE]
+    get_type.restype = wintypes.DWORD
+    if get_type(handle) != 1:  # FILE_TYPE_DISK
+        raise ValueError("file handle is not a disk file")
+
+    get_final = kernel.GetFinalPathNameByHandleW
+    get_final.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
+    get_final.restype = wintypes.DWORD
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = get_final(handle, buffer, len(buffer), 0x2)  # normalized NT volume path
+    if length == 0 or length >= len(buffer):
+        raise OSError(ctypes.get_last_error(), "normalized handle path unavailable")
+    return buffer.value.rstrip("\\")
+
+
+def _read_confined_artifact_windows(application_root: Path, relative: str) -> bytes:
+    """Read through checked Windows handles rooted at the configured path."""
+    parts = PurePosixPath(relative).parts
+    if (not parts or "\\" in relative or relative.startswith("/")
+            or any(part in ("", ".", "..") for part in parts)):
+        raise ValueError("artifact path is invalid")
+
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create_file = kernel.CreateFileW
+    create_file.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                            wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                            wintypes.HANDLE]
+    create_file.restype = wintypes.HANDLE
+    invalid = ctypes.c_void_p(-1).value
+    handles = []
+
+    def open_component(path: Path, *, directory: bool) -> str:
+        flags = 0x00200000 | (0x02000000 if directory else 0)
+        handle = create_file(str(path), 0x80000000 if not directory else 0x80,
+                             0x1, None, 3, flags, None)
+        if handle == invalid:
+            raise OSError(ctypes.get_last_error(), "confined artifact open failed")
+        handles.append(handle)
+        return _windows_handle_info(handle, directory=directory)
+
+    try:
+        root = Path(application_root).absolute()
+        if not root.anchor:
+            raise ValueError("artifact root is not absolute")
+        current = Path(root.anchor)
+        root_final = open_component(current, directory=True)
+        for part in root.parts[1:]:
+            current = current / part
+            child_final = open_component(current, directory=True)
+            expected = root_final.rstrip("\\") + "\\" + str(part)
+            if child_final.casefold() != expected.casefold():
+                raise ValueError("artifact root component identity is indeterminate")
+            root_final = child_final
+        trusted_root_final = root_final
+        for part in parts[:-1]:
+            current = current / part
+            child_final = open_component(current, directory=True)
+            if not child_final.casefold().startswith(
+                    (trusted_root_final.rstrip("\\") + "\\").casefold()):
+                raise ValueError("artifact directory escapes its root")
+
+        current = current / parts[-1]
+        handle = create_file(str(current), 0x80000000, 0x1, None, 3,
+                             0x00200000, None)
+        if handle == invalid:
+            raise OSError(ctypes.get_last_error(), "confined artifact open failed")
+        handles.append(handle)
+        final_path = _windows_handle_info(handle, directory=False)
+        if not final_path.casefold().startswith(
+                (trusted_root_final.rstrip("\\") + "\\").casefold()):
+            raise ValueError("artifact file escapes its root")
+
+        descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+        handles.remove(handle)
+        try:
+            stream = os.fdopen(descriptor, "rb")
+        except BaseException:
+            os.close(descriptor)
+            raise
+        with stream:
+            data = stream.read()
+            if _windows_handle_info(handle, directory=False) != final_path:
+                raise ValueError("artifact handle identity changed")
+        return data
+    finally:
+        for handle in reversed(handles):
+            kernel.CloseHandle(handle)
+
+
 def _validate_saved_artifacts(output_dir: str | Path, application_id: str,
                               record: dict) -> None:
     configured_root = Path(output_dir)
+    windows_reader = _uses_windows_confined_reader()
+    if windows_reader:
+        if (not isinstance(application_id, str)
+                or re.fullmatch(r"[0-9a-f]{64}", application_id) is None):
+            raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+        configured_root = configured_root.absolute()
     configured_application_root = configured_root / application_id
     if (_has_reparse_component(configured_root)
             or _has_reparse_component(configured_application_root)):
@@ -87,10 +211,21 @@ def _validate_saved_artifacts(output_dir: str | Path, application_id: str,
         path = _saved_artifact_path(application_root, files.get(extension))
         expected_hash = expected_hashes.get(extension)
         try:
-            if not path.is_file():
-                raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_CONTENT_CHANGED")
-            actual_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+            if windows_reader:
+                data = _read_confined_artifact_windows(
+                    configured_application_root, files[extension],
+                )
+                actual_hash = hashlib.sha256(data).hexdigest()
+            else:
+                # Keep the original non-Windows behavior and guards unchanged.
+                if not path.is_file():
+                    raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_CONTENT_CHANGED")
+                actual_hash = hashlib.sha256(path.read_bytes()).hexdigest()
         except ReviewedCoverLetterError:
+            raise
+        except ValueError:
+            if windows_reader:
+                raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID") from None
             raise
         except OSError:
             raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_CONTENT_CHANGED") from None
