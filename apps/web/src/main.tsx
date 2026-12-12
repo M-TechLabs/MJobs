@@ -12,7 +12,7 @@ import { updateReviewedFact } from './fact-review';
 import { CompanySources, type CompanySourceView } from './company-sources';
 import { SourceHealthDashboard } from './source-health-dashboard';
 import { CompanyDiscovery } from './company-discovery';
-import { CompanyDiscoveryRequests, type DiscoveryRequest } from './company-discovery-requests';
+import { CompanyDiscoveryRequests, discoveryRequestReadbackIsCurrent, type DiscoveryRequest } from './company-discovery-requests';
 import { CompanyDiscoveryActivity } from './company-discovery-activity';
 import { CompanyDiscoveryQueue, type CompanyDiscoveryQueueItem, type CompanyDiscoveryQueueCounts } from './company-discovery-queue';
 import { WorkerHealthConnected } from './worker-health';
@@ -703,9 +703,10 @@ function App() {
     setCompanyRequestsLoading(true);
     try {
       const suffix = id ? `?profile_id=${encodeURIComponent(id)}` : '';
-      const [p,a,s,o,sp,cs,dr,sc,automation] = await Promise.all([api<{profiles:Profile[]}>('/profiles'),api<{applications:Application[];pending_count:number}>('/applications'+suffix),api<{sources:Source[]}>('/sources'),api<{operations:Operation[];queue_depth:AutomationQueueDepth}>('/operations'+suffix),id?api<{search_profiles:SearchProfile[]}>('/search-profiles'+suffix):Promise.resolve({search_profiles:[]} as {search_profiles:SearchProfile[]}),api<{company_sources:CompanySourceView[]}>('/company-sources/view'+suffix),api<{requests:DiscoveryRequest[]}>('/company-discovery/requests'),id?api<{candidates:SourceCandidate[]}>('/source-candidates'+suffix):Promise.resolve({candidates:[]} as {candidates:SourceCandidate[]}),api<{external_submission_enabled:boolean;submission_limits:{hourly:number;daily:number;company:number}}>('/settings')]);
+      const [p,a,s,o,sp,cs,dr,sc,automation] = await Promise.all([api<{profiles:Profile[]}>('/profiles'),api<{applications:Application[];pending_count:number}>('/applications'+suffix),api<{sources:Source[]}>('/sources'),api<{operations:Operation[];queue_depth:AutomationQueueDepth}>('/operations'+suffix),id?api<{search_profiles:SearchProfile[]}>('/search-profiles'+suffix):Promise.resolve({search_profiles:[]} as {search_profiles:SearchProfile[]}),api<{company_sources:CompanySourceView[]}>('/company-sources/view'+suffix),api<{requests:DiscoveryRequest[]}>('/company-discovery/requests',id?{headers:{'X-Profile-ID':id}}:undefined),id?api<{candidates:SourceCandidate[]}>('/source-candidates'+suffix):Promise.resolve({candidates:[]} as {candidates:SourceCandidate[]}),api<{external_submission_enabled:boolean;submission_limits:{hourly:number;daily:number;company:number}}>('/settings')]);
       setAutomationSettings(automation);
-      if(companySequence===companySourcesSequence.current&&id===profileRef.current){setCompanySources(cs.company_sources);setDiscoveryRequests(dr.requests);}
+      if(companySequence===companySourcesSequence.current&&id===profileRef.current)setCompanySources(cs.company_sources);
+      if(discoveryRequestReadbackIsCurrent(id,profileRef.current,companySequence,companySourcesSequence.current))setDiscoveryRequests(dr.requests);
       if(profileListRequest===profileListSequence.current)setProfiles(p.profiles);setSources(s.sources);if(id===profileRef.current){setApps(a.applications);setOps(o.operations);if(countsRequest!==null&&countsRequest===automationCountsSequence.current)setAutomationCounts({profileId:id,queueDepth:o.queue_depth??null,pendingApplications:Number.isSafeInteger(a.pending_count)?a.pending_count:null});setOpsProfileId(id);setSearchProfiles(sp.search_profiles.map(search=>({...search,scheduler:search.criteria.scheduler??search.scheduler})));setSearchProfilesLoadedFor(id);clearSearchScheduleDrafts();setSourceCandidates(sc.candidates);
         if(restoreClaim&&pendingApplicationRestore.current===restoreClaim&&navigation===navigationSequence.current&&applicationRestoreProfile.current!==id){
           const summary=a.applications.find(row=>row.id===restoreApplication);

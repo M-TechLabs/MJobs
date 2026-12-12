@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from uuid import uuid4
 from urllib.parse import urlsplit
 
-from sqlalchemy import select, update
+from sqlalchemy import String, case, cast, select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now, upsert
@@ -1165,14 +1165,29 @@ def record_discovery_request(connection, job_id, profile=None, *, is_new_company
     return request_id
 
 
-def list_discovery_requests(store):
-    """Return the latest 100 coalesced requests with live operation state."""
+def list_discovery_requests(store, profile_id=None):
+    """Return one profile's high-match requests first, with live operation state.
+
+    ``profile_id=None`` remains available to trusted in-process callers; the
+    public API resolves an explicit or unambiguous single-profile scope before
+    calling this function.
+    """
     with store.engine.connect() as connection:
-        rows = connection.execute(select(m.company_discovery_requests, m.companies.c.name.label('company_name'),
+        query = (select(m.company_discovery_requests, m.companies.c.name.label('company_name'),
             m.jobs.c.title.label('job_title')).select_from(m.company_discovery_requests)
             .join(m.companies, m.companies.c.id == m.company_discovery_requests.c.company_id)
-            .join(m.jobs, m.jobs.c.id == m.company_discovery_requests.c.trigger_job_id)
-            .order_by(m.company_discovery_requests.c.last_seen_at.desc(), m.company_discovery_requests.c.id).limit(100)).mappings().all()
+            .join(m.jobs, m.jobs.c.id == m.company_discovery_requests.c.trigger_job_id))
+        if profile_id is not None:
+            query = query.where(m.company_discovery_requests.c.profile_id == profile_id)
+        high_match_first = case(
+            (cast(m.company_discovery_requests.c.reasons, String).like('%"HIGH_MATCH_JOB"%'), 0),
+            else_=1,
+        )
+        rows = connection.execute(query.order_by(
+            high_match_first,
+            m.company_discovery_requests.c.last_seen_at.desc(),
+            m.company_discovery_requests.c.id,
+        ).limit(100)).mappings().all()
         result = []
         for row in rows:
             status = _status(connection, row)

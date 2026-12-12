@@ -1680,9 +1680,31 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             raise HTTPException(status, code) from exc
 
     @app.get('/company-discovery/requests')
-    def discovery_requests():
+    def discovery_requests(request: Request,
+                           profile_id: str | None = Query(default=None, min_length=1, max_length=128)):
         from services.company_discovery.requests import list_discovery_requests
-        return {'requests': list_discovery_requests(store), 'limit': 100}
+        header_profile_id = request.headers.get('X-Profile-ID')
+        if header_profile_id is not None and (
+                not header_profile_id or len(header_profile_id) > 128):
+            raise HTTPException(404, 'Company discovery requests not found')
+        if profile_id is not None and header_profile_id is not None and profile_id != header_profile_id:
+            raise HTTPException(404, 'Company discovery requests not found')
+        selected_profile_id = profile_id or header_profile_id
+        if selected_profile_id is None:
+            # Keep older single-profile local clients compatible. An ambiguous
+            # unscoped read returns no applicant data.
+            with store.engine.connect() as connection:
+                profile_ids = connection.execute(select(m.profiles.c.id).order_by(
+                    m.profiles.c.id).limit(2)).scalars().all()
+            if len(profile_ids) != 1:
+                return {'requests': [], 'limit': 100}
+            selected_profile_id = profile_ids[0]
+        with store.engine.connect() as connection:
+            exists = connection.execute(select(m.profiles.c.id).where(
+                m.profiles.c.id == selected_profile_id)).scalar_one_or_none()
+        if exists is None:
+            raise HTTPException(404, 'Company discovery requests not found')
+        return {'requests': list_discovery_requests(store, profile_id=selected_profile_id), 'limit': 100}
 
     def review_request_action(function, request_id, **values):
         if operation_mode != 'PERSONAL':
