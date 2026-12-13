@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from uuid import uuid4
@@ -139,6 +140,76 @@ class MonitoredSourceApprovalTests(unittest.TestCase):
                 m.company_sources.c.id == self.source['id'])).scalar_one(), True)
             self.assertEqual(c.execute(select(m.company_source_monitoring.c.enabled).where(
                 m.company_source_monitoring.c.source_id == self.source['id'])).scalar_one(), True)
+
+    def test_two_independent_approvals_serialize_and_preserve_history_and_sibling(self):
+        sibling = upsert_company_job_source(self.store, company_id=self.company,
+            provider='rss', tenant_identifier=self.company,
+            career_url='https://approve.example/other-careers',
+            feed_url='https://approve.example/other-jobs.xml', collection_strategy='RSS',
+            enabled=True, discovered_automatically=True, confidence=0.88)
+        sibling_monitor = configure_monitoring(self.store, sibling['id'],
+            source_version(sibling), 0, 5400)
+        sibling_source_version = source_version(sibling)
+        gate = threading.Barrier(2)
+        outcomes = []
+        outcomes_lock = threading.Lock()
+
+        def approve_independently():
+            other_store = Store(self.db_url)
+            try:
+                gate.wait(timeout=5)
+                result = approve_source_migration(other_store, self.proposal_id, self.digest,
+                    expected_source_id=self.source['id'],
+                    expected_source_version=source_version(self.source),
+                    monitoring_revision=1, operation_id=self.operation_id,
+                    operation_attempt=1, approved=True)
+                outcome = ('approved', result)
+            except Exception as failure:  # Capture both thread outcomes for assertions.
+                outcome = ('rejected', str(failure))
+            finally:
+                other_store.engine.dispose()
+            with outcomes_lock:
+                outcomes.append(outcome)
+
+        threads = [threading.Thread(target=approve_independently) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=15)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(sum(outcome[0] == 'approved' for outcome in outcomes), 1, outcomes)
+        rejected = [outcome[1] for outcome in outcomes if outcome[0] == 'rejected']
+        self.assertEqual(rejected, ['MONITOR_REPLACEMENT_ALREADY_APPLIED'])
+
+        self.store.engine.dispose()
+        self.store = Store(self.db_url)
+        with self.store.engine.connect() as c:
+            replacements = list(c.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == self.company,
+                m.company_sources.c.collection_strategy == 'PUBLIC_JSON')).mappings())
+            approvals = list(c.execute(select(m.audit).where(
+                m.audit.c.action == 'COMPANY_SOURCE_MIGRATION_APPROVED')).mappings())
+            observation = c.execute(select(m.source_quality_observations.c.id).where(
+                m.source_quality_observations.c.id == self.observation_id,
+                m.source_quality_observations.c.company_source_id == self.source['id']
+            )).scalar_one_or_none()
+            old = c.execute(select(m.company_sources.c.enabled).where(
+                m.company_sources.c.id == self.source['id'])).scalar_one()
+            old_monitor = c.execute(select(m.company_source_monitoring.c.enabled).where(
+                m.company_source_monitoring.c.source_id == self.source['id'])).scalar_one()
+            sibling_after = dict(c.execute(select(m.company_sources).where(
+                m.company_sources.c.id == sibling['id'])).mappings().one())
+            sibling_monitor_after = dict(c.execute(select(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == sibling['id'])).mappings().one())
+        self.assertEqual(len(replacements), 1)
+        self.assertEqual(len(approvals), 1)
+        self.assertEqual(observation, self.observation_id)
+        self.assertFalse(old)
+        self.assertFalse(old_monitor)
+        self.assertEqual(source_version(sibling_after), sibling_source_version)
+        self.assertEqual(sibling_monitor_after['revision'], sibling_monitor['revision'])
+        self.assertTrue(sibling_monitor_after['enabled'])
+        self.assertEqual(sibling_monitor_after['status'], sibling_monitor['status'])
 
 
 if __name__ == '__main__':
