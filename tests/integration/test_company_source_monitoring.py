@@ -455,6 +455,47 @@ class CompanySourceMonitoringTests(unittest.TestCase):
         self.assertEqual(self.monitor()['poll_interval'], 3600,
                          'learning must not rewrite the user-configured baseline')
 
+        # Keep this refresh unproductive: the shared worker fixture normally
+        # returns a job and can legitimately change the learning inputs.
+        self.pages['/jobs.json'] = json.dumps({
+            'version': 'https://jsonfeed.org/version/1.1', 'items': [],
+        })
+        due = datetime.fromisoformat(self.monitor()['next_due']) + timedelta(seconds=1)
+        scheduled = schedule_company_sources(self.store, at=due)['scheduled']
+        self.assertEqual(len(scheduled), 1)
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', self.fetch):
+            self.assertEqual(execute_operation(scheduled[0]['operation_id'])['status'], 'COMPLETED')
+        self.assertTrue(self.seen, 'the owned synthetic refresh should use the fixture transport')
+        self.assertTrue(all(url.startswith('https://employer.example/') for url in self.seen))
+
+        reopened = Store(self.store.url)
+        try:
+            completed_view = next(row for row in list_company_source_view(reopened, profile_id='fixture')
+                                  if row['id'] == self.source['id'])
+            completed_learning = completed_view['monitoring']['schedule_learning']
+            with reopened.engine.connect() as connection:
+                persisted_endpoint = connection.execute(select(m.company_sources.c.endpoint)
+                    .where(m.company_sources.c.id == self.source['id'])).scalar_one()
+                completed = dict(connection.execute(select(m.company_source_monitoring)
+                    .where(m.company_source_monitoring.c.source_id == self.source['id'])).mappings().one())
+            completed_at = datetime.fromisoformat(completed['updated_at'])
+            next_refresh = datetime.fromisoformat(completed['next_due'])
+            from services.company_discovery.monitoring_policy import next_due as policy_due
+            self.assertEqual(next_refresh, policy_due(completed, completed_at, interval=7200))
+            self.assertGreaterEqual((next_refresh - completed_at).total_seconds(), 7200)
+            self.assertLessEqual((next_refresh - completed_at).total_seconds(), 7320)
+            self.assertEqual(completed['poll_interval'], 3600,
+                             'the user-configured interval remains the stored baseline after reopen')
+            self.assertEqual(persisted_endpoint, self.source['endpoint'])
+            self.assertEqual(completed_learning['effective_seconds'], 7200)
+            with reopened.engine.connect() as connection:
+                observations = connection.execute(select(m.source_quality_observations.c.source_endpoint)
+                    .where(m.source_quality_observations.c.company_source_id == self.source['id'])).scalars().all()
+            self.assertEqual(len(observations), 5)
+            self.assertEqual(observations.count(self.source['endpoint']), 4)
+        finally:
+            reopened.engine.dispose()
+
     def test_learning_is_visible_only_to_the_sole_scheduled_profile(self):
         self.configure()
         other = copy.deepcopy(PROFILE)
