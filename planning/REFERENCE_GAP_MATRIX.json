@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-13T07:58:56Z",
+  "generated_at": "2026-12-13T08:13:18Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -144,8 +144,10 @@
       ]
     },
     "MJ-REF-012": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-ref-012-reviewed-baseline-acceptance.json"
+      ]
     },
     "MJ-REF-013": {
       "result": "PASS",
@@ -270,9 +272,10 @@
       ]
     },
     "MJ-REF-036": {
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-12-13-mj-ref-036-source-metadata-protected.json"
+        "docs/evidence/2026-12-13-mj-ref-036-source-metadata-protected.json",
+        "docs/evidence/2026-12-13-mj-ref-036-round-trip-acceptance.json"
       ]
     },
     "MJ-REF-037": {

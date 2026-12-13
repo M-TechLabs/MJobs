@@ -1,0 +1,169 @@
+{
+  "schema_version": 1,
+  "record_type": "PROTECTED_LOCAL_ACCEPTANCE",
+  "requirement": "MJ-REF-012",
+  "issue": 382,
+  "title": "Isolated agentic E2E quality monitor with baseline evidence",
+  "review_scope": "Controlled fixture monitoring, explicit opt-in, structural baseline comparison, informational judging and one independent-review-approved initialization of a separate synthetic baseline.",
+  "source": {
+    "repository": "MulattoTech/MJobs",
+    "protected_base_sha": "e6dcd25c2cb292d096a339849fdcf7aa07a9bb04",
+    "source_head_sha": "e6dcd25c2cb292d096a339849fdcf7aa07a9bb04",
+    "prior_independent_go_checkpoint": {
+      "source_sha": "623a41db",
+      "dispatch_id": "ctx_2ae918c41342"
+    },
+    "unchanged_source_blobs": {
+      "tools/e2e_quality_monitor.py": "6244b11788775fd53c0d0682f0befe082d8c0fb3",
+      "tests/fixtures/e2e_quality_monitor/manifest.json": "37930af6920b1bcc4a4e26157b69023456525ea7",
+      "tests/unit/test_e2e_quality_monitor.py": "5ffb5c76bf06e80aa2067195ecefda76a158209e"
+    },
+    "source_comparison": "The monitor and synthetic manifest blobs at the protected source head match both the prior independent GO checkpoint and the earlier controlled local evidence run source; no changes to the monitor, manifest, or focused unit test were found between the prior GO checkpoint and this protected head."
+  },
+  "evidence_inputs": {
+    "focused_unit_suite": {
+      "source_head": "e6dcd25c2cb292d096a339849fdcf7aa07a9bb04",
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "junit_sha256": "8935FA69B447D5B9371F448013ABE3B0A2CF8867C97990439DB9393EA5032CA3",
+      "timestamp_local": "2026-12-13T02:03:57.293076-06:00"
+    },
+    "denied_update_attempt": {
+      "input": "Isolated nonexistent temporary baseline target; no repository baseline",
+      "operation": "--enabled --update-baseline without reviewed-by or review-reference",
+      "exit_code": 2,
+      "observed_error": "baseline update requires reviewed-by and review-reference",
+      "run_or_target_artifacts_created": false,
+      "evidence_scope": "The protected run confirmed that neither the target nor the run directory existed after refusal."
+    },
+    "approved_initialization": {
+      "operation": "--enabled --update-baseline --reviewed-by --review-reference",
+      "run_id": "20261213T080357Z-c8220abfcef4",
+      "manifest_sha256": "582403743E713BC8EB2C5F2AA87FEF2BB6235E76B1DD8FECBFE478098A63C56D",
+      "new_baseline_sha256": "B566767E3F62EBE6E51AD26BC98BE94861038FE0609D2F10188A9DD60FCECD06",
+      "shareable_evidence_sha256": "181835C06665120D65A7027D881616BFDA4E05E41F0E08F22110C1F707567FA3",
+      "baseline_materials": 2,
+      "review_metadata": {
+        "reviewed_by": "Independent Luna fixture reviewer",
+        "review_reference": "Orca review dispatch ctx_2ae918c41342: isolated synthetic baseline initialization only",
+        "independent_review_outcome": "GO for initialization only"
+      },
+      "tracked_baseline": "Unchanged",
+      "scope": "A new unique temporary target was initialized from the two fictional structural fixture materials. Hashes were verified for the allowed manifest and new baseline files; the shareable evidence hash is recorded from the bounded execution summary."
+    },
+    "normal_fixture_compare": {
+      "source_head": "9e1b90a0c8536142215e57385a893202c298f8ac",
+      "tree": "87407e5857dfa365890b91c42d3e4ac46393bfb1",
+      "source_manifest": "tests/fixtures/e2e_quality_monitor/manifest.json",
+      "fixture_baseline": "tests/fixtures/e2e_quality_monitor/baseline.json",
+      "run_id": "20261213T081058Z-afc8aff8ae70",
+      "shareable_evidence_sha256": "9B413B946C250DB8B04F95CC8B451C685C510937F5BB786D12285A8634A2199A",
+      "timing_ms": 63,
+      "baseline_diff": {
+        "added_materials": [],
+        "available": true,
+        "baseline_sha256": "63d7450745589faba685b42e4072d7db65671557552a804ce24a708f10ac3c42",
+        "materials": [
+          {
+            "changed_metrics": {
+              "bullet_count": {
+                "baseline": 1,
+                "current": 6,
+                "delta": 5
+              },
+              "heading_count": {
+                "baseline": 1,
+                "current": 3,
+                "delta": 2
+              },
+              "line_count": {
+                "baseline": 3,
+                "current": 12,
+                "delta": 9
+              },
+              "structural_score": {
+                "baseline": 37,
+                "current": 73,
+                "delta": 36
+              },
+              "word_count": {
+                "baseline": 20,
+                "current": 34,
+                "delta": 14
+              }
+            },
+            "id": "material-1"
+          },
+          {
+            "changed_metrics": {
+              "heading_count": {
+                "baseline": 0,
+                "current": 1,
+                "delta": 1
+              },
+              "line_count": {
+                "baseline": 2,
+                "current": 5,
+                "delta": 3
+              },
+              "structural_score": {
+                "baseline": 22,
+                "current": 37,
+                "delta": 15
+              },
+              "word_count": {
+                "baseline": 10,
+                "current": 28,
+                "delta": 18
+              }
+            },
+            "id": "material-2"
+          }
+        ],
+        "removed_materials": []
+      },
+      "tracked_baseline_changed": false
+    }
+  },
+  "acceptance_criteria": [
+    {
+      "id": "C1",
+      "literal": "Run only when explicitly enabled and against isolated data/state.",
+      "criterion_result": "PASS",
+      "scope": "The successful synthetic runs used explicit --enabled opt-in and isolated fixture/temporary state. The negative update attempt without review metadata exited 2 before creating run or target artifacts. No production data or application state was used."
+    },
+    {
+      "id": "C2",
+      "literal": "Capture durable evidence bundle, structural scores, timing, and baseline diff.",
+      "criterion_result": "PASS",
+      "scope": "Protected ordinary fixture run retained a shareable run identity, elapsed time, structural metrics, baseline digest, and per-material differences. The independent approved initialization retained a separate new baseline and shareable record."
+    },
+    {
+      "id": "C3",
+      "literal": "Keep non-deterministic AI judge results informational rather than a hard CI PASS unless a deterministic contract is proven.",
+      "criterion_result": "PASS",
+      "scope": "The exact-head 14-test JUnit result includes test_baseline_diff_is_deterministic_and_judge_is_informational, which verifies positive and negative judge annotations do not alter structural metrics, baseline diff, or deterministic outcome. No model was called, and no CI PASS is inferred."
+    },
+    {
+      "id": "C4",
+      "literal": "Baseline updates require deliberate reviewed action.",
+      "criterion_result": "PASS",
+      "scope": "For this one synthetic initialization, an independent reviewer explicitly approved initialization only; the positive CLI action included reviewed-by and review-reference metadata, and the resulting isolated baseline records that action. The negative control omitted the metadata and was rejected with exit 2 before run/target artifacts. This is not automated identity authentication, a review of baseline quality, or authorization for any later replacement; any future replacement requires its own deliberate review."
+    },
+    {
+      "id": "C5",
+      "literal": "Separate shareable sanitized evidence from private diagnostics.",
+      "criterion_result": "PASS",
+      "scope": "The exact-head unit suite passed test_monitor_writes_sanitized_evidence_and_separate_private_diagnostics, verifying separate output classes and removal of material text from the shareable artifact. The bounded CLI summary records a shareable evidence hash. Private diagnostics were not inspected, copied, or included."
+    }
+  ],
+  "overall_disposition": "PASS",
+  "overall_disposition_reason": "All five literal criteria are verified within the isolated monitor contract. The approved initialization covers deliberate reviewed action. Replacing an existing baseline requires its own review.",
+  "not_run_or_not_claimed": [
+    "Model calls, live generated-material quality judgment, production, hosted CI and deployment were not exercised.",
+    "The review metadata records the independently reviewed fixture action. Automated reviewer authentication is outside this contract."
+  ],
+  "recorded_at_utc": "2026-12-13T08:13:18Z"
+}

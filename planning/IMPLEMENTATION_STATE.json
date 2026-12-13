@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261213-protected-source-quality-review-ux",
+  "current_milestone": "20261213-mj-ref-012-036-protected-acceptance",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3436,12 +3436,50 @@
         "git_commit": "623a41dbd665906ae69f2f3cdde30521ee8ba19d",
         "evidence_path": "docs/evidence/2026-12-13-mj-req-083-observed-quality-acceptance.json"
       }
+    },
+    {
+      "milestone_id": "20261213-mj-ref-012-036-protected-acceptance",
+      "timestamp": "2026-12-13T08:13:18Z",
+      "current_phase": "MJobs protected delivery and issue acceptance",
+      "completed_steps": [
+        "Verified the isolated opt-in quality monitor and its deliberately reviewed temporary baseline initialization.",
+        "Verified privacy-bounded metadata round-trip and mounted API exposure across two independent source fixtures."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-13-mj-ref-012-reviewed-baseline-acceptance.json",
+        "docs/evidence/2026-12-13-mj-ref-036-round-trip-acceptance.json"
+      ],
+      "files_modified": [
+        "planning/REFERENCE_GAP_MATRIX.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/reference/REFERENCE_PROJECT_GAP_ANALYSIS.md"
+      ],
+      "tests_completed": [
+        "14 exact monitor tests, reviewed positive and unreviewed negative baseline controls and separate structural comparison.",
+        "31 exact protected mounted/unit metadata tests with 51 subtests, no failures, errors or skips."
+      ],
+      "tests_remaining": [
+        "Hosted, deployment, live provider and broader production checks remain NOT_RUN."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Structural scores are informational. Private or inadmissible source values remain outside sanitized metadata exports."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "9e1b90a0c8536142215e57385a893202c298f8ac",
+        "evidence_path": "docs/evidence/2026-12-13-mj-ref-012-reviewed-baseline-acceptance.json"
+      }
     }
   ],
   "current_phase": "MJobs protected delivery and issue acceptance",
   "last_safe_checkpoint": {
-    "git_commit": "623a41dbd665906ae69f2f3cdde30521ee8ba19d",
-    "evidence_path": "docs/evidence/2026-12-13-mj-req-083-observed-quality-acceptance.json"
+    "git_commit": "9e1b90a0c8536142215e57385a893202c298f8ac",
+    "evidence_path": "docs/evidence/2026-12-13-mj-ref-012-reviewed-baseline-acceptance.json"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",

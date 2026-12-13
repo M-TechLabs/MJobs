@@ -205,7 +205,7 @@ The canonical namespace is `MJ-REF`. Concurrent audit work produced a richer cat
 
 ### Reliability, observability, operations, and governance
 - #381 MJ-REF-011 — Shared AI operation budgets and explicit prompt truncation
-- #382 MJ-REF-012 — Isolated agentic E2E quality monitor with baseline evidence
+- #382 MJ-REF-012 — Isolated agentic E2E quality monitor with baseline evidence — PASS for isolated opt-in evidence, structural baseline comparison, informational judging and deliberate reviewed initialization. Evidence: `docs/evidence/2026-12-13-mj-ref-012-reviewed-baseline-acceptance.json`.
 - #385 MJ-REF-015 — LLM token, cost, provider-attempt, and concurrency telemetry
 - #386 MJ-REF-016 — Durable dead-letter queue with retry/discard workflows
 - #387 MJ-REF-017 — Artifact quarantine, restore, purge, and atomic-write discipline
@@ -223,7 +223,7 @@ The canonical namespace is `MJ-REF`. Concurrent audit work produced a richer cat
 - #401 MJ-REF-031 — Browser-assisted job extraction cascade with explicit provenance
 - #404 MJ-REF-034 — International source country/locale capability matrix
 - #405 MJ-REF-035 — Compliant JobSpy-inspired aggregator source breadth
-- #406 MJ-REF-036 — Extensible source-specific metadata with canonical-field provenance
+- #406 MJ-REF-036 — Extensible source-specific metadata with canonical-field provenance — PASS for versioned metadata, durable canonical provenance, mounted API exposure and privacy-bounded unknown metadata round-trip. Evidence: `docs/evidence/2026-12-13-mj-ref-036-round-trip-acceptance.json`.
 
 This gives MJobs 366 original requirements plus 42 additive reference-driven gaps. The catalogues are intentionally reported separately so expanding the inspiration set cannot make original-spec completion appear to regress.
 
