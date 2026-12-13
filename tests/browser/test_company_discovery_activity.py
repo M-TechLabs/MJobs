@@ -150,6 +150,11 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                      "entity_id": request_row["company_id"],
                      "action": "COMPANY_SOURCE_DISCOVERED", "timestamp": remoteok_finished,
                      "payload": {"provider": "remoteok", "debug_payload": "SYNTHETIC_ORIGIN_DEBUG_SECRET"}},
+                    {"id": "browser-activity-feed-import", "entity_id": request_row["company_id"],
+                     "action": "COMPANY_FEED_IMPORT_COMPLETE", "timestamp": remoteok_finished,
+                     "payload": {"profile_id": "fixture", "jobs_enumerated": 50,
+                                 "jobs_imported": 47, "matched_jobs": 6,
+                                 "raw_payload": "SYNTHETIC_FEED_RAW_SECRET"}},
                 ])
                 connection.execute(m.operations.insert().values(
                     id="browser-company-history-attempt", kind="COMPANY_DISCOVER",
@@ -209,8 +214,13 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                     activity = page.get_by_role("list", name="Company discovery activity")
                     expect(activity).to_contain_text("Discovered Acme Systems")
                     expect(activity).to_contain_text("Discovered Example Public Employer from Remote OK")
+                    expect(activity).to_contain_text("Resolved official domain")
+                    expect(activity).to_contain_text("Detected Greenhouse")
+                    expect(activity).to_contain_text("Imported 47 active openings")
+                    expect(activity).to_contain_text("6 openings match this profile")
                     expect(activity).not_to_contain_text("SYNTHETIC_ORIGIN_RAW_SECRET")
                     expect(activity).not_to_contain_text("SYNTHETIC_ORIGIN_DEBUG_SECRET")
+                    expect(activity).not_to_contain_text("SYNTHETIC_FEED_RAW_SECRET")
                     expect(activity).to_contain_text("Added direct employer source")
                     expect(activity).not_to_contain_text("SYNTHETIC_BROWSER_RAW_SECRET")
                     expect(activity).not_to_contain_text("synthetic-private-source-id")
@@ -245,6 +255,8 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                     expect(other_activity).not_to_contain_text("Company discovery attempt needs review.")
                     expect(other_activity).not_to_contain_text("Discovery details for Example Public Employer")
                     expect(other_activity).not_to_contain_text("Added direct employer source")
+                    expect(other_activity).not_to_contain_text("Imported 47 active openings")
+                    expect(other_activity).not_to_contain_text("6 openings match this profile")
                     expect(other_activity).not_to_contain_text("SYNTHETIC_BROWSER_RAW_SECRET")
 
                     # Exercise a real profile switch while each destination stays
