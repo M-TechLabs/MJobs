@@ -3,6 +3,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import NoResultFound
 
+from services.discovery.dice_preview import DicePreviewError, search_dice_jobs
+
 
 class DicePreviewRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
@@ -26,12 +28,8 @@ def create_dice_preview_router(store, operation_mode: str):
             raise HTTPException(404, "Profile not found") from None
 
         try:
-            # The provider leaf may be composed independently; keep import lazy
-            # so create_app remains usable while that component is unavailable.
-            from services.discovery.dice_preview import search_dice_jobs
-
             jobs = search_dice_jobs(payload.keyword, payload.location)
-        except Exception:
+        except DicePreviewError:
             raise HTTPException(503, {"code": "DICE_PREVIEW_UNAVAILABLE"}) from None
 
         try:

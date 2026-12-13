@@ -1,16 +1,20 @@
 """Connected API contract for the explicit Dice discovery preview."""
 from pathlib import Path
-import sys
+import json
 import tempfile
-import types
 import unittest
 from unittest.mock import patch
 
+import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect
 
 from apps.api.main import create_app
+from apps.api import dice_preview as dice_api
 from packages.persistence.store import Store
+from services.discovery.dice_preview import (
+    DICE_MCP_ENDPOINT, MCP_PROTOCOL_VERSION, DicePreviewError, search_dice_jobs,
+)
 from tests.integration.test_spine import PROFILE
 
 
@@ -29,9 +33,7 @@ class DicePreviewApiTests(unittest.TestCase):
             return [{"title": "Platform Engineer", "company": "Example Co",
                      "url": "https://www.dice.com/job-detail/example"}]
 
-        provider = types.ModuleType("services.discovery.dice_preview")
-        provider.search_dice_jobs = search
-        self.provider_patch = patch.dict(sys.modules, {provider.__name__: provider})
+        self.provider_patch = patch.object(dice_api, "search_dice_jobs", side_effect=search)
         self.provider_patch.start()
         self.client = TestClient(create_app(
             self.store, "http://127.0.0.1:1", self.root,
@@ -82,13 +84,14 @@ class DicePreviewApiTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_provider_failure_is_fixed_and_does_not_reflect_error(self):
-        provider = sys.modules["services.discovery.dice_preview"]
         before = self._counts()
 
         def fail(*args, **kwargs):
-            raise RuntimeError("private query and provider response")
+            raise DicePreviewError("DICE_NETWORK_ERROR", "private query and provider response")
 
-        provider.search_dice_jobs = fail
+        self.provider_patch.stop()
+        self.provider_patch = patch.object(dice_api, "search_dice_jobs", side_effect=fail)
+        self.provider_patch.start()
         response = self.client.post(
             "/profiles/fixture/source-previews/dice", json={"keyword": "Engineer"})
 
@@ -97,14 +100,49 @@ class DicePreviewApiTests(unittest.TestCase):
         self.assertNotIn("private", response.text)
         self.assertEqual(self._counts(), before)
 
-    def test_unavailable_provider_is_fixed_and_sanitized(self):
-        sys.modules.pop("services.discovery.dice_preview")
+    def test_composed_client_uses_synthetic_transport_through_mounted_api(self):
+        methods = []
+        call_arguments = []
 
+        def handler(request):
+            self.assertEqual(str(request.url), DICE_MCP_ENDPOINT)
+            self.assertEqual(request.method, "POST")
+            body = json.loads(request.content)
+            methods.append(body["method"])
+            if body["method"] == "initialize":
+                return httpx.Response(200, headers={"content-type": "application/json"}, json={
+                    "jsonrpc": "2.0", "id": body["id"], "result": {
+                        "protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": {},
+                        "serverInfo": {"name": "synthetic", "version": "1"}}})
+            if body["method"] == "notifications/initialized":
+                return httpx.Response(202)
+            if body["method"] == "tools/call":
+                call_arguments.append(body["params"]["arguments"])
+                return httpx.Response(200, headers={"content-type": "application/json"}, json={
+                    "jsonrpc": "2.0", "id": body["id"], "result": {
+                        "structuredContent": {"data": [{"title": "Platform Engineer",
+                            "companyName": "Synthetic Co",
+                            "detailsPageUrl": "https://www.dice.com/job-detail/synthetic"}]}}})
+            self.fail(f"Unexpected MCP method: {body['method']}")
+
+        transport = httpx.MockTransport(handler)
+        def composed_search(keyword, location=None):
+            return search_dice_jobs(keyword, location, transport=transport)
+
+        self.provider_patch.stop()
+        self.provider_patch = patch.object(dice_api, "search_dice_jobs", side_effect=composed_search)
+        self.provider_patch.start()
         response = self.client.post(
-            "/profiles/fixture/source-previews/dice", json={"keyword": "Engineer"})
+            "/profiles/fixture/source-previews/dice",
+            json={"keyword": "Platform Engineer", "location": "Remote"})
 
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.json(), {"detail": {"code": "DICE_PREVIEW_UNAVAILABLE"}})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"provider": "dice", "jobs": [{
+            "title": "Platform Engineer", "company": "Synthetic Co",
+            "url": "https://www.dice.com/job-detail/synthetic"}]})
+        self.assertEqual(methods, ["initialize", "notifications/initialized", "tools/call"])
+        self.assertEqual(call_arguments, [{"keyword": "Platform Engineer",
+                                          "jobs_per_page": 10, "location": "Remote"}])
 
     def test_fixture_mode_returns_accessible_code_without_provider_call(self):
         fixture_store = Store(f"sqlite:///{(self.root / 'fixture.db').as_posix()}")
