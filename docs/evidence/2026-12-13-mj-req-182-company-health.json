@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T15:02:39Z",
+  "requirement_id": "MJ-REQ-182",
+  "issue": 183,
+  "result": "PASS",
+  "source_pr": 1348,
+  "tested": {
+    "revision": "c8fe728dce9fbc2eddaa2334fc328a9e7d073453",
+    "protected_revision": "5d9b453a16e5b4e373f2af5499bc46d757b1d768",
+    "tree": "b8427cf9cadf584d686d91b6365582474aa1dd8c",
+    "runs": [
+      {
+        "command": "python -B -m pytest -p no:cacheprovider -q tests/integration/test_company_source_view.py --junitxml=<private>",
+        "tests": 13,
+        "subtests": 2,
+        "skips": 4,
+        "junit_sha256": "6B1C47FC667D4442F124BCC102C010B98B96F53B9600C7884A1D6EF3A75E3146"
+      },
+      {
+        "command": "Node 24.24.0 with co-located npm CLI: npm --prefix apps/web test -- --run src/source-health-dashboard.test.tsx --reporter=junit --outputFile=<private>",
+        "tests": 9,
+        "subtests": 0,
+        "junit_sha256": "2FE4F56A8E85D0F6D8DC6823FB3ED39641829783436F0104AEE75EAD532BFE72"
+      },
+      {
+        "command": "py -3.12 -B -m pytest -p no:cacheprovider -q tests/browser/test_company_source_monitoring.py::CompanySourceMonitoringBrowserTests::test_review_run_and_due_scheduler_refresh_real_source --junitxml=<private>",
+        "tests": 1,
+        "subtests": 0,
+        "junit_sha256": "32F1E2391C07037C54BEBC5B37C3DA39CA40236F640D90071E4CC0BB47CE3D01"
+      }
+    ],
+    "source_sha256": {
+      "apps/web/src/company-sources.tsx": "6F58D0DB078595B90ADAEBB77E6FE63361818F3A64C039E77367A0DB48FAC56A",
+      "apps/web/src/source-health-dashboard.test.tsx": "F277EB508720E529EB13DDE33D08B68AEB3ECDE4A3C10FFB9ED49F09C33779F3",
+      "apps/web/src/source-health-dashboard.tsx": "118BAF67A29D27E1C5509E8A6A2ECF8C11C43CE082DF792C8261D59104574D1A",
+      "services/company_discovery/sources.py": "D825BE8BA330F6601AD1574723FFA2D434FB51CC5105567F6CA0449BBF72D105",
+      "tests/browser/test_company_source_monitoring.py": "BD804FE60775889ABB229C20E2EC6856B5D3DC29D36D109AEA1C605C30D4345A",
+      "tests/integration/test_company_source_view.py": "777DA6BDB51ACE03028AE1BE1D28F48F6A02D3CFECD0FC7B7D472E137F03D4D7",
+      "services/matching/engine.py": "02EE315B2D55E403754FBA1C85B4151D6A37771E068DBEED8C1367D1ADCBBF7B",
+      "services/company_discovery/resolution.py": "51F34943686577EFDC1C3B878847922DF0C79C2FFAB70309A46B82CFA47958F6",
+      "services/company_discovery/monitoring.py": "C5DEEFFDB35D006B2E16E92DDB1B4FE83F96676312BE9D9BCAB59AA3E0F2DD27",
+      "apps/api/main.py": "EDED4E7E3196F5A335F32748A19F0715D039345A1B1F709867FCD6EFD7E7A156",
+      "apps/web/src/main.tsx": "1FA5BE60902950851392ED0B63272A57985A0CBF4BE17514353BCD31D2CE98CF",
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "packages/persistence/models.py": "107789330BD34DE8BA1957D5157EFF9B5DD8A549C49025E4A1F46E35B9495A25"
+    },
+    "protected_tree": "042e64a05ad9b121cc7505a8770803de3c8f096e",
+    "verified_non_executable_differences": [
+      "docs/PROGRESS_CARD.json",
+      "docs/PROGRESS_CARD.svg",
+      "docs/PROGRESS_DASHBOARD.md",
+      "docs/evidence/2026-12-13-verified-source-counts-and-pooling.json",
+      "planning/CAPABILITY_MATRIX.json",
+      "planning/IMPLEMENTATION_STATE.json",
+      "planning/PR_QUEUE.json",
+      "planning/REQUIREMENT_INDEX.json"
+    ]
+  },
+  "criteria": [
+    "The connected Company Health view displays Company, ATS, Priority, Jobs, Relevant Jobs, Last Validation, Last Collection, and Consecutive Failures for persisted company sources.",
+    "The ATS display binds a recognized provider to the same validated company source and ATS tenant. Missing, mismatched, weak, or feed-only identity stays unrecorded. Validation displays the persisted time.",
+    "Relevant Jobs counts distinct source-linked current-version jobs for the selected profile with a score in the Possible Match category or higher. The ordinary fixture worker produces one qualifying and one below-threshold posting, and the mounted API and dashboard read back one after reload.",
+    "The local scheduled refresh and mounted Chromium check assert the persisted monitoring results and local-only origins."
+  ],
+  "review": "Independent local Luna source review verified exact c8fe728d and its six scoped files, eight literal displayed fields, verified tenant gating, profile/version and score matching, synthetic readback, and no implication of validation freshness. Coordinator independently recomputed all three JUnit hashes, counts, source blob equivalence and built asset hashes.",
+  "scope": "PASS for the literal dashboard display requirement through local synthetic SQLite and Chromium. The four pre-existing PostgreSQL-only source view tests were skipped because no PostgreSQL URL was set. Live-provider data, deployment, hosted automation, and validation freshness guarantees were not part of this acceptance.",
+  "additional_verification": {
+    "web_tree": "e3d1cfd07f67c642f368a74a3f54463350571c9a",
+    "dist_manifest_sha256": "75ADEF2BC50233B5832B67B13FCF662F5C0D72AD772E6A3B460E225F8D6A89AC",
+    "runtime": {
+      "node": "24.24.0",
+      "python": "3.12",
+      "playwright": "1.65.2",
+      "chromium_revision": "1255"
+    },
+    "executed": [
+      "npm --prefix apps/web run typecheck",
+      "npm --prefix apps/web run build"
+    ],
+    "result": "PASS",
+    "retained_red": [
+      "Earlier mounted browser assertions demonstrated that counting all scored postings overstated relevance. The corrected source qualifies matches using the shared category threshold."
+    ]
+  }
+}
