@@ -6,7 +6,11 @@ type DiagnosticRow={operation_id:string;state:string;refusal_reason?:string|null
   diagnostic_result?:{stop_reason?:string;counts?:DiagnosticCounts}|null};
 type DiagnosticEnvelope={profile_id:string;parent_operation_id:string;diagnostics:unknown};
 export type DiagnosticRequest=(path:string,init?:RequestInit)=>Promise<unknown>;
-const safeId=(value:unknown):value is string=>typeof value==='string'&&value.length>0&&value.length<=128&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value);
+const safeGeneratedId=(value:unknown):value is string=>typeof value==='string'&&value.length>0&&value.length<=128&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value);
+const safeProfileId=(value:unknown):value is string=>{
+  if(typeof value!=='string'||Array.from(value).length<1||Array.from(value).length>128||value==='.'||value==='..'||/[\\/]/.test(value))return false;
+  try{encodeURIComponent(value);return true;}catch{return false;}
+};
 const STATES:Record<string,string>={QUEUED:'Queued',RUNNING:'In progress',COMPLETED:'Finished',FAILED:'Failed',BLOCKED:'Blocked',CANCELLED:'Cancelled',DEAD_LETTERED:'Needs attention',DISCARDED:'Discarded'};
 const STOPS:Record<string,string>={
   SUCCESS_ARTIFACT_VERIFIED:'Collection artifact verified',OUTPUT_EMPTY:'Source returned no postings',COUNT_MISMATCH:'Result count differed',
@@ -39,7 +43,7 @@ function project(value:unknown,profileId:string,parentOperationId:string):Diagno
   return envelope.diagnostics.map(item=>{
     if(!item||typeof item!=='object')return invalidResponse();
     const row=item as Record<string,unknown>;
-    if(!safeId(row.operation_id)||row.operation_type!=='BROWSER_COLLECTION_DIAGNOSTIC'
+    if(!safeGeneratedId(row.operation_id)||row.operation_type!=='BROWSER_COLLECTION_DIAGNOSTIC'
       ||row.profile_id!==profileId||row.parent_operation_id!==parentOperationId
       ||typeof row.state!=='string'||!Object.hasOwn(STATES,row.state))return invalidResponse();
     let diagnosticResult:DiagnosticRow['diagnostic_result']=null;
@@ -69,9 +73,9 @@ type QueueResponse={operation_id:string;parent_operation_id:string;parent_attemp
 function validateQueueResponse(value:unknown,profileId:string,parentOperationId:string):QueueResponse {
   if(!value||typeof value!=='object')return invalidResponse();
   const result=value as Partial<QueueResponse>;
-  if(!safeId(result.operation_id)||result.parent_operation_id!==parentOperationId||result.profile_id!==profileId
+  if(!safeGeneratedId(result.operation_id)||result.parent_operation_id!==parentOperationId||result.profile_id!==profileId
     ||!Number.isSafeInteger(result.parent_attempt_count)||typeof result.parent_attempt_count!=='number'||result.parent_attempt_count<1
-    ||!safeId(result.source_id)||typeof result.state!=='string'||!Object.hasOwn(STATES,result.state)
+    ||!safeGeneratedId(result.source_id)||typeof result.state!=='string'||!Object.hasOwn(STATES,result.state)
     ||!Number.isSafeInteger(result.max_pages)||typeof result.max_pages!=='number'||result.max_pages<1||result.max_pages>100
     ||typeof result.deduplicated!=='boolean')return invalidResponse();
   return result as QueueResponse;
@@ -82,11 +86,12 @@ export function BrowserDiagnosticAction({profileId,parentOperationId,request=api
   const [attempted,setAttempted]=useState(false);const [verifiedEmpty,setVerifiedEmpty]=useState(false);
   const active=useRef(true);useEffect(()=>{active.current=true;return()=>{active.current=false;}},[]);
   const requestInFlight=useRef(false);
-  const base=`/profiles/${encodeURIComponent(profileId)}/collections/${encodeURIComponent(parentOperationId)}/diagnostic-reruns`;
-  const refresh=async()=>{if(requestInFlight.current||!safeId(profileId)||!safeId(parentOperationId))return;requestInFlight.current=true;setBusy(true);setError(false);setVerifiedEmpty(false);
+  const base=safeProfileId(profileId)&&safeGeneratedId(parentOperationId)
+    ?`/profiles/${encodeURIComponent(profileId)}/collections/${encodeURIComponent(parentOperationId)}/diagnostic-reruns`:'';
+  const refresh=async()=>{if(requestInFlight.current||!safeProfileId(profileId)||!safeGeneratedId(parentOperationId))return;requestInFlight.current=true;setBusy(true);setError(false);setVerifiedEmpty(false);
     try{const value=await request(base);if(!active.current)return;const saved=project(value,profileId,parentOperationId);setRows(saved);setQueuedState(null);setVerifiedEmpty(saved.length===0);if(!saved.length)setAttempted(false);setOpened(true);}
     catch{if(active.current){setError(true);setOpened(true);}}finally{requestInFlight.current=false;if(active.current)setBusy(false);}};
-  const run=async()=>{if(requestInFlight.current||attempted||!verifiedEmpty||!safeId(profileId)||!safeId(parentOperationId))return;requestInFlight.current=true;setAttempted(true);setBusy(true);setError(false);
+  const run=async()=>{if(requestInFlight.current||attempted||!verifiedEmpty||!safeProfileId(profileId)||!safeGeneratedId(parentOperationId))return;requestInFlight.current=true;setAttempted(true);setBusy(true);setError(false);
     try{const value=await request(base,{method:'POST'});const result=validateQueueResponse(value,profileId,parentOperationId);if(!active.current)return;setQueuedState(result.state);setVerifiedEmpty(false);setOpened(true);}
     catch{if(active.current)setError(true);}finally{requestInFlight.current=false;if(active.current)setBusy(false);}};
   return <section aria-label="Browser diagnostic">

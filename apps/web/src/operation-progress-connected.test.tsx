@@ -259,6 +259,38 @@ describe('connected saved operation progress', () => {
     expect(diagnosticRequest).toHaveBeenCalledTimes(3);
   });
 
+  it('encodes a contract-valid profile ID with spaces for diagnostic GET and explicit POST', async () => {
+    const profileId='profile one';
+    const diagnosticPath='/profiles/profile%20one/collections/operation-1/diagnostic-reruns';
+    const diagnosticRequest=vi.fn()
+      .mockResolvedValueOnce(diagnosticEnvelope([],profileId))
+      .mockResolvedValueOnce({...queueResponse,profile_id:profileId});
+    const progressRequest=vi.fn().mockResolvedValue({operations:[{
+      ...row('FAILED'),entity_id:profileId,browser_diagnostic_available:true,
+    }]});
+    await render(profileId,progressRequest,undefined,diagnosticRequest);
+    await flush();
+    expect(progressRequest).toHaveBeenCalledWith('/profiles/profile%20one/operations/progress');
+    await clickText('Browser diagnostic');
+    await flush();
+    expect(diagnosticRequest).toHaveBeenLastCalledWith(diagnosticPath);
+    await clickText('Run diagnostic');
+    await flush();
+    expect(diagnosticRequest).toHaveBeenLastCalledWith(diagnosticPath,{method:'POST'});
+    expect(diagnosticRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['.','..','profile/name','profile\\name'])('does not request diagnostics for unsafe profile path %s', async profileId => {
+    const diagnosticRequest=vi.fn();
+    const progressRequest=vi.fn().mockResolvedValue({operations:[{
+      ...row('FAILED'),entity_id:profileId,browser_diagnostic_available:true,
+    }]});
+    await render(profileId,progressRequest,undefined,diagnosticRequest);
+    await flush();
+    await clickText('Browser diagnostic');
+    expect(diagnosticRequest).not.toHaveBeenCalled();
+  });
+
   it('ignores a late diagnostic response after a profile switch', async () => {
     let finish!: (value:unknown)=>void;
     const diagnosticRequest=vi.fn(()=>new Promise(resolve=>{finish=resolve;}));
