@@ -663,11 +663,15 @@ def company_refresh_saved(connection, operation):
         return False
     params = operation.get('params')
     if not isinstance(params, dict):
-        return False
-    if any(key in params for key in ('execution_mode', 'verification', 'verify_only', 'mode')):
+        params = {}
+    admission_row = connection.execute(select(m.audit.c.id).where(
+        m.audit.c.entity_id == operation.get('entity_id'),
+        m.audit.c.action == 'COMPANY_SOURCE_VERIFY_REQUEST',
+        m.audit.c.payload['operation_id'].as_string() == operation.get('id')).limit(1)).first()
+    if admission_row or any(key in params for key in ('execution_mode', 'verification', 'verify_only', 'mode')):
         try:
-            from services.company_discovery.monitoring import _read_verify_receipt, _verification_spec
-            spec = _verification_spec(operation)
+            from services.company_discovery.monitoring import _read_verify_receipt, _validated_verify_authority
+            _, spec = _validated_verify_authority(connection, operation)
         except (TypeError, ValueError, KeyError):
             return False
         return _read_verify_receipt(connection, operation, spec) is not None
@@ -718,7 +722,20 @@ def request_cancel(store, operation_id):
         with store.engine.begin() as connection:
             if connection.dialect.name == "sqlite":
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
-            row = dict(connection.execute(select(m.operations).where(m.operations.c.id == operation_id).with_for_update()).mappings().one())
+            initial = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+            verify_candidate = False
+            if initial['kind'] == 'COMPANY_SOURCE_REFRESH':
+                from services.company_discovery.monitoring import (
+                    is_verify_terminal_candidate, lock_verify_monitor_rows,
+                )
+                verify_candidate = is_verify_terminal_candidate(connection, initial)
+                if verify_candidate:
+                    lock_verify_monitor_rows(connection, initial['entity_id'])
+            row = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id).with_for_update()).mappings().one())
+            if (verify_candidate and (row['kind'] != initial['kind'] or row['entity_id'] != initial['entity_id'])):
+                raise OperationActionError('OPERATION_CHANGED')
             if row['state'] in {'QUEUED', 'RUNNING'} and company_refresh_saved(connection, row):
                 return {**row, 'reason': 'REFRESH_ALREADY_SAVED'}
             if row['kind'] == 'APPLICATION_DRY_RUN' and row['state'] in {'QUEUED', 'RUNNING'}:
@@ -740,6 +757,9 @@ def request_cancel(store, operation_id):
                               next_attempt_at=None,
                               recovery_metadata={"action": "NONE"})
             connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(**values))
+            if verify_candidate:
+                from services.company_discovery.monitoring import release_verify_monitor_pointer
+                release_verify_monitor_pointer(connection, row, values['state'], row['attempt_count'])
             if not queued_cancel and row["kind"] in {
                     "AI_EVALUATE_QUEUED", "DISCOVER", "COMPANY_DISCOVER",
                     "COMPANY_SOURCE_REFRESH", "BROWSER_COLLECTION_DIAGNOSTIC"}:
@@ -857,14 +877,76 @@ def recover_expired(store):
             ), {"budget": 1000})
         elif connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
+        # Verify terminalization uses the same source -> monitor -> operation
+        # lock order as its rate reservation and receipt writer. Keep these
+        # candidates out of the generic operation-first recovery sweep.
+        from services.company_discovery.monitoring import (
+            is_verify_terminal_candidate, lock_verify_monitor_rows,
+            release_verify_monitor_pointer,
+        )
+        verify_ids = []
+        expired_verify_candidates = list(connection.execute(select(m.operations).where(
+            m.operations.c.kind == 'COMPANY_SOURCE_REFRESH',
+            m.operations.c.state == 'RUNNING',
+            or_(m.operations.c.lease_expires_at <= timestamp,
+                m.operations.c.lease_expires_at.is_(None)),
+        )).mappings())
+        for candidate in expired_verify_candidates:
+            if not is_verify_terminal_candidate(connection, candidate):
+                continue
+            verify_ids.append(candidate['id'])
+            lock_verify_monitor_rows(connection, candidate['entity_id'])
+            row = connection.execute(select(m.operations).where(
+                m.operations.c.id == candidate['id']).with_for_update()).mappings().one_or_none()
+            if (row is None or row['kind'] != candidate['kind']
+                    or row['entity_id'] != candidate['entity_id']):
+                continue
+            if (row['state'] != 'RUNNING'
+                    or (row['lease_expires_at'] and row['lease_expires_at'] > timestamp)):
+                continue
+            if row['cancel_requested']:
+                state, error = 'CANCELLED', 'CANCEL_REQUESTED'
+            else:
+                state, error = (('QUEUED', 'LEASE_EXPIRED') if row['attempt_count'] < MAX_ATTEMPTS
+                                else ('DEAD_LETTERED', 'RETRY_LIMIT'))
+            result_saved = company_refresh_saved(connection, row)
+            if result_saved:
+                state, error = 'COMPLETED', None
+            values = {'state': state, 'error': error, 'lease_expires_at': None,
+                'updated_at': timestamp, 'current_step': 'RETRY_WAIT' if state == 'QUEUED'
+                    else 'COMPLETED' if state == 'COMPLETED' else 'RECOVERING',
+                'retry_count': row['retry_count'] + (1 if state == 'QUEUED' else 0),
+                'completed_at': None if state == 'QUEUED' else timestamp,
+                'next_attempt_at': None,
+                'recovery_metadata': {'action': 'NONE' if state == 'COMPLETED'
+                    else 'RESUME' if state == 'QUEUED' else 'MANUAL_REVIEW'}}
+            if state == 'DEAD_LETTERED':
+                values['dead_lettered_at'] = timestamp
+            if state == 'COMPLETED':
+                values['progress'] = 100
+            if result_saved:
+                values['cancel_requested'] = False
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == row['id'], m.operations.c.state == 'RUNNING',
+                m.operations.c.attempt_count == row['attempt_count']).values(**values))
+            store._audit(connection, row['id'],
+                'OPERATION_DEAD_LETTERED' if state == 'DEAD_LETTERED' else 'LEASE_RECOVERY', {
+                    'state': state, 'error': error, 'attempt_count': int(row['attempt_count']),
+                })
+            if state in {'CANCELLED', 'FAILED', 'BLOCKED', 'DEAD_LETTERED'} and not result_saved:
+                release_verify_monitor_pointer(connection, row, state, row['attempt_count'])
+
         # Queued workers without a lease have no execution authority. Inline
         # browser ownership retains its separate proof-of-closure policy.
-        rows = list(connection.execute(select(m.operations).where(
+        query = select(m.operations).where(
             m.operations.c.state == "RUNNING",
             or_(m.operations.c.lease_expires_at <= timestamp,
                 (m.operations.c.kind.in_(tuple(QUEUES)) &
                  m.operations.c.lease_expires_at.is_(None))),
-        ).with_for_update(skip_locked=True)).mappings())
+        )
+        if verify_ids:
+            query = query.where(m.operations.c.id.not_in(verify_ids))
+        rows = list(connection.execute(query.with_for_update(skip_locked=True)).mappings())
         for row in rows:
             ai_retry = None
             # Do not overwrite a dedicated inert claim's owner or replay it.

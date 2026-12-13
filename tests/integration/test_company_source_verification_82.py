@@ -11,17 +11,17 @@ import httpx
 from sqlalchemy import select, update
 
 from packages.persistence import models as m
-from packages.persistence.store import Store, identity, upsert
+from packages.persistence.store import Store, identity, now, upsert
 from services.audit_history import record_company_source_enrolled
 from services.company_discovery.domains import record_company_domain
 from services.company_discovery.monitoring import (
-    configure_monitoring, queue_refresh, queue_verify, source_version,
+    _read_verify_receipt, configure_monitoring, queue_refresh, queue_verify, source_version,
 )
 from services.company_discovery.public_client import PublicCompanyClient
 from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.search_profiles import save_search_profile
 from tests.integration.test_spine import PROFILE
-from workers.operations import company_refresh_saved, recover_expired
+from workers.operations import MAX_ATTEMPTS, claim, company_refresh_saved, recover_expired, request_cancel
 from workers.tasks import execute_operation
 
 
@@ -79,6 +79,29 @@ class CompanySourceVerification82Tests(unittest.TestCase):
     def verify(self, request_id='verify-request-1'):
         return queue_verify(self.store, self.source['id'], 'fixture', source_version(self.source),
             1, request_id)
+
+    def set_prior_monitor(self, label='prior'):
+        from workers.dispatch import enqueue_operation
+        with self.store.engine.begin() as c:
+            prior_id = enqueue_operation(None, 'COMPANY_SOURCE_REFRESH', self.source['id'],
+                {'source_id': self.source['id'], 'monitoring_revision': 1, 'profile_ids': ['fixture'],
+                 'manual': False}, connection=c, task_key=f'synthetic-prior-monitor-operation-{label}')
+            c.execute(update(m.operations).where(m.operations.c.id == prior_id).values(
+                state='FAILED', error='SYNTHETIC_PRIOR', completed_at=now()))
+            c.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == self.source['id']).values(
+                    operation_id=prior_id, status='HEALTHY', last_attempt=None))
+        return prior_id
+
+    def monitor(self):
+        with self.store.engine.connect() as c:
+            return dict(c.execute(select(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == self.source['id'])).mappings().one())
+
+    def operation(self, operation_id):
+        with self.store.engine.connect() as c:
+            return dict(c.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
 
     def test_verify_receipt_replays_after_worker_ack_gap_without_import_or_health_write(self):
         with self.store.engine.connect() as c:
@@ -178,6 +201,139 @@ class CompanySourceVerification82Tests(unittest.TestCase):
             op = dict(c.execute(select(m.operations).where(
                 m.operations.c.id == queued['operation_id'])).mappings().one())
             self.assertFalse(company_refresh_saved(c, op))
+
+    def test_receipt_recovery_rejects_bool_and_non_string_corruption(self):
+        queued = self.verify('corrupt-receipt')
+        self.assertEqual(self.run_operation(queued['operation_id'])['status'], 'COMPLETED')
+        operation = self.operation(queued['operation_id'])
+        spec = operation['params']['verification']
+        with self.store.engine.begin() as c:
+            receipt = dict(c.execute(select(m.audit).where(
+                m.audit.c.action == 'COMPANY_SOURCE_VERIFIED',
+                m.audit.c.payload['request_id'].as_string() == 'corrupt-receipt')).mappings().one())
+        corruptions = [('version', True), ('monitoring_revision', True), ('result', []), ('result', {})]
+        for key, value in corruptions:
+            with self.subTest(field=key, value_type=type(value).__name__):
+                payload = dict(receipt['payload'])
+                payload[key] = value
+                with self.store.engine.begin() as c:
+                    c.execute(update(m.audit).where(m.audit.c.id == receipt['id']).values(payload=payload))
+                    self.assertFalse(_read_verify_receipt(c, operation, spec))
+                    self.assertFalse(company_refresh_saved(c, operation))
+        with self.store.engine.begin() as c:
+            c.execute(update(m.operations).where(m.operations.c.id == queued['operation_id']).values(
+                state='RUNNING', lease_expires_at='2000-01-01T00:00:00+00:00',
+                completed_at=None, error=None, cancel_requested=False))
+        cancelled = request_cancel(self.store, queued['operation_id'])
+        self.assertNotEqual(cancelled.get('reason'), 'REFRESH_ALREADY_SAVED')
+        recover_expired(self.store)
+        self.assertEqual(self.operation(queued['operation_id'])['state'], 'CANCELLED')
+
+    def test_admission_binds_previous_pointer_status_and_operation_identity(self):
+        prior_id = self.set_prior_monitor()
+        queued = self.verify('tampered-prior-state')
+        operation = self.operation(queued['operation_id'])
+        params = dict(operation['params'])
+        spec = dict(params['verification'])
+        spec['prior_operation_id'] = None
+        spec['prior_status'] = 'IDLE'
+        params['verification'] = spec
+        with self.store.engine.begin() as c:
+            c.execute(update(m.operations).where(m.operations.c.id == queued['operation_id']).values(params=params))
+        result = self.run_operation(queued['operation_id'])
+        self.assertEqual(result['status'], 'BLOCKED', result)
+        monitor = self.monitor()
+        self.assertEqual(monitor['operation_id'], prior_id)
+        self.assertEqual(monitor['status'], 'HEALTHY')
+
+    def test_queued_verify_cancellation_releases_only_its_admitted_pointer(self):
+        prior_id = self.set_prior_monitor()
+        queued = self.verify('cancel-queued')
+        cancelled = request_cancel(self.store, queued['operation_id'])
+        self.assertEqual(cancelled['state'], 'CANCELLED')
+        monitor = self.monitor()
+        self.assertEqual(monitor['operation_id'], prior_id)
+        self.assertEqual(monitor['status'], 'HEALTHY')
+        self.assertEqual(monitor['failure_count'], 0)
+
+    def test_running_verify_cancellation_releases_its_admitted_pointer(self):
+        prior_id = self.set_prior_monitor()
+        queued = self.verify('cancel-running')
+        claim(self.store, queued['operation_id'])
+        cancelled = request_cancel(self.store, queued['operation_id'])
+        self.assertTrue(cancelled['cancel_requested'])
+        monitor = self.monitor()
+        self.assertEqual(monitor['operation_id'], prior_id)
+        self.assertEqual(monitor['status'], 'HEALTHY')
+
+    def test_terminal_cleanup_never_overwrites_a_later_monitor_pointer(self):
+        self.set_prior_monitor()
+        queued = self.verify('later-pointer')
+        later_id = self.set_prior_monitor('later')
+        result = self.run_operation(queued['operation_id'])
+        self.assertEqual(result['status'], 'BLOCKED', result)
+        monitor = self.monitor()
+        self.assertEqual(monitor['operation_id'], later_id)
+        self.assertEqual(monitor['status'], 'HEALTHY')
+
+    def test_revoked_authority_terminal_failure_releases_verify_pointer(self):
+        prior_id = self.set_prior_monitor()
+        queued = self.verify('revoke-release')
+        with self.store.engine.begin() as c:
+            c.execute(update(m.company_domains).where(m.company_domains.c.id == self.domain['id'])
+                .values(verified=False))
+        result = self.run_operation(queued['operation_id'])
+        self.assertEqual(result['status'], 'BLOCKED', result)
+        self.assertEqual(self.monitor()['operation_id'], prior_id)
+
+    def test_invalid_intent_terminal_failure_releases_from_admission_not_params(self):
+        prior_id = self.set_prior_monitor()
+        queued = self.verify('invalid-release')
+        with self.store.engine.begin() as c:
+            c.execute(update(m.operations).where(m.operations.c.id == queued['operation_id']).values(
+                params={'source_id': self.source['id'], 'execution_mode': 'VERIFY',
+                    'monitoring_revision': 1, 'profile_ids': ['fixture'], 'manual': True,
+                    'verification': {'version': 'bad'}}))
+        result = self.run_operation(queued['operation_id'])
+        self.assertEqual(result['status'], 'BLOCKED', result)
+        self.assertEqual(self.monitor()['operation_id'], prior_id)
+
+    def test_expired_terminal_recovery_releases_verify_pointer_without_receipt(self):
+        prior_id = self.set_prior_monitor()
+        queued = self.verify('expired-no-receipt')
+        claim(self.store, queued['operation_id'])
+        with self.store.engine.begin() as c:
+            c.execute(update(m.operations).where(m.operations.c.id == queued['operation_id']).values(
+                attempt_count=MAX_ATTEMPTS, lease_expires_at='2000-01-01T00:00:00+00:00'))
+        recover_expired(self.store)
+        operation = self.operation(queued['operation_id'])
+        self.assertEqual(operation['state'], 'DEAD_LETTERED')
+        self.assertEqual(self.monitor()['operation_id'], prior_id)
+        self.assertEqual(self.monitor()['status'], 'HEALTHY')
+
+    def test_unexpected_fetch_error_is_reduced_to_fixed_safe_code(self):
+        queued = self.verify('safe-error')
+        with patch.dict(os.environ, self.env), patch.object(
+                PublicCompanyClient, '_request_once', side_effect=RuntimeError('SYNTHETIC_PRIVATE_DETAIL')):
+            result = execute_operation(queued['operation_id'])
+        self.assertEqual(result['status'], 'COMPLETED', result)
+        with self.store.engine.connect() as c:
+            payload = c.execute(select(m.audit.c.payload).where(
+                m.audit.c.action == 'COMPANY_SOURCE_VERIFIED',
+                m.audit.c.payload['request_id'].as_string() == 'safe-error')).scalar_one()
+        self.assertEqual(payload['error_code'], 'ENDPOINT_UNAVAILABLE')
+        self.assertNotIn('SYNTHETIC_PRIVATE_DETAIL', json.dumps(payload))
+
+    def test_timeout_terminal_path_releases_verify_pointer(self):
+        from workers.operations import OperationTimedOut
+        prior_id = self.set_prior_monitor()
+        queued = self.verify('timeout-release')
+        with patch.dict(os.environ, self.env), patch(
+                'workers.tasks.check_cancelled', side_effect=OperationTimedOut('OPERATION_TIMEOUT')):
+            result = execute_operation(queued['operation_id'])
+        self.assertEqual(result['status'], 'DEAD_LETTERED', result)
+        self.assertEqual(self.monitor()['operation_id'], prior_id)
+        self.assertEqual(self.requests, [])
 
 
 if __name__ == '__main__':
