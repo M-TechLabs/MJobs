@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T15:05:19Z",
+  "requirement_id": "MJ-REQ-297",
+  "issue": 298,
+  "result": "PARTIAL",
+  "tested_snapshot_pr": 1347,
+  "tested": {
+    "revision": "1bbe1a73c97aec5ddf7e085c38a2140547063507",
+    "protected_revision": "1bbe1a73c97aec5ddf7e085c38a2140547063507",
+    "tree": "59367308abcaf6fae7748772b1809bc3e82f1515",
+    "runs": [
+      {
+        "command": "python -B -m pytest -p no:cacheprovider -q tests/integration/test_prohibited_operation_boundaries.py tests/integration/test_live_submission_intent_admission.py tests/unit/test_host_safety.py tests/unit/test_dev_fixture_guard.py tests/integration/test_sensitive_answer_policy.py::SensitiveAnswerPolicyIntegrationTests::test_configured_demographic_text_stays_out_of_answer_bank_and_requires_review_for_export tests/integration/test_ai_task_settings_api.py::AITaskSettingsApiTests::test_all_disabled_keeps_deterministic_matching_and_factual_documents_available --junitxml=<private>",
+        "tests": 66,
+        "subtests": 35,
+        "junit_sha256": "3E589356FC9EB029FA960D577DBA201DACB5C420572DE95DA3801045BB30FEDC"
+      }
+    ],
+    "source_sha256": {
+      "apps/api/main.py": "EDED4E7E3196F5A335F32748A19F0715D039345A1B1F709867FCD6EFD7E7A156",
+      "packages/domain/safety.py": "DE573D2F9A394B54CC93304A44165E78A92D8856DE605379F0108E5EC159481C",
+      "services/agents/acceptance.py": "693A5DB1B266AF774B52ABC6F1BF261C0BD7CE48C3F0F6AF73D273483F243699",
+      "services/applications/submission_admission.py": "C55AD1E48ACC76B11D9A59E5595075CA7CA2552CF31ADEACAB9A74F7A1045C14",
+      "services/applications/browser_profiles.py": "5B6789394EDD81F441B7A8EF2C69C73DF7A0852B01A048F0CB2DAF3A03989FC0",
+      "services/documents/sensitive_answer_policy.py": "27BA5576CF25C2871D39F5D3F39C183E39E96B7FB99635859C0FF769248BC444",
+      "services/ai/tasks.py": "A55BBC90A82F8AB09A8DC0DA7514ABD3BAB0E7195C9149D8346F8AF141D6ED9E",
+      "services/ai/providers/__init__.py": "037499E85BE47C61AC27C78352BFE1CE1F6F12F53CBD9224583ABDB1CACA50CC",
+      "tests/integration/test_prohibited_operation_boundaries.py": "21C9A2A58285980BC9F8C3D2983EB7262FD55350F9CAF6F10405110C0A9D2A4D",
+      "tests/integration/test_live_submission_intent_admission.py": "EA33AF4AB1978793A5B887B1E65DFDFD412F741F70C673590A8C2FBA6596E097",
+      "tests/unit/test_host_safety.py": "46075AC2A186CF35B6F8E1426ABBA3A733C76E4C29385A89B2444DB038F4A5AE",
+      "tests/unit/test_dev_fixture_guard.py": "876005D2ABA31ECAFBD7761B43B81474DD63E00FE0176F7DC114466917926D3B",
+      "tests/integration/test_sensitive_answer_policy.py": "6F592FD16649AE425F08AB78DC7F9D789CFC16C7353133E6B7AF31266D3FD20A",
+      "tests/integration/test_ai_task_settings_api.py": "0CF833B5E246586B5E34896DF55828E8C948D26D2FB29D78948E4A833FD5D4CA"
+    },
+    "protected_tree": "59367308abcaf6fae7748772b1809bc3e82f1515"
+  },
+  "criteria": [
+    "Requests for fabricated credentials, qualifications and answers deny before handlers and retain sanitized audit history.",
+    "CAPTCHA, MFA, access-control barriers and missing consent fail closed. External submission defaults off and synthetic intent is preserved on denial.",
+    "Demographic responses remain outside the reusable answer bank pending review. AI disabled retains deterministic matching and factual documents.",
+    "Host and disposable fixture guard tests reject unowned resources, destructive host operations, and nonlocal fixture endpoints using synthetic inputs."
+  ],
+  "review": "Independent local source review identified changed guard and test dependencies since the previous bounded record. Exact protected source was rerun with retained JUnit, and the coordinator verified current protected path hashes before recording the scoped result.",
+  "scope": "PARTIAL for tested enforcement controls only. The authored grants and prohibitions remain ongoing governance obligations. No automatic enforcement is claimed for arbitrary manual actions. External providers, live employers, real applications, hosted automation, deployment, Docker and host modification remain unrun.",
+  "additional_verification": {
+    "source_runtime_manifest_sha256": "E97D55F0DE7C108FDA2A1C20C2F3ADD48A9C05B7E22117C831FEBF7E9C154C89",
+    "runtime": {
+      "python": "3.12.10",
+      "pytest": "9.0.3",
+      "sqlalchemy": "2.1.1",
+      "sqlite": "3.49.1",
+      "fastapi": "0.142.1"
+    }
+  }
+}
