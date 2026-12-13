@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "requirements": [
+    {
+      "id": "MJ-REQ-294",
+      "issue": 295,
+      "result": "PARTIAL"
+    },
+    {
+      "id": "MJ-REQ-300",
+      "issue": 301,
+      "result": "PARTIAL"
+    }
+  ],
+  "local_journey": {
+    "recorded_at_utc": "2026-12-13T23:10:55Z",
+    "scope": "Local Windows with an owned synthetic mock ATS, SQLite, and mounted Chromium. No real submission or provider access.",
+    "revision": "6bf46c44a522f08d55a2ded56a1199085ac42f7c",
+    "tree": "b93ef2fdbca0f006c1401764d1a05ca029f294d7",
+    "web_tree": "54aa07ba131770266fda84cf59bc43fe559762f6",
+    "build_index_sha256": "64C9DD320676319497DA815D0D3604776C6117C9D3FF458C6E2A4B5D18390DFA",
+    "source_sha256": {
+      "tests/browser/test_full_application_e2e_213.py": "CE0F7FE0746505EACB5F7C5A2668525EC9C030552BDC369A671BDFA71166101A",
+      "tests/browser/test_mock_run_controls.py": "DC8CBE08A9FFA50A076DB1176B8C13030DBEA15C77AC4CF6B196AA47A25A6D6A",
+      "tests/integration/test_product_outcome_sustain_300.py": "A35A53F889E1861D41DE570F712371D83F626A9E34F53A0B05C6DD73096AAF94",
+      "tests/integration/test_source_ats_failure_continuity.py": "280AA4D4ECBBEFB5DCEF67B0BD5EC8EFD878EE3A0ED6ED19F6DADA1A2A46FDB2",
+      "services/applications/mock_adapter.py": "FD0C44C2D6BE96571B1F5BF50531BEC4D38FD6F02144B3716F585417D84793C5",
+      "services/applications/browser_profiles.py": "FD7DD2AAAC3DC4F63C72901868C3C44111299F9D3A58D3393D1F49281A96DCE5"
+    },
+    "command": "python -m pytest -q -ra --tb=short -o faulthandler_timeout=40 --junitxml=<private-receipt> tests/browser/test_full_application_e2e_213.py tests/integration/test_product_outcome_sustain_300.py tests/integration/test_source_ats_failure_continuity.py",
+    "junit_sha256": "AF2618EA247B58F79CDEC2CF52A6FAD4557BA4A343D1E341D7E12BA72CDE27AF",
+    "result": "FAIL",
+    "passed": 5,
+    "failed": 1,
+    "skipped": 0,
+    "test_outcomes": [
+      {
+        "selector": "tests/browser/test_full_application_e2e_213.py::FullApplicationE2EBrowserTests::test_job_b_to_reviewed_single_mock_confirmation_survives_reopen",
+        "result": "FAIL",
+        "finding": "The mounted flow reached a validated dry run. The next explicitly consented mock confirmation was blocked with BROWSER_PROFILE_UNSAFE before browser steps, leaving the application in DRY_RUN_COMPLETE."
+      },
+      {
+        "selector": "tests/integration/test_product_outcome_sustain_300.py::test_public_product_flow_is_truthful_durable_and_idempotent",
+        "result": "PASS",
+        "finding": "Synthetic employer discovery, enrollment, matching, application preparation, non-submitting dry run, and idempotent reopen passed."
+      },
+      {
+        "selector": "tests/integration/test_source_ats_failure_continuity.py",
+        "result": "PASS",
+        "passed": 4,
+        "finding": "Source failures preserved sibling collection, retained stale failure state until recovery, and kept availability scoped to the current endpoint."
+      }
+    ],
+    "hosted_workflow": "NOT_RUN",
+    "compose_validation": "NOT_RUN",
+    "remaining": "Windows cookie-profile readmission (#156/#172), mounted confirmation and recovery for this workflow, and applicable Compose and hosted validation."
+  },
+  "protected_implementation": [
+    {
+      "pull_request": 1425,
+      "head": "941e33770d408b82537987acb2bf1c83b9a698ec",
+      "merge": "6bf46c44a522f08d55a2ded56a1199085ac42f7c",
+      "scope": "Approved employer context reaches read-only cover-letter preview and reprepare."
+    },
+    {
+      "pull_request": 1426,
+      "head": "4be13f8ef1ecaacf202d14cf50a63a7d4eaa5fa0",
+      "merge": "416cf082700149acd316fe9d7866635a0c0e3a89",
+      "scope": "Activity reads existing diagnostic receipts and queues the bounded BrowserCollection rerun only after explicit user action."
+    }
+  ]
+}

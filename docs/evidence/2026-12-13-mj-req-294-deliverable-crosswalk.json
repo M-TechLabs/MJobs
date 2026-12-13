@@ -39,6 +39,7 @@
       "current_revision_acceptance_not_run": 70
     }
   },
+  "current_local_execution_evidence": "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json",
   "smallest_objectively_verifiable_gap": {
     "deliverable_number": 67,
     "title": "Complete end-to-end CI test",
@@ -49,7 +50,8 @@
       "docs/evidence/2026-11-03-webpro-642e4b-implementation-report/criteria.json"
     ],
     "finding": "A controlled mock source/ATS end-to-end workflow is defined, and the prior report discusses mock testing, but no complete end-to-end CI result is evidenced for the assigned base. The report explicitly limits its acceptance to MJ-REQ-295 and says the original complete journey is not established.",
-    "next_evidence_needed": "A permitted local run of the complete mock end-to-end journey, bound to exact source hashes, with positive and failure/recovery outcomes. Hosted CI is not authorized in this task."
+    "current_local_attempt": "The exact protected Windows run reached the validated dry run. The confirmation operation stopped with BROWSER_PROFILE_UNSAFE before any attempt steps. Five companion fixture tests passed.",
+    "next_evidence_needed": "Establish safe Windows profile readmission or an approved session alternative, then verify mounted confirmation and recovery. Full Compose and hosted CI validation remain NOT_RUN."
   },
   "deliverables": [
     {"number": 1, "title": "Workspace assessment", "related_report_sections": ["Architecture", "Files"]},
