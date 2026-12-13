@@ -2,12 +2,12 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 235,
+    "pass": 236,
     "partial": 73,
-    "not_run": 58,
+    "not_run": 57,
     "total": 366,
-    "accepted_percent": 64.2,
-    "as_of": "2026-12-13T11:43:45Z"
+    "accepted_percent": 64.5,
+    "as_of": "2026-12-13T12:31:54Z"
   },
   "reference": {
     "pass": 25,
@@ -17,6 +17,6 @@
     "accepted_percent": 42.4,
     "as_of": "2026-12-13T10:13:10Z"
   },
-  "milestone": "Verify profile-scoped in-app notifications and bounded optional provider interfaces",
+  "milestone": "Protected local maintenance CLI verification for MJ-REQ-207",
   "release_readiness": "UNKNOWN"
 }
