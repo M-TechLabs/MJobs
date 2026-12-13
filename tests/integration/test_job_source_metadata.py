@@ -18,6 +18,7 @@ from packages.persistence.store import Store
 from services.data_export import export_source_metadata_json
 from services.discovery.sources.collect import collect_source, configure_source
 from tests.integration.test_remotive import RAW_REMOTIVE_PAYLOAD
+from tests.integration.test_remoteok import RAW_REMOTEOK_PAYLOAD
 from tests.integration.test_spine import PROFILE
 
 
@@ -300,6 +301,24 @@ class JobSourceMetadataTests(unittest.TestCase):
                 m.postings.c.id == imported[0]["source"]["posting_id"],
             )).scalar_one()
         self.assertEqual(raw, payload["jobs"][0])
+
+    def test_extension_field_round_trips_through_second_existing_adapter(self):
+        payload = deepcopy(RAW_REMOTEOK_PAYLOAD)
+        payload[1]["new_public_metadata"] = deepcopy(_EXTENSION)
+        source_id = configure_source(self.store, "remoteok-c5", provider="remoteok", poll_interval=300)
+
+        def transport(request):
+            self.assertEqual(request.url.host, "remoteok.com")
+            return httpx.Response(200, json=payload)
+
+        result = collect_source(self.store, source_id, "fixture", transport=httpx.MockTransport(transport))
+        self.assertEqual(result["jobs_seen"], 2)
+        exported = json.loads(export_source_metadata_json(self.store, "fixture"))
+        row = next(row for row in exported["postings"]
+                   if row["source_metadata"]["extensions"].get("id") == payload[1]["id"])
+        self.assertEqual(exported["schema_version"], 1)
+        self.assertEqual(row["source_metadata"]["extensions"]["new_public_metadata"], _EXTENSION)
+        self.assertEqual(row["source_metadata"]["status"], "COMPLETE")
 
 
 if __name__ == "__main__":
