@@ -98,7 +98,7 @@ def _eligible_pending_proposals(store, limit):
                     or operation['state'] != 'BLOCKED'
                     or operation['error'] != 'COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED'
                     or operation['kind'] != 'COMPANY_DISCOVER'
-                    or operation['entity_id'] != source_id
+                    or operation['entity_id'] != source['company_id']
                     or operation['attempt_count'] != payload.get('monitoring_operation_attempt')
                     or operation['params'].get('monitoring_source_id') != source_id
                     or operation['params'].get('monitoring_revision') != payload.get('monitoring_revision')

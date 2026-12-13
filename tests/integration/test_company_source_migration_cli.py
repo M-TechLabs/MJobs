@@ -42,6 +42,17 @@ class CompanySourceMigrationCLITests(MonitoredSourceApprovalTests):
             self.assertEqual([row['proposal_id'] for row in result['proposals']],
                              [self.proposal_id])
             self.assertEqual(result['proposals'][0]['source_id'], self.source['id'])
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.operations).where(
+                    m.operations.c.id == self.operation_id
+                ).values(entity_id='foreign-company'))
+            output = io.StringIO()
+            self.assertEqual(main(['list', '--limit', '10'], output=output, errors=errors), 0)
+            self.assertEqual(json.loads(output.getvalue())['proposals'], [])
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.operations).where(
+                    m.operations.c.id == self.operation_id
+                ).values(entity_id=self.company))
             self.assertEqual(main(['list', '--limit', '0'], output=io.StringIO(),
                                   errors=errors), 2)
             self.assertIn('MIGRATION_LIST_LIMIT_INVALID', errors.getvalue())

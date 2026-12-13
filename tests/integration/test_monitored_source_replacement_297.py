@@ -1,14 +1,17 @@
 """Bound migration-review evidence and no-effect retention for broken monitored sources."""
 import copy
 import hashlib
+import json
 import os
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
@@ -20,6 +23,7 @@ from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.search_profiles import save_search_profile
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
+from cli.company_source_migration import main as migration_cli_main
 
 
 class MonitoredSourceReplacementTests(unittest.TestCase):
@@ -256,6 +260,208 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         self.assertNotIn("response_body", payload)
 
         self._assert_no_effect_after_reopen()
+
+    def test_verified_rss_to_json_rediscovery_is_approved_from_durable_cli_receipt(self):
+        """Run the real RSS monitor -> rediscovery -> durable receipt -> CLI path."""
+        # Keep only the RSS identity for this company/career URL: a preexisting
+        # JSON source at that identity would correctly prevent insert-only
+        # replacement from being proposed.
+        with self.store.engine.begin() as connection:
+            connection.execute(delete(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == self.primary_source["id"]))
+            connection.execute(delete(m.company_sources).where(
+                m.company_sources.c.id == self.primary_source["id"]))
+        self.primary_source = self.sibling_source
+        self.source_snapshot = {
+            key: self.primary_source[key]
+            for key in ("id", "company_id", "provider", "tenant", "career_url",
+                        "endpoint", "collection_strategy", "enabled")
+        }
+        source_id = self.primary_source["id"]
+        record_company_domain(
+            self.store, self.primary_company, "monitored.example",
+            "VERIFIED_EXISTING_DOMAIN", ["verified-official-domain"],
+        )
+
+        # Capture existing RSS history through the ordinary scheduled worker.
+        old_careers_html = (
+            '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+        )
+        scheduled = schedule_company_sources(self.store)["scheduled"]
+        self.assertEqual([row["source_id"] for row in scheduled], [source_id])
+
+        def old_rss_fetch(url, _deadline):
+            request = httpx.Request("GET", url)
+            if request.url.path == "/robots.txt":
+                text = "User-agent: *\nAllow: /"
+            elif request.url.path == "/careers":
+                text = old_careers_html
+            elif request.url.path == "/jobs.xml":
+                text = (
+                    '<rss version="2.0"><channel><item><guid>old-rss-role</guid>'
+                    '<title>Historical RSS Engineer</title>'
+                    '<link>https://monitored.example/jobs/old-rss-role</link>'
+                    '<description>Python services</description></item></channel></rss>'
+                )
+            elif request.url.path == "/jobs/old-rss-role":
+                text = "<html>No structured identity</html>"
+            else:
+                self.fail(f"unexpected fetch during initial RSS refresh: {url}")
+            return httpx.Response(200, text=text, request=request)
+
+        initial_result = self._run_with_fetch(scheduled[0]["operation_id"], old_rss_fetch)
+        self.assertEqual(initial_result["status"], "COMPLETED", initial_result)
+        with self.store.engine.connect() as connection:
+            old_job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.requisition == "old-rss-role")).mappings().one())
+            old_observation = dict(connection.execute(select(m.source_quality_observations).where(
+                m.source_quality_observations.c.company_source_id == source_id,
+                m.source_quality_observations.c.succeeded.is_(True),
+            )).mappings().one())
+            old_import_receipts = list(connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id == self.primary_company,
+                m.audit.c.action == "COMPANY_FEED_IMPORT_COMPLETE",
+            )).scalars())
+        self.assertTrue(old_import_receipts)
+        self.assertEqual(old_observation["source_endpoint"], self.primary_source["endpoint"])
+
+        # Make the same monitor due. The normal refresh observes the missing RSS
+        # advertisement and persists the bound rediscovery operation.
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == source_id
+            ).values(next_due=(datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()))
+        changed_careers_html = (
+            '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
+        )
+        broken_schedule = schedule_company_sources(self.store)["scheduled"]
+        self.assertEqual([row["source_id"] for row in broken_schedule], [source_id])
+
+        def broken_rss_fetch(url, _deadline):
+            request = httpx.Request("GET", url)
+            if request.url.path == "/robots.txt":
+                text = "User-agent: *\nAllow: /"
+            elif request.url.path == "/careers":
+                text = changed_careers_html
+            else:
+                self.fail(f"broken RSS refresh must not fetch an unadvertised feed: {url}")
+            return httpx.Response(200, text=text, request=request)
+
+        broken_result = self._run_with_fetch(
+            broken_schedule[0]["operation_id"], broken_rss_fetch)
+        self.assertEqual(broken_result["status"], "BLOCKED", broken_result)
+        monitor = self._monitor(self.store, source_id)
+        self.assertEqual(monitor["status"], "REDISCOVERY_REQUIRED")
+        rediscovery_id = monitor["rediscovery_operation_id"]
+        self.assertIsNotNone(rediscovery_id)
+        rediscovery_op = self._operation(self.store, rediscovery_id)
+        self.assertEqual(rediscovery_op["kind"], "COMPANY_DISCOVER")
+        self.assertEqual(rediscovery_op["entity_id"], self.primary_company)
+        self.assertEqual(rediscovery_op["params"]["monitoring_source_id"], source_id)
+        self.assertEqual(rediscovery_op["params"]["monitoring_revision"], monitor["revision"])
+
+        rediscovery_result = self._run_with_fetch(
+            rediscovery_id, self._v2_rediscovery_fetch(changed_careers_html))
+        self.assertEqual(rediscovery_result["status"], "BLOCKED", rediscovery_result)
+        rediscovery_op = self._operation(self.store, rediscovery_id)
+        self.assertEqual(rediscovery_op["error"], "COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED")
+        receipts = self._migration_audits(self.store, source_id)
+        self.assertEqual(len(receipts), 1)
+        proposal_id = receipts[0]["id"]
+        proposal = receipts[0]["payload"]
+        self.assertEqual(proposal["previous_provider"], "rss")
+        self.assertEqual(proposal["provider"], "json_feed")
+        self.assertEqual(proposal["monitoring_operation_id"], rediscovery_id)
+        self.assertEqual(proposal["monitoring_operation_attempt"], rediscovery_op["attempt_count"])
+        self.assertEqual(proposal["monitoring_revision"], monitor["revision"])
+        self.assertIs(proposal["consent_ready"], True)
+        self.assertEqual(self._source(self.store, source_id)["provider"], "rss")
+        self.assertTrue(self._source(self.store, source_id)["enabled"])
+
+        # Inspect and approve via the ordinary local CLI. The proposal itself
+        # comes only from the durable worker receipt; the test seeds no proposal.
+        list_out, list_err = StringIO(), StringIO()
+        with patch.dict(os.environ, self.env):
+            list_rc = migration_cli_main(
+                ["list", "--limit", "10"], output=list_out, errors=list_err)
+        self.assertEqual(list_rc, 0, list_err.getvalue())
+        self.assertEqual([item["proposal_id"] for item in
+                          json.loads(list_out.getvalue())["proposals"]], [proposal_id])
+        inspect_out, inspect_err = StringIO(), StringIO()
+        with patch.dict(os.environ, self.env):
+            inspect_rc = migration_cli_main(
+                ["inspect", "--source-id", source_id, "--proposal-id", proposal_id],
+                output=inspect_out, errors=inspect_err)
+        self.assertEqual(inspect_rc, 0, inspect_err.getvalue())
+        inspected = json.loads(inspect_out.getvalue())
+        self.assertEqual(inspected["operation_id"], rediscovery_id)
+        self.assertEqual(inspected["source_id"], source_id)
+        self.assertEqual(inspected["proposed_strategy"], "PUBLIC_JSON")
+        typed_prompts = []
+        approve_out, approve_err = StringIO(), StringIO()
+        with patch.dict(os.environ, self.env):
+            approve_rc = migration_cli_main([
+                "approve", "--source-id", source_id,
+                "--source-version", inspected["source_version"],
+                "--proposal-id", proposal_id,
+                "--proposal-sha256", inspected["proposal_sha256"],
+                "--monitoring-revision", str(inspected["monitoring_revision"]),
+                "--operation-id", inspected["operation_id"],
+                "--operation-attempt", str(inspected["operation_attempt"]),
+            ], input_fn=lambda _prompt: typed_prompts.append(True) or f"approve {proposal_id}",
+                output=approve_out, errors=approve_err)
+        self.assertEqual(approve_rc, 0, approve_err.getvalue())
+        self.assertEqual(typed_prompts, [True])
+        approval = json.loads(approve_out.getvalue().splitlines()[-1])
+        self.assertEqual(approval["result"], "APPROVED")
+        replacement_id = approval["replacement_source_id"]
+
+        # Reopen and verify insert-only transfer plus retained RSS job,
+        # observation and both immutable review/approval history rows.
+        self.store.engine.dispose()
+        self.store = Store(self.url)
+        list_out, list_err = StringIO(), StringIO()
+        with patch.dict(os.environ, self.env):
+            list_rc = migration_cli_main(
+                ["list", "--limit", "10"], output=list_out, errors=list_err)
+        self.assertEqual(list_rc, 0, list_err.getvalue())
+        self.assertEqual(json.loads(list_out.getvalue())["proposals"], [])
+        old_after = self._source(self.store, source_id)
+        old_monitor_after = self._monitor(self.store, source_id)
+        replacement_after = self._source(self.store, replacement_id)
+        replacement_monitor_after = self._monitor(self.store, replacement_id)
+        self.assertFalse(old_after["enabled"])
+        self.assertFalse(old_monitor_after["enabled"])
+        self.assertEqual(old_monitor_after["last_error"], "MONITOR_SOURCE_REPLACED")
+        self.assertEqual(old_after["endpoint"], self.primary_source["endpoint"])
+        self.assertEqual(replacement_after["provider"], "json_feed")
+        self.assertEqual(replacement_after["collection_strategy"], "PUBLIC_JSON")
+        self.assertEqual(replacement_after["endpoint"], proposal["validated_feed_final_url"])
+        self.assertTrue(replacement_after["enabled"])
+        self.assertTrue(replacement_monitor_after["enabled"])
+        self.assertEqual(replacement_monitor_after["poll_interval"], monitor["poll_interval"])
+        with self.store.engine.connect() as connection:
+            retained_job = connection.execute(select(m.jobs.c.id).where(
+                m.jobs.c.id == old_job["id"], m.jobs.c.requisition == "old-rss-role"
+            )).scalar_one_or_none()
+            retained_observation = connection.execute(select(m.source_quality_observations.c.id).where(
+                m.source_quality_observations.c.id == old_observation["id"],
+                m.source_quality_observations.c.company_source_id == source_id,
+            )).scalar_one_or_none()
+            approvals = list(connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == source_id,
+                m.audit.c.action == "COMPANY_SOURCE_MIGRATION_APPROVED",
+            )).mappings())
+            reviews = list(connection.execute(select(m.audit).where(
+                m.audit.c.id == proposal_id,
+                m.audit.c.action == "COMPANY_SOURCE_MIGRATION_REVIEW",
+            )).mappings())
+        self.assertEqual(retained_job, old_job["id"])
+        self.assertEqual(retained_observation, old_observation["id"])
+        self.assertEqual(len(approvals), 1)
+        self.assertEqual(approvals[0]["payload"]["proposal_id"], proposal_id)
+        self.assertEqual(approvals[0]["payload"]["operation_id"], rediscovery_id)
+        self.assertEqual(len(reviews), 1)
 
     def test_unverified_domain_does_not_claim_authorization_in_migration_review(self):
         careers_html = (
