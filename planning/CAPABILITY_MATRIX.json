@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T15:15:09Z",
+  "timestamp": "2026-12-13T15:27:41Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2922,9 +2922,10 @@
         "docs/evidence/2026-11-03-webpro-642e4b-workday-contract/review.json",
         "docs/evidence/2026-11-03-webpro-1e2ff1-cohort/source-execution.json",
         "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
-        "docs/evidence/2026-12-13-verified-lever-controlled-adapter.json"
+        "docs/evidence/2026-12-13-verified-lever-controlled-adapter.json",
+        "docs/evidence/2026-12-13-verified-mock-attempt-admission.json"
       ],
-      "note": "Exact protected tests verify the seven controlled Lever fixture dimensions and lost-response recovery. The broader contract across all application adapters remains open.",
+      "note": "Protected Greenhouse and Lever controlled fixture evidence now includes mounted mock admission with exact attempt-bound route reservations, plus repeated denial and no-resubmission controls. Other adapters/runtime scope remain open.",
       "priority": "P1",
       "area": "test_harness",
       "category": "major-feature"

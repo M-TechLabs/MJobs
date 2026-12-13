@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T15:27:41Z",
+  "protected_base": "320b6033452d73ec72cec8954a0bf09ad4415a61",
+  "scoped_receipts": [
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T15:27:41Z",
+      "requirement_id": "MJ-REQ-224",
+      "issue": 225,
+      "result": "PARTIAL",
+      "source_pr": 1353,
+      "tested": {
+        "revision": "4231ac4281e4a3c29666236954ef73f6ed77730b",
+        "protected_revision": "320b6033452d73ec72cec8954a0bf09ad4415a61",
+        "tree": "8c034da268c7587101fa1ae21e72b29fb004338b",
+        "runs": [
+          {
+            "command": "py -3.12 -m pytest -q tests/browser/test_mock_application.py::MockApplicationTests::test_mock_submission_confirmed_once_and_survives_restart tests/browser/test_mock_application.py::MockApplicationTests::test_unrecognized_confirmation_text_is_not_persisted_as_confirmed tests/browser/test_mock_application.py::MockApplicationTests::test_timeout_after_submission_reservation_prevents_submit_click tests/browser/test_mock_application.py::MockApplicationTests::test_uncertain_submission_without_receipt_does_not_retry tests/integration/test_structured_operation_failures.py::StructuredFailureTests::test_closure_after_browser_start_blocks_final_submit_and_is_classified tests/unit/test_ats_detection.py::ATSDetectionTests::test_provider_specific_html_signatures_identify_custom_careers_pages tests/integration/test_greenhouse_controlled_flow_225.py::GreenhouseControlledFlow225Tests::test_supported_fixture_flow_and_unknown_question_review_gate tests/browser/test_owned_ats_fixture.py::test_explicit_reviewed_consumer_fills_bound_answer_and_uses_actual_adapter_upload[greenhouse] tests/browser/test_owned_ats_fixture.py::test_facade_forwards_real_upload_and_confirmation_then_caller_recovers_without_resubmit[False-greenhouse] tests/browser/test_owned_ats_fixture.py::test_facade_forwards_real_upload_and_confirmation_then_caller_recovers_without_resubmit[True-greenhouse] tests/integration/test_owned_ats_execution.py::test_unknown_question_requires_bound_approved_resume_without_post[greenhouse] tests/integration/test_owned_ats_execution.py::test_actual_native_validation_rejects_invalid_filled_control_before_upload[greenhouse] --junitxml=<private>",
+            "tests": 12,
+            "subtests": 5,
+            "junit_sha256": "5D489E820BE3172A89223E4EE062BDE19F2A684AE1B36E08E88157E6B1A3E4E1"
+          }
+        ],
+        "source_sha256": {
+          "services/applications/mock_adapter.py": "468CAA86AE387CBCB51833996920A77BECE5BF1533843F092D219A48ABF2DCD1",
+          "services/applications/owned_ats_execution.py": "1B3B53ECAA3DCBFF84674F86BCBCCFAAD5019D9D2493F8B582EECBA9A1ED49A4",
+          "services/applications/submission_admission.py": "7F073F00A4B764120946DA271D5A1E396CFBF2F40EAD2359FCB417949068C7DA",
+          "tests/integration/test_configured_submission_limits.py": "D8E55282F44B16142A7CDC341FC84893CFC105ADFCEE298BB0A1B787F828771F",
+          "services/applications/attempt_history.py": "86AF9165B58512917897DBC56F4131F665FDDF25A814141CA09D884D4BB0145C",
+          "services/applications/browser_profiles.py": "E3CCE6E464792A674513417F4279F6ACC237C80EAF0D9EECFB45BF4BACB3CF82",
+          "services/documents/private_storage.py": "CBA2DDF5620B3B45AF93038D7F6AF26B90A70A2401EDFC5E1BB0E19A0458E9A3",
+          "tests/integration/test_owned_ats_execution.py": "391B039A42FD127CBACB06EFAEB3BE20658F9DE5345482F3F3C63DD910A7FBEE",
+          "tests/integration/test_structured_operation_failures.py": "C1E3CBCCB3C142A98C4C7475ADDB7DF93F9FB7849B5258100EE3BC4568E02EC8",
+          "tests/integration/test_greenhouse_controlled_flow_225.py": "905C2512A5CEB10541C721444005104AADA5DF1BD03953F34FE39640F23C4824",
+          "tests/browser/test_owned_ats_fixture.py": "EE60011DD0889ACF0B4B2240BF3EC82AA89D95F33C988946FFE44C078CF2F72B",
+          "tests/browser/test_mock_application.py": "BFA39BF1DA7FC26F10F9C31B7EB07BAF09FC06FB33645344E53588855D2E382F",
+          "tests/unit/test_ats_detection.py": "E0C535DFF25EB551369D46C2F5C88CF41DB51A6CE76D1DE95A588309935F3196",
+          "fixtures/mock_server.py": "08B4AD15CFC15402A5A0A05A4A9740F11853A10959D917A35B17CE654AFB545B"
+        },
+        "protected_tree": "8c034da268c7587101fa1ae21e72b29fb004338b"
+      },
+      "criteria": [
+        "An owned browser attempt can reach modeled submission authorization after validation without being mistaken for an orphan. Admission writes a reservation bound to the exact attempt and route in the same transaction as SUBMITTING.",
+        "Route cap, legacy matching and unknown/potentially dispatched history remain fail closed. Alias route IDs do not inherit receipt authority; another owner’s valid historical reservation counts without being attributed to the current attempt.",
+        "Greenhouse controlled fixture evidence covers ATS detection, navigation, field fill, upload, questions, validation, confirmation, and receipt recovery. Both mounted native Greenhouse and Lever paths consume actual local responses and preserve exact-once fixture confirmation.",
+        "The final protected replay reruns ordinary Windows persistent mock browser and race/timeout/unknown confirmation controls after the unrelated Windows profile privacy change."
+      ],
+      "review": "Independent local source review confirmed the pre-admission sequence, exact attempt/route/provider ownership, legacy denial and v2 binding. The coordinator verified exact candidate/replay Git blobs, retained JUnit and protected tree before integration.",
+      "scope": "PARTIAL for controlled Greenhouse and Lever and mock route-admission correction. Broader adapter execution, actual browser sessions and live employer routes, real application submission, PostgreSQL and hosted/deployed checks remain outside verified scope.",
+      "additional_verification": {
+        "protected_red": {
+          "revision": "1bbe1a73c97aec5ddf7e085c38a2140547063507",
+          "tests_passed": 7,
+          "subtests_passed": 5,
+          "tests_failed": 1,
+          "junit_sha256": "691D98BF66622FDA2E25A288C3ABCD6CACA885199606E9758AA36AC335235710",
+          "failure": "Mounted native confirmation returned REVIEW_REQUIRED before submit reservation or click. Durable trace and audit contained no SUBMIT/SUBMITTING."
+        },
+        "frozen_fixed_scope": {
+          "revision": "195c3249e5c3a65475e48c809f6d59441cfb2207",
+          "command": "py -3.12 -m pytest -q tests/integration/test_configured_submission_limits.py tests/integration/test_structured_operation_failures.py::StructuredFailureTests::test_closure_after_browser_start_blocks_final_submit_and_is_classified tests/integration/test_owned_ats_execution.py::test_public_mock_run_uses_real_native_adapter_and_server_receipt[greenhouse] tests/integration/test_owned_ats_execution.py::test_public_mock_run_uses_real_native_adapter_and_server_receipt[lever] tests/browser/test_mock_application.py::MockApplicationTests::test_mock_submission_confirmed_once_and_survives_restart tests/browser/test_mock_application.py::MockApplicationTests::test_unrecognized_confirmation_text_is_not_persisted_as_confirmed tests/browser/test_mock_application.py::MockApplicationTests::test_timeout_after_submission_reservation_prevents_submit_click tests/browser/test_mock_application.py::MockApplicationTests::test_uncertain_submission_without_receipt_does_not_retry --junitxml=<private>",
+          "tests_passed": 36,
+          "subtests": 13,
+          "skips": 29,
+          "skip_reason": "Existing PostgreSQL-only configured limit cases; isolated database URL unavailable.",
+          "junit_sha256": "18AB85792A1839099E70C2A0275343022036C8B61142AAF29D06D78F6ABEDF4F",
+          "equivalence": "All four changed blobs are identical on protected replay. The Windows persistent-profile paths with additional guard changes were retested on that replay."
+        },
+        "runtime": {
+          "python": "3.12",
+          "playwright": "1.65.2",
+          "chromium_revision": "1255"
+        }
+      }
+    }
+  ]
+}
