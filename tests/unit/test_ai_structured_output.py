@@ -5,6 +5,34 @@ from unittest.mock import patch
 
 
 class AIStructuredOutputTests(unittest.TestCase):
+    def test_parser_rejects_isolated_surrogates_recursively(self):
+        from services.ai.structured_output import (
+            StrictAIResult, StructuredOutputError, parse_structured_output,
+        )
+
+        class Child(StrictAIResult):
+            text: str
+
+        class Result(StrictAIResult):
+            child: Child
+            texts: list[str]
+
+        invalid = (
+            '{"child":{"text":"\\ud800"},"texts":[]}',
+            '{"child":{"text":"ok"},"texts":["\\udfff"]}',
+        )
+        for raw in invalid:
+            with self.subTest(raw=raw):
+                with self.assertRaises(StructuredOutputError) as error:
+                    parse_structured_output(raw, Result)
+            self.assertEqual(error.exception.code, "AI_STRUCTURED_OUTPUT_INVALID")
+
+        parsed = parse_structured_output(
+            '{"child":{"text":"\\ud83d\\ude00"},"texts":["valid"]}', Result,
+        )
+        self.assertEqual(parsed.child.text, "😀")
+        self.assertEqual(parsed.texts, ["valid"])
+
     def test_parser_returns_a_typed_result_from_valid_schema_checked_json(self):
         from services.ai.structured_output import StrictAIResult, parse_structured_output
 
