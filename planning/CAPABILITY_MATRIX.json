@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T16:57:58Z",
+  "timestamp": "2026-12-13T17:12:25Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2369,12 +2369,13 @@
     },
     {
       "requirement_id": "MJ-REQ-181",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-09-29-mock-spine.md",
-        "docs/evidence/2026-12-13-verified-source-counts-and-pooling.json"
+        "docs/evidence/2026-12-13-verified-source-counts-and-pooling.json",
+        "docs/evidence/2026-12-13-mj-req-181-source-health-dashboard.json"
       ],
-      "note": "Protected #1346 verifies persisted global new posting and duplicate counts with explicit unknown, snapshot time and retention on failure. Duration and ordinary next-run scheduling remain open.",
+      "note": "All eleven authored fields are present for both source groups. Durable measured snapshots distinguish unknown and zero. The Next Run display reports guarded eligibility, activity or the recorded next check.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
