@@ -3,7 +3,9 @@ from pathlib import Path
 from unittest.mock import patch
 import tempfile
 import unittest
+from fastapi.testclient import TestClient
 
+from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
@@ -382,6 +384,108 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                 self.assertEqual(len(rows), 1)
                 self.assertNotIn(sensitive_value, str(rows[0]["payload"]))
             finally:
+                store.engine.dispose()
+
+    def test_user_approved_criminal_history_answer_stays_unknown_after_profile_put(self):
+        marker = "SYNTHETIC_CRIMINAL_HISTORY_ANSWER_DO_NOT_ECHO"
+        with tempfile.TemporaryDirectory() as directory, fixture_server() as origin:
+            root = Path(directory)
+            store = Store(f"sqlite:///{(root / 'test.db').as_posix()}")
+            store.migrate()
+            store.bind_workspace_mode("PERSONAL")
+            store.save_profile(self.profile())
+            client = TestClient(create_app(
+                store, origin, root, operation_mode="PERSONAL",
+            ))
+            try:
+                saved_profile = client.get("/profiles/fixture")
+                self.assertEqual(saved_profile.status_code, 200, saved_profile.text)
+                profile = saved_profile.json()
+                answer = {
+                    "id": "synthetic-criminal-history-answer",
+                    "question": "Have you ever been convicted of a felony?",
+                    "text": marker, "source": "Synthetic user-approved test fixture",
+                    "verified": True, "user_approved": True, "confidence": 100,
+                }
+                payload = {
+                    key: profile[key] for key in
+                    ("id", "name", "email", "contact", "preferences")
+                }
+                payload["facts"] = [{
+                    "id": row.get("fact_id", row["id"]), "kind": row["kind"],
+                    "text": row["text"], "source": row["source"],
+                    "confidence": row["confidence"], "verified": row["verified"],
+                    "user_approved": row["user_approved"],
+                } for row in profile["facts"]]
+                answers = [{key: row[key] for key in
+                            ("id", "question", "text", "source", "verified",
+                             "user_approved", "confidence") if key in row}
+                           for row in profile["answers"]]
+                payload.update(expected_version=profile["version"], answers=[*answers, answer])
+                put = client.put("/profiles", json=payload)
+                self.assertEqual(put.status_code, 200, put.text)
+                self.assertEqual(client.get("/profiles/fixture").json()["answers"][-1], answer)
+
+                discover(store, origin, "fixture")
+                job = next(row for row in store.jobs() if row["requisition"] == "B")
+                application_id = prepare(store, job["id"], "fixture", root)
+                item = question(
+                    "Have you ever been convicted of a felony?",
+                    "preferences.work_authorization", "criminal-history",
+                )
+                metadata = questionnaire(item)
+
+                class Response:
+                    status_code = 200
+
+                    @staticmethod
+                    def json():
+                        return metadata
+
+                original_get = MockClient.get
+
+                def get_with_legal_question(mock_client, url):
+                    if "/ats/questions/" in url:
+                        return Response()
+                    return original_get(mock_client, url)
+
+                with patch.object(MockClient, "get", get_with_legal_question), \
+                     patch.object(mock_adapter, "sync_playwright") as browser:
+                    application = mock_adapter.apply_mock(
+                        store, application_id, origin, root, submit=False)
+                self.assertEqual(application["state"], "REVIEW_REQUIRED")
+                self.assertEqual(store.count("application_attempts"), 0)
+                browser.assert_not_called()
+                application_readback = client.get(
+                    "/profiles/fixture/applications/" + application_id)
+                self.assertEqual(application_readback.status_code, 200,
+                                 application_readback.text)
+                application_evidence = application_readback.json()
+                evidence = application_evidence["question_preflight"]
+                self.assertEqual(evidence["result"], "UNKNOWN")
+                self.assertEqual(evidence["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
+                self.assertNotIn(marker, str(application_evidence))
+                other = dict(PROFILE, id="other", name="Other Fixture",
+                             email="other@example.test", answers=[])
+                store.save_profile(other)
+                other_profile = client.get("/profiles/other")
+                self.assertEqual(other_profile.status_code, 200, other_profile.text)
+                self.assertEqual(other_profile.json()["answers"], [])
+                wrong_profile = client.get("/profiles/other/applications/" + application_id)
+                self.assertEqual(wrong_profile.status_code, 404)
+                with store.engine.connect() as connection:
+                    profile_events = connection.execute(m.audit.select().where(
+                        m.audit.c.entity_id == "fixture",
+                    )).mappings().all()
+                self.assertNotIn(marker, str([row["payload"] for row in profile_events]))
+                with store.engine.connect() as connection:
+                    audit = connection.execute(m.audit.select().where(
+                        m.audit.c.entity_id == application_id,
+                        m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
+                    )).mappings().one()
+                self.assertNotIn(marker, str(audit["payload"]))
+            finally:
+                client.close()
                 store.engine.dispose()
 
     def test_explicit_value_audit_round_trip_contains_mapping_but_not_value(self):
