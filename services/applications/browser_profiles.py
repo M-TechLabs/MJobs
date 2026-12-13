@@ -12,6 +12,12 @@ from pathlib import Path
 import re
 import stat
 
+from services.documents.private_storage import (
+    PrivateStorageError,
+    create_private_directory,
+    require_private_directory,
+)
+
 
 _NAME = re.compile(r"[a-z][a-z0-9-]{0,31}\Z")
 _SELECTION = "browser-profile-selection.json"
@@ -77,7 +83,13 @@ def _profile_directory(path: Path, *, initialize: bool = False) -> bool:
     if initialize:
         # Create each session-bearing level explicitly. With parents=True, only
         # the final named child would receive this mode.
-        path.mkdir(mode=0o700, exist_ok=True)
+        if os.name == "nt":
+            try:
+                create_private_directory(path)
+            except PrivateStorageError:
+                raise ValueError("BROWSER_PROFILE_UNSAFE") from None
+        else:
+            path.mkdir(mode=0o700, exist_ok=True)
     try:
         metadata = path.lstat()
     except FileNotFoundError:
@@ -88,6 +100,11 @@ def _profile_directory(path: Path, *, initialize: bool = False) -> bool:
             or (os.name == "posix" and stat.S_IMODE(metadata.st_mode) & 0o077)):
         raise ValueError("BROWSER_PROFILE_UNSAFE")
     _unalias(path)
+    if os.name == "nt":
+        try:
+            require_private_directory(path)
+        except PrivateStorageError:
+            raise ValueError("BROWSER_PROFILE_UNSAFE") from None
     return True
 
 
@@ -97,8 +114,11 @@ def browser_profile_path(application_root: Path, *, initialize: bool = False) ->
     The exclusive small manifest never contains credentials. A malformed or
     partial manifest fails closed; it is never replaced with a different session
     selection. Every cookie directory remains below the backup exclusion root.
-    Existing session directories must be private on POSIX; Windows mode bits do
-    not establish ACL isolation. Read-only lookup never creates missing state.
+    Existing session directories require private POSIX modes or a current
+    Windows ACL check on each exact directory handle; mode bits alone do not
+    establish Windows isolation. Initialization creates Windows profile
+    directories with a private DACL. Read-only lookup never creates missing
+    state.
     """
     try:
         root = Path(application_root).absolute()

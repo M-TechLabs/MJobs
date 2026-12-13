@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from services.applications.browser_profiles import browser_profile_path, configured_browser_profile
+from services.documents.private_storage import create_private_directory
 
 
 @pytest.mark.parametrize("value", ["", "../outside", "/tmp", "C:\\session", "Two", " a",
@@ -37,7 +38,7 @@ def test_new_profile_selection_is_isolated_and_pinned_across_environment_changes
 
 def test_legacy_session_is_preserved_even_when_default_changes(tmp_path):
     profile = tmp_path / "browser-profile"
-    profile.mkdir(mode=0o700)
+    create_private_directory(profile, create_parents=True)
     (profile / "Cookies").write_bytes(b"legacy-synthetic-cookie")
     with patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": "new-profile"}):
         assert browser_profile_path(tmp_path, initialize=True) == profile
