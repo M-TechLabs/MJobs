@@ -8,6 +8,8 @@ from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 from services.ats_detection.board_links import greenhouse_board_tenants, lever_board_tenants
+from services.ats_detection.providers.greenhouse import GREENHOUSE_ADAPTER
+from services.ats_detection.providers.lever import LEVER_ADAPTER
 from services.ats_detection.providers.neogov import NEOGOV_ADAPTER
 
 
@@ -37,14 +39,10 @@ class ATSDetectionResult:
 
 
 _SIGNATURES = (
-    _Signature("greenhouse", ("greenhouse.io", "grnh.se"), (
-        ("SCRIPT_URL", r"(?:boards|job-boards)\.greenhouse\.io/embed|grnh\.se"),
-        ("PUBLIC_API", r"(?:boards|harvest)\.greenhouse\.io"),
-    )),
-    _Signature("lever", ("lever.co",), (
-        ("PUBLIC_API", r"api\.lever\.co/v0/postings"),
-        ("SCRIPT_URL", r"(?:jobs|widget)\.lever\.co"),
-    )),
+    _Signature(GREENHOUSE_ADAPTER.provider_id, GREENHOUSE_ADAPTER.host_suffixes,
+               GREENHOUSE_ADAPTER.url_patterns),
+    _Signature(LEVER_ADAPTER.provider_id, LEVER_ADAPTER.host_suffixes,
+               LEVER_ADAPTER.url_patterns),
     _Signature("ashby", ("ashbyhq.com",), (
         ("SCRIPT_URL", r"jobs\.ashbyhq\.com|ashbyhq\.com"),
     )),
@@ -123,8 +121,8 @@ _METADATA_KEYS = {"ats", "atsprovider", "provider", "boardprovider", "recruiting
 # Stable, provider-specific DOM hooks. Match complete id/class tokens rather
 # than prose or substrings, which are easy for unrelated pages to contain.
 _HTML_SIGNATURE_TOKENS = {
-    "greenhouse": {"grnhse_app", "greenhouse-job-board"},
-    "lever": {"lever-jobs-container"},
+    GREENHOUSE_ADAPTER.provider_id: set(GREENHOUSE_ADAPTER.html_signature_tokens),
+    LEVER_ADAPTER.provider_id: set(LEVER_ADAPTER.html_signature_tokens),
     "ashby": {"ashby-job-board"},
     "smartrecruiters": {"smartrecruiters-jobs"},
     "workable": {"workable-jobs"},
@@ -156,8 +154,8 @@ def _vendor_for_host(host: str) -> list[str]:
 def _provider_for_config_value(value: object) -> list[str]:
     normalized = re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
     aliases = {
-        "greenhouse": {"greenhouse", "greenhouseio", "grnh"},
-        "lever": {"lever", "leverco"},
+        GREENHOUSE_ADAPTER.provider_id: set(GREENHOUSE_ADAPTER.configuration_aliases),
+        LEVER_ADAPTER.provider_id: set(LEVER_ADAPTER.configuration_aliases),
         "ashby": {"ashby", "ashbyhq"},
         "smartrecruiters": {"smartrecruiters"},
         "workable": {"workable"},
