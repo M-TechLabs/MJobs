@@ -9,7 +9,7 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 
-CAREER_TERMS = ("career", "job", "employment", "work with us", "open roles", "join us")
+CAREER_TERMS = ("career", "job", "employment", "work with us", "open roles", "join us", "opportunities")
 COMMON_CAREER_PATHS = (
     "/careers", "/jobs", "/careers/jobs", "/jobs/search", "/work-with-us",
     "/join-us", "/join-our-team", "/employment", "/opportunities",
@@ -37,6 +37,19 @@ def _origin(url):
         return None
 
 
+def _has_career_indicator(value, *, url=False):
+    """Match career hints without treating URL punctuation as word boundaries."""
+    if not isinstance(value, str):
+        return False
+    if url:
+        try:
+            value = urlsplit(value).path
+        except ValueError:
+            return False
+    normalized = re.sub(r"[-_\s]+", " ", value.casefold()).strip()
+    return any(term in normalized for term in CAREER_TERMS)
+
+
 def internal_career_links(page_url, html):
     """Find navigation/footer/structured/sitemap links, restricted to page origin."""
     soup = BeautifulSoup(html or "", "html.parser")
@@ -48,7 +61,7 @@ def internal_career_links(page_url, html):
         href = link.get("href")
         label = " ".join((link.get_text(" ", strip=True), str(link.get("rel") or ""),
                           str(link.get("type") or ""), str(link.get("aria-label") or ""))).casefold()
-        if not href or not any(term in label for term in CAREER_TERMS):
+        if not href or not _has_career_indicator(label):
             continue
         target = urljoin(page_url, href)
         if _origin(target) == page_origin:
@@ -57,7 +70,7 @@ def internal_career_links(page_url, html):
     if "<urlset" in (html or "").casefold() or "<sitemapindex" in (html or "").casefold():
         for loc in soup.find_all("loc"):
             target = loc.get_text(strip=True)
-            if any(term in target.casefold() for term in CAREER_TERMS) and _origin(target) == page_origin:
+            if _has_career_indicator(target, url=True) and _origin(target) == page_origin:
                 candidates.append(target)
     for script in soup.find_all("script", attrs={"type": "application/ld+json"}):
         try:
@@ -74,7 +87,7 @@ def internal_career_links(page_url, html):
                     if key in {"url", "sameAs", "workLocation"}:
                         values = value if isinstance(value, list) else [value]
                         for raw in values:
-                            if isinstance(raw, str) and any(term in raw.casefold() for term in CAREER_TERMS):
+                            if _has_career_indicator(raw, url=True):
                                 target = urljoin(page_url, raw)
                                 if _origin(target) == page_origin:
                                     candidates.append(target)
@@ -176,7 +189,7 @@ def parse_sitemap(sitemap_url, xml_text) -> dict:
                 continue
         except ValueError:
             continue
-        if target_name == "career_pages" and not any(term in raw.casefold() for term in CAREER_TERMS):
+        if target_name == "career_pages" and not _has_career_indicator(raw, url=True):
             continue
         result[target_name].append(raw)
 
