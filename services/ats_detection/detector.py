@@ -8,9 +8,12 @@ from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 from services.ats_detection.board_links import greenhouse_board_tenants, lever_board_tenants
+from services.ats_detection.providers.ashby import ASHBY_ADAPTER
 from services.ats_detection.providers.greenhouse import GREENHOUSE_ADAPTER
 from services.ats_detection.providers.lever import LEVER_ADAPTER
 from services.ats_detection.providers.neogov import NEOGOV_ADAPTER
+from services.ats_detection.providers.smartrecruiters import SMARTRECRUITERS_ADAPTER
+from services.ats_detection.providers.workable import WORKABLE_ADAPTER
 
 
 @dataclass(frozen=True)
@@ -43,16 +46,12 @@ _SIGNATURES = (
                GREENHOUSE_ADAPTER.url_patterns),
     _Signature(LEVER_ADAPTER.provider_id, LEVER_ADAPTER.host_suffixes,
                LEVER_ADAPTER.url_patterns),
-    _Signature("ashby", ("ashbyhq.com",), (
-        ("SCRIPT_URL", r"jobs\.ashbyhq\.com|ashbyhq\.com"),
-    )),
-    _Signature("smartrecruiters", ("smartrecruiters.com",), (
-        ("PUBLIC_API", r"api\.smartrecruiters\.com"),
-    )),
-    _Signature("workable", ("workable.com",), (
-        ("SCRIPT_URL", r"(?:apply|jobs)\.workable\.com"),
-        ("PUBLIC_API", r"workable\.com/api/(?:jobs|widget)"),
-    )),
+    _Signature(ASHBY_ADAPTER.provider_id, ASHBY_ADAPTER.host_suffixes,
+               ASHBY_ADAPTER.url_patterns),
+    _Signature(SMARTRECRUITERS_ADAPTER.provider_id, SMARTRECRUITERS_ADAPTER.host_suffixes,
+               SMARTRECRUITERS_ADAPTER.url_patterns),
+    _Signature(WORKABLE_ADAPTER.provider_id, WORKABLE_ADAPTER.host_suffixes,
+               WORKABLE_ADAPTER.url_patterns),
     _Signature("workday", ("myworkdayjobs.com", "workdayjobs.com"), (
         ("URL_STRUCTURE", r"/wday/cxs/|/hcmui/candidateexperience|/job/[^/]+/[^/]+_r\d+"),
     )),
@@ -123,9 +122,9 @@ _METADATA_KEYS = {"ats", "atsprovider", "provider", "boardprovider", "recruiting
 _HTML_SIGNATURE_TOKENS = {
     GREENHOUSE_ADAPTER.provider_id: set(GREENHOUSE_ADAPTER.html_signature_tokens),
     LEVER_ADAPTER.provider_id: set(LEVER_ADAPTER.html_signature_tokens),
-    "ashby": {"ashby-job-board"},
-    "smartrecruiters": {"smartrecruiters-jobs"},
-    "workable": {"workable-jobs"},
+    ASHBY_ADAPTER.provider_id: set(ASHBY_ADAPTER.html_signature_tokens),
+    SMARTRECRUITERS_ADAPTER.provider_id: set(SMARTRECRUITERS_ADAPTER.html_signature_tokens),
+    WORKABLE_ADAPTER.provider_id: set(WORKABLE_ADAPTER.html_signature_tokens),
 }
 
 
@@ -156,9 +155,9 @@ def _provider_for_config_value(value: object) -> list[str]:
     aliases = {
         GREENHOUSE_ADAPTER.provider_id: set(GREENHOUSE_ADAPTER.configuration_aliases),
         LEVER_ADAPTER.provider_id: set(LEVER_ADAPTER.configuration_aliases),
-        "ashby": {"ashby", "ashbyhq"},
-        "smartrecruiters": {"smartrecruiters"},
-        "workable": {"workable"},
+        ASHBY_ADAPTER.provider_id: set(ASHBY_ADAPTER.configuration_aliases),
+        SMARTRECRUITERS_ADAPTER.provider_id: set(SMARTRECRUITERS_ADAPTER.configuration_aliases),
+        WORKABLE_ADAPTER.provider_id: set(WORKABLE_ADAPTER.configuration_aliases),
         "workday": {"workday", "myworkdayjobs"},
         "jobvite": {"jobvite"},
         "bamboohr": {"bamboohr"},
