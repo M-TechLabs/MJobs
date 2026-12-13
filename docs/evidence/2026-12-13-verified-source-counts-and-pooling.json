@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T14:36:44Z",
+  "protected_base": "d73fb3ccd772fcb81d68178bf7ad5fc76175691d",
+  "scoped_receipts": [
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T14:36:44Z",
+      "requirement_id": "MJ-REQ-181",
+      "issue": 182,
+      "result": "PARTIAL",
+      "source_pr": 1346,
+      "tested": {
+        "revision": "7ac595befd3109f880204d6d304c0b53453da6a3",
+        "protected_revision": "d73fb3ccd772fcb81d68178bf7ad5fc76175691d",
+        "tree": "37eca04250ff78411d71b8357c65537e91d60056",
+        "runs": [
+          {
+            "command": "python -m pytest -q tests/integration/test_source_health_snapshot.py tests/integration/test_migration_graph.py::MigrationGraphTests::test_single_head_upgrades_fresh_sqlite_database tests/integration/test_wwr.py::WeWorkRemotelyTests::test_collect_source_persists_multi_company_jobs tests/integration/test_greenhouse.py tests/unit/test_lever_source.py",
+            "tests": 61,
+            "subtests": 25,
+            "skips": 0,
+            "junit_sha256": "E6A0B7DF7FF9D50CE3E1C713BB57D2D992775BF71A926DFE491B8D163384B951"
+          },
+          {
+            "command": "python -m pytest -q tests/browser/test_source_enrollment.py::SourceEnrollmentBrowserTests::test_aggregator_enrollment_reload_and_toggle_preserve_provider",
+            "tests": 1,
+            "subtests": 0,
+            "skips": 0,
+            "junit_sha256": "4BECF95B8D20329B22AEEF8B64739DA10A9588BF977BB25526597399728BCB23"
+          },
+          {
+            "command": "node node_modules/vitest/vitest.mjs run --reporter=junit src/source-health-dashboard.test.tsx (from apps/web)",
+            "revision": "ead2c0191e7e3c254dee18605b83b9cb544eb622",
+            "tests": 9,
+            "subtests": 0,
+            "skips": 0,
+            "junit_sha256": "CF43EB4FD4D5A4A4FA7CF7E746B6B5BB0F64B464B7FE7172B529F487BCE815D0"
+          }
+        ],
+        "source_sha256": {
+          "apps/api/main.py": "EDED4E7E3196F5A335F32748A19F0715D039345A1B1F709867FCD6EFD7E7A156",
+          "apps/web/src/main.tsx": "1FA5BE60902950851392ED0B63272A57985A0CBF4BE17514353BCD31D2CE98CF",
+          "apps/web/src/source-health-dashboard.test.tsx": "4FD1A929C34CD03DC729449954C1E8E22CF02B4F015F25B91181E74C71871C7D",
+          "apps/web/src/source-health-dashboard.tsx": "D0792EDAE42012E1FFDB77F144DFEE3E1BEB54B16BAC5B8802BE8E5237B5FB60",
+          "migrations/versions/20261213sh01_source_collection_snapshot.py": "27FA2209CD937E0E5C631E121A3E317540BF292643E771BCCC295C9BC6CDC981",
+          "packages/persistence/models.py": "107789330BD34DE8BA1957D5157EFF9B5DD8A549C49025E4A1F46E35B9495A25",
+          "services/discovery/sources/collect.py": "5BE5D99AC26535C8E20BFEC7717DC9AB2A6892BD39A18589D749B6AF084C76A5",
+          "tests/browser/test_source_enrollment.py": "4DC53ACA55A620F828491C9DD3682EB7A865FA7E6574F4E1ECC14E88F8699BFE",
+          "tests/integration/test_source_health_snapshot.py": "7AB5AD1EFCDBC7CF71B2858BACA6DC0C9D9E1CAB05CBA88C33BD110D65682B09",
+          "tests/integration/test_migration_graph.py": "D124DC050EB723B0F1F76F43DBF046698D20D5740D2F0AC8B71FBDCD9F373E62",
+          "tests/integration/test_wwr.py": "A400ADCB47CF0CBD531A143E49F4D2F241910DB5CF577D919AC0A4DF9CD036C2",
+          "tests/integration/test_greenhouse.py": "50E725912BE4AEEA55B90C12FB2D2DE207C5EEBF3B0D210B7F0AD54BB381D4EF",
+          "tests/unit/test_lever_source.py": "3B39F969F0FEB3F6AECEBB1BA093ED1526DD388B1C44D936E8907ACF9C0FEEF6",
+          "services/discovery/sources/greenhouse.py": "D4AB3DE392940FF3DB192FE357CB92EEFE8733B08D96EFDF61977F2AC5031976",
+          "services/discovery/sources/lever.py": "F1AFDC99DCE87F8CB742011F15EE6231F6A92AD57AC9B7914DC748E7C586187A",
+          "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+          "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980"
+        },
+        "protected_tree": "aa8f66d2dd3b3c5a87fc73ac8f4decc478822bab",
+        "verified_out_of_scope_differences": [
+          "docs/PROGRESS_CARD.json",
+          "docs/PROGRESS_CARD.svg",
+          "docs/PROGRESS_DASHBOARD.md",
+          "docs/evidence/2026-12-13-mj-req-193-safe-bulk-actions.json",
+          "planning/CAPABILITY_MATRIX.json",
+          "planning/IMPLEMENTATION_STATE.json",
+          "planning/PR_QUEUE.json",
+          "planning/REQUIREMENT_INDEX.json",
+          "planning/agent_handoffs/MJ-REQ-193.json"
+        ]
+      },
+      "criteria": [
+        "Persist newly seen posting identities and exact same-batch duplicates for the latest qualifying global collection. Legacy or unmeasured sources stay unknown, and measured zero is retained.",
+        "A failed or unqualified collection preserves the previous measured snapshot. The source and parent operation must remain current for the successful atomic update.",
+        "Return bounded count fields without internal operation identifiers. The mounted Sources page shows the measured counts after reload, including the snapshot time and partial-batch information when present."
+      ],
+      "review": "Independent local review verified exact query scope, nullable migration, source/attempt fencing, consumer behavior and the code-preserving protected replay. The coordinator verified final test artifacts and unchanged frontend tree.",
+      "scope": "Local synthetic SQLite, provider MockTransport or loopback and Chromium. Source counts cover the observed global batch. Duration, ordinary scheduled next-run visibility and PostgreSQL execution remain open.",
+      "additional_verification": {
+        "web_tree": "19be1af5b50ac5df76231cd7d4f40da86cd0dadf",
+        "dist_manifest_sha256": "CD113FE610A096E8BD14B19D4449A59F7FA73FAA0947F5F2E28CA9CEE29AC0A5",
+        "frontend_typecheck": "PASS",
+        "offline_build": "PASS",
+        "initial_fixture_red_sha256": "37A8AADF9A0408E1B4BBCD1A3993CAA3BAC9DAD7C97FFFD48FD9713B7B0FD83F",
+        "initial_fixture_red_resolution": "Advanced the owned synthetic retry past its captured backoff. Application cooldown behavior is preserved.",
+        "migration": "20261213sh01, nullable additive counts with guarded downgrade; temporary SQLite verified"
+      }
+    },
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T14:36:44Z",
+      "requirement_id": "MJ-REQ-234",
+      "issue": 235,
+      "result": "PARTIAL",
+      "source_pr": 1344,
+      "tested": {
+        "revision": "e9f668589c9279cc89dbe44384f114c9636d7ff8",
+        "protected_revision": "6893936f3e317bc85eca70e519986d0dcfc4ef1f",
+        "tree": "aab6ab8cf15ee18d7a0b01d2b3c6f9401421c8b5",
+        "runs": [
+          {
+            "command": "python -B -m pytest -q -s tests/integration/test_greenhouse.py tests/unit/test_lever_source.py",
+            "tests": 53,
+            "subtests": 25,
+            "skips": 0,
+            "junit_sha256": "DCC1542539C399712F86ED407FB5EF82CEFCD82F99D75F698DBA3A53CFE9D062"
+          }
+        ],
+        "source_sha256": {
+          "services/discovery/sources/greenhouse.py": "D4AB3DE392940FF3DB192FE357CB92EEFE8733B08D96EFDF61977F2AC5031976",
+          "services/discovery/sources/lever.py": "F1AFDC99DCE87F8CB742011F15EE6231F6A92AD57AC9B7914DC748E7C586187A",
+          "services/discovery/sources/http_transport.py": "CD9C9C82A97AD47EEDA911F369B1B074FB35A4076CC7F736B6A2D068800A027F",
+          "tests/integration/test_greenhouse.py": "50E725912BE4AEEA55B90C12FB2D2DE207C5EEBF3B0D210B7F0AD54BB381D4EF",
+          "tests/unit/test_lever_source.py": "3B39F969F0FEB3F6AECEBB1BA093ED1526DD388B1C44D936E8907ACF9C0FEEF6"
+        },
+        "protected_tree": "a8a4ccc9cedf6b481225420b8d7e57586d8c78be",
+        "verified_out_of_scope_differences": [
+          "apps/web/src/error-management.test.tsx",
+          "apps/web/src/error-management.tsx",
+          "docs/PROGRESS_CARD.json",
+          "docs/PROGRESS_CARD.svg",
+          "docs/PROGRESS_DASHBOARD.md",
+          "docs/evidence/2026-12-13-mj-req-184-error-management.json",
+          "docs/evidence/2026-12-13-mj-req-264-priority-company-discovery.json",
+          "planning/CAPABILITY_MATRIX.json",
+          "planning/IMPLEMENTATION_STATE.json",
+          "planning/PR_QUEUE.json",
+          "planning/REQUIREMENT_INDEX.json",
+          "planning/agent_handoffs/MJ-REQ-184.json",
+          "tests/browser/test_company_discovery_activity.py",
+          "tests/integration/test_company_discovery_policy.py"
+        ]
+      },
+      "criteria": [
+        "Ordinary sequential Greenhouse inventory reuses an owned same-host connection for its exact board and inventory GETs with independent deadlines, pacing and cancellation checks.",
+        "The scoped client sends no previously received cookie and closes the pool after successful or failed inventory. Existing Lever scoped transports retain stateless reuse."
+      ],
+      "review": "Independent local source review verified scoped lifetime, exact leaf requests, no retained cookie state, teardown and the complete Greenhouse and Lever JUnit.",
+      "scope": "Synthetic transports and HTTP/1.1 loopback only. The broader centralized HTTP contract across adapters remains open.",
+      "additional_verification": {
+        "combined_snapshot_retest": {
+          "revision": "7ac595befd3109f880204d6d304c0b53453da6a3",
+          "receipt": "The #182 entry in this artifact includes the same Greenhouse and Lever modules after adding the source count snapshot.",
+          "junit_sha256": "E6A0B7DF7FF9D50CE3E1C713BB57D2D992775BF71A926DFE491B8D163384B951"
+        }
+      }
+    }
+  ]
+}
