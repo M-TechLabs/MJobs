@@ -148,11 +148,12 @@ class DocumentHistoryBrowserTests(unittest.TestCase):
                     generated_library=page.get_by_role('region',name='Document library',exact=True)
                     generated_library.get_by_role(
                         'button',
-                        name=f"Edit or regenerate documents for {first_job['title']} at {first_job['company']}",
+                        name=f"Open saved application for {first_job['title']} at {first_job['company']}",
                         exact=True,
                     ).click()
-                    expect(page.get_by_role('heading',name=first_job['title'],exact=True)).to_be_visible()
-                    expect(page.get_by_role('button',name="Prepare Application",exact=True)).to_be_visible()
+                    expect(page.get_by_role('heading',name='Application details',exact=True)).to_be_visible()
+                    expect(page.get_by_role('button',name='Resume and prepare current revision',exact=True)).to_be_visible()
+                    self.assertEqual(store.application(application_id)['document_version'],2)
                     self.assertFalse(external)
                     context.close();browser.close()
             finally:
@@ -169,8 +170,21 @@ class DocumentHistoryBrowserTests(unittest.TestCase):
             store.save_profile(dict(PROFILE, facts=[PROFILE['facts'][0]]))
             with fixture_server() as fixture:
                 discover(store, fixture, 'fixture')
-            app_id = prepare(store, store.jobs()[0]['id'], 'fixture', root)
-            store.save_profile(dict(PROFILE, facts=[dict(PROFILE['facts'][0], text='Changed Python fact')]))
+            job = store.jobs()[0]
+            app_id = prepare(store, job['id'], 'fixture', root)
+            application_before = store.application(app_id)
+            original_documents = {
+                row['kind']: row for row in application_documents(store, app_id, root)
+                if row['kind'] in ('resume', 'cover-letter')
+            }
+            self.assertEqual(set(original_documents), {'resume', 'cover-letter'})
+            original_downloads = {
+                kind: (root / app_id / row['files']['txt']).read_bytes()
+                for kind, row in original_documents.items()
+            }
+            changed_fact = dict(PROFILE['facts'][0], id='changed-python', text='Changed Python fact')
+            store.save_profile(dict(PROFILE, facts=[PROFILE['facts'][0], changed_fact]))
+            self.assertNotEqual(store.profile('fixture')['version'], application_before['profile_version'])
             row = next(r for r in application_documents(store, app_id) if r['kind']=='resume')
             app = create_app(store, 'http://127.0.0.1:1', root, 'redis://127.0.0.1:1/0', operation_mode='FIXTURE')
             sock = bound_browser_socket()
@@ -188,6 +202,7 @@ class DocumentHistoryBrowserTests(unittest.TestCase):
                     browser=pw.chromium.launch(headless=True)
                     context=browser.new_context(accept_downloads=True)
                     external=[]
+                    browser_requests=[]
                     def local_only(route):
                         if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
                             external.append(route.request.url);route.abort()
@@ -195,6 +210,7 @@ class DocumentHistoryBrowserTests(unittest.TestCase):
                             route.continue_()
                     context.route('**/*',local_only)
                     page=context.new_page()
+                    page.on('request',lambda request: browser_requests.append((request.method,urlsplit(request.url).path)))
                     page.goto(origin)
                     page.evaluate("localStorage.setItem('mjobs-profile','fixture')")
                     for _ in range(2):
@@ -239,10 +255,68 @@ class DocumentHistoryBrowserTests(unittest.TestCase):
                     group=library.get_by_role('region',name='CERTIFICATION example collection',exact=True)
                     expect(group.get_by_role('link',name='Download original version 2',exact=True)).to_be_visible()
                     expect(library.get_by_role('button',name='Refresh library',exact=True)).to_be_enabled()
+                    browser_requests.clear()
+                    library.get_by_role(
+                        'button',
+                        name=f"Open saved application for {job['title']} at {job['company']}",
+                        exact=True,
+                    ).click()
+                    expect(page.get_by_role('heading',name='Application details',exact=True)).to_be_visible()
+                    prepare_button=page.get_by_role('button',name='Resume and prepare current revision',exact=True)
+                    expect(prepare_button).to_be_visible()
+                    reprepare_path=f'/profiles/fixture/applications/{app_id}/reprepare'
+                    with page.expect_response(
+                        lambda response: response.request.method=='POST'
+                        and urlsplit(response.url).path==reprepare_path
+                    ) as reprepare_response:
+                        prepare_button.click()
+                    response=reprepare_response.value
+                    error_code='UNKNOWN'
+                    if response.status>=400:
+                        try:
+                            detail=response.json().get('detail')
+                        except (AttributeError,ValueError):
+                            detail=None
+                        code=detail.get('code') if isinstance(detail,dict) else None
+                        if (isinstance(code,str) and code.isascii() and code.isupper()
+                                and 0<len(code)<=80 and code.replace('_','').isalnum()):
+                            error_code=code
+                    self.assertEqual(response.status,200,
+                                     f"Reprepare returned HTTP {response.status} ({error_code})")
+                    self.assertEqual(reprepare_response.value.json()['id'],app_id)
+                    regenerated_application=store.application(app_id)
+                    self.assertEqual(regenerated_application['id'],app_id)
+                    self.assertEqual(regenerated_application['document_version'],2)
+                    self.assertEqual(regenerated_application['profile_version'],store.profile('fixture')['version'])
+                    regenerated_documents=application_documents(store,app_id,root)
+                    for kind,original in original_documents.items():
+                        revisions=sorted((doc for doc in regenerated_documents if doc['kind']==kind),
+                                         key=lambda doc:doc['version'])
+                        self.assertEqual([doc['version'] for doc in revisions],[1,2])
+                        self.assertEqual(revisions[0]['id'],original['id'])
+                        self.assertNotEqual(revisions[1]['id'],revisions[0]['id'])
+                        self.assertEqual(revisions[0]['sha256'],original['sha256'])
+                        self.assertEqual(revisions[1]['profile_version'],store.profile('fixture')['version'])
+                        self.assertEqual((root / app_id / revisions[0]['files']['txt']).read_bytes(),
+                                         original_downloads[kind])
+                    self.assertEqual(
+                        [(method,path) for method,path in browser_requests if method=='POST'],
+                        [('POST',reprepare_path)],
+                    )
+                    self.assertFalse(any('submit' in path.lower() for _,path in browser_requests))
                     page.reload()
                     expect(page.get_by_role('heading',name='Application details',exact=True)).to_be_visible()
                     page.get_by_role('navigation',name='Main navigation',exact=True).get_by_role(
                         'button',name='Documents',exact=True).click()
+                    generated_documents=page.get_by_role('region',name='Document library',exact=True)
+                    for kind in ('resume','cover-letter'):
+                        expect(generated_documents.get_by_role('region',name=f'{kind} version 1',exact=True)).to_be_visible()
+                        expect(generated_documents.get_by_role('region',name=f'{kind} version 2',exact=True)).to_be_visible()
+                        with page.expect_download() as event:
+                            generated_documents.get_by_role(
+                                'region',name=f'{kind} version 1',exact=True
+                            ).get_by_role('link',name='Download TXT',exact=True).click()
+                        self.assertEqual(Path(event.value.path()).read_bytes(),original_downloads[kind])
                     group=page.get_by_role('region',name='CERTIFICATION example collection',exact=True)
                     expect(page.get_by_role('region',name='Document library',exact=True)).to_be_visible()
                     expect(group.get_by_role('link',name='Download original version 1',exact=True)).to_be_visible()

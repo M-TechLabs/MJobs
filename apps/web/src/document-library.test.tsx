@@ -83,12 +83,12 @@ describe('document library management actions',()=>{
     }));
   });
 
-  it('opens the saved job editor for a generated application document',async()=>{
+  it('opens the saved application for a generated application document',async()=>{
     const onEditApplication=vi.fn();
     await openLibrary(onEditApplication);
-    const edit=Array.from(host.querySelectorAll('button')).find(button=>button.textContent?.includes('Edit or regenerate documents'));
-    expect(edit).toBeTruthy();
-    await act(async()=>edit!.click());
+    const open=host.querySelector<HTMLButtonElement>('button[aria-label="Open saved application for Systems Administrator at Example Corp"]');
+    expect(open?.textContent).toBe('Open saved application');
+    await act(async()=>open!.click());
     expect(onEditApplication).toHaveBeenCalledExactlyOnceWith('application-1');
   });
 });
