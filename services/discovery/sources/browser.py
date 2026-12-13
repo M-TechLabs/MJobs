@@ -9,6 +9,7 @@ import ipaddress
 import json
 import os
 import re
+import sys
 import time
 from urllib.parse import urlsplit
 
@@ -33,6 +34,36 @@ _MAX_ITEMS_PER_PAGE = 100
 _MAX_TOTAL_ITEMS = 10_000
 MAX_ROUTED_REQUESTS = 128
 _STREAM_CHUNK_BYTES = 64 * 1024
+# Only an observed Playwright page-crash event maps to this canonical transient
+# code. It is already accepted by the bounded read-only worker retry policy; a
+# new uncategorized code would be withheld by the collection boundary.
+BROWSER_PAGE_CRASH_CODE = "SOURCE_NETWORK_ERROR"
+
+
+def _is_control_failure(failure):
+    if failure is None:
+        return False
+    from services.agents.registry import AgentToolError
+    from workers.operations import (
+        OperationCancelled, OperationControlUnavailable, OperationTimedOut,
+    )
+    return isinstance(failure, (AgentToolError, OperationCancelled,
+                                OperationControlUnavailable, OperationTimedOut))
+
+
+def _close_without_masking_control(close):
+    """Let a primary worker control failure survive a cleanup failure.
+
+    Playwright may raise while closing a context or browser that a cancelled or
+    deadline-expired operation is already unwinding. Cleanup errors still
+    surface unchanged when no primary control failure is in flight.
+    """
+    primary = sys.exc_info()[1]
+    try:
+        close()
+    except Exception:
+        if not _is_control_failure(primary):
+            raise
 
 
 def _origin(value: object) -> str:
@@ -226,6 +257,24 @@ class BrowserCollection:
         fetch_permit_url: str | None = None
         first_company: SourceCompany | None = None
         complete_inventory = False
+        # A renderer crash is only replayable when this adapter independently
+        # observed Playwright's typed "crash" page event. Closed targets, generic
+        # exceptions and message text never qualify, so the existing terminal
+        # BROWSER_COLLECTION_FAILED behavior is preserved for those failures.
+        # SOURCE_NETWORK_ERROR is the categorized transient code the read-only
+        # worker retry policy already accepts; an uncategorized code would be
+        # withheld as an unclassified collection boundary failure.
+        page_crashed = False
+
+        def record_page_crash(_page=None):
+            nonlocal page_crashed
+            page_crashed = True
+
+        def refuse_crashed_page():
+            if page_crashed and first_route_failure is None:
+                self.status = BROWSER_PAGE_CRASH_CODE
+                raise SourceError(self.status)
+
         try:
             with sync_playwright() as playwright:
                 launch_timeout = max(1, min(
@@ -313,6 +362,9 @@ class BrowserCollection:
 
                     route_web_socket("**/*", block_web_socket)
                     page = context.new_page()
+                    subscribe = getattr(page, "on", None)
+                    if callable(subscribe):
+                        subscribe("crash", record_page_crash)
                     try:
                         for _ in range(_MAX_PAGES):
                             self.check()
@@ -330,6 +382,7 @@ class BrowserCollection:
                             finally:
                                 fetch_permit_url = None
                             self.check()
+                            refuse_crashed_page()
                             if first_route_failure is not None:
                                 raise first_route_failure
                             if response is None or response.status >= 400:
@@ -341,12 +394,14 @@ class BrowserCollection:
                             page.set_default_timeout(timeout_ms)
                             page.set_default_navigation_timeout(timeout_ms)
                             content = page.content()
+                            refuse_crashed_page()
                             if (not isinstance(content, str)
                                     or len(content.encode("utf-8")) > MAX_DOCUMENT_BYTES):
                                 raise SourceError("BROWSER_PAGE_TOO_LARGE")
                             script_values = page.locator(
                                 'script[type="application/ld+json"]'
                             ).all_text_contents()
+                            refuse_crashed_page()
                             page_postings = []
                             total_json_chars = 0
                             for script in script_values[:64]:
@@ -412,11 +467,12 @@ class BrowserCollection:
                         else:
                             raise SourceError("PAGE_BUDGET_EXHAUSTED")
                     finally:
-                        context.close()
+                        _close_without_masking_control(context.close)
                 finally:
-                    browser.close()
+                    _close_without_masking_control(browser.close)
             if first_route_failure is not None:
                 raise first_route_failure
+            refuse_crashed_page()
             self.status = "HEALTHY"
             return SearchBatch(endpoint=self.origin + "/", items=tuple(items),
                                source_company=first_company,
@@ -436,6 +492,7 @@ class BrowserCollection:
             if isinstance(failure, (OperationCancelled, OperationControlUnavailable, OperationTimedOut)):
                 self.status = getattr(failure, "code", "OPERATION_INTERRUPTED")
                 raise
+            refuse_crashed_page()
             self.status = "BROWSER_COLLECTION_FAILED"
             raise SourceError(self.status) from None
 
