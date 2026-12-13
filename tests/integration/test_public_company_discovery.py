@@ -195,6 +195,139 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
                             and urlsplit(url).hostname == 'employer.example'
                             for url in seen))
 
+    def test_verified_feed_discovery_auto_monitors_and_refresh_survives_reopen(self):
+        from datetime import datetime, timedelta, timezone
+        from services.discovery.scheduler import schedule_due_sources
+        from services.discovery.search_profiles import save_search_profile
+
+        candidate = dict(self.candidate, reason='USER_ADDED_COMPANY')
+        resolved = resolve_public_company(self.store, candidate)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                'id': resolved['company_id'], 'name': 'Example Systems', 'domain': '',
+            })
+        record_company_domain(self.store, resolved['company_id'], 'employer.example',
+                              'VERIFIED_EXISTING_DOMAIN', ['synthetic independent employer proof'])
+        save_search_profile(self.store, dict(id='all-sources', profile_id='fixture',
+            name='All employer sources', enabled=True, source_ids=[]))
+
+        feed_items = [{
+            'id': 'role-1', 'url': 'https://employer.example/jobs/1',
+            'title': 'Python Engineer', 'content_text': 'Python work. $90,000 per year.',
+            'location': 'Remote - United States',
+        }]
+        pages = {
+            '/robots.txt': 'User-agent: *\nAllow: /',
+            '/': '<html>Example Systems<a rel="careers" href="/careers">Careers</a></html>',
+            '/careers': '<html>Example Systems<link rel="alternate" type="application/feed+json" href="/jobs.json"></html>',
+            '/jobs/1': '<script type="application/ld+json">' + json.dumps({
+                '@context': 'https://schema.org', '@type': 'JobPosting',
+                'identifier': {'@type': 'PropertyValue', 'value': 'role-1'},
+                'title': 'Python Engineer', 'url': 'https://employer.example/jobs/1',
+            }) + '</script>',
+            '/jobs/2': '<script type="application/ld+json">' + json.dumps({
+                '@context': 'https://schema.org', '@type': 'JobPosting',
+                'identifier': {'@type': 'PropertyValue', 'value': 'role-2'},
+                'title': 'Data Engineer', 'url': 'https://employer.example/jobs/2',
+            }) + '</script>',
+        }
+        pages['/jobs.json'] = json.dumps({
+            'version': 'https://jsonfeed.org/version/1.1', 'items': feed_items,
+        })
+        seen = []
+
+        def fetch(_client, url, _deadline):
+            seen.append(url)
+            request = httpx.Request('GET', url)
+            body = pages.get(request.url.path)
+            if body is None:
+                return httpx.Response(404, request=request)
+            content_type = ('application/json' if request.url.path.endswith('.json')
+                            else 'text/html; charset=utf-8')
+            return httpx.Response(200, text=body,
+                                  headers={'content-type': content_type}, request=request)
+
+        with patch.dict(os.environ, self.env), \
+             patch.object(PublicCompanyClient, '_request_once', fetch):
+            app = create_app(self.store, 'http://127.0.0.1:18799', self.root / 'outputs',
+                             redis_url='redis://127.0.0.1:1/0', operation_mode='PERSONAL')
+            with TestClient(app) as client:
+                response = client.post('/companies/discovery', json={
+                    **candidate, 'profile_id': 'fixture',
+                })
+                self.assertEqual(response.status_code, 202, response.text)
+                discovery_operation_id = response.json()['operation_id']
+                outcome = execute_operation(discovery_operation_id)
+                self.assertEqual(outcome['status'], 'COMPLETED', outcome)
+
+        with self.store.engine.connect() as connection:
+            source = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == resolved['company_id'])).mappings().one())
+            self.assertEqual(connection.execute(select(m.company_source_monitoring)).all(), [])
+        self.assertTrue(source['discovered_automatically'])
+        self.assertTrue(source['enabled'], 'Verified feed discovery should enable the source automatically')
+        self.assertEqual(source['provider'], 'json_feed')
+        self.assertEqual(source['collection_strategy'], 'PUBLIC_JSON')
+        self.assertIsNotNone(source['last_success'])
+
+        # A reopened store and ordinary scheduler create the verified-domain monitor.
+        feed_items.append({
+            'id': 'role-2', 'url': 'https://employer.example/jobs/2',
+            'title': 'Data Engineer', 'content_text': 'Python and SQL data pipelines.',
+            'location': 'Remote - United States',
+        })
+        pages['/jobs.json'] = json.dumps({
+            'version': 'https://jsonfeed.org/version/1.1', 'items': feed_items,
+        })
+        discovered_at = datetime.fromisoformat(source['last_success'].replace('Z', '+00:00'))
+        due_at = discovered_at.astimezone(timezone.utc) + timedelta(seconds=3601)
+        reopened = Store(self.url)
+        try:
+            with patch.dict(os.environ, self.env):
+                schedule = schedule_due_sources(reopened, at=due_at)
+            company_scheduled = schedule['company_sources']['scheduled']
+            self.assertEqual(len(company_scheduled), 1, schedule)
+            self.assertEqual(company_scheduled[0]['source_id'], source['id'])
+            with reopened.engine.connect() as connection:
+                monitor_before = dict(connection.execute(
+                    select(m.company_source_monitoring)).mappings().one())
+            self.assertEqual(monitor_before['status'], 'SCHEDULED')
+            self.assertEqual(monitor_before['authorization'], 'VERIFIED_DOMAIN')
+
+            with patch.dict(os.environ, self.env), \
+                 patch.object(PublicCompanyClient, '_request_once', fetch):
+                refresh = execute_operation(company_scheduled[0]['operation_id'])
+            self.assertEqual(refresh['status'], 'COMPLETED', refresh)
+
+            verified = Store(self.url)
+            try:
+                with verified.engine.connect() as connection:
+                    monitor = dict(connection.execute(select(m.company_source_monitoring).where(
+                        m.company_source_monitoring.c.source_id == source['id'])).mappings().one())
+                    current_source = dict(connection.execute(select(m.company_sources).where(
+                        m.company_sources.c.id == source['id'])).mappings().one())
+                    jobs = list(connection.execute(select(m.jobs.c.requisition).where(
+                        m.jobs.c.company_id == resolved['company_id'])).scalars())
+                    refreshed = connection.execute(select(m.audit.c.payload).where(
+                        m.audit.c.entity_id == source['id'],
+                        m.audit.c.action == 'COMPANY_SOURCE_REFRESHED')).mappings().one()
+                self.assertEqual(monitor['status'], 'HEALTHY')
+                self.assertEqual(monitor['completed_operation_id'], company_scheduled[0]['operation_id'])
+                self.assertTrue(monitor['next_due'])
+                self.assertIsNotNone(current_source['last_success'])
+                next_due = datetime.fromisoformat(monitor['next_due'].replace('Z', '+00:00'))
+                last_success = datetime.fromisoformat(current_source['last_success'].replace('Z', '+00:00'))
+                self.assertGreater(next_due, last_success)
+                self.assertEqual(set(jobs), {'role-1', 'role-2'})
+                self.assertEqual(refreshed['payload']['company_source_id'], source['id'])
+                self.assertEqual(refreshed['payload']['operation_id'], company_scheduled[0]['operation_id'])
+            finally:
+                verified.engine.dispose()
+        finally:
+            reopened.engine.dispose()
+        self.assertIn('https://employer.example/jobs.json', seen)
+        self.assertIn('https://employer.example/jobs/2', seen)
+
     def test_stale_fixture_operation_remains_blocked_in_personal_mode(self):
         with patch.dict(os.environ,self.env):
             queued=queue_company_discovery(self.store,self.candidate,'USER_ADDED_COMPANY')
