@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from redis import Redis
 from rq import Worker
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, case, func, or_, select, text
 from sqlalchemy.exc import NoResultFound
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.datastructures import MutableHeaders
@@ -101,6 +101,96 @@ class CareerFactInput(FactInput):
 def _uploaded_comparison_entity_id(profile_id, application_id, base_revision_id, tailored_document_id):
     scope = "\0".join((profile_id, application_id, base_revision_id, tailored_document_id))
     return "uploaded-comparison:" + hashlib.sha256(scope.encode("utf-8")).hexdigest()
+
+
+def _daily_confirmed_real_submission_count(connection, profile_id, *, evaluated_at=None):
+    """Return a bounded UTC rolling-24h count, or None when receipt evidence is inconclusive.
+
+    Only aggregate metadata is selected: receipt text is not returned by this
+    query or included in its response fields. A two-day lexical margin admits
+    valid offset-bearing ISO timestamps before exact aware-time parsing.
+    """
+    dialect = connection.dialect.name
+    confirmation = m.applications.c.confirmation
+    if dialect == "sqlite":
+        receipt_kind = func.json_type(confirmation, "$.receipt") == "text"
+        receipt_value = func.json_extract(confirmation, "$.receipt")
+    elif dialect == "postgresql":
+        receipt_json = confirmation["receipt"]
+        receipt_kind = func.json_typeof(receipt_json) == "string"
+        receipt_value = receipt_json.as_string()
+    else:
+        return None
+
+    submitted_at_column = m.applications.c.submitted_at
+    if dialect == "sqlite":
+        chronology_degraded = and_(submitted_at_column.is_not(None),
+                                   or_(func.typeof(submitted_at_column) != "text",
+                                       func.datetime(submitted_at_column).is_(None)))
+    else:
+        iso_timestamp = submitted_at_column.op("~")(
+            r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?(Z|[+-](0[0-9]|1[0-9]|2[0-3]):[0-5][0-9])$")
+        chronology_degraded = and_(submitted_at_column.is_not(None),
+                                   ~iso_timestamp)
+
+    # Match str.strip() in Store.transition, including tabs, line breaks, and
+    # Unicode whitespace, without selecting the receipt text into Python.
+    receipt_whitespace = (
+        "\t\n\v\f\r \x1c\x1d\x1e\x1f\u0085\u00a0\u1680"
+        "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+        "\u2028\u2029\u202f\u205f\u3000"
+    )
+    trimmed_receipt = (func.trim(receipt_value, receipt_whitespace) if dialect == "sqlite"
+                       else func.btrim(receipt_value, receipt_whitespace))
+    has_receipt = case((and_(receipt_kind, func.length(trimmed_receipt) > 0), True),
+                       else_=False).label("has_receipt")
+    evaluated_at = evaluated_at or datetime.now(timezone.utc)
+    if evaluated_at.tzinfo is None or evaluated_at.utcoffset() is None:
+        return None
+    if profile_id and connection.execute(select(m.profiles.c.id).where(
+            m.profiles.c.id == profile_id)).first() is None:
+        return None
+    lower_bound = evaluated_at - timedelta(days=1)
+    broad_lower_bound = (lower_bound - timedelta(days=2)).isoformat()
+    statement = select(
+        m.applications.c.state,
+        submitted_at_column,
+        has_receipt,
+    ).where(
+        m.applications.c.target == "REAL",
+        m.applications.c.state.in_(
+            ("CONFIRMED", "SUBMITTING", "SUBMISSION_UNCONFIRMED")),
+        or_(submitted_at_column.is_(None),
+            submitted_at_column >= broad_lower_bound,
+            chronology_degraded),
+    )
+    if profile_id:
+        statement = statement.where(m.applications.c.profile_id == profile_id)
+    # This bounds returned rows and Python work; without a submitted_at index,
+    # it does not bound the database's scan work for chronology-degraded rows.
+    rows = connection.execute(statement.limit(1001)).mappings().all()
+    if len(rows) > 1000:
+        return None
+
+    count = 0
+    for row in rows:
+        value = row["submitted_at"]
+        if not isinstance(value, str) or not value or len(value) > 64:
+            return None
+        try:
+            submitted_at = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except (ValueError, OverflowError):
+            return None
+        if submitted_at.tzinfo is None or submitted_at.utcoffset() is None:
+            return None
+        if submitted_at > evaluated_at:
+            return None
+        if submitted_at < lower_bound:
+            continue
+        if row["state"] != "CONFIRMED" or row["has_receipt"] is not True:
+            return None
+        count += 1
+    return count
 
 
 BROWSER_SECURITY_HEADERS = {
@@ -2313,7 +2403,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         return record_review_decision(store, review_id, value.action)
 
     @app.get("/applications")
-    def applications(profile_id: str | None = None):
+    def applications(profile_id: str | None = None,
+                     include_daily_submission_count: bool = Query(default=False)):
         rows = store.applications(profile_id)
         terminal_application_states = {
             "CONFIRMED", "EXTERNALLY_APPLIED", "FAILED", "CANCELLED",
@@ -2327,6 +2418,20 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 m.applications.c.profile_id == profile_id)
         with store.engine.connect() as connection:
             pending_count = int(connection.execute(pending_statement).scalar_one())
+        daily_submission_metadata = {}
+        if include_daily_submission_count:
+            try:
+                with store.engine.connect() as connection:
+                    daily_submission_count = _daily_confirmed_real_submission_count(
+                        connection, profile_id)
+            except Exception:
+                # A failed or inconclusive history read is Unknown, never a synthetic zero.
+                daily_submission_count = None
+            daily_submission_metadata = {
+                "daily_submission_count": daily_submission_count,
+                "daily_submission_count_window": "ROLLING_24H_UTC",
+                "daily_submission_count_scope": "PROFILE" if profile_id else "WORKSPACE",
+            }
         if profile_id:
             from services.tracking.applications import list_application_tracking
             tracking = list_application_tracking(store, profile_id, [row["id"] for row in rows])
@@ -2335,7 +2440,11 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 row["pipeline_status"] = value["status"]
                 row["pipeline_attribution"] = value["attribution"]
                 row["external_reports"] = value.get("external_reports", [])
-        return {"applications": rows, "pending_count": pending_count}
+        return {
+            "applications": rows,
+            "pending_count": pending_count,
+            **daily_submission_metadata,
+        }
 
     @app.get("/profiles/{profile_id}/application-follow-up-drafts")
     def application_follow_up_drafts(

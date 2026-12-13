@@ -448,7 +448,7 @@ function App() {
   const companyDiscoveryQueueSequence = useRef(0);
   const [ready,setReady] = useState<{status:string;checks:Record<string,boolean>}|null>(null);
   const [automationSettings,setAutomationSettings]=useState<{external_submission_enabled:boolean;submission_limits:{hourly:number;daily:number;company:number}}|null>(null);
-  const [automationCounts,setAutomationCounts]=useState<{profileId:string;queueDepth:AutomationQueueDepth|null;pendingApplications:number|null}|null>(null);
+  const [automationCounts,setAutomationCounts]=useState<{profileId:string;queueDepth:AutomationQueueDepth|null;pendingApplications:number|null;dailySubmissionCount:number|null}|null>(null);
   const automationCountsSequence=useRef(0);
   const readinessRequest = useRef<AbortController|null>(null);
   const initialSalary = useMemo(()=>readSalarySelection(typeof window==='undefined'?'':window.location.search),[]);
@@ -693,9 +693,10 @@ function App() {
     setApplicationLoading(null);
     applicationRestoreProfile.current=profileRef.current;
     setTabState(next);
+    if(next==='Automation')void refresh(profileRef.current,true).catch(error=>setError(String(error)));
   }
 
-  async function refresh(id=profileId) {
+  async function refresh(id=profileId, includeDailySubmissionCount=contentTab==='Automation') {
     const profileListRequest=++profileListSequence.current;
     const countsRequest=id===profileRef.current?++automationCountsSequence.current:null;
     if(countsRequest!==null)setAutomationCounts(null);
@@ -709,11 +710,12 @@ function App() {
     setCompanyRequestsLoading(true);
     try {
       const suffix = id ? `?profile_id=${encodeURIComponent(id)}` : '';
-      const [p,a,s,o,sp,cs,dr,sc,automation] = await Promise.all([api<{profiles:Profile[]}>('/profiles'),api<{applications:Application[];pending_count:number}>('/applications'+suffix),api<{sources:Source[]}>('/sources'),api<{operations:Operation[];queue_depth:AutomationQueueDepth}>('/operations'+suffix),id?api<{search_profiles:SearchProfile[]}>('/search-profiles'+suffix):Promise.resolve({search_profiles:[]} as {search_profiles:SearchProfile[]}),api<{company_sources:CompanySourceView[]}>('/company-sources/view'+suffix),api<{requests:DiscoveryRequest[]}>('/company-discovery/requests',id?{headers:{'X-Profile-ID':id}}:undefined),id?api<{candidates:SourceCandidate[]}>('/source-candidates'+suffix):Promise.resolve({candidates:[]} as {candidates:SourceCandidate[]}),api<{external_submission_enabled:boolean;submission_limits:{hourly:number;daily:number;company:number}}>('/settings')]);
+      const dailySubmissionSuffix=includeDailySubmissionCount?`${suffix?'&':'?'}include_daily_submission_count=true`:'';
+      const [p,a,s,o,sp,cs,dr,sc,automation] = await Promise.all([api<{profiles:Profile[]}>('/profiles'),api<{applications:Application[];pending_count:number;daily_submission_count?:number|null}>('/applications'+suffix+dailySubmissionSuffix),api<{sources:Source[]}>('/sources'),api<{operations:Operation[];queue_depth:AutomationQueueDepth}>('/operations'+suffix),id?api<{search_profiles:SearchProfile[]}>('/search-profiles'+suffix):Promise.resolve({search_profiles:[]} as {search_profiles:SearchProfile[]}),api<{company_sources:CompanySourceView[]}>('/company-sources/view'+suffix),api<{requests:DiscoveryRequest[]}>('/company-discovery/requests',id?{headers:{'X-Profile-ID':id}}:undefined),id?api<{candidates:SourceCandidate[]}>('/source-candidates'+suffix):Promise.resolve({candidates:[]} as {candidates:SourceCandidate[]}),api<{external_submission_enabled:boolean;submission_limits:{hourly:number;daily:number;company:number}}>('/settings')]);
       setAutomationSettings(automation);
       if(companySequence===companySourcesSequence.current&&id===profileRef.current)setCompanySources(cs.company_sources);
       if(discoveryRequestReadbackIsCurrent(id,profileRef.current,companySequence,companySourcesSequence.current))setDiscoveryRequests(dr.requests);
-      if(profileListRequest===profileListSequence.current)setProfiles(p.profiles);setSources(s.sources);if(id===profileRef.current){setApps(a.applications);setOps(o.operations);if(countsRequest!==null&&countsRequest===automationCountsSequence.current)setAutomationCounts({profileId:id,queueDepth:o.queue_depth??null,pendingApplications:Number.isSafeInteger(a.pending_count)?a.pending_count:null});setOpsProfileId(id);setSearchProfiles(sp.search_profiles.map(search=>({...search,scheduler:search.criteria.scheduler??search.scheduler})));setSearchProfilesLoadedFor(id);clearSearchScheduleDrafts();setSourceCandidates(sc.candidates);
+      if(profileListRequest===profileListSequence.current)setProfiles(p.profiles);setSources(s.sources);if(id===profileRef.current){setApps(a.applications);setOps(o.operations);if(countsRequest!==null&&countsRequest===automationCountsSequence.current)setAutomationCounts({profileId:id,queueDepth:o.queue_depth??null,pendingApplications:Number.isSafeInteger(a.pending_count)?a.pending_count:null,dailySubmissionCount:typeof a.daily_submission_count==='number'&&Number.isSafeInteger(a.daily_submission_count)&&a.daily_submission_count>=0?a.daily_submission_count:null});setOpsProfileId(id);setSearchProfiles(sp.search_profiles.map(search=>({...search,scheduler:search.criteria.scheduler??search.scheduler})));setSearchProfilesLoadedFor(id);clearSearchScheduleDrafts();setSourceCandidates(sc.candidates);
         if(restoreClaim&&pendingApplicationRestore.current===restoreClaim&&navigation===navigationSequence.current&&applicationRestoreProfile.current!==id){
           const summary=a.applications.find(row=>row.id===restoreApplication);
           if(summary){setTabState('Applications');await showApp(restoreApplication!,summary,false);}
@@ -2520,6 +2522,7 @@ function App() {
         schedulerReady={ready?.checks.scheduler??null}
         queueDepth={automationCounts?.profileId===profileId?automationCounts.queueDepth:null}
         pendingApplications={automationCounts?.profileId===profileId?automationCounts.pendingApplications:null}
+        dailySubmissionCount={automationCounts?.profileId===profileId?automationCounts.dailySubmissionCount:null}
         countScope={profileId?'selected profile':'whole workspace'}
         externalSubmissionEnabled={automationSettings?.external_submission_enabled??null}
         limits={automationSettings?{hourly:automationSettings.submission_limits.hourly,daily:automationSettings.submission_limits.daily,company:automationSettings.submission_limits.company}:null}
