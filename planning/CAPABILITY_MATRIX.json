@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T13:29:09Z",
+  "timestamp": "2026-12-13T13:36:46Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2388,12 +2388,13 @@
     },
     {
       "requirement_id": "MJ-REQ-183",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-09-30-user-testing.md",
-        "docs/evidence/2026-10-07-dead-letter-queue.json"
+        "docs/evidence/2026-10-07-dead-letter-queue.json",
+        "docs/evidence/2026-12-13-mj-req-183-worker-health.json"
       ],
-      "note": "Scoped local user-testing behavior verified; broader source/UI/document/product clauses remain open Activity now exposes profile-scoped dead-letter depth/reason; full worker health and source diagnostics remain open.",
+      "note": "Protected worker-health verification covers all five displayed metrics and stale detection, including missing worker details with an existing registration.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"

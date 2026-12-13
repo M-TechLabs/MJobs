@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T13:36:46Z",
+  "requirement_id": "MJ-REQ-183",
+  "issue": 184,
+  "result": "PASS",
+  "source_pr": 1335,
+  "tested": {
+    "revision": "85a3b2279c0bcaabb35a36a88ca33493e4187067",
+    "protected_revision": "cc4ac6ccba9e30ba73804d9e088d23ca33cdf977",
+    "tree": "7e4bc61a6b3ac56d8d662160769dfbf988004a0a",
+    "runs": [
+      {
+        "command": "python -m pytest -q tests/unit/test_runtime_health.py tests/unit/test_worker_health_readonly.py tests/integration/test_runtime_readiness_api.py",
+        "revision": "50ea0624c0c29afefb66979e72fe9632ece37482",
+        "tests": 13,
+        "subtests": 2,
+        "junit_sha256": "5D51E61523490B0FCC7765D853F39B91E89293A4F9BA85CBD4A7EFEE98FDD174"
+      },
+      {
+        "command": "node node_modules/vitest/vitest.mjs run --reporter=junit src/worker-health.test.tsx",
+        "tests": 4,
+        "subtests": 0,
+        "junit_sha256": "D743C551FC15360F3B636BDB26776C21B3631DDD734E7E8E9E2B7C9D491B80E7"
+      }
+    ],
+    "source_sha256": {
+      "services/runtime_health.py": "1968D24830A5FD6FEE8903B0DFAEF0A45C168B451FB02E5B41C0EFAF4D82575A",
+      "apps/api/runtime_routes.py": "8106C95D109902C538C4DF20EF843F74B9F6572CEB3927678BF489664ACF6174",
+      "apps/web/src/worker-health.tsx": "46B07B1593E6C77C609DC52CD26908B168060D9B2FE0A2921E59DACDEFF98C25",
+      "apps/web/src/worker-health.test.tsx": "515E5451EF45ADE529917B365D776FE0BE11D65E258F3963B6D9692A2B355074",
+      "tests/unit/test_worker_health_readonly.py": "F337B06C7D68CAFE6EB3EF13B8ABE509CF890DD637CDBDA5560FF8EFB19A3578",
+      "tests/unit/test_runtime_health.py": "0877B70FF9A7789DF53BB969EC3C3E2EE956DE5761CDFE8E896158367DDA02BE",
+      "tests/integration/test_runtime_readiness_api.py": "E2CBFC96FB03CA9D2F9A300CEA4DA984A3ACF8D3FC5A2C0CDFA77249CDE4B54C",
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980"
+    },
+    "protected_tree": "2db70a7884bc0e1e1f81ce87fa17ec48208eec0e",
+    "verified_non_executable_differences": [
+      "docs/PROGRESS_CARD.json",
+      "docs/PROGRESS_CARD.svg",
+      "docs/PROGRESS_DASHBOARD.md",
+      "docs/evidence/2026-12-13-mj-req-186-jobs-screen.json",
+      "docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json",
+      "planning/CAPABILITY_MATRIX.json",
+      "planning/IMPLEMENTATION_STATE.json",
+      "planning/PR_QUEUE.json",
+      "planning/REQUIREMENT_INDEX.json"
+    ]
+  },
+  "criteria": [
+    "Show worker heartbeats, running tasks, queue depth, failed tasks and average duration.",
+    "Report workers with stale or missing heartbeats, including workers whose registry entry persists after their detail hash expires.",
+    "Leave heartbeats and queue membership unknown when the backing worker hash is missing.",
+    "Keep runtime observation read-only and expose sanitized status through the worker-health API."
+  ],
+  "review": "Independent local review verified the two backend paths and private test receipt. Coordinator checked the focused UI assertion, both JUnit hashes, provenance and replay equivalence across docs-only changes.",
+  "scope": "Local tests use fake Redis observation, a mounted API fixture and a Worker Health component fixture. No live Redis, hosted check or deployed application was used.",
+  "additional_verification": {
+    "replay_revision": "dab140ca2875ecfa016f3f1daf360a7725a07a8a",
+    "node_version": "24.24.0",
+    "node_sha256": "48D1892809AC34D21AED7B21B3FBF6D6A4273B34A6637215E02F2D8FCEFCB38E",
+    "backend_baseline": "Focused fake regression reproduced an omitted stale row before the fix."
+  }
+}
