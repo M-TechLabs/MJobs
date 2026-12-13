@@ -280,15 +280,24 @@ class MonitoredRediscoveryPostgresTests(unittest.TestCase):
                 probed = True
                 contender = Store(self.url)
                 try:
-                    with contender.engine.begin() as other:
-                        with self.assertRaises(OperationalError):
-                            other.execute(select(m.company_sources.c.id).where(
-                                m.company_sources.c.id == self.primary_source["id"]
-                            ).with_for_update(nowait=True)).one()
-                        with self.assertRaises(OperationalError):
-                            other.execute(select(m.company_source_monitoring.c.source_id).where(
-                                m.company_source_monitoring.c.source_id == self.primary_source["id"]
-                            ).with_for_update(nowait=True)).one()
+                    probes = (
+                        select(m.company_sources.c.id).where(
+                            m.company_sources.c.id == self.primary_source["id"]
+                        ).with_for_update(nowait=True),
+                        select(m.company_source_monitoring.c.source_id).where(
+                            m.company_source_monitoring.c.source_id == self.primary_source["id"]
+                        ).with_for_update(nowait=True),
+                    )
+                    for probe in probes:
+                        # NOWAIT aborts the current PostgreSQL transaction. Give
+                        # each row-lock assertion its own rollback boundary so
+                        # the next probe observes its own lock result (55P03).
+                        with self.assertRaises(OperationalError) as raised:
+                            with contender.engine.begin() as other:
+                                other.execute(probe).one()
+                        self.assertEqual(
+                            getattr(raised.exception.orig, "sqlstate", None), "55P03"
+                        )
                 finally:
                     contender.engine.dispose()
             return resolve_public_company(
@@ -315,6 +324,13 @@ class MonitoredRediscoveryPostgresTests(unittest.TestCase):
                 changed = True
                 other_company = "other-company"
                 with self.store.engine.begin() as connection:
+                    # Revoke only this test's original proof; then establish a
+                    # single, different verified owner in its own committed
+                    # transaction below.
+                    connection.execute(update(m.company_domains).where(
+                        m.company_domains.c.company_id == self.company_id,
+                        m.company_domains.c.domain == "monitored.example",
+                    ).values(verified=False))
                     upsert(connection, m.companies, dict(
                         id=other_company, name="Other Employer", domain=""))
                 record_company_domain(
@@ -323,6 +339,15 @@ class MonitoredRediscoveryPostgresTests(unittest.TestCase):
                     "monitored.example",
                     "VERIFIED_EXISTING_DOMAIN",
                     ["verified-other-owner"],
+                )
+                with self.store.engine.connect() as connection:
+                    authorities = connection.execute(select(m.company_domains).where(
+                        m.company_domains.c.domain == "monitored.example",
+                        m.company_domains.c.verified.is_(True),
+                    )).mappings().all()
+                self.assertEqual(
+                    [(row["company_id"], row["evidence"]) for row in authorities],
+                    [(other_company, ["verified-other-owner"])],
                 )
             return base_fetch(url, deadline)
 
