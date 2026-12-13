@@ -72,6 +72,48 @@ class LegalQuestionPreflightTests(unittest.TestCase):
         self.assertNotIn(authorization, str(authorization_result))
         self.assertNotIn(sponsorship, str(sponsorship_result))
 
+    def test_exact_salary_expectations_mapping_is_supported_without_echo(self):
+        salary = "USD 90000-110000 annually"
+        profile = self.profile()
+        profile["preferences"]["salary_expectations"] = salary
+
+        result = self.evaluate(profile, question(
+            "What are your salary expectations?", "preferences.salary_expectations",
+            "salary-expectations"))
+
+        self.assertEqual(result["result"], "PASS")
+        self.assertEqual(result["mappings"][0]["profile_paths"],
+                         ["preferences.salary_expectations"])
+        self.assertNotIn(salary, str(result))
+
+    def test_salary_expectations_mapping_fails_closed_for_unsupported_or_unusable_values(self):
+        prompt = "What are your salary expectations?"
+        cases = (
+            ("What are your salary expectations and are you eligible for bonus?",
+             "USD 90000-110000 annually"),
+            (prompt, ""),
+            (prompt, "not sure"),
+        )
+        for label, value in cases:
+            profile = self.profile()
+            profile["preferences"]["salary_expectations"] = value
+            with self.subTest(label=label, value=value):
+                result = self.evaluate(profile, question(
+                    label, "preferences.salary_expectations", "salary-expectations"))
+                self.assertEqual(result["result"], "UNKNOWN")
+                self.assertEqual(result["mappings"], [])
+                if value:
+                    self.assertNotIn(value, str(result))
+
+        profile = self.profile()
+        profile["preferences"]["salary_expectations"] = "USD 90000-110000 annually"
+        mismapped = self.evaluate(profile, question(
+            "What is your desired compensation?", "preferences.salary_expectations",
+            "unsupported-salary-prompt"))
+        self.assertEqual(mismapped["result"], "UNKNOWN")
+        self.assertEqual(mismapped["mappings"], [])
+        self.assertNotIn(profile["preferences"]["salary_expectations"], str(mismapped))
+
     def test_missing_or_ambiguous_values_remain_unknown(self):
         item = question("Are you authorized to work in the United States?",
                         "preferences.work_authorization")
