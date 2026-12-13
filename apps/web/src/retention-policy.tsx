@@ -45,6 +45,8 @@ const CATEGORY_LABELS: Record<string, string> = {
   ROTATED_LOG: 'Rotated logs',
 };
 
+const CLEANUP_CONFIRMATION_LABEL = 'I understand cleanup applies only to operator-configured transient rules. File eligibility depends on the server-configured root and path guards.';
+
 const SAFE_ERROR_CODES = new Set<RetentionPolicyErrorCode>([
   'RETENTION_POLICY_INVALID_CONFIG',
   'RETENTION_POLICY_REVISION_CONFLICT',
@@ -177,6 +179,22 @@ export type RetentionPolicyEditorProps = {
   onReload: () => void;
 };
 
+function configuredCategorySummary(policy: RetentionPolicy): string {
+  const labels = policy.rules.map(rule =>
+    Object.hasOwn(CATEGORY_LABELS, rule.category) ? CATEGORY_LABELS[rule.category] : 'Configured transient category');
+  if (labels.length === 0) {
+    return 'No managed transient categories are currently configured for retention cleanup.';
+  }
+  const cleanupState = !policy.pruning_allowed
+    ? 'Scheduled cleanup is unavailable because server configuration does not permit pruning.'
+    : policy.requires_review
+      ? 'Scheduled cleanup remains off until these settings are reviewed and saved.'
+      : policy.enabled
+        ? 'Scheduled cleanup is enabled in saved settings for these rules only. Saving settings does not confirm that a background sweep has run.'
+        : 'Scheduled cleanup is off. Retention preview remains a dry run.';
+  return `This view lists operator-configured transient rules for ${labels.join(', ')}. These rules apply only within the server-configured root and file patterns. ${cleanupState}`;
+}
+
 export function RetentionPolicyEditor({
   policy,
   ages,
@@ -197,11 +215,11 @@ export function RetentionPolicyEditor({
 
   return <section className="panel" aria-labelledby="retention-policy-heading">
     <h2 id="retention-policy-heading">Retention settings</h2>
-    <p className="muted">Choose how long configured transient files are kept. Core application history is never eligible for cleanup.</p>
+    <p className="muted">Choose how long files covered by operator-configured transient retention rules are kept. Eligibility is limited to the server-configured root, file patterns, and path guards. This panel does not verify which files exist under that root.</p>
     <p role="status" aria-live="polite">
       {policy.enabled && policy.pruning_allowed
         ? 'Scheduled cleanup is enabled for configured transient data only.'
-        : 'Cleanup is off. Retention preview remains dry-run.'}
+        : 'Cleanup is off. Retention preview remains a dry run.'}
     </p>
     {policy.requires_review && <p role="status">Server configuration changed or has no saved consent. Review these defaults and save again to enable scheduled cleanup.</p>}
     <label>
@@ -235,14 +253,26 @@ export function RetentionPolicyEditor({
     <label>
       <input
         type="checkbox"
-        aria-label="I understand cleanup applies only to configured transient data and never to application history."
+        aria-label={CLEANUP_CONFIRMATION_LABEL}
         checked={confirmed}
         disabled={saving}
         onChange={event => onConfirmedChange(event.currentTarget.checked)}
       />
-      I understand cleanup applies only to configured transient data and never to application history.
+      {CLEANUP_CONFIRMATION_LABEL}
     </label>
     <p className="muted">Only server-configured managed categories are eligible. Their locations and file patterns are controlled by the server.</p>
+    <div className="fact" role="group" aria-labelledby="retention-privacy-disclosure-heading">
+      <h3 id="retention-privacy-disclosure-heading">Data storage, external transfers, and secret handling</h3>
+      <p>
+        <strong>Workspace files and application records.</strong> Workspace files such as generated documents and transient artifacts use the configured workspace root. Application records use the configured database, which your deployment can host locally or remotely. {configuredCategorySummary(policy)} Actual retention eligibility depends on the server-configured root, path guards, and rules. This view shows the configured rules. The server determines which files match when it evaluates those rules.
+      </p>
+      <p>
+        <strong>External transfers.</strong> Viewing or saving retention settings uses the MJobs settings API. Whether data leaves the local workspace depends on your active deployment and integration settings. Examples include optional remote AI providers, mailbox verification, or external job sources when configured and triggered. Local retention settings apply only to files covered by the configured transient rules.
+      </p>
+      <p>
+        <strong>Secrets and sessions.</strong> Saved credentials and tokens use server-side encrypted storage controls. Transient-rule validation rejects paths containing protected names such as "tokens" and "sessions".
+      </p>
+    </div>
     {errorMessage && <div role="alert">
       <p>{errorMessage}</p>
       {(errorCode === 'RETENTION_POLICY_REVISION_CONFLICT' || errorCode === 'RETENTION_POLICY_CONFIG_CHANGED') && <button type="button" onClick={onReload} disabled={saving}>Reload settings</button>}
@@ -321,7 +351,7 @@ export function RetentionPolicyControls({ fetcher = globalThis.fetch, onSaveStat
       setConfirmed(false);
       setStatusMessage(updated.enabled
         ? 'Retention settings saved. Scheduled cleanup is enabled for configured transient data only.'
-        : 'Retention settings saved. Cleanup remains off and preview remains dry-run.');
+        : 'Retention settings saved. Cleanup remains off and preview remains a dry run.');
     } catch (error) {
       if (controller.signal.aborted || scope.current !== controller) return;
       setErrorCode(error instanceof RetentionPolicyRequestError ? error.code : 'RETENTION_POLICY_READ_FAILED');

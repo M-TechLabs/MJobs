@@ -144,7 +144,7 @@ describe('retention policy controls', () => {
     const inputs = findElements<React.ReactElement<React.InputHTMLAttributes<HTMLInputElement>>>(view, element => element.type === 'input');
     const age = inputs.find(element => element.props['aria-label'] === 'Maximum age for Debug screenshots');
     const enabled = inputs.find(element => element.props['aria-label'] === 'Enable scheduled cleanup');
-    const confirmation = inputs.find(element => element.props['aria-label'] === 'I understand cleanup applies only to configured transient data and never to application history.');
+    const confirmation = inputs.find(element => element.props['aria-label'] === 'I understand cleanup applies only to operator-configured transient rules. File eligibility depends on the server-configured root and path guards.');
     const save = findElements<React.ReactElement<{ onClick?: () => void }>>(view, element => element.type === 'button' && (element.props as { children?: React.ReactNode }).children === 'Save retention settings')[0];
 
     expect(age?.props.min).toBe(1);
@@ -161,7 +161,9 @@ describe('retention policy controls', () => {
 
     const html = renderToStaticMarkup(view);
     expect(html).toContain('role="status"');
-    expect(html).toContain('Core application history is never eligible for cleanup.');
+    expect(html).toContain('Choose how long files covered by operator-configured transient retention rules are kept.');
+    expect(html).toContain('I understand cleanup applies only to operator-configured transient rules. File eligibility depends on the server-configured root and path guards.');
+    expect(html).not.toContain('Core application history is never eligible for cleanup.');
     expect(html).not.toMatch(/run now|delete now|cleanup now/i);
     expect(html).not.toContain('debug-images');
   });
@@ -184,7 +186,7 @@ describe('retention policy controls', () => {
     const checkbox = findElements<React.ReactElement<React.InputHTMLAttributes<HTMLInputElement>>>(view, element => element.type === 'input')
       .find(element => element.props['aria-label'] === 'Enable scheduled cleanup');
     const confirmation = findElements<React.ReactElement<React.InputHTMLAttributes<HTMLInputElement>>>(view, element => element.type === 'input')
-      .find(element => element.props['aria-label'] === 'I understand cleanup applies only to configured transient data and never to application history.');
+      .find(element => element.props['aria-label'] === 'I understand cleanup applies only to operator-configured transient rules. File eligibility depends on the server-configured root and path guards.');
     const html = renderToStaticMarkup(<RetentionPolicyControls />);
 
     expect(checkbox?.props.disabled).toBe(true);
@@ -222,5 +224,81 @@ describe('retention policy controls', () => {
 
     expect(enabled?.props.disabled).toBe(true);
     expect(renderToStaticMarkup(view)).toContain('No managed transient categories are configured for cleanup.');
+  });
+
+  it('discloses local artifact storage, opt-in external transfers, and session/secret handling truthfully', () => {
+    const html = renderToStaticMarkup(<RetentionPolicyEditor
+      policy={policy}
+      ages={{ 'debug-images': 21, 'temporary-html': 14 }}
+      enabled={false}
+      confirmed={false}
+      errorCode={null}
+      saving={false}
+      onAgeChange={vi.fn()}
+      onEnabledChange={vi.fn()}
+      onConfirmedChange={vi.fn()}
+      onSave={vi.fn()}
+      onReload={vi.fn()}
+    />);
+
+    expect(html).toContain('Data storage, external transfers, and secret handling');
+    expect(html).toContain('Workspace files and application records.');
+    expect(html).toContain('Workspace files such as generated documents and transient artifacts use the configured workspace root.');
+    expect(html).toContain('Application records use the configured database, which your deployment can host locally or remotely.');
+    expect(html).toContain('This view lists operator-configured transient rules for Debug screenshots, Temporary HTML files. These rules apply only within the server-configured root and file patterns.');
+    expect(html).toContain('Scheduled cleanup remains off until these settings are reviewed and saved.');
+    expect(html).toContain('Actual retention eligibility depends on the server-configured root, path guards, and rules. This view shows the configured rules. The server determines which files match when it evaluates those rules.');
+    expect(html).toContain('External transfers.');
+    expect(html).toContain('Viewing or saving retention settings uses the MJobs settings API.');
+    expect(html).toContain('Whether data leaves the local workspace depends on your active deployment and integration settings.');
+    expect(html).toContain('Local retention settings apply only to files covered by the configured transient rules.');
+    expect(html).toContain('Secrets and sessions.');
+    expect(html).toContain('Saved credentials and tokens use server-side encrypted storage controls.');
+    expect(html).toContain('Transient-rule validation rejects paths containing protected names such as &quot;tokens&quot; and &quot;sessions&quot;.');
+    expect(html).not.toContain('Unconfigured local files and core application records are never eligible for cleanup here.');
+    expect(html).not.toContain('browser session paths are excluded from transient retention cleanup');
+    expect(html).not.toContain('debug-images');
+    expect(html).not.toMatch(/run now|delete now|cleanup now/i);
+  });
+
+  const policyStateCases: [string, RetentionPolicy, string][] = [
+    [
+      'enabled policy without review',
+      { ...policy, enabled: true, pruning_allowed: true, requires_review: false },
+      'Scheduled cleanup is enabled in saved settings for these rules only. Saving settings does not confirm that a background sweep has run.',
+    ],
+    [
+      'disabled policy without review',
+      { ...policy, enabled: false, pruning_allowed: true, requires_review: false },
+      'Scheduled cleanup is off. Retention preview remains a dry run.',
+    ],
+    [
+      'server pruning disabled',
+      { ...policy, enabled: false, pruning_allowed: false, requires_review: false },
+      'Scheduled cleanup is unavailable because server configuration does not permit pruning.',
+    ],
+    [
+      'no configured categories',
+      { ...policy, rules: [], enabled: false, pruning_allowed: true, requires_review: false },
+      'No managed transient categories are currently configured for retention cleanup.',
+    ],
+  ];
+
+  it.each(policyStateCases)('reflects supported settings truthfully for %s', (_label, variant, expectedText) => {
+    const html = renderToStaticMarkup(<RetentionPolicyEditor
+      policy={variant}
+      ages={{ 'debug-images': 21, 'temporary-html': 14 }}
+      enabled={variant.enabled}
+      confirmed={false}
+      errorCode={null}
+      saving={false}
+      onAgeChange={vi.fn()}
+      onEnabledChange={vi.fn()}
+      onConfirmedChange={vi.fn()}
+      onSave={vi.fn()}
+      onReload={vi.fn()}
+    />);
+
+    expect(html).toContain(expectedText);
   });
 });

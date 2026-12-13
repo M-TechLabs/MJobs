@@ -102,13 +102,35 @@ class RetentionPolicyBrowserTests(unittest.TestCase):
 
                         panel = page.get_by_role("region", name="Retention settings")
                         preview = page.get_by_role("region", name="Transient data retention")
+
+                        def assert_privacy_disclosure():
+                            disclosure = panel.get_by_role(
+                                "group", name="Data storage, external transfers, and secret handling")
+                            expect(disclosure).to_be_visible()
+                            expect(disclosure).to_contain_text(
+                                "This view lists operator-configured transient rules for Debug screenshots. "
+                                "These rules apply only within the server-configured root and file patterns.")
+                            expect(disclosure).to_contain_text(
+                                "The server determines which files match when it evaluates those rules.")
+                            expect(disclosure).to_contain_text(
+                                "Whether data leaves the local workspace depends on your active deployment and integration settings.")
+                            expect(disclosure).to_contain_text(
+                                "optional remote AI providers, mailbox verification, or external job sources when configured and triggered")
+                            expect(disclosure).to_contain_text(
+                                "Viewing or saving retention settings uses the MJobs settings API.")
+                            expect(disclosure).to_contain_text(
+                                "Transient-rule validation rejects paths containing protected names such as \"tokens\" and \"sessions\".")
+                            expect(disclosure).to_contain_text(
+                                "Application records use the configured database, which your deployment can host locally or remotely.")
+
+                        assert_privacy_disclosure()
                         expect(panel).to_contain_text("Maximum age")
                         enabled = panel.get_by_role("checkbox", name="Enable scheduled cleanup")
                         self.assertFalse(enabled.is_checked())
                         panel.get_by_role("spinbutton", name="Maximum age for Debug screenshots").fill("12")
                         enabled.check()
                         panel.get_by_role("checkbox", name=(
-                            "I understand cleanup applies only to configured transient data and never to application history."
+                            "I understand cleanup applies only to operator-configured transient rules. File eligibility depends on the server-configured root and path guards."
                         )).check()
 
                         with page.expect_response(lambda response:
@@ -138,13 +160,14 @@ class RetentionPolicyBrowserTests(unittest.TestCase):
                         self.assertTrue(reloaded_response.json()["enabled"])
                         self.assertEqual(reloaded_response.json()["rules"][0]["max_age_days"], 12)
                         panel = page.get_by_role("region", name="Retention settings")
+                        assert_privacy_disclosure()
                         expect(panel.get_by_role("checkbox", name="Enable scheduled cleanup")).to_be_checked()
                         expect(panel.get_by_role("spinbutton", name="Maximum age for Debug screenshots")).to_have_value("12")
                         self.assertTrue(stale.is_file(), "reload reads saved settings but does not clean files")
 
                         panel.get_by_role("checkbox", name="Enable scheduled cleanup").uncheck()
                         panel.get_by_role("checkbox", name=(
-                            "I understand cleanup applies only to configured transient data and never to application history."
+                            "I understand cleanup applies only to operator-configured transient rules. File eligibility depends on the server-configured root and path guards."
                         )).check()
                         with page.expect_response(lambda response:
                                 response.request.method == "PUT"
