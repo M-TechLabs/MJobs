@@ -12,12 +12,14 @@ from sqlalchemy import String, and_, cast, func, or_, select
 from packages.persistence import models as m
 from services.operations.progress import operation_progress_read_model
 from services.operations.profile_scope import operation_profile_scope
+from services.discovery.browser_diagnostic import browser_diagnostic_parent_hint
 
 
 _PUBLIC_FIELDS = (
     "operation_id", "operation_type", "entity_id", "job_id", "job_label", "state", "current_step",
     "progress", "started_at", "updated_at", "completed_at", "retry_count",
     "recovery_summary", "next_attempt_at", "preparation_priority", "error_category", "collection_budget",
+    "browser_diagnostic_available",
 )
 _EVENT_REFRESH_SECONDS = 2
 _EVENT_HEARTBEAT_SECONDS = 15
@@ -276,6 +278,8 @@ def _read_profile_progress(store, profile_id: str, limit: int):
         if isinstance(candidate, str) and candidate in associated_jobs:
             job_id = candidate
         public = operation_progress_read_model(row, job_id=job_id)
+        if browser_diagnostic_parent_hint(row, profile_id=profile_id):
+            public["browser_diagnostic_available"] = True
         if row.get("id") in budget_receipts:
             public["collection_budget"] = budget_receipts[row["id"]]
         if job_id is not None:

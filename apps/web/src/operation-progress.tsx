@@ -1,4 +1,6 @@
 import React from 'react';
+import type {DiagnosticRequest} from './browser-diagnostic-action';
+import {BrowserDiagnosticAction} from './browser-diagnostic-action';
 
 /** Safe projection of the proposed GET /operations response. Raw params and provider payloads are intentionally absent. */
 export type OperationProgressRecord = {
@@ -26,6 +28,7 @@ export type OperationProgressRecord = {
     pages_consumed: number;
     collection_result: { code: string; observed_count: number | null; tail_matches: boolean | null } | null;
   };
+  browser_diagnostic_available?: boolean;
 };
 
 export type OperationProgressProps = {
@@ -242,7 +245,7 @@ function preparationBasis(priority: NonNullable<OperationProgressRecord['prepara
   return 'Date evidence for the initial order is unknown.';
 }
 
-function OperationCard({ operation, jobLabels }: { operation: OperationProgressRecord; jobLabels?: Readonly<Record<string, string>> }) {
+function OperationCard({ operation, jobLabels, profileId, diagnosticRequest }: { operation: OperationProgressRecord; jobLabels?: Readonly<Record<string, string>>; profileId?: string; diagnosticRequest?:DiagnosticRequest }) {
   const priority = operation.operation_type === 'PREPARE' ? operation.preparation_priority : null;
   const priorityLabels = ['Highest', 'High', 'Normal', 'Deferred', 'Low', 'Unknown evidence'];
   const priorityValid = priority && Number.isInteger(priority.tier) && priority.tier >= 0 && priority.tier <= 5
@@ -302,10 +305,12 @@ function OperationCard({ operation, jobLabels }: { operation: OperationProgressR
       {budget.collection_result?.observed_count !== null && budget.collection_result
         && <p>Observed results: {budget.collection_result.observed_count}</p>}
     </section>}
+    {operation.browser_diagnostic_available === true && profileId
+      && operation.operation_type === 'DISCOVER' && <BrowserDiagnosticAction profileId={profileId} parentOperationId={operation.operation_id} request={diagnosticRequest} />}
   </article>;
 }
 
-export function OperationProgress({ operations, jobLabels, loading = false, error, recovered = false }: OperationProgressProps) {
+export function OperationProgress({ operations, jobLabels, loading = false, error, recovered = false, profileId, diagnosticRequest }: OperationProgressProps & {profileId?:string;diagnosticRequest?:DiagnosticRequest}) {
   return <section className="panel" aria-labelledby="operation-progress-title">
     <div className="toolbar">
       <div>
@@ -318,7 +323,7 @@ export function OperationProgress({ operations, jobLabels, loading = false, erro
     {!loading && !error && recovered && <p role="status">Saved operations were recovered. Their latest recorded state is shown below.</p>}
     {!loading && !error && operations.length === 0 && <p>No operations to show.</p>}
     {!loading && !error && operations.length > 0 && <div aria-label="Operation list">
-      {operations.map(operation => <OperationCard key={operation.operation_id} operation={operation} jobLabels={jobLabels} />)}
+      {operations.map(operation => <OperationCard key={operation.operation_id} operation={operation} jobLabels={jobLabels} profileId={profileId} diagnosticRequest={diagnosticRequest} />)}
     </div>}
   </section>;
 }

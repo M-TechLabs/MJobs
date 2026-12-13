@@ -3,6 +3,9 @@ from pathlib import Path
 from contextlib import ExitStack, contextmanager
 import json
 import os
+import re
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -18,6 +21,7 @@ import uvicorn
 
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
+from packages.domain.operation_errors import OPERATION_ERROR_CATEGORIES
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from tests.browser.test_agent_browser_run_budget_403 import (
@@ -667,6 +671,328 @@ class OperationProgressBrowserTests(unittest.TestCase):
                 self.assertFalse(any(
                     fixture_origin in url for _method, url in mounted.captured_requests
                 ))
+
+    @unittest.skipUnless(
+        os.environ.get("MJOBS_BROWSER_BUDGET_403_LIVE") == "1",
+        "set MJOBS_BROWSER_BUDGET_403_LIVE=1 only in a coordinated Chromium slot",
+    )
+    def test_activity_browser_diagnostic_runs_only_after_explicit_request(self):
+        """Mounted Activity reads a saved diagnostic; only Run diagnostic may queue one."""
+        with ExitStack() as cleanup:
+            root = Path(cleanup.enter_context(
+                tempfile.TemporaryDirectory(prefix="mjobs-activity-diagnostic-403-")))
+            store = Store(f"sqlite:///{(root / 'browser.db').as_posix()}")
+            cleanup.callback(store.engine.dispose)
+            store.migrate()
+            store.bind_workspace_mode("FIXTURE")
+            profile_id = "activity-diagnostic-fixture"
+            store.save_profile({**PROFILE, "id": profile_id,
+                                "name": "Synthetic Activity Diagnostic",
+                                "email": "activity-diagnostic@example.test"})
+            other_profile_id = "activity-diagnostic-other"
+            store.save_profile({**PROFILE, "id": other_profile_id,
+                                "name": "Synthetic Other Activity Profile",
+                                "email": "activity-diagnostic-other@example.test"})
+
+            fixture, fixture_origin = start_loopback_collection_fixture(cleanup)
+            fixture["root"] = build_jsonld_posting_html(
+                "activity-diagnostic-parent-1", fixture_origin,
+                title="Synthetic Activity Systems Engineer", next_href="/next",
+            )
+            fixture["next"] = build_jsonld_posting_html(
+                "activity-diagnostic-parent-2", fixture_origin,
+                title="Synthetic Activity Platform Engineer",
+            )
+            environment = {
+                "MJOBS_DATABASE_URL": store.url,
+                "MJOBS_OPERATION_MODE": "FIXTURE",
+                "MJOBS_OUTPUT_DIR": str(root / "outputs"),
+                "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+                "MJOBS_OPERATION_TIMEOUT": "30",
+                "MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({
+                    "activity-diagnostic-browser": fixture_origin,
+                }),
+            }
+
+            def snapshot_parent_and_products(parent_operation_id, source_id):
+                with store.engine.connect() as connection:
+                    parent = dict(connection.execute(select(m.operations).where(
+                        m.operations.c.id == parent_operation_id)).mappings().one())
+                    receipt = [dict(row) for row in connection.execute(select(m.audit).where(
+                        m.audit.c.entity_id == parent_operation_id,
+                        m.audit.c.action.in_(
+                            ("OPERATION_ATTEMPT_FINISHED", "OPERATION_DEAD_LETTERED"),
+                        ),
+                    )).mappings()]
+                    jobs = [dict(row) for row in connection.execute(
+                        select(m.jobs).order_by(m.jobs.c.id)).mappings()]
+                    postings = [dict(row) for row in connection.execute(
+                        select(m.postings).order_by(m.postings.c.id)).mappings()]
+                    source = dict(connection.execute(select(m.job_sources).where(
+                        m.job_sources.c.id == source_id)).mappings().one())
+                return parent, receipt, jobs, postings, source
+
+            with patch.dict(os.environ, environment):
+                source_id = configure_source(
+                    store, "activity-diagnostic-browser", provider="browser",
+                    request_timeout=4,
+                )
+                parent_request = {
+                    "profile_id": profile_id,
+                    "source_id": source_id,
+                    "request_id": "activity-diagnostic-parent",
+                    "max_pages": 2,
+                    "collection_contract": {
+                        "expected_count": 2,
+                        "tail_key": "id",
+                        "expected_tail": "activity-diagnostic-parent-2",
+                        "required_item_fields": ["id", "position", "company"],
+                    },
+                }
+                with TestClient(create_app(
+                        store, "http://127.0.0.1:1", root,
+                        "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
+                    admitted = client.post("/discovery", json=parent_request)
+                self.assertEqual(admitted.status_code, 202, admitted.text)
+                parent_id = admitted.json()["operation_id"]
+                self.assertEqual(execute_operation(parent_id)["status"], "COMPLETED")
+                self.assertEqual(fixture["requests"], {"/": 1, "/next": 1})
+                before = snapshot_parent_and_products(parent_id, source_id)
+
+                diagnostic_post_path = (
+                    f"/profiles/{profile_id}/collections/{parent_id}/diagnostic-reruns"
+                )
+                diagnostic_list_path = diagnostic_post_path
+                diagnostic_posts = []
+                with self._mounted_uvicorn(store, root) as origin, \
+                        self._mounted_browser(origin) as mounted:
+                    page = mounted.page
+                    page.on("request", lambda request: diagnostic_posts.append(request)
+                            if request.method == "POST" and
+                            urlsplit(request.url).path == diagnostic_post_path else None)
+                    page.goto(origin, wait_until="domcontentloaded")
+                    page.evaluate(
+                        "profileId => localStorage.setItem('mjobs-profile', profileId)",
+                        profile_id,
+                    )
+                    page.reload(wait_until="domcontentloaded")
+                    expect(page.get_by_label("Active profile", exact=True)).to_have_value(profile_id)
+                    self.assertEqual(diagnostic_posts, [], "mount/reload queued a diagnostic")
+
+                    navigate_to_tab(page, "Activity")
+                    diagnostic_panel = page.get_by_role(
+                        "region", name="Browser diagnostic", exact=True,
+                    )
+                    expect(diagnostic_panel).to_be_visible()
+                    self.assertEqual(diagnostic_posts, [], "first diagnostic inspection queued work")
+                    open_button = diagnostic_panel.get_by_role(
+                        "button", name="Browser diagnostic", exact=True,
+                    )
+                    with page.expect_response(lambda response:
+                            response.request.method == "GET" and
+                            urlsplit(response.url).path == diagnostic_list_path):
+                        open_button.click()
+                    run_button = diagnostic_panel.get_by_role(
+                        "button", name="Run diagnostic", exact=True,
+                    )
+                    expect(run_button).to_be_visible()
+                    self.assertEqual(diagnostic_posts, [],
+                                     "opening the diagnostic inspection queued work")
+                    self.assertEqual(fixture["requests"], {"/": 1, "/next": 1},
+                                     "opening the diagnostic inspection recollected postings")
+
+                    refresh_button = diagnostic_panel.get_by_role(
+                        "button", name="Refresh diagnostic", exact=True,
+                    )
+                    with page.expect_response(lambda response:
+                            response.request.method == "GET" and
+                            urlsplit(response.url).path == diagnostic_list_path):
+                        refresh_button.click()
+                    expect(run_button).to_be_visible()
+                    self.assertEqual(diagnostic_posts, [], "diagnostic refresh queued work")
+                    self.assertEqual(fixture["requests"], {"/": 1, "/next": 1},
+                                     "diagnostic refresh recollected postings")
+
+                    with page.expect_response(lambda response:
+                            response.request.method == "POST" and
+                            urlsplit(response.url).path == diagnostic_post_path) as posted:
+                        run_button.click()
+                    queued_response = posted.value
+                    self.assertEqual(queued_response.status, 202, queued_response.text())
+                    child_id = queued_response.json()["operation_id"]
+                    self.assertEqual(len(diagnostic_posts), 1)
+                    self.assertEqual(urlsplit(diagnostic_posts[0].url).netloc,
+                                     urlsplit(origin).netloc)
+                    payload = diagnostic_posts[0].post_data_json or {}
+                    self.assertNotIn("url", payload)
+                    self.assertNotIn("source_url", payload)
+                    self.assertNotIn(fixture_origin, str(payload))
+                    if "max_pages" in payload:
+                        self.assertEqual(payload["max_pages"], 2)
+                    self.assertRegex(
+                        child_id, r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+                    )
+                    worker_environment = {
+                        name: os.environ[name]
+                        for name in (
+                            "PATH", "SYSTEMROOT", "WINDIR", "USERPROFILE", "APPDATA",
+                            "LOCALAPPDATA", "PLAYWRIGHT_BROWSERS_PATH",
+                        )
+                        if os.environ.get(name)
+                    }
+                    worker_environment.update(environment)
+                    worker_environment.update({
+                        "TEMP": str(root),
+                        "TMP": str(root),
+                        "PYTHONUTF8": "1",
+                        "NO_PROXY": "127.0.0.1,localhost",
+                        "no_proxy": "127.0.0.1,localhost",
+                    })
+                    worker_code = '''import json, sys
+from packages.domain.operation_errors import OPERATION_ERROR_CATEGORIES, operation_error_category
+from workers.tasks import execute_operation
+result = execute_operation(sys.argv[1])
+status = result.get("status")
+if status not in {"COMPLETED", "BLOCKED", "FAILED", "CANCELLED", "DEAD_LETTERED", "DISCARDED", "ALREADY_CLAIMED_OR_CAPACITY"}:
+    status = "UNKNOWN"
+error = result.get("error_category")
+if error is None:
+    category = "NONE"
+else:
+    category = operation_error_category(error)
+    if category not in OPERATION_ERROR_CATEGORIES:
+        category = "UNCLASSIFIED"
+print(json.dumps({"status": status, "error_category": category}, sort_keys=True))
+'''
+                    try:
+                        worker_process = subprocess.run(
+                            [sys.executable, "-c", worker_code, child_id],
+                            cwd=ROOT,
+                            env=worker_environment,
+                            capture_output=True,
+                            text=True,
+                            timeout=90,
+                            check=False,
+                        )
+                    except subprocess.TimeoutExpired:
+                        self.fail(
+                            "diagnostic worker timed out; "
+                            "worker_status=TIMED_OUT error_category=WORKER_TIMEOUT"
+                        )
+                    if worker_process.returncode != 0:
+                        self.fail(
+                            "diagnostic worker process failed; "
+                            "worker_status=PROCESS_FAILED "
+                            "error_category=WORKER_PROCESS_FAILED"
+                        )
+                    try:
+                        worker_receipt = json.loads(
+                            worker_process.stdout.strip().splitlines()[-1]
+                        )
+                    except (IndexError, json.JSONDecodeError):
+                        self.fail(
+                            "diagnostic worker receipt was unreadable; "
+                            "worker_status=INVALID_RECEIPT "
+                            "error_category=WORKER_RECEIPT_INVALID"
+                        )
+                    if not isinstance(worker_receipt, dict):
+                        self.fail(
+                            "diagnostic worker receipt was invalid; "
+                            "worker_status=INVALID_RECEIPT "
+                            "error_category=WORKER_RECEIPT_INVALID"
+                        )
+                    worker_status = worker_receipt.get("status")
+                    if not isinstance(worker_status, str) or worker_status not in {
+                        "COMPLETED", "BLOCKED", "FAILED", "CANCELLED", "DEAD_LETTERED",
+                        "DISCARDED", "ALREADY_CLAIMED_OR_CAPACITY", "UNKNOWN",
+                    }:
+                        worker_status = "UNKNOWN"
+                    worker_error_category = worker_receipt.get("error_category")
+                    if (
+                        not isinstance(worker_error_category, str)
+                        or worker_error_category not in OPERATION_ERROR_CATEGORIES | {
+                            "NONE", "UNCLASSIFIED",
+                        }
+                    ):
+                        worker_error_category = "UNCLASSIFIED"
+                    self.assertEqual(
+                        worker_status, "COMPLETED",
+                        "diagnostic worker did not complete; "
+                        f"worker_status={worker_status} "
+                        f"error_category={worker_error_category}",
+                    )
+                    self.assertEqual(fixture["requests"], {"/": 2, "/next": 2})
+
+                    with page.expect_response(lambda response:
+                            response.request.method == "GET" and
+                            urlsplit(response.url).path == diagnostic_list_path):
+                        refresh_button.click()
+                    refreshed_article = diagnostic_panel.get_by_role(
+                        "article", name="Saved browser diagnostic", exact=True,
+                    )
+                    expect(refreshed_article).to_contain_text(
+                        re.compile(r"diagnostic finished\.", re.IGNORECASE))
+                    expect(refreshed_article).to_contain_text("Postings observed: 2")
+                    detail_response = page.request.get(
+                        f"{origin}/profiles/{profile_id}/diagnostic-reruns/{child_id}"
+                    )
+                    try:
+                        self.assertEqual(detail_response.status, 200, detail_response.text())
+                        detail = detail_response.json()
+                        self.assertEqual(detail["state"], "COMPLETED")
+                        self.assertEqual(detail["correctness"], "NOT_ESTABLISHED")
+                        self.assertEqual(detail["interpretation"],
+                                         "AGREEMENT_IS_NOT_CORRECTNESS")
+                        self.assertEqual(detail["diagnostic_result"]["budget"]["max_pages"], 2)
+                        self.assertEqual(detail["diagnostic_result"]["budget"]["pages_consumed"], 2)
+                        self.assertEqual(detail["diagnostic_result"]["counts"]["items_observed"], 2)
+                    finally:
+                        detail_response.dispose()
+
+                    page.reload(wait_until="domcontentloaded")
+                    expect(page.get_by_label("Active profile", exact=True)).to_have_value(profile_id)
+                    navigate_to_tab(page, "Activity")
+                    saved_panel = page.get_by_role(
+                        "region", name="Browser diagnostic", exact=True,
+                    )
+                    with page.expect_response(lambda response:
+                            response.request.method == "GET" and
+                            urlsplit(response.url).path == diagnostic_list_path):
+                        saved_panel.get_by_role(
+                            "button", name="Browser diagnostic", exact=True,
+                        ).click()
+                    saved_article = saved_panel.get_by_role(
+                        "article", name="Saved browser diagnostic", exact=True,
+                    )
+                    expect(saved_article).to_contain_text(
+                        re.compile(r"diagnostic finished\.", re.IGNORECASE))
+                    expect(saved_article).to_contain_text("Postings observed: 2")
+                    self.assertEqual(len(diagnostic_posts), 1,
+                                     "reloading or viewing the saved child queued another diagnostic")
+                    self.assertEqual(fixture["requests"], {"/": 2, "/next": 2},
+                                     "viewing the saved child recollected postings")
+
+                    other_events_path = (
+                        f"/profiles/{other_profile_id}/operations/progress/events"
+                    )
+                    with page.expect_response(lambda response:
+                            urlsplit(response.url).path == other_events_path):
+                        page.get_by_label("Active profile", exact=True).select_option(
+                            other_profile_id)
+                    expect(page.get_by_label("Active profile", exact=True)).to_have_value(
+                        other_profile_id)
+                    expect(page.get_by_role(
+                        "button", name="Browser diagnostic", exact=True)).to_have_count(0)
+                    expect(page.get_by_role(
+                        "button", name="Run diagnostic", exact=True)).to_have_count(0)
+                    self.assertEqual(len(diagnostic_posts), 1,
+                                     "switching profiles posted a diagnostic")
+                    self.assertEqual(fixture["requests"], {"/": 2, "/next": 2},
+                                     "switching profiles recollected postings")
+                    self.assertEqual(mounted.external_requests, [])
+                    self.assertEqual(mounted.page_errors, [])
+
+                self.assertEqual(snapshot_parent_and_products(parent_id, source_id), before)
 
 
 if __name__ == "__main__":

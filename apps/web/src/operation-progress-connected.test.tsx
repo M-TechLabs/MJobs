@@ -8,6 +8,15 @@ import type {OperationProgressRecord} from './operation-progress';
 const row = (state: string, id = 'operation-1'): OperationProgressRecord => ({
   operation_id: id, operation_type: 'DISCOVER', entity_id: 'profile-1', state,
 });
+const diagnosticChild=(state:string,extra:Record<string,unknown>={})=>({
+  operation_id:'diagnostic-1',operation_type:'BROWSER_COLLECTION_DIAGNOSTIC',profile_id:'profile-1',
+  parent_operation_id:'operation-1',state,...extra,
+});
+const diagnosticEnvelope=(diagnostics:unknown[],profileId='profile-1',parentOperationId='operation-1')=>({
+  profile_id:profileId,parent_operation_id:parentOperationId,diagnostics,
+});
+const queueResponse={operation_id:'operation-task:diagnostic-1',parent_operation_id:'operation-1',parent_attempt_count:1,
+  profile_id:'profile-1',source_id:'source-1',state:'QUEUED',max_pages:10,deduplicated:false};
 let container: HTMLDivElement;
 let root: Root;
 let mounted = false;
@@ -20,9 +29,10 @@ type ProgressStreamStub = {
 };
 
 async function render(profileId: string | null, request: (path: string) => Promise<{operations: OperationProgressRecord[]}>,
-  streamFactory?: (path: string) => ProgressStreamStub) {
+  streamFactory?: (path: string) => ProgressStreamStub,
+  diagnosticRequest?: (path:string,init?:RequestInit)=>Promise<unknown>) {
   await act(async () => root.render(<OperationProgressConnected profileId={profileId} request={request}
-    streamFactory={streamFactory}/>));
+    streamFactory={streamFactory} diagnosticRequest={diagnosticRequest}/>));
 }
 async function flush() { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); }
 async function advance(milliseconds: number) { await act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); }); }
@@ -30,6 +40,10 @@ async function clickRefresh() {
   const button = Array.from(container.querySelectorAll('button')).find(item => item.textContent === 'Refresh progress');
   expect(button).toBeDefined();
   await act(async () => button!.click());
+}
+async function clickText(text:string) {
+  const button=Array.from(container.querySelectorAll('button')).find(item=>item.textContent===text);
+  expect(button).toBeDefined();await act(async()=>button!.click());
 }
 async function unmount() {
   if (mounted) { await act(async () => root.unmount()); mounted = false; }
@@ -206,5 +220,159 @@ describe('connected saved operation progress', () => {
     await flush();
     expect(container.textContent).toContain('Entity: Unavailable');
     expect(container.textContent).not.toContain('Later role');
+  });
+
+  it('reads only on explicit click, posts only on Run, and reopens saved result on explicit refresh', async () => {
+    const diagnosticPath='/profiles/profile-1/collections/operation-1/diagnostic-reruns';
+    let finishPost!: (value:unknown)=>void;
+    const diagnosticRequest=vi.fn()
+      .mockResolvedValueOnce(diagnosticEnvelope([]))
+      .mockImplementationOnce(()=>new Promise(resolve=>{finishPost=resolve;}))
+      .mockResolvedValueOnce(diagnosticEnvelope([diagnosticChild('COMPLETED',{
+        diagnostic_result:{stop_reason:'OUTPUT_EMPTY',counts:{items_observed:0,normalized_valid:0,rejected:0,quarantined:0}},
+      })]));
+    const request=vi.fn().mockResolvedValue({operations:[{...row('FAILED'),browser_diagnostic_available:true}]});
+    await render('profile-1',request,undefined,diagnosticRequest);
+    await flush();
+    expect(diagnosticRequest).not.toHaveBeenCalled();
+    await clickText('Browser diagnostic');
+    await flush();
+    expect(diagnosticRequest).toHaveBeenCalledTimes(1);
+    expect(diagnosticRequest).toHaveBeenLastCalledWith(diagnosticPath);
+    expect(container.textContent).toContain('does not establish correctness');
+    expect(container.textContent).toContain('Run diagnostic');
+    const runButton=Array.from(container.querySelectorAll('button')).find(item=>item.textContent==='Run diagnostic');
+    expect(runButton).toBeDefined();
+    await act(async()=>{runButton!.click();runButton!.click();});
+    expect(diagnosticRequest).toHaveBeenCalledTimes(2);
+    expect(diagnosticRequest).toHaveBeenLastCalledWith(diagnosticPath,{method:'POST'});
+    await act(async()=>finishPost(queueResponse));
+    expect(container.textContent).toContain('queued');
+    expect(diagnosticRequest).toHaveBeenCalledTimes(2);
+    await clickText('Refresh diagnostic');
+    await flush();
+    expect(diagnosticRequest).toHaveBeenCalledTimes(3);
+    expect(container.textContent).toContain('finished');
+    expect(container.textContent).toContain('Postings observed: 0');
+    expect(container.textContent).toContain('Source returned no postings');
+    await advance(60000);
+    expect(diagnosticRequest).toHaveBeenCalledTimes(3);
+  });
+
+  it('encodes a contract-valid profile ID with spaces for diagnostic GET and explicit POST', async () => {
+    const profileId='profile one';
+    const diagnosticPath='/profiles/profile%20one/collections/operation-1/diagnostic-reruns';
+    const diagnosticRequest=vi.fn()
+      .mockResolvedValueOnce(diagnosticEnvelope([],profileId))
+      .mockResolvedValueOnce({...queueResponse,profile_id:profileId});
+    const progressRequest=vi.fn().mockResolvedValue({operations:[{
+      ...row('FAILED'),entity_id:profileId,browser_diagnostic_available:true,
+    }]});
+    await render(profileId,progressRequest,undefined,diagnosticRequest);
+    await flush();
+    expect(progressRequest).toHaveBeenCalledWith('/profiles/profile%20one/operations/progress');
+    await clickText('Browser diagnostic');
+    await flush();
+    expect(diagnosticRequest).toHaveBeenLastCalledWith(diagnosticPath);
+    await clickText('Run diagnostic');
+    await flush();
+    expect(diagnosticRequest).toHaveBeenLastCalledWith(diagnosticPath,{method:'POST'});
+    expect(diagnosticRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['.','..','profile/name','profile\\name'])('does not request diagnostics for unsafe profile path %s', async profileId => {
+    const diagnosticRequest=vi.fn();
+    const progressRequest=vi.fn().mockResolvedValue({operations:[{
+      ...row('FAILED'),entity_id:profileId,browser_diagnostic_available:true,
+    }]});
+    await render(profileId,progressRequest,undefined,diagnosticRequest);
+    await flush();
+    await clickText('Browser diagnostic');
+    expect(diagnosticRequest).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late diagnostic response after a profile switch', async () => {
+    let finish!: (value:unknown)=>void;
+    const diagnosticRequest=vi.fn(()=>new Promise(resolve=>{finish=resolve;}));
+    const request=vi.fn((path:string)=>Promise.resolve({operations:[{...row('FAILED'),entity_id:path.includes('profile-1')?'profile-1':'profile-2',browser_diagnostic_available:true}]}));
+    await render('profile-1',request,undefined,diagnosticRequest);
+    await flush();
+    await clickText('Browser diagnostic');
+    await render('profile-2',request,undefined,diagnosticRequest);
+    await flush();
+    await act(async()=>finish(diagnosticEnvelope([diagnosticChild('FAILED',{operation_id:'leak'})])));
+    expect(container.textContent).not.toContain('FAILED');
+    expect(container.textContent).toContain('Browser diagnostic');
+  });
+
+  it('keeps conflict details private and renders only saved refusal codes', async () => {
+    const diagnosticRequest=vi.fn()
+      .mockResolvedValueOnce(diagnosticEnvelope([]))
+      .mockRejectedValueOnce({detail:{code:'BROWSER_DIAGNOSTIC_REQUEST_CONFLICT',message:'PRIVATE DETAIL'}})
+      .mockResolvedValueOnce(diagnosticEnvelope([diagnosticChild('BLOCKED',{refusal_reason:'SOURCE_CHANGED'})]));
+    const request=vi.fn().mockResolvedValue({operations:[{...row('FAILED'),browser_diagnostic_available:true}]});
+    await render('profile-1',request,undefined,diagnosticRequest);
+    await flush();
+    await clickText('Browser diagnostic');
+    await flush();
+    await clickText('Run diagnostic');
+    await flush();
+    expect(container.textContent).not.toContain('PRIVATE DETAIL');
+    expect(container.textContent).not.toContain('BROWSER_DIAGNOSTIC_REQUEST_CONFLICT');
+    await clickText('Refresh diagnostic');
+    await flush();
+    expect(container.textContent).toContain('blocked');
+    expect(container.textContent).toContain('Source changed');
+  });
+
+  it.each([
+    ['missing envelope', {diagnostics:[]}],
+    ['foreign profile', diagnosticEnvelope([],'profile-other')],
+    ['foreign parent', diagnosticEnvelope([],'profile-1','parent-other')],
+    ['malformed diagnostics', diagnosticEnvelope('not-an-array' as unknown as unknown[])],
+    ['foreign child scope', diagnosticEnvelope([diagnosticChild('QUEUED',{parent_operation_id:'parent-other'})])],
+    ['wrong diagnostic kind', diagnosticEnvelope([diagnosticChild('QUEUED',{operation_type:'DISCOVER'})])],
+  ])('does not offer Run for %s GET results', async (_name,value) => {
+    const diagnosticRequest=vi.fn().mockResolvedValue(value);
+    const request=vi.fn().mockResolvedValue({operations:[{...row('FAILED'),browser_diagnostic_available:true}]});
+    await render('profile-1',request,undefined,diagnosticRequest);
+    await flush();
+    await clickText('Browser diagnostic');
+    await flush();
+    expect(container.textContent).toContain('status could not be confirmed');
+    expect(container.textContent).not.toContain('Run diagnostic');
+    expect(diagnosticRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains saved rows and hides Run when a scoped refresh fails', async () => {
+    const diagnosticRequest=vi.fn().mockResolvedValueOnce(diagnosticEnvelope([diagnosticChild('QUEUED')]))
+      .mockResolvedValueOnce(diagnosticEnvelope([],'profile-other'));
+    const request=vi.fn().mockResolvedValue({operations:[{...row('FAILED'),browser_diagnostic_available:true}]});
+    await render('profile-1',request,undefined,diagnosticRequest);
+    await flush();
+    await clickText('Browser diagnostic');
+    await flush();
+    expect(container.textContent).toContain('Diagnostic queued');
+    await clickText('Refresh diagnostic');
+    await flush();
+    expect(container.textContent).toContain('Diagnostic queued');
+    expect(container.textContent).toContain('status could not be confirmed');
+    expect(container.textContent).not.toContain('Run diagnostic');
+  });
+
+  it('rejects incomplete POST responses without inventing a child state or id', async () => {
+    const diagnosticRequest=vi.fn().mockResolvedValueOnce(diagnosticEnvelope([]))
+      .mockResolvedValueOnce({operation_id:'diagnostic-1',profile_id:'profile-1',parent_operation_id:'operation-1'});
+    const request=vi.fn().mockResolvedValue({operations:[{...row('FAILED'),browser_diagnostic_available:true}]});
+    await render('profile-1',request,undefined,diagnosticRequest);
+    await flush();
+    await clickText('Browser diagnostic');
+    await flush();
+    await clickText('Run diagnostic');
+    await flush();
+    expect(container.textContent).toContain('status could not be confirmed');
+    expect(container.textContent).not.toContain('Diagnostic queued');
+    expect(container.textContent).not.toContain('Run diagnostic');
+    expect(diagnosticRequest).toHaveBeenCalledTimes(2);
   });
 });

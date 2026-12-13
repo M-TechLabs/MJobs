@@ -1,6 +1,7 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {api} from './api';
 import {OperationProgress,type OperationProgressRecord} from './operation-progress';
+import type {DiagnosticRequest} from './browser-diagnostic-action';
 
 type ProgressResponse={operations:OperationProgressRecord[]};
 type ProgressRequest=(path:string)=>Promise<ProgressResponse>;
@@ -17,16 +18,16 @@ const defaultProgressStreamFactory:ProgressStreamFactory=path=>
 const POLL_INTERVAL_MS=2000;
 const MAX_ERROR_BACKOFF_MS=30000;
 const ACTIVE_STATES=new Set(['QUEUED','RUNNING','PENDING','RETRY_PENDING','RETRYING','SCHEDULED','WAITING','CANCEL_REQUESTED']);
-type ProgressProps={profileId:string|null;request?:ProgressRequest;streamFactory?:ProgressStreamFactory};
+type ProgressProps={profileId:string|null;request?:ProgressRequest;streamFactory?:ProgressStreamFactory;diagnosticRequest?:DiagnosticRequest};
 export function OperationProgressConnected({profileId,request=defaultProgressRequest,
-  streamFactory=defaultProgressStreamFactory}:ProgressProps){
+  streamFactory=defaultProgressStreamFactory,diagnosticRequest}:ProgressProps){
   // A profile switch immediately unmounts its previous view. Track outstanding
   // reads by scope so a delayed old response cannot block a different profile.
   const requestsInFlight=useRef(new Set<string>());
   return <ProfileProgress key={profileId===null?'none':JSON.stringify(profileId)} profileId={profileId}
-    request={request} streamFactory={streamFactory} requestsInFlight={requestsInFlight.current}/>;
+    request={request} streamFactory={streamFactory} diagnosticRequest={diagnosticRequest} requestsInFlight={requestsInFlight.current}/>;
 }
-function ProfileProgress({profileId,request,streamFactory,requestsInFlight}:{profileId:string|null;request:ProgressRequest;streamFactory:ProgressStreamFactory;requestsInFlight:Set<string>}){
+function ProfileProgress({profileId,request,streamFactory,diagnosticRequest,requestsInFlight}:{profileId:string|null;request:ProgressRequest;streamFactory:ProgressStreamFactory;diagnosticRequest?:DiagnosticRequest;requestsInFlight:Set<string>}){
   const [generation,setGeneration]=useState(0);
   const [state,setState]=useState<{loading:boolean;error:boolean;operations:OperationProgressRecord[]}>({loading:false,error:false,operations:[]});
   const refresh=useCallback(()=>setGeneration(value=>value+1),[]);
@@ -104,6 +105,6 @@ function ProfileProgress({profileId,request,streamFactory,requestsInFlight}:{pro
   },[profileId,generation,request,streamFactory,requestsInFlight]);
   return <section className="panel" aria-label="Saved operation progress">
     <div className="toolbar"><h2>Saved operation progress</h2><button type="button" className="quiet" onClick={refresh} disabled={!profileId}>Refresh progress</button></div>
-    {!profileId?<p>Select a profile to view saved operations.</p>:<><OperationProgress operations={state.operations} loading={state.loading} error={state.error&&state.operations.length===0} recovered/>{state.error&&state.operations.length>0&&<p role="alert">The latest progress could not be refreshed. Showing saved progress and retrying automatically.</p>}</>}
+    {!profileId?<p>Select a profile to view saved operations.</p>:<><OperationProgress profileId={profileId} diagnosticRequest={diagnosticRequest} operations={state.operations} loading={state.loading} error={state.error&&state.operations.length===0} recovered/>{state.error&&state.operations.length>0&&<p role="alert">The latest progress could not be refreshed. Showing saved progress and retrying automatically.</p>}</>}
   </section>;
 }

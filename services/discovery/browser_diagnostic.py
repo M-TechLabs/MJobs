@@ -286,6 +286,30 @@ def _parse_binding(binding: object) -> tuple[str, str] | None:
     return digest, db_digest
 
 
+def browser_diagnostic_parent_hint(operation: Mapping, *, profile_id: str) -> bool:
+    """Return a UI hint for a profile-owned, attempted terminal bound DISCOVER.
+
+    This intentionally validates only saved operation shape. Admission always
+    rechecks current profile/source state in ``queue_browser_collection_diagnostic``.
+    """
+    params = operation.get("params")
+    return bool(
+        operation.get("kind") == "DISCOVER"
+        and operation.get("entity_id") == profile_id
+        and operation.get("state") in TERMINAL_OPERATION_STATES
+        and operation.get("next_attempt_at") is None
+        and operation.get("lease_expires_at") is None
+        and type(operation.get("attempt_count")) is int
+        and operation.get("attempt_count", 0) >= 1
+        and isinstance(params, Mapping)
+        and isinstance(params.get("source_id"), str)
+        and bool(params.get("source_id"))
+        and type(params.get("max_pages")) is int
+        and 1 <= params.get("max_pages", 0) <= 100
+        and _parse_binding(params.get("browser_admission_binding")) is not None
+    )
+
+
 def validate_saved_search_for_source(
     connection,
     *,
