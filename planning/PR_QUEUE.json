@@ -2184,7 +2184,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-050-web-api-analytics",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting. Scope split on 2026-12-06: MJ-REQ-184 / issue #185 is tracked independently as MJ-PR-206 to keep the diagnostics UI review focused; remaining queued requirements unchanged."
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting. Scope split on 2026-12-06: MJ-REQ-184 / issue #185 is tracked independently as MJ-PR-206 to keep the diagnostics UI review focused; remaining queued requirements unchanged.\n\n2026-12-13: MJ-REQ-181 bounded scope verified in protected PR #1346. Requirement stays PARTIAL. Evidence docs/evidence/2026-12-13-verified-source-counts-and-pooling.json."
     },
     {
       "id": "MJ-PR-051",
@@ -3209,7 +3209,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-063-performance-learning-history",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-233 authored scope verified in protected PR #1302. Evidence docs/evidence/2026-12-13-mj-req-233-source-rate-bounds.json. Other queue requirements retain their own status."
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-233 authored scope verified in protected PR #1302. Evidence docs/evidence/2026-12-13-mj-req-233-source-rate-bounds.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-234 bounded scope verified in protected PR #1344. Requirement advances to PARTIAL. Evidence docs/evidence/2026-12-13-verified-source-counts-and-pooling.json."
     },
     {
       "id": "MJ-PR-064",

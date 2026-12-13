@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T14:29:51Z",
+  "timestamp": "2026-12-13T14:36:44Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2370,9 +2370,10 @@
       "requirement_id": "MJ-REQ-181",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-09-29-mock-spine.md"
+        "docs/evidence/2026-09-29-mock-spine.md",
+        "docs/evidence/2026-12-13-verified-source-counts-and-pooling.json"
       ],
-      "note": "Initial scoped behavior only; full requirement remains open",
+      "note": "Protected #1346 verifies persisted global new posting and duplicate counts with explicit unknown, snapshot time and retention on failure. Duration and ordinary next-run scheduling remain open.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
@@ -3031,9 +3032,11 @@
     },
     {
       "requirement_id": "MJ-REQ-234",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-13-verified-source-counts-and-pooling.json"
+      ],
+      "note": "Protected #1344 verifies stateless sequential Greenhouse connection reuse and exact cleanup on success and HTTP 503. Broader shared HTTP contract remains open.",
       "priority": "P2",
       "area": "performance_learning_history",
       "category": "major-feature"
