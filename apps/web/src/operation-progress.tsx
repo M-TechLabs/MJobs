@@ -19,6 +19,13 @@ export type OperationProgressRecord = {
   preparation_priority?: { tier: number; effective_tier: number; queue_priority: string;
     enqueued_at: string; aging_interval_seconds: number; basis: string;
     timestamp_source?: string; timestamp_kind?: string; timestamp_state?: string } | null;
+  collection_budget?: {
+    stop_reason: string;
+    budget_consumed_ms: number;
+    max_pages: number;
+    pages_consumed: number;
+    collection_result: { code: string; observed_count: number | null; tail_matches: boolean | null } | null;
+  };
 };
 
 export type OperationProgressProps = {
@@ -81,6 +88,85 @@ const SAFE_STEPS: Record<string, string> = {
   VALIDATING: 'Validating',
   WAITING_FOR_CAPACITY: 'Waiting for capacity',
 };
+
+const COLLECTION_STOPS: Record<string, string> = {
+  SUCCESS_ARTIFACT_VERIFIED: 'Collection finished with validated results',
+  OUTPUT_EMPTY: 'Collection stopped because the source returned no postings',
+  COMPLETED: 'Collection finished',
+  COUNT_MISMATCH: 'Collection stopped because the result count differed',
+  COUNT_UNKNOWN: 'Collection stopped because the result count was unknown',
+  TAIL_MISMATCH: 'Collection stopped because the final result did not match',
+  STRUCTURE_INVALID: 'Collection stopped because results did not meet the required structure',
+  SOURCE_CHANGED: 'Collection stopped because the source changed',
+  PAGE_BUDGET_EXHAUSTED: 'Collection stopped at its page limit',
+  OPERATION_TIMEOUT: 'Collection stopped when its time limit was reached',
+  OPERATION_CONTROL_UNAVAILABLE: 'Collection stopped because operation control was unavailable',
+  CANCEL_REQUESTED: 'Collection was cancelled',
+  NETWORK_ERROR: 'The browser or source connection failed',
+  SOURCE_UNAVAILABLE: 'The source was unavailable',
+  SOURCE_PAYLOAD_INVALID: 'The source response could not be validated',
+  SOURCE_PAYLOAD_LIMIT: 'The source response exceeded its size limit',
+  PAGE_BUDGET_REQUIRED: 'Browser collection needs a page limit',
+  COLLECTION_CONTRACT_REQUIRED: 'Collection validation settings are required',
+  SOURCE_BLOCKED: 'Collection blocked a disallowed request',
+  SOURCE_ROUTE_IDENTITY_CONFLICT: 'Collection found conflicting posting routes',
+  SOURCE_DISABLED: 'Collection stopped because the source is disabled',
+  SOURCE_BACKOFF: 'Collection stopped while the source is backing off',
+  SOURCE_COOLDOWN: 'Collection stopped during source cooldown',
+  SOURCE_NO_VALID_JOBS: 'Collection stopped because no valid postings were returned',
+  SOURCE_INVALID_JOB: 'Collection stopped because a posting was invalid',
+  SOURCE_DUPLICATE_JOB_ID: 'Collection stopped because posting identities conflicted',
+  COMPANY_SOURCE_DISABLED: 'Collection stopped because the company source is disabled',
+  COMPANY_ATS_JOB_TENANT_MISMATCH: 'Collection stopped because the employer account did not match',
+  COMPANY_ATS_BINDING_REVIEW_REQUIRED: 'Collection stopped for source binding review',
+  SOURCE_COMPANY_IDENTITY_REVIEW_REQUIRED: 'Collection stopped for company identity review',
+  SOURCE_COMPANY_IDENTITY_CONFLICT: 'Collection stopped because company identities conflicted',
+  CANCELLED: 'Collection was cancelled',
+  FAILED: 'Collection failed',
+  BLOCKED: 'Collection was blocked for review',
+};
+const TERMINAL_COLLECTION_STATES = new Set([
+  'COMPLETED', 'FAILED', 'BLOCKED', 'CANCELLED', 'DEAD_LETTERED', 'DISCARDED',
+]);
+
+function collectionBudget(value: unknown): OperationProgressRecord['collection_budget'] | null {
+  if (!value || typeof value !== 'object') return null;
+  const budget = value as Record<string, unknown>;
+  if (!Object.prototype.hasOwnProperty.call(COLLECTION_STOPS, String(budget.stop_reason))) return null;
+  const safeInt = (input: unknown, max: number) => Number.isSafeInteger(input)
+    && typeof input === 'number' && input >= 0 && input <= max;
+  const maxPages = budget.max_pages;
+  if (!safeInt(budget.budget_consumed_ms, 660_000)
+    || !safeInt(maxPages, 100) || (maxPages as number) < 1
+    || !safeInt(budget.pages_consumed, maxPages as number)) return null;
+  if (budget.collection_result === null) {
+    return {
+      stop_reason: String(budget.stop_reason), budget_consumed_ms: budget.budget_consumed_ms as number,
+      max_pages: budget.max_pages as number, pages_consumed: budget.pages_consumed as number,
+      collection_result: null,
+    };
+  }
+  if (!budget.collection_result || typeof budget.collection_result !== 'object') return null;
+  const result = budget.collection_result as Record<string, unknown>;
+  const codes = ['OUTPUT_VALID', 'OUTPUT_EMPTY', 'COUNT_MISMATCH', 'COUNT_UNKNOWN', 'TAIL_MISMATCH', 'STRUCTURE_INVALID'];
+  if (typeof result.code !== 'string' || !codes.includes(result.code)) return null;
+  const nullableCount = result.observed_count === null
+    && ['COUNT_UNKNOWN', 'STRUCTURE_INVALID'].includes(result.code);
+  if ((!nullableCount && !safeInt(result.observed_count, 100_000))
+    || (result.tail_matches !== null && typeof result.tail_matches !== 'boolean')
+    || (result.code === 'TAIL_MISMATCH' && result.tail_matches !== false)
+    || (result.code === 'OUTPUT_VALID' && result.tail_matches === false)
+    || (['COUNT_MISMATCH', 'COUNT_UNKNOWN', 'STRUCTURE_INVALID', 'OUTPUT_EMPTY'].includes(result.code)
+      && result.tail_matches !== null)
+    || (result.code === 'COUNT_UNKNOWN' && result.observed_count !== null)
+    || (result.code === 'OUTPUT_EMPTY' && result.observed_count !== 0)) return null;
+  return {
+    stop_reason: String(budget.stop_reason), budget_consumed_ms: budget.budget_consumed_ms as number,
+    max_pages: budget.max_pages as number, pages_consumed: budget.pages_consumed as number,
+    collection_result: { code: result.code, observed_count: nullableCount ? null : result.observed_count as number,
+      tail_matches: result.tail_matches as boolean | null },
+  };
+}
 
 function code(value: unknown): string | null {
   return typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value) ? value : null;
@@ -166,6 +252,9 @@ function OperationCard({ operation, jobLabels }: { operation: OperationProgressR
   const percent = progressValue(operation.progress);
   const retries = retryCount(operation.retry_count);
   const summary = recoverySummary(operation.recovery_summary);
+  const budget = operation.operation_type === 'DISCOVER' && stateCode !== null
+    && TERMINAL_COLLECTION_STATES.has(stateCode)
+    ? collectionBudget(operation.collection_budget) : null;
   const needsAttention = state.tone === 'attention';
 
   return <article className="panel" aria-label={`${operationTypeLabel(operation.operation_type)} operation`}>
@@ -206,6 +295,13 @@ function OperationCard({ operation, jobLabels }: { operation: OperationProgressR
         Waiting work moves up one tier each hour. Running work is not interrupted.</p>}
     </div>}
     {summary && <p><strong>Recovery:</strong> {summary}</p>}
+    {budget && <section aria-label="Collection budget summary">
+      <p><strong>{COLLECTION_STOPS[budget.stop_reason]}</strong></p>
+      <p>Pages collected: {budget.pages_consumed} of {budget.max_pages}</p>
+      <p>Collection and finalization time: {budget.budget_consumed_ms} ms</p>
+      {budget.collection_result?.observed_count !== null && budget.collection_result
+        && <p>Observed results: {budget.collection_result.observed_count}</p>}
+    </section>}
   </article>;
 }
 

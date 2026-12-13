@@ -120,6 +120,51 @@ describe('persistent operation progress', () => {
     expect(html).toContain('A safe retry is available.');
   });
 
+  it('shows only calibrated terminal collection budget fields for discovery', () => {
+    const completed = { ...operation, state: 'COMPLETED', collection_budget: {
+      stop_reason: 'SUCCESS_ARTIFACT_VERIFIED', budget_consumed_ms: 84,
+      max_pages: 3, pages_consumed: 2,
+      collection_result: { code: 'OUTPUT_VALID', observed_count: 7, tail_matches: null },
+    }};
+    const html = renderToStaticMarkup(<OperationProgress operations={[completed]} />);
+    expect(html).toContain('Collection finished with validated results');
+    expect(html).toContain('Pages collected: 2 of 3');
+    expect(html).toContain('Collection and finalization time: 84 ms');
+    expect(html).toContain('Observed results: 7');
+    expect(html).not.toContain('OUTPUT_VALID');
+
+    const unknownCount = renderToStaticMarkup(<OperationProgress operations={[{
+      ...completed, collection_budget: { ...completed.collection_budget, stop_reason: 'COUNT_UNKNOWN',
+        budget_consumed_ms: 660_000, collection_result: {
+          code: 'COUNT_UNKNOWN', observed_count: null, tail_matches: null,
+        } },
+    }]} />);
+    expect(unknownCount).toContain('Collection stopped because the result count was unknown');
+    expect(unknownCount).toContain('Collection and finalization time: 660000 ms');
+    expect(unknownCount).not.toContain('Observed results: null');
+
+    const browserFailure = renderToStaticMarkup(<OperationProgress operations={[{
+      ...completed, state: 'DEAD_LETTERED', collection_budget: {
+        ...completed.collection_budget, stop_reason: 'NETWORK_ERROR', collection_result: null,
+      },
+    }]} />);
+    expect(browserFailure).toContain('The browser or source connection failed');
+    expect(browserFailure).not.toContain('NETWORK_ERROR');
+
+    const hidden = renderToStaticMarkup(<OperationProgress operations={[
+      { ...operation, collection_budget: completed.collection_budget },
+      { ...completed, operation_id: 'malformed', collection_budget: {
+        ...completed.collection_budget, budget_consumed_ms: 1.5,
+      }},
+      { ...completed, operation_id: 'raw', collection_budget: {
+        ...completed.collection_budget, stop_reason: 'PRIVATE_URL_SENTINEL',
+      }},
+      { ...completed, operation_id: 'nonterminal', state: 'RUNNING' },
+    ]} />);
+    expect(hidden).not.toContain('Collection budget summary');
+    expect(hidden).not.toContain('PRIVATE_URL_SENTINEL');
+  });
+
   it('reports completion timestamps and recovered operation state', () => {
     const completed = { ...operation, state: 'COMPLETED', progress: 100, completed_at: '2026-10-11T10:03:00Z' };
     const recovered = { ...operation, state: 'RECOVERED', recovery_summary: 'RESUMED_AFTER_RESTART' };

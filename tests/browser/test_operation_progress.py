@@ -224,7 +224,8 @@ class OperationProgressBrowserTests(unittest.TestCase):
                     source_id = configure_source(store, "browser-progress-fixture", provider="greenhouse")
                     worker_operation_id = enqueue_operation(
                         store, "DISCOVER", "fixture",
-                        {"source_id": source_id, "profile_ids": ["fixture"]},
+                        {"source_id": source_id, "profile_ids": ["fixture"], "max_pages": 2,
+                         "collection_contract": {"expected_count": 0}},
                     )
                     collector_entered = threading.Event()
                     release_collector = threading.Event()
@@ -235,8 +236,10 @@ class OperationProgressBrowserTests(unittest.TestCase):
                         collector_entered.set()
                         if not release_collector.wait(10):
                             raise AssertionError("fixture collector release timed out")
-                        # No measured result is claimed by this blocked fixture.
-                        return {}
+                        # The bounded local fixture returns a sanitized result only.
+                        return {"collection_result": {
+                            "code": "OUTPUT_VALID", "observed_count": 0, "tail_matches": None,
+                        }}
 
                     def run_worker():
                         try:
@@ -287,6 +290,10 @@ class OperationProgressBrowserTests(unittest.TestCase):
                             ).filter(has_text="Completed")
                             expect(completed).to_be_visible()
                             expect(completed).to_contain_text("100%")
+                            expect(completed).to_contain_text("Collection finished with validated results")
+                            expect(completed).to_contain_text("Pages collected: 0 of 2")
+                            expect(completed).to_contain_text("Observed results: 0")
+                            expect(completed).to_contain_text("Collection and finalization time:")
                             expect(event_source_state).to_have_attribute(
                                 "data-mjobs-progress-sse-state", "COMPLETED")
                             expect(event_source_state).to_have_attribute(
@@ -325,6 +332,11 @@ class OperationProgressBrowserTests(unittest.TestCase):
                         self.assertEqual(durable_row["state"], "COMPLETED")
                         self.assertEqual(durable_row["current_step"], "COMPLETED")
                         self.assertEqual(durable_row["progress"], 100)
+                        self.assertEqual(durable_row["collection_budget"]["stop_reason"],
+                                         "SUCCESS_ARTIFACT_VERIFIED")
+                        self.assertEqual(durable_row["collection_budget"]["collection_result"], {
+                            "code": "OUTPUT_VALID", "observed_count": 0, "tail_matches": None,
+                        })
                         self.assertIsNotNone(durable_row["completed_at"])
                         self.assertNotIn("params", durable_row)
                         self.assertNotIn("error", durable_row)
