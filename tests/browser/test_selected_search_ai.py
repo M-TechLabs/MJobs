@@ -112,6 +112,12 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                     expect(history).to_contain_text('Per-run completed evaluation attempts: 1')
                     expect(history).to_contain_text('Fallback attempts: 0')
                     expect(history).to_contain_text('Prompt tokens: 0 · Completion tokens: 0 · Estimated cost: $0.00')
+                    aggregate = page.get_by_role('region', name='Profile AI evaluation usage', exact=True)
+                    expect(aggregate).to_contain_text('Completed evaluation runs: 1 of the latest 100')
+                    expect(aggregate.get_by_label('Profile AI usage totals', exact=True)).to_contain_text(
+                        'Attempts: 1 · Sent attempts: 1 · Fallback attempts: 0 · Prompt tokens: 0 · Completion tokens: 0')
+                    expect(aggregate.get_by_label('Profile AI usage totals', exact=True)).to_contain_text(
+                        'Estimated cost: $0.000000')
                     expect(history).not_to_contain_text('Changed after admission')
                     history.get_by_text('Why this candidate was selected',exact=True).click()
                     expect(history).to_contain_text('ai_intensity: 95')
@@ -146,6 +152,10 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                     page.locator('#active-profile').select_option('other')
                     expect(history).to_contain_text('No saved AI evaluations for this profile')
                     expect(history).not_to_contain_text('Per-run completed evaluation attempts: 1')
+                    expect(aggregate).to_contain_text('Completed evaluation runs: 0 of the latest 100')
+                    expect(aggregate.get_by_label('Profile AI usage totals', exact=True)).to_contain_text(
+                        'Attempts: 0 · Sent attempts: 0 · Fallback attempts: 0')
+                    expect(aggregate).not_to_contain_text('Providers in this sample:')
                     self.assertEqual(len(self.calls), 1)
                     page.locator('#active-profile').select_option('fixture')
                     panel.get_by_label('AI candidate search',exact=True).select_option('')
