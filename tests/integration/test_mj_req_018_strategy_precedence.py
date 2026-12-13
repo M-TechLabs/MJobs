@@ -320,3 +320,92 @@ def test_discovery_prefers_public_json_over_atom_and_falls_back_stably_without_b
         assert fallback_store.count("job_postings") == 1
     finally:
         fallback_store.engine.dispose()
+
+
+def test_generic_json_ranks_after_atom_without_rebinding_sources_and_can_fallback(
+    tmp_path, monkeypatch
+):
+    _forbid_browser(monkeypatch)
+    origin = "https://employer.example"
+    generic_url = f"{origin}/a-generic.json"
+    atom_url = f"{origin}/z-atom.xml"
+    generic_body = json.dumps({
+        "version": "https://jsonfeed.org/version/1.1",
+        "items": [{
+            "id": "generic-1", "title": "Systems Engineer",
+            "url": f"{origin}/jobs/generic-1",
+        }],
+    })
+    atom_body = (
+        '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Platform Engineer</title>'
+        f'<link rel="alternate" href="{origin}/jobs/atom-1"/>'
+        '</entry></feed>'
+    )
+    html = (
+        '<html><head>'
+        '<link rel="alternate" type="application/json" href="/a-generic.json">'
+        '<link rel="alternate" type="application/atom+xml" href="/z-atom.xml">'
+        '</head><body><h1>Careers</h1></body></html>'
+    )
+    pages = {
+        f"{origin}/": '<html><body><a href="/careers">Careers</a></body></html>',
+        f"{origin}/careers": html,
+        generic_url: generic_body,
+        atom_url: atom_body,
+    }
+
+    store = _fixture_store(tmp_path, "generic-json-after-atom.db")
+    try:
+        client = _OfflinePublicClient(pages)
+        # Seed a source ID from a generic JSON declaration, then confirm a
+        # subsequent healthy Atom discovery does not silently rebind it.
+        client.pages[f"{origin}/careers"] = (
+            '<html><head><link rel="alternate" type="application/json" '
+            'href="/a-generic.json"></head><body><h1>Careers</h1></body></html>'
+        )
+        first = discover_company_source(
+            store, {"company_name": "Employer Example", "company_website": f"{origin}/"},
+            client, profile_id=PROFILE["id"],
+        )
+        assert first["endpoint"] == generic_url
+        prior_sources = list_company_job_sources(store, first["company"]["company_id"])
+        prior = next(row for row in prior_sources if row["endpoint"] == generic_url)
+        prior_id = prior["id"]
+
+        client.pages[f"{origin}/careers"] = html
+        second = discover_company_source(
+            store, {"company_name": "Employer Example", "company_website": f"{origin}/"},
+            client, profile_id=PROFILE["id"],
+        )
+        assert second["endpoint"] == atom_url
+        sources = list_company_job_sources(store, second["company"]["company_id"])
+        preserved = next(row for row in sources if row["id"] == prior_id)
+        assert preserved["endpoint"] == generic_url
+        assert preserved["collection_strategy"] == "PUBLIC_JSON"
+        assert any(row["endpoint"] == atom_url and row["collection_strategy"] == "RSS"
+                   for row in sources)
+        second_discovery_start = len(client.requests) - 6
+        second_requests = client.requests[second_discovery_start:]
+        assert second_requests.index(atom_url) < second_requests.index(generic_url)
+        assert f"{origin}/jobs/atom-1" in client.requests
+    finally:
+        store.engine.dispose()
+
+    fallback_store = _fixture_store(tmp_path, "generic-json-fallback-after-atom-404.db")
+    try:
+        fallback_client = _OfflinePublicClient(
+            {**pages, f"{origin}/careers": html}, statuses={atom_url: 404},
+        )
+        fallback = discover_company_source(
+            fallback_store,
+            {"company_name": "Employer Example", "company_website": f"{origin}/"},
+            fallback_client, profile_id=PROFILE["id"],
+        )
+        assert fallback["endpoint"] == generic_url
+        assert fallback["jobs_imported"] == 1
+        assert fallback["feed_errors"] == [
+            {"feed_index": 1, "strategy": "RSS", "error_code": "HTTP_STATUS_ERROR"}
+        ]
+        assert fallback_client.requests.index(atom_url) < fallback_client.requests.index(generic_url)
+    finally:
+        fallback_store.engine.dispose()

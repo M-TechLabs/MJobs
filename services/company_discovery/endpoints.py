@@ -14,7 +14,15 @@ _FEED_TYPES = {
     "application/rss+xml": "RSS",
     "application/atom+xml": "RSS",
 }
-_PREFERENCE = {"PUBLIC_JSON": 0, "RSS": 1}
+# JSON Feed is explicitly identified by its media type. Generic JSON remains
+# supported by the existing JSON Feed parser, but ranks below RSS/Atom because
+# its declaration alone does not establish a feed format.
+_TYPE_PREFERENCE = {
+    "application/feed+json": 0,
+    "application/rss+xml": 1,
+    "application/atom+xml": 1,
+    "application/json": 2,
+}
 _MAX_FEED_BYTES = 2_000_000
 _MAX_JOBS = 1000
 
@@ -44,6 +52,7 @@ def machine_readable_job_endpoints(page_url, html):
     if origin is None:
         return []
     found = {}
+    preferences = {}
     soup = BeautifulSoup(str(html or "")[:2_000_000], "html.parser")
     for link in soup.find_all("link", href=True):
         rel = link.get("rel") or ()
@@ -51,7 +60,8 @@ def machine_readable_job_endpoints(page_url, html):
             rel = rel.split()
         if "alternate" not in {str(item).casefold() for item in rel}:
             continue
-        strategy = _FEED_TYPES.get(str(link.get("type") or "").split(";")[0].strip().casefold())
+        media_type = str(link.get("type") or "").split(";")[0].strip().casefold()
+        strategy = _FEED_TYPES.get(media_type)
         if strategy is None:
             continue
         try:
@@ -66,9 +76,11 @@ def machine_readable_job_endpoints(page_url, html):
         if normalized_origin(target_origin) != normalized_origin(origin):
             continue
         existing = found.get(target)
-        if existing is None or _PREFERENCE[strategy] < _PREFERENCE[existing["strategy"]]:
+        preference = _TYPE_PREFERENCE[media_type]
+        if existing is None or preference < preferences[target]:
             found[target] = {"url": target, "strategy": strategy}
-    return sorted(found.values(), key=lambda row: (_PREFERENCE[row["strategy"]], row["url"]))
+            preferences[target] = preference
+    return sorted(found.values(), key=lambda row: (preferences[row["url"]], row["url"]))
 
 
 def parse_public_job_feed(body, strategy):

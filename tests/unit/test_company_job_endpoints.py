@@ -47,6 +47,7 @@ class CompanyJobEndpointTests(unittest.TestCase):
 
     def test_finds_supported_feed_links_in_preference_order_and_rejects_cross_origin(self):
         html = '''
+        <link rel="alternate" type="application/json" href="/careers/a.json">
         <link rel="alternate" type="application/rss+xml" href="/careers/jobs.xml">
         <link rel="alternate" type="application/feed+json" href="/careers/feed.json">
         <link rel="alternate" type="application/atom+xml" href="https://feeds.other.example/jobs.xml">
@@ -57,7 +58,27 @@ class CompanyJobEndpointTests(unittest.TestCase):
         ), [
             {"url": "https://careers.employer.example/careers/feed.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/careers/jobs.xml", "strategy": "RSS"},
+            {"url": "https://careers.employer.example/careers/a.json", "strategy": "PUBLIC_JSON"},
         ])
+
+    def test_generic_json_stays_below_rss_atom_and_explicit_json_feed(self):
+        declarations = (
+            '<link rel="alternate" type="application/json" href="/a-generic.json">',
+            '<link rel="alternate" type="application/atom+xml" href="/z-atom.xml">',
+            '<link rel="alternate" type="application/feed+json" href="/m-feed.json">',
+            '<link rel="alternate" type="application/rss+xml" href="/b-rss.xml">',
+        )
+        expected = [
+            {"url": "https://careers.employer.example/m-feed.json", "strategy": "PUBLIC_JSON"},
+            {"url": "https://careers.employer.example/b-rss.xml", "strategy": "RSS"},
+            {"url": "https://careers.employer.example/z-atom.xml", "strategy": "RSS"},
+            {"url": "https://careers.employer.example/a-generic.json", "strategy": "PUBLIC_JSON"},
+        ]
+        for ordered in (declarations, tuple(reversed(declarations))):
+            with self.subTest(ordered=ordered):
+                self.assertEqual(machine_readable_job_endpoints(
+                    "https://careers.employer.example/careers", "".join(ordered)
+                ), expected)
 
     def test_parses_bounded_rss_atom_and_json_feed_jobs(self):
         rss = '<rss><channel><item><title>Admin</title><link>https://employer.example/job/1</link></item></channel></rss>'
