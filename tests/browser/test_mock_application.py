@@ -375,7 +375,6 @@ class MockApplicationTests(unittest.TestCase):
                                  for event in self.history()))
 
     def test_playwright_actions_never_exceed_remaining_worker_budget(self):
-        from playwright.sync_api import BrowserType, Page
         from unittest.mock import patch
 
         with fixture_server() as origin:
@@ -385,35 +384,62 @@ class MockApplicationTests(unittest.TestCase):
             action_timeouts = []
             navigation_timeouts = []
             launch_timeouts = []
-            original_set_default_timeout = Page.set_default_timeout
-            original_goto = Page.goto
-            original_launch = BrowserType.launch_persistent_context
+            class FakeLocator:
+                def __init__(self, count):
+                    self._count = count
 
-            def record_action_timeout(page, timeout):
-                action_timeouts.append(timeout)
-                return original_set_default_timeout(page, timeout)
+                def count(self):
+                    return self._count
 
-            def record_navigation_timeout(page, url, *args, **kwargs):
-                navigation_timeouts.append(kwargs.get('timeout'))
-                return original_goto(page, url, *args, **kwargs)
+            class FakePage:
+                def set_default_timeout(self, timeout):
+                    action_timeouts.append(timeout)
 
-            def record_launch_timeout(browser_type, *args, **kwargs):
-                launch_timeouts.append(kwargs.get('timeout'))
-                return original_launch(browser_type, *args, **kwargs)
+                def goto(self, _url, **kwargs):
+                    navigation_timeouts.append(kwargs.get('timeout'))
 
-            with patch.object(Page, 'set_default_timeout', record_action_timeout), \
-                    patch.object(Page, 'goto', record_navigation_timeout), \
-                    patch.object(BrowserType, 'launch_persistent_context', record_launch_timeout):
+                def locator(self, selector):
+                    # Stop at the explicit intervention gate before any form
+                    # action or submission can occur.
+                    return FakeLocator(int(selector == '[data-intervention]'))
+
+            class FakeContext:
+                def route(self, _pattern, _handler):
+                    pass
+
+                def new_page(self):
+                    return FakePage()
+
+                def close(self):
+                    pass
+
+            class FakeChromium:
+                def launch_persistent_context(self, *_args, **kwargs):
+                    launch_timeouts.append(kwargs.get('timeout'))
+                    return FakeContext()
+
+            class FakePlaywright:
+                chromium = FakeChromium()
+
+            class FakePlaywrightManager:
+                def __enter__(self):
+                    return FakePlaywright()
+
+                def __exit__(self, *_args):
+                    return False
+
+            with patch('services.applications.mock_adapter.sync_playwright',
+                       return_value=FakePlaywrightManager()):
                 result = apply_mock(self.store, app_id, origin, self.root, submit=True, check=check)
 
-            self.assertEqual(result['state'], 'CONFIRMED')
+            self.assertEqual(result['state'], 'USER_INTERVENTION_REQUIRED')
             self.assertTrue(action_timeouts)
-            self.assertTrue(all(0 < timeout <= 250 for timeout in action_timeouts))
-            self.assertTrue(navigation_timeouts)
-            self.assertTrue(all(0 < timeout <= 250 for timeout in navigation_timeouts))
-            self.assertTrue(launch_timeouts)
-            self.assertTrue(all(0 < timeout <= 250 for timeout in launch_timeouts))
-            self.assertEqual(httpx.get(origin + '/ats/receipts/' + app_id).json()['submission_count'], 1)
+            self.assertTrue(all(timeout == 250 for timeout in action_timeouts))
+            self.assertEqual(navigation_timeouts, [250])
+            self.assertEqual(launch_timeouts, [250])
+            self.assertEqual(httpx.get(origin + '/ats/receipts/' + app_id).json(), {'status': 'not_found'})
+            self.assertFalse(any(event['type'] in {'APPLICATION_SUBMITTED', 'APPLICATION_CONFIRMED'}
+                                 for event in self.history()))
 
     def test_preflight_http_requests_use_the_worker_operation_check(self):
         from unittest.mock import patch
