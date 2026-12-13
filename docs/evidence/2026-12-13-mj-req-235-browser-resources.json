@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T11:40:45Z",
+  "requirement_id": "MJ-REQ-235",
+  "issue": 236,
+  "result": "PASS",
+  "source_pr": 1312,
+  "tested": {
+    "revision": "45aaee5b89554c44bc4937549b41b673af254820",
+    "protected_revision": "7eb1ae1e785b77e84e75603708dc7d5662137fa3",
+    "tree": "e87021208a32e7b1c6b72ebf93872b29564e329b",
+    "runs": [
+      {
+        "command": "python -m pytest -q tests/unit/test_browser_discovery_page_crash_retry.py::BrowserDiscoveryPageCrashRetryTests::test_each_search_recycles_owned_browser_context_and_page tests/unit/test_manual_auth_deadline.py::ManualAuthDeadlineTests::test_each_wait_uses_remaining_budget_and_cleanup_still_runs tests/browser/test_mock_application.py::MockApplicationTests::test_playwright_actions_never_exceed_remaining_worker_budget tests/browser/test_manual_auth_close_lifecycle.py::ManualAuthCloseLifecycleTests::test_user_close_during_wait_releases_only_owned_capacity_before_driver_exit tests/integration/test_manual_auth_concurrency.py::ManualAuthConcurrencyTests::test_cancel_closes_controlled_window_before_releasing_admission tests/unit/test_browser_capacity_236.py::test_inline_manual_auth_limit_preserves_unconfirmed_hold_and_is_category_scoped tests/unit/test_test_resource_limits.py::TestResourceLimitsTests::test_every_operation_category_accepts_its_maximum_and_rejects_more tests/integration/test_browser_discovery_crash_recovery_161.py::test_observed_page_crash_requeues_and_recovery_ingests_once",
+        "tests": 8,
+        "subtests": 53,
+        "junit_sha256": "9CBB451FC20E8DD67634B09D648C3E534D35E8E05F847CF1FA79F5D3981E7A64"
+      }
+    ],
+    "source_sha256": {
+      "apps/api/manual_auth.py": "0602B9A02C7618B6A9FB85EF82695052D70C3AF27644E002E39117FC1BA2EAEE",
+      "services/applications/browser_process.py": "49E571BFF482B4EDFE1D32E961379504DAA218F44B6247C612F7594AFE72D8F6",
+      "services/applications/controlled_dry_run.py": "4F93D6526451B12AE770101C70BC8E56BE131D1C499D8BB8812D5FC7729F7BA0",
+      "services/applications/manual_auth.py": "43E99D08CAAF5928B080610EE36EB2C2C2A206C955F54B4836D7D372461C5CBC",
+      "services/applications/mock_adapter.py": "740E8AD0F98C36085A58C95F2255F0B29D1A359FBD3819E4866B31FF776564E0",
+      "services/applications/owned_ats_execution.py": "8148BD0EA9713DBF9CFE9736B406296C7E29AEB99485950DA384F5A11F037B87",
+      "services/discovery/sources/browser.py": "ED4165B89EA6EF616E7FCE85772C9436403B38C19A0BA6B22EA3B3D9DFAB68A2",
+      "services/discovery/sources/registry.py": "3AB243BAE5CB8C30596345B8AD96375ED4616F9B3289BA3659C7630F2048A529",
+      "workers/operations.py": "9D6E5BC69D653A959E9C9685515D3C58B0C4B40A5834D433F9529AA4D67D5685",
+      "workers/tasks.py": "D233FAA4702B0899D7D00A88BEA0565D97DE498DF722079739C19A3DE9DD8BDE",
+      "tests/unit/test_browser_discovery_page_crash_retry.py": "4A08B0FDF7B9A327213A0D4AD1E94CA0954A2F8B0F995DDBDA7D8FEA1BA45ECA",
+      "tests/unit/test_manual_auth_deadline.py": "4AC6A89C59352EDA8C56F3F720563EAD3907EDAB7E3B0D99FCE33AAB3D2284EC",
+      "tests/browser/test_mock_application.py": "BFA39BF1DA7FC26F10F9C31B7EB07BAF09FC06FB33645344E53588855D2E382F",
+      "tests/browser/test_manual_auth_close_lifecycle.py": "0738A207643B15ACFCA3EB7C0535210AE68D648BBDB60783CF075F3FD7606A06",
+      "tests/integration/test_manual_auth_concurrency.py": "5092773CD0715930FC88EBF38377E67F604E4E026A3D801824EB36F47F963C0D",
+      "tests/unit/test_browser_capacity_236.py": "46257A25340E612B2D48B102A80EAA6FA1EF42506278C90943FAE0E03AFFCC3A",
+      "tests/unit/test_test_resource_limits.py": "EDE5B1030D6ACD56F6BE8CBC9CF2D0DCA59CF73952361F34B50EE0EF124E88B5",
+      "tests/integration/test_browser_discovery_crash_recovery_161.py": "B6587934D529D6638F60C670E7B1CFDB48EB2395C3C9F0FB2B87AADAAEE0D553"
+    },
+    "protected_tree": "a4cad98e5cad7da4eea9384faa7627cb769fa9e1",
+    "verified_non_executable_differences": [
+      "docs/PROGRESS_CARD.json",
+      "docs/PROGRESS_CARD.svg",
+      "docs/PROGRESS_DASHBOARD.md",
+      "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
+      "planning/CAPABILITY_MATRIX.json",
+      "planning/IMPLEMENTATION_STATE.json",
+      "planning/PR_QUEUE.json"
+    ]
+  },
+  "criteria": [
+    "Page navigation and browser actions respect the current operation deadline; authentication and fixture application browser paths consume the same remaining deadline.",
+    "Successive ordinary browser-adapter searches use distinct fresh owned contexts and each closes its own browser and context. A controlled close and cancellation release only owned capacity, and discovered page crash recovery reopens durable work and ingests once.",
+    "Source collection and application automation category limits bound active admitted browser-owning operations, including inline manual authentication and unconfirmed-cleanup holds. Tested policy bounds are four source collection operations and two application automation operations at the configured maxima."
+  ],
+  "review": "Independent local review verified exact tests and private JUnit. The protected replay carries forward executable input bytes across the seven docs-only files of PR #1311.",
+  "scope": {
+    "verified": "Windows Playwright 1.65.2 and matching Chromium revision 1255 for the localhost fixture paths, deterministic policy and lifecycle checks for supported application browser operations.",
+    "not_run": [
+      "External providers",
+      "Hosted/browser deployment",
+      "Separately invoked developer feedback utilities"
+    ]
+  },
+  "additional_verification": {
+    "runtime": "Windows Playwright 1.65.2, Chromium revision 1255",
+    "test_selection_recovery": "An initial invocation with a wrong class selector collected zero tests. The corrected eight-selector invocation is the evidence recorded here.",
+    "test_only_pr": true
+  }
+}
