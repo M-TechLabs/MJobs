@@ -278,7 +278,8 @@ def _read_profile_progress(store, profile_id: str, limit: int):
         if isinstance(candidate, str) and candidate in associated_jobs:
             job_id = candidate
         public = operation_progress_read_model(row, job_id=job_id)
-        public["browser_diagnostic_available"] = browser_diagnostic_parent_hint(row, profile_id=profile_id)
+        if browser_diagnostic_parent_hint(row, profile_id=profile_id):
+            public["browser_diagnostic_available"] = True
         if row.get("id") in budget_receipts:
             public["collection_budget"] = budget_receipts[row["id"]]
         if job_id is not None:
