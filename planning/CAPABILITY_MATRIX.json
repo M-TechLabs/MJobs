@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T15:45:16Z",
+  "timestamp": "2026-12-13T15:56:06Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2444,11 +2444,12 @@
     },
     {
       "requirement_id": "MJ-REQ-187",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-09-30-user-testing.md"
+        "docs/evidence/2026-09-30-user-testing.md",
+        "docs/evidence/2026-12-13-mj-req-187-job-card.json"
       ],
-      "note": "Scoped local user-testing behavior verified; broader source/UI/document/product clauses remain open",
+      "note": "All eleven literal Job Card fields and evidence-backed optional badge behavior passed exact protected-equivalent Vitest and mounted Chromium selectors. Unsupported automation is never shown as available.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"

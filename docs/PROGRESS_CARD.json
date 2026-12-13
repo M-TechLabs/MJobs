@@ -2,12 +2,12 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 247,
-    "partial": 69,
+    "pass": 248,
+    "partial": 68,
     "not_run": 50,
     "total": 366,
-    "accepted_percent": 67.5,
-    "as_of": "2026-12-13T15:45:16Z"
+    "accepted_percent": 67.8,
+    "as_of": "2026-12-13T15:56:06Z"
   },
   "reference": {
     "pass": 25,
@@ -17,6 +17,6 @@
     "accepted_percent": 42.4,
     "as_of": "2026-12-13T10:13:10Z"
   },
-  "milestone": "Verified the mounted Automation screen and receipt-backed daily count",
+  "milestone": "Verified the mounted Jobs card and truthful route provenance",
   "release_readiness": "UNKNOWN"
 }

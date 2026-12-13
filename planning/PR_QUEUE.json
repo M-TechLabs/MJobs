@@ -2204,7 +2204,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-051-web-api-analytics",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-185 authored scope verified in protected PR #1326. Evidence docs/evidence/2026-12-13-mj-req-185-primary-navigation.json. Other queue requirements retain their own status.",
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-185 authored scope verified in protected PR #1326. Evidence docs/evidence/2026-12-13-mj-req-185-primary-navigation.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-187 authored scope verified in protected PR #1161. Evidence docs/evidence/2026-12-13-mj-req-187-job-card.json. Other queue requirements retain their own status.",
       "active_slice": {
         "name": "Primary UI Navigation",
         "issue": 186,
