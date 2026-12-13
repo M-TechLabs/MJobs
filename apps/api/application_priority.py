@@ -93,6 +93,32 @@ def _latest_source_freshness(values: list[Any]):
     return values[0] if values else None
 
 
+def _bounded_posting_dates(attributes: Mapping[str, Any]) -> dict[str, str | None]:
+    """Expose only normalized, timezone-aware persisted posting dates."""
+    fields = {
+        "posted_at": "reported_posted_at",
+        "updated_at": "updated_at",
+        "first_seen_at": "first_seen_at",
+    }
+    result: dict[str, str | None] = {}
+    for output, source in fields.items():
+        value = attributes.get(source)
+        if not isinstance(value, str) or not value or len(value) > 64:
+            result[output] = None
+            continue
+        text = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            result[output] = None
+            continue
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            result[output] = None
+            continue
+        result[output] = parsed.astimezone(timezone.utc).isoformat()
+    return result
+
+
 def _signals(job: Mapping[str, Any], match: Mapping[str, Any],
              posting_times: list[Any], job_id: str,
              applied_preferences: list[Mapping[str, Any]] | None = None,
@@ -204,6 +230,7 @@ def rank_jobs_by_application_priority(store, profile_id: str, jobs: list[dict[st
     for row in jobs:
         attributes = row.get("attributes")
         attributes = attributes if isinstance(attributes, Mapping) else {}
+        row["posting_dates"] = _bounded_posting_dates(attributes)
         lifecycle = attributes.get("lifecycle")
         lifecycle = lifecycle if isinstance(lifecycle, Mapping) else {}
         lifecycle_status = str(attributes.get("status", "UNKNOWN")).upper()
@@ -345,10 +372,14 @@ def create_application_priority_router(
             ))
         except (TypeError, ValueError):
             _error(502, "APPLICATION_PRIORITY_RESULT_INVALID")
+        attributes = job.get("attributes")
+        if not isinstance(attributes, Mapping):
+            attributes = {}
         return {
             "profile_id": profile_id,
             "job_id": job_id,
             "match_score": float(match_score),
+            "posting_dates": _bounded_posting_dates(attributes),
             **priority,
         }
 
