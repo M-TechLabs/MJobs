@@ -6,12 +6,16 @@ mjobs_test database to run these tests. No provider transport is involved.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import time
 import unittest
 from threading import Event
 from uuid import uuid4
 
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import create_engine, select, text
+from unittest.mock import patch
 
 from fixtures.postgres_ci_template import disposable_url
 from services.ai.shared_admission import (
@@ -31,6 +35,9 @@ from services.ai.shared_admission_store import (
 
 POSTGRES_URL = os.environ.get("MJOBS_SHARED_ADMISSION_POSTGRES_URL")
 WINDOW_SECONDS = 1_000_000_000.0
+ROOT = Path(__file__).resolve().parents[2]
+PREVIOUS_REVISION = "20261212sc01"
+ADMISSION_REVISION = "20261213ai01"
 
 
 @unittest.skipUnless(
@@ -58,7 +65,14 @@ class SharedAIAdmissionPostgreSQLTests(unittest.TestCase):
         # Distinct SQLAlchemy engines and pools must still observe one ledger.
         self.engine_a = create_engine(scoped, hide_parameters=True, pool_pre_ping=True)
         self.engine_b = create_engine(scoped, hide_parameters=True, pool_pre_ping=True)
-        SQLAlchemySharedAdmissionAuthority.create_test_schema(self.engine_a)
+        config = Config(str(ROOT / "alembic.ini"))
+        config.set_main_option("script_location", str(ROOT / "migrations"))
+        config.set_main_option("sqlalchemy.url", scoped.replace("%", "%%"))
+        # Model an existing installation at sc01, then apply the real migration
+        # under this test's isolated schema search_path.
+        with patch.dict(os.environ, {"MJOBS_DATABASE_URL": scoped}):
+            command.stamp(config, PREVIOUS_REVISION)
+            command.upgrade(config, ADMISSION_REVISION)
         self.authority_a = SQLAlchemySharedAdmissionAuthority(self.engine_a)
         self.authority_b = SQLAlchemySharedAdmissionAuthority(self.engine_b)
 
@@ -114,6 +128,23 @@ class SharedAIAdmissionPostgreSQLTests(unittest.TestCase):
         self.assertEqual(provider_error.exception.kind, "concurrency")
         self.assertIsNone(self._lease_state("provider-denied"))
         held.release()
+
+    def test_migrated_authority_refuses_before_provider_then_reacquires_after_owner_release(self):
+        limits = self.limits(workspace_concurrency=1, provider_concurrency=1)
+        owner = self.acquire(self.authority_a, "migration-owner", limits=limits)
+
+        # Admission refusal is decided by the shared ledger; no provider object
+        # or transport participates in this oracle.
+        with self.assertRaises(SharedAdmissionRejected) as rejected:
+            self.acquire(self.authority_b, "migration-refused", limits=limits)
+        self.assertEqual(rejected.exception.kind, "concurrency")
+        self.assertIsNone(self._lease_state("migration-refused"))
+
+        owner.release()
+        replacement = self.acquire(self.authority_b, "migration-replacement", limits=limits)
+        self.assertEqual(self._lease_state("migration-owner"), "released")
+        self.assertEqual(self._lease_state("migration-replacement"), "active")
+        replacement.release()
 
     def test_rate_refusal_rolls_back_workspace_reservation_atomically(self):
         limits = self.limits(workspace_rate=3, provider_rate=1)
