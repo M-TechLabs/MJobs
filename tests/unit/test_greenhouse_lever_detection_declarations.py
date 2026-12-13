@@ -15,6 +15,7 @@ class GreenhouseLeverDetectionDeclarationTests(unittest.TestCase):
                       GREENHOUSE_ADAPTER.url_patterns)
         self.assertIn("grnhse_app", GREENHOUSE_ADAPTER.html_signature_tokens)
         self.assertIn("greenhouse", GREENHOUSE_ADAPTER.configuration_aliases)
+        self.assertIn("HTML_SIGNATURE", GREENHOUSE_ADAPTER.detection_evidence)
 
         self.assertEqual(LEVER_ADAPTER.provider_id, "lever")
         self.assertEqual(LEVER_ADAPTER.host_suffixes, ("lever.co",))
@@ -22,6 +23,7 @@ class GreenhouseLeverDetectionDeclarationTests(unittest.TestCase):
                       LEVER_ADAPTER.url_patterns)
         self.assertIn("lever-jobs-container", LEVER_ADAPTER.html_signature_tokens)
         self.assertIn("leverco", LEVER_ADAPTER.configuration_aliases)
+        self.assertIn("HTML_SIGNATURE", LEVER_ADAPTER.detection_evidence)
         self.assertFalse(GREENHOUSE_ADAPTER.application_capabilities)
         self.assertFalse(LEVER_ADAPTER.application_capabilities)
 

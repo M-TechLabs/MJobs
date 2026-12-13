@@ -31,6 +31,7 @@ LEVER_ADAPTER = LeverDetectionAdapter(
         "SCRIPT_URL",
         "FORM_ACTION",
         "PUBLIC_API",
+        "HTML_SIGNATURE",
         "EMBEDDED_CONFIGURATION",
         "STRUCTURED_METADATA",
         "BOARD_LINK",
