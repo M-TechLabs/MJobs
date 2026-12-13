@@ -167,6 +167,19 @@ class ApplicationPriority467BrowserTests(unittest.TestCase):
                         expect(grouping.locator("dd")).to_have_text([
                             posted[:10], updated[:10], first_seen[:10],
                         ])
+                        factors = dates.get_by_role("list", name="Priority factors")
+                        posting_age = factors.locator("li.fact").filter(
+                            has=page.get_by_role("heading", name="Posting age", exact=True))
+                        expect(posting_age).to_contain_text("The reported posting date is 12.0 days old.")
+                        update_age = factors.locator("li.fact").filter(
+                            has=page.get_by_role("heading", name="Source update age", exact=True))
+                        expect(update_age).to_contain_text("The source-reported update date is 5.0 days old.")
+                        collection_freshness = factors.locator("li.fact").filter(
+                            has=page.get_by_role("heading", name="Source freshness", exact=True))
+                        expect(collection_freshness).to_contain_text("The source was last observed 48.0 hours ago.")
+                        route_state = factors.locator("li.fact").filter(
+                            has=page.get_by_role("heading", name="Application route state", exact=True))
+                        expect(route_state).to_contain_text("Application route state is unknown")
                         page.locator(".job-list .job-card").filter(
                             has_text="Closed Synthetic Engineer").click()
                         expect(grouping.locator("dd")).to_have_text(["Unknown", "Unknown", "Unknown"])

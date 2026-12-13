@@ -157,6 +157,27 @@ class ApplicationLinkEvidenceTests(unittest.TestCase):
             factors = {row['key']: row for row in response.json()['factors']}
             self.assertEqual(factors['application_route_state']['score'], 0)
 
+            list_params = {"profile_id": PROFILE['id'], "sort": "application_priority", "limit": 10}
+            ranked = client.get('/jobs', params=list_params)
+            self.assertEqual(ranked.status_code, 200, ranked.text)
+            verified_list_score = next(row['application_priority_score']
+                for row in ranked.json()['jobs'] if row['id'] == job_id)
+            # The request and job fields are identical; only persisted employer
+            # source qualification is removed, so the exact same 404 is UNKNOWN.
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.company_domains).where(
+                    m.company_domains.c.company_id == 'company',
+                ).values(verified=False))
+            unproven = client.get('/jobs', params=list_params)
+            self.assertEqual(unproven.status_code, 200, unproven.text)
+            unproven_list_score = next(row['application_priority_score']
+                for row in unproven.json()['jobs'] if row['id'] == job_id)
+            self.assertLess(verified_list_score, unproven_list_score)
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.company_domains).where(
+                    m.company_domains.c.company_id == 'company',
+                ).values(verified=True))
+
             statements = []
             def count_evidence_queries(_connection, _cursor, statement, _parameters,
                                        _context, _executemany):
