@@ -30,10 +30,16 @@ def _insert_observation_once(connection, values: dict) -> bool:
 
 def _matches_observation(previous, expected) -> bool:
     actual = (previous["candidate_id"], previous["profile_id"], previous["job_id"],
-              previous["application_id"], previous["discovery_origin"],
+              previous["posting_id"], previous["application_id"], previous["discovery_origin"],
               previous["origin_attribution"], previous["source_url"],
               previous["application_url"], previous["observed_hops"],
               previous["capture_method"], previous["evidence_status"])
+    # The FK uses SET NULL to preserve observations if a posting is deleted.
+    # A versioned supported-capture key distinguishes that severed historical
+    # link from legacy captures that never recorded a posting ID.
+    if (actual[3] is None and expected[3] is not None
+            and previous["capture_method"] == "SUPPORTED_COLLECTION"):
+        actual = (*actual[:3], expected[3], *actual[4:])
     return actual == expected
 
 
@@ -179,7 +185,8 @@ def _origin(value: object) -> str | None:
 
 
 def record_capture(connection, *, profile_id: str | None, request_id: str,
-                   job_id: str | None, application_id: str | None,
+                   job_id: str | None, posting_id: str | None = None,
+                   application_id: str | None,
                    discovery_origin: str | None, source_url: str | None,
                    application_url: str | None, observed_hops=None,
                    capture_method: str, origin_attribution: str | None = None,
@@ -187,8 +194,22 @@ def record_capture(connection, *, profile_id: str | None, request_id: str,
     """Record one sanitized provenance observation without opening any URL."""
     if not profile_id:
         return None
+    if posting_id is not None:
+        if (not isinstance(posting_id, str) or not posting_id
+                or not isinstance(job_id, str) or not job_id):
+            raise ValueError("SOURCE_CANDIDATE_POSTING_BINDING_INVALID")
+        posting = connection.execute(select(
+            m.postings.c.job_id, m.postings.c.source_url,
+            m.postings.c.application_url,
+        ).where(m.postings.c.id == posting_id)).mappings().one_or_none()
+        if posting is None or posting["job_id"] != job_id:
+            raise ValueError("SOURCE_CANDIDATE_POSTING_BINDING_INVALID")
     safe_source = _safe_url(source_url)
     safe_application = _safe_url(application_url)
+    if posting_id is not None and (
+            _safe_url(posting["source_url"]) != safe_source
+            or _safe_url(posting["application_url"]) != safe_application):
+        raise ValueError("SOURCE_CANDIDATE_POSTING_BINDING_INVALID")
     candidate_url = safe_application or safe_source
     domain = _domain(candidate_url)
     if not domain:
@@ -214,7 +235,7 @@ def record_capture(connection, *, profile_id: str | None, request_id: str,
             "USER_REPORTED", "PARTIAL", "UNKNOWN"}:
         raise ValueError("SOURCE_CANDIDATE_EVIDENCE_STATUS_INVALID")
 
-    expected = (candidate_id, profile_id, job_id, application_id, origin,
+    expected = (candidate_id, profile_id, job_id, posting_id, application_id, origin,
                 attribution, safe_source, safe_application, hops,
                 capture_method, status)
     previous = connection.execute(select(m.source_candidate_observations).where(
@@ -234,7 +255,8 @@ def record_capture(connection, *, profile_id: str | None, request_id: str,
     })
     observation = {
         "id": observation_id, "candidate_id": candidate_id, "profile_id": profile_id,
-        "capture_key": capture_key, "job_id": job_id, "application_id": application_id,
+        "capture_key": capture_key, "job_id": job_id, "posting_id": posting_id,
+        "application_id": application_id,
         "discovery_origin": origin,
         "origin_attribution": attribution,
         "source_url": safe_source, "application_url": safe_application,
@@ -269,7 +291,7 @@ def record_capture(connection, *, profile_id: str | None, request_id: str,
 
 
 def record_supported_collection(connection, *, profile_id: str, request_id: str,
-                                job_id: str, source_url: str,
+                                job_id: str, posting_id: str | None = None, source_url: str,
                                 application_url: str):
     """Record feed-observed third-party destinations without claiming redirects or attribution."""
     safe_source = _safe_url(source_url)
@@ -279,6 +301,7 @@ def record_supported_collection(connection, *, profile_id: str, request_id: str,
         return None
     return record_capture(
         connection, profile_id=profile_id, request_id=request_id, job_id=job_id,
+        posting_id=posting_id,
         application_id=None, discovery_origin=None, source_url=safe_source,
         application_url=safe_application, observed_hops=[{"state": "UNKNOWN"}],
         capture_method="SUPPORTED_COLLECTION", origin_attribution="UNKNOWN",

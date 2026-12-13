@@ -26,6 +26,7 @@ export type SourceCandidateReview = {
 export type SourceCandidateObservation = {
   id: string;
   job_id: string | null;
+  posting_id?: string | null;
   application_id: string | null;
   job_context: {id: string; title: string; company: string} | null;
   application_context: {id: string; state: string} | null;
@@ -349,7 +350,8 @@ export function SourceCandidateReviewQueue({
                   <p>Observed hops: {observation.observed_hops.length ? observation.observed_hops.map(hopLabel).join(' → ') : 'Unknown hops'}</p>
                   <p>Linked job: {observation.job_context
                     ? `${observation.job_context.title} at ${observation.job_context.company} (${observation.job_context.id})`
-                    : observation.job_id || 'None'} · Linked application: {observation.application_context
+                    : observation.job_id || 'None'} · Linked posting: {observation.job_id && observation.posting_id
+                    ? observation.posting_id : 'Unknown'} · Linked application: {observation.application_context
                     ? `${observation.application_context.state.replaceAll('_', ' ')} (user reported, ${observation.application_context.id})`
                     : observation.application_id || 'None'}</p>
                   {(observation.job_context && onOpenJob) ||

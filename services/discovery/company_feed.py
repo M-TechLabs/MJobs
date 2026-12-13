@@ -242,9 +242,9 @@ def import_company_feed_jobs(store, *, company_id, source_id, provider, tenant,
                 for posting_id, job_id, application_url in pending_source_candidates:
                     record_supported_collection(
                         connection, profile_id=current_profile['id'],
-                        request_id=identity("supported-feed-source-capture", source_id,
-                                            posting_id, application_url),
-                        job_id=job_id, source_url=endpoint,
+                        request_id=identity("supported-feed-source-capture-v2", source_id,
+                                            job_id, posting_id, application_url),
+                        job_id=job_id, posting_id=posting_id, source_url=endpoint,
                         application_url=application_url,
                     )
             for posting_id, merged_job_id in pending_merges:
