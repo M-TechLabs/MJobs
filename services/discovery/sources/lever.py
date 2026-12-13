@@ -116,7 +116,8 @@ class Lever(Greenhouse):
         bounded_check.remaining_seconds = remaining_seconds
         self.check = bounded_check
         try:
-            return self._search_inventory()
+            with self._request_client_scope():
+                return self._search_inventory()
         finally:
             self.check = parent_check
 

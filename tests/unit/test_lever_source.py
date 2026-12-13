@@ -2,7 +2,9 @@
 import unittest
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
@@ -128,8 +130,81 @@ class LeverSourceTests(unittest.TestCase):
         def serve(request):
             return (httpx.Response(200, json=[posting(i+1) for i in range(100)])
                     if request.url.params['skip']=='0' else httpx.Response(503))
+        class CloseTrackingTransport(httpx.MockTransport):
+            def __init__(self):
+                super().__init__(serve)
+                self.close_count = 0
+
+            def close(self):
+                self.close_count += 1
+                super().close()
+
+        transport = CloseTrackingTransport()
+        adapter = source_adapter(
+            {'provider': 'lever', 'tenant': 'global:example'}, transport=transport
+        )
         with self.assertRaises(SourceError):
-            self.adapter(handler=serve).search()
+            adapter.search()
+        self.assertEqual(transport.close_count, 1)
+        self.assertIsNone(adapter._scoped_request_client)
+
+    def test_paginated_inventory_reuses_and_releases_one_loopback_connection(self):
+        accepted_sockets = []
+        requests = []
+        connection_closed = threading.Event()
+        first_page = [posting(index + 1) for index in range(100)]
+
+        class Server(ThreadingHTTPServer):
+            daemon_threads = True
+
+            def get_request(self):
+                connection, address = super().get_request()
+                accepted_sockets.append(connection)
+                return connection, address
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def do_GET(self):
+                requests.append(self.path)
+                query = parse_qs(urlsplit(self.path).query)
+                page = int(query['skip'][0])
+                body = httpx.Response(200, json=first_page if page == 0 else []).content
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def finish(self):
+                try:
+                    super().finish()
+                finally:
+                    connection_closed.set()
+
+            def log_message(self, _format, *_args):
+                return
+
+        server = Server(('127.0.0.1', 0), Handler)
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        adapter = source_adapter({
+            'provider': 'lever', 'tenant': 'global:example', 'rate_limit': 600,
+        })
+        local_base = f'http://127.0.0.1:{server.server_port}/v0/postings/example'
+        adapter._request_url = lambda suffix: local_base + suffix
+        try:
+            result = adapter.search()
+            self.assertEqual(len(result.items), 100)
+            self.assertTrue(result.complete_inventory)
+            self.assertEqual(len(requests), 2)
+            self.assertEqual(len(accepted_sockets), 1)
+            self.assertTrue(connection_closed.wait(2))
+            self.assertIsNone(adapter._scoped_request_client)
+        finally:
+            server.shutdown()
+            server_thread.join(timeout=2)
+            server.server_close()
 
     def test_page_cap_and_duplicate_inventory_fail_closed(self):
         def serve(request):
