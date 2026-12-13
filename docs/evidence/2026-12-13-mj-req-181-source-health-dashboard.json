@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T17:12:25Z",
+  "requirement_id": "MJ-REQ-181",
+  "issue": 182,
+  "result": "PASS",
+  "source_pr": 1364,
+  "tested": {
+    "revision": "7d7c32f3effb70b7b2ea06f86fecac60b2f986ee",
+    "protected_revision": "60ebe37a4adea8b5a3eb592e2bf43c4205b44503",
+    "tree": "3d3a14b232a94823d04900d8254daacb9b0644e5",
+    "runs": [
+      {
+        "kind": "local combined SQLite and mounted browser",
+        "revision": "165e526760402acfc5e5d5ba1dedbcaa7e50664e",
+        "equivalence_paths": [
+          "docs/PROGRESS_CARD.json",
+          "docs/PROGRESS_CARD.svg",
+          "docs/PROGRESS_DASHBOARD.md",
+          "docs/evidence/2026-12-13-mj-req-198-documents-screen.json",
+          "planning/CAPABILITY_MATRIX.json",
+          "planning/IMPLEMENTATION_STATE.json",
+          "planning/PR_QUEUE.json",
+          "planning/REQUIREMENT_INDEX.json",
+          "apps/web/src/source-health-dashboard.tsx",
+          "apps/web/src/source-health-dashboard.test.tsx"
+        ],
+        "tests": 93,
+        "subtests": 3,
+        "junit_sha256": "48F7EA33DE3DE592386754BAC5B67E21A596A9F9272EDC6CAEA6DE22AAD874F5",
+        "selectors": [
+          "tests/integration/test_source_health_snapshot.py",
+          "tests/integration/test_source_policy_scheduler.py",
+          "tests/integration/test_company_source_monitoring.py",
+          "tests/integration/test_migration_graph.py",
+          "tests/integration/test_company_workspace.py",
+          "tests/integration/test_monitored_source_approval_297.py",
+          "tests/integration/test_company_source_migration_cli.py",
+          "tests/integration/test_monitored_source_replacement_297.py",
+          "tests/browser/test_source_enrollment.py::SourceEnrollmentBrowserTests::test_aggregator_enrollment_reload_and_toggle_preserve_provider",
+          "tests/browser/test_company_source_monitoring.py::CompanySourceMonitoringBrowserTests::test_review_run_and_due_scheduler_refresh_real_source"
+        ]
+      },
+      {
+        "kind": "local offline React",
+        "revision": "1eb09127f1e6ef2c8be071aa9dc123f4f27dfcff",
+        "equivalence_paths": [
+          "docs/PROGRESS_CARD.json",
+          "docs/PROGRESS_CARD.svg",
+          "docs/PROGRESS_DASHBOARD.md",
+          "docs/evidence/2026-12-13-mj-req-198-documents-screen.json",
+          "planning/CAPABILITY_MATRIX.json",
+          "planning/IMPLEMENTATION_STATE.json",
+          "planning/PR_QUEUE.json",
+          "planning/REQUIREMENT_INDEX.json"
+        ],
+        "tests": 16,
+        "subtests": 0,
+        "junit_sha256": "E08F9971471E187B723CD5DB56230FAD78CA1A4E843CF99C0AF2C6460ADEDA3F",
+        "selectors": [
+          "src/source-health-dashboard.test.tsx"
+        ]
+      },
+      {
+        "kind": "local mounted Chromium after wording change",
+        "revision": "1eb09127f1e6ef2c8be071aa9dc123f4f27dfcff",
+        "equivalence_paths": [
+          "docs/PROGRESS_CARD.json",
+          "docs/PROGRESS_CARD.svg",
+          "docs/PROGRESS_DASHBOARD.md",
+          "docs/evidence/2026-12-13-mj-req-198-documents-screen.json",
+          "planning/CAPABILITY_MATRIX.json",
+          "planning/IMPLEMENTATION_STATE.json",
+          "planning/PR_QUEUE.json",
+          "planning/REQUIREMENT_INDEX.json"
+        ],
+        "tests": 2,
+        "subtests": 0,
+        "junit_sha256": "BBCAB00AD76ADB86AB0434CAE4CF60F916FB9EDFA3AEDAE0A0AE9F69DC00476F",
+        "selectors": [
+          "tests/browser/test_source_enrollment.py::SourceEnrollmentBrowserTests::test_aggregator_enrollment_reload_and_toggle_preserve_provider",
+          "tests/browser/test_company_source_monitoring.py::CompanySourceMonitoringBrowserTests::test_review_run_and_due_scheduler_refresh_real_source"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "apps/api/main.py": "1A1D060A40FAC0436002A7C2D7E0B6A3B15BB9C52476A6F81CA1EE9ECA7A357A",
+      "apps/web/src/company-sources.tsx": "44EAF66F6C1FACDB55D5AAE0BCB5BB90D97A64F68A174940C14943B897ED69A1",
+      "apps/web/src/source-health-dashboard.test.tsx": "B6FC111F0595B3166220EF9663270CEC209D47FE13A230C74C0B77C1D7AD3BDA",
+      "apps/web/src/source-health-dashboard.tsx": "725BFC3ABA5F61E44C1A2F82DF270D8A33BFA781C41DE92E88F66F3BB45D171B",
+      "packages/persistence/models.py": "58AB2CF4FE466365689C7D9847FC481F26ED185824F00A1D176C075F4BCEDCC4",
+      "services/company_discovery/monitoring.py": "481833EA90C332BF19FF02F73F55530F524E68E7AAE0F1F68D9B93B17E9EC99B",
+      "services/company_discovery/sources.py": "975C9E06F8EA059B70A8B20E2D483B863E2A9FE5D83B945FC835D4E243C7D255",
+      "services/discovery/company_feed.py": "5C1C50B407C9727D825B0CB2805D540C9320645489A431CDF7F1E576B4690661",
+      "services/discovery/scheduler.py": "F6F1ACDA22A9FAAC72EB2EEFE7CD3C4BDDC8C4C669B6ABC85C9AC40C6F95D153",
+      "services/discovery/sources/collect.py": "54D3D03DF05F82BD77EFBE3D10CAECBA1BE457EA8DAE56639433D6D51858CBE1",
+      "tests/browser/test_company_source_monitoring.py": "17CA86F8FAEDA6FE4722EC91D25F3AAAE54842F1D0EDAC782A6A69DCFAC79C42",
+      "tests/browser/test_source_enrollment.py": "777271A86EF47B6CE4D992F440A5B048E644889C51F6479BFD2BE45192CCE127",
+      "tests/integration/test_company_source_monitoring.py": "D7C410F25847BBFBD49FFEF52593F0E485CD573A87715405C32DB43F8404AD75",
+      "tests/integration/test_source_health_snapshot.py": "DB0F1C2B69C4336831C90AFCAB7AC7DDC295CB9CDC051D28AB20C6979551D1F0",
+      "tests/integration/test_source_policy_scheduler.py": "EE7E36B02F52D37F77B36894254D10BD6CA748BF88C68CA4C28F6EB676AC2FB0",
+      "migrations/versions/20261213sh02_source_collection_duration.py": "7FF217C386C8B59DE7228C3B8737EE643A6199ACA8C647BAC5D0F287577C1211",
+      "services/discovery/source_timing.py": "53655C1B52673D6BB2525A9126A06E372D739BA87D01762133B359CA6BCE1FD8"
+    },
+    "protected_tree": "3d3a14b232a94823d04900d8254daacb9b0644e5"
+  },
+  "criteria": {
+    "columns": "Global Sources and Company Sources show Source, Type, Strategy, Health, Last Success, Last Failure, Jobs Seen, New Jobs, Duplicates, Duration and Next Run.",
+    "measured_counts": "Latest successful batches tie measurements to the current source and operation. Same-batch repeats of identical payloads under one durable source identity count as duplicates. Public structured HTML may reduce repeats before import, so duplicates stay unrecorded for that path. Known zero and missing measurements remain distinct.",
+    "duration": "Observed elapsed milliseconds are associated with successful source collection or company refresh receipts and survive storage reopen. Failed, cancelled or replayed work preserves the prior snapshot.",
+    "next_run": "Global source policy eligibility and active collection states reflect the scheduler. Company sources expose their recorded next check. Execution may occur on a later scheduler tick."
+  },
+  "review": "Independent local review approved exact source snapshot and scheduler semantics, checked the shared migration approval overlap, and confirmed the final wording and docs-only replay.",
+  "scope": "Synthetic SQLite migration, collection, scheduling and company monitor fixtures, React component tests and mounted local Chromium. Live provider and deployed environment checks were outside scope.",
+  "additional_verification": {
+    "web_tree": "2a104381cd2cca46baaf4daf365a99232cd3d50a",
+    "node_version": "24.24.0",
+    "typecheck": "PASS",
+    "build": "PASS",
+    "dist_manifest_sha256": "B4469BDEDDEFA2E753F20CBA28C6CFD70003C152563A421E0BFECE29F59DD055",
+    "earlier_fixture_failure_receipt": "83BB33F85104E4488AEC83D90C6B423439B5045BCF817D7BDB4011490437D35D"
+  }
+}
