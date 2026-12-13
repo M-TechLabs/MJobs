@@ -862,6 +862,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
             company_sources = {}
             pending_candidates = []
             batch_postings = {}
+            duplicate_postings = 0
             batch_identities = {}
             posting_activity = {"new": 0, "unchanged": 0, "updated": 0}
             for company in ([batch.source_company] if batch.source_company else []) + [item.company for item, _ in normalized]:
@@ -986,8 +987,13 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     upsert(connection, m.routes, {"id": native_job_id, "job_id": job_id, "company_id": company_id, "provider": source["provider"],
                         "tenant": source["tenant"], "requisition": job["requisition"], "url": url})
                 raw_key = json.dumps(item.raw, sort_keys=True, ensure_ascii=False)
-                if posting_id in batch_postings and batch_postings[posting_id] != raw_key:
-                    raise SourceError('SOURCE_DUPLICATE_JOB_ID')
+                if posting_id in batch_postings:
+                    if batch_postings[posting_id] != raw_key:
+                        raise SourceError('SOURCE_DUPLICATE_JOB_ID')
+                    # Count only a repeated exact source posting identity with
+                    # identical raw evidence in this batch. Cross-source aliases
+                    # and later re-observations are not duplicate evidence.
+                    duplicate_postings += 1
                 batch_postings[posting_id] = raw_key
                 activity = persist_posting(connection, {"id": posting_id, "job_id": job_id,
                     "source": batch.endpoint, "source_job_id": source_job_id,
@@ -1026,7 +1032,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 record_discovery_requests(connection, {entry[2] for entry in pending_candidates}, profile,
                     new_company_ids=new_companies,
                     **({'aggregator_bootstrap_candidates': bootstrap, **parent_lineage} if bootstrap else {}))
-            completion = {"jobs_seen": len(normalized), "rejected": rejected, "provider": source["provider"],
+            completion = {"jobs_seen": len(normalized), "duplicates": duplicate_postings,
+                          "rejected": rejected, "provider": source["provider"],
                           "posting_activity": posting_activity}
             if native_posting_id is not None:
                 completion.update(
@@ -1041,7 +1048,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     provider_complete=complete_inventory, enumerated=enumerated,
                     accepted=accepted, rejected=rejected)
             store._audit(connection, source_id, "SOURCE_COLLECTION_COMPLETE", completion)
-        return {"source_id": source_id, "jobs_seen": len(normalized), "rejected": rejected,
+        return {"source_id": source_id, "jobs_seen": len(normalized), "duplicates": duplicate_postings,
+                "rejected": rejected,
                 "posting_activity": posting_activity,
                 "strategy": strategy, "direct_application": direct_application,
                 "collection_result": ({

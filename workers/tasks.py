@@ -239,6 +239,7 @@ def execute_operation(operation_id, *, registry_module=None,
         records_search = (operation["kind"] == "DISCOVER"
                           and params.get("rescore_only") is not True)
         history_posting_activity = None
+        history_duplicate_count = None
         # The operation entity is the profile that requested this run. Other
         # profile IDs in a source operation receive refreshed matches, but did
         # not independently request a search and must not inherit its history.
@@ -368,6 +369,7 @@ def execute_operation(operation_id, *, registry_module=None,
                     if collection_validation is not None:
                         collection_stop_reason = "SUCCESS_ARTIFACT_VERIFIED"
                     history_results = collection_result.get("jobs_seen")
+                    history_duplicate_count = collection_result.get("duplicates")
                     history_posting_activity = collection_result.get("posting_activity")
                     _record_supported_collection_candidates(
                         store, operation_id, params["source_id"], profile_ids)
@@ -564,9 +566,10 @@ def execute_operation(operation_id, *, registry_module=None,
             if records_search and history_results is not None:
                 for profile_id in history_profiles:
                     new_count = len(_profile_job_ids(store, profile_id) - before_job_ids.get(profile_id, set()))
-                    # Source duplicates come from persisted source identities,
-                    # independently of newly matched jobs for this profile.
-                    history_counts[profile_id] = (new_count, None)
+                    # The collector reports only exact repeated source posting
+                    # identities from this completed batch; it leaves unknown
+                    # failures or legacy runs unmeasured.
+                    history_counts[profile_id] = (new_count, history_duplicate_count)
             # A completed synchronous stage may omit an internal checkpoint. Do
             # not report success after the operation budget expires. Application
             # confirmation is already authoritative and must remain visible.
