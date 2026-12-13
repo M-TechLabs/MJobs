@@ -128,6 +128,34 @@ def test_public_host_accepts_proven_same_origin_browser_context(headers):
 
 
 @pytest.mark.parametrize("headers", [
+    {"origin": "https://" + PUBLIC_HOST},
+    {"referer": "https://" + PUBLIC_HOST + "/profile"},
+    {"sec-fetch-site": "same-origin"},
+])
+def test_public_host_private_reads_accept_proven_same_origin_browser_context(headers):
+    client, calls = guarded_client(PUBLIC_HOST)
+    with client:
+        response = client.get("/private-action", headers={"host": PUBLIC_HOST, **headers})
+    assert response.status_code == 200
+    assert calls == [("GET", b"")]
+
+
+@pytest.mark.parametrize("headers", [
+    {},
+    {"sec-fetch-site": "none"},
+    {"origin": "https://foreign.example"},
+    {"sec-fetch-site": "cross-site"},
+])
+def test_public_host_private_reads_require_proven_same_origin_browser_context(headers):
+    client, calls = guarded_client(PUBLIC_HOST)
+    with client:
+        response = client.get("/private-action", headers={"host": PUBLIC_HOST, **headers})
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Same-origin browser context required"}
+    assert calls == []
+
+
+@pytest.mark.parametrize("headers", [
     {"referer": "http://" + PUBLIC_HOST + "/form"},
     {"referer": "https://" + PUBLIC_HOST + ".foreign.example/form"},
     {"referer": "https://" + PUBLIC_HOST + ":444/form"},
@@ -158,9 +186,7 @@ def test_local_headerless_native_clients_and_public_health_reads_remain_usable()
     client, calls = guarded_client(PUBLIC_HOST)
     with client:
         assert client.post("/private-action").status_code == 200
-        assert client.get("/private-action", headers={
-            "host": PUBLIC_HOST, "sec-fetch-site": "none",
-        }).status_code == 200
+        assert client.get("/private-action").status_code == 200
         assert client.get("/health", headers={
             "host": PUBLIC_HOST, "referer": "https://foreign.example/",
         }).status_code == 200

@@ -199,6 +199,10 @@ class LocalOriginMiddleware:
         public_read = (request.url.path in ("/", "/health", "/ready", "/readiness",
                                            "/favicon.ico", "/favicon.svg", "/__deployment")
                        or request.url.path.startswith("/assets/"))
+        if public_request and not unsafe_method and not public_read and not trusted_source:
+            response = JSONResponse({"detail": "Same-origin browser context required"}, status_code=403)
+            await response(scope, receive, send_with_security_headers)
+            return
         if (foreign_origin or foreign_browser) and not public_read:
             response = JSONResponse({"detail": "Cross-site personal data access blocked"}, status_code=403)
             await response(scope, receive, send_with_security_headers)
