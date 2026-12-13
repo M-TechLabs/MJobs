@@ -8,14 +8,14 @@ from unittest.mock import patch
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, delete, select
 
 from apps.api.main import create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store, upsert
+from packages.persistence.store import Store, identity, upsert
 from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.company_feed import import_company_feed_jobs
-from services.source_candidates.catalogue import review_candidate
+from services.source_candidates.catalogue import record_supported_collection, review_candidate
 from tests.integration.test_spine import PROFILE
 
 
@@ -23,12 +23,15 @@ class SourceCandidateCaptureTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="mjobs-source-candidate-")
         self.root = Path(self.temp.name)
-        self.store = Store(f"sqlite:///{(self.root / 'candidate.db').as_posix()}")
+        self.database_url = f"sqlite:///{(self.root / 'candidate.db').as_posix()}"
+        self.store = Store(self.database_url)
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
         self.store.save_profile(dict(PROFILE))
         self.store.save_profile({**PROFILE, "id": "other", "name": "Other Profile",
                                  "email": "other@example.invalid"})
+        self.store.save_profile({**PROFILE, "id": "unrelated", "name": "Unrelated Profile",
+                                 "email": "unrelated@example.invalid"})
         self.client = TestClient(create_app(self.store, "http://127.0.0.1:1", self.root,
                                             operation_mode="FIXTURE"))
 
@@ -61,6 +64,7 @@ class SourceCandidateCaptureTests(unittest.TestCase):
         self.assertEqual(candidate["state"], "NEEDS_REVIEW")
         self.assertFalse(candidate["collection_enabled"])
         observation = candidate["observations"][0]
+        self.assertIsNone(observation["posting_id"])
         self.assertEqual(observation["discovery_origin"], "LinkedIn")
         self.assertEqual(observation["origin_attribution"], "USER_REPORTED")
         self.assertEqual(observation["application_url"], "https://talenthop.com/apply/role-123")
@@ -206,14 +210,63 @@ class SourceCandidateCaptureTests(unittest.TestCase):
             strategy="PUBLIC_JSON", items=items, profile_id="fixture",
             extra_profile_ids=("other",),
         )
+        self.assertEqual(imported, 1)
+        with self.store.engine.connect() as connection:
+            persisted_postings = connection.execute(select(m.postings).where(
+                m.postings.c.source == "company-feed:" + source["id"],
+                m.postings.c.source_job_id == identity(
+                    "company-feed:" + source["id"], "role-1"),
+            )).mappings().all()
+        self.assertEqual(len(persisted_postings), 1)
+        persisted_posting = dict(persisted_postings[0])
+        with self.assertRaisesRegex(ValueError, "SOURCE_CANDIDATE_POSTING_BINDING_INVALID"):
+            with self.store.engine.begin() as connection:
+                record_supported_collection(
+                    connection, profile_id="fixture", request_id="wrong-posting-job-pair",
+                    job_id="not-the-posting-job", posting_id=persisted_posting["id"],
+                    source_url=endpoint,
+                    application_url=persisted_posting["application_url"],
+                )
+
+        # Model an observation written before posting_id existed. Its original
+        # deterministic request ID must remain untouched; the v2 producer key
+        # appends a separately bound observation on the next feed replay.
+        with self.store.engine.begin() as connection:
+            for profile_id in ("fixture", "other"):
+                new_request_id = identity(
+                    "supported-feed-source-capture-v2", source["id"],
+                    persisted_posting["job_id"], persisted_posting["id"],
+                    persisted_posting["application_url"],
+                )
+                removed = connection.execute(delete(m.source_candidate_observations).where(
+                    m.source_candidate_observations.c.profile_id == profile_id,
+                    m.source_candidate_observations.c.capture_key ==
+                        "SUPPORTED_COLLECTION:" + new_request_id,
+                ))
+                self.assertEqual(removed.rowcount, 1)
+                legacy_request_id = identity(
+                    "supported-feed-source-capture", source["id"],
+                    persisted_posting["id"], persisted_posting["application_url"],
+                )
+                record_supported_collection(
+                    connection, profile_id=profile_id, request_id=legacy_request_id,
+                    job_id=persisted_posting["job_id"], source_url=endpoint,
+                    application_url=persisted_posting["application_url"],
+                )
+
+        upgraded = import_company_feed_jobs(
+            self.store, company_id="catalogue-feed-employer", source_id=source["id"],
+            provider="rss", tenant="feed-board", endpoint=endpoint,
+            strategy="PUBLIC_JSON", items=items, profile_id="fixture",
+            extra_profile_ids=("other",),
+        )
         replayed = import_company_feed_jobs(
             self.store, company_id="catalogue-feed-employer", source_id=source["id"],
             provider="rss", tenant="feed-board", endpoint=endpoint,
             strategy="PUBLIC_JSON", items=items, profile_id="fixture",
             extra_profile_ids=("other",),
         )
-
-        self.assertEqual(imported, 1)
+        self.assertEqual(upgraded, 1)
         self.assertEqual(replayed, 1)
         fixture_candidates = self.client.get(
             "/source-candidates", params={"profile_id": "fixture"}).json()["candidates"]
@@ -224,8 +277,23 @@ class SourceCandidateCaptureTests(unittest.TestCase):
         for candidate in (*fixture_candidates, *other_candidates):
             self.assertEqual(candidate["domain"], "jobs.example-ats.invalid")
             self.assertFalse(candidate["collection_enabled"])
-            self.assertEqual(len(candidate["observations"]), 1)
-            observation = candidate["observations"][0]
+            self.assertEqual(len(candidate["observations"]), 2)
+            legacy = next(row for row in candidate["observations"]
+                          if row["capture_key"].startswith(
+                              "SUPPORTED_COLLECTION:" + identity(
+                                  "supported-feed-source-capture", source["id"],
+                                  persisted_posting["id"], persisted_posting["application_url"],
+                              )))
+            observation = next(row for row in candidate["observations"]
+                               if row["capture_key"].startswith(
+                                   "SUPPORTED_COLLECTION:" + identity(
+                                       "supported-feed-source-capture-v2", source["id"],
+                                       persisted_posting["job_id"], persisted_posting["id"],
+                                       persisted_posting["application_url"],
+                                   )))
+            self.assertIsNone(legacy["posting_id"])
+            self.assertEqual(observation["posting_id"], persisted_posting["id"])
+            self.assertEqual(observation["job_id"], persisted_posting["job_id"])
             self.assertEqual(observation["capture_method"], "SUPPORTED_COLLECTION")
             self.assertEqual(observation["origin_attribution"], "UNKNOWN")
             self.assertIsNone(observation["discovery_origin"])
@@ -236,7 +304,77 @@ class SourceCandidateCaptureTests(unittest.TestCase):
             self.assertEqual(observation["observed_hops"], [{"state": "UNKNOWN"}])
             self.assertNotIn("private-token", str(candidate))
         self.assertIsNotNone(fixture_candidates[0]["observations"][0]["job_id"])
+        isolated = self.client.get("/source-candidates", params={"profile_id": "unrelated"})
+        self.assertEqual(isolated.status_code, 200, isolated.text)
+        self.assertEqual(isolated.json()["candidates"], [])
         self.assertEqual(self.store.count("source_candidates"), 2)
+
+        # Reopen the durable Store before evaluating and queueing a local
+        # profile-scoped review task against the exact captured candidate ID.
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE",
+        ))
+        owner_candidate_id = fixture_candidates[0]["id"]
+        evaluation_url = (
+            f"/profiles/fixture/source-candidates/{owner_candidate_id}/evaluation"
+        )
+        review_payload = {
+            "state": "INTEGRATION_QUEUED",
+            "site_type": "JOB_BOARD",
+            "reason": "Queue a bounded local review for this captured posting candidate.",
+            "api_feed_evidence_status": "UNKNOWN",
+            "api_feed_evidence_reference": None,
+            "api_feed_evidence_note": "Only synthetic feed evidence is available.",
+            "access_terms_note": "Terms have not been independently verified.",
+            "capabilities_limits_note": "No collection or provider action is enabled.",
+            "expected_value_maintenance_note": "Expected value remains unmeasured.",
+            "request_id": "synthetic-assertion-517",
+        }
+        queued = self.client.put(evaluation_url, json=review_payload)
+        self.assertEqual(queued.status_code, 200, queued.text)
+        queued_body = queued.json()
+        self.assertEqual(queued_body["profile_id"], "fixture")
+        self.assertEqual(queued_body["candidate_id"], owner_candidate_id)
+        self.assertEqual(queued_body["candidate"]["state"], "INTEGRATION_QUEUED")
+        self.assertFalse(queued_body["candidate"]["collection_enabled"])
+        self.assertIsNone(queued_body["candidate"]["integration_issue"])
+        linked_after_reopen = next(
+            row for row in queued_body["candidate"]["observations"]
+            if row["posting_id"] == persisted_posting["id"]
+        )
+        self.assertEqual(linked_after_reopen["job_id"], persisted_posting["job_id"])
+        self.assertEqual(queued_body["evaluation"]["reason"], review_payload["reason"])
+        self.assertEqual(queued_body["evaluation"]["api_feed_evidence_note"],
+                         review_payload["api_feed_evidence_note"])
+        self.assertEqual(len(queued_body["candidate"]["review_history"]), 1)
+
+        replay = self.client.put(evaluation_url, json=review_payload)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json()["evaluation"], queued_body["evaluation"])
+        self.assertEqual(len(replay.json()["candidate"]["review_history"]), 1)
+        hidden_owner_candidate = self.client.put(
+            f"/profiles/other/source-candidates/{owner_candidate_id}/evaluation",
+            json={
+                **review_payload,
+                "state": "REJECTED",
+                "reason": "A different profile cannot mutate the owner candidate.",
+                "request_id": "foreign-profile-517",
+            },
+        )
+        self.assertEqual(hidden_owner_candidate.status_code, 404)
+        owner_readback = self.client.get(evaluation_url)
+        self.assertEqual(owner_readback.status_code, 200, owner_readback.text)
+        owner_body = owner_readback.json()
+        self.assertEqual(owner_body["candidate"]["state"], "INTEGRATION_QUEUED")
+        self.assertFalse(owner_body["candidate"]["collection_enabled"])
+        self.assertEqual(len(owner_body["candidate"]["review_history"]), 1)
+        self.assertEqual(next(
+            row for row in owner_body["candidate"]["observations"]
+            if row["posting_id"] == persisted_posting["id"]
+        )["job_id"], persisted_posting["job_id"])
 
     def test_supported_feed_does_not_catalogue_its_already_enrolled_employer_origin(self):
         with self.store.engine.begin() as connection:

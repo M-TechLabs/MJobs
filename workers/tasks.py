@@ -150,9 +150,10 @@ def _record_supported_collection_candidates(store, operation_id, source_id, prof
             for posting in persisted:
                 record_supported_collection(
                     connection, profile_id=profile_id,
-                    request_id=identity("supported-collection", operation_id, source_id,
-                                         profile_id, posting["id"]),
-                    job_id=posting["job_id"], source_url=posting["source_url"],
+                    request_id=identity("supported-collection-v2", operation_id, source_id,
+                                         profile_id, posting["job_id"], posting["id"]),
+                    job_id=posting["job_id"], posting_id=posting["id"],
+                    source_url=posting["source_url"],
                     application_url=posting["application_url"],
                 )
 

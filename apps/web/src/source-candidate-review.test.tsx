@@ -16,7 +16,7 @@ const candidate: SourceCandidate = {
   review_reason: 'Application destination; source support unknown.', integration_issue: null,
   integration_issue_status: 'NOT_LINKED', blockers: ['Public feed not verified.', '403 evidence is not a feed test.'],
   observations: [{
-    id: 'obs-1', job_id: 'job-3', application_id: 'app-8', discovery_origin: 'LinkedIn',
+    id: 'obs-1', job_id: 'job-3', posting_id: 'posting-3', application_id: 'app-8', discovery_origin: 'LinkedIn',
     origin_attribution: 'USER_REPORTED', source_url: null,
     job_context: {id: 'job-3', title: 'Systems Administrator', company: 'Example Employer'},
     application_context: {id: 'app-8', state: 'EXTERNALLY_APPLIED'},
@@ -70,6 +70,7 @@ describe('source candidate review queue', () => {
     expect(html).toContain('Application destination');
     expect(html).toContain('https://talenthop.com/apply/3');
     expect(html).toContain('Linked job: Systems Administrator at Example Employer (job-3)');
+    expect(html).toContain('Linked posting: posting-3');
     expect(html).toContain('Linked application: EXTERNALLY APPLIED (user reported, app-8)');
     expect(html).toContain('Unknown hop');
     expect(html).toContain('Evidence status: PARTIAL');
@@ -107,6 +108,21 @@ describe('source candidate review queue', () => {
     expect(html).not.toContain('Open application:');
     expect(html).toContain('Linked job: job-3');
     expect(html).toContain('Linked application: app-8');
+  });
+
+  it('shows unknown for a legacy posting or an orphan posting reference', () => {
+    const html = render({
+      candidates: [{
+        ...candidate,
+        observations: [
+          { ...candidate.observations[0], posting_id: undefined },
+          { ...candidate.observations[0], id: 'orphan', job_id: null, posting_id: 'posting-orphan' },
+        ],
+      }],
+    });
+
+    expect(html).toContain('Linked posting: Unknown');
+    expect(html).not.toContain('Linked posting: posting-orphan');
   });
 
   it('shows accessible loading, empty, no-profile, and retryable error states', () => {

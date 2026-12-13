@@ -96,6 +96,27 @@ describe('source candidate review API client', () => {
     expect(result.observations[0].application_context).toBeNull();
   });
 
+  it('keeps only a bounded posting reference attached to a linked job', async () => {
+    const responseCandidate = {
+      ...candidate,
+      observations: [
+        { ...candidate.observations[0], posting_id: 'posting-7' },
+        { ...candidate.observations[0], id: 'legacy', posting_id: undefined },
+        { ...candidate.observations[0], id: 'malformed', posting_id: 'p'.repeat(129) },
+        { ...candidate.observations[0], id: 'no-job', job_id: null, posting_id: 'posting-orphan' },
+      ],
+    };
+    const client = createSourceCandidateReviewClient({
+      fetchImpl: vi.fn().mockResolvedValue(jsonResponse({ candidates: [responseCandidate] })),
+    });
+
+    const [result] = await client.list('fixture');
+
+    expect(result.observations.map(observation => observation.posting_id ?? null)).toEqual([
+      'posting-7', null, null, null,
+    ]);
+  });
+
   it('uses the profile-scoped review route and preserves request ID and payload on retry', async () => {
     const fetchImpl = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ detail: 'private server detail' }, 503))

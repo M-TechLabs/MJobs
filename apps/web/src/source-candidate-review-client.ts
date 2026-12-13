@@ -41,6 +41,7 @@ export type SourceCandidateReview = {
 export type SourceCandidateObservation = {
   id: string;
   job_id: string | null;
+  posting_id?: string | null;
   application_id: string | null;
   job_context: {id: string; title: string; company: string} | null;
   application_context: {id: string; state: string} | null;
@@ -184,6 +185,7 @@ function sanitizeCandidate(value: unknown, profileId: string): SourceCandidate {
       return { state: 'UNKNOWN' };
     }) : [{ state: 'UNKNOWN' }];
     const jobId = nullableId(item.job_id);
+    const postingId = jobId ? nullableId(item.posting_id) : null;
     const applicationId = nullableId(item.application_id);
     const linkedJob = isRecord(item.job_context) && jobId && item.job_context.id === jobId
       ? {
@@ -202,6 +204,7 @@ function sanitizeCandidate(value: unknown, profileId: string): SourceCandidate {
     return {
       id: cleanText(item.id, 128),
       job_id: jobId,
+      posting_id: postingId,
       application_id: applicationId,
       job_context: linkedJob && linkedJob.id && linkedJob.title && linkedJob.company ? linkedJob : null,
       application_context: linkedApplication && linkedApplication.id && linkedApplication.state

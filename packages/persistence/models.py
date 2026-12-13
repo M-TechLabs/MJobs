@@ -409,6 +409,7 @@ source_candidate_observations = table(
     Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
     Column("capture_key", String(128), nullable=False),
     Column("job_id", ForeignKey("canonical_jobs.id", ondelete="SET NULL")),
+    Column("posting_id", ForeignKey("job_postings.id", ondelete="SET NULL")),
     Column("application_id", ForeignKey("applications.id", ondelete="SET NULL")),
     Column("discovery_origin", String(253)),
     Column("origin_attribution", String(32), nullable=False),
@@ -431,6 +432,8 @@ source_candidate_observations = table(
 Index("ix_source_candidate_observations_candidate_time",
       source_candidate_observations.c.candidate_id,
       source_candidate_observations.c.observed_at)
+Index("ix_source_candidate_observations_posting_id",
+      source_candidate_observations.c.posting_id)
 source_candidate_reviews = table(
     "source_candidate_reviews",
     Column("candidate_id", ForeignKey("source_candidates.id", ondelete="CASCADE"), nullable=False),
