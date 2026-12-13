@@ -2388,10 +2388,23 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     @app.get("/jobs/{job_id}")
     def job(job_id: str, profile_id: str | None = None):
         result = store.job(job_id, profile_id)
+        attributes = result.get("attributes")
+        if isinstance(attributes, dict) and "approved_company_context" in attributes:
+            attributes = dict(attributes)
+            attributes.pop("approved_company_context", None)
+            result["attributes"] = attributes
         result["routes"] = load_job_routes(store, job_id, profile_id)
         result['alignment_fingerprint'] = target_fingerprint(result)
-        from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
-        result["cover_letter_preview_fingerprint"] = cover_letter_preview_fingerprint(result)
+        from services.documents.cover_letter_preview import (
+            cover_letter_preview_fingerprint_for_store,
+        )
+        from services.documents.errors import PreparationError
+        try:
+            result["cover_letter_preview_fingerprint"] = (
+                cover_letter_preview_fingerprint_for_store(store, result)
+            )
+        except PreparationError as error:
+            raise HTTPException(422, {"code": error.code}) from None
         if profile_id:
             from services.tracking.jobs import read_job_tracking
             result["tracking"] = read_job_tracking(store, profile_id, job_id)

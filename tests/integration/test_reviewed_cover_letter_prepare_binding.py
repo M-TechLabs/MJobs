@@ -26,6 +26,9 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, identity
 from services.applications.upload_integrity import snapshot_prepared
 from services.discovery.pipeline import discover
+from services.company_discovery.company_context import review_company_context, save_company_context
+from services.company_discovery.domains import record_company_domain
+from services.company_discovery.sources import upsert_company_job_source
 from services.documents import reviewed_cover_letter
 from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
 from services.documents.generate import prepare
@@ -61,7 +64,9 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
 
     def _approve(self, *, request_id="reviewed-cover-letter-1", style="warm"):
         profile = self.store.profile("fixture")
-        fingerprint = cover_letter_preview_fingerprint(self.job)
+        job_response = self.client.get(f"/jobs/{self.job['id']}")
+        self.assertEqual(job_response.status_code, 200, job_response.text)
+        fingerprint = job_response.json()["cover_letter_preview_fingerprint"]
         preview = self.client.post(
             f"/profiles/fixture/jobs/{self.job['id']}/cover-letter-preview",
             json={
@@ -89,6 +94,48 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
             },
         )
         return approved, base, profile
+
+    def _attach_reviewed_context(self):
+        domain = "fixture-company.example"
+        career_url = f"https://careers.{domain}/jobs"
+        feed_url = f"https://careers.{domain}/jobs.xml"
+        source = upsert_company_job_source(
+            self.store, company_id=self.job["company_id"], provider="rss",
+            tenant_identifier="reviewed-preview-fixture", career_url=career_url,
+            feed_url=feed_url, collection_strategy="RSS", confidence=0.90,
+        )
+        record_company_domain(
+            self.store, self.job["company_id"], domain,
+            "VERIFIED_EXISTING_DOMAIN", ["synthetic local reviewed-preview fixture"],
+        )
+        with self.store.engine.begin() as connection:
+            posting = connection.execute(select(m.postings).where(
+                m.postings.c.job_id == self.job["id"]
+            )).mappings().one()
+            connection.execute(update(m.postings).where(
+                m.postings.c.id == posting["id"]
+            ).values(source="company-feed:" + source["id"], source_url=feed_url))
+        content = "Fixture Systems maintains reviewed regional infrastructure services."
+        context = save_company_context(
+            self.store, source["id"], text=content,
+            source_url=f"https://careers.{domain}/about/company",
+            request_id="reviewed-prepare-context-v1",
+        )
+        review_company_context(
+            self.store, context["id"], approved=True,
+            content_sha256=context["content_sha256"],
+            company_source_id=source["id"],
+        )
+        cached_attributes = dict(self.job.get("attributes") or {})
+        cached_attributes["approved_company_context"] = {
+            "content": "FORGED PREPARE CACHE TEXT",
+            "user_approved": True,
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.jobs).where(m.jobs.c.id == self.job["id"]).values(
+                attributes=cached_attributes,
+            ))
+        return source, context
 
     def _reprepare(self, reviewed, base, profile):
         return self.client.post(
@@ -390,6 +437,7 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
         self._assert_fresh_review_rejects_directory_alias("destination")
 
     def test_review_approval_materializes_one_future_revision_without_promoting_it(self):
+        source, context = self._attach_reviewed_context()
         approved, base, _profile = self._approve()
 
         self.assertEqual(approved.status_code, 201, approved.text)
@@ -409,11 +457,23 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["id"], result["document_id"])
         self.assertEqual(rows[0]["generation_context"]["review_status"], "APPROVED")
+        snapshot = rows[0]["generation_context"]["job_snapshot"]
+        saved_context = snapshot["attributes"]["approved_company_context"]
+        self.assertEqual(saved_context["company_source_id"], source["id"])
+        self.assertEqual(saved_context["id"], context["id"])
+        self.assertEqual(saved_context["content_sha256"], context["content_sha256"])
+        saved_text = (self.output / self.application_id / rows[0]["files"]["txt"])
+        self.assertIn(context["content"], saved_text.read_text(encoding="utf-8"))
 
     def test_reprepare_promotes_exact_reviewed_revision_and_manifest_survives_reopen(self):
+        source, context = self._attach_reviewed_context()
         approved, base, profile = self._approve()
         self.assertEqual(approved.status_code, 201, approved.text)
         reviewed = approved.json()
+        replay, _, _ = self._approve()
+        self.assertEqual(replay.status_code, 201, replay.text)
+        self.assertTrue(replay.json()["replayed"])
+        self.assertEqual(replay.json()["document_id"], reviewed["document_id"])
 
         response = self._reprepare(reviewed, base, profile)
 
@@ -430,9 +490,15 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
         letters = [row for row in current if row["kind"] == "cover-letter"]
         self.assertEqual(len(letters), 1)
         self.assertEqual(letters[0]["id"], reviewed["document_id"])
+        saved_context = letters[0]["generation_context"]["company_context"]
+        self.assertEqual(saved_context["company_source_id"], source["id"])
+        self.assertEqual(saved_context["id"], context["id"])
+        self.assertEqual(saved_context["content_sha256"], context["content_sha256"])
         self.assertEqual(letters[0]["generation_context"]["reviewed_preview_sha256"],
                          reviewed["preview_sha256"])
         pdf = self.output / self.application_id / letters[0]["files"]["pdf"]
+        txt = self.output / self.application_id / letters[0]["files"]["txt"]
+        self.assertIn(context["content"], txt.read_text(encoding="utf-8"))
         manifest = snapshot_prepared(letters[0], pdf).manifest()
         self.assertEqual(manifest["document_id"], reviewed["document_id"])
         self.assertEqual(manifest["sha256"], letters[0]["sha256"]["pdf"])
@@ -602,12 +668,14 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
 
     def test_approval_uses_prepare_lock_order(self):
         locked_tables = []
+        self._attach_reviewed_context()
 
         def observe_lock(_connection, clause, _multiparams, _params, _options):
             if getattr(clause, "_for_update_arg", None) is None:
                 return
             statement = str(clause)
-            for name in ("career_profiles", "canonical_jobs", "applications"):
+            for name in ("career_profiles", "company_job_sources", "canonical_jobs",
+                         "job_postings", "company_contexts", "applications"):
                 if name in statement:
                     locked_tables.append(name)
                     break
@@ -618,9 +686,42 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
         finally:
             event.remove(self.store.engine, "before_execute", observe_lock)
         self.assertEqual(approved.status_code, 201, approved.text)
-        self.assertEqual(locked_tables[-3:], [
-            "career_profiles", "canonical_jobs", "applications",
-        ])
+        indices = [locked_tables.index(name) for name in (
+            "career_profiles", "company_job_sources", "canonical_jobs",
+            "job_postings", "company_contexts", "applications",
+        )]
+        self.assertEqual(indices, sorted(indices))
+
+    def test_changed_feed_source_binding_fails_stale_after_source_lock(self):
+        self._attach_reviewed_context()
+        real_source_ids = reviewed_cover_letter._company_feed_source_ids
+        calls = []
+
+        def changed_binding(connection, job_id, *, lock_postings=False):
+            result = real_source_ids(connection, job_id, lock_postings=lock_postings)
+            calls.append(lock_postings)
+            if lock_postings:
+                return result | {"synthetic-changed-source"}
+            return result
+
+        before = self.store.count("documents")
+        with patch.object(reviewed_cover_letter, "_company_feed_source_ids",
+                          side_effect=changed_binding):
+            response, base, _profile = self._approve(
+                request_id="reviewed-cover-letter-binding-drift",
+            )
+
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"]["code"],
+                         "COVER_LETTER_REVIEW_CONTEXT_STALE")
+        self.assertEqual(calls, [False, True])
+        self.assertEqual(self.store.count("documents"), before)
+        with self.store.engine.connect() as connection:
+            future = list(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.application_id,
+                m.documents.c.version == base["document_version"] + 1,
+            )).mappings())
+        self.assertEqual(future, [])
 
     def test_concurrent_approval_replay_and_reprepare_complete_without_deadlock(self):
         approved, base, profile = self._approve()

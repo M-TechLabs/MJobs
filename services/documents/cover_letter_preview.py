@@ -8,22 +8,28 @@ import re
 from services.documents import tailor
 from services.documents.cover_letter import _approved_company_context, build_cover_letter
 from services.documents.errors import PreparationError
+from services.company_discovery.company_context import approved_company_context_for_job
 
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _MAX_FACTS = 1000
 _UNSPECIFIED_PROFILE_ID = object()
+_UNSPECIFIED_COMPANY_CONTEXT = object()
 
 
 def _fail(code: str, message: str):
     raise PreparationError(code, message)
 
 
-def _job_snapshot(job: dict) -> dict:
+def _job_snapshot(job: dict, *, approved_company_context=_UNSPECIFIED_COMPANY_CONTEXT) -> dict:
     """Fingerprint every saved job value that can affect the preview."""
     if not isinstance(job, dict) or type(job.get("id")) is not str or not job["id"].strip():
         _fail("COVER_LETTER_PREVIEW_JOB_REQUIRED", "A saved target job is required")
     attributes = job.get("attributes") if isinstance(job.get("attributes"), dict) else {}
+    if approved_company_context is _UNSPECIFIED_COMPANY_CONTEXT:
+        # Cached job attributes are ignored; callers must resolve authority via
+        # the company-context producer and pass it explicitly.
+        approved_company_context = None
     try:
         target_fingerprint = tailor.target_fingerprint(job)
         snapshot = {
@@ -40,7 +46,7 @@ def _job_snapshot(job: dict) -> dict:
                 "required_skills": attributes.get("required_skills"),
                 "preferred_skills": attributes.get("preferred_skills"),
                 "company_identity": attributes.get("company_identity"),
-                "approved_company_context": attributes.get("approved_company_context"),
+                "approved_company_context": approved_company_context,
             },
         }
         serialized = json.dumps(
@@ -55,9 +61,38 @@ def _job_snapshot(job: dict) -> dict:
     }
 
 
-def cover_letter_preview_fingerprint(job: dict) -> str:
+def cover_letter_preview_fingerprint(
+    job: dict, *, approved_company_context=_UNSPECIFIED_COMPANY_CONTEXT,
+) -> str:
     """Hash target, company, skill, responsibility, and context inputs together."""
-    return _job_snapshot(job)["fingerprint"]
+    return _job_snapshot(job, approved_company_context=approved_company_context)["fingerprint"]
+
+
+def approved_company_context_job(store_or_connection, job: dict) -> tuple[dict, dict | None]:
+    """Return a private job copy hydrated only from the exact reviewed feed source."""
+    if not isinstance(job, dict):
+        _fail("COVER_LETTER_PREVIEW_JOB_REQUIRED", "A saved target job is required")
+    context = approved_company_context_for_job(
+        store_or_connection, job.get("id"), job.get("company_id"),
+    )
+    # Keep private attributes in a shallow, confidential copy and discard any
+    # denormalized cache before adding the producer's current approved record.
+    hydrated = dict(job)
+    raw_attributes = job.get("attributes")
+    attributes = dict(raw_attributes) if isinstance(raw_attributes, dict) else {}
+    attributes.pop("approved_company_context", None)
+    if context is not None:
+        attributes["approved_company_context"] = context
+    hydrated["attributes"] = attributes
+    return hydrated, context
+
+
+def cover_letter_preview_fingerprint_for_store(store_or_connection, job: dict) -> str:
+    """Fingerprint a public job view with separately resolved context authority."""
+    context = approved_company_context_for_job(
+        store_or_connection, job.get("id"), job.get("company_id"),
+    ) if isinstance(job, dict) else None
+    return cover_letter_preview_fingerprint(job, approved_company_context=context)
 
 
 def _current_fact_rows(facts, profile) -> dict[str, dict]:
@@ -121,6 +156,7 @@ def build_cover_letter_preview(
     expected_profile_version,
     expected_job_fingerprint,
     facts_profile_id=_UNSPECIFIED_PROFILE_ID,
+    approved_company_context=_UNSPECIFIED_COMPANY_CONTEXT,
     style="professional",
     length="normal",
 ):
@@ -136,6 +172,8 @@ def build_cover_letter_preview(
         _fail("COVER_LETTER_PREVIEW_PROFILE_REQUIRED", "A current profile snapshot is required")
     if profile.get("version") != expected_profile_version:
         _fail("COVER_LETTER_PREVIEW_PROFILE_STALE", "The profile changed; reload current approved facts")
+    if not isinstance(job, dict):
+        _fail("COVER_LETTER_PREVIEW_JOB_REQUIRED", "A saved target job is required")
     if facts_profile_id is _UNSPECIFIED_PROFILE_ID:
         # A directly supplied current-profile snapshot is bound by containment;
         # detached fact lists must carry an explicit profile identity.
@@ -149,17 +187,38 @@ def build_cover_letter_preview(
             "Career-fact provenance does not belong to the current profile",
         )
 
-    job_data = _job_snapshot(job)
+    if approved_company_context is _UNSPECIFIED_COMPANY_CONTEXT:
+        approved_company_context = None
+    attributes = job.get("attributes") if isinstance(job.get("attributes"), dict) else {}
+    trusted_copy_matches = (
+        (approved_company_context is None and "approved_company_context" not in attributes)
+        or (approved_company_context is not None
+            and attributes.get("approved_company_context") == approved_company_context)
+    )
+    if trusted_copy_matches:
+        preview_job = job
+    else:
+        # One shallow copy prevents raw cached context from reaching letter
+        # generation while preserving all untouched saved job evidence.
+        preview_job = dict(job)
+        preview_attributes = dict(attributes)
+        preview_attributes.pop("approved_company_context", None)
+        if approved_company_context is not None:
+            preview_attributes["approved_company_context"] = approved_company_context
+        preview_job["attributes"] = preview_attributes
+    job_data = _job_snapshot(
+        preview_job, approved_company_context=approved_company_context,
+    )
     if (type(expected_job_fingerprint) is not str
             or not _SHA256.fullmatch(expected_job_fingerprint)
             or job_data["fingerprint"] != expected_job_fingerprint):
         _fail("COVER_LETTER_PREVIEW_JOB_STALE", "The target job changed; reload the saved job")
-    _validate_job_evidence(job)
+    _validate_job_evidence(preview_job)
 
     fact_rows = _current_fact_rows(facts, profile)
     try:
         paragraphs, context = build_cover_letter(
-            profile, job, list(fact_rows.values()), style=style, length=length
+            profile, preview_job, list(fact_rows.values()), style=style, length=length
         )
     except PreparationError:
         raise
@@ -193,8 +252,8 @@ def build_cover_letter_preview(
             "matched_terms": list(matched_terms.get(fact_id, [])),
         })
 
-    attributes = job.get("attributes") if isinstance(job.get("attributes"), dict) else {}
-    approved_context = _approved_company_context(job)
+    attributes = preview_job.get("attributes") if isinstance(preview_job.get("attributes"), dict) else {}
+    approved_context = _approved_company_context(preview_job)
     if approved_context:
         safe_context_fields = (
             "content_origin", "content_status", "content", "source_url", "source_host",

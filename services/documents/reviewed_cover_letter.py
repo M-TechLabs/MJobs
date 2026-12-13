@@ -19,6 +19,7 @@ from packages.persistence.store import identity, now
 from services.documents.artifacts import atomic_generate, publish_directory
 from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter
 from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
+from services.company_discovery.company_context import approved_company_context_for_job
 from services.documents.failure_status import validate_generated_outputs
 from services.documents.render import render_pdf
 from services.documents.validation import validate_assertions
@@ -28,6 +29,21 @@ class ReviewedCoverLetterError(ValueError):
     def __init__(self, code: str):
         self.code = code
         super().__init__(code)
+
+
+def _company_feed_source_ids(connection, job_id: str, *, lock_postings=False) -> set[str]:
+    query = select(m.postings.c.source).where(
+        m.postings.c.job_id == job_id,
+        m.postings.c.source.like("company-feed:%"),
+    ).order_by(m.postings.c.source)
+    if lock_postings:
+        query = query.with_for_update()
+    values = connection.execute(query).scalars()
+    return {
+        value.removeprefix("company-feed:") for value in values
+        if isinstance(value, str) and value.startswith("company-feed:")
+        and value.removeprefix("company-feed:")
+    }
 
 
 _ORPHAN_MANIFEST = ".reviewed-cover-letter.json"
@@ -419,18 +435,43 @@ def materialize_reviewed_preview(
         with store.engine.begin() as connection:
             if connection.dialect.name == "sqlite":
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
-            # Match prepare(): profile, job, then application. Opposite row-lock
-            # order would deadlock if approval overlaps a reprepare transaction.
+            # Keep prepare's profile/job/application order, but acquire source
+            # locks before canonical job/posting locks to match feed ingestion.
             current_profile_version = connection.execute(
                 select(m.profiles.c.version).where(
                     m.profiles.c.id == profile["id"],
                 ).with_for_update(),
             ).scalar_one_or_none()
+            candidate_source_ids = _company_feed_source_ids(connection, job["id"])
+            locked_sources = []
+            if candidate_source_ids:
+                locked_sources = list(connection.execute(select(m.company_sources).where(
+                    m.company_sources.c.id.in_(candidate_source_ids),
+                ).order_by(m.company_sources.c.id).with_for_update()).mappings())
+            if {row["id"] for row in locked_sources} != candidate_source_ids:
+                raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_CONTEXT_STALE")
             current_job = connection.execute(
                 select(m.jobs, m.companies.c.name.label("company")).select_from(
                     m.jobs.join(m.companies, m.jobs.c.company_id == m.companies.c.id)
                 ).where(m.jobs.c.id == job["id"]).with_for_update(),
             ).mappings().one_or_none()
+            if current_job is not None:
+                # A link can change while waiting for source locks. Recheck
+                # under posting locks and fail stale without locking a newly
+                # observed source after the canonical job is held.
+                locked_source_ids = _company_feed_source_ids(
+                    connection, job["id"], lock_postings=True,
+                )
+                if locked_source_ids != candidate_source_ids:
+                    raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_CONTEXT_STALE")
+                if any(row["company_id"] != current_job["company_id"]
+                       for row in locked_sources):
+                    raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_CONTEXT_STALE")
+                for source_id in sorted(candidate_source_ids):
+                    connection.execute(select(m.company_contexts.c.id).where(
+                        m.company_contexts.c.company_source_id == source_id,
+                    ).order_by(m.company_contexts.c.version.desc()).limit(1)
+                     .with_for_update()).first()
             locked = dict(connection.execute(select(m.applications).where(
                 m.applications.c.id == application_id,
             ).with_for_update()).mappings().one())
@@ -438,10 +479,14 @@ def materialize_reviewed_preview(
                 raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_SCOPE_MISMATCH")
             if locked["document_version"] != expected_base_document_version:
                 raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_BASE_STALE")
+            current_context = (approved_company_context_for_job(
+                connection, job["id"], job["company_id"],
+            ) if current_job is not None else None)
             if (current_profile_version != profile["version"]
                     or current_job is None
-                    or cover_letter_preview_fingerprint(dict(current_job))
-                    != preview["job_fingerprint"]):
+                    or cover_letter_preview_fingerprint(
+                        dict(current_job), approved_company_context=current_context,
+                    ) != preview["job_fingerprint"]):
                 raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_CONTEXT_STALE")
             existing = list(connection.execute(select(m.documents).where(
                 m.documents.c.application_id == application_id,
@@ -512,7 +557,10 @@ def resolve_reviewed_cover_letter(
             or context.get("profile_id") != application["profile_id"]
             or context.get("profile_version") != profile["version"]
             or context.get("job_id") != application["job_id"]
-            or context.get("job_fingerprint") != cover_letter_preview_fingerprint(job)
+            or context.get("job_fingerprint") != cover_letter_preview_fingerprint(
+                job, approved_company_context=(job.get("attributes") or {}).get(
+                    "approved_company_context"),
+            )
             or context.get("reviewed_preview_sha256") != preview_sha256):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_SELECTION_STALE")
     _validate_saved_artifacts(output_dir, application["id"], row)
