@@ -11,7 +11,7 @@ import threading
 import time
 import unittest
 import re
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 
 import httpx
@@ -27,6 +27,7 @@ from services.discovery.search_profiles import save_search_profile
 from services.matching.engine import CATEGORY_THRESHOLDS
 from services.discovery.scheduler import schedule_due_sources
 from services.company_discovery.public_client import PublicCompanyClient
+from services.company_discovery.domains import record_company_domain
 from services.company_discovery.monitoring import configure_monitoring, source_version
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
@@ -150,6 +151,184 @@ class CompanySourceMonitoringBrowserTests(unittest.TestCase):
                         expect(card.get_by_role("spinbutton", name="Check interval (minutes)")).to_have_value("90")
                         self.assertEqual(errors, [])
                         self.assertEqual(external, [], "Cadence editing must not contact a provider")
+            finally:
+                server.should_exit = True
+                if thread_started:
+                    thread.join(timeout=10)
+                sock.close()
+                try:
+                    store.engine.dispose()
+                finally:
+                    self.assertFalse(thread.is_alive(), "Isolated test API must stop")
+
+    def test_manual_rediscover_queues_for_owned_source_and_leaves_source_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as setup_cleanup:
+            root = Path(directory)
+            database_url = f"sqlite:///{(root / 'monitoring-rediscover.db').as_posix()}"
+            store = Store(database_url)
+            setup_cleanup.callback(store.engine.dispose)
+            store.migrate()
+            store.bind_workspace_mode("PERSONAL")
+            store.save_profile(copy.deepcopy(PROFILE))
+            store.save_profile({
+                **copy.deepcopy(PROFILE),
+                "id": "other",
+                "name": "Other Synthetic Applicant",
+                "email": "other@example.invalid",
+            })
+            company_id = identity("public-company-origin", "https://employer.example")
+            with store.engine.begin() as connection:
+                upsert(connection, m.companies, {"id": company_id, "name": "Example Public Employer", "domain": ""})
+            record_company_domain(
+                store, company_id, "employer.example",
+                "VERIFIED_EXISTING_DOMAIN", ["synthetic verified domain"],
+            )
+            source = upsert_company_job_source(
+                store, company_id=company_id, provider="json_feed", tenant_identifier=company_id,
+                career_url="https://employer.example/careers", feed_url="https://employer.example/jobs.json",
+                collection_strategy="PUBLIC_JSON", confidence=0.45, enabled=True,
+                discovered_automatically=True, profile_id="fixture",
+            )
+            source_version_value = source_version(source)
+            initial_monitoring = configure_monitoring(store, source["id"], source_version_value, 0, 3600)
+            identity_fields = (
+                "id", "company_id", "provider", "tenant", "endpoint", "career_url", "search_url",
+                "feed_url", "public_api_url", "collection_strategy", "collector_source_id",
+            )
+            initial_identity = {key: source[key] for key in identity_fields}
+
+            env = {"MJOBS_DATABASE_URL": database_url, "MJOBS_OPERATION_MODE": "PERSONAL",
+                   "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0", "MJOBS_OUTPUT_DIR": str(root / "outputs")}
+            app = create_app(store, "http://127.0.0.1:1", root / "outputs",
+                             redis_url="redis://127.0.0.1:1/0", operation_mode="PERSONAL")
+            sock = bound_browser_socket()
+            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+            origin_parts = urlsplit(origin)
+            server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+            thread_started = False
+            external, errors, post_requests = [], [], []
+            try:
+                with patch.dict(os.environ, env):
+                    thread.start()
+                    thread_started = True
+                    deadline = time.monotonic() + 10
+                    while not server.started:
+                        if not thread.is_alive() or time.monotonic() > deadline:
+                            self.fail("Isolated browser API did not start")
+                        time.sleep(0.02)
+                    with sync_playwright() as playwright, ExitStack() as resources:
+                        browser = playwright.chromium.launch(headless=True)
+                        resources.callback(browser.close)
+                        context = browser.new_context(viewport={"width": 1365, "height": 1000})
+                        resources.callback(context.close)
+
+                        def local_only(route):
+                            parsed = urlsplit(route.request.url)
+                            if (parsed.scheme, parsed.netloc) != (origin_parts.scheme, origin_parts.netloc):
+                                external.append(route.request.url)
+                                route.abort()
+                            else:
+                                route.continue_()
+
+                        context.route("**/*", local_only)
+                        page = context.new_page()
+                        page.on("pageerror", lambda error: errors.append(str(error)))
+                        page.on(
+                            "request",
+                            lambda request: post_requests.append((request.method, urlsplit(request.url).path))
+                            if request.method == "POST" else None,
+                        )
+                        page.goto(origin, wait_until="domcontentloaded")
+
+                        with page.expect_response(lambda item:
+                                item.request.method == "GET"
+                                and urlsplit(item.url).path == "/company-sources/view"
+                                and parse_qs(urlsplit(item.url).query).get("profile_id") == ["other"]) as foreign_view:
+                            page.locator("#active-profile").select_option("other")
+                        foreign_row = next(row for row in foreign_view.value.json()["company_sources"]
+                                           if row["id"] == source["id"])
+                        self.assertIs(foreign_row["profile_company_associated"], False)
+                        page.get_by_role("button", name="Sources", exact=True).click()
+                        card = page.locator(f'.company-source-card[data-source-id="{source["id"]}"]')
+                        expect(card).to_be_visible()
+                        foreign_rediscover = card.get_by_role("button", name=re.compile(r"^Rediscover\b"))
+                        expect(foreign_rediscover).to_have_count(1)
+                        expect(foreign_rediscover).to_be_disabled()
+                        self.assertEqual(post_requests, [])
+
+                        with page.expect_response(lambda item:
+                                item.request.method == "GET"
+                                and urlsplit(item.url).path == "/company-sources/view"
+                                and parse_qs(urlsplit(item.url).query).get("profile_id") == ["fixture"]) as owned_view:
+                            page.locator("#active-profile").select_option("fixture")
+                        owned_row = next(row for row in owned_view.value.json()["company_sources"]
+                                         if row["id"] == source["id"])
+                        self.assertIs(owned_row["profile_company_associated"], True)
+                        self.assertEqual(owned_row["official_domain"], "employer.example")
+                        page.get_by_role("button", name="Sources", exact=True).click()
+                        card = page.locator(f'.company-source-card[data-source-id="{source["id"]}"]')
+                        rediscover_button = card.get_by_role("button", name="Rediscover", exact=True)
+                        expect(rediscover_button).to_be_visible()
+                        expect(rediscover_button).to_be_enabled()
+
+                        post_requests.clear()
+                        with page.expect_response(lambda response:
+                                response.request.method == "POST"
+                                and urlsplit(response.url).path == f'/company-sources/{source["id"]}/rediscover') as rediscover_response:
+                            rediscover_button.click()
+                        response = rediscover_response.value
+                        self.assertEqual(response.status, 202, response.text())
+                        request_payload = response.request.post_data_json
+                        self.assertIsInstance(request_payload, dict)
+                        self.assertEqual(set(request_payload.keys()), {
+                            "profile_id", "source_version", "monitoring_revision", "request_id",
+                        })
+                        self.assertEqual(request_payload["profile_id"], "fixture")
+                        self.assertEqual(request_payload["source_version"], source_version_value)
+                        self.assertEqual(request_payload["monitoring_revision"], initial_monitoring["revision"])
+                        request_id = request_payload["request_id"]
+                        self.assertIsInstance(request_id, str)
+                        self.assertTrue(request_id.strip())
+                        queued_body = response.json()
+                        self.assertEqual(queued_body.get("status"), "QUEUED")
+                        operation_id = queued_body.get("operation_id")
+                        self.assertIsInstance(operation_id, str)
+                        self.assertTrue(operation_id.strip())
+                        expect(page.get_by_role("status").filter(
+                            has_text=re.compile(r"\bqueued\b", re.IGNORECASE)).first).to_be_visible()
+                        self.assertEqual(post_requests, [("POST", f'/company-sources/{source["id"]}/rediscover')])
+
+                        reopened_store = Store(database_url)
+                        try:
+                            with reopened_store.engine.connect() as connection:
+                                persisted_source = connection.execute(select(m.company_sources).where(
+                                    m.company_sources.c.id == source["id"])).mappings().one()
+                                persisted_monitoring = connection.execute(select(m.company_source_monitoring).where(
+                                    m.company_source_monitoring.c.source_id == source["id"])).mappings().one()
+                                persisted_operation = connection.execute(select(m.operations).where(
+                                    m.operations.c.id == operation_id)).mappings().one()
+                            self.assertEqual({key: persisted_source[key] for key in identity_fields}, initial_identity)
+                            self.assertEqual(source_version(dict(persisted_source)), source_version_value)
+                            self.assertIs(persisted_source["enabled"], True)
+                            self.assertEqual(persisted_monitoring["source_id"], source["id"])
+                            self.assertEqual(persisted_monitoring["rediscovery_operation_id"], operation_id)
+                            self.assertEqual(persisted_monitoring["revision"], initial_monitoring["revision"])
+                            self.assertEqual(persisted_operation["id"], operation_id)
+                            self.assertEqual(persisted_operation["kind"], "COMPANY_DISCOVER")
+                            self.assertEqual(persisted_operation["entity_id"], company_id)
+                            self.assertEqual(persisted_operation["state"], "QUEUED")
+                            operation_params = persisted_operation["params"]
+                            self.assertIsInstance(operation_params, dict)
+                            self.assertEqual(operation_params.get("profile_id"), "fixture")
+                            self.assertEqual(operation_params.get("monitoring_source_id"), source["id"])
+                            self.assertEqual(operation_params.get("monitoring_revision"), initial_monitoring["revision"])
+                            self.assertEqual(operation_params.get("request_id"), request_id)
+                        finally:
+                            reopened_store.engine.dispose()
+
+                        self.assertEqual(errors, [])
+                        self.assertEqual(external, [], "Manual rediscover queueing must not contact external origins")
             finally:
                 server.should_exit = True
                 if thread_started:

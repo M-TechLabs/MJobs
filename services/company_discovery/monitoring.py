@@ -406,14 +406,87 @@ def _enqueue(connection, source, monitor, profiles, at, manual):
     return dict(source_id=source['id'], operation_id=operation_id)
 
 
-def _enqueue_rediscovery(connection, source, monitor, request_id):
+def _enqueue_rediscovery(connection, source, monitor, request_id, profile_id=None):
     """Queue one identity-checked public rediscovery without replacing the reviewed source."""
     _validate(connection, source, monitor)
     candidate = dict(company_name='Stored employer', company_website=source['career_url'])
+    params = dict(candidate=candidate, fetch_mode='PUBLIC_HTTPS', monitoring_source_id=source['id'],
+        monitoring_revision=monitor['revision'], trigger_reason='KNOWN_SOURCE_BROKEN',
+        request_id=request_id, profile_id=profile_id)
+    if profile_id is not None:
+        params['monitoring_snapshot'] = _snapshot(source)
+        task_key = identity('manual-monitor-rediscovery-v1', source['id'], profile_id, request_id)
+    else:
+        task_key = None
     return enqueue_operation(None, 'COMPANY_DISCOVER', source['company_id'],
-        dict(candidate=candidate, fetch_mode='PUBLIC_HTTPS', monitoring_source_id=source['id'],
-             monitoring_revision=monitor['revision'], trigger_reason='KNOWN_SOURCE_BROKEN',
-             request_id=request_id, profile_id=None), connection=connection)
+        params, connection=connection, task_key=task_key)
+
+
+def queue_rediscovery(store, source_id, profile_id, expected_source_version,
+                      monitoring_revision, request_id):
+    """Queue a user-triggered retry bound to one saved monitored source."""
+    if not isinstance(request_id, str) or not 1 <= len(request_id) <= 128:
+        raise ValueError('MONITOR_REDISCOVERY_REQUEST_INVALID')
+    if not isinstance(profile_id, str) or not profile_id:
+        raise ValueError('MONITOR_PROFILE_REQUIRED')
+    receipt_id = identity('company-source-rediscovery-v1', source_id, profile_id, request_id)
+    with store.engine.begin() as c:
+        _begin(c)
+        _personal(c)
+        source = _source(c, source_id, lock=True)
+        monitor = _monitor(c, source_id, lock=True)
+        fingerprint = _proposal_digest({'source_id': source_id, 'profile_id': profile_id,
+            'source_version': expected_source_version, 'monitoring_revision': monitoring_revision})
+        receipt = c.execute(select(m.audit).where(m.audit.c.id == receipt_id)).mappings().one_or_none()
+        if receipt is not None:
+            if receipt['payload'].get('fingerprint') != fingerprint:
+                raise ValueError('MONITOR_REDISCOVERY_REQUEST_CONFLICT')
+            return dict(receipt['payload']['response'])
+        if source_version(source) != expected_source_version:
+            raise ValueError('MONITOR_SOURCE_VERSION_CONFLICT')
+        if type(monitoring_revision) is not int or monitor is None or monitor['revision'] != monitoring_revision:
+            raise ValueError('MONITOR_REVISION_CONFLICT')
+        store.profile(profile_id, connection=c)
+        associated = c.execute(select(m.audit.c.id).where(
+            m.audit.c.entity_id == profile_id,
+            m.audit.c.action.in_(('COMPANY_DISCOVERED', 'COMPANY_SOURCE_ENROLLED')),
+            m.audit.c.payload['company_id'].as_string() == source['company_id']).limit(1)).scalar_one_or_none()
+        if not associated:
+            raise ValueError('MONITOR_REDISCOVERY_SOURCE_OUT_OF_SCOPE')
+        _validate(c, source, monitor)
+        if _active(c, monitor['operation_id']) or _active(c, monitor['rediscovery_operation_id']):
+            raise ValueError('MONITOR_ACTIVE_OPERATION')
+        pending = c.execute(select(m.audit.c.id).where(
+            m.audit.c.entity_id == source_id,
+            m.audit.c.action == 'COMPANY_SOURCE_MIGRATION_REVIEW',
+            m.audit.c.payload['proposal_state'].as_string() == 'PENDING',
+            m.audit.c.payload['monitoring_revision'].as_integer() == monitoring_revision,
+        ).limit(1)).scalar_one_or_none()
+        if pending:
+            raise ValueError('MONITOR_MIGRATION_REVIEW_PENDING')
+        at = datetime.now(timezone.utc)
+        latest_receipt = c.execute(select(m.audit.c.timestamp).where(
+            m.audit.c.entity_id == source_id,
+            m.audit.c.action == 'COMPANY_SOURCE_REDISCOVERY_REQUEST').order_by(
+                m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
+        latest_operation = (c.execute(select(m.operations.c.updated_at).where(
+            m.operations.c.id == monitor['rediscovery_operation_id'])).scalar_one_or_none()
+            if monitor['rediscovery_operation_id'] else None)
+        if ((monitor['last_attempt'] and _instant(monitor['last_attempt']) + timedelta(seconds=300) > at)
+                or (latest_receipt and _instant(latest_receipt) + timedelta(seconds=300) > at)
+                or (latest_operation and _instant(latest_operation) + timedelta(seconds=300) > at)):
+            raise ValueError('MONITOR_COOLDOWN')
+        op_id = _enqueue_rediscovery(c, source, monitor, request_id, profile_id=profile_id)
+        stamp = now()
+        c.execute(update(m.company_source_monitoring).where(m.company_source_monitoring.c.id == source_id)
+            .values(rediscovery_operation_id=op_id, updated_at=stamp))
+        response = dict(source_id=source_id, operation_id=op_id, status='QUEUED', request_id=request_id)
+        c.execute(m.audit.insert().values(id=receipt_id, entity_id=source_id,
+            action='COMPANY_SOURCE_REDISCOVERY_REQUEST', payload={'fingerprint': fingerprint,
+            'profile_id': profile_id, 'request_id': request_id, 'source_version': expected_source_version,
+            'monitoring_revision': monitoring_revision, 'operation_id': op_id, 'response': response},
+            timestamp=stamp))
+        return response
 
 
 def queue_refresh(store, source_id, profile_id):
@@ -526,6 +599,9 @@ def authorize_rediscovery(store, operation, *, connection=None):
                           else _authorize(c, operation, rediscovery=True))
             if operation['params']['candidate']['company_website'] != source['career_url']:
                 raise ValueError('MONITOR_ORIGIN_CHANGED')
+            snapshot = operation['params'].get('monitoring_snapshot')
+            if snapshot is not None and snapshot != _snapshot(source):
+                raise ValueError('MONITOR_SOURCE_CHANGED')
     except ValueError as failure:
         raise PublicFetchError(str(failure)) from None
 

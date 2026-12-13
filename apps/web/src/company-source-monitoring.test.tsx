@@ -142,13 +142,24 @@ describe('company source monitoring', () => {
   });
 
   it('explains that failed-source rediscovery is queued without changing the source', () => {
-    const html = renderToStaticMarkup(<CompanySourceMonitoring {...props} monitoring={{
+    const failed: Monitoring = {
       ...healthy, status:'FAILED', failure_count:3,
       rediscovery_operation_id:'rediscovery-1', last_error:'HTTP_STATUS_ERROR',
+    };
+    const queued = renderToStaticMarkup(<CompanySourceMonitoring {...props} monitoring={{
+      ...failed, rediscovery_active:true, rediscovery_operation_state:'QUEUED',
     }} />);
-    expect(html).toContain('Repeated failures queued an employer-source rediscovery');
-    expect(html).toContain('existing failed source and its settings remain unchanged');
-    expect(html).toContain('review any findings');
+    expect(queued).toContain('Employer-source rediscovery is queued');
+    expect(queued).toContain('saved source and its settings remain unchanged');
+    expect(queued).toContain('review any findings');
+    const running = renderToStaticMarkup(<CompanySourceMonitoring {...props} monitoring={{
+      ...failed, rediscovery_active:true, rediscovery_operation_state:'RUNNING',
+    }} />);
+    expect(running).toContain('Employer-source rediscovery is running');
+    const completed = renderToStaticMarkup(<CompanySourceMonitoring {...props} monitoring={{
+      ...failed, rediscovery_active:false, rediscovery_operation_state:'COMPLETED',
+    }} />);
+    expect(completed).not.toContain('Employer-source rediscovery is queued');
   });
   it('explains learned polling frequency while preserving the configured interval', () => {
     const html = renderToStaticMarkup(<CompanySourceMonitoring {...props} monitoring={{

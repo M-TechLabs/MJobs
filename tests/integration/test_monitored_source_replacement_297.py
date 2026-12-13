@@ -11,8 +11,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
+from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, update
 
+from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
 from services.company_discovery.domains import record_company_domain
@@ -158,6 +160,128 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         self.assertEqual(self._monitor(self.store, self.sibling_source["id"])["status"], "HEALTHY")
         self.assertEqual(self.store.count("canonical_jobs"), 1)
         return monitor["rediscovery_operation_id"]
+
+    def test_manual_rediscovery_is_source_bound_and_replay_safe(self):
+        source_id = self.primary_source["id"]
+        with self.store.engine.begin() as connection:
+            self.store._audit(connection, "fixture", "COMPANY_DISCOVERED", {
+                "company_id": self.primary_company,
+            })
+        # The view policy associates companies through profile-owned discovery receipts.
+        version = source_version(self.primary_source)
+        revision = self._monitor(self.store, source_id)["revision"]
+        client = TestClient(create_app(self.store, self.primary_origin, self.root, operation_mode="PERSONAL"))
+        with client:
+            payload = {"profile_id": "fixture", "source_version": version,
+                       "monitoring_revision": revision, "request_id": "request-1"}
+            response = client.post(f"/company-sources/{source_id}/rediscover", json=payload)
+            self.assertEqual(response.status_code, 202, response.text)
+            first_operation = self._operation(self.store, response.json()["operation_id"])
+            replay = client.post(f"/company-sources/{source_id}/rediscover", json=payload)
+            self.assertEqual(replay.status_code, 202, replay.text)
+            self.assertEqual(response.json(), replay.json())
+            op_id = response.json()["operation_id"]
+            operation = self._operation(self.store, op_id)
+            self.assertEqual(operation["updated_at"], first_operation["updated_at"])
+            self.assertEqual(op_id, identity("operation-task", "COMPANY_DISCOVER",
+                identity("manual-monitor-rediscovery-v1", source_id, "fixture", "request-1")))
+            self.assertEqual(operation["params"]["monitoring_source_id"], source_id)
+            self.assertEqual(operation["params"]["monitoring_snapshot"], {
+                key: self.primary_source[key] for key in (
+                    "company_id", "provider", "tenant", "endpoint", "career_url",
+                    "collection_strategy", "collector_source_id")})
+            self.assertEqual(operation["params"]["monitoring_revision"], revision)
+            self.assertEqual(operation["params"]["profile_id"], "fixture")
+            self.assertEqual(self._source(self.store, source_id)["career_url"], self.primary_origin + "/careers")
+            changed = {**payload, "source_version": "0" * 64}
+            conflict = client.post(f"/company-sources/{source_id}/rediscover", json=changed)
+            self.assertEqual(conflict.status_code, 409)
+            active = client.post(f"/company-sources/{source_id}/rediscover",
+                                 json={**payload, "request_id": "request-active"})
+            self.assertEqual(active.status_code, 409)
+            self.assertEqual(active.json()["detail"], "MONITOR_ACTIVE_OPERATION")
+            stale = client.post(f"/company-sources/{source_id}/rediscover",
+                                json={**payload, "source_version": "0" * 64, "request_id": "request-stale"})
+            self.assertEqual(stale.status_code, 409)
+            self.assertEqual(stale.json()["detail"], "MONITOR_SOURCE_VERSION_CONFLICT")
+            rediscovery_result = self._run_with_fetch(op_id, self._same_source_rediscovery_fetch())
+            self.assertEqual(rediscovery_result["status"], "COMPLETED", rediscovery_result)
+            terminal = self._operation(self.store, op_id)
+            self.assertEqual(terminal["state"], "COMPLETED")
+            source_after_worker = self._source(self.store, source_id)
+            self.assertEqual({key: source_after_worker[key] for key in self.source_snapshot}, self.source_snapshot)
+            listed = client.get(f"/company-sources/view?profile_id=fixture")
+            view = next(row for row in listed.json()["company_sources"] if row["id"] == source_id)
+            self.assertEqual(view["monitoring"]["rediscovery_operation_state"], terminal["state"])
+            self.assertFalse(view["monitoring"]["rediscovery_active"])
+            cooldown = client.post(f"/company-sources/{source_id}/rediscover", json={
+                **payload, "request_id": "request-cooldown"})
+            self.assertEqual(cooldown.status_code, 409)
+            self.assertEqual(cooldown.json()["detail"], "MONITOR_COOLDOWN")
+
+            second_profile = copy.deepcopy(PROFILE)
+            second_profile["id"] = "fixture-second"
+            self.store.save_profile(second_profile)
+            with self.store.engine.begin() as connection:
+                self.store._audit(connection, "fixture-second", "COMPANY_DISCOVERED", {
+                    "company_id": self.primary_company,
+                })
+                old = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+                connection.execute(update(m.operations).where(m.operations.c.id == op_id).values(updated_at=old))
+                connection.execute(update(m.audit).where(
+                    m.audit.c.entity_id == source_id,
+                    m.audit.c.action == "COMPANY_SOURCE_REDISCOVERY_REQUEST").values(timestamp=old))
+            second = client.post(f"/company-sources/{source_id}/rediscover", json={
+                **payload, "profile_id": "fixture-second"})
+            self.assertEqual(second.status_code, 202, second.text)
+            self.assertNotEqual(second.json()["operation_id"], op_id)
+            self.assertEqual(self._operation(self.store, second.json()["operation_id"])
+                             ["params"]["profile_id"], "fixture-second")
+            second_replay = client.post(f"/company-sources/{source_id}/rediscover", json={
+                **payload, "profile_id": "fixture-second"})
+            self.assertEqual(second_replay.json(), second.json())
+
+            sibling_id = self.sibling_source["id"]
+            sibling_version = source_version(self.sibling_source)
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.company_source_monitoring).where(
+                    m.company_source_monitoring.c.source_id == sibling_id).values(status="IDLE"))
+                connection.execute(m.audit.insert().values(id="pending-migration-review", entity_id=sibling_id,
+                    action="COMPANY_SOURCE_MIGRATION_REVIEW", payload={"proposal_state": "PENDING",
+                        "monitoring_revision": revision},
+                    timestamp=datetime.now(timezone.utc).isoformat()))
+            pending = client.post(f"/company-sources/{sibling_id}/rediscover", json={
+                "profile_id": "fixture", "source_version": sibling_version,
+                "monitoring_revision": revision, "request_id": "request-pending"})
+            self.assertEqual(pending.status_code, 409)
+            self.assertEqual(pending.json()["detail"], "MONITOR_MIGRATION_REVIEW_PENDING")
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.company_sources).where(m.company_sources.c.id == sibling_id)
+                    .values(enabled=False))
+                connection.execute(update(m.company_source_monitoring).where(
+                    m.company_source_monitoring.c.source_id == sibling_id).values(status="IDLE"))
+            disabled = client.post(f"/company-sources/{sibling_id}/rediscover", json={
+                "profile_id": "fixture", "source_version": sibling_version,
+                "monitoring_revision": revision, "request_id": "request-disabled"})
+            self.assertEqual(disabled.status_code, 409)
+            self.assertEqual(disabled.json()["detail"], "MONITOR_SOURCE_DISABLED")
+
+    def _same_source_rediscovery_fetch(self):
+        def fetch(url, _deadline):
+            request = httpx.Request("GET", url)
+            if request.url.path == "/robots.txt":
+                text, headers = "User-agent: *\nAllow: /", {}
+            elif request.url.path == "/careers":
+                text = ('<html><title>Monitored Employer Careers</title><link rel="alternate" '
+                        'type="application/feed+json" href="/jobs-v1.json"></html>')
+                headers = {}
+            elif request.url.path == "/jobs-v1.json":
+                text = '{"version":"https://jsonfeed.org/version/1.1","items":[]}'
+                headers = {"content-type": "application/feed+json"}
+            else:
+                self.fail(f"unexpected synthetic rediscovery fetch: {url}")
+            return httpx.Response(200, text=text, headers=headers, request=request)
+        return fetch
 
     def _v2_rediscovery_fetch(self, careers_html):
         def rediscovery_fetch(url, _deadline):

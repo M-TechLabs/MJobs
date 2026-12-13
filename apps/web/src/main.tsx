@@ -2581,6 +2581,23 @@ function App() {
             try {await queue('/company-sources/'+encodeURIComponent(row.id)+'/refresh',{profile_id:profileRef.current});}
             finally {await refresh(profileRef.current);}
           })}
+          onRediscover={async(row,requestId)=>{
+            const selectedProfile=profileRef.current;
+            if(busy||!selectedProfile||selectedProfile!==row.profile_id)return false;
+            setBusy('Rediscovering monitored source');setError('');setNotice('');
+            try {
+              await api('/company-sources/'+encodeURIComponent(row.id)+'/rediscover',{method:'POST',body:JSON.stringify({
+                profile_id:selectedProfile,source_version:row.source_version,monitoring_revision:row.monitoring?.revision,request_id:requestId,
+              })});
+              if(profileRef.current!==selectedProfile)return true;
+              setNotice('Rediscovery queued. The saved source remains active until you review any proposed replacement.');
+              await refresh(selectedProfile);
+              return true;
+            } catch(error) {
+              if(profileRef.current===selectedProfile)setError(error instanceof Error?error.message:String(error));
+              return false;
+            } finally {setBusy('');setActiveOp('');}
+          }}
         onSet={async(row,control,value)=>{
           await action('Updating company source',async()=>{
             const field=control==='pin'?'pinned':control==='watch'?'watched':'enabled';
