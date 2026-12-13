@@ -183,6 +183,7 @@ def test_default_registries_preserve_builtin_order_and_are_read_only():
 
     assert sources.providers() == (
         "lever", "greenhouse", "testedrecruits", "remotive", "wwr", "yubhub", "remoteok", "arbeitnow", "usajobs",
+        "browser",
     )
     assert applications.providers() == (
         "ashby", "bamboohr", "breezy", "generic_html", "greenhouse",
