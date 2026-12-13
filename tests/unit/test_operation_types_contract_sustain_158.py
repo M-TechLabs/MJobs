@@ -194,7 +194,11 @@ class OperationTypesContractSustainTests(unittest.TestCase):
                 kind,
                 self._entity_for(kind),
                 params,
-                task_key=f"task-{suffix}-{kind.casefold()}",
+                task_key=(
+                    identity("browser-diagnostic-v1", "fixture", parent_id)
+                    if kind == "BROWSER_COLLECTION_DIAGNOSTIC"
+                    else f"task-{suffix}-{kind.casefold()}"
+                ),
             )
         return result
 

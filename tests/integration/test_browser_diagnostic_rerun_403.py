@@ -470,6 +470,50 @@ class BrowserDiagnosticRerunTests(unittest.TestCase):
         self.assertEqual(row["attempt_count"], 0)
         self.assertEqual(row["error"], "BROWSER_DIAGNOSTIC_LEGACY_PARENT_UNSUPPORTED")
 
+    def test_cloned_valid_child_params_under_different_id_refuse_before_collection(self):
+        parent_id = self._admit_parent()
+        self.assertEqual(self._execute(parent_id)["status"], "COMPLETED")
+        with self._client() as client:
+            response = client.post(
+                f"/profiles/fixture/collections/{parent_id}/diagnostic-reruns",
+                json={"request_id": "canonical"},
+            )
+        self.assertEqual(response.status_code, 202, response.text)
+        canonical_child_id = response.json()["operation_id"]
+        with self.store.engine.connect() as connection:
+            canonical = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == canonical_child_id
+            )).mappings().one())
+        forged_id = enqueue_operation(
+            self.store,
+            canonical["kind"],
+            canonical["entity_id"],
+            deepcopy(canonical["params"]),
+            task_key="otherwise-valid-noncanonical-child",
+        )
+        before_history = self._snapshot_provider_and_history_state()
+        with self.store.engine.connect() as connection:
+            parent_before = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == parent_id
+            )).mappings().one())
+        search_calls_before = self.adapter_state["search_calls"]
+
+        self.assertIsNone(claim(self.store, forged_id))
+
+        self.assertEqual(self.adapter_state["search_calls"], search_calls_before)
+        self.assertEqual(self._snapshot_provider_and_history_state(), before_history)
+        with self.store.engine.connect() as connection:
+            parent_after = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == parent_id
+            )).mappings().one())
+            forged_after = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == forged_id
+            )).mappings().one())
+        self.assertEqual(parent_after, parent_before)
+        self.assertEqual(forged_after["state"], "BLOCKED")
+        self.assertEqual(forged_after["attempt_count"], 0)
+        self.assertEqual(forged_after["error"], "BROWSER_DIAGNOSTIC_BINDING_INVALID")
+
     def test_changed_source_profile_origin_and_saved_search_refuse_before_collector(self):
         save_search_profile(self.store, {
             "id": "search-403",

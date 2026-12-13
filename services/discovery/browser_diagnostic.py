@@ -532,6 +532,12 @@ def _validate_parent_for_diagnostic(
     return dict(parent), parsed[0], parsed[1]
 
 
+def _canonical_diagnostic_child_id(profile_id: str, parent_operation_id: str) -> str:
+    """Return the sole durable diagnostic child identity for this parent."""
+    task_key = identity("browser-diagnostic-v1", profile_id, parent_operation_id)
+    return identity("operation-task", KIND, task_key)
+
+
 def queue_browser_collection_diagnostic(
     store,
     *,
@@ -600,7 +606,7 @@ def queue_browser_collection_diagnostic(
             raise BrowserDiagnosticError("BROWSER_DIAGNOSTIC_BUDGET_EXCEEDS_PARENT", 422)
 
         task_key = identity("browser-diagnostic-v1", profile_id, parent_operation_id)
-        operation_id = identity("operation-task", KIND, task_key)
+        operation_id = _canonical_diagnostic_child_id(profile_id, parent_operation_id)
         child_params = {
             "parent_operation_id": parent_operation_id,
             "parent_attempt_count": parent["attempt_count"],
@@ -709,6 +715,8 @@ def validate_diagnostic_child_claim(connection, row: Mapping) -> str | None:
             lock=False,
         )
         parent_params = parent["params"]
+        if row.get("id") != _canonical_diagnostic_child_id(row.get("entity_id"), parent_operation_id):
+            return "BROWSER_DIAGNOSTIC_BINDING_INVALID"
         if (
             not compare_digest(parent_full_digest, admission_digest)
             or not compare_digest(parent_db_digest, db_scope_digest)
@@ -757,6 +765,10 @@ def run_browser_collection_diagnostic(
     """Execute one bounded, read-only BrowserCollection diagnostic without persistence side effects."""
     params = operation.get("params")
     if not isinstance(params, Mapping):
+        raise BrowserDiagnosticError("BROWSER_DIAGNOSTIC_BINDING_INVALID", 409)
+    if operation.get("id") != _canonical_diagnostic_child_id(
+        operation.get("entity_id"), params.get("parent_operation_id")
+    ):
         raise BrowserDiagnosticError("BROWSER_DIAGNOSTIC_BINDING_INVALID", 409)
 
     with store.engine.connect() as connection:
