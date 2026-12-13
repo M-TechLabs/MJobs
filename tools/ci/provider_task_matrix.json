@@ -115,6 +115,51 @@
           "Public careers page"
         ]
       }
+    },
+    {
+      "task": "skill_gap_learning_plan",
+      "prompt_origin": "consumer",
+      "prompt_data": {
+        "heatmap": {
+          "skills": [
+            {
+              "skill_id": "PYTHON",
+              "job_count": 3,
+              "required_job_count": 2,
+              "preferred_job_count": 1,
+              "no_approved_evidence_job_count": 2,
+              "no_evidence_required_job_count": 2,
+              "no_evidence_applied_job_count": 1,
+              "no_evidence_interview_job_count": 0,
+              "unknown_posting_metadata_job_count": 0
+            },
+            {
+              "skill_id": "AWS",
+              "job_count": 2,
+              "required_job_count": 1,
+              "preferred_job_count": 1,
+              "no_approved_evidence_job_count": 1,
+              "no_evidence_required_job_count": 1,
+              "no_evidence_applied_job_count": 0,
+              "no_evidence_interview_job_count": 0,
+              "unknown_posting_metadata_job_count": 0
+            }
+          ]
+        }
+      },
+      "schema": "skill_gap_learning_plan",
+      "result": {
+        "themes": [
+          {
+            "stage": "FOUNDATIONS",
+            "skill_ids": ["PYTHON"]
+          },
+          {
+            "stage": "PRACTICE",
+            "skill_ids": ["AWS"]
+          }
+        ]
+      }
     }
   ],
   "combinations": [
@@ -147,6 +192,10 @@
       "task": "company_summarization"
     },
     {
+      "provider": "ollama",
+      "task": "skill_gap_learning_plan"
+    },
+    {
       "provider": "openai",
       "task": "job_parsing"
     },
@@ -175,6 +224,10 @@
       "task": "company_summarization"
     },
     {
+      "provider": "openai",
+      "task": "skill_gap_learning_plan"
+    },
+    {
       "provider": "openai-compatible",
       "task": "job_parsing"
     },
@@ -203,6 +256,10 @@
       "task": "company_summarization"
     },
     {
+      "provider": "openai-compatible",
+      "task": "skill_gap_learning_plan"
+    },
+    {
       "provider": "local",
       "task": "job_parsing"
     },
@@ -231,6 +288,10 @@
       "task": "company_summarization"
     },
     {
+      "provider": "local",
+      "task": "skill_gap_learning_plan"
+    },
+    {
       "provider": "azure-openai",
       "task": "job_parsing"
     },
@@ -259,6 +320,10 @@
       "task": "company_summarization"
     },
     {
+      "provider": "azure-openai",
+      "task": "skill_gap_learning_plan"
+    },
+    {
       "provider": "azure",
       "task": "job_parsing"
     },
@@ -285,6 +350,10 @@
     {
       "provider": "azure",
       "task": "company_summarization"
+    },
+    {
+      "provider": "azure",
+      "task": "skill_gap_learning_plan"
     }
   ]
 }

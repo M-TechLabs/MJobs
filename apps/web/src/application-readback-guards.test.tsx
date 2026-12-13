@@ -307,6 +307,7 @@ const aiTasks = (model: string) => ({
       'cover_letters',
       'free_form_answers',
       'company_summarization',
+      'skill_gap_learning_plan',
     ].map((key) => [
       key,
       key === 'job_scoring' ? { provider: 'ollama', model } : { provider: 'disabled', model: null },

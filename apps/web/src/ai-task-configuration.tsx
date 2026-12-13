@@ -7,7 +7,8 @@ export type AITaskId =
   | 'resume_tailoring'
   | 'cover_letters'
   | 'free_form_answers'
-  | 'company_summarization';
+  | 'company_summarization'
+  | 'skill_gap_learning_plan';
 
 export interface TaskFallbackInfo {
   mode: 'DETERMINISTIC' | 'UNAVAILABLE';
@@ -71,6 +72,14 @@ export const AI_TASK_DEFINITIONS: Record<AITaskId, { title: string; description:
       description: 'No company summary is generated; source-grounded company facts remain available.',
     },
   },
+  skill_gap_learning_plan: {
+    title: 'Skill Gap Learning Plan',
+    description: 'Opt in to group existing heatmap skill gaps into advisory learning themes.',
+    fallback: {
+      mode: 'UNAVAILABLE',
+      description: 'No learning plan is generated; the deterministic skill-gap heatmap remains available.',
+    },
+  },
 };
 
 export const ORDERED_AI_TASKS: AITaskId[] = [
@@ -81,6 +90,7 @@ export const ORDERED_AI_TASKS: AITaskId[] = [
   'cover_letters',
   'free_form_answers',
   'company_summarization',
+  'skill_gap_learning_plan',
 ];
 
 export interface TaskModelAssignment {

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export type SkillGapHeatmapSkill = {
   skill_id: string;
@@ -34,12 +34,166 @@ export type SkillGapHeatmapData = {
   skills: SkillGapHeatmapSkill[];
 };
 
+export type SkillGapLearningPlanStatus = 'loading' | 'DISABLED' | 'EMPTY' | 'READY' | 'UNAVAILABLE';
+
+export type SkillGapLearningPlanTheme = {
+  stage: 'FOUNDATIONS' | 'PRACTICE' | 'PROJECT';
+  label: 'Foundations' | 'Guided practice' | 'Applied project';
+  skill_ids: string[];
+};
+
+export type SkillGapLearningPlan = {
+  themes: SkillGapLearningPlanTheme[];
+};
+
+export type SkillGapLearningPlanResponse = {
+  learning_plan_status: SkillGapLearningPlanStatus;
+  learning_plan: SkillGapLearningPlan | null;
+};
+
 export type SkillGapHeatmapProps = {
   status: 'loading' | 'error' | 'ready';
   data?: SkillGapHeatmapData;
   error?: string;
   onRetry?: () => void;
+  learningPlanStatus?: SkillGapLearningPlanStatus;
+  learningPlan?: SkillGapLearningPlan | null;
+  onGenerateLearningPlan?: () => void;
+  onRequestLearningPlan?: () => void;
+  onCreateLearningPlan?: () => void;
 };
+
+export type SkillGapLearningPlanHookOptions = {
+  profileId: string;
+  profileVersion: string;
+  fetcher?: typeof fetch;
+};
+
+export type SkillGapLearningPlanHookState = {
+  status: 'idle' | 'loading' | 'READY' | 'DISABLED' | 'EMPTY' | 'UNAVAILABLE';
+  plan: SkillGapLearningPlan | null;
+  requestLearningPlan: () => Promise<void>;
+};
+
+function validLearningPlan(value: unknown): value is SkillGapLearningPlan {
+  if (!value || typeof value !== 'object') return false;
+  const themes = (value as { themes?: unknown }).themes;
+  if (!Array.isArray(themes) || themes.length === 0 || themes.length > 3) return false;
+  const seenStages = new Set<string>();
+  const seenSkills = new Set<string>();
+  for (const theme of themes) {
+    if (!theme || typeof theme !== 'object') return false;
+    const stage = (theme as { stage?: unknown }).stage;
+    const skillIds = (theme as { skill_ids?: unknown }).skill_ids;
+    if (stage !== 'FOUNDATIONS' && stage !== 'PRACTICE' && stage !== 'PROJECT') return false;
+    if (!Array.isArray(skillIds) || skillIds.length === 0 || skillIds.length > 20) return false;
+    if (seenStages.has(stage)) return false;
+    seenStages.add(stage);
+    for (const skillId of skillIds) {
+      if (typeof skillId !== 'string' || !/^[A-Z0-9][A-Z0-9._:-]{0,127}$/.test(skillId)) return false;
+      if (seenSkills.has(skillId)) return false;
+      seenSkills.add(skillId);
+    }
+  }
+  return true;
+}
+
+export function useSkillGapLearningPlan({
+  profileId,
+  profileVersion,
+  fetcher = fetch,
+}: SkillGapLearningPlanHookOptions): SkillGapLearningPlanHookState {
+  const [status, setStatus] = useState<SkillGapLearningPlanHookState['status']>('idle');
+  const [plan, setPlan] = useState<SkillGapLearningPlan | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const scope = useRef(`${profileId}:${profileVersion}`);
+  const requestSequence = useRef(0);
+
+  useEffect(() => {
+    const nextScope = `${profileId}:${profileVersion}`;
+    scope.current = nextScope;
+    requestSequence.current += 1;
+    controller.current?.abort();
+    controller.current = null;
+    setStatus('idle');
+    setPlan(null);
+  }, [profileId, profileVersion]);
+
+  useEffect(() => () => {
+    requestSequence.current += 1;
+    controller.current?.abort();
+  }, []);
+
+  async function requestLearningPlan() {
+    if (!profileId || !/^[0-9a-f]{64}$/.test(profileVersion)) {
+      setStatus('UNAVAILABLE');
+      setPlan(null);
+      return;
+    }
+    const requestScope = `${profileId}:${profileVersion}`;
+    const sequence = ++requestSequence.current;
+    controller.current?.abort();
+    const activeController = new AbortController();
+    controller.current = activeController;
+    setStatus('loading');
+    setPlan(null);
+    try {
+      const response = await fetcher(
+        `/profiles/${encodeURIComponent(profileId)}/skill-gap-heatmap/learning-plan`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Profile-ID': profileId,
+          },
+          body: JSON.stringify({ profile_version: profileVersion }),
+          signal: activeController.signal,
+        },
+      );
+      if (
+        sequence !== requestSequence.current
+        || scope.current !== requestScope
+        || activeController.signal.aborted
+      ) return;
+      if (!response.ok) {
+        setStatus('UNAVAILABLE');
+        return;
+      }
+      const payload = await response.json() as Partial<SkillGapLearningPlanResponse>;
+      if (
+        sequence !== requestSequence.current
+        || scope.current !== requestScope
+        || activeController.signal.aborted
+      ) return;
+      const returnedStatus = payload.learning_plan_status;
+      if (returnedStatus === 'DISABLED' || returnedStatus === 'EMPTY' || returnedStatus === 'UNAVAILABLE') {
+        setStatus(returnedStatus);
+        setPlan(null);
+        return;
+      }
+      if (returnedStatus === 'READY' && validLearningPlan(payload.learning_plan)) {
+        setStatus('READY');
+        setPlan(payload.learning_plan);
+        return;
+      }
+      setStatus('UNAVAILABLE');
+      setPlan(null);
+    } catch {
+      if (
+        sequence === requestSequence.current
+        && scope.current === requestScope
+        && !activeController.signal.aborted
+      ) {
+        setStatus('UNAVAILABLE');
+        setPlan(null);
+      }
+    } finally {
+      if (controller.current === activeController) controller.current = null;
+    }
+  }
+
+  return { status, plan, requestLearningPlan };
+}
 
 function count(value: number) {
   return Number.isFinite(value) && value >= 0 ? Math.trunc(value) : 0;
@@ -73,7 +227,18 @@ function HeatmapSignal({ label, value, total }: { label: string; value: number; 
   </div>;
 }
 
-export function SkillGapHeatmap({ status, data, error, onRetry }: SkillGapHeatmapProps) {
+export function SkillGapHeatmap({
+  status,
+  data,
+  error,
+  onRetry,
+  learningPlanStatus,
+  learningPlan,
+  onGenerateLearningPlan,
+  onRequestLearningPlan,
+  onCreateLearningPlan,
+}: SkillGapHeatmapProps) {
+  const generateLearningPlan = onGenerateLearningPlan || onRequestLearningPlan || onCreateLearningPlan;
   if (status === 'loading') {
     return <section className="panel" aria-labelledby="skill-gap-title" aria-busy="true">
       <h2 id="skill-gap-title">Skill gap heatmap</h2>
@@ -109,6 +274,10 @@ export function SkillGapHeatmap({ status, data, error, onRetry }: SkillGapHeatma
     </section>;
   }
 
+  const knownPlanSkillIds = new Set(data.skills.map(skill => skill.skill_id));
+  const planSkillLabels = new Map(data.skills.map(skill => [skill.skill_id, skill.skill]));
+  const seenPlanSkillIds = new Set<string>();
+
   return <section className="panel" aria-labelledby="skill-gap-title">
     <h2 id="skill-gap-title">Skill gap heatmap</h2>
     <p>{count(data.jobs_examined)} scored jobs examined. Priority order: interview-reported gaps, applied-reported gaps, required-gap frequency, then total gap frequency. Ties use the stable skill identifier.</p>
@@ -120,6 +289,34 @@ export function SkillGapHeatmap({ status, data, error, onRetry }: SkillGapHeatma
       <p>“No approved profile evidence” means MJobs did not find approved evidence for that skill in your profile. It does not confirm that you lack the skill.</p>
       <p>Unknown posting skill data is shown separately and is not counted as a profile evidence gap. This deterministic heatmap works when AI is disabled or unavailable.</p>
     </div>
+
+    {generateLearningPlan && <section aria-label="AI learning plan" className="notice">
+      <h3>Optional learning plan</h3>
+      <p>Use the selected profile’s existing heatmap gaps to group an advisory learning plan. This is not a capability judgment.</p>
+      <button type="button" onClick={generateLearningPlan} disabled={learningPlanStatus === 'loading'}>
+        {learningPlanStatus === 'loading' ? 'Generating learning plan…' : 'Generate learning plan'}
+      </button>
+      {learningPlanStatus === 'loading' && <p role="status">Generating learning plan…</p>}
+      {learningPlanStatus === 'DISABLED' && <p role="status">AI learning plan is disabled. The skill-gap heatmap remains available.</p>}
+      {learningPlanStatus === 'EMPTY' && <p role="status">No learning plan items are available from this heatmap.</p>}
+      {learningPlanStatus === 'UNAVAILABLE' && <p role="status">Learning plan unavailable. The skill-gap heatmap remains available.</p>}
+      {learningPlanStatus === 'READY' && learningPlan && <div aria-live="polite">
+        {learningPlan.themes.map(theme => {
+          const skillIds = theme.skill_ids.filter(skillId => {
+            if (!knownPlanSkillIds.has(skillId) || seenPlanSkillIds.has(skillId)) return false;
+            seenPlanSkillIds.add(skillId);
+            return true;
+          });
+          if (skillIds.length === 0) return null;
+          return <article className="fact" key={theme.stage}>
+            <h4>{theme.stage === 'FOUNDATIONS' ? 'Foundations' : theme.stage === 'PRACTICE' ? 'Guided practice' : 'Applied project'}</h4>
+            <ul aria-label={`${theme.label} learning skills`}>
+              {skillIds.map(skillId => <li key={skillId}>{planSkillLabels.get(skillId) || skillId}</li>)}
+            </ul>
+          </article>;
+        })}
+      </div>}
+    </section>}
 
     <h3>Skills without approved profile evidence</h3>
     <p className="muted">These counts describe scored-job mentions and approved profile evidence, not a definitive judgment about your abilities.</p>

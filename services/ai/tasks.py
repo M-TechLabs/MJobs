@@ -25,6 +25,7 @@ class AITask(StrEnum):
     COVER_LETTERS = "cover_letters"
     FREE_FORM_ANSWERS = "free_form_answers"
     COMPANY_SUMMARIZATION = "company_summarization"
+    SKILL_GAP_LEARNING_PLAN = "skill_gap_learning_plan"
 
 
 AI_TASKS = tuple(task.value for task in AITask)
@@ -36,6 +37,7 @@ _FALLBACK_CAPABILITIES = MappingProxyType({
     "cover_letters": ("DETERMINISTIC", "Build a factual cover letter from the approved profile and job fields."),
     "free_form_answers": ("UNAVAILABLE", "No new answer is generated; review and reuse only explicitly approved saved answers."),
     "company_summarization": ("UNAVAILABLE", "No company summary is generated; source-grounded company facts remain available."),
+    "skill_gap_learning_plan": ("DETERMINISTIC", "The existing deterministic skill-gap heatmap remains available when learning-plan AI is disabled or unavailable."),
 })
 if set(_FALLBACK_CAPABILITIES) != set(AI_TASKS):
     raise RuntimeError("AI_TASK_FALLBACK_POLICY_INCOMPLETE")

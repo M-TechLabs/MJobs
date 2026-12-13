@@ -15,6 +15,7 @@ class AITaskConfigurationTests(unittest.TestCase):
         self.assertEqual(capabilities["cover_letters"]["mode"], "DETERMINISTIC")
         self.assertEqual(capabilities["free_form_answers"]["mode"], "UNAVAILABLE")
         self.assertEqual(capabilities["company_summarization"]["mode"], "UNAVAILABLE")
+        self.assertEqual(capabilities["skill_gap_learning_plan"]["mode"], "DETERMINISTIC")
         self.assertTrue(all(value["description"].strip() for value in capabilities.values()))
 
     def test_default_configuration_disables_every_task(self):
@@ -23,12 +24,21 @@ class AITaskConfigurationTests(unittest.TestCase):
 
         configuration = AITaskConfiguration.default()
 
-        self.assertEqual(len(AI_TASKS), 7)
+        self.assertEqual(len(AI_TASKS), 8)
         self.assertEqual(set(configuration.tasks), set(AI_TASKS))
         for task in AI_TASKS:
             selection = configuration.for_task(task)
             self.assertEqual(selection.provider, "disabled")
             self.assertIsNone(selection.model)
+
+        # Existing profiles that predate this task receive its disabled default.
+        legacy = AITaskConfiguration.from_mapping({
+            "job_scoring": {"provider": "openai", "model": "fixture-model"},
+        })
+        self.assertEqual(
+            legacy.for_task("skill_gap_learning_plan").provider, "disabled",
+        )
+        self.assertIsNone(legacy.for_task("skill_gap_learning_plan").model)
 
         router = AITaskRouter(configuration)
         with patch.object(socket, "create_connection", side_effect=AssertionError("unexpected network")):

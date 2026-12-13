@@ -32,6 +32,11 @@ from services.ai.structured_output import (
     parse_structured_output,
 )
 from services.ai.tasks import AI_TASKS, AITaskConfiguration, AITaskRouter
+from services.learning.skill_gap_learning_plan import (
+    SkillGapLearningPlanResult,
+    _bounded_input as _learning_plan_input,
+    _prompt as _learning_plan_prompt,
+)
 
 MATRIX = Path(__file__).with_name("provider_task_matrix.json")
 _SCHEMA_NAMES = {
@@ -42,6 +47,7 @@ _SCHEMA_NAMES = {
     "cover_letters": "text",
     "free_form_answers": "text",
     "company_summarization": "company_summary",
+    "skill_gap_learning_plan": "skill_gap_learning_plan",
 }
 _REGISTRY_TARGETS = {
     "job_parsing": "job_parsing",
@@ -92,6 +98,8 @@ def _model_for(schema_name: str) -> type[StrictAIResult] | None:
         return None
     if schema_name == "ai_job_evaluation":
         return AIJobEvaluation
+    if schema_name == "skill_gap_learning_plan":
+        return SkillGapLearningPlanResult
     return CANONICAL_SCHEMAS.get(schema_name)
 
 
@@ -136,6 +144,16 @@ def _prompt_for(entry: dict[str, Any], registry: PromptRegistry) -> str:
             prompt = _prompt(AIJobInput(**data))
         except (TypeError, ValueError):
             raise MatrixError("TASK_PROMPT_FIXTURE_INVALID") from None
+    elif task == "skill_gap_learning_plan":
+        if (origin != "consumer" or "prompt_target" in entry
+                or set(entry) != {
+                    "task", "prompt_origin", "prompt_data", "schema", "result",
+                } or set(data) != {"heatmap"}):
+            raise MatrixError("TASK_PROMPT_ORIGIN_INVALID")
+        projected = _learning_plan_input(data["heatmap"])
+        if not projected:
+            raise MatrixError("TASK_PROMPT_FIXTURE_INVALID")
+        prompt = _learning_plan_prompt(projected)
     elif task in _CALLER_FIXTURE_TASKS:
         if (origin != "caller_fixture" or "prompt_target" in entry
                 or set(entry) != {
