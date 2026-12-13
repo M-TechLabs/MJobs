@@ -384,6 +384,7 @@ class MockApplicationTests(unittest.TestCase):
             action_timeouts = []
             navigation_timeouts = []
             launch_timeouts = []
+            closed_contexts = []
             class FakeLocator:
                 def __init__(self, count):
                     self._count = count
@@ -411,7 +412,7 @@ class MockApplicationTests(unittest.TestCase):
                     return FakePage()
 
                 def close(self):
-                    pass
+                    closed_contexts.append(self)
 
             class FakeChromium:
                 def launch_persistent_context(self, *_args, **kwargs):
@@ -437,6 +438,7 @@ class MockApplicationTests(unittest.TestCase):
             self.assertTrue(all(timeout == 250 for timeout in action_timeouts))
             self.assertEqual(navigation_timeouts, [250])
             self.assertEqual(launch_timeouts, [250])
+            self.assertEqual(len(closed_contexts), 1)
             self.assertEqual(httpx.get(origin + '/ats/receipts/' + app_id).json(), {'status': 'not_found'})
             self.assertFalse(any(event['type'] in {'APPLICATION_SUBMITTED', 'APPLICATION_CONFIRMED'}
                                  for event in self.history()))
