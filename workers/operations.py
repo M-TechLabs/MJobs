@@ -275,6 +275,12 @@ def claim(store, operation_id):
         if (row["state"] != "QUEUED" or row["cancel_requested"]
                 or (row["next_attempt_at"] and row["next_attempt_at"] > now())):
             return None
+        from workers.browser_quiet_hours import should_defer_browser_discovery
+        if should_defer_browser_discovery(connection, row):
+            # A task may already have reached RQ before quiet hours began.
+            # Keep its durable operation queued for the outbox to redispatch;
+            # consume no attempt, lease, due timestamp, or cancellation state.
+            return None
         if is_inert_lever_operation(connection, row):
             # The dedicated staged lifecycle does not authorize execution.
             return None

@@ -1,0 +1,118 @@
+"""Quiet-hours admission for scheduled browser source collection.
+
+Set ``MJOBS_BROWSER_COLLECTION_QUIET_HOURS`` to a JSON object matching the
+notification ``QuietHoursPolicy`` shape, for example
+``{"enabled":true,"time_zone":"America/Chicago","start_local":"22:00","end_local":"07:00"}``.
+The setting is opt-in: unset means disabled; ``{"enabled":false}`` explicitly
+disables it. Malformed values fail closed only for scheduled browser discovery
+operations and are never copied into logs, operation rows, or errors.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime, timezone
+import json
+import os
+
+from sqlalchemy import and_, false, func, select
+
+from packages.persistence import models as m
+from services.notifications.quiet_hours import QuietHoursPolicy
+
+
+CONFIG_ENV = "MJOBS_BROWSER_COLLECTION_QUIET_HOURS"
+MAX_CONFIG_BYTES = 1024
+SCHEDULE_MARKERS = frozenset({"source-policy-v1", "saved-search-v1"})
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("BROWSER_QUIET_HOURS_CONFIG_INVALID")
+        result[key] = value
+    return result
+
+
+def _utc_now():
+    return datetime.now(timezone.utc)
+
+
+def _instant(value):
+    if value is None:
+        return _utc_now()
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if (not isinstance(value, datetime) or value.tzinfo is None
+            or value.utcoffset() is None):
+        raise ValueError("BROWSER_QUIET_HOURS_CLOCK_INVALID")
+    return value
+
+
+def quiet_hours_policy(environ=None):
+    """Read the single bounded opt-in setting without exposing its value."""
+    environment = os.environ if environ is None else environ
+    raw = environment.get(CONFIG_ENV)
+    if raw is None:
+        return QuietHoursPolicy()
+    try:
+        if (not isinstance(raw, str) or len(raw.encode("utf-8")) > MAX_CONFIG_BYTES):
+            raise ValueError
+        value = json.loads(raw, object_pairs_hook=_unique_object)
+        return QuietHoursPolicy.from_mapping(value)
+    except (UnicodeError, TypeError, ValueError, json.JSONDecodeError):
+        raise ValueError("BROWSER_QUIET_HOURS_CONFIG_INVALID") from None
+
+
+def is_quiet(at=None, environ=None):
+    """Return true in the configured window; malformed opt-in fails closed."""
+    try:
+        policy = quiet_hours_policy(environ)
+        return policy.is_quiet(_instant(at))
+    except (TypeError, ValueError, OverflowError):
+        return True
+
+
+def is_scheduled_browser_discovery(operation):
+    """Match only durable scheduler operations for the exact DISCOVER kind."""
+    if not isinstance(operation, Mapping) or operation.get("kind") != "DISCOVER":
+        return False
+    params = operation.get("params")
+    return (isinstance(params, Mapping)
+            and type(params.get("source_id")) is str and bool(params["source_id"])
+            and params.get("scheduler") in SCHEDULE_MARKERS)
+
+
+def scheduled_browser_discovery_clause():
+    """SQL predicate using the currently persisted provider/source binding."""
+    source_id = m.operations.c.params["source_id"].as_string()
+    scheduler_match = m.operations.c.params["scheduler"].as_string().in_(
+        tuple(sorted(SCHEDULE_MARKERS)),
+    )
+    browser_source = select(m.job_sources.c.id).where(
+        m.job_sources.c.id == source_id,
+        m.job_sources.c.provider == "browser",
+        m.job_sources.c.strategy == "BROWSER",
+    ).exists()
+    return and_(
+        m.operations.c.kind == "DISCOVER",
+        # JSON paths that are absent or explicitly null yield SQL UNKNOWN.
+        # Force the positive predicate to two-valued logic so NOT(predicate)
+        # still keeps marker-free manual discovery rows dispatchable.
+        func.coalesce(scheduler_match, false()),
+        source_id.is_not(None),
+        browser_source,
+    )
+
+
+def should_defer_browser_discovery(connection, operation, *, at=None, environ=None):
+    """Check exact source ownership in the caller's current DB snapshot."""
+    if (not is_scheduled_browser_discovery(operation)
+            or not is_quiet(at=at, environ=environ)):
+        return False
+    source_id = operation["params"]["source_id"]
+    source = connection.execute(select(m.job_sources.c.provider, m.job_sources.c.strategy).where(
+        m.job_sources.c.id == source_id,
+    )).mappings().one_or_none()
+    return (source is not None and source["provider"] == "browser"
+            and source["strategy"] == "BROWSER")
