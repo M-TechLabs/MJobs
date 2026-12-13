@@ -25,6 +25,18 @@ def _error(status_code: int, code: str):
     raise HTTPException(status_code=status_code, detail={"code": code})
 
 
+def _parse_aware(value: Any):
+    if not isinstance(value, str) or not value or len(value) > 64:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return None
+        return parsed.astimezone(timezone.utc)
+    except (OverflowError, TypeError, ValueError):
+        return None
+
+
 def _profile(store, profile_id: str) -> dict:
     try:
         profile = store.profile(profile_id)
@@ -60,6 +72,69 @@ def _load_job_match(store, profile_id: str, profile_version: str, job_id: str):
             m.postings.c.job_id == job_id,
         ).order_by(m.postings.c.fetched_at.desc(), m.postings.c.id.asc())).scalars().all()
     return dict(job), dict(match), list(posting_times)
+
+
+def _qualified_unavailable_application_route(store, job: Mapping[str, Any]):
+    """Return UNAVAILABLE only for a negative observation on the selected route candidate."""
+    attributes = job.get("attributes")
+    resolution = attributes.get("source_resolution") if isinstance(attributes, Mapping) else None
+    if not isinstance(resolution, Mapping):
+        return False
+    candidate_id = resolution.get("selected_candidate_id")
+    posting_id = resolution.get("selected_posting_id")
+    route_url = resolution.get("selected_application_url")
+    authority = resolution.get("authority")
+    if (not isinstance(candidate_id, str) or not candidate_id
+            or not isinstance(posting_id, str) or not posting_id
+            or not isinstance(route_url, str) or not route_url
+            or resolution.get("route_review_required") is not False
+            or not isinstance(authority, str)
+            or authority not in {"VERIFIED_EMPLOYER", "VERIFIED_ATS"}):
+        return False
+
+    with store.engine.connect() as connection:
+        candidate = connection.execute(select(
+            m.posting_value_candidates.c.id,
+            m.posting_value_candidates.c.posting_id,
+            m.posting_value_candidates.c.application_url,
+            m.posting_value_candidates.c.first_party_observed,
+            m.posting_value_candidates.c.observed_at.label("candidate_observed_at"),
+            m.source_application_link_observations.c.requested_url,
+            m.source_application_link_observations.c.final_url,
+            m.source_application_link_observations.c.result,
+            m.source_application_link_observations.c.response_status,
+            m.source_application_link_observations.c.observed_at.label("link_observed_at"),
+        ).select_from(
+            m.posting_value_candidates.join(m.postings,
+                m.postings.c.id == m.posting_value_candidates.c.posting_id)
+            .join(m.source_application_link_observations,
+                m.source_application_link_observations.c.candidate_id == m.posting_value_candidates.c.id)
+        ).where(
+            m.posting_value_candidates.c.id == candidate_id,
+            m.posting_value_candidates.c.posting_id == posting_id,
+            m.postings.c.job_id == job.get("id"),
+        )).mappings().one_or_none()
+        routes = connection.execute(select(m.routes.c.url).where(
+            m.routes.c.job_id == job.get("id"),
+        )).scalars().all()
+
+    if candidate is None or len(routes) != 1:
+        return False
+    candidate_observed = _parse_aware(candidate["candidate_observed_at"])
+    link_observed = _parse_aware(candidate["link_observed_at"])
+    if (candidate["application_url"] != route_url
+            or candidate["requested_url"] != route_url
+            or candidate["final_url"] != route_url
+            or routes[0] != route_url
+            or candidate["result"] != "INACCURATE"
+            or candidate["response_status"] not in {404, 410}
+            or candidate_observed is None or link_observed is None
+            or not 0 <= (candidate_observed - link_observed).total_seconds() <= 300):
+        return False
+    # VERIFIED_ATS is independently bound through the resolver's persisted
+    # authority record; employer-domain authority additionally requires the
+    # candidate's capture-time first-party qualification.
+    return authority == "VERIFIED_ATS" or candidate["first_party_observed"] is True
 
 
 def _salary_status(components: Any):
@@ -129,7 +204,8 @@ def _signals(job: Mapping[str, Any], match: Mapping[str, Any],
              posting_times: list[Any], job_id: str,
              applied_preferences: list[Mapping[str, Any]] | None = None,
              company_preferences: Mapping[str, str] | None = None,
-             posting_dates: Mapping[str, str | None] | None = None) -> dict[str, Any]:
+             posting_dates: Mapping[str, str | None] | None = None,
+             store=None) -> dict[str, Any]:
     signals: dict[str, Any] = {"match_score": match.get("score")}
     attributes = job.get("attributes")
     if not isinstance(attributes, Mapping):
@@ -143,6 +219,8 @@ def _signals(job: Mapping[str, Any], match: Mapping[str, Any],
         signals["posted_at"] = bounded_dates.get("posted_at")
     if "updated_at" in attributes:
         signals["updated_at"] = bounded_dates.get("updated_at")
+    if store is not None and _qualified_unavailable_application_route(store, job):
+        signals["application_route_state"] = "UNAVAILABLE"
     salary_status = _salary_status(match.get("components"))
     if salary_status is not None:
         signals["salary_status"] = salary_status
@@ -265,7 +343,7 @@ def rank_jobs_by_application_priority(store, profile_id: str, jobs: list[dict[st
         match = {"score": row.get("match_score"), "components": row.get("match_components")}
         result = explain_application_priority(
             _signals(row, match, posting_times[row["id"]], row["id"], applied,
-                     company_preferences, posting_dates),
+                     company_preferences, posting_dates, store),
             now=observed_now,
             applied_preferences=applied,
         )
@@ -384,7 +462,7 @@ def create_application_priority_router(
                 attributes = {}
             posting_dates = _bounded_posting_dates(attributes)
             signals = _signals(job, match, posting_times, job_id, reviewed,
-                               company_preferences, posting_dates)
+                               company_preferences, posting_dates, store)
             priority = _normalize_result(run_explainer(
                 signals, now=clock(), applied_preferences=reviewed,
             ))

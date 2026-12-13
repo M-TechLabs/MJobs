@@ -9,6 +9,7 @@ _FACTORS = (
     ("match", "Match", "match_score", 25),
     ("posting_age", "Posting age", "posted_at", 15),
     ("update_age", "Source update age", "updated_at", 5),
+    ("application_route_state", "Application route state", "application_route_state", 5),
     ("salary", "Salary", "salary_status", 15),
     ("company_preference", "Company preference", "company_preference", 10),
     ("direct_employer_availability", "Direct-employer availability",
@@ -21,6 +22,7 @@ _SOURCE_BY_KEY = {
     "match": "signals.match_score",
     "posting_age": "signals.posted_at",
     "update_age": "signals.updated_at",
+    "application_route_state": "persisted current candidate link observation + application route URL",
     "salary": "signals.salary_status",
     "company_preference": "signals.company_preference",
     "seniority": "profile.applied_feedback.seniority_level + job.experience_level",
@@ -193,6 +195,9 @@ def explain_application_priority(signals, *, now, applied_preferences=None):
         "match": lambda value: _match_score(value),
         "posting_age": lambda value: _age_score(value, current_time, dimension="posting_age"),
         "update_age": lambda value: _age_score(value, current_time, dimension="update_age"),
+        "application_route_state": lambda value: _categorical_score(value, {
+            "UNAVAILABLE": 0,
+        }),
         "salary": lambda value: _categorical_score(value, {
             "ALIGNS": 100, "NO_DIRECT_MATCH": 20,
         }),
