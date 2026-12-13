@@ -73,10 +73,84 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                 store, discovery_source, "fixture",
                 transport=httpx.MockTransport(fixture_response),
             )
+            remoteok_collector_id = configure_source(
+                store, "default", provider="remoteok", jitter_seconds=0,
+            )
             with store.engine.begin() as connection:
                 request_row = dict(connection.execute(select(m.company_discovery_requests).where(
                     m.company_discovery_requests.c.profile_id == "fixture"
                 )).mappings().one())
+                base_candidate = dict(connection.execute(select(m.posting_value_candidates).where(
+                    m.posting_value_candidates.c.id == request_row["candidate_id"]
+                )).mappings().one())
+                remoteok_source_id = "browser-activity-remoteok-source"
+                remoteok_candidate_id = "browser-activity-remoteok-candidate"
+                remoteok_request_id = "browser-activity-remoteok-request"
+                remoteok_operation_id = "browser-activity-remoteok-operation"
+                remoteok_start = "2026-10-08T10:09:00+00:00"
+                remoteok_discovered = "2026-10-08T10:10:30+00:00"
+                remoteok_finished = "2026-10-08T10:11:00+00:00"
+                remoteok_endpoint = "https://remoteok.example/jobs"
+                source_snapshot = {
+                    "company_id": request_row["company_id"], "provider": "remoteok",
+                    "tenant": "default", "endpoint": remoteok_endpoint,
+                    "collector_source_id": remoteok_collector_id,
+                }
+                connection.execute(m.company_sources.insert().values(
+                    id=remoteok_source_id, company_id=request_row["company_id"],
+                    provider="remoteok", tenant="default", endpoint=remoteok_endpoint,
+                    discovered_automatically=True, collection_strategy="API",
+                    collector_source_id=remoteok_collector_id,
+                ))
+                connection.execute(m.source_quality_observations.insert().values(
+                    id="browser-activity-remoteok-observation",
+                    company_source_id=remoteok_source_id, source_endpoint=remoteok_endpoint,
+                    observed_at=remoteok_discovered, succeeded=True, available=True,
+                    enumerated=1, accepted=1, completeness_sum=1, salary_known=0,
+                ))
+                normalized = copy.deepcopy(base_candidate["normalized"])
+                normalized["attributes"] = {
+                    "provider": "remoteok", "tenant": "default",
+                    "source_endpoint": remoteok_endpoint, "source_id": remoteok_source_id,
+                    "debug_payload": "SYNTHETIC_CANDIDATE_DEBUG_SECRET",
+                }
+                connection.execute(m.posting_value_candidates.insert().values(
+                    id=remoteok_candidate_id, posting_id=base_candidate["posting_id"],
+                    posting_snapshot_id=base_candidate["posting_snapshot_id"],
+                    company_source_id=remoteok_source_id,
+                    quality_observation_id="browser-activity-remoteok-observation",
+                    observed_at=remoteok_discovered, first_party_observed=False,
+                    normalized=normalized, application_url=base_candidate["application_url"],
+                ))
+                connection.execute(m.operations.insert().values(
+                    id=remoteok_operation_id, kind="COMPANY_DISCOVER",
+                    entity_id=request_row["company_id"],
+                    params={"profile_id": "fixture", "discovery_request_id": remoteok_request_id,
+                            "discovery_request_revision": 1},
+                    state="COMPLETED", updated_at=remoteok_finished,
+                    last_attempt_at=remoteok_start, attempt_count=1,
+                ))
+                connection.execute(m.company_discovery_requests.insert().values(
+                    id=remoteok_request_id, company_id=request_row["company_id"],
+                    company_source_id=remoteok_source_id, candidate_id=remoteok_candidate_id,
+                    trigger_job_id=request_row["trigger_job_id"], profile_id="fixture",
+                    profile_version=request_row["profile_version"], reasons=["PREVIOUSLY_UNSEEN_COMPANY"],
+                    highest_match_score=None, created_at=remoteok_start,
+                    last_seen_at=remoteok_start, state="QUEUED", revision=1,
+                    selected_website="https://employer.example/careers",
+                    authorization="VERIFIED_DOMAIN", domain_evidence=[],
+                    source_snapshot=source_snapshot, operation_id=remoteok_operation_id,
+                ))
+                connection.execute(m.audit.insert(), [
+                    {"id": "browser-activity-remoteok-profile-event", "entity_id": "fixture",
+                     "action": "COMPANY_DISCOVERED", "timestamp": remoteok_discovered,
+                     "payload": {"company_id": request_row["company_id"],
+                                 "raw_payload": "SYNTHETIC_ORIGIN_RAW_SECRET"}},
+                    {"id": "browser-activity-remoteok-source-created",
+                     "entity_id": request_row["company_id"],
+                     "action": "COMPANY_SOURCE_DISCOVERED", "timestamp": remoteok_finished,
+                     "payload": {"provider": "remoteok", "debug_payload": "SYNTHETIC_ORIGIN_DEBUG_SECRET"}},
+                ])
                 connection.execute(m.operations.insert().values(
                     id="browser-company-history-attempt", kind="COMPANY_DISCOVER",
                     entity_id=request_row["company_id"],
@@ -127,24 +201,6 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
 
                     context.route("**/*", local_only)
                     page = context.new_page()
-                    # Extend the live, profile-scoped API response with structured
-                    # canonical labels to cover each literal renderer surface.
-                    origins = ("Arbeitnow", "Remote OK", "Remotive", "USAJOBS",
-                               "We Work Remotely", "YubHub")
-
-                    def add_origin_surfaces(route):
-                        response = route.fetch()
-                        body = response.json()
-                        body["events"].extend({
-                            "event_type": "COMPANY_DISCOVERED",
-                            "summary": f"Discovered Origin Surface {index}",
-                            "origin": origin,
-                            "timestamp": "2026-10-08T09:00:00+00:00",
-                            "debug_payload": "SYNTHETIC_ORIGIN_DEBUG_SECRET",
-                        } for index, origin in enumerate(origins))
-                        route.fulfill(response=response, json=body)
-
-                    page.route("**/profiles/fixture/company-discovery/activity*", add_origin_surfaces)
                     errors = []
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.goto(origin, wait_until="domcontentloaded")
@@ -152,15 +208,17 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                     navigate_to_tab(page, "Activity")
                     activity = page.get_by_role("list", name="Company discovery activity")
                     expect(activity).to_contain_text("Discovered Acme Systems")
-                    for origin_label in origins:
-                        expect(activity).to_contain_text(f"from {origin_label}")
+                    expect(activity).to_contain_text("Discovered Example Public Employer from Remote OK")
+                    expect(activity).not_to_contain_text("SYNTHETIC_ORIGIN_RAW_SECRET")
                     expect(activity).not_to_contain_text("SYNTHETIC_ORIGIN_DEBUG_SECRET")
                     expect(activity).to_contain_text("Added direct employer source")
                     expect(activity).not_to_contain_text("SYNTHETIC_BROWSER_RAW_SECRET")
                     expect(activity).not_to_contain_text("synthetic-private-source-id")
                     expect(activity).not_to_contain_text("unknown")
                     expect(activity).to_contain_text("Company discovery attempt needs review.")
-                    page.get_by_text("Discovery details for Example Public Employer", exact=True).click()
+                    activity.get_by_role("listitem").filter(
+                        has_text="Company discovery attempt needs review."
+                    ).get_by_text("Discovery details for Example Public Employer", exact=True).click()
                     expect(activity).to_contain_text("Previously unseen company")
                     expect(activity).to_contain_text("High-match job")
                     expect(activity).to_contain_text("DEAD_LETTERED")
@@ -179,8 +237,6 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                     expect(reloaded).to_contain_text("Discovered Acme Systems")
                     expect(reloaded).to_contain_text("Added direct employer source")
                     expect(reloaded).not_to_contain_text("OTHER_PROFILE_BROWSER_SECRET")
-                    page.unroute("**/profiles/fixture/company-discovery/activity*", add_origin_surfaces)
-
                     navigate_to_tab(page, "Profile")
                     page.get_by_label("Active profile", exact=True).select_option("other")
                     navigate_to_tab(page, "Activity")
@@ -254,7 +310,13 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                                     response.request.method == "GET"
                                     and urlsplit(response.url).path ==
                                     "/profiles/fixture/company-discovery/activity"):
-                                held[0][0].fulfill(response=held[0][1])
+                                held_response = held[0][1]
+                                try:
+                                    held[0][0].fulfill(response=held_response)
+                                finally:
+                                    # Release route.fetch's upstream API connection so
+                                    # the mounted Uvicorn server can drain on shutdown.
+                                    held_response.dispose()
                             # Wait for browser fetch continuations and React paint,
                             # rather than accepting an immediate pre-response check.
                             page.evaluate("() => new Promise(resolve => requestAnimationFrame("
