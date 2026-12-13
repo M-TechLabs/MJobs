@@ -80,6 +80,32 @@ class CompanyJobEndpointTests(unittest.TestCase):
                     "https://careers.employer.example/careers", "".join(ordered)
                 ), expected)
 
+    def test_explicitly_job_titled_generic_json_precedes_rss_but_not_json_feed(self):
+        html = """
+        <link rel="alternate" type="application/rss+xml" href="/jobs.xml">
+        <link rel="alternate" type="application/json" title="Employer Jobs Feed" href="/jobs.json">
+        <link rel="alternate" type="application/feed+json" href="/explicit.json">
+        """
+        self.assertEqual(machine_readable_job_endpoints(
+            "https://careers.employer.example/careers", html
+        ), [
+            {"url": "https://careers.employer.example/explicit.json", "strategy": "PUBLIC_JSON"},
+            {"url": "https://careers.employer.example/jobs.json", "strategy": "PUBLIC_JSON"},
+            {"url": "https://careers.employer.example/jobs.xml", "strategy": "RSS"},
+        ])
+
+    def test_non_job_generic_json_title_does_not_outrank_rss(self):
+        html = """
+        <link rel="alternate" type="application/json" title="Site Configuration" href="/settings.json">
+        <link rel="alternate" type="application/rss+xml" href="/jobs.xml">
+        """
+        self.assertEqual(machine_readable_job_endpoints(
+            "https://careers.employer.example/careers", html
+        ), [
+            {"url": "https://careers.employer.example/jobs.xml", "strategy": "RSS"},
+            {"url": "https://careers.employer.example/settings.json", "strategy": "PUBLIC_JSON"},
+        ])
+
     def test_parses_bounded_rss_atom_and_json_feed_jobs(self):
         rss = '<rss><channel><item><title>Admin</title><link>https://employer.example/job/1</link></item></channel></rss>'
         atom = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Engineer</title><link href="https://employer.example/job/2"/></entry></feed>'

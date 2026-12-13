@@ -1002,6 +1002,60 @@ class CompanyDiscoveryTests(unittest.TestCase):
         self.assertEqual(source["provider"], "json_feed")
         self.assertEqual(source["collection_strategy"], "PUBLIC_JSON")
 
+    def test_job_titled_generic_json_parse_failure_falls_through_to_rss(self):
+        from types import SimpleNamespace
+        from services.company_discovery.flywheel import discover_company_source
+
+        origin = "https://fallback-employer.example"
+        pages = {
+            origin + "/": SimpleNamespace(url=origin + "/", text=
+                '<h1>Fallback Employer</h1><a href="/careers">Careers</a>'),
+            origin + "/careers": SimpleNamespace(url=origin + "/careers", text=
+                '<link rel="alternate" type="application/json" title="Jobs" href="/jobs.json">'
+                '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'),
+            origin + "/jobs.json": SimpleNamespace(url=origin + "/jobs.json", text=
+                '{"version":"https://jsonfeed.org/version/1.1","items":"not-a-list"}'),
+            origin + "/jobs.xml": SimpleNamespace(url=origin + "/jobs.xml", text=
+                "<rss><channel></channel></rss>"),
+        }
+
+        class FixtureTransport:
+            bounded_redirects = True
+            fixture_only = True
+
+            def __init__(self):
+                self.urls = []
+
+            def allowed(self, url):
+                from urllib.parse import urlsplit
+                parsed = urlsplit(url)
+                return parsed.scheme == "https" and parsed.netloc == "fallback-employer.example"
+
+            def get(self, url):
+                self.urls.append(url)
+                return pages[url]
+
+        client = FixtureTransport()
+        result = discover_company_source(self.store, {
+            "company_name": "Fallback Employer", "company_website": origin + "/",
+        }, client)
+        self.assertEqual(result["provider"], "rss")
+        self.assertEqual(result["endpoint"], origin + "/jobs.xml")
+        self.assertEqual(result["jobs_enumerated"], 0)
+        self.assertEqual(result["feed_errors"], [{
+            "feed_index": 1, "strategy": "PUBLIC_JSON", "error_code": "SOURCE_UNAVAILABLE",
+        }])
+        self.assertEqual(client.urls, [
+            origin + "/", origin + "/careers", origin + "/jobs.json", origin + "/jobs.xml",
+        ])
+        with self.store.engine.connect() as connection:
+            source = connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == result["company_source_id"]
+            )).mappings().one()
+        self.assertEqual(source["provider"], "rss")
+        self.assertEqual(source["collection_strategy"], "RSS")
+        self.assertEqual(source["endpoint"], origin + "/jobs.xml")
+
     def test_custom_domain_ats_signature_corroborates_a_guessed_career_route(self):
         from types import SimpleNamespace
         from services.company_discovery.flywheel import discover_company_source
