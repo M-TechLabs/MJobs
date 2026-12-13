@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T18:30:41Z",
+  "timestamp": "2026-12-13T18:39:41Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -835,12 +835,13 @@
     },
     {
       "requirement_id": "MJ-REQ-061",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-01-company-alias-domain-career-discovery.json",
-        "docs/evidence/2026-10-08-career-page-sitemap-discovery.json"
+        "docs/evidence/2026-10-08-career-page-sitemap-discovery.json",
+        "docs/evidence/2026-12-13-mj-req-061-career-page-discovery.json"
       ],
-      "note": "Integrated bounded same-origin sitemap fetching and career-page parsing, conventional /sitemap.xml fallback, URL/index/size/entity limits, normal career/feed corroboration, fail-closed cross-origin/robots/malformed behavior, and connected browser reload proof. 49 focused discovery regressions and 1 synthetic Chromium flow PASS; source metadata and exact tree are recorded in docs/evidence/2026-10-08-career-page-sitemap-discovery.json. Real employer coverage and broad acquisition remain unverified; requirement stays PARTIAL.",
+      "note": "Protected career discovery uses explicit links, structured hints and sitemaps before conventional guesses, with independent same-origin corroboration and mounted synthetic readback.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
