@@ -30,9 +30,11 @@ _UNEXPECTED_SENSITIVE_QUESTION = re.compile(
     r"minimum age|attest\w*|certif\w* under penalty)\b", re.IGNORECASE)
 _PROFILE_PATHS = {
     "name", "email", "preferences.work_authorization", "preferences.sponsorship_needs",
+    "preferences.salary_expectations",
 }
 _LEGAL_PROFILE_PATHS = {
     "preferences.work_authorization", "preferences.sponsorship_needs",
+    "preferences.salary_expectations",
 }
 _SUPPORTED_WORK_AUTHORIZATION_QUESTION = re.compile(
     r"^\s*(?:(?:are you\s+)?(?:legally\s+)?authorized to work|"
@@ -46,6 +48,8 @@ _SUPPORTED_SPONSORSHIP_QUESTION = re.compile(
     r"^\s*(?:do|will|would) you (?:(?:now|currently)(?: or in the future)? )?"
     r"(?:need|require) (?:employer )?(?:visa )?sponsorship"
     r"(?: for (?:employment )?visa(?: status)?)?\s*[?.!]?$", re.IGNORECASE)
+_SUPPORTED_SALARY_EXPECTATIONS_QUESTION = re.compile(
+    r"^\s*what are your salary expectations\?\s*$", re.IGNORECASE)
 _AMBIGUOUS_WORK_AUTHORIZATION = re.compile(
     r"\b(?:unknown|unspecified|not specified|not sure|unsure|uncertain|maybe|"
     r"i think|i believe|i expect|i hope|i guess|i assume|think|believe|expect|hope|guess|assume|"
@@ -357,13 +361,17 @@ def _legal_profile_mapping(question, mapping):
     label = question["label"]
     has_work_authorization = _SUPPORTED_WORK_AUTHORIZATION_QUESTION.fullmatch(label) is not None
     has_sponsorship = _SUPPORTED_SPONSORSHIP_QUESTION.fullmatch(label) is not None
+    has_salary_expectations = (
+        _SUPPORTED_SALARY_EXPECTATIONS_QUESTION.fullmatch(label) is not None)
     # A compound question requires two answers. This preflight intentionally
     # supports only one legal answer class per structured question.
-    if has_work_authorization == has_sponsorship:
+    if sum((has_work_authorization, has_sponsorship, has_salary_expectations)) != 1:
         return None
     if path == "preferences.work_authorization" and has_work_authorization:
         return path
     if path == "preferences.sponsorship_needs" and has_sponsorship:
+        return path
+    if path == "preferences.salary_expectations" and has_salary_expectations:
         return path
     return None
 
