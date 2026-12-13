@@ -41,6 +41,69 @@ def _integration_issue_status(issue: int | None) -> str:
     return "USER_SUPPLIED_UNVERIFIED" if issue is not None else "NOT_LINKED"
 
 
+def _require_integration_observation(connection, candidate, observation_id: str | None):
+    """Require successful evidence tied to this candidate's exact feed tenant."""
+    if not isinstance(observation_id, str) or not observation_id.strip():
+        raise ValueError("SOURCE_CANDIDATE_INTEGRATION_EVIDENCE_REQUIRED")
+    quality = m.source_quality_observations
+    evidence = connection.execute(select(quality).where(
+        quality.c.id == observation_id,
+    )).mappings().one_or_none()
+    if (evidence is None or not evidence["succeeded"] or evidence["available"] is not True
+            or evidence["error_code"] is not None):
+        raise ValueError("SOURCE_CANDIDATE_INTEGRATION_EVIDENCE_INVALID")
+
+    if evidence["configured_source_id"]:
+        source_id = evidence["configured_source_id"]
+        source = connection.execute(select(
+            m.job_sources.c.provider, m.job_sources.c.tenant,
+        ).where(m.job_sources.c.id == source_id)).mappings().one_or_none()
+        company_id = None
+    elif evidence["company_source_id"]:
+        source_id = evidence["company_source_id"]
+        source = connection.execute(select(
+            m.company_sources.c.provider, m.company_sources.c.tenant,
+            m.company_sources.c.company_id,
+        ).where(m.company_sources.c.id == source_id)).mappings().one_or_none()
+        company_id = source["company_id"] if source is not None else None
+    else:
+        source = None
+        source_id = None
+        company_id = None
+    if source is None or not source_id:
+        raise ValueError("SOURCE_CANDIDATE_INTEGRATION_EVIDENCE_INVALID")
+
+    # A hostname alone cannot bind multi-tenant collector evidence. Require a
+    # profile-scoped supported-capture row for the candidate's destination,
+    # with its job provenance carrying this exact source ID, provider and tenant.
+    candidate_observations = connection.execute(select(
+        m.source_candidate_observations.c.job_id,
+        m.source_candidate_observations.c.source_url,
+        m.source_candidate_observations.c.application_url,
+    ).where(
+        m.source_candidate_observations.c.candidate_id == candidate["id"],
+        m.source_candidate_observations.c.profile_id == candidate["profile_id"],
+        m.source_candidate_observations.c.capture_method == "SUPPORTED_COLLECTION",
+    )).mappings().all()
+    for captured in candidate_observations:
+        if (not captured["job_id"]
+                or captured["source_url"] != evidence["source_endpoint"]
+                or _domain(captured["application_url"]) != candidate["domain"]):
+            continue
+        job = connection.execute(select(
+            m.jobs.c.company_id, m.jobs.c.attributes,
+        ).where(m.jobs.c.id == captured["job_id"])).mappings().one_or_none()
+        attributes = (job or {}).get("attributes")
+        if (not isinstance(attributes, dict)
+                or attributes.get("source_id") != source_id
+                or attributes.get("provider") != source["provider"]
+                or attributes.get("tenant") != source["tenant"]
+                or (company_id is not None and job["company_id"] != company_id)):
+            continue
+        return evidence
+    raise ValueError("SOURCE_CANDIDATE_INTEGRATION_SCOPE_MISMATCH")
+
+
 def _safe_url(value: str | None) -> str | None:
     if not value:
         return None
@@ -327,11 +390,12 @@ def review_candidate(store, profile_id: str, candidate_id: str,
                      api_feed_evidence_note: str,
                      access_terms_note: str, capabilities_limits_note: str,
                      expected_value_maintenance_note: str,
-                     integration_issue: int | None = None):
+                     integration_issue: int | None = None,
+                     integration_observation_id: str | None = None):
     store.profile(profile_id)
     reason = _review_note(reason)
     request_id = request_id.strip()
-    if (state not in {"NEEDS_REVIEW", "INTEGRATION_QUEUED", "BLOCKED", "REJECTED"}
+    if (state not in {"NEEDS_REVIEW", "INTEGRATION_QUEUED", "INTEGRATED", "BLOCKED", "REJECTED"}
             or site_type not in {"JOB_BOARD", "EMPLOYER", "ATS", "UNKNOWN"}
             or api_feed_evidence_status not in {"PUBLIC_DOCUMENTED", "UNKNOWN", "BLOCKED"}
             or not request_id):
@@ -341,6 +405,8 @@ def review_candidate(store, profile_id: str, candidate_id: str,
         raise ValueError("SOURCE_CANDIDATE_INTEGRATION_ISSUE_INVALID")
     if integration_issue is not None and state != "INTEGRATION_QUEUED":
         raise ValueError("SOURCE_CANDIDATE_INTEGRATION_ISSUE_REQUIRES_QUEUED_STATE")
+    if integration_observation_id is not None and state != "INTEGRATED":
+        raise ValueError("SOURCE_CANDIDATE_INTEGRATION_EVIDENCE_REQUIRES_INTEGRATED_STATE")
     api_feed_evidence_note = _review_note(api_feed_evidence_note)
     raw_reference = api_feed_evidence_reference
     api_feed_evidence_reference = _safe_url(raw_reference)
@@ -362,6 +428,12 @@ def review_candidate(store, profile_id: str, candidate_id: str,
             raise NoResultFound()
         previous = connection.execute(select(m.source_candidate_reviews).where(
             m.source_candidate_reviews.c.id == event_id)).mappings().one_or_none()
+        if state == "INTEGRATED" and previous is None:
+            if candidate["state"] != "INTEGRATION_QUEUED":
+                raise ValueError("SOURCE_CANDIDATE_INTEGRATION_REQUIRES_QUEUED_STATE")
+            _require_integration_observation(
+                connection, candidate, integration_observation_id,
+            )
         if previous is not None:
             if (previous["state"] != state or previous["site_type"] != site_type
                     or previous["reason"] != reason
@@ -371,7 +443,8 @@ def review_candidate(store, profile_id: str, candidate_id: str,
                     or previous["access_terms_note"] != access_terms_note
                     or previous["capabilities_limits_note"] != capabilities_limits_note
                     or previous["expected_value_maintenance_note"] != expected_value_maintenance_note
-                    or previous["integration_issue"] != integration_issue):
+                    or previous["integration_issue"] != integration_issue
+                    or previous["integration_observation_id"] != integration_observation_id):
                 raise SourceCandidateConflict("Source candidate review request was reused for different content")
         else:
             timestamp = now()
@@ -385,6 +458,7 @@ def review_candidate(store, profile_id: str, candidate_id: str,
                 capabilities_limits_note=capabilities_limits_note,
                 expected_value_maintenance_note=expected_value_maintenance_note,
                 integration_issue=integration_issue,
+                integration_observation_id=integration_observation_id,
                 reviewed_at=timestamp,
             ))
             connection.execute(update(m.source_candidates).where(
@@ -392,7 +466,9 @@ def review_candidate(store, profile_id: str, candidate_id: str,
                 m.source_candidates.c.profile_id == profile_id,
             ).values(state=state, site_type=site_type, review_reason=reason,
                      integration_issue=(integration_issue
-                                        if state == "INTEGRATION_QUEUED" else None)))
+                                        if state == "INTEGRATION_QUEUED" else None),
+                     integration_observation_id=(integration_observation_id
+                                                 if state == "INTEGRATED" else None)))
     candidate = next(row for row in list_candidates(store, profile_id)["candidates"]
                      if row["id"] == candidate_id)
     return candidate
