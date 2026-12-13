@@ -45,6 +45,18 @@ describe('ErrorManagementDiagnostics', () => {
         state: 'FAILED', error: 'COMPANY_ATS_ENUMERATION_UNSUPPORTED', error_category: 'COMPANY_ATS_ENUMERATION_UNSUPPORTED',
       },
       {
+        id: 'ats-tenant-review', entity_id: 'company-four', kind: 'COMPANY_DISCOVER',
+        state: 'FAILED', error: 'COMPANY_ATS_TENANT_REVIEW_REQUIRED', error_category: 'COMPANY_ATS_TENANT_REVIEW_REQUIRED',
+      },
+      {
+        id: 'ats-binding-review', entity_id: 'company-five', kind: 'COMPANY_SOURCE_REFRESH',
+        state: 'BLOCKED', error: 'COMPANY_ATS_BINDING_REVIEW_REQUIRED', error_category: 'COMPANY_ATS_BINDING_REVIEW_REQUIRED',
+      },
+      {
+        id: 'ats-tenant-review-lookalike', entity_id: 'company-six', kind: 'COMPANY_DISCOVER',
+        state: 'FAILED', error: 'COMPANY_ATS_TENANT_REVIEW_REQUIRED_FAKE',
+      },
+      {
         id: 'company-discovery-failure', entity_id: 'company-three', kind: 'COMPANY_DISCOVER',
         state: 'FAILED', error: 'COMPANY_DISCOVERY_REVIEW_REQUIRED',
       },
@@ -84,12 +96,17 @@ describe('ErrorManagementDiagnostics', () => {
 
     expect(atsFailures).toContain('COMPANY_ATS_REVIEW_REQUIRED');
     expect(atsFailures).toContain('COMPANY_ATS_ENUMERATION_UNSUPPORTED');
+    expect(atsFailures).toContain('COMPANY_ATS_TENANT_REVIEW_REQUIRED');
+    expect(atsFailures).toContain('COMPANY_ATS_BINDING_REVIEW_REQUIRED');
     expect(atsFailures).toContain('The careers system needs a manual review.');
     expect(atsFailures).toContain('This careers system is not supported yet.');
     expect(atsFailures).not.toContain('No official employer website could be verified.');
     expect(companyFailures).toContain('COMPANY_DISCOVERY_REVIEW_REQUIRED');
+    expect(companyFailures).toContain('COMPANY_ATS_TENANT_REVIEW_REQUIRED_FAKE');
     expect(companyFailures).not.toContain('COMPANY_ATS_REVIEW_REQUIRED');
     expect(companyFailures).not.toContain('COMPANY_ATS_ENUMERATION_UNSUPPORTED');
+    expect(companyFailures).not.toMatch(/\bCOMPANY_ATS_TENANT_REVIEW_REQUIRED\b/);
+    expect(companyFailures).not.toMatch(/\bCOMPANY_ATS_BINDING_REVIEW_REQUIRED\b/);
   });
 
   it('lists all required error categories and presents only safe failure details', () => {
