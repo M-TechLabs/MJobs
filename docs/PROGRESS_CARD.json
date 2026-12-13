@@ -3,11 +3,11 @@
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
     "pass": 257,
-    "partial": 63,
-    "not_run": 46,
+    "partial": 64,
+    "not_run": 45,
     "total": 366,
     "accepted_percent": 70.2,
-    "as_of": "2026-12-13T20:39:03Z"
+    "as_of": "2026-12-13T20:53:22Z"
   },
   "reference": {
     "pass": 25,
@@ -17,6 +17,6 @@
     "accepted_percent": 42.4,
     "as_of": "2026-12-13T19:49:29Z"
   },
-  "milestone": "Typed AI output accepted for evaluation, resume tailoring and skill-gap planning",
+  "milestone": "Jobs paging, source controls, and worker receipts verified locally",
   "release_readiness": "UNKNOWN"
 }

@@ -1,0 +1,156 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T20:53:22Z",
+  "protected_base": "874f6583ff807cbbd4d2bcdb2d88478eb53a81f7",
+  "scope": "Local deterministic fixtures and mounted Chromium. Independent reviews checked exact commit and receipt identity for each PR.",
+  "receipts": [
+    {
+      "requirement_id": "MJ-REQ-231",
+      "issue": 232,
+      "source_pr": 1407,
+      "tested_revision": "178999684e2cf0f790d09c4cd5f6de5bc2a2a163",
+      "protected_revision": "78cecec3d4320dfab48a52a73267fbc73c119106",
+      "tree": "aa46b0ac023b88ba7ca9bfa7a852b0a2c54711ef",
+      "result": "PARTIAL",
+      "source_sha256": {
+        "apps/web/src/main.tsx": "32791F9BD7AC4CB31023D56C4C8C07542D11EAEF1A3132B76F49C1A004A63816",
+        "tests/browser/test_jobs_pagination.py": "F3FE28DCD02EA94519F90397E63B7AFA63B7ADA27B5B6DB70945A05696513ED9",
+        "apps/web/src/job-comparison-workspace.tsx": "E7F05DE55BF3A0542197DA7984CA4D0467A3923664024BC97627D50BA5A632B7",
+        "apps/web/src/job-comparison-workspace.test.tsx": "DB1C0461E2A2582CEBD05E33663823B6C4D3873AB07FC8CA2233945115DA54B3"
+      },
+      "runs": [
+        {
+          "kind": "mounted Chromium",
+          "tests": 1,
+          "subtests": 0,
+          "sha": "5BEC7FF2D91D63DEC4BFA83B0BA87D13121FE2C07D56B1587AB91695CFF1599C",
+          "selectors": [
+            "tests/browser/test_jobs_pagination.py::JobsPaginationBrowserTests::test_keyboard_pages_are_bounded_reachable_and_keep_cross_page_selection"
+          ]
+        },
+        {
+          "kind": "Vitest",
+          "tests": 25,
+          "subtests": 0,
+          "sha": "C4D6F4183512FF27D46D8EE7AD5D0EAFA18DFCFFA674B8C16FC699D5904E7207",
+          "selectors": [
+            "src/job-comparison-workspace.test.tsx",
+            "src/injected-request-lifecycle.test.tsx"
+          ]
+        }
+      ],
+      "verified": "The Jobs view retains one cursor page, preserves compact explicit selections across pages, and retries the failed navigation destination. A single visible job can start a comparison selection.",
+      "remaining": "Large datasets in other views and sustained scale remain unverified.",
+      "web_tree": "d05d4df921d350c7d02b77d5c6a0bf7baec17063",
+      "dist_manifest_sha256": "88B453A52D651328C3C8071C0DF8E744E84908DD875C0C59985C5B6F6D92A424"
+    },
+    {
+      "requirement_id": "MJ-REQ-224",
+      "issue": 225,
+      "source_pr": 1408,
+      "tested_revision": "b6d2b6f0cbbc64e9d91440b19039e8da5e74fc67",
+      "protected_revision": "884486cbedd1d2adedd0609f34f3448397256c87",
+      "tree": "d5253c9a96719a1d022ff624cd31a58442deba2e",
+      "result": "PARTIAL",
+      "source_sha256": {
+        "tests/integration/test_fleet_t05_provider_dispatch.py": "D908C611F5B89B46CCA269F3B3DD484948314B8E508599202D5739F5B87C8D46"
+      },
+      "runs": [
+        {
+          "kind": "local adapter and SQLite fixtures",
+          "tests": 40,
+          "subtests": 27,
+          "sha": "28ECC10E83F2367CC8C418317E1E2019B620E49DD3D12C0269B5D3105D1DEA6A",
+          "selectors": [
+            "tests/integration/test_fleet_t05_provider_dispatch.py",
+            "tests/unit/test_recruitee_application_adapter.py",
+            "tests/unit/test_application_adapter_registry_parity_225.py"
+          ]
+        }
+      ],
+      "verified": "A synthetic Recruitee custom question takes the normal form-review worker path and persists a value-free review outcome after reopen.",
+      "remaining": "Other provider behaviors and confirmation remain under their individual capability gates."
+    },
+    {
+      "requirement_id": "MJ-REF-033",
+      "issue": 403,
+      "source_pr": 1409,
+      "tested_revision": "e65807b9d998d361416b5a934efea3bec5544cd3",
+      "protected_revision": "9eab5e73e1e9dafb560792b1ae6b2962646a20de",
+      "tree": "111f1e4a735a2ad9231a8bd0e1d08bb5a8aae410",
+      "result": "PARTIAL",
+      "source_sha256": {
+        "tests/browser/test_operation_progress.py": "9A3D31D442A3A2BE0D8FAA111396A89E344A90CCCDE1C0458913760E8739D725",
+        "tests/browser/test_agent_browser_run_budget_403.py": "A4EC6A2E263747D6BB56D844B401AC65D832841941541944F7EFE89DB6364C94"
+      },
+      "runs": [
+        {
+          "kind": "guarded Chromium and browser budget fixtures",
+          "tests": 22,
+          "subtests": 3,
+          "sha": "3D8FF82AEBF84193FB44C0D6488F3C44D2E5EE908295578DBFED133A0A70C76A",
+          "selectors": [
+            "tests/browser/test_operation_progress.py",
+            "tests/browser/test_agent_browser_run_budget_403.py"
+          ],
+          "environment": "MJOBS_BROWSER_BUDGET_403_LIVE=1"
+        }
+      ],
+      "verified": "Queued default BrowserCollection receipts show two-page success and one-page budget exhaustion after SQLite reopen and mounted Activity reload. The exhausted run makes no next-page request and imports no partial output.",
+      "remaining": "A true diagnostic rerun needs immutable source scope and a separate diagnostic result. Broader hard-preemption behavior remains separate.",
+      "web_tree": "d05d4df921d350c7d02b77d5c6a0bf7baec17063",
+      "dist_manifest_sha256": "88B453A52D651328C3C8071C0DF8E744E84908DD875C0C59985C5B6F6D92A424"
+    },
+    {
+      "requirement_id": "MJ-REQ-081",
+      "issue": 82,
+      "source_pr": 1413,
+      "tested_revision": "6cb5da24fa3774b138804617d1164f28bdecd204",
+      "protected_revision": "874f6583ff807cbbd4d2bcdb2d88478eb53a81f7",
+      "tree": "1f378bf773b656a85d56de3f3684883ac9547225",
+      "result": "PARTIAL",
+      "source_sha256": {
+        "apps/api/main.py": "78EFC11A18857324111AF5D715B2E8D0F9773D59EE43E45BEABFF709E23B86FE",
+        "apps/web/src/company-source-monitoring.test.tsx": "6DFA2EF132596E75F74C7EB15705622508DABD316A952CA4D03982E4D6CD733A",
+        "apps/web/src/company-source-monitoring.tsx": "ED6C6F3E1651B7F62F8D37CFAB60D5297F63E150AB86F6FFAF3EAA2B9B69E320",
+        "apps/web/src/company-sources.test.tsx": "EEA42BBE080B61A447207FB60209C9C4ACAEBDE0C7C40EA20779AAB1BD753B5A",
+        "apps/web/src/company-sources.tsx": "493F2E46C70882659141055ADDF899558F611F7E5454A5AC0433307154716113",
+        "apps/web/src/main.tsx": "6D0181D6E15C4C096E3E6CB42A33C46F816486C14F6B5EE5AA401B87E49FD9BC",
+        "services/company_discovery/monitoring.py": "CB5D3BCF6B0788E70FA05EC8DF1A4F94F829419369993136112F0F307A002CD7",
+        "services/company_discovery/sources.py": "A1480CB297ED5DDBC493EF2BF49539041780CC8F84865B7AED1518E4556785B1",
+        "tests/browser/test_company_source_monitoring.py": "FBB709F87976186CAF6B91E956225606C46AEE3BC5CF7C3C10FA92862EB3F676",
+        "tests/integration/test_monitored_source_replacement_297.py": "EAFCDAA29D92ABDCD52BD3E37510D82726327045317F336D946437FAD15AC326"
+      },
+      "runs": [
+        {
+          "kind": "local SQLite and mounted Chromium",
+          "tests": 32,
+          "subtests": 3,
+          "sha": "1A939CE5001E196D8DBA6AEA6D431BD3FE19EA8DBAFBD29F8414BE5194B55147",
+          "selectors": [
+            "tests/integration/test_monitored_source_replacement_297.py",
+            "tests/integration/test_company_source_monitoring.py",
+            "tests/browser/test_company_source_monitoring.py::CompanySourceMonitoringBrowserTests::test_manual_rediscover_queues_for_owned_source_and_leaves_source_unchanged",
+            "tests/browser/test_company_source_monitoring.py::CompanySourceMonitoringBrowserTests::test_edit_existing_monitoring_interval_is_revision_gated_and_persists_without_provider_requests",
+            "tests/browser/test_company_source_view.py::CompanySourceBrowserTests::test_personal_source_controls_persist_and_feedback_layout_remains_usable"
+          ]
+        },
+        {
+          "kind": "Vitest",
+          "tests": 35,
+          "subtests": 0,
+          "sha": "C7F3176C26F3E3C08889B1107DDB15FE8866032182F4AC40CF4A96FEB6A2740F",
+          "selectors": [
+            "src/company-sources.test.tsx",
+            "src/company-source-monitoring.test.tsx",
+            "src/injected-request-lifecycle.test.tsx"
+          ]
+        }
+      ],
+      "verified": "Manual Rediscover queues the selected workspace profile's authorized monitored source with exact source and monitor revision, durable replay, cooldown and pending approval checks. The mounted control and worker preserve the existing source.",
+      "remaining": "The separate explicit Verify action and generic source editing remain open.",
+      "web_tree": "a8cbc99ec92b3d440b6890fe52e30a1d7da96193",
+      "dist_manifest_sha256": "0C3C270C7A9ED7896F6C8A3723C5135EFC862DDD489108A2A13A3D439E506230"
+    }
+  ]
+}
