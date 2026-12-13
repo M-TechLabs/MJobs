@@ -55,7 +55,7 @@ function shownValue(value:number|null):string {
 function dateOnly(value:unknown):string {
   if(typeof value!=='string') return 'Unknown';
   const match=/^(\d{4}-\d{2}-\d{2})(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/.exec(value);
-  if(!match) return 'Unknown';
+  if(!match||!Number.isFinite(Date.parse(value))) return 'Unknown';
   const parsed=new Date(`${match[1]}T00:00:00Z`);
   return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===match[1]?match[1]:'Unknown';
 }

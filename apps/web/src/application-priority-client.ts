@@ -25,6 +25,11 @@ export type ApplicationPriority = {
   unknowns: string[];
   advisory: true;
   affects_match_score: false;
+  posting_dates?: {
+    posted_at: string | null;
+    updated_at: string | null;
+    first_seen_at: string | null;
+  };
   /** UNKNOWN is a successful projection with insufficient known priority inputs. */
   state: 'READY' | 'UNKNOWN';
 };
@@ -116,6 +121,20 @@ function normalizeFactor(value: unknown): ApplicationPriorityFactor {
   };
 }
 
+function normalizePostingDates(value: unknown): ApplicationPriority['posting_dates'] {
+  if (!isRecord(value)) return undefined;
+
+  function boundedDate(value: unknown): string | null {
+    return nonemptyText(value, 64) ? value : null;
+  }
+
+  return {
+    posted_at: boundedDate(value.posted_at),
+    updated_at: boundedDate(value.updated_at),
+    first_seen_at: boundedDate(value.first_seen_at),
+  };
+}
+
 function normalizePriority(value: unknown, profileId: string, jobId: string): ApplicationPriority {
   if (!isRecord(value)) throw invalidResponse();
   if (value.profile_id !== profileId || value.job_id !== jobId) throw scopeMismatch();
@@ -151,6 +170,7 @@ function normalizePriority(value: unknown, profileId: string, jobId: string): Ap
     unknowns: [...expectedUnknowns],
     advisory: true,
     affects_match_score: false,
+    posting_dates: normalizePostingDates(value.posting_dates),
     state: band === 'UNKNOWN' ? 'UNKNOWN' : 'READY',
   };
 }
