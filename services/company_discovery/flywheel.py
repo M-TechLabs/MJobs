@@ -20,7 +20,9 @@ from services.company_discovery.career_pages import (
 from services.company_discovery.domains import (
     normalize_domain, record_company_domain, resolve_verified_company_domain,
 )
-from services.company_discovery.endpoints import machine_readable_job_endpoints, parse_public_job_feed
+from services.company_discovery.endpoints import (
+    machine_readable_job_endpoints, parse_public_job_feed, parse_structured_html_jobs,
+)
 from services.company_discovery.fetch_policy import bounded_get
 from services.company_discovery.quality import record_known_feed_failure
 from services.company_discovery.resolution import resolve_company
@@ -65,6 +67,12 @@ def _same_origin(left, right):
         return origin(left) is not None and origin(left) == origin(right)
     except ValueError:
         return False
+
+
+def _html_page_response(page):
+    media_type = (getattr(page, "headers", {}).get("content-type") or "")
+    media_type = media_type.split(";", 1)[0].strip().casefold()
+    return media_type in {"text/html", "application/xhtml+xml"}
 
 
 def _origin(value):
@@ -158,7 +166,8 @@ def _career_feed_candidates(page, homepage_url=None, *, require_explicit_job_fee
     return []
 
 
-def _career_page_is_corroborated(page, fixture, *, homepage_url=None, native_apply_proof=None):
+def _career_page_is_corroborated(page, fixture, *, homepage_url=None, native_apply_proof=None,
+                                 company_name=None):
     html = page.text
     fixture_ats = BeautifulSoup(html, "html.parser").find(
         "a", attrs={"data-provider": True, "data-tenant": True}
@@ -172,8 +181,22 @@ def _career_page_is_corroborated(page, fixture, *, homepage_url=None, native_app
     # otherwise an earlier thin/culture link can mask the ambiguous careers page.
     native_job_page = bool(native_apply_proof and
         native_apply_proof.get("employer_url") == str(page.url))
-    return (native_job_page or (fixture and fixture_ats is not None) or detected.status in {"MATCH", "AMBIGUOUS"}
-            or bool(_career_feed_candidates(page, homepage_url)))
+    if (native_job_page or (fixture and fixture_ats is not None)
+            or detected.status in {"MATCH", "AMBIGUOUS"}
+            or _career_feed_candidates(page, homepage_url)):
+        return True
+    if not company_name:
+        return False
+    context = " ".join(node.get_text(" ", strip=True) for node in
+                       BeautifulSoup(str(html or "")[:2_000_000], "html.parser").find_all(["title", "h1"]))
+    career_context = (_JOB_CONTEXT.search(urlsplit(str(page.url)).path.replace("_", " "))
+                      or _JOB_CONTEXT.search(context))
+    if not career_context or not _html_page_response(page):
+        return False
+    try:
+        return bool(parse_structured_html_jobs(html, str(page.url), company_name))
+    except (TypeError, ValueError):
+        return False
 
 
 def _company_name_appears(company_name, html):
@@ -288,7 +311,9 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 redirect_chain=[str(response.url) for response in getattr(candidate_page, "history", ())],
             )
             if not (internal_career_links(str(candidate_page.url), candidate_page.text)
-                    or (fixture and fixture_ats is not None) or candidate_detection.status == "MATCH"):
+                    or (fixture and fixture_ats is not None) or candidate_detection.status == "MATCH"
+                    or _career_page_is_corroborated(candidate_page, fixture,
+                        homepage_url=candidate_page.url, company_name=candidate.get("company_name"))):
                 rejected_search_candidates.append({"url": search_candidate.url,
                                                    "reason": "CAREER_OR_ATS_EVIDENCE_MISSING"})
                 continue
@@ -319,12 +344,22 @@ def discover_company_source(store, candidate, client, check=None, search_provide
     careers_links = internal_career_links(str(homepage.url), homepage.text)
     # A supplied/search-selected URL may already be the recruiting page. Do
     # not discard its proven ATS/feed evidence or replace it with a guessed URL.
+    # Structured HTML is the last-resort source format. Keep it as a fallback
+    # while inspecting the bounded linked career pages for an advertised feed or
+    # supported ATS, which have stronger source authority.
     careers = homepage if _career_page_is_corroborated(
         homepage, fixture, homepage_url=homepage.url, native_apply_proof=native_apply_proof) else None
     careers_url = str(homepage.url) if careers is not None else ""
+    structured_fallback = None
+    thin_fallback = None
+    if careers is None:
+        if _career_page_is_corroborated(homepage, fixture, homepage_url=homepage.url,
+                                        company_name=resolved.get("name")):
+            structured_fallback = (str(homepage.url), homepage)
+        else:
+            thin_fallback = (str(homepage.url), homepage)
     for linked_url in careers_links[:_MAX_LINKED_CAREER_PAGES]:
-        if careers is not None and _career_page_is_corroborated(
-                careers, fixture, homepage_url=homepage.url, native_apply_proof=native_apply_proof):
+        if careers is not None:
             break
         check()
         try:
@@ -334,15 +369,28 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             if status not in {404, 410}:
                 raise
             continue
-        # Keep an uncorroborated linked page for the existing review outcome,
-        # but allow a later official navigation link to supply usable evidence.
-        if careers is None or _career_page_is_corroborated(
-                linked_page, fixture, homepage_url=homepage.url, native_apply_proof=native_apply_proof):
+        if _career_page_is_corroborated(
+                linked_page, fixture, homepage_url=homepage.url,
+                native_apply_proof=native_apply_proof):
             careers_url, careers = linked_url, linked_page
+            break
+        if _career_page_is_corroborated(linked_page, fixture, homepage_url=homepage.url,
+                                        company_name=resolved.get("name")):
+            if structured_fallback is None:
+                structured_fallback = (linked_url, linked_page)
+        elif thin_fallback is None:
+            # Preserve a fetched thin page for the existing review outcome if no
+            # stronger source or structured fallback is found.
+            thin_fallback = (linked_url, linked_page)
+    if careers is None:
+        fallback = structured_fallback or thin_fallback
+        if fallback is not None:
+            careers_url, careers = fallback
     # A linked careers page remains authoritative when its content exposes an ATS or
     # supported public feed. If it is absent or too thin to identify either, inspect
     # a small same-origin sitemap chain before trying low-confidence common routes.
-    if careers is None or not _career_page_is_corroborated(careers, fixture, homepage_url=homepage.url):
+    if careers is None or not _career_page_is_corroborated(careers, fixture, homepage_url=homepage.url,
+                                                            company_name=resolved.get("name")):
         sitemap_candidates = _sitemap_career_candidates(homepage, client, check)
         for sitemap_candidate in sitemap_candidates:
             check()
@@ -350,10 +398,12 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 candidate_page = bounded_get(client, sitemap_candidate, str(homepage.url))
             except (httpx.HTTPError, ValueError, PublicFetchError):
                 continue
-            if _career_page_is_corroborated(candidate_page, fixture, homepage_url=homepage.url):
+            if _career_page_is_corroborated(candidate_page, fixture, homepage_url=homepage.url,
+                                            company_name=resolved.get("name")):
                 careers_url, careers = str(candidate_page.url), candidate_page
                 break
-    if careers is None or not _career_page_is_corroborated(careers, fixture, homepage_url=homepage.url):
+    if careers is None or not _career_page_is_corroborated(careers, fixture, homepage_url=homepage.url,
+                                                            company_name=resolved.get("name")):
         # Guesses are low-confidence probes only. A guessed route is accepted only
         # after its fetched content exposes a supported ATS integration.
         for guessed_url in common_career_routes(str(homepage.url)):
@@ -365,7 +415,8 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 if status == 404:
                     continue
                 raise
-            if _career_page_is_corroborated(guessed_page, fixture, homepage_url=homepage.url):
+            if _career_page_is_corroborated(guessed_page, fixture, homepage_url=homepage.url,
+                                            company_name=resolved.get("name")):
                 careers_url, careers = str(guessed_page.url), guessed_page
                 break
     if careers is None:
@@ -412,19 +463,40 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         feeds = (_career_feed_candidates(careers, homepage.url,
                  require_explicit_job_feed=detected.status == "MATCH")
                  if not supported_api and detected.status != "AMBIGUOUS" else [])
+        # Structured HTML is the last non-browser option: use only the already
+        # fetched, verified employer career page when no supported ATS or
+        # advertised machine-readable endpoint takes precedence.
+        if (not feeds and not fixture and not identity_confirmation and not supported_api
+                and detected.status == "NO_MATCH"
+                and "VERIFIED_DOMAIN_MATCH" in resolved.get("evidence", ())
+                and _html_page_response(careers)
+                and _same_origin(website, str(careers.url))):
+            try:
+                html_jobs = parse_structured_html_jobs(
+                    careers.text, str(careers.url), resolved.get("name"))
+            except (TypeError, ValueError):
+                html_jobs = None
+            if html_jobs:
+                feeds = [{"url": str(careers.url), "strategy": "PUBLIC_HTML", "_inline": True}]
         first_feed_result = None
         feed_failures = []
         for feed_index, feed in enumerate(feeds, start=1):
             check()
             feed_available = None
             try:
-                feed_response = bounded_get(client, feed["url"], str(careers.url))
-                feed_available = True
-                feed_jobs = parse_public_job_feed(feed_response.text, feed["strategy"])
+                if feed.get("_inline"):
+                    feed_response = careers
+                    feed_available = True
+                    feed_jobs = html_jobs
+                else:
+                    feed_response = bounded_get(client, feed["url"], str(careers.url))
+                    feed_available = True
+                    feed_jobs = parse_public_job_feed(feed_response.text, feed["strategy"])
             except (httpx.HTTPError, ValueError, PublicFetchError) as failure:
-                record_known_feed_failure(store, company_id=resolved['company_id'],
-                    career_url=str(careers.url), endpoint=feed['url'], strategy=feed['strategy'],
-                    available=False, error_code='SOURCE_UNAVAILABLE')
+                if not feed.get("_inline"):
+                    record_known_feed_failure(store, company_id=resolved['company_id'],
+                        career_url=str(careers.url), endpoint=feed['url'], strategy=feed['strategy'],
+                        available=False, error_code='SOURCE_UNAVAILABLE')
                 status = failure.status_code if isinstance(failure, PublicHTTPStatusError) else None
                 recoverable_after_success = (first_feed_result is not None
                     and (not isinstance(failure, PublicFetchError)
@@ -440,7 +512,8 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                                       "error_code": failure_code})
                 continue
             company_domain = normalize_domain(str(homepage.url)) or ""
-            source_provider = "rss" if feed["strategy"] == "RSS" else "json_feed"
+            source_provider = ("rss" if feed["strategy"] == "RSS" else
+                               "json_feed" if feed["strategy"] == "PUBLIC_JSON" else "structured_html")
             source_tenant = resolved["company_id"]
             if preserve_source_id:
                 from services.company_discovery.sources import _url
@@ -562,11 +635,12 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                     upsert(connection, m.companies, {
                         "id": resolved["company_id"], "name": resolved["name"], "domain": "",
                     }, replace=True)
-                tenant_record = register_ats_tenant(
-                    store, resolved["company_id"], provider=source_provider,
-                    tenant_identifier=source_tenant, confidence=0.88,
-                    evidence=["same-origin alternate machine-readable job feed"],
-                )
+                if feed["strategy"] != "PUBLIC_HTML":
+                    tenant_record = register_ats_tenant(
+                        store, resolved["company_id"], provider=source_provider,
+                        tenant_identifier=source_tenant, confidence=0.88,
+                        evidence=["same-origin alternate machine-readable job feed"],
+                    )
             check()
             with store.engine.begin() as connection:
                 if not fixture:
@@ -631,7 +705,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             from services.discovery.company_feed import import_company_feed_jobs
             from services.company_discovery.application_links import sample_feed_links
             try:
-                link_reports = None if fixture else sample_feed_links(
+                link_reports = None if fixture or feed["strategy"] == "PUBLIC_HTML" else sample_feed_links(
                     feed_jobs, feed["strategy"], feed["url"], client, check=check)
             except (ValueError, TypeError) as failure:
                 # A malformed fetched feed is a failed import, not missing history.
@@ -659,7 +733,8 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             with store.engine.begin() as connection:
                 store._audit(connection, resolved["company_id"], "COMPANY_SOURCE_DISCOVERED", {
                     "company_source_id": source_record["id"],
-                    "discovery_method": "SAME_ORIGIN_MACHINE_READABLE_FEED",
+                    "discovery_method": ("SAME_ORIGIN_STRUCTURED_HTML" if feed["strategy"] == "PUBLIC_HTML"
+                                         else "SAME_ORIGIN_MACHINE_READABLE_FEED"),
                     "careers_url": str(careers.url), "endpoint": feed["url"],
                     "collection_strategy": feed["strategy"], "jobs_enumerated": len(feed_jobs),
                     "jobs_imported": jobs_imported,

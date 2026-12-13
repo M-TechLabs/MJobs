@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 import xml.etree.ElementTree as ET
 from urllib.parse import urljoin, urlsplit
 
@@ -18,6 +20,7 @@ _FEED_TYPES = {
 }
 _MAX_FEED_BYTES = 2_000_000
 _MAX_JOBS = 1000
+_MAX_STRUCTURED_HTML_JOBS = 100
 
 
 class _JobFeedTreeBuilder(ET.TreeBuilder):
@@ -152,3 +155,149 @@ def parse_public_job_feed(body, strategy):
             raise ValueError("COMPANY_JOB_FEED_INVALID")
         normalized.append(row)
     return normalized
+
+
+def parse_structured_html_jobs(html, page_url, company_name):
+    """Parse only bounded, same-origin JobPosting JSON-LD from a verified career page."""
+    if not isinstance(html, str) or len(html.encode("utf-8")) > _MAX_FEED_BYTES:
+        raise ValueError("COMPANY_STRUCTURED_HTML_SIZE_INVALID")
+    page_origin = _origin(page_url)
+    if page_origin is None or page_origin[0] != "https":
+        raise ValueError("COMPANY_STRUCTURED_HTML_ORIGIN_INVALID")
+    normalize_origin = lambda origin: (origin[0], origin[1],
+        None if origin[2] == (80 if origin[0] == "http" else 443) else origin[2])
+    from services.company_discovery.application_links import _jsonld_postings
+    from services.company_discovery.resolution import normalize_company_name
+    from services.company_discovery.sources import _url
+
+    postings = _jsonld_postings(html)
+    if not postings:
+        raise ValueError("COMPANY_STRUCTURED_HTML_INVALID")
+
+    expected_name = normalize_company_name(company_name)
+    if not expected_name or len(postings) > _MAX_STRUCTURED_HTML_JOBS:
+        raise ValueError("COMPANY_STRUCTURED_HTML_JOB_LIMIT")
+
+    def finite(value):
+        if isinstance(value, float):
+            return math.isfinite(value)
+        if isinstance(value, dict):
+            return all(finite(child) for child in value.values())
+        if isinstance(value, list):
+            return all(finite(child) for child in value)
+        return True
+
+    def one_text(value, code, maximum):
+        if not isinstance(value, str):
+            raise ValueError(code)
+        result = " ".join(value.split())
+        if not result or len(result) > maximum:
+            raise ValueError(code)
+        return result
+
+    def location_text(value):
+        if isinstance(value, list):
+            parts = [location_text(item) for item in value]
+            return ", ".join(item for item in parts if item)
+        if not isinstance(value, dict):
+            return ""
+        address = value.get("address")
+        if isinstance(address, dict):
+            parts = [address.get(key) for key in (
+                "addressLocality", "addressRegion", "postalCode", "addressCountry")]
+            return ", ".join(" ".join(part.split()) for part in parts
+                              if isinstance(part, str) and part.strip())[:1000]
+        return ""
+
+    items = []
+    by_identity = {}
+    by_detail_url = {}
+    for posting in postings:
+        if not isinstance(posting, dict) or not finite(posting):
+            raise ValueError("COMPANY_STRUCTURED_HTML_INVALID")
+        title = one_text(posting.get("title"), "COMPANY_STRUCTURED_HTML_INVALID", 500)
+        raw_url = one_text(posting.get("url"), "COMPANY_STRUCTURED_HTML_INVALID", 2000)
+        detail_url = _url(urljoin(page_url, raw_url), "JOB_URL", required=True)
+        if normalize_origin(_origin(detail_url)) != normalize_origin(page_origin):
+            raise ValueError("COMPANY_STRUCTURED_HTML_CROSS_ORIGIN")
+
+        organization = posting.get("hiringOrganization")
+        if not isinstance(organization, dict):
+            raise ValueError("COMPANY_STRUCTURED_HTML_EMPLOYER_INVALID")
+        organization_name = normalize_company_name(organization.get("name"))
+        if not organization_name or organization_name != expected_name:
+            raise ValueError("COMPANY_STRUCTURED_HTML_EMPLOYER_INVALID")
+        organization_url = organization.get("url")
+        if organization_url is not None:
+            if not isinstance(organization_url, str):
+                raise ValueError("COMPANY_STRUCTURED_HTML_EMPLOYER_INVALID")
+            canonical_organization_url = _url(
+                urljoin(page_url, organization_url), "EMPLOYER_URL", required=True)
+            if normalize_origin(_origin(canonical_organization_url)) != normalize_origin(page_origin):
+                raise ValueError("COMPANY_STRUCTURED_HTML_EMPLOYER_INVALID")
+
+        # JobPosting.url identifies the detail page, not an application route.
+        # Only an explicit ApplyAction target may become application_url in the
+        # existing canonical importer; routeless detail-only rows are excluded.
+        actions = posting.get("potentialAction")
+        if isinstance(actions, dict):
+            actions = [actions]
+        if not isinstance(actions, list):
+            raise ValueError("COMPANY_STRUCTURED_HTML_APPLY_ROUTE_REQUIRED")
+        targets = []
+        for action in actions:
+            if not isinstance(action, dict):
+                continue
+            action_type = action.get("@type")
+            if not isinstance(action_type, str) or action_type not in {
+                    "ApplyAction", "https://schema.org/ApplyAction", "http://schema.org/ApplyAction"}:
+                continue
+            target_value = action.get("target")
+            if isinstance(target_value, str) and target_value.strip():
+                targets.append(target_value.strip())
+        if len(targets) != 1:
+            raise ValueError("COMPANY_STRUCTURED_HTML_APPLY_ROUTE_REQUIRED")
+        application_url = _url(urljoin(detail_url, targets[0]), "APPLICATION_URL", required=True)
+        if normalize_origin(_origin(application_url)) != normalize_origin(page_origin):
+            raise ValueError("COMPANY_STRUCTURED_HTML_APPLY_ROUTE_INVALID")
+
+        identifier = posting.get("identifier")
+        if isinstance(identifier, dict):
+            identifier = identifier.get("value")
+        if identifier is None:
+            identifier = detail_url
+        elif isinstance(identifier, bool) or not isinstance(identifier, (str, int)):
+            raise ValueError("COMPANY_STRUCTURED_HTML_ID_INVALID")
+        external_id = str(identifier).strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", external_id):
+            raise ValueError("COMPANY_STRUCTURED_HTML_ID_INVALID")
+
+        description = posting.get("description")
+        if description is not None and not isinstance(description, str):
+            raise ValueError("COMPANY_STRUCTURED_HTML_INVALID")
+        published = posting.get("datePosted")
+        if published is not None and (not isinstance(published, str) or len(published) > 100):
+            raise ValueError("COMPANY_STRUCTURED_HTML_INVALID")
+        item = {
+            "id": external_id,
+            "link": application_url,
+            "detail_url": detail_url,
+            "title": title,
+            "content_text": description or "",
+            "location": location_text(posting.get("jobLocation")) or "Unknown",
+            # Keep the complete untrusted source assertion alongside the
+            # narrow compatibility fields consumed by canonical ingestion.
+            "raw_structured_html": posting,
+        }
+        if published:
+            item["date_published"] = published
+        encoded = json.dumps(item, sort_keys=True, ensure_ascii=False, allow_nan=False)
+        prior = by_identity.get(external_id)
+        prior_url = by_detail_url.get(detail_url)
+        if (prior is not None and prior != encoded) or (prior_url is not None and prior_url != encoded):
+            raise ValueError("COMPANY_STRUCTURED_HTML_IDENTITY_CONFLICT")
+        if prior is None and prior_url is None:
+            by_identity[external_id] = encoded
+            by_detail_url[detail_url] = encoded
+            items.append(item)
+    return items

@@ -172,7 +172,7 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
         )
         seen = []
         pages = {
-            '/robots.txt': 'User-agent: *\\nAllow: /',
+            '/robots.txt': 'User-agent: *\nAllow: /',
             '/': '<html>Example Systems<a rel="careers" href="/careers">Careers</a></html>',
             '/careers': '<html>Example Systems<link rel="alternate" type="application/feed+json" href="/jobs.json"></html>',
             '/jobs.json': '{"version":"https://jsonfeed.org/version/1.1","items":[]}',
@@ -194,6 +194,292 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
         self.assertTrue(all(urlsplit(url).scheme == 'https'
                             and urlsplit(url).hostname == 'employer.example'
                             for url in seen))
+
+    def test_verified_structured_html_discovery_refresh_survives_reopen(self):
+        from datetime import datetime, timedelta, timezone
+        from services.discovery.scheduler import schedule_due_sources
+        from services.discovery.search_profiles import save_search_profile
+
+        candidate = dict(self.candidate, reason='USER_ADDED_COMPANY')
+        resolved = resolve_public_company(self.store, candidate)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                'id': resolved['company_id'], 'name': 'Example Systems', 'domain': '',
+            })
+        record_company_domain(self.store, resolved['company_id'], 'employer.example',
+                              'VERIFIED_EXISTING_DOMAIN', ['synthetic independent employer proof'])
+        save_search_profile(self.store, dict(id='all-sources', profile_id='fixture',
+            name='All employer sources', enabled=True, source_ids=[]))
+
+        def posting(identifier, title):
+            return {
+                '@context': 'https://schema.org', '@type': 'JobPosting',
+                'identifier': {'@type': 'PropertyValue', 'value': identifier},
+                'title': title, 'url': f'https://employer.example/jobs/{identifier}',
+                'potentialAction': {'@type': 'ApplyAction',
+                                    'target': f'https://employer.example/apply/{identifier}'},
+                'description': f'{title} role. Python engineering.',
+                'datePosted': '2026-12-01',
+                'hiringOrganization': {'@type': 'Organization', 'name': 'Example Systems',
+                                       'url': 'https://employer.example/'},
+                'jobLocation': {'@type': 'Place', 'address': {
+                    '@type': 'PostalAddress', 'addressLocality': 'Remote',
+                    'addressCountry': 'US'}},
+            }
+
+        def career_html(postings):
+            return ('<html><title>Careers</title><h1>Open jobs</h1>'
+                    '<script type="application/ld+json">' + json.dumps(postings) + '</script></html>')
+
+        pages = {
+            '/robots.txt': 'User-agent: *\nAllow: /',
+            '/': '<html>Example Systems<a rel="careers" href="/careers">Careers</a></html>',
+            '/careers': career_html([posting('role-1', 'Python Engineer')]),
+        }
+        seen = []
+
+        def fetch(_client, url, _deadline):
+            seen.append(url)
+            request = httpx.Request('GET', url)
+            body = pages.get(request.url.path)
+            if body is None:
+                return httpx.Response(404, request=request)
+            return httpx.Response(200, text=body,
+                headers={'content-type': 'text/html; charset=utf-8'}, request=request)
+
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', fetch):
+            app = create_app(self.store, 'http://127.0.0.1:18799', self.root / 'outputs',
+                             redis_url='redis://127.0.0.1:1/0', operation_mode='PERSONAL')
+            with TestClient(app) as client:
+                response = client.post('/companies/discovery', json={
+                    **candidate, 'profile_id': 'fixture',
+                })
+                self.assertEqual(response.status_code, 202, response.text)
+                discovery_operation_id = response.json()['operation_id']
+                outcome = execute_operation(discovery_operation_id)
+                self.assertEqual(outcome['status'], 'COMPLETED', outcome)
+                before = client.get('/jobs', params={'profile_id': 'fixture'})
+                self.assertEqual(before.status_code, 200, before.text)
+                self.assertIn('Python Engineer', str(before.json()['jobs']))
+
+        with self.store.engine.connect() as connection:
+            source = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == resolved['company_id'])).mappings().one())
+            self.assertEqual(connection.execute(select(m.company_source_monitoring)).all(), [])
+        self.assertTrue(source['enabled'])
+        self.assertTrue(source['discovered_automatically'])
+        self.assertEqual(source['provider'], 'structured_html')
+        self.assertEqual(source['collection_strategy'], 'PUBLIC_HTML')
+        self.assertEqual(source['endpoint'], source['career_url'])
+        self.assertIsNone(source['feed_url'])
+        self.assertIsNone(source['public_api_url'])
+        self.assertIsNotNone(source['last_success'])
+        self.assertEqual(self.store.count('company_ats_tenants'), 0)
+
+        pages['/careers'] = career_html([
+            posting('role-1', 'Python Engineer'), posting('role-2', 'Data Engineer'),
+        ])
+        discovered_at = datetime.fromisoformat(source['last_success'].replace('Z', '+00:00'))
+        due_at = discovered_at.astimezone(timezone.utc) + timedelta(seconds=3601)
+        reopened = Store(self.url)
+        try:
+            with patch.dict(os.environ, self.env):
+                schedule = schedule_due_sources(reopened, at=due_at)
+            scheduled = schedule['company_sources']['scheduled']
+            self.assertEqual(len(scheduled), 1, schedule)
+            self.assertEqual(scheduled[0]['source_id'], source['id'])
+            with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', fetch), \
+                 TestClient(create_app(reopened, 'http://127.0.0.1:18799', self.root / 'outputs',
+                     redis_url='redis://127.0.0.1:1/0', operation_mode='PERSONAL')) as client:
+                refreshed = execute_operation(scheduled[0]['operation_id'])
+                self.assertEqual(refreshed['status'], 'COMPLETED', refreshed)
+        finally:
+            reopened.engine.dispose()
+
+        verified = Store(self.url)
+        try:
+            with verified.engine.connect() as connection:
+                current_source = dict(connection.execute(select(m.company_sources).where(
+                    m.company_sources.c.id == source['id'])).mappings().one())
+                monitor = dict(connection.execute(select(m.company_source_monitoring).where(
+                    m.company_source_monitoring.c.source_id == source['id'])).mappings().one())
+                jobs = set(connection.execute(select(m.jobs.c.requisition).where(
+                    m.jobs.c.company_id == resolved['company_id'])).scalars())
+                posting_raw = list(connection.execute(select(m.postings.c.raw).join(
+                    m.jobs, m.jobs.c.id == m.postings.c.job_id).where(
+                    m.jobs.c.company_id == resolved['company_id'])).scalars())
+                route_urls = set(connection.execute(select(m.routes.c.url).where(
+                    m.routes.c.company_id == resolved['company_id'])).scalars())
+            with patch.dict(os.environ, self.env), TestClient(create_app(
+                    verified, 'http://127.0.0.1:18799', self.root / 'outputs',
+                    redis_url='redis://127.0.0.1:1/0', operation_mode='PERSONAL')) as client:
+                after = client.get('/jobs', params={'profile_id': 'fixture'})
+            self.assertEqual(current_source['provider'], 'structured_html')
+            self.assertEqual(current_source['collection_strategy'], 'PUBLIC_HTML')
+            self.assertEqual(current_source['endpoint'], current_source['career_url'])
+            self.assertEqual(monitor['status'], 'HEALTHY')
+            self.assertEqual(jobs, {'role-1', 'role-2'})
+            self.assertTrue(all('raw_structured_html' in raw and
+                                raw['raw_structured_html']['hiringOrganization']['name'] == 'Example Systems'
+                                for raw in posting_raw))
+            self.assertEqual(route_urls, {
+                'https://employer.example/apply/role-1',
+                'https://employer.example/apply/role-2',
+            })
+            self.assertEqual({raw['raw_structured_html']['url'] for raw in posting_raw}, {
+                'https://employer.example/jobs/role-1',
+                'https://employer.example/jobs/role-2',
+            })
+            self.assertEqual(after.status_code, 200, after.text)
+            self.assertTrue({'Python Engineer', 'Data Engineer'} <=
+                            {job['title'] for job in after.json()['jobs']})
+        finally:
+            verified.engine.dispose()
+        self.assertTrue(all(urlsplit(url).scheme == 'https' and
+                            urlsplit(url).hostname == 'employer.example' for url in seen))
+        self.assertFalse(any(urlsplit(url).path.startswith('/jobs/') for url in seen))
+
+    def test_structured_html_rejects_detail_only_posting_without_application_route(self):
+        candidate = dict(self.candidate, reason='USER_ADDED_COMPANY')
+        resolved = resolve_public_company(self.store, candidate)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                'id': resolved['company_id'], 'name': 'Example Systems', 'domain': '',
+            })
+        record_company_domain(self.store, resolved['company_id'], 'employer.example',
+                              'VERIFIED_EXISTING_DOMAIN', ['synthetic independent employer proof'])
+        posting = {
+            '@context': 'https://schema.org', '@type': 'JobPosting',
+            'identifier': {'@type': 'PropertyValue', 'value': 'other-role'},
+            'title': 'Python Engineer', 'url': 'https://employer.example/jobs/other-role',
+            'hiringOrganization': {'@type': 'Organization', 'name': 'Example Systems',
+                                   'url': 'https://employer.example/'},
+        }
+        pages = {
+            '/robots.txt': 'User-agent: *\nAllow: /',
+            '/': '<html>Example Systems<a rel="careers" href="/careers">Careers</a></html>',
+            '/careers': ('<html><title>Careers</title><h1>Open jobs</h1>'
+                         '<script type="application/ld+json">' + json.dumps(posting) + '</script>'),
+        }
+        seen = []
+
+        def fetch(_client, url, _deadline):
+            seen.append(url)
+            request = httpx.Request('GET', url)
+            body = pages.get(request.url.path)
+            if body is None:
+                return httpx.Response(404, request=request)
+            return httpx.Response(200, text=body,
+                headers={'content-type': 'text/html; charset=utf-8'}, request=request)
+
+        queued = queue_company_discovery(self.store, candidate, 'USER_ADDED_COMPANY',
+                                         profile_id='fixture', public=True)
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', fetch):
+            result = execute_operation(queued['operation_id'])
+        self.assertNotEqual(result['status'], 'COMPLETED', result)
+        self.assertEqual(self.store.count('company_job_sources'), 0)
+        self.assertEqual(self.store.count('canonical_jobs'), 0)
+        self.assertTrue(all(urlsplit(url).scheme == 'https' and
+                            urlsplit(url).hostname == 'employer.example' for url in seen))
+
+    def test_structured_html_rejects_mismatched_hiring_organization(self):
+        candidate = dict(self.candidate, reason='USER_ADDED_COMPANY')
+        resolved = resolve_public_company(self.store, candidate)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                'id': resolved['company_id'], 'name': 'Example Systems', 'domain': '',
+            })
+        record_company_domain(self.store, resolved['company_id'], 'employer.example',
+                              'VERIFIED_EXISTING_DOMAIN', ['synthetic independent employer proof'])
+        posting = {
+            '@context': 'https://schema.org', '@type': 'JobPosting',
+            'identifier': {'@type': 'PropertyValue', 'value': 'foreign-role'},
+            'title': 'Python Engineer', 'url': 'https://employer.example/jobs/foreign-role',
+            'potentialAction': {'@type': 'ApplyAction',
+                                'target': 'https://employer.example/apply/foreign-role'},
+            'hiringOrganization': {'@type': 'Organization', 'name': 'Other Employer',
+                                   'url': 'https://employer.example/'},
+        }
+        pages = {
+            '/robots.txt': 'User-agent: *\nAllow: /',
+            '/': '<html>Example Systems<a rel="careers" href="/careers">Careers</a></html>',
+            '/careers': ('<html><title>Careers</title><h1>Open jobs</h1>'
+                         '<script type="application/ld+json">' + json.dumps(posting) + '</script>'),
+        }
+        seen = []
+
+        def fetch(_client, url, _deadline):
+            seen.append(url)
+            request = httpx.Request('GET', url)
+            body = pages.get(request.url.path)
+            if body is None:
+                return httpx.Response(404, request=request)
+            return httpx.Response(200, text=body,
+                headers={'content-type': 'text/html; charset=utf-8'}, request=request)
+
+        queued = queue_company_discovery(self.store, candidate, 'USER_ADDED_COMPANY',
+                                         profile_id='fixture', public=True)
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', fetch):
+            result = execute_operation(queued['operation_id'])
+        self.assertNotEqual(result['status'], 'COMPLETED', result)
+        self.assertEqual(self.store.count('company_job_sources'), 0)
+        self.assertEqual(self.store.count('canonical_jobs'), 0)
+        self.assertTrue(all(urlsplit(url).scheme == 'https' and
+                            urlsplit(url).hostname == 'employer.example' for url in seen))
+
+    def test_supported_linked_feed_precedes_homepage_structured_html_fallback(self):
+        candidate = dict(self.candidate, reason='USER_ADDED_COMPANY')
+        resolved = resolve_public_company(self.store, candidate)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                'id': resolved['company_id'], 'name': 'Example Systems', 'domain': '',
+            })
+        record_company_domain(self.store, resolved['company_id'], 'employer.example',
+                              'VERIFIED_EXISTING_DOMAIN', ['synthetic independent employer proof'])
+        posting = {
+            '@context': 'https://schema.org', '@type': 'JobPosting',
+            'identifier': {'@type': 'PropertyValue', 'value': 'detail-only-role'},
+            'title': 'Python Engineer', 'url': 'https://employer.example/jobs/detail-only-role',
+            'potentialAction': {'@type': 'ApplyAction',
+                                'target': 'https://employer.example/apply/detail-only-role'},
+            'hiringOrganization': {'@type': 'Organization', 'name': 'Example Systems',
+                                   'url': 'https://employer.example/'},
+        }
+        pages = {
+            '/robots.txt': 'User-agent: *\nAllow: /',
+            '/': ('<html>Example Systems<a rel="careers" href="/careers">Careers</a>'
+                 '<script type="application/ld+json">' + json.dumps(posting) + '</script></html>'),
+            '/careers': ('<html>Example Systems<link rel="alternate" type="application/feed+json" '
+                         'href="/jobs.json"></html>'),
+            '/jobs.json': json.dumps({'version': 'https://jsonfeed.org/version/1.1', 'items': [{
+                'id': 'feed-role', 'title': 'Data Engineer',
+                'url': 'https://employer.example/jobs/feed-role', 'content_text': 'Data work',
+            }]}),
+        }
+        seen = []
+
+        def fetch(_client, url, _deadline):
+            seen.append(url)
+            request = httpx.Request('GET', url)
+            body = pages.get(request.url.path)
+            if body is None:
+                return httpx.Response(404, request=request)
+            content_type = 'application/json' if request.url.path.endswith('.json') else 'text/html; charset=utf-8'
+            return httpx.Response(200, text=body, headers={'content-type': content_type}, request=request)
+
+        queued = queue_company_discovery(self.store, candidate, 'USER_ADDED_COMPANY',
+                                         profile_id='fixture', public=True)
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', fetch):
+            result = execute_operation(queued['operation_id'])
+        self.assertEqual(result['status'], 'COMPLETED', result)
+        with self.store.engine.connect() as connection:
+            source = connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == resolved['company_id'])).mappings().one()
+            jobs = connection.execute(select(m.jobs)).mappings().all()
+        self.assertEqual(source['provider'], 'json_feed')
+        self.assertEqual(source['endpoint'], 'https://employer.example/jobs.json')
+        self.assertEqual({job['title'] for job in jobs}, {'Data Engineer'})
+        self.assertNotIn('https://employer.example/jobs/detail-only-role', seen)
 
     def test_verified_feed_discovery_auto_monitors_and_refresh_survives_reopen(self):
         from datetime import datetime, timedelta, timezone
