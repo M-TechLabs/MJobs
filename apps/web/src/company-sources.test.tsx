@@ -80,6 +80,15 @@ describe('Companies/Sources view', () => {
     expect(html).toContain('Imported 3 jobs from 5 feed records.');
     expect(html.indexOf('Imported 3 jobs')).toBeLessThan(html.indexOf('View Evidence'));
   });
+  it('shows only the allowlisted persisted collection origin in View Evidence', async () => {
+    const html=await render([{...source, provenance:{...source.provenance, source_linked_history_available:true,
+      events:[{id:'learned-source',action:'COMPANY_SOURCE_DISCOVERED',timestamp:'2026-12-13T10:00:00Z',
+        details:{discovered_from:{origin_label:'Remotive',job_id:'job-123'}}}]}}]);
+    expect(html).toContain('View Evidence');
+    expect(html).toContain('&quot;origin_label&quot;: &quot;Remotive&quot;');
+    expect(html).toContain('&quot;job_id&quot;: &quot;job-123&quot;');
+    expect(html).not.toContain('listing_url');
+  });
   it('shows an honest empty state', async () => {
     expect(await render([])).toContain('No company sources enrolled');
   });

@@ -9,12 +9,14 @@ from unittest.mock import patch
 
 import httpx
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import event as sqlalchemy_event, select, update
+from sqlalchemy.dialects import sqlite as sqlite_dialect
 
 from apps.api.main import create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store, upsert
+from packages.persistence.store import Store, identity, now, upsert
 from services.company_discovery import sources
+from services.company_discovery.aggregator_bootstrap import canonical_digest, normalized_projection
 from services.company_discovery.domains import record_company_domain
 from services.company_discovery.public_client import PublicCompanyClient
 from services.company_discovery.requests import approve_discovery_request, list_discovery_requests
@@ -24,7 +26,88 @@ from services.discovery.sources.collect import collect_source, configure_source
 from services.discovery.sources.greenhouse import Greenhouse
 from tests.integration.test_remotive import RAW_REMOTIVE_PAYLOAD
 from tests.integration.test_spine import PROFILE
+from services.audit_history import record_company_discovered
+from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
+
+
+def persist_aggregator_origin_fixture(store, profile_id="fixture"):
+    """Seed the durable read-side lineage used by integration and browser tests."""
+    collector_id = configure_source(store, "default", provider="remotive")
+    payload = deepcopy(RAW_REMOTIVE_PAYLOAD)
+    payload["jobs"] = [deepcopy(payload["jobs"][0])]
+    collect_source(store, collector_id, profile_id, transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json=payload)))
+    with store.engine.connect() as connection:
+        request = dict(connection.execute(select(m.company_discovery_requests).select_from(
+            m.company_discovery_requests.join(m.company_sources,
+                m.company_sources.c.id == m.company_discovery_requests.c.company_source_id)).where(
+                    m.company_discovery_requests.c.profile_id == profile_id,
+                    m.company_sources.c.collector_source_id == collector_id,
+                    m.company_sources.c.provider == "remotive")).mappings().one())
+        candidate = dict(connection.execute(select(m.posting_value_candidates).where(
+            m.posting_value_candidates.c.id == request["candidate_id"])).mappings().one())
+        origin_raw = connection.execute(select(m.posting_snapshots.c.raw).where(
+            m.posting_snapshots.c.id == candidate["posting_snapshot_id"])).scalar_one()
+    revision = request["revision"] + 1
+    origin_source_snapshot_sha256 = canonical_digest(request["source_snapshot"])
+    normalized = dict(candidate["normalized"], application_url=candidate["application_url"])
+    origin_normalized_sha256 = canonical_digest(normalized_projection(normalized))
+    origin_raw_sha256 = canonical_digest(origin_raw)
+    learned_collector_id = configure_source(store, "example", provider="greenhouse")
+    learned = sources.upsert_company_job_source(store,
+        company_id=request["company_id"], provider="greenhouse", tenant_identifier="example",
+        career_url="https://employer.example/careers",
+        public_api_url="https://boards-api.greenhouse.io/v1/boards/example/jobs",
+        collection_strategy="API", confidence=0.99, discovered_automatically=True)
+    params = {
+        "discovery_request_id": request["id"],
+        "discovery_request_revision": revision,
+        "profile_id": profile_id,
+        "profile_version": request["profile_version"],
+    }
+    with store.engine.begin() as connection:
+        connection.execute(update(m.company_sources).where(m.company_sources.c.id == learned["id"])
+            .values(collector_source_id=learned_collector_id))
+        operation_id = enqueue_operation(None, "COMPANY_DISCOVER", request["company_id"], params,
+            connection=connection)
+        connection.execute(update(m.company_discovery_requests).where(
+            m.company_discovery_requests.c.id == request["id"]).values(
+                operation_id=operation_id, authorization="AGGREGATOR_BOOTSTRAP_VERIFIED",
+                revision=revision, state="QUEUED"))
+        store._audit(connection, request["id"], "COMPANY_DISCOVERY_REQUEST_AUTHORIZED", {
+            "operation_id": operation_id, "authorization": "AGGREGATOR_BOOTSTRAP_PENDING",
+            "new_revision": revision,
+        })
+        record_company_discovered(connection, profile_id, request["company_id"])
+        store._audit(connection, request["company_id"], "COMPANY_SOURCE_DISCOVERED", {
+            "company_source_id": learned["id"], "provider": "greenhouse", "tenant": "example",
+            "discovery_request_id": request["id"], "discovery_operation_id": operation_id,
+        })
+        origin_audit = connection.execute(select(m.audit).where(
+            m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+            m.audit.c.payload["company_source_id"].as_string() == learned["id"])).mappings().one()
+        verified = connection.execute(select(m.audit).where(
+            m.audit.c.entity_id == request["id"],
+            m.audit.c.action == "COMPANY_DISCOVERY_AGGREGATOR_BOOTSTRAP_VERIFIED")).mappings().one_or_none()
+        if verified is None:
+            # This fixture represents the durable verifier receipt/audit binding
+            # without invoking the external discovery worker.
+            store._audit(connection, request["id"], "COMPANY_DISCOVERY_AGGREGATOR_BOOTSTRAP_VERIFIED", {
+                "revision": revision, "candidate_id": request["candidate_id"],
+                "source_snapshot_sha256": origin_source_snapshot_sha256,
+                "source_policy_sha256": "b" * 64, "raw_sha256": origin_raw_sha256,
+                "normalized_sha256": origin_normalized_sha256, "receipt_sha256": "e" * 64,
+            })
+    return {
+        "learned": learned,
+        "request": request,
+        "operation_id": operation_id,
+        "candidate_id": request["candidate_id"],
+        "origin_job_id": str(payload["jobs"][0]["id"]),
+        "source_audit_id": origin_audit["id"],
+        "source_audit_payload": dict(origin_audit["payload"]),
+    }
 
 
 class EmployerDiscoveryProvenanceTests(unittest.TestCase):
@@ -53,6 +136,80 @@ class EmployerDiscoveryProvenanceTests(unittest.TestCase):
     def tearDown(self):
         self.store.engine.dispose()
         self.temp.cleanup()
+
+    def test_origin_lineage_sql_is_batched_below_sqlite_limits(self):
+        source_row = {"id": "source", "company_id": "company"}
+        contexts = []
+        for index in range(130):
+            request_id = f"request-{index:03d}"
+            operation_id = f"operation-{index:03d}"
+            event = {
+                "id": f"event-{index:03d}",
+                "action": "COMPANY_SOURCE_DISCOVERED",
+                "entity_id": "company",
+                "payload": {
+                    "company_source_id": "source",
+                    "discovery_request_id": request_id,
+                    "discovery_operation_id": operation_id,
+                },
+            }
+            contexts.append((event, source_row, True))
+        batches = [contexts[offset:offset + 64] for offset in range(0, len(contexts), 64)]
+
+        class Rows:
+            def __init__(self, rows):
+                self.rows = rows
+
+            def mappings(self):
+                return self
+
+            def all(self):
+                return self.rows
+
+            def __iter__(self):
+                return iter(self.rows)
+
+        class RecordingConnection:
+            def __init__(self):
+                self.statements = []
+
+            def execute(self, statement):
+                compiled = statement.compile(dialect=sqlite_dialect.dialect())
+                self.statements.append((compiled.string, len(compiled.params)))
+                batch_index, phase = divmod(len(self.statements) - 1, 5)
+                batch = batches[batch_index]
+                if phase == 0:
+                    rows = [{"id": item[0]["payload"]["discovery_request_id"],
+                        "company_id": "company", "profile_id": "fixture",
+                        "profile_version": "version"} for item in batch]
+                elif phase == 1:
+                    rows = [{"id": item[0]["payload"]["discovery_operation_id"],
+                        "kind": "COMPANY_DISCOVER", "entity_id": "company",
+                        "params": {
+                            "discovery_request_id": item[0]["payload"]["discovery_request_id"],
+                            "discovery_request_revision": 1, "profile_id": "fixture",
+                            "profile_version": "version",
+                        }} for item in batch]
+                elif phase == 2:
+                    rows = [{"entity_id": item[0]["payload"]["discovery_request_id"],
+                        "payload": {
+                            "operation_id": item[0]["payload"]["discovery_operation_id"],
+                            "authorization": "AGGREGATOR_BOOTSTRAP_PENDING", "new_revision": 1,
+                        }} for item in batch]
+                elif phase == 3:
+                    rows = [{"entity_id": item[0]["payload"]["discovery_request_id"],
+                        "payload": {"revision": 1, "candidate_id": f"candidate-{index:03d}"}}
+                        for index, item in enumerate(batch, start=batch_index * 64)]
+                else:
+                    rows = []
+                return Rows(rows)
+
+        connection = RecordingConnection()
+        projected = sources._project_discovered_origins(connection, contexts, "fixture")
+        self.assertEqual(projected, {})
+        self.assertEqual(len(connection.statements), 15)
+        self.assertLessEqual(max(bind_count for _, bind_count in connection.statements), 512)
+        self.assertLessEqual(max(sql.count(" OR ") for sql, _ in connection.statements), 63)
 
     def _reopen_and_read_view(self, *, profile_id=None):
         reopened = Store(self.url)
@@ -245,6 +402,371 @@ class EmployerDiscoveryProvenanceTests(unittest.TestCase):
             if event["action"] == "COMPANY_SOURCE_DISCOVERED"
         )
         self.assertEqual(discovered["details"]["discovery_method"], "USER_CONFIRMED_ATS_BOARD")
+
+    def test_aggregator_origin_is_profile_bound_and_fails_closed_on_lineage_mismatch(self):
+        fixture = persist_aggregator_origin_fixture(self.store)
+        learned = fixture["learned"]
+        request = fixture["request"]
+        operation_id = fixture["operation_id"]
+        candidate_id = fixture["candidate_id"]
+        origin_audit_id = fixture["source_audit_id"]
+        original_source_id = request["company_source_id"]
+
+        rows = self._reopen_and_read_view(profile_id="fixture")
+        view = next(row for row in rows if row["id"] == learned["id"])
+        event = next(item for item in view["provenance"]["events"]
+            if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertEqual(event["details"]["discovered_from"], {
+            "origin_label": "Remotive", "job_id": fixture["origin_job_id"],
+        })
+        unscoped = next(row for row in self._reopen_and_read_view() if row["id"] == learned["id"])
+        unscoped_event = next(item for item in unscoped["provenance"]["events"]
+            if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertNotIn("discovered_from", unscoped_event["details"])
+
+        # A duplicate verifier receipt must not borrow the candidate loaded
+        # through the valid request above. Include a third exact request pair
+        # without a verifier so the aggregate overflow guard does not mask the
+        # cross-request ambiguity case.
+        duplicate_source = sources.upsert_company_job_source(self.store,
+            company_id=request["company_id"], provider="greenhouse", tenant_identifier="example",
+            career_url="https://employer.example/duplicate-careers",
+            public_api_url="https://boards-api.greenhouse.io/v1/boards/example/duplicate-jobs",
+            collection_strategy="API", confidence=0.99, discovered_automatically=True)
+        unverified_source = sources.upsert_company_job_source(self.store,
+            company_id=request["company_id"], provider="greenhouse", tenant_identifier="example",
+            career_url="https://employer.example/unverified-careers",
+            public_api_url="https://boards-api.greenhouse.io/v1/boards/example/unverified-jobs",
+            collection_strategy="API", confidence=0.99, discovered_automatically=True)
+        with self.store.engine.connect() as connection:
+            learned_collector_id = connection.execute(select(m.company_sources.c.collector_source_id).where(
+                m.company_sources.c.id == learned["id"])).scalar_one()
+            original_verifier_payload = dict(connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == request["id"],
+                m.audit.c.action == "COMPANY_DISCOVERY_AGGREGATOR_BOOTSTRAP_VERIFIED",
+            )).scalar_one())
+
+        def add_request_pair(source, suffix, *, add_duplicate_verifier):
+            request_id = identity("origin-ambiguity", request["id"], suffix)
+            revision = request["revision"] + 100 + suffix
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.company_sources).where(m.company_sources.c.id == source["id"])
+                    .values(collector_source_id=learned_collector_id))
+                copied_request = dict(request)
+                copied_request.update(id=request_id, company_source_id=source["id"],
+                    operation_id=None, revision=revision, created_at=now(), last_seen_at=now())
+                upsert(connection, m.company_discovery_requests, copied_request)
+                operation_id = enqueue_operation(None, "COMPANY_DISCOVER", request["company_id"], {
+                    "discovery_request_id": request_id,
+                    "discovery_request_revision": revision,
+                    "profile_id": "fixture",
+                    "profile_version": request["profile_version"],
+                }, connection=connection)
+                connection.execute(update(m.company_discovery_requests).where(
+                    m.company_discovery_requests.c.id == request_id).values(operation_id=operation_id))
+                store_source_payload = {
+                    "company_source_id": source["id"], "discovery_request_id": request_id,
+                    "discovery_operation_id": operation_id,
+                }
+                self.store._audit(connection, request["company_id"], "COMPANY_SOURCE_DISCOVERED",
+                    store_source_payload)
+                self.store._audit(connection, request_id, "COMPANY_DISCOVERY_REQUEST_AUTHORIZED", {
+                    "operation_id": operation_id,
+                    "authorization": "AGGREGATOR_BOOTSTRAP_PENDING",
+                    "new_revision": revision,
+                })
+                verifier_payload = dict(original_verifier_payload)
+                verifier_payload.update(revision=revision, candidate_id=candidate_id)
+                if add_duplicate_verifier:
+                    self.store._audit(connection, request_id,
+                        "COMPANY_DISCOVERY_AGGREGATOR_BOOTSTRAP_VERIFIED", verifier_payload)
+                    self.store._audit(connection, request_id,
+                        "COMPANY_DISCOVERY_AGGREGATOR_BOOTSTRAP_VERIFIED", verifier_payload)
+            return request_id
+
+        add_request_pair(duplicate_source, 1, add_duplicate_verifier=True)
+        add_request_pair(unverified_source, 2, add_duplicate_verifier=False)
+        ambiguous_rows = self._reopen_and_read_view(profile_id="fixture")
+        duplicate_view = next(row for row in ambiguous_rows if row["id"] == duplicate_source["id"])
+        duplicate_event = next(item for item in duplicate_view["provenance"]["events"]
+            if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertNotIn("discovered_from", duplicate_event["details"])
+        original_view = next(row for row in ambiguous_rows if row["id"] == learned["id"])
+        original_event = next(item for item in original_view["provenance"]["events"]
+            if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertEqual(original_event["details"]["discovered_from"]["job_id"], fixture["origin_job_id"])
+
+        # The audit pins the candidate selected at discovery time. Later
+        # resolver/profile updates do not invalidate that historical proof.
+        with self.store.engine.begin() as connection:
+            original_candidate = dict(connection.execute(select(m.posting_value_candidates).where(
+                m.posting_value_candidates.c.id == candidate_id)).mappings().one())
+            later_candidate = {key: original_candidate[key] for key in (
+                "posting_id", "posting_snapshot_id", "company_source_id", "quality_observation_id",
+                "first_party_observed", "normalized", "application_url")}
+            later_candidate.update(id="later-selected-candidate", observed_at=now())
+            upsert(connection, m.posting_value_candidates, later_candidate)
+            job = connection.execute(select(m.jobs).where(m.jobs.c.id == request["trigger_job_id"]))
+            job_row = dict(job.mappings().one())
+            attributes = dict(job_row["attributes"])
+            resolution = dict(attributes.get("source_resolution") or {})
+            resolution["selected_candidate_id"] = "later-selected-candidate"
+            attributes["source_resolution"] = resolution
+            connection.execute(update(m.jobs).where(m.jobs.c.id == request["trigger_job_id"])
+                .values(attributes=attributes))
+        profile = self.store.profile("fixture")
+        profile["name"] = profile["name"] + " Updated"
+        self.store.save_profile(profile, expected_version=profile["version"])
+        view = next(row for row in self._reopen_and_read_view(profile_id="fixture") if row["id"] == learned["id"])
+        event = next(item for item in view["provenance"]["events"] if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertEqual(event["details"]["discovered_from"]["job_id"], fixture["origin_job_id"])
+
+        other_profile = deepcopy(PROFILE)
+        other_profile["id"] = "other-fixture"
+        self.store.save_profile(other_profile)
+        with self.store.engine.begin() as connection:
+            record_company_discovered(connection, "other-fixture", request["company_id"])
+        with self.store.engine.begin() as connection:
+            request_row = connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == request["id"])).mappings().one()
+            connection.execute(update(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == request["id"])
+                .values(profile_id="other-fixture"))
+        for viewer_profile in ("fixture", "other-fixture"):
+            mismatched_request_rows = self._reopen_and_read_view(profile_id=viewer_profile)
+            mismatched_request_event = next(item for row in mismatched_request_rows if row["id"] == learned["id"]
+                for item in row["provenance"]["events"] if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+            self.assertNotIn("discovered_from", mismatched_request_event["details"])
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == request["id"])
+                .values(profile_id=request_row["profile_id"]))
+
+        with self.store.engine.begin() as connection:
+            operation_row = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+            original_operation_params = dict(operation_row["params"])
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id)
+                .values(params=dict(original_operation_params,
+                    profile_version="mismatched-captured-version")))
+        mismatched_version_rows = self._reopen_and_read_view(profile_id="fixture")
+        mismatched_version_event = next(item for row in mismatched_version_rows if row["id"] == learned["id"]
+            for item in row["provenance"]["events"] if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertNotIn("discovered_from", mismatched_version_event["details"])
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id)
+                .values(params=original_operation_params))
+
+        with self.store.engine.begin() as connection:
+            original_candidate = dict(connection.execute(select(m.posting_value_candidates).where(
+                m.posting_value_candidates.c.id == candidate_id)).mappings().one())
+            malformed = dict(original_candidate["normalized"])
+            malformed.pop("title", None)
+            connection.execute(update(m.posting_value_candidates).where(
+                m.posting_value_candidates.c.id == candidate_id).values(normalized=malformed))
+        malformed_rows = sources.list_company_source_view(self.store, profile_id="fixture")
+        malformed_event = next(item for row in malformed_rows if row["id"] == learned["id"]
+            for item in row["provenance"]["events"] if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertNotIn("discovered_from", malformed_event["details"])
+        with self.store.engine.begin() as connection:
+            malformed_nonfinite = dict(original_candidate["normalized"])
+            malformed_attributes = dict(malformed_nonfinite["attributes"])
+            malformed_attributes["confidence"] = float("nan")
+            malformed_nonfinite["attributes"] = malformed_attributes
+            connection.execute(update(m.posting_value_candidates).where(
+                m.posting_value_candidates.c.id == candidate_id).values(normalized=malformed_nonfinite))
+        nonfinite_rows = sources.list_company_source_view(self.store, profile_id="fixture")
+        nonfinite_event = next(item for row in nonfinite_rows if row["id"] == learned["id"]
+            for item in row["provenance"]["events"] if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertNotIn("discovered_from", nonfinite_event["details"])
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.posting_value_candidates).where(
+                m.posting_value_candidates.c.id == candidate_id).values(normalized=original_candidate["normalized"]))
+
+        for field, malformed_value in (("provider", ["remotive"]), ("source_id", {"id": "collector"})):
+            malformed_lineage = dict(original_candidate["normalized"])
+            malformed_lineage_attributes = dict(malformed_lineage["attributes"])
+            malformed_lineage_attributes[field] = malformed_value
+            malformed_lineage["attributes"] = malformed_lineage_attributes
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.posting_value_candidates).where(
+                    m.posting_value_candidates.c.id == candidate_id).values(normalized=malformed_lineage))
+            malformed_lineage_rows = self._reopen_and_read_view(profile_id="fixture")
+            malformed_lineage_event = next(item for row in malformed_lineage_rows if row["id"] == learned["id"]
+                for item in row["provenance"]["events"] if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+            self.assertNotIn("discovered_from", malformed_lineage_event["details"])
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.posting_value_candidates).where(
+                    m.posting_value_candidates.c.id == candidate_id).values(normalized=original_candidate["normalized"]))
+
+        with self.store.engine.begin() as connection:
+            verifier = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == request["id"],
+                m.audit.c.action == "COMPANY_DISCOVERY_AGGREGATOR_BOOTSTRAP_VERIFIED",
+            )).mappings().one()
+            original_verifier_payload = dict(verifier["payload"])
+            connection.execute(update(m.audit).where(m.audit.c.id == verifier["id"])
+                .values(payload=dict(original_verifier_payload, candidate_id={"candidate": candidate_id})))
+        malformed_receipt_rows = self._reopen_and_read_view(profile_id="fixture")
+        malformed_receipt_event = next(item for row in malformed_receipt_rows if row["id"] == learned["id"]
+            for item in row["provenance"]["events"] if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertNotIn("discovered_from", malformed_receipt_event["details"])
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(m.audit.c.id == verifier["id"])
+                .values(payload=original_verifier_payload))
+
+        def selected_query_count():
+            count = 0
+            def count_select(_connection, _cursor, statement, _parameters, _context, _executemany):
+                nonlocal count
+                if statement.lstrip().casefold().startswith("select"):
+                    count += 1
+            sqlalchemy_event.listen(self.store.engine, "before_cursor_execute", count_select)
+            try:
+                rows = sources.list_company_source_view(self.store, profile_id="fixture")
+                return rows, count
+            finally:
+                sqlalchemy_event.remove(self.store.engine, "before_cursor_execute", count_select)
+
+        _, base_query_count = selected_query_count()
+        with self.store.engine.begin() as connection:
+            for _ in range(4):
+                self.store._audit(connection, request["company_id"], "COMPANY_SOURCE_DISCOVERED",
+                    fixture["source_audit_payload"])
+        repeated_rows, repeated_query_count = selected_query_count()
+        self.assertLessEqual(repeated_query_count, base_query_count + 2)
+        repeated_view = next(row for row in repeated_rows if row["id"] == learned["id"])
+        self.assertTrue(all("discovered_from" not in item["details"]
+            for item in repeated_view["provenance"]["events"]
+            if item["action"] == "COMPANY_SOURCE_DISCOVERED"))
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.posting_value_candidates).where(
+                m.posting_value_candidates.c.id == candidate_id).values(company_source_id=learned["id"]))
+        view = next(row for row in self._reopen_and_read_view(profile_id="fixture") if row["id"] == learned["id"])
+        event = next(item for item in view["provenance"]["events"] if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertNotIn("discovered_from", event["details"])
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.posting_value_candidates).where(
+                m.posting_value_candidates.c.id == candidate_id).values(company_source_id=original_source_id))
+            audit = connection.execute(select(m.audit).where(
+                m.audit.c.id == origin_audit_id)).mappings().one()
+            bad_payload = dict(audit["payload"], discovery_request_id="wrong-request")
+            connection.execute(update(m.audit).where(m.audit.c.id == audit["id"]).values(payload=bad_payload))
+        view = next(row for row in self._reopen_and_read_view(profile_id="fixture") if row["id"] == learned["id"])
+        event = next(item for item in view["provenance"]["events"] if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertNotIn("discovered_from", event["details"])
+
+        with self.store.engine.begin() as connection:
+            audit = connection.execute(select(m.audit).where(m.audit.c.id == origin_audit_id)).mappings().one()
+            payload = dict(audit["payload"], discovery_request_id=request["id"],
+                discovery_operation_id="wrong-operation")
+            connection.execute(update(m.audit).where(m.audit.c.id == audit["id"]).values(payload=payload))
+        view = next(row for row in self._reopen_and_read_view(profile_id="fixture") if row["id"] == learned["id"])
+        event = next(item for item in view["provenance"]["events"] if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertNotIn("discovered_from", event["details"])
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(m.audit.c.id == origin_audit_id)
+                .values(payload=fixture["source_audit_payload"]))
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+            operation_params = dict(operation["params"], profile_id="other-fixture")
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id)
+                .values(params=operation_params))
+        view = next(row for row in self._reopen_and_read_view(profile_id="fixture") if row["id"] == learned["id"])
+        event = next(item for item in view["provenance"]["events"] if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertNotIn("discovered_from", event["details"])
+        view = next(row for row in self._reopen_and_read_view(profile_id="other-fixture") if row["id"] == learned["id"])
+        event = next(item for item in view["provenance"]["events"] if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertNotIn("discovered_from", event["details"])
+
+    def test_malformed_boolean_revision_cannot_hide_behind_valid_sibling(self):
+        fixture = persist_aggregator_origin_fixture(self.store)
+        request, learned = fixture["request"], fixture["learned"]
+        operation_id = fixture["operation_id"]
+        with self.store.engine.begin() as connection:
+            request_row = connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == request["id"])).mappings().one()
+            operation_row = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+            authorization = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == request["id"],
+                m.audit.c.action == "COMPANY_DISCOVERY_REQUEST_AUTHORIZED")).mappings().one()
+            verifier = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == request["id"],
+                m.audit.c.action == "COMPANY_DISCOVERY_AGGREGATOR_BOOTSTRAP_VERIFIED")).mappings().one()
+            request["revision"] = 1
+            connection.execute(update(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == request["id"]).values(revision=1))
+            operation_params = dict(operation_row["params"], discovery_request_revision=1)
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id)
+                .values(params=operation_params))
+            authorization_payload = dict(authorization["payload"], new_revision=1)
+            connection.execute(update(m.audit).where(m.audit.c.id == authorization["id"])
+                .values(payload=authorization_payload))
+            verifier_payload = dict(verifier["payload"], revision=1)
+            connection.execute(update(m.audit).where(m.audit.c.id == verifier["id"])
+                .values(payload=verifier_payload))
+
+        # Add one separately authorized context without a verifier so the
+        # malformed matching row does not trip the aggregate overflow cap.
+        extra_source = sources.upsert_company_job_source(self.store,
+            company_id=request["company_id"], provider="greenhouse", tenant_identifier="example",
+            career_url="https://employer.example/no-verifier-careers",
+            public_api_url="https://boards-api.greenhouse.io/v1/boards/example/no-verifier-jobs",
+            collection_strategy="API", confidence=0.99, discovered_automatically=True)
+        extra_request_id = identity("malformed-revision-control", request["id"])
+        extra_revision = request_row["revision"] + 100
+        with self.store.engine.begin() as connection:
+            collector_id = connection.execute(select(m.company_sources.c.collector_source_id).where(
+                m.company_sources.c.id == learned["id"])).scalar_one()
+            connection.execute(update(m.company_sources).where(m.company_sources.c.id == extra_source["id"])
+                .values(collector_source_id=collector_id))
+            extra_request = dict(request_row)
+            extra_request.update(id=extra_request_id, company_source_id=extra_source["id"],
+                operation_id=None, revision=extra_revision, created_at=now(), last_seen_at=now())
+            upsert(connection, m.company_discovery_requests, extra_request)
+            extra_operation_id = enqueue_operation(None, "COMPANY_DISCOVER", request["company_id"], {
+                "discovery_request_id": extra_request_id,
+                "discovery_request_revision": extra_revision,
+                "profile_id": "fixture",
+                "profile_version": request_row["profile_version"],
+            }, connection=connection)
+            connection.execute(update(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == extra_request_id).values(operation_id=extra_operation_id))
+            self.store._audit(connection, request["company_id"], "COMPANY_SOURCE_DISCOVERED", {
+                "company_source_id": extra_source["id"],
+                "discovery_request_id": extra_request_id,
+                "discovery_operation_id": extra_operation_id,
+            })
+            self.store._audit(connection, extra_request_id, "COMPANY_DISCOVERY_REQUEST_AUTHORIZED", {
+                "operation_id": extra_operation_id,
+                "authorization": "AGGREGATOR_BOOTSTRAP_PENDING",
+                "new_revision": extra_revision,
+            })
+            self.store._audit(connection, request["id"],
+                "COMPANY_DISCOVERY_AGGREGATOR_BOOTSTRAP_VERIFIED",
+                dict(verifier_payload, revision=True))
+            malformed = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == request["id"],
+                m.audit.c.action == "COMPANY_DISCOVERY_AGGREGATOR_BOOTSTRAP_VERIFIED",
+                m.audit.c.id != verifier["id"])).mappings().one()
+
+        rows = self._reopen_and_read_view(profile_id="fixture")
+        original_view = next(row for row in rows if row["id"] == learned["id"])
+        original_event = next(item for item in original_view["provenance"]["events"]
+            if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertNotIn("discovered_from", original_event["details"])
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.delete().where(m.audit.c.id == malformed["id"]))
+        rows = self._reopen_and_read_view(profile_id="fixture")
+        original_view = next(row for row in rows if row["id"] == learned["id"])
+        original_event = next(item for item in original_view["provenance"]["events"]
+            if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertEqual(original_event["details"]["discovered_from"]["job_id"], fixture["origin_job_id"])
 
     def test_ambiguous_domains_and_unavailable_confidence_never_fabricate_values(self):
         with self.store.engine.begin() as connection:

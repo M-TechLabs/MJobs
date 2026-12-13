@@ -7,7 +7,7 @@ import math
 import re
 from urllib.parse import urlsplit, urlunsplit
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import String, and_, cast, func, or_, select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now, upsert
@@ -22,6 +22,18 @@ _COLLECTION_STRATEGIES = {
     "PUBLIC_API", "RSS", "STRUCTURED_JSON", "SEARCH_PAGE", "HTML", "BROWSER", "FIXTURE",
 }
 _UNSET = object()
+_ORIGIN_CONTEXT_BATCH_SIZE = 64
+
+# These are the only collection origins for which the employer-bootstrap path
+# currently stores enough durable, profile-bound posting lineage to display a
+# source label and public job identifier.
+_DISCOVERED_FROM_LABELS = {
+    "remotive": "Remotive",
+    "wwr": "We Work Remotely",
+    "yubhub": "YubHub",
+}
+_PUBLIC_JOB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
+_SHA256_HEX = re.compile(r"[a-f0-9]{64}\Z")
 
 
 def _token(value, name, maximum, *, required=True, fold=False):
@@ -400,6 +412,282 @@ def _view_event(row):
     return {"id": row["id"], "action": row["action"], "timestamp": row["timestamp"], "details": details}
 
 
+def _project_discovered_origins(connection, event_contexts, profile_id):
+    """Project origins with fixed-size set-based reads and fail-closed lineage.
+
+    Existing source history is bounded to 20 events per source by the view
+    projection. This function further caps every lineage query to 64 contexts;
+    all reads derived from those contexts (including each IN set and audit OR
+    expression) therefore remain below SQLite's conservative 999-bind limit.
+    Duplicate request/operation event bindings are rejected across batch
+    boundaries before processing, so batching cannot turn ambiguous evidence
+    into a positive result.
+    """
+    if not profile_id or not event_contexts:
+        return {}
+    eligible = []
+    pair_counts = {}
+    for event, source_row, associated in event_contexts:
+        payload = event["payload"] if isinstance(event["payload"], dict) else {}
+        request_id, operation_id = payload.get("discovery_request_id"), payload.get("discovery_operation_id")
+        if (associated and event["action"] == "COMPANY_SOURCE_DISCOVERED"
+                and event["entity_id"] == source_row["company_id"]
+                and payload.get("company_source_id") == source_row["id"]
+                and isinstance(request_id, str) and request_id
+                and isinstance(operation_id, str) and operation_id):
+            eligible.append((event, source_row, associated, request_id, operation_id))
+            pair = (request_id, operation_id)
+            pair_counts[pair] = pair_counts.get(pair, 0) + 1
+    eligible = [item for item in eligible if pair_counts[(item[3], item[4])] == 1]
+    eligible.sort(key=lambda item: (item[1]["id"], item[0]["id"]))
+    results = {}
+    for offset in range(0, len(eligible), _ORIGIN_CONTEXT_BATCH_SIZE):
+        batch = eligible[offset:offset + _ORIGIN_CONTEXT_BATCH_SIZE]
+        results.update(_project_discovered_origins_batch(connection, batch, profile_id))
+    return results
+
+
+def _project_discovered_origins_batch(connection, event_contexts, profile_id):
+    """Batch exact lineage reads for at most 64 already-scoped events.
+
+    Audit reads are constrained to exact request, operation, and revision
+    tuples. The caller rejects duplicate event bindings across the full list.
+    """
+    if not profile_id or not event_contexts:
+        return {}
+    from services.company_discovery.aggregator_bootstrap import canonical_digest, normalized_projection
+    from services.company_discovery.requests import AGGREGATOR_BOOTSTRAP_PENDING
+
+    contexts = []
+    for event, source_row, associated, request_id, operation_id in event_contexts:
+        payload = event["payload"] if isinstance(event["payload"], dict) else {}
+        if (associated and event["action"] == "COMPANY_SOURCE_DISCOVERED"
+                and event["entity_id"] == source_row["company_id"]
+                and payload.get("company_source_id") == source_row["id"]
+                and isinstance(request_id, str) and request_id
+                and isinstance(operation_id, str) and operation_id):
+            contexts.append((event, source_row, request_id, operation_id))
+    if not contexts:
+        return {}
+
+    request_ids = {item[2] for item in contexts}
+    operation_ids = {item[3] for item in contexts}
+    requests = {row["id"]: row for row in connection.execute(select(
+        m.company_discovery_requests).where(m.company_discovery_requests.c.id.in_(request_ids))).mappings()}
+    operations = {row["id"]: row for row in connection.execute(select(
+        m.operations).where(m.operations.c.id.in_(operation_ids))).mappings()}
+    valid_contexts = []
+    pair_context_counts = {}
+    for event, source_row, request_id, operation_id in contexts:
+        request, operation = requests.get(request_id), operations.get(operation_id)
+        params = (operation or {}).get("params") or {}
+        revision = params.get("discovery_request_revision") if isinstance(params, dict) else None
+        request_profile_version = (request or {}).get("profile_version")
+        operation_profile_version = params.get("profile_version") if isinstance(params, dict) else None
+        if (request is None or request["company_id"] != source_row["company_id"]
+                or request.get("profile_id") != profile_id
+                or not isinstance(request_profile_version, str) or not request_profile_version
+                or not isinstance(params, dict) or type(revision) is not int
+                or operation is None or operation["kind"] != "COMPANY_DISCOVER"
+                or operation["entity_id"] != source_row["company_id"]
+                or params.get("discovery_request_id") != request_id
+                or params.get("profile_id") != profile_id
+                or not isinstance(operation_profile_version, str) or not operation_profile_version
+                or operation_profile_version != request_profile_version):
+            continue
+        pair = (request_id, operation_id, revision)
+        pair_context_counts[pair] = pair_context_counts.get(pair, 0) + 1
+        valid_contexts.append((event, source_row, pair))
+    if not valid_contexts:
+        return {}
+    pairs = list(pair_context_counts)
+    pair_terms = [and_(m.audit.c.entity_id == request_id,
+        m.audit.c.payload["operation_id"].as_string() == operation_id,
+        m.audit.c.payload["authorization"].as_string() == AGGREGATOR_BOOTSTRAP_PENDING,
+        cast(m.audit.c.payload["new_revision"].as_string(), String) == str(revision))
+        for request_id, operation_id, revision in pairs]
+    authorized = connection.execute(select(m.audit).where(
+        m.audit.c.action == "COMPANY_DISCOVERY_REQUEST_AUTHORIZED",
+        or_(*pair_terms)).limit(len(pairs) + 1)).mappings().all()
+    verified_terms = [and_(m.audit.c.entity_id == request_id,
+        cast(m.audit.c.payload["revision"].as_string(), String) == str(revision))
+        for request_id, _, revision in pairs]
+    verified = connection.execute(select(m.audit).where(
+        m.audit.c.action == "COMPANY_DISCOVERY_AGGREGATOR_BOOTSTRAP_VERIFIED",
+        or_(*verified_terms)).limit(len(pairs) + 1)).mappings().all()
+    # The explicit limit prevents corrupt duplicate ledgers from turning this
+    # endpoint into an unbounded audit scan. Any overflow is ambiguous evidence.
+    if len(authorized) > len(pairs) or len(verified) > len(pairs):
+        return {}
+    authorized_by_pair, verified_by_pair = {}, {}
+    # SQL JSON scalar accessors differ across dialects (some extractors coerce
+    # JSON values to text). Revalidate the exact persisted JSON types in Python
+    # before using any receipt field as a dictionary key or candidate ID.
+    request_revision_operations = {}
+    for request_id, operation_id, revision in pairs:
+        request_revision_operations.setdefault((request_id, revision), set()).add(operation_id)
+    for row in authorized:
+        payload = row["payload"] if isinstance(row["payload"], dict) else {}
+        operation_id, revision = payload.get("operation_id"), payload.get("new_revision")
+        if (not isinstance(row["entity_id"], str) or not isinstance(operation_id, str)
+                or type(revision) is not int
+                or payload.get("authorization") != AGGREGATOR_BOOTSTRAP_PENDING):
+            return {}
+        pair = (row["entity_id"], operation_id, revision)
+        if pair not in pair_context_counts:
+            return {}
+        authorized_by_pair[pair] = authorized_by_pair.get(pair, 0) + 1
+    for row in verified:
+        payload = row["payload"] if isinstance(row["payload"], dict) else {}
+        revision, candidate_id = payload.get("revision"), payload.get("candidate_id")
+        if (not isinstance(row["entity_id"], str) or type(revision) is not int
+                or not isinstance(candidate_id, str) or not candidate_id):
+            return {}
+        pair = (row["entity_id"], None, revision)
+        if (row["entity_id"], revision) not in request_revision_operations:
+            return {}
+        # Count every matching verifier row, even malformed candidate IDs. A
+        # malformed or duplicate receipt must make this request/revision
+        # ambiguous instead of leaving a valid sibling receipt usable.
+        verified_by_pair[pair] = verified_by_pair.get(pair, 0) + 1
+    # Only retain a receipt after its entire request/operation/revision context
+    # has exactly one source event, authorization receipt, and verifier receipt.
+    # This prevents a duplicated receipt for one request from borrowing a
+    # candidate fetched for a different qualifying request in the same batch.
+    verified_candidates = {}
+    for row in verified:
+        payload = row["payload"] if isinstance(row["payload"], dict) else {}
+        revision, candidate_id = payload.get("revision"), payload.get("candidate_id")
+        if (not isinstance(row["entity_id"], str) or type(revision) is not int
+                or not isinstance(candidate_id, str) or not candidate_id):
+            continue
+        matching_operations = request_revision_operations.get((row["entity_id"], revision), set())
+        if len(matching_operations) == 1 and verified_by_pair.get((row["entity_id"], None, revision)) == 1:
+            operation_id = next(iter(matching_operations))
+            pair = (row["entity_id"], operation_id, revision)
+            if (pair_context_counts.get(pair) == 1 and authorized_by_pair.get(pair) == 1
+                    and pair not in verified_candidates):
+                verified_candidates[pair] = payload
+    candidate_ids = set()
+    for pair, payload in verified_candidates.items():
+        candidate_id = payload.get("candidate_id") if isinstance(payload, dict) else None
+        if isinstance(candidate_id, str) and candidate_id:
+            candidate_ids.add(candidate_id)
+    if not candidate_ids:
+        return {}
+
+    candidate_rows = connection.execute(select(
+        m.posting_value_candidates, m.postings.c.source.label("posting_source"),
+        m.postings.c.source_url, m.jobs.c.company_id.label("posting_company_id"),
+    ).select_from(m.posting_value_candidates).join(m.postings,
+        m.postings.c.id == m.posting_value_candidates.c.posting_id).join(m.jobs,
+        m.jobs.c.id == m.postings.c.job_id).where(
+            m.posting_value_candidates.c.id.in_(candidate_ids))).mappings().all()
+    candidates = {row["id"]: row for row in candidate_rows}
+    source_ids = {row["company_source_id"] for row in candidate_rows}
+    sources = {row["id"]: row for row in connection.execute(select(m.company_sources).where(
+        m.company_sources.c.id.in_(source_ids))).mappings()} if source_ids else {}
+    snapshot_ids = {row["posting_snapshot_id"] for row in candidate_rows}
+    snapshots = {row["id"]: row["raw"] for row in connection.execute(select(
+        m.posting_snapshots.c.id, m.posting_snapshots.c.raw).where(
+            m.posting_snapshots.c.id.in_(snapshot_ids))).mappings()} if snapshot_ids else {}
+
+    # Validate lineage and hashes per candidate. Malformed historical JSON is
+    # treated as unknown rather than escaping into the API error boundary.
+    valid_candidate_payloads = {}
+    for pair in verified_candidates:
+        receipt = verified_candidates.get(pair)
+        if not isinstance(receipt, dict):
+            continue
+        candidate_id = receipt.get("candidate_id")
+        if not isinstance(candidate_id, str) or not candidate_id:
+            continue
+        candidate = candidates.get(candidate_id)
+        if candidate is None or candidate["posting_company_id"] != requests[pair[0]]["company_id"]:
+            continue
+        source = sources.get(candidate["company_source_id"])
+        if source is None or source["company_id"] != candidate["posting_company_id"]:
+            continue
+        persisted_normalized = candidate["normalized"]
+        normalized = (dict(persisted_normalized, application_url=candidate["application_url"])
+            if isinstance(persisted_normalized, dict) else None)
+        attributes = normalized.get("attributes") if isinstance(normalized, dict) else None
+        if not isinstance(attributes, dict):
+            continue
+        provider, tenant = attributes.get("provider"), attributes.get("tenant")
+        if not isinstance(provider, str) or not isinstance(tenant, str):
+            continue
+        label = _DISCOVERED_FROM_LABELS.get(provider)
+        requisition, native_id = normalized.get("requisition"), attributes.get("native_job_id")
+        source_id, source_endpoint = attributes.get("source_id"), attributes.get("source_endpoint")
+        if (label is None or source["provider"] != provider or source["tenant"] != tenant
+                or tenant != "default" or not isinstance(source_id, str) or not source_id
+                or not isinstance(source_endpoint, str) or not source_endpoint
+                or not isinstance(requisition, str) or not _PUBLIC_JOB_ID.fullmatch(requisition)
+                or type(native_id) not in (str, int) or str(native_id) != requisition
+                or candidate["posting_source"] != candidate["source_url"]):
+            continue
+        source_snapshot = dict(company_id=source["company_id"], provider=provider, tenant=tenant,
+            endpoint=source_endpoint, collector_source_id=source_id)
+        raw = snapshots.get(candidate["posting_snapshot_id"])
+        try:
+            # Validate the complete persisted object as finite JSON too; the
+            # canonical projection intentionally omits extra provider fields.
+            canonical_digest(normalized)
+            hashes_match = (all(isinstance(receipt.get(key), str) and _SHA256_HEX.fullmatch(receipt[key])
+                    for key in ("source_snapshot_sha256", "source_policy_sha256", "raw_sha256",
+                                "normalized_sha256", "receipt_sha256"))
+                and canonical_digest(source_snapshot) == receipt["source_snapshot_sha256"]
+                and canonical_digest(normalized_projection(normalized)) == receipt["normalized_sha256"]
+                and raw is not None and canonical_digest(raw) == receipt["raw_sha256"])
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            hashes_match = False
+        if not hashes_match:
+            continue
+        valid_candidate_payloads[pair] = {"origin_label": label, "job_id": requisition}
+
+    collector_ids = set()
+    for pair in valid_candidate_payloads:
+        receipt = verified_candidates.get(pair)
+        candidate_id = receipt.get("candidate_id") if isinstance(receipt, dict) else None
+        if not isinstance(candidate_id, str) or not candidate_id:
+            continue
+        candidate = candidates.get(candidate_id)
+        normalized = candidate.get("normalized") if candidate is not None else None
+        attributes = normalized.get("attributes") if isinstance(normalized, dict) else None
+        source_id = attributes.get("source_id") if isinstance(attributes, dict) else None
+        if isinstance(source_id, str) and source_id:
+            collector_ids.add(source_id)
+    collectors = {row["id"]: row for row in connection.execute(select(m.job_sources).where(
+        m.job_sources.c.id.in_(collector_ids))).mappings()} if collector_ids else {}
+    valid = {}
+    for event, _source_row, pair in valid_contexts:
+        if pair_context_counts[pair] != 1:
+            continue
+        result = valid_candidate_payloads.get(pair)
+        if result is None:
+            continue
+        receipt = verified_candidates.get(pair)
+        candidate_id = receipt.get("candidate_id") if isinstance(receipt, dict) else None
+        if not isinstance(candidate_id, str) or not candidate_id:
+            continue
+        candidate = candidates.get(candidate_id)
+        if candidate is None:
+            continue
+        normalized = candidate.get("normalized")
+        attributes = normalized.get("attributes") if isinstance(normalized, dict) else None
+        source_id = attributes.get("source_id") if isinstance(attributes, dict) else None
+        if not isinstance(source_id, str) or not source_id:
+            continue
+        collector = collectors.get(source_id)
+        source = sources.get(candidate["company_source_id"])
+        if (source is not None and collector is not None
+                and collector["provider"] == source["provider"]
+                and collector["tenant"] == source["tenant"]):
+            valid[event["id"]] = result
+    return valid
+
+
 def list_company_source_view(store, profile_id=None, *, company_id=None, connection=None, at=None):
     """Project persisted evidence without fabricating official identity or scheduling."""
     from services.company_discovery.quality import company_source_quality
@@ -420,6 +708,7 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
         if not rows:
             return []
         ids = [row["id"] for row in rows]
+        rows_by_id = {row["id"]: row for row in rows}
         company_ids = {row["company_id"] for row in rows}
         domains = {}
         for domain in c.execute(select(m.company_domains).where(
@@ -460,9 +749,22 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
             "COMPANY_SOURCE_DISCOVERED", "COMPANY_FEED_IMPORT_COMPLETE", "COMPANY_SOURCE_REFRESHED",
             "COMPANY_SOURCE_REFRESH_FAILED", "COMPANY_SOURCE_MIGRATION_REVIEW", "COMPANY_SOURCE_MONITORING_REVIEWED"])).subquery()
         events = {}
+        projected_event_rows = []
+        origin_contexts = []
         for event in c.execute(select(ranked).where(ranked.c.rank <= 20).order_by(
                 ranked.c.source_id, ranked.c.rank)).mappings():
-            events.setdefault(event["source_id"], []).append(_view_event(event))
+            projected = _view_event(event)
+            source_row = rows_by_id.get(event["source_id"])
+            if source_row is not None:
+                associated = bool(profile) and profile_company_ids is not None \
+                    and source_row["company_id"] in profile_company_ids
+                origin_contexts.append((event, source_row, associated))
+            projected_event_rows.append((event["source_id"], event["id"], projected))
+        origin_by_event = _project_discovered_origins(c, origin_contexts, profile_id)
+        for source_id, event_id, projected in projected_event_rows:
+            if event_id in origin_by_event:
+                projected["details"]["discovered_from"] = origin_by_event[event_id]
+            events.setdefault(source_id, []).append(projected)
         tenants = {row["id"]: dict(row) for row in c.execute(select(m.company_ats_tenants).where(
             m.company_ats_tenants.c.company_id.in_(company_ids))).mappings()}
         qualities = {row['id']: company_source_quality(c, row, at=at) for row in rows}

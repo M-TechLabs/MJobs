@@ -43,10 +43,18 @@ export type CompanySourceView = {
     domain_method?: string | null;
     domain_candidates_ambiguous?: boolean;
     tenant_evidence: string[];
-    events: unknown[];
+    events: CompanySourceEvidenceEvent[];
     source_linked_history_available: boolean;
   };
   company_contexts?: CompanyContext[];
+};
+export type CompanySourceEvidenceEvent = {
+  id: string;
+  action: string;
+  timestamp: string;
+  details: Record<string, unknown> & {
+    discovered_from?: {origin_label: 'Remotive' | 'We Work Remotely' | 'YubHub'; job_id: string};
+  };
 };
 type CompanyContext = {
   id: string; version: number; content: string; content_origin: 'USER_PROVIDED';
