@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T09:56:14Z",
+  "timestamp": "2026-12-13T10:30:32Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1825,9 +1825,11 @@
     },
     {
       "requirement_id": "MJ-REQ-141",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-141-mock-intervention-resume.json"
+      ],
+      "note": "Protected mock application execution pauses and retains CAPTCHA_REQUIRED attempts, tells the user, and exposes a separate Resume dry-run action after manual completion. Synthetic browser, API and frontend checks include stale and retry denials. Live provider execution remains unverified.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"

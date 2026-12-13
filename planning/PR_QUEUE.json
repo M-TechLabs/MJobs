@@ -1664,7 +1664,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-039-application-automation",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.",
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-141 authored scope verified in protected PR #1299. Evidence docs/evidence/2026-12-13-mj-req-141-mock-intervention-resume.json. Other queue requirements retain their own status.",
       "slice_history": [
         {
           "name": "Synthetic MOCK application confirmation capture/readback",
