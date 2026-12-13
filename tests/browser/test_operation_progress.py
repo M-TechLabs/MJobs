@@ -4,6 +4,8 @@ from contextlib import ExitStack, contextmanager
 import json
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -19,6 +21,7 @@ import uvicorn
 
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
+from packages.domain.operation_errors import OPERATION_ERROR_CATEGORIES
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from tests.browser.test_agent_browser_run_budget_403 import (
@@ -826,7 +829,98 @@ class OperationProgressBrowserTests(unittest.TestCase):
                     self.assertNotIn(fixture_origin, str(payload))
                     if "max_pages" in payload:
                         self.assertEqual(payload["max_pages"], 2)
-                    self.assertEqual(execute_operation(child_id)["status"], "COMPLETED")
+                    self.assertRegex(
+                        child_id, r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+                    )
+                    worker_environment = {
+                        name: os.environ[name]
+                        for name in (
+                            "PATH", "SYSTEMROOT", "WINDIR", "USERPROFILE", "APPDATA",
+                            "LOCALAPPDATA", "PLAYWRIGHT_BROWSERS_PATH",
+                        )
+                        if os.environ.get(name)
+                    }
+                    worker_environment.update(environment)
+                    worker_environment.update({
+                        "TEMP": str(root),
+                        "TMP": str(root),
+                        "PYTHONUTF8": "1",
+                        "NO_PROXY": "127.0.0.1,localhost",
+                        "no_proxy": "127.0.0.1,localhost",
+                    })
+                    worker_code = '''import json, sys
+from packages.domain.operation_errors import OPERATION_ERROR_CATEGORIES, operation_error_category
+from workers.tasks import execute_operation
+result = execute_operation(sys.argv[1])
+status = result.get("status")
+if status not in {"COMPLETED", "BLOCKED", "FAILED", "CANCELLED", "DEAD_LETTERED", "DISCARDED", "ALREADY_CLAIMED_OR_CAPACITY"}:
+    status = "UNKNOWN"
+error = result.get("error_category")
+if error is None:
+    category = "NONE"
+else:
+    category = operation_error_category(error)
+    if category not in OPERATION_ERROR_CATEGORIES:
+        category = "UNCLASSIFIED"
+print(json.dumps({"status": status, "error_category": category}, sort_keys=True))
+'''
+                    try:
+                        worker_process = subprocess.run(
+                            [sys.executable, "-c", worker_code, child_id],
+                            cwd=ROOT,
+                            env=worker_environment,
+                            capture_output=True,
+                            text=True,
+                            timeout=90,
+                            check=False,
+                        )
+                    except subprocess.TimeoutExpired:
+                        self.fail(
+                            "diagnostic worker timed out; "
+                            "worker_status=TIMED_OUT error_category=WORKER_TIMEOUT"
+                        )
+                    if worker_process.returncode != 0:
+                        self.fail(
+                            "diagnostic worker process failed; "
+                            "worker_status=PROCESS_FAILED "
+                            "error_category=WORKER_PROCESS_FAILED"
+                        )
+                    try:
+                        worker_receipt = json.loads(
+                            worker_process.stdout.strip().splitlines()[-1]
+                        )
+                    except (IndexError, json.JSONDecodeError):
+                        self.fail(
+                            "diagnostic worker receipt was unreadable; "
+                            "worker_status=INVALID_RECEIPT "
+                            "error_category=WORKER_RECEIPT_INVALID"
+                        )
+                    if not isinstance(worker_receipt, dict):
+                        self.fail(
+                            "diagnostic worker receipt was invalid; "
+                            "worker_status=INVALID_RECEIPT "
+                            "error_category=WORKER_RECEIPT_INVALID"
+                        )
+                    worker_status = worker_receipt.get("status")
+                    if not isinstance(worker_status, str) or worker_status not in {
+                        "COMPLETED", "BLOCKED", "FAILED", "CANCELLED", "DEAD_LETTERED",
+                        "DISCARDED", "ALREADY_CLAIMED_OR_CAPACITY", "UNKNOWN",
+                    }:
+                        worker_status = "UNKNOWN"
+                    worker_error_category = worker_receipt.get("error_category")
+                    if (
+                        not isinstance(worker_error_category, str)
+                        or worker_error_category not in OPERATION_ERROR_CATEGORIES | {
+                            "NONE", "UNCLASSIFIED",
+                        }
+                    ):
+                        worker_error_category = "UNCLASSIFIED"
+                    self.assertEqual(
+                        worker_status, "COMPLETED",
+                        "diagnostic worker did not complete; "
+                        f"worker_status={worker_status} "
+                        f"error_category={worker_error_category}",
+                    )
                     self.assertEqual(fixture["requests"], {"/": 2, "/next": 2})
 
                     with page.expect_response(lambda response:
