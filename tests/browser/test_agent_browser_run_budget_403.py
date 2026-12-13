@@ -191,7 +191,8 @@ class _FixtureLocator:
             raise AssertionError("synthetic strict-mode violation for multiple matches")
         if name != "href":
             raise AssertionError(f"Unexpected attribute: {name}")
-        return self.values[0]
+        value = self.values[0]
+        return value.get(name) if isinstance(value, dict) else value
 
 
 class _FixturePage:
@@ -525,6 +526,53 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         self.assertEqual(jobs, [])
         self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
                          "SOURCE_CHANGED")
+
+    def test_present_next_anchor_with_missing_empty_or_whitespace_href_fails_closed(self):
+        class _Check:
+            def __call__(self):
+                pass
+
+            def consume_page(self):
+                pass
+
+            def remaining_seconds(self):
+                return 5
+
+        malformed_hrefs = (
+            ("missing", {"href": None}),
+            ("empty", {"href": ""}),
+            ("whitespace", {"href": " \t\r\n"}),
+        )
+        for name, anchor in malformed_hrefs:
+            with self.subTest(href=name):
+                context = _FixtureContext({
+                    f"{ORIGIN}/": {
+                        "html": "<html>synthetic page</html>",
+                        "json_ld": [_posting(f"fixture-{name}", "Synthetic Systems Administrator")],
+                        "next": anchor,
+                    },
+                })
+                fetched_documents = []
+                source = BrowserCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
+
+                def fetch_document(url):
+                    fetched_documents.append(url)
+                    return context.fixture_pages[url]["html"].encode("utf-8"), "text/html"
+
+                with patch(
+                        "playwright.sync_api.sync_playwright",
+                        side_effect=lambda: _fixture_playwright(context)), patch.object(
+                            BrowserCollection, "_fetch_document",
+                            side_effect=fetch_document):
+                    with self.assertRaises(SourceError) as failure:
+                        source.search()
+
+                self.assertEqual(failure.exception.code, "SOURCE_CHANGED")
+                self.assertEqual(source.status, "SOURCE_CHANGED")
+                self.assertEqual(fetched_documents, [f"{ORIGIN}/"])
+                self.assertEqual(context.routes, [(f"{ORIGIN}/", "fulfill")])
+                self.assertEqual(context.close_count, 1)
+                self.assertEqual(context.browser_close_count, 1)
 
     def test_matched_next_link_timeout_is_not_treated_as_end_of_list(self):
         self.browser_context.next_link_timeout = True

@@ -402,9 +402,8 @@ class BrowserCollection:
                             if next_count != 1:
                                 raise SourceError("SOURCE_CHANGED")
                             next_href = next_link.get_attribute("href", timeout=timeout_ms)
-                            if not next_href:
-                                complete_inventory = True
-                                break
+                            if not isinstance(next_href, str) or not next_href.strip():
+                                raise SourceError("SOURCE_CHANGED")
                             next_url = _join_url(page.url, next_href)
                             if _origin_from_url(next_url) != self.origin or next_url in seen_urls:
                                 raise SourceError("SOURCE_CHANGED")
