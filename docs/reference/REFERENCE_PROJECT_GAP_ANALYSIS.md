@@ -254,3 +254,5 @@ Commercial inspiration supplied by the user: Jobscan / LoopCV / Huntr / Simplify
 | MJ-REF-059 | #470 | Interview delivery and content feedback history | P5 | operations_ux_ci | MJ-REQ-092, MJ-REQ-170, MJ-REF-058 |
 
 Each record in `planning/REFERENCE_GAP_MATRIX.json` explains the user problem and why existing overlap does not cover it, plus acceptance criteria and test strategy. Generic tailoring, autofill, tracking, provider support, outreach and question generation remain owned by existing requirements.
+
+Protected PR #1297 verifies MJ-REF-056 for observed job freshness and application priority, including qualified route state, employer closure precedence, stable ties and mounted reasons. Evidence is in `docs/evidence/2026-12-13-mj-ref-056-application-priority.json`.

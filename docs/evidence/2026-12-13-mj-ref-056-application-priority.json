@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T10:13:10Z",
+  "reference_gap_id": "MJ-REF-056",
+  "issue": 467,
+  "result": "PASS",
+  "source_pr": 1297,
+  "tested": {
+    "revision": "974302a9700de04f8ab8ddff2c76a99f3c1f04dd",
+    "protected_revision": "1d89e0692a8bbc9d589448cbecda6b6cb41ec2ed",
+    "tree": "974c1657220de7faea96cd56f47caecf5e6a479b",
+    "runs": [
+      {
+        "command": "python -B -m pytest -p no:cacheprovider -q tests/unit/test_application_priority_467.py tests/integration/test_job_freshness_ranking_467.py tests/integration/test_application_link_evidence.py tests/browser/test_application_priority_467.py",
+        "tests": 13,
+        "subtests": 7,
+        "sha256": "1C00D76531F9B4E54A735084A030EAF80F223EAC47E71526239C8BEA22A5CC95"
+      },
+      {
+        "command": "python -B -m pytest -p no:cacheprovider -q tests/integration/test_jobs_pagination_stability.py::JobsPaginationStabilityTests::test_application_priority_paginates_inside_ranked_500_with_ties_and_preserves_500_bound",
+        "tests": 1,
+        "subtests": 0,
+        "sha256": "BB29528A486BCFF3A98BAA4C74E033A9EE3F0F870576E5540B08423AB527BB47"
+      },
+      {
+        "command": "Pinned Node 24.24.0 Vitest run for application-priority-client.test.ts, application-priority-panel.test.tsx and application-priority.test.tsx",
+        "tests": 22,
+        "subtests": 0,
+        "sha256": "83FE2F62A98802D1639AEC2EFAEF5808384FFFBD9B9CF7D0C5F0D10DE150E78A"
+      }
+    ],
+    "source_sha256": {
+      "apps/api/application_priority.py": "5987EC4F3AD19827A0B2F6D0B66BDE6F912C8F4A9FEC3A9F7020CF29C0CDA89D",
+      "apps/web/src/application-priority-client.test.ts": "FDC255E3973FA0BE9A28F56581A3F55A51C502D4F7CA52798D4D8491D1C72A11",
+      "apps/web/src/application-priority-client.ts": "67C6340E61BE9DE2C665946A1BD83AED1223A5AB71AE8CC07142F92F3B9E5DB8",
+      "apps/web/src/application-priority.test.tsx": "5D4752B6F28108A048C5B3949A0C61F4851B75BD48011367FDB51A28D418CF9A",
+      "apps/web/src/application-priority.tsx": "1210CB89D7F099D54F663C0A02574F4ED97FB5922FEAEAD138BB7FC21B5C83A6",
+      "services/discovery/application_priority.py": "F68AABAC829432E997C299D2FE7E5435FD0D89C3B5E68E2643520A05D0C6CA53",
+      "tests/browser/test_application_priority_467.py": "1B62006FDA656BD3B10C0E82DB3F83E8DE41CE2B0C7EA0EC4DB6396527918311",
+      "tests/integration/test_application_link_evidence.py": "7FC0DA5937CEA8D24F2F95B2FCE178589D01A1B4918F4956DF8795171FF438B5",
+      "tests/integration/test_job_freshness_ranking_467.py": "92710A090DA20C92D2545281DE20F03AF5B133DB386DBFAC60D9D3EC9F911CEA",
+      "tests/unit/test_application_priority_467.py": "2EC6D3DEAD3DD397964ECC78107F5C24C4A0254FE8F9B7B1630C659B7FA847C7",
+      "apps/api/main.py": "50FB252382AAC35EA57A8E65578DE0712E76A7CCCED13C77C7C7DEA8AFFD5CA1",
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "apps/web/src/application-priority-panel.test.tsx": "24B0BCA11642F82F1DC84317845B8FD4D24B8256F465F126BAEBD9497E30D581",
+      "tests/integration/test_jobs_pagination_stability.py": "79BEC66D8C985F70B1760A00AA89930BFE1D613ADF868228AF6211EA3F52989A"
+    }
+  },
+  "prerequisites": {
+    "MJ-REQ-032": {
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-10-01-skill-title-education.json"
+      ]
+    },
+    "MJ-REQ-083": {
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-10-03-source-quality-observations.json",
+        "docs/evidence/2026-10-03-authoritative-source-values.json",
+        "docs/evidence/2026-10-03-application-link-evidence.json",
+        "docs/evidence/2026-12-13-mj-req-083-observed-quality-acceptance.json"
+      ]
+    },
+    "MJ-REQ-085": {
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-10-03-job-lifecycle.json",
+        "docs/evidence/2026-10-04-clean-baseline.json",
+        "docs/evidence/2026-10-04-merged-ci-receipts.json",
+        "docs/evidence/2026-10-04-lifecycle-profile-acceptance.json",
+        "docs/evidence/2026-10-04-profile-exact-head-ci.json"
+      ]
+    },
+    "MJ-REQ-086": {
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-10-03-job-lifecycle.json",
+        "docs/evidence/2026-10-04-clean-baseline.json",
+        "docs/evidence/2026-10-04-merged-ci-receipts.json",
+        "docs/evidence/2026-10-04-lifecycle-profile-acceptance.json",
+        "docs/evidence/2026-10-04-lifecycle-exact-head-ci.json",
+        "docs/evidence/2026-10-04-canonical-route-lifecycle.json"
+      ]
+    },
+    "MJ-REQ-190": {
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-10-08-job-sorting-newest.json",
+        "docs/evidence/2026-10-08-job-sorting-company.json",
+        "docs/evidence/2026-10-08-job-sorting-salary.json",
+        "docs/evidence/2026-10-09-complete-job-sorting.json"
+      ]
+    }
+  },
+  "criteria": [
+    {
+      "criterion": "Rank using observed posting and update age, collection recency, application-route state and employer evidence",
+      "result": "PASS",
+      "observation": "Mounted jobs ranking binds the five observed factors. Separate age inputs and bounded collection recency preserve missing data, while weak evidence stays unknown. A qualified current 404/410 observation of the exact selected employer/ATS route lowers priority, and removing that proof removes the negative route score. The deterministic tie oracle preserves stable pagination."
+    },
+    {
+      "criterion": "Expose component reasons and distinguish posted, updated and first-seen dates with unknown dates preserved",
+      "result": "PASS",
+      "observation": "Scoped API and mounted Chromium show named reasons and separate persisted dates. Malformed, future and missing inputs stay unknown. Offset timestamps keep their factual meaning through API and browser projection."
+    },
+    {
+      "criterion": "Preserve first-party closure precedence without invented deadlines or unsupported urgency labels",
+      "result": "PASS",
+      "observation": "Authoritatively closed first-party jobs rank below open jobs despite fresher aggregator observations. Unknown or unqualified evidence cannot create closure precedence or claimed availability. The UI presents factual factors and no inferred deadline."
+    }
+  ],
+  "additional_verification": {
+    "apps_web_tree": "9009f85a46869fee2b258b530097bae1ca7b984e",
+    "asset_manifest_sha256": "2BFFE4DBF9E670AA13DDBB8176C98BE120359C9273F5D1EB336639C0F707EA03",
+    "assets": [
+      {
+        "path": "dist/index.html",
+        "sha256": "eb2ff31da1230df956b91afed5e78e5cbf985f6c09385563e0a82c6f69d2ad19"
+      },
+      {
+        "path": "dist/assets/index-1fkrXbOS.css",
+        "sha256": "ee90e4c616ec8cab229edb810c5781d3de49ac75ecf6d235d905bc6223a99587"
+      },
+      {
+        "path": "dist/assets/index-dCQpqMcM.js",
+        "sha256": "b41eb621d502b790dcdd1c5d8a3582de7b547eb76cea4a9bd3158cdcfdfba0d6"
+      }
+    ],
+    "frontend_typecheck": "PASS",
+    "frontend_build": "PASS",
+    "node": "24.24.0"
+  },
+  "review": "Independent read-only review confirmed exact candidate source scope and the five PASS prerequisites, verified retained test receipts, and traced bounded route and employer lineage. Final source was executed from the exact committed replay.",
+  "scope": "Synthetic SQLite and owned loopback Chromium. Ranked signals are advisory. Each verified negative route is bounded to the currently selected exact qualified first-party candidate. Routine HTTP 200, unqualified, stale and mismatched route evidence stay unknown. No live source reads, hosted checks, deployment or real applications."
+}

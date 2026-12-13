@@ -490,7 +490,7 @@
       "priority": "P3",
       "area": "core_search_model",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REF-057",
@@ -3447,8 +3447,8 @@
   ],
   "summary": {
     "PARTIAL": 81,
-    "PASS": 252,
-    "NOT_RUN": 92
+    "PASS": 253,
+    "NOT_RUN": 91
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }
