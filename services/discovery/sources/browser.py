@@ -394,7 +394,14 @@ class BrowserCollection:
                                 items.append(SourceItem(raw, company_record))
                                 if len(items) > _MAX_TOTAL_ITEMS:
                                     raise SourceError("BROWSER_ITEM_LIMIT")
-                            next_href = page.locator('a[rel="next"]').get_attribute("href")
+                            next_link = page.locator('a[rel="next"]')
+                            next_count = next_link.count()
+                            if next_count == 0:
+                                complete_inventory = True
+                                break
+                            if next_count != 1:
+                                raise SourceError("SOURCE_CHANGED")
+                            next_href = next_link.get_attribute("href", timeout=timeout_ms)
                             if not next_href:
                                 complete_inventory = True
                                 break

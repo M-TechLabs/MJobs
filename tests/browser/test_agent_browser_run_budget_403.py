@@ -172,6 +172,28 @@ class _Response:
     status = 200
 
 
+class _FixtureLocator:
+    def __init__(self, value, *, get_attribute_error=None):
+        self.values = [] if value is None else (value if isinstance(value, list) else [value])
+        self.get_attribute_error = get_attribute_error
+        self.get_attribute_calls = 0
+
+    def count(self):
+        return len(self.values)
+
+    def get_attribute(self, name, **_kwargs):
+        self.get_attribute_calls += 1
+        if self.get_attribute_error is not None:
+            raise self.get_attribute_error
+        if len(self.values) == 0:
+            raise TimeoutError("synthetic locator timeout: no matching element")
+        if len(self.values) != 1:
+            raise AssertionError("synthetic strict-mode violation for multiple matches")
+        if name != "href":
+            raise AssertionError(f"Unexpected attribute: {name}")
+        return self.values[0]
+
+
 class _FixturePage:
     def __init__(self, context):
         self.context = context
@@ -224,11 +246,16 @@ class _FixturePage:
         return self.current["html"]
 
     def locator(self, selector):
-        page = self
         if selector == 'script[type="application/ld+json"]':
             return SimpleNamespace(all_text_contents=lambda: self.current["json_ld"])
         if selector == 'a[rel="next"]':
-            return SimpleNamespace(get_attribute=lambda _name: self.current.get("next"))
+            locator = _FixtureLocator(
+                self.current.get("next"),
+                get_attribute_error=(TimeoutError("synthetic matched-link timeout")
+                                     if self.context.next_link_timeout else None),
+            )
+            self.context.next_locators.append(locator)
+            return locator
         raise AssertionError(f"Unexpected product selector: {selector}")
 
 
@@ -240,6 +267,8 @@ class _FixtureContext:
         self.web_socket_handler = None
         self.routes = []
         self.fulfilled_documents = []
+        self.next_locators = []
+        self.next_link_timeout = False
         self.context_options = None
         self.same_origin_extra_requests = 0
         self.off_origin_extra_requests = 0
@@ -445,6 +474,8 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         ])
         self.assertTrue(all(document["headers"]["content-length"]
                             for document in self.browser_context.fulfilled_documents))
+        self.assertEqual(self.browser_context.next_locators[-1].count(), 0)
+        self.assertEqual(self.browser_context.next_locators[-1].get_attribute_calls, 0)
         self.assertEqual(self.browser_context.context_options, {
             "service_workers": "block", "java_script_enabled": False,
         })
@@ -479,6 +510,38 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         self.assertEqual(evidence["stop_reason"], "COUNT_MISMATCH")
         self.assertEqual(evidence["pages_consumed"], 1)
         self.assertEqual(evidence["collection_result"]["observed_count"], 1)
+
+    def test_multiple_next_links_fail_closed_without_fetching_either_target(self):
+        self.fixture_pages[f"{ORIGIN}/"]["next"] = ["/page/2", "/page/3"]
+        operation_id = self._queued_operation()
+
+        result = self._execute(operation_id)
+
+        self.assertNotEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(self.browser_instance.status, "SOURCE_CHANGED")
+        self.assertEqual(self.fetched_documents, [f"{ORIGIN}/"])
+        self.assertEqual(self.browser_context.routes, [(f"{ORIGIN}/", "fulfill")])
+        _operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+        self.assertEqual(jobs, [])
+        self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                         "SOURCE_CHANGED")
+
+    def test_matched_next_link_timeout_is_not_treated_as_end_of_list(self):
+        self.browser_context.next_link_timeout = True
+        operation_id = self._queued_operation()
+
+        result = self._execute(operation_id)
+
+        self.assertNotEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(self.browser_instance.status, "BROWSER_COLLECTION_FAILED")
+        self.assertEqual(self.browser_context.next_locators[-1].count(), 1)
+        self.assertEqual(self.browser_context.next_locators[-1].get_attribute_calls, 1)
+        self.assertEqual(self.fetched_documents, [f"{ORIGIN}/"])
+        self.assertEqual(self.browser_context.routes, [(f"{ORIGIN}/", "fulfill")])
+        _operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+        self.assertEqual(jobs, [])
+        self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                         "SourceCollectionBoundaryError")
 
     def test_external_subresource_is_aborted_and_persisted_as_source_blocked(self):
         operation_id = self._queued_operation()
