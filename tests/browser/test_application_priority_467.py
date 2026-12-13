@@ -37,10 +37,15 @@ class ApplicationPriority467BrowserTests(unittest.TestCase):
             now = datetime.now(timezone.utc)
             old_observation = (now - timedelta(days=2)).isoformat()
             newer_observation = (now - timedelta(minutes=2)).isoformat()
+            posted = (now - timedelta(days=12)).isoformat()
+            updated = (now - timedelta(days=5)).isoformat()
+            first_seen = (now - timedelta(days=10)).isoformat()
             jobs = [
                 {"id": "priority-467-open", "company_id": "priority-467-open-co",
                  "title": "Open Synthetic Engineer", "source": "VERIFIED_EMPLOYER",
-                 "attributes": {"status": "ACTIVE", "lifecycle": {
+                 "attributes": {"status": "ACTIVE", "reported_posted_at": posted,
+                                "updated_at": updated, "first_seen_at": first_seen,
+                                "lifecycle": {
                      "authority": "VERIFIED_EMPLOYER", "source": "synthetic employer record",
                      "observed_at": old_observation}}},
                 {"id": "priority-467-closed", "company_id": "priority-467-closed-co",
@@ -148,6 +153,36 @@ class ApplicationPriority467BrowserTests(unittest.TestCase):
                         self.assertGreater(newer_observation, old_observation)
                         expect(page.locator(".job-list .job-card .job-card-title").first).to_have_text(
                             "Open Synthetic Engineer")
+                        self.assertEqual(result[0]["posting_dates"], {
+                            "posted_at": posted, "updated_at": updated, "first_seen_at": first_seen,
+                        })
+                        self.assertEqual(closed["posting_dates"], {
+                            "posted_at": None, "updated_at": None, "first_seen_at": None,
+                        })
+                        page.locator(".job-list .job-card").filter(
+                            has_text="Open Synthetic Engineer").click()
+                        dates = page.get_by_role("region", name="Application priority explanation")
+                        grouping = dates.locator('dl[aria-label="Posting dates"]')
+                        expect(grouping.locator("dt")).to_have_text(["Posted", "Updated", "First seen"])
+                        expect(grouping.locator("dd")).to_have_text([
+                            posted[:10], updated[:10], first_seen[:10],
+                        ])
+                        factors = dates.get_by_role("list", name="Priority factors")
+                        posting_age = factors.locator("li.fact").filter(
+                            has=page.get_by_role("heading", name="Posting age", exact=True))
+                        expect(posting_age).to_contain_text("The reported posting date is 12.0 days old.")
+                        update_age = factors.locator("li.fact").filter(
+                            has=page.get_by_role("heading", name="Source update age", exact=True))
+                        expect(update_age).to_contain_text("The source-reported update date is 5.0 days old.")
+                        collection_freshness = factors.locator("li.fact").filter(
+                            has=page.get_by_role("heading", name="Source freshness", exact=True))
+                        expect(collection_freshness).to_contain_text("The source was last observed 48.0 hours ago.")
+                        route_state = factors.locator("li.fact").filter(
+                            has=page.get_by_role("heading", name="Application route state", exact=True))
+                        expect(route_state).to_contain_text("Application route state is unknown")
+                        page.locator(".job-list .job-card").filter(
+                            has_text="Closed Synthetic Engineer").click()
+                        expect(grouping.locator("dd")).to_have_text(["Unknown", "Unknown", "Unknown"])
                         self.assertEqual(unexpected_origins, [])
                     finally:
                         if context is not None:

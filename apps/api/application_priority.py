@@ -7,10 +7,12 @@ from math import isfinite
 from typing import Any, Callable
 
 from fastapi import APIRouter, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import models as m
+from packages.persistence.store import identity
+from services.company_discovery.domains import VERIFIED_METHODS, is_aggregator_domain, normalize_domain
 from services.discovery.recruiter_classification import classify_recruiter
 from services.matching.user_match_feedback import (
     EXPLICIT_EXPERIENCE_LEVELS, list_feedback_preferences,
@@ -23,6 +25,18 @@ _PRIORITY_BANDS = {"UNKNOWN", "LOW", "NORMAL", "HIGH"}
 
 def _error(status_code: int, code: str):
     raise HTTPException(status_code=status_code, detail={"code": code})
+
+
+def _parse_aware(value: Any):
+    if not isinstance(value, str) or not value or len(value) > 64:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return None
+        return parsed.astimezone(timezone.utc)
+    except (OverflowError, TypeError, ValueError):
+        return None
 
 
 def _profile(store, profile_id: str) -> dict:
@@ -62,6 +76,179 @@ def _load_job_match(store, profile_id: str, profile_version: str, job_id: str):
     return dict(job), dict(match), list(posting_times)
 
 
+def _qualified_unavailable_application_routes(store, jobs):
+    """Batch-qualify negative links against current routes and live source proof.
+
+    The mutable job source-resolution summary is only a reference: candidate,
+    current-source, employer-domain/ATS binding, and exact route facts are read
+    again from their persisted authority tables. Native Greenhouse is the only
+    ATS proof handled here; unsupported ATS bindings fail closed.
+    """
+    rows = [row for row in jobs if isinstance(row, Mapping) and isinstance(row.get("id"), str)]
+    resolutions = {}
+    for row in rows:
+        attrs = row.get("attributes")
+        resolution = attrs.get("source_resolution") if isinstance(attrs, Mapping) else None
+        if not isinstance(resolution, Mapping):
+            continue
+        candidate_id = resolution.get("selected_candidate_id")
+        if isinstance(candidate_id, str) and candidate_id:
+            resolutions[row["id"]] = resolution
+    candidate_ids = sorted({r["selected_candidate_id"] for r in resolutions.values()})
+    job_ids = sorted({row["id"] for row in rows})
+    if not candidate_ids or not job_ids:
+        return set()
+
+    latest_ranked = select(
+        m.posting_value_candidates.c.id.label("candidate_id"),
+        m.postings.c.job_id,
+        m.posting_value_candidates.c.observed_at,
+        func.row_number().over(
+            partition_by=m.postings.c.job_id,
+            order_by=(m.posting_value_candidates.c.observed_at.desc(),
+                      m.posting_value_candidates.c.id.desc()),
+        ).label("rank"),
+    ).select_from(m.posting_value_candidates.join(
+        m.postings, m.postings.c.id == m.posting_value_candidates.c.posting_id,
+    )).where(m.postings.c.job_id.in_(job_ids)).subquery()
+
+    with store.engine.connect() as connection:
+        candidates = connection.execute(select(
+            m.posting_value_candidates.c.id,
+            m.posting_value_candidates.c.posting_id,
+            m.posting_value_candidates.c.company_source_id,
+            m.posting_value_candidates.c.application_url,
+            m.posting_value_candidates.c.first_party_observed,
+            m.posting_value_candidates.c.normalized,
+            m.posting_value_candidates.c.observed_at.label("candidate_observed_at"),
+            m.postings.c.job_id,
+            m.source_application_link_observations.c.requested_url,
+            m.source_application_link_observations.c.final_url,
+            m.source_application_link_observations.c.result,
+            m.source_application_link_observations.c.response_status,
+            m.source_application_link_observations.c.observed_at.label("link_observed_at"),
+            m.company_sources.c.company_id.label("source_company_id"),
+            m.company_sources.c.provider.label("source_provider"),
+            m.company_sources.c.tenant.label("source_tenant"),
+            m.company_sources.c.endpoint.label("source_endpoint"),
+            m.company_sources.c.enabled.label("source_enabled"),
+            m.company_sources.c.collector_source_id,
+            m.company_sources.c.ats_tenant_id,
+            m.job_sources.c.provider.label("collector_provider"),
+            m.job_sources.c.tenant.label("collector_tenant"),
+            m.job_sources.c.enabled.label("collector_enabled"),
+            m.company_ats_tenants.c.company_id.label("ats_company_id"),
+            m.company_ats_tenants.c.provider.label("ats_provider"),
+            m.company_ats_tenants.c.tenant_identifier.label("ats_tenant"),
+        ).select_from(
+            m.posting_value_candidates.join(m.postings,
+                m.postings.c.id == m.posting_value_candidates.c.posting_id)
+            .join(m.source_application_link_observations,
+                m.source_application_link_observations.c.candidate_id == m.posting_value_candidates.c.id)
+            .join(m.company_sources,
+                m.company_sources.c.id == m.posting_value_candidates.c.company_source_id)
+            .outerjoin(m.job_sources,
+                m.job_sources.c.id == m.company_sources.c.collector_source_id)
+            .outerjoin(m.company_ats_tenants,
+                m.company_ats_tenants.c.id == m.company_sources.c.ats_tenant_id)
+        ).where(m.posting_value_candidates.c.id.in_(candidate_ids))).mappings().all()
+        latest = connection.execute(select(
+            latest_ranked.c.candidate_id, latest_ranked.c.job_id,
+            latest_ranked.c.observed_at, latest_ranked.c.rank,
+        ).where(latest_ranked.c.rank <= 2)).mappings().all()
+        routes = connection.execute(select(
+            m.routes.c.job_id, m.routes.c.url,
+        ).where(m.routes.c.job_id.in_(job_ids))).mappings().all()
+        company_ids = sorted({row.get("company_id") for row in rows if row.get("company_id")})
+        domains = connection.execute(select(
+            m.company_domains.c.company_id, m.company_domains.c.domain,
+            m.company_domains.c.verified, m.company_domains.c.verification_method,
+            m.company_domains.c.evidence,
+        ).where(m.company_domains.c.company_id.in_(company_ids))).mappings().all() if company_ids else []
+
+    candidates_by_id = {row["id"]: row for row in candidates}
+    routes_by_job = {}
+    for route in routes:
+        routes_by_job.setdefault(route["job_id"], []).append(route["url"])
+    latest_by_job = {}
+    for candidate in latest:
+        latest_by_job.setdefault(candidate["job_id"], []).append(candidate)
+    domains_by_company = {}
+    for domain in domains:
+        domains_by_company.setdefault(domain["company_id"], []).append(domain)
+    jobs_by_id = {row["id"]: row for row in rows}
+    unavailable = set()
+
+    for job_id, resolution in resolutions.items():
+        job = jobs_by_id[job_id]
+        candidate_id = resolution.get("selected_candidate_id")
+        candidate = candidates_by_id.get(candidate_id)
+        authority = resolution.get("authority")
+        route_url = resolution.get("selected_application_url")
+        latest_rows = latest_by_job.get(job_id, [])
+        if (candidate is None or candidate["job_id"] != job_id
+                or candidate["posting_id"] != resolution.get("selected_posting_id")
+                or resolution.get("route_review_required") is not False
+                or not isinstance(route_url, str) or not route_url
+                or len(routes_by_job.get(job_id, [])) != 1
+                or routes_by_job[job_id][0] != route_url
+                or len(latest_rows) < 1
+                or latest_rows[0]["candidate_id"] != candidate_id
+                or (len(latest_rows) > 1
+                    and latest_rows[1]["observed_at"] == latest_rows[0]["observed_at"])):
+            continue
+        if (candidate["application_url"] != route_url
+                or candidate["requested_url"] != route_url
+                or candidate["final_url"] != route_url
+                or candidate["result"] != "INACCURATE"
+                or candidate["response_status"] not in {404, 410}):
+            continue
+        candidate_observed = _parse_aware(candidate["candidate_observed_at"])
+        link_observed = _parse_aware(candidate["link_observed_at"])
+        if (candidate_observed is None or link_observed is None
+                or not 0 <= (candidate_observed - link_observed).total_seconds() <= 300):
+            continue
+
+        normalized = candidate["normalized"]
+        attrs = normalized.get("attributes") if isinstance(normalized, Mapping) else None
+        source_matches = (
+            isinstance(attrs, Mapping)
+            and attrs.get("source_endpoint") == candidate["source_endpoint"]
+            and attrs.get("provider") == candidate["source_provider"]
+            and attrs.get("tenant") == candidate["source_tenant"]
+            and candidate["source_company_id"] == job.get("company_id")
+            and candidate["source_enabled"] is True
+        )
+        if not source_matches:
+            continue
+
+        independently_verified = False
+        if authority == "VERIFIED_EMPLOYER" and candidate["first_party_observed"] is True:
+            source_domain = normalize_domain(candidate["source_endpoint"])
+            independently_verified = bool(source_domain and not is_aggregator_domain(source_domain) and any(
+                proof["domain"] == source_domain and proof["verified"] is True
+                and proof["verification_method"] in VERIFIED_METHODS and proof["evidence"]
+                for proof in domains_by_company.get(job.get("company_id"), [])
+            ))
+        elif authority == "VERIFIED_ATS":
+            tenant = candidate["source_tenant"]
+            exact_greenhouse_endpoint = (
+                candidate["source_provider"] == "greenhouse"
+                and candidate["source_endpoint"] == f"https://boards-api.greenhouse.io/v1/boards/{tenant}/jobs"
+                and candidate["source_company_id"] == identity("greenhouse", tenant)
+                and candidate["collector_provider"] == "greenhouse"
+                and candidate["collector_tenant"] == tenant
+                and candidate["collector_enabled"] is True
+                and candidate["ats_company_id"] == job.get("company_id")
+                and candidate["ats_provider"] == "greenhouse"
+                and candidate["ats_tenant"] == tenant
+            )
+            independently_verified = exact_greenhouse_endpoint
+        if independently_verified:
+            unavailable.add(job_id)
+    return unavailable
+
+
 def _salary_status(components: Any):
     if not isinstance(components, Mapping):
         return None
@@ -93,17 +280,59 @@ def _latest_source_freshness(values: list[Any]):
     return values[0] if values else None
 
 
+def _bounded_posting_dates(attributes: Mapping[str, Any]) -> dict[str, str | None]:
+    """Expose only normalized, timezone-aware persisted posting dates."""
+    fields = {
+        "posted_at": "reported_posted_at",
+        "updated_at": "updated_at",
+        "first_seen_at": "first_seen_at",
+    }
+    result: dict[str, str | None] = {}
+    for output, source in fields.items():
+        value = attributes.get(source)
+        if not isinstance(value, str) or not value or len(value) > 64:
+            result[output] = None
+            continue
+        text = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            result[output] = None
+            continue
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            result[output] = None
+            continue
+        try:
+            result[output] = parsed.astimezone(timezone.utc).isoformat()
+        except (OverflowError, ValueError):
+            # Legal ISO offsets at datetime's year boundaries can fall outside
+            # Python's representable UTC range. Keep malformed/out-of-domain
+            # persisted values unknown instead of failing the mounted response.
+            result[output] = None
+    return result
+
+
 def _signals(job: Mapping[str, Any], match: Mapping[str, Any],
              posting_times: list[Any], job_id: str,
              applied_preferences: list[Mapping[str, Any]] | None = None,
-             company_preferences: Mapping[str, str] | None = None) -> dict[str, Any]:
+             company_preferences: Mapping[str, str] | None = None,
+             posting_dates: Mapping[str, str | None] | None = None,
+             unavailable_route_jobs: set[str] | None = None) -> dict[str, Any]:
     signals: dict[str, Any] = {"match_score": match.get("score")}
     attributes = job.get("attributes")
     if not isinstance(attributes, Mapping):
         attributes = {}
 
+    bounded_dates = posting_dates if posting_dates is not None else _bounded_posting_dates(attributes)
     if "reported_posted_at" in attributes:
-        signals["posted_at"] = attributes["reported_posted_at"]
+        # Keep malformed and unrepresentable values out of the scorer. Its
+        # existing timestamp parser intentionally treats them as unknown, and
+        # very large UTC offsets at year boundaries can otherwise overflow.
+        signals["posted_at"] = bounded_dates.get("posted_at")
+    if "updated_at" in attributes:
+        signals["updated_at"] = bounded_dates.get("updated_at")
+    if job_id in (unavailable_route_jobs or set()):
+        signals["application_route_state"] = "UNAVAILABLE"
     salary_status = _salary_status(match.get("components"))
     if salary_status is not None:
         signals["salary_status"] = salary_status
@@ -201,9 +430,12 @@ def rank_jobs_by_application_priority(store, profile_id: str, jobs: list[dict[st
     from services.discovery.application_priority import explain_application_priority
 
     observed_now = now or datetime.now(timezone.utc)
+    unavailable_route_jobs = _qualified_unavailable_application_routes(store, jobs)
     for row in jobs:
         attributes = row.get("attributes")
         attributes = attributes if isinstance(attributes, Mapping) else {}
+        posting_dates = _bounded_posting_dates(attributes)
+        row["posting_dates"] = posting_dates
         lifecycle = attributes.get("lifecycle")
         lifecycle = lifecycle if isinstance(lifecycle, Mapping) else {}
         lifecycle_status = str(attributes.get("status", "UNKNOWN")).upper()
@@ -224,7 +456,7 @@ def rank_jobs_by_application_priority(store, profile_id: str, jobs: list[dict[st
         match = {"score": row.get("match_score"), "components": row.get("match_components")}
         result = explain_application_priority(
             _signals(row, match, posting_times[row["id"]], row["id"], applied,
-                     company_preferences),
+                     company_preferences, posting_dates, unavailable_route_jobs),
             now=observed_now,
             applied_preferences=applied,
         )
@@ -338,8 +570,13 @@ def create_application_priority_router(
                 item["company_id"]: item["status"]
                 for item in list_company_preferences(store, profile_id)
             }
+            attributes = job.get("attributes")
+            if not isinstance(attributes, Mapping):
+                attributes = {}
+            posting_dates = _bounded_posting_dates(attributes)
+            unavailable_route_jobs = _qualified_unavailable_application_routes(store, [job])
             signals = _signals(job, match, posting_times, job_id, reviewed,
-                               company_preferences)
+                               company_preferences, posting_dates, unavailable_route_jobs)
             priority = _normalize_result(run_explainer(
                 signals, now=clock(), applied_preferences=reviewed,
             ))
@@ -349,6 +586,7 @@ def create_application_priority_router(
             "profile_id": profile_id,
             "job_id": job_id,
             "match_score": float(match_score),
+            "posting_dates": posting_dates,
             **priority,
         }
 

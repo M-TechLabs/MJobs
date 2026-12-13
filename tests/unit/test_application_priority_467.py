@@ -6,7 +6,8 @@ import tempfile
 import unittest
 
 from packages.persistence.store import Store
-from apps.api.application_priority import rank_jobs_by_application_priority
+from apps.api.application_priority import _signals, rank_jobs_by_application_priority
+from services.discovery.application_priority import explain_application_priority
 from tests.integration.test_spine import PROFILE
 
 
@@ -109,6 +110,22 @@ class ApplicationPriorityClosureTests(unittest.TestCase):
                 self.assertFalse(malformed["application_priority_closed"])
                 self.assertIn("UNKNOWN", malformed["application_priority_lifecycle_evidence"])
                 self.assertEqual(ranked[0]["id"], "active-valid")
+
+    def test_update_age_is_scored_separately_from_posting_age(self):
+        result = explain_application_priority({
+            "match_score": 80,
+            "updated_at": (NOW - timedelta(days=2)).isoformat(),
+        }, now=NOW)
+        factors = {row["key"]: row for row in result["factors"]}
+        self.assertEqual(factors["update_age"]["status"], "KNOWN")
+        self.assertIn("source-reported update date is 2.0 days old", factors["update_age"]["explanation"])
+        self.assertEqual(factors["posting_age"]["status"], "UNKNOWN")
+
+    def test_self_labeled_route_authority_is_not_a_priority_signal(self):
+        signals = _signals({"attributes": {"application_route": {
+            "status": "OPEN", "authority": "VERIFIED_EMPLOYER",
+        }}}, {}, [], "forged-route")
+        self.assertNotIn("application_route_state", signals)
 
 
 if __name__ == "__main__":

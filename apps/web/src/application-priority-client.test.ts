@@ -47,6 +47,28 @@ describe('application priority API client', () => {
     expect(loaded.state).toBe('UNKNOWN');
   });
 
+  it('preserves bounded posting dates in the selected advisory projection', async () => {
+    const client = createApplicationPriorityClient({
+      fetchImpl: vi.fn().mockResolvedValue(jsonResponse({
+        ...result,
+        posting_dates: {
+          posted_at: '2026-12-01T01:02:03+00:00',
+          updated_at: 42,
+          first_seen_at: 'x'.repeat(65),
+          raw: 'Unrelated fixture data',
+        },
+      })),
+    });
+
+    const loaded = await client.load(result.profile_id, result.job_id);
+
+    expect(loaded.posting_dates).toEqual({
+      posted_at: '2026-12-01T01:02:03+00:00',
+      updated_at: null,
+      first_seen_at: null,
+    });
+  });
+
   it('classifies profile and job scope mismatches without returning response data or retry hints', async () => {
     for (const body of [
       { ...result, profile_id: 'another-profile' },

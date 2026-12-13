@@ -4,13 +4,18 @@ import json
 import unittest
 from types import SimpleNamespace
 
-from sqlalchemy import select, update
+from fastapi.testclient import TestClient
+from sqlalchemy import event, select, update
 
+from apps.api.application_priority import _qualified_unavailable_application_routes
+from apps.api.main import create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store, now
+from packages.persistence.store import Store, identity, now
+from services.company_discovery.domains import record_company_domain
 from services.company_discovery.quality import source_quality
 from services.discovery.company_feed import import_company_feed_jobs
 from tests.integration import test_company_feed_quality as feed_tests
+from tests.integration.test_spine import PROFILE
 
 
 class ApplicationLinkEvidenceTests(unittest.TestCase):
@@ -104,3 +109,115 @@ class ApplicationLinkEvidenceTests(unittest.TestCase):
             quality = source_quality(c, company_source_id=self.source['id'], endpoint='https://employer.example/new-feed')
         self.assertEqual(quality['link_verification']['sampled_count'], 0)
         self.assertIsNone(quality['components']['application_link_accuracy'])
+
+    def test_current_first_party_404_candidate_marks_only_exact_mounted_route_unavailable(self):
+        record_company_domain(self.store, 'company', 'employer.example',
+                              'VERIFIED_EXISTING_DOMAIN', ['synthetic verified-domain fixture'])
+        item = self._item()
+        url = 'https://employer.example' + item['url']
+        report = self.report(item, requested_url=url, final_url=url,
+            result='INACCURATE', reason='OBSERVED_HTTP_NOT_FOUND',
+            response_status=404, response_sha256=None)
+        self.ingest([item], [report])
+        with self.store.engine.connect() as connection:
+            job_id = connection.execute(select(m.postings.c.job_id)).scalar_one()
+        profile_version = self.store.profile(PROFILE['id'])['version']
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.insert().values(
+                id=identity(job_id, PROFILE['id'], profile_version),
+                job_id=job_id, profile_id=PROFILE['id'], profile_version=profile_version,
+                score=80.0, missing=[], components={},
+            ))
+        app = create_app(self.store, 'http://127.0.0.1:1', self.root,
+                         redis_url='redis://127.0.0.1:1/0', operation_mode='FIXTURE')
+        with TestClient(app) as client:
+            path = f"/profiles/{PROFILE['id']}/jobs/{job_id}/application-priority"
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.source_application_link_observations).values(
+                    final_url='https://employer.example/redirect-target'))
+            response = client.get(path)
+            self.assertEqual(response.status_code, 200, response.text)
+            factors = {row['key']: row for row in response.json()['factors']}
+            self.assertEqual(factors['application_route_state']['status'], 'UNKNOWN')
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.source_application_link_observations).values(final_url=url))
+
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.routes).where(m.routes.c.job_id == job_id).values(
+                    url='https://employer.example/different-route'))
+            response = client.get(path)
+            self.assertEqual(response.status_code, 200, response.text)
+            factors = {row['key']: row for row in response.json()['factors']}
+            self.assertEqual(factors['application_route_state']['status'], 'UNKNOWN')
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.routes).where(m.routes.c.job_id == job_id).values(url=url))
+
+            response = client.get(path)
+            self.assertEqual(response.status_code, 200, response.text)
+            factors = {row['key']: row for row in response.json()['factors']}
+            self.assertEqual(factors['application_route_state']['score'], 0)
+
+            list_params = {"profile_id": PROFILE['id'], "sort": "application_priority", "limit": 10}
+            ranked = client.get('/jobs', params=list_params)
+            self.assertEqual(ranked.status_code, 200, ranked.text)
+            verified_list_score = next(row['application_priority_score']
+                for row in ranked.json()['jobs'] if row['id'] == job_id)
+            # The request and job fields are identical; only persisted employer
+            # source qualification is removed, so the exact same 404 is UNKNOWN.
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.company_domains).where(
+                    m.company_domains.c.company_id == 'company',
+                ).values(verified=False))
+            unproven = client.get('/jobs', params=list_params)
+            self.assertEqual(unproven.status_code, 200, unproven.text)
+            unproven_list_score = next(row['application_priority_score']
+                for row in unproven.json()['jobs'] if row['id'] == job_id)
+            self.assertLess(verified_list_score, unproven_list_score)
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.company_domains).where(
+                    m.company_domains.c.company_id == 'company',
+                ).values(verified=True))
+
+            statements = []
+            def count_evidence_queries(_connection, _cursor, statement, _parameters,
+                                       _context, _executemany):
+                if any(table in statement for table in (
+                        'posting_value_candidates', 'source_application_link_observations',
+                        'application_routes', 'company_domains')):
+                    statements.append(statement)
+            event.listen(self.store.engine, 'before_cursor_execute', count_evidence_queries)
+            try:
+                with self.store.engine.connect() as connection:
+                    job_row = connection.execute(select(m.jobs).where(
+                        m.jobs.c.id == job_id)).mappings().one()
+                result = _qualified_unavailable_application_routes(self.store, [
+                    dict(job_row), {"id": "without-evidence", "company_id": "company", "attributes": {}},
+                ])
+            finally:
+                event.remove(self.store.engine, 'before_cursor_execute', count_evidence_queries)
+            self.assertEqual(result, {job_id})
+            self.assertEqual(len(statements), 4)
+
+            # A mutable resolver summary cannot elevate an RSS candidate to ATS trust.
+            with self.store.engine.begin() as connection:
+                job = connection.execute(select(m.jobs).where(m.jobs.c.id == job_id)).mappings().one()
+                attributes = dict(job['attributes'])
+                summary = dict(attributes['source_resolution'])
+                summary['authority'] = 'VERIFIED_ATS'
+                attributes['source_resolution'] = summary
+                connection.execute(update(m.jobs).where(m.jobs.c.id == job_id).values(
+                    attributes=attributes))
+            response = client.get(path)
+            self.assertEqual(response.status_code, 200, response.text)
+            factors = {row['key']: row for row in response.json()['factors']}
+            self.assertEqual(factors['application_route_state']['status'], 'UNKNOWN')
+
+            # A newer selected candidate without a conclusive negative makes
+            # the older 404 evidence stale for this route.
+            current_report = self.report(item, requested_url=url, final_url=url,
+                response_status=200, response_sha256='b' * 64)
+            self.ingest([item], [current_report])
+            response = client.get(path)
+            self.assertEqual(response.status_code, 200, response.text)
+            factors = {row['key']: row for row in response.json()['factors']}
+            self.assertEqual(factors['application_route_state']['status'], 'UNKNOWN')

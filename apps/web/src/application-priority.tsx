@@ -20,6 +20,7 @@ export type ApplicationPriorityExplanation = {
   factors:ApplicationPriorityFactor[];
   advisory:true;
   affects_match_score:false;
+  posting_dates?:{posted_at?:unknown;updated_at?:unknown;first_seen_at?:unknown}|null;
 };
 
 export type ApplicationPriorityState = 'loading'|'error'|'scope-mismatch'|'ready';
@@ -51,6 +52,14 @@ function shownValue(value:number|null):string {
   return validScore(value)?`${value}/100`:'UNKNOWN';
 }
 
+function dateOnly(value:unknown):string {
+  if(typeof value!=='string') return 'Unknown';
+  const match=/^(\d{4}-\d{2}-\d{2})(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/.exec(value);
+  if(!match||!Number.isFinite(Date.parse(value))) return 'Unknown';
+  const parsed=new Date(`${match[1]}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===match[1]?match[1]:'Unknown';
+}
+
 export function ApplicationPriority({profileId,jobId,state,explanation,onRetry}:Props) {
   const scopeMatches=!!explanation&&explanation.profile_id===profileId&&explanation.job_id===jobId;
   const responseValid=!!explanation&&validResponse(explanation);
@@ -66,6 +75,11 @@ export function ApplicationPriority({profileId,jobId,state,explanation,onRetry}:
           :explanation&&!responseValid?<p role="alert">This priority explanation could not be verified as advisory. No score is shown.</p>
             :!safeExplanation?<p>No application priority explanation is available for this job.</p>
               :<>
+                <dl aria-label="Posting dates">
+                  <dt>Posted</dt><dd>{dateOnly(safeExplanation.posting_dates?.posted_at)}</dd>
+                  <dt>Updated</dt><dd>{dateOnly(safeExplanation.posting_dates?.updated_at)}</dd>
+                  <dt>First seen</dt><dd>{dateOnly(safeExplanation.posting_dates?.first_seen_at)}</dd>
+                </dl>
                 <dl>
                   <dt>Application priority</dt><dd>{safeExplanation.priority_score===null?'UNKNOWN':`${safeExplanation.priority_score}/100`}</dd>
                   <dt>Priority band</dt><dd>{safeExplanation.priority_band||'UNKNOWN'}</dd>
