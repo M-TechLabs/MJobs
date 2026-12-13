@@ -1047,11 +1047,12 @@
     },
     {
       "requirement_id": "MJ-REQ-080",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-10-02-company-source-confidence-and-view.json"
+        "docs/evidence/2026-10-02-company-source-confidence-and-view.json",
+        "docs/evidence/2026-12-13-mj-req-080-company-discovery-boundary.json"
       ],
-      "note": "PARTIAL: deterministic policy tests protect private/multicast/DNS/credential/scheme/port/redirect boundaries and invalid expected origins; no production company discovery transport was enabled or live-verified.",
+      "note": "Protected #1290 verifies all eight authored company-discovery target guards using deterministic unit and mounted synthetic checks. Live employer traffic and deployment remain unverified.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1069,11 +1070,12 @@
     },
     {
       "requirement_id": "MJ-REQ-082",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-10-02-company-discovery-activity.json"
+        "docs/evidence/2026-10-02-company-discovery-activity.json",
+        "docs/evidence/2026-12-13-mj-req-082-company-discovery-activity.json"
       ],
-      "note": "Real source-linked enrollment/import events are shown as bounded plain-language history and verified through feed import, API and browser. Broader company-wide trigger/domain/ATS activity remains incomplete.",
+      "note": "Protected #1289 verifies the authored company activity events and safe profile-specific readback with mounted SQLite and Chromium. Exact candidate/source/operation/request and source-created evidence bind supported aggregator labels. Prior source-linked activity is retained. No live providers or production were exercised.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"

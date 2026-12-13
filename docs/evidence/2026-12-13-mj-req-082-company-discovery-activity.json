@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T09:34:51Z",
+  "requirement_id": "MJ-REQ-082",
+  "issue": 83,
+  "result": "PASS",
+  "source_pr": 1289,
+  "tested": {
+    "revision": "4b9ee5146a10a703f98c6f527c4673c45bf83993",
+    "protected_revision": "5fa6b7b27b34913ac4bad85d7c8f304a17ed3aec",
+    "tree": "8a966a86f0b0cb38dae3f5a23782e70e029d2bb9",
+    "runs": [
+      {
+        "command": "python -B -m pytest -p no:cacheprovider -q tests/integration/test_company_discovery_activity.py tests/integration/test_company_discovery_activity_api.py",
+        "tests": 5,
+        "subtests": 0,
+        "junit_sha256": "323329312E9A2710BE8EDC2DB75DC58D5B23F7AE1D33C3C2AB2D018BBDF289EE"
+      },
+      {
+        "command": "python -B -m pytest -p no:cacheprovider -q tests/browser/test_company_discovery_activity.py",
+        "tests": 1,
+        "subtests": 2,
+        "junit_sha256": "48466E2106AF46C0F603CFA14E3C3B6858A998D3EC41A92A2F496208F3F033E7"
+      }
+    ],
+    "source_sha256": {
+      "apps/web/src/company-activity.test.ts": "08FB8224D29DE752E7084E7B08CE964516EC848694219628B7EAA74F4DB63E8E",
+      "apps/web/src/company-activity.ts": "FD283758991AC23CCB4BBAA4AE72101FABAE4785495D566C4C80E4E1005231A6",
+      "apps/web/src/company-discovery-activity.test.tsx": "487EF701C3754349B3C87FB7501AD8C1ED0EAE91F64A464E7E5FACB5C89F78B2",
+      "apps/web/src/company-discovery-activity.tsx": "122C1F483C5BA454538906D4E8692ED6A94E5F52C09297345D3C815636531AD8",
+      "services/company_discovery/activity.py": "619AB8A344F453479D682C3D858F59ABE6703C19E92C522A345BFE1B63271962",
+      "tests/browser/test_company_discovery_activity.py": "D4B693ED3797F0FF912C1E0132A099DBCA69FAA6535BD38E906260152F714E14",
+      "tests/integration/test_company_discovery_activity_api.py": "0E9FA160C2450F90838E1DF021DCCAA28A71E6320B74ED268D8180631EC311C3",
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "apps/api/main.py": "50FB252382AAC35EA57A8E65578DE0712E76A7CCCED13C77C7C7DEA8AFFD5CA1",
+      "services/company_discovery/flywheel.py": "1CF54D64536EFF1A385B9E61052368D714FB4C8099DA3BC2CB615FAFF699E2FE"
+    }
+  },
+  "criteria": [
+    {
+      "criterion": "Show the requested company discovery activity",
+      "result": "PASS",
+      "observation": "The mounted browser renders discovery with a persisted Remote OK origin, verified official domain, detected Greenhouse ATS, an added employer source, 47 active openings and six matches for the selected profile. Persisted synthetic receipts and the normal API read path supply the output."
+    },
+    {
+      "criterion": "Keep ordinary company discovery activity readable without raw debug logs",
+      "result": "PASS",
+      "observation": "Mounted API and Chromium assertions confirm bounded summaries omit raw values. The origin is bound to the existing candidate, request, operation, profile and source-created receipt. Wrong same-company receipts remain unattributed. Reload, profile switch and stale deferred responses retain scope."
+    }
+  ],
+  "review": "Independent local review confirmed exact candidate/source/request/operation binding through the enrollment writer, scoped attribution, ignored stale responses and owned teardown.",
+  "scope": "Local synthetic records with the supported Remote OK origin and loopback Chromium. Remote Rocketship is an illustrative source label in the feature requirement. Its live adapter is separate. Hosted/provider/production behavior remains NOT_RUN.",
+  "additional_verification": {
+    "frontend_tests": 15,
+    "frontend_typecheck": "PASS",
+    "frontend_build": "PASS",
+    "frontend_reuse": "Exact tracked apps/web source tree and all copied asset hashes match the prior verified build.",
+    "asset_manifest_sha256": "A23F59034B5005E83E15A2CCE88E84A914CA5E481D859B65099CCB05FC1671B6"
+  }
+}

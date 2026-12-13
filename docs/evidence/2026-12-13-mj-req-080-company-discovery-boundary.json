@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T09:34:50Z",
+  "requirement_id": "MJ-REQ-080",
+  "issue": 81,
+  "result": "PASS",
+  "source_pr": 1290,
+  "tested": {
+    "revision": "8125886f29c485574148b0c1823269b1c53f7ada",
+    "protected_revision": "3d6ae165a6475d505519643500282e6958b26ffe",
+    "tree": "3cc9176f64482036dae5b883ffc75ecde994eda0",
+    "runs": [
+      {
+        "command": "python -B -m pytest -p no:cacheprovider -q tests/unit/test_public_company_client.py tests/integration/test_public_company_discovery.py",
+        "tests": 35,
+        "subtests": 6,
+        "junit_sha256": "BFBFC2649D1E4423D2E10ACA73FAE175FD11069E860A9BA0E4287CDADFE1B25F"
+      }
+    ],
+    "source_sha256": {
+      "services/company_discovery/public_client.py": "A122430273EFF8DBC9F37C12886E019AE7CA330805B463A5D3BE5DD8ED59564F",
+      "services/company_discovery/dns_resolver.py": "DCEDF0464D5E55FCEE8574D0157547AAEEE506FC842CFC3FF759DDF05C4CB6CC",
+      "services/company_discovery/flywheel.py": "1CF54D64536EFF1A385B9E61052368D714FB4C8099DA3BC2CB615FAFF699E2FE",
+      "apps/api/main.py": "50FB252382AAC35EA57A8E65578DE0712E76A7CCCED13C77C7C7DEA8AFFD5CA1",
+      "tests/unit/test_public_company_client.py": "4D8F17C1E5CA44F4667287DCBCF74136EEE8F1C55723F57C421A1B5779784C38",
+      "tests/integration/test_public_company_discovery.py": "DC234C87C69E5CD2A4DC84E9E0A17510F5ED8786EE167BAA88646DBF1822AE5A"
+    }
+  },
+  "criteria": [
+    {
+      "criterion": "Validate scheme, hostname and port and deny file URLs",
+      "result": "PASS",
+      "observation": "The public URL parser tests cover HTTPS, original hostname and allowed origin, credentials, forbidden schemes including file, and disallowed ports. The file-scheme denial occurs without opening a socket."
+    },
+    {
+      "criterion": "Reject redirects outside the allowed public origin",
+      "result": "PASS",
+      "observation": "The client rejects an unsafe redirect before dispatching a second request and rejects unsupported redirects without a valid location."
+    },
+    {
+      "criterion": "Reject private, loopback and link-local addresses",
+      "result": "PASS",
+      "observation": "Synthetic resolver tests verify that each address class is refused before an HTTP request can be dispatched."
+    },
+    {
+      "criterion": "Keep arbitrary internal addresses from untrusted job content out of discovery requests",
+      "result": "PASS",
+      "observation": "The normal mounted discovery API rejects invalid public targets before enqueueing or issuing a network request. Public collection continues through the bounded client."
+    }
+  ],
+  "review": "Independent local review confirmed the exact test-only diff and mapped all eight authored validations to the public discovery boundary.",
+  "scope": "Local deterministic public-discovery validation with synthetic DNS, socket, and mounted API fixtures. Live employer traffic, hosted checks and production remain NOT_RUN."
+}
