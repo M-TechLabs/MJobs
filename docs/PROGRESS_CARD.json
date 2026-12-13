@@ -2,12 +2,12 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 227,
-    "partial": 77,
+    "pass": 228,
+    "partial": 76,
     "not_run": 62,
     "total": 366,
-    "accepted_percent": 62.0,
-    "as_of": "2026-12-13T08:28:40Z"
+    "accepted_percent": 62.3,
+    "as_of": "2026-12-13T09:56:14Z"
   },
   "reference": {
     "pass": 24,
@@ -17,6 +17,6 @@
     "accepted_percent": 40.7,
     "as_of": "2026-12-13T08:13:18Z"
   },
-  "milestone": "Protected #1292 verifies learned source monitoring cadence through normal worker refreshes, bounded intervals and SQLite readback.",
+  "milestone": "Protected #1294 verifies configured-source search history, measured duplicates and mounted Activity readback.",
   "release_readiness": "UNKNOWN"
 }
