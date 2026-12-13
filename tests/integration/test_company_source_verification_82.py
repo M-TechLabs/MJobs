@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from urllib.parse import quote
 from pathlib import Path
 from unittest.mock import patch
 
@@ -114,6 +115,78 @@ class CompanySourceVerification82Tests(unittest.TestCase):
 
     def verify_path(self, request_id):
         return f"/profiles/fixture/company-sources/{self.source['id']}/verifications/{request_id}"
+
+    def verify_path_for(self, profile_id, request_id, source_id=None):
+        source_id = source_id or self.source['id']
+        return f"/profiles/{quote(profile_id, safe='')}/company-sources/{source_id}/verifications/{request_id}"
+
+    def test_api_verify_preserves_padded_profile_identity_and_scope(self):
+        padded_profile_id = ' fixture '
+        padded_profile = copy.deepcopy(PROFILE)
+        padded_profile['id'] = padded_profile_id
+        self.store.save_profile(padded_profile)
+        save_search_profile(self.store, dict(id='verify-search-padded', profile_id=padded_profile_id,
+            name='Padded identity fixture', source_ids=[]))
+        padded_company = identity('verify-only-employer-padded', 'https://padded.verify.example')
+        with self.store.engine.begin() as c:
+            upsert(c, m.companies, dict(id=padded_company, name='Padded Verify Employer', domain=''))
+        padded_source = upsert_company_job_source(self.store, company_id=padded_company,
+            provider='json_feed', tenant_identifier=padded_company,
+            career_url='https://padded.verify.example/careers',
+            public_api_url='https://padded.verify.example/jobs.json',
+            collection_strategy='PUBLIC_JSON', enabled=True,
+            discovered_automatically=True, confidence=.45)
+        with self.store.engine.begin() as c:
+            record_company_source_enrolled(c, padded_profile_id, padded_company, padded_source['id'])
+        record_company_domain(self.store, padded_company, 'padded.verify.example',
+            'VERIFIED_EXISTING_DOMAIN', ['Synthetic padded-profile authority'])
+        configure_monitoring(self.store, padded_source['id'], source_version(padded_source), 0, 3600)
+        with self.api() as client:
+            padded = client.post(f"/company-sources/{padded_source['id']}/verify", json={
+                'profile_id': padded_profile_id, 'source_version': source_version(padded_source),
+                'monitoring_revision': 1, 'request_id': 'padded-only'})
+            self.assertEqual(padded.status_code, 202, padded.text)
+            padded_operation_id = padded.json()['operation_id']
+            regular = client.post(f"/company-sources/{self.source['id']}/verify", json={
+                'profile_id': 'fixture', 'source_version': source_version(self.source),
+                'monitoring_revision': 1, 'request_id': 'regular-only'})
+            self.assertEqual(regular.status_code, 202, regular.text)
+            regular_operation_id = regular.json()['operation_id']
+            self.assertNotEqual(padded_operation_id, regular_operation_id)
+            with self.store.engine.connect() as c:
+                saved = c.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == padded_source['id'],
+                    m.audit.c.action == 'COMPANY_SOURCE_VERIFY_REQUEST').order_by(
+                    m.audit.c.timestamp)).scalars().all()
+                self.assertEqual([item['profile_id'] for item in saved], [padded_profile_id])
+                padded_operation = c.execute(select(m.operations).where(
+                    m.operations.c.id == padded_operation_id)).mappings().one()
+                self.assertEqual(padded_operation['params']['profile_ids'], [padded_profile_id])
+                self.assertEqual(padded_operation['params']['verification']['profile_id'], padded_profile_id)
+                audit_count = len(c.execute(select(m.audit.c.id)).all())
+                operation_count = len(c.execute(select(m.operations.c.id)).all())
+            padded_status = client.get(self.verify_path_for(
+                padded_profile_id, 'padded-only', padded_source['id']))
+            self.assertEqual(padded_status.status_code, 200, padded_status.text)
+            self.assertEqual(padded_status.json(), {'profile_id': padded_profile_id,
+                'source_id': padded_source['id'], 'request_id': 'padded-only',
+                'operation_id': padded_operation_id, 'operation_status': 'QUEUED',
+                'verification_status': None, 'error_category': None})
+            regular_status = client.get(self.verify_path_for(
+                'fixture', 'regular-only', self.source['id']))
+            self.assertEqual(regular_status.status_code, 200, regular_status.text)
+            self.assertEqual(regular_status.json(), {'profile_id': 'fixture',
+                'source_id': self.source['id'], 'request_id': 'regular-only',
+                'operation_id': regular_operation_id, 'operation_status': 'QUEUED',
+                'verification_status': None, 'error_category': None})
+            self.assertEqual(client.get(self.verify_path_for(
+                padded_profile_id, 'regular-only', padded_source['id'])).status_code, 404)
+            self.assertEqual(client.get(self.verify_path_for(
+                'fixture', 'padded-only', padded_source['id'])).status_code, 404)
+            with self.store.engine.connect() as c:
+                self.assertEqual(len(c.execute(select(m.audit.c.id)).all()), audit_count)
+                self.assertEqual(len(c.execute(select(m.operations.c.id)).all()), operation_count)
+            self.assertEqual(self.requests, [])
 
     def test_api_verify_queues_exact_request_and_get_is_read_only(self):
         with self.store.engine.connect() as c:

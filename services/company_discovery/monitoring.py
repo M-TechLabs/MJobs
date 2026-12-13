@@ -523,7 +523,8 @@ def _validate_verify_admission(row, source_id, operation_id):
     if (not isinstance(payload, dict) or set(payload) != keys or type(payload.get('version')) is not int
             or payload.get('version') != 1 or payload.get('company_source_id') != source_id
             or payload.get('operation_id') != operation_id or not isinstance(payload.get('profile_id'), str)
-            or not payload['profile_id'] or not isinstance(payload.get('request_id'), str)
+            or not payload['profile_id'].strip() or len(payload['profile_id']) > 128
+            or not isinstance(payload.get('request_id'), str)
             or not 1 <= len(payload['request_id']) <= 128
             or not isinstance(payload.get('source_version'), str) or len(payload['source_version']) != 64
             or any(ch not in '0123456789abcdef' for ch in payload['source_version'])
@@ -681,7 +682,7 @@ def queue_verify(store, source_id, profile_id, expected_source_version, monitori
     if (not isinstance(request_id, str) or not 1 <= len(request_id) <= 128
             or request_id != request_id.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in request_id)):
         raise ValueError('MONITOR_VERIFY_REQUEST_INVALID')
-    if not isinstance(profile_id, str) or not profile_id or profile_id != profile_id.strip():
+    if (not isinstance(profile_id, str) or not profile_id.strip() or len(profile_id) > 128):
         raise ValueError('MONITOR_PROFILE_REQUIRED')
     receipt_id = identity('company-source-verify-request-v1', source_id, profile_id, request_id)
     with store.engine.begin() as c:
@@ -997,7 +998,7 @@ def _read_verify_receipt(connection, operation, spec):
 
 def read_verify_status(store, profile_id, source_id, request_id):
     """Read one exact durable Verify request and result without scheduling or I/O."""
-    if (not isinstance(profile_id, str) or not profile_id
+    if (not isinstance(profile_id, str) or not profile_id.strip() or len(profile_id) > 128
             or not isinstance(source_id, str) or not source_id
             or not isinstance(request_id, str) or not 1 <= len(request_id) <= 128
             or request_id != request_id.strip()
