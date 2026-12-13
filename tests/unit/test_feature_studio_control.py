@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tools.feature_studio.control import StudioStore, plan, probe
-from tools.feature_studio.validate import STUDIO
+from tools.feature_studio.validate import MAX_SPEC_BYTES, STUDIO
 
 FIXTURE = json.loads((STUDIO / "specs" / "FS-TEST-001.json").read_text(encoding="utf-8"))
 
@@ -111,3 +111,46 @@ def test_dashboard_studio_endpoints_refuse_unauthenticated_writes(tmp_path, monk
         repeat=client.post("/api/feature-studio/specs",json=payload,headers={"X-MJobs-Launch-Token":options["token"]})
         assert repeat.json()["replayed"] is True
         assert len(client.get("/api/feature-studio/events").json()["events"])==1
+
+
+def test_dashboard_bounds_streamed_draft_bytes_and_accepts_exact_limit(tmp_path, monkeypatch):
+    from tools.feature_studio import control
+    monkeypatch.setattr(control,"DEFAULT_DB",tmp_path/"studio.db")
+    from tools.agent_dashboard import server
+    monkeypatch.setattr(server,"StudioStore",lambda: control.StudioStore(tmp_path/"studio.db"))
+    create_app=server.create_app
+    with TestClient(create_app(Path(__file__).resolve().parents[2],mission_instance=True)) as client:
+        token=client.get("/api/launcher/options").json()["token"]
+        headers={"X-MJobs-Launch-Token":token,"Content-Type":"application/json"}
+        payload={"spec":FIXTURE,"expected_revision":0,"idempotency_key":"bounded-12345678"}
+        raw=json.dumps(payload,separators=(",",":")).encode()
+        assert len(raw) < MAX_SPEC_BYTES
+        exact=raw+b" "*(MAX_SPEC_BYTES-len(raw))
+        assert len(exact)==MAX_SPEC_BYTES
+        accepted=client.post("/api/feature-studio/specs",content=exact,headers=headers)
+        assert accepted.status_code==200,accepted.text
+        too_large=client.post("/api/feature-studio/specs",content=exact+b" ",headers=headers)
+        assert too_large.status_code==413
+        assert "request size limit" in too_large.json()["detail"]
+
+
+def test_draft_body_limit_stops_on_synthetic_disconnect():
+    import asyncio
+    from tools.agent_dashboard.server import FeatureStudioBodyLimit
+
+    calls=[]
+    messages=iter([
+        {"type":"http.request","body":b'{"spec":{"title":"partial',"more_body":True},
+        {"type":"http.disconnect"},
+    ])
+    async def receive():
+        calls.append("receive")
+        return next(messages)
+    async def send(message):
+        calls.append(("send",message))
+    async def app(scope, receive, send):
+        calls.append("app")
+
+    scope={"type":"http","method":"POST","path":"/api/feature-studio/specs","headers":[]}
+    asyncio.run(FeatureStudioBodyLimit(app)(scope,receive,send))
+    assert calls==["receive","receive"]

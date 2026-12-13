@@ -29,7 +29,7 @@ from .development_activity import read_development_activity
 from .orchestrator_profile import read_orchestrator_profile
 from .published_acceptance import PublishedAcceptance, REFRESH_SECONDS, published_origin
 from tools.feature_studio.control import StudioStore, inventory as studio_inventory, probe as studio_probe, probe_remote as studio_probe_remote, plan as studio_plan
-from tools.feature_studio.validate import validate_spec
+from tools.feature_studio.validate import MAX_SPEC_BYTES, validate_spec
 
 
 
@@ -48,6 +48,60 @@ class StudioDraftRequest(BaseModel):
     spec: dict[str, Any]
     expected_revision: int | None = None
     idempotency_key: str = Field(min_length=8, max_length=128)
+
+
+class FeatureStudioBodyLimit:
+    """Reject oversized draft requests while receiving, before JSON buffering."""
+
+    def __init__(self, app, limit: int = MAX_SPEC_BYTES):
+        self.app = app
+        self.limit = limit
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("method") != "POST" or scope.get("path") != "/api/feature-studio/specs":
+            await self.app(scope, receive, send)
+            return
+        headers = {key.lower(): value for key, value in scope.get("headers", [])}
+        length = headers.get(b"content-length")
+        if length:
+            try:
+                if int(length) > self.limit:
+                    await self._too_large(scope, send)
+                    return
+            except ValueError:
+                await self._too_large(scope, send)
+                return
+        body = bytearray()
+        # Drain only through the first over-limit chunk, then reject without
+        # retaining any more request bytes.
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                # The body is incomplete; do not invoke FastAPI or persist a
+                # partially received draft after the client has gone away.
+                return
+            if message["type"] == "http.request":
+                chunk = message.get("body", b"")
+                if len(body) + len(chunk) > self.limit:
+                    await self._too_large(scope, send)
+                    return
+                body.extend(chunk)
+                if not message.get("more_body", False):
+                    break
+        sent = False
+        async def replay():
+            nonlocal sent
+            if sent:
+                return {"type": "http.request", "body": b"", "more_body": False}
+            sent = True
+            return {"type": "http.request", "body": bytes(body), "more_body": False}
+        await self.app(scope, replay, send)
+
+    async def _too_large(self, scope, send):
+        response = JSONResponse({"detail": "Feature Studio specification exceeds the request size limit."}, status_code=413)
+        async def no_receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await response(scope, no_receive, send)
 
 
 def create_app(root: Path | None = None, *, mission_instance: bool = False,
@@ -95,6 +149,7 @@ def create_app(root: Path | None = None, *, mission_instance: bool = False,
         TrustedHostMiddleware,
         allowed_hosts=["127.0.0.1", "localhost", "testserver"],
     )
+    app.add_middleware(FeatureStudioBodyLimit)
     @app.middleware("http")
     async def fresh_observations(request: Request, call_next):
         response = await call_next(request)

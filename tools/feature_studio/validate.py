@@ -13,6 +13,8 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 STUDIO = ROOT / "feature-studio"
+MAX_SPEC_BYTES = 256_000
+MAX_ERRORS = 50
 
 
 def check_against_schema(value: Any, schema: dict[str, Any], where: str = "$") -> list[str]:
@@ -27,6 +29,8 @@ def check_against_schema(value: Any, schema: dict[str, Any], where: str = "$") -
                      (expected == "integer" and isinstance(value, bool))):
         return errors + [f"{where}: expected {expected}"]
     if expected == "object":
+        if len(value) > schema.get("maxProperties", 100):
+            return [f"{where}: too many properties"]
         for key in schema.get("required", []):
             if key not in value:
                 errors.append(f"{where}.{key}: required")
@@ -36,13 +40,21 @@ def check_against_schema(value: Any, schema: dict[str, Any], where: str = "$") -
         for key, child in schema.get("properties", {}).items():
             if key in value:
                 errors += check_against_schema(value[key], child, f"{where}.{key}")
+                if len(errors) >= MAX_ERRORS:
+                    return errors[:MAX_ERRORS]
     elif expected == "array":
+        if len(value) > schema.get("maxItems", 100):
+            return [f"{where}: too many items"]
         if len(value) < schema.get("minItems", 0):
             errors.append(f"{where}: too few items")
         if "items" in schema:
             for index, item in enumerate(value):
                 errors += check_against_schema(item, schema["items"], f"{where}[{index}]")
+                if len(errors) >= MAX_ERRORS:
+                    return errors[:MAX_ERRORS]
     elif expected == "string":
+        if len(value) > schema.get("maxLength", 4096):
+            return [f"{where}: too long"]
         if len(value.strip()) < schema.get("minLength", 0):
             errors.append(f"{where}: too short")
         if "pattern" in schema and not re.fullmatch(schema["pattern"], value):
@@ -97,29 +109,38 @@ def validate_config(config: dict[str, Any]) -> list[str]:
     return errors
 
 
+def read_json_limited(path: Path) -> Any:
+    """Read one Feature Studio JSON document without buffering beyond its cap."""
+    with path.open("rb") as handle:
+        raw = handle.read(MAX_SPEC_BYTES + 1)
+    if len(raw) > MAX_SPEC_BYTES:
+        raise ValueError(f"JSON input exceeds {MAX_SPEC_BYTES} bytes")
+    return json.loads(raw.decode("utf-8"))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check Feature Studio specs (no GitHub writes)")
     parser.add_argument("--all", action="store_true", help="Validate all repository feature specs and pilot config")
     parser.add_argument("--spec", type=Path, help="Validate a single JSON spec")
     args = parser.parse_args()
-    schema = json.loads((STUDIO / "schema.v1.json").read_text(encoding="utf-8"))
+    schema = read_json_limited(STUDIO / "schema.v1.json")
     paths = sorted((STUDIO / "specs").glob("*.json")) if args.all or not args.spec else [args.spec]
     errors: list[str] = []
     for path in paths:
         try:
-            record = json.loads(path.read_text(encoding="utf-8"))
+            record = read_json_limited(path)
             found = validate_spec(record, schema)
         except (OSError, ValueError, TypeError) as exc:
-            found = [f"unable to parse specification: {exc}"]
+            found = ["unable to parse specification (input invalid or exceeds size limit)"]
         if found:
             errors.extend(f"{path}: {issue}" for issue in found)
         else:
             print(f"SCHEMA VALID (not feature acceptance): {path}")
     if args.all or not args.spec:
         try:
-            found = validate_config(json.loads((STUDIO / "config.json").read_text(encoding="utf-8")))
+            found = validate_config(read_json_limited(STUDIO / "config.json"))
         except (OSError, ValueError, TypeError) as exc:
-            found = [f"unable to parse config: {exc}"]
+            found = ["unable to parse config (input invalid or exceeds size limit)"]
         errors.extend(f"config: {issue}" for issue in found)
         if not found:
             print("PILOT CONFIG VALID (no deployment performed)")
