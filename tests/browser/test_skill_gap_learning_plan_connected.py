@@ -1,5 +1,6 @@
 """Synthetic connected Learning-tab coverage; no real provider is contacted."""
 from pathlib import Path
+import sys
 import tempfile
 import threading
 import time
@@ -11,6 +12,7 @@ from playwright.sync_api import expect, sync_playwright
 import uvicorn
 
 from apps.api.main import create_app
+from cli.ui_navigation import navigate_to_tab
 from fixtures.browser_ports import bound_browser_socket
 from packages.persistence import models as m
 from packages.persistence.store import Store
@@ -89,109 +91,131 @@ class SkillGapLearningPlanConnectedBrowserTests(unittest.TestCase):
 
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(headless=True)
-                    context = browser.new_context()
+                    context = None
+                    try:
+                        context = browser.new_context()
 
-                    def local_only(route):
-                        request = route.request
-                        parsed = urlsplit(request.url)
-                        if parsed.netloc != urlsplit(origin).netloc:
-                            external_requests.append(request.url)
-                            route.abort()
-                        elif (request.method == "POST" and parsed.path.startswith("/profiles/")
-                              and parsed.path.endswith("/skill-gap-heatmap/learning-plan")):
-                            plan_requests.append(request)
-                            route.continue_()
-                        elif request.method not in {"GET", "HEAD", "OPTIONS"}:
-                            unexpected_writes.append((request.method, parsed.path))
-                            route.abort()
-                        else:
-                            route.continue_()
+                        def local_only(route):
+                            request = route.request
+                            parsed = urlsplit(request.url)
+                            if parsed.netloc != urlsplit(origin).netloc:
+                                external_requests.append(request.url)
+                                route.abort()
+                            elif (request.method == "POST" and parsed.path.startswith("/profiles/")
+                                  and parsed.path.endswith("/skill-gap-heatmap/learning-plan")):
+                                plan_requests.append(request)
+                                route.continue_()
+                            elif request.method not in {"GET", "HEAD", "OPTIONS"}:
+                                unexpected_writes.append((request.method, parsed.path))
+                                route.abort()
+                            else:
+                                route.continue_()
 
-                    context.route("**/*", local_only)
-                    context.add_init_script("localStorage.setItem('mjobs-profile', 'fixture')")
-                    page = context.new_page()
-                    page.set_default_timeout(8000)
-                    page.goto(origin, wait_until="domcontentloaded")
-                    expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
-                    page.get_by_role("navigation", name="Main navigation").get_by_role(
-                        "button", name="Learning", exact=True).click()
-                    expect(page.get_by_role("heading", name="Skill gap heatmap", exact=True)).to_be_visible()
-                    expect(page.get_by_role("heading", name="Python", exact=True)).to_be_visible()
+                        context.route("**/*", local_only)
+                        context.add_init_script("localStorage.setItem('mjobs-profile', 'fixture')")
+                        page = context.new_page()
+                        page.set_default_timeout(8000)
+                        page.goto(origin, wait_until="domcontentloaded")
+                        expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                        navigate_to_tab(page, "Learning")
+                        expect(page.get_by_role("heading", name="Skill gap heatmap", exact=True)).to_be_visible()
+                        expect(page.get_by_role("heading", name="Python", exact=True)).to_be_visible()
 
-                    plan_region = page.get_by_role("region", name="AI learning plan", exact=True)
-                    generate = plan_region.get_by_role("button", name="Generate learning plan", exact=True)
-                    with page.expect_request(lambda request: request.method == "POST"
-                            and urlsplit(request.url).path == PLAN_PATH.format(profile_id="fixture")) as first:
-                        generate.click()
-                    self._assert_bound_request(first.value, "fixture", versions["fixture"])
-                    expect(plan_region.get_by_role(
-                        "list", name="Foundations learning skills", exact=True
-                    )).to_contain_text("Python")
+                        plan_region = page.get_by_role("region", name="AI learning plan", exact=True)
+                        generate = plan_region.get_by_role("button", name="Generate learning plan", exact=True)
+                        with page.expect_request(lambda request: request.method == "POST"
+                                and urlsplit(request.url).path == PLAN_PATH.format(profile_id="fixture")) as first:
+                            generate.click()
+                        self._assert_bound_request(first.value, "fixture", versions["fixture"])
+                        expect(plan_region.get_by_role(
+                            "list", name="Foundations learning skills", exact=True
+                        )).to_contain_text("Python")
 
-                    # Hold a second A response, switch to B, then release it and
-                    # prove that stale plan output cannot cross profile scope.
-                    with page.expect_request(lambda request: request.method == "POST"
-                            and urlsplit(request.url).path == PLAN_PATH.format(profile_id="fixture")) as held:
-                        generate.click()
-                    self._assert_bound_request(held.value, "fixture", versions["fixture"])
-                    active_profile = page.get_by_label("Active profile", exact=True)
-                    with page.expect_response(lambda response: urlsplit(response.url).path
-                            == "/profiles/other/skill-gap-heatmap"):
-                        active_profile.select_option("other")
-                    expect(active_profile).to_have_value("other")
-                    expect(page.get_by_role("heading", name="Go", exact=True)).to_be_visible()
-                    other_region = page.get_by_role("region", name="AI learning plan", exact=True)
-                    with page.expect_request(lambda request: request.method == "POST"
-                            and urlsplit(request.url).path == PLAN_PATH.format(profile_id="other")) as disabled:
-                        other_region.get_by_role(
-                            "button", name="Generate learning plan", exact=True).click()
-                    self._assert_bound_request(disabled.value, "other", versions["other"])
-                    expect(other_region.get_by_role("status")).to_contain_text("disabled")
-                    _SyntheticPlanRouter.release_second.set()
-                    self.assertTrue(_SyntheticPlanRouter.second_finished.wait(timeout=5))
-                    expect(other_region.get_by_role(
-                        "list", name="Foundations learning skills", exact=True
-                    )).to_have_count(0)
-                    expect(other_region.get_by_text("Python", exact=True)).to_have_count(0)
-                    expect(page.get_by_role("heading", name="Go", exact=True)).to_be_visible()
+                        # Hold a second A response, switch to B, then release it and
+                        # prove that stale plan output cannot cross profile scope.
+                        with page.expect_request(lambda request: request.method == "POST"
+                                and urlsplit(request.url).path == PLAN_PATH.format(profile_id="fixture")) as held:
+                            generate.click()
+                        self._assert_bound_request(held.value, "fixture", versions["fixture"])
+                        active_profile = page.get_by_label("Active profile", exact=True)
+                        with page.expect_response(lambda response: urlsplit(response.url).path
+                                == "/profiles/other/skill-gap-heatmap"):
+                            active_profile.select_option("other")
+                        expect(active_profile).to_have_value("other")
+                        expect(page.get_by_role("heading", name="Go", exact=True)).to_be_visible()
+                        other_region = page.get_by_role("region", name="AI learning plan", exact=True)
+                        with page.expect_request(lambda request: request.method == "POST"
+                                and urlsplit(request.url).path == PLAN_PATH.format(profile_id="other")) as disabled:
+                            other_region.get_by_role(
+                                "button", name="Generate learning plan", exact=True).click()
+                        self._assert_bound_request(disabled.value, "other", versions["other"])
+                        expect(other_region.get_by_role("status")).to_contain_text("disabled")
+                        _SyntheticPlanRouter.release_second.set()
+                        self.assertTrue(_SyntheticPlanRouter.second_finished.wait(timeout=5))
+                        expect(other_region.get_by_role(
+                            "list", name="Foundations learning skills", exact=True
+                        )).to_have_count(0)
+                        expect(other_region.get_by_text("Python", exact=True)).to_have_count(0)
+                        expect(page.get_by_role("heading", name="Go", exact=True)).to_be_visible()
 
-                    # B's synthetic provider failure must leave its heatmap intact.
-                    store.save_ai_task_settings("other", {
-                        "skill_gap_learning_plan": {
-                            "provider": "openai", "model": "synthetic-plan",
-                        },
-                    })
-                    active_profile.select_option("fixture")
-                    expect(page.get_by_role("heading", name="Python", exact=True)).to_be_visible()
-                    with page.expect_response(lambda response: urlsplit(response.url).path
-                            == "/profiles/other/skill-gap-heatmap"):
-                        active_profile.select_option("other")
-                    expect(page.get_by_role("heading", name="Go", exact=True)).to_be_visible()
-                    other_region = page.get_by_role("region", name="AI learning plan", exact=True)
-                    with page.expect_request(lambda request: request.method == "POST"
-                            and urlsplit(request.url).path == PLAN_PATH.format(profile_id="other")) as unavailable:
-                        other_region.get_by_role(
-                            "button", name="Generate learning plan", exact=True).click()
-                    self._assert_bound_request(unavailable.value, "other", versions["other"])
-                    expect(other_region.get_by_role("status")).to_contain_text("unavailable")
-                    expect(page.get_by_role("heading", name="Go", exact=True)).to_be_visible()
-                    self.assertEqual(len(plan_requests), 4)
-                    self.assertEqual(len(_SyntheticPlanRouter.calls), 3)
-                    self.assertNotIn("GO", _SyntheticPlanRouter.calls[0])
-                    self.assertNotIn("PYTHON", _SyntheticPlanRouter.calls[2])
-                    self.assertEqual(unexpected_writes, [])
-                    self.assertEqual(external_requests, [])
+                        # B's synthetic provider failure must leave its heatmap intact.
+                        store.save_ai_task_settings("other", {
+                            "skill_gap_learning_plan": {
+                                "provider": "openai", "model": "synthetic-plan",
+                            },
+                        })
+                        active_profile.select_option("fixture")
+                        expect(page.get_by_role("heading", name="Python", exact=True)).to_be_visible()
+                        with page.expect_response(lambda response: urlsplit(response.url).path
+                                == "/profiles/other/skill-gap-heatmap"):
+                            active_profile.select_option("other")
+                        expect(page.get_by_role("heading", name="Go", exact=True)).to_be_visible()
+                        other_region = page.get_by_role("region", name="AI learning plan", exact=True)
+                        with page.expect_request(lambda request: request.method == "POST"
+                                and urlsplit(request.url).path == PLAN_PATH.format(profile_id="other")) as unavailable:
+                            other_region.get_by_role(
+                                "button", name="Generate learning plan", exact=True).click()
+                        self._assert_bound_request(unavailable.value, "other", versions["other"])
+                        expect(other_region.get_by_role("status")).to_contain_text("unavailable")
+                        expect(page.get_by_role("heading", name="Go", exact=True)).to_be_visible()
+                        self.assertEqual(len(plan_requests), 4)
+                        self.assertEqual(len(_SyntheticPlanRouter.calls), 3)
+                        self.assertNotIn("GO", _SyntheticPlanRouter.calls[0])
+                        self.assertNotIn("PYTHON", _SyntheticPlanRouter.calls[2])
+                        self.assertEqual(unexpected_writes, [])
+                        self.assertEqual(external_requests, [])
+                    finally:
+                        primary = sys.exception()
+                        cleanup_errors = []
+                        for resource in (context, browser):
+                            if resource is not None:
+                                try:
+                                    resource.close()
+                                except BaseException as error:
+                                    cleanup_errors.append(error)
+                        if cleanup_errors:
+                            errors = ([primary] if primary is not None else []) + cleanup_errors
+                            raise BaseExceptionGroup(
+                                "Browser test and shutdown errors", errors,
+                            )
         finally:
             _SyntheticPlanRouter.release_second.set()
-            if context is not None:
-                context.close()
-            if browser is not None:
-                browser.close()
-            server.should_exit = True
-            thread.join(timeout=5)
-            sock.close()
-            store.engine.dispose()
-            directory.cleanup()
+            primary = sys.exception()
+            cleanup_errors = []
+            for cleanup in (
+                lambda: setattr(server, "should_exit", True),
+                lambda: thread.join(timeout=5),
+                sock.close,
+                store.engine.dispose,
+                directory.cleanup,
+            ):
+                try:
+                    cleanup()
+                except BaseException as error:
+                    cleanup_errors.append(error)
+            if cleanup_errors:
+                errors = ([primary] if primary is not None else []) + cleanup_errors
+                raise BaseExceptionGroup("Fixture and browser test cleanup errors", errors)
         self.assertFalse(thread.is_alive(), "Synthetic connected API did not stop")
 
     @staticmethod
