@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
   AICostFunnelView,
+  AIEvaluationUsageSummary,
   DEFAULT_COST_POLICY,
   validateCostPolicy,
   type AICostPolicyConfig,
@@ -105,5 +106,80 @@ describe('AICostFunnelView Component', () => {
     expect(html).toContain('max-doc-candidates');
     expect(html).toContain('save-funnel-policy-btn');
     expect(html).toContain('reset-funnel-policy-btn');
+  });
+});
+
+describe('AIEvaluationUsageSummary', () => {
+  it('distinguishes provider-reported complete zero usage from unknown usage', () => {
+    const zero = renderToStaticMarkup(<AIEvaluationUsageSummary usage={{
+      coverage: 'COMPLETED_EVALUATION_ATTEMPTS_ONLY', attempt_count: 1, sent_attempt_count: 1,
+      fallback_attempt_count: 0, prompt_tokens: 0, completion_tokens: 0,
+      token_provenance: 'COMPLETE', estimated_cost_usd: 0, cost_provenance: 'COMPLETE',
+    }} />);
+    expect(zero).toContain('Prompt tokens: 0');
+    expect(zero).toContain('Completion tokens: 0');
+    expect(zero).toContain('Estimated cost: $0.00');
+
+    const unknown = renderToStaticMarkup(<AIEvaluationUsageSummary usage={{
+      coverage: 'COMPLETED_EVALUATION_ATTEMPTS_ONLY', attempt_count: 1, sent_attempt_count: 1,
+      fallback_attempt_count: 0, prompt_tokens: null, completion_tokens: null,
+      token_provenance: 'INCOMPLETE', estimated_cost_usd: null, cost_provenance: 'INCOMPLETE',
+    }} />);
+    expect(unknown).toContain('Prompt tokens: unavailable');
+    expect(unknown).toContain('Completion tokens: unavailable');
+    expect(unknown).toContain('Estimated cost: unavailable');
+  });
+
+  it('renders complete per-run usage and keeps its completed-attempt scope visible', () => {
+    const html = renderToStaticMarkup(<AIEvaluationUsageSummary usage={{
+      coverage: 'COMPLETED_EVALUATION_ATTEMPTS_ONLY', attempt_count: 3,
+      sent_attempt_count: 2, fallback_attempt_count: 1,
+      prompt_tokens: 1200, completion_tokens: 300, token_provenance: 'COMPLETE',
+      estimated_cost_usd: 0.012345, cost_provenance: 'COMPLETE',
+    }} />);
+    expect(html).toContain('Per-run completed evaluation attempts: 3');
+    expect(html).toContain('Fallback attempts: 1');
+    expect(html).toContain('Prompt tokens: 1,200');
+    expect(html).toContain('Completion tokens: 300');
+    expect(html).toContain('$0.012345');
+  });
+
+  it('keeps incomplete measurements and legacy runs explicit', () => {
+    const incomplete = renderToStaticMarkup(<AIEvaluationUsageSummary usage={{
+      coverage: 'COMPLETED_EVALUATION_ATTEMPTS_ONLY', attempt_count: 2, sent_attempt_count: 1,
+      fallback_attempt_count: 0, prompt_tokens: null, completion_tokens: null,
+      token_provenance: 'INCOMPLETE', estimated_cost_usd: null, cost_provenance: 'INCOMPLETE',
+    }} />);
+    expect(incomplete).toContain('Per-run completed evaluation attempts: 2');
+    expect(incomplete).toContain('Prompt tokens: unavailable');
+    expect(incomplete).toContain('Completion tokens: unavailable');
+    expect(incomplete).toContain('Estimated cost: unavailable');
+
+    const legacy = renderToStaticMarkup(<AIEvaluationUsageSummary />);
+    expect(legacy).toContain('Per-run completed evaluation attempts: unavailable');
+    expect(legacy).toContain('Fallback attempts: unavailable');
+    expect(legacy).toContain('Prompt tokens: unavailable');
+  });
+
+  it('does not display malformed or unbounded values as measurements', () => {
+    const html = renderToStaticMarkup(<AIEvaluationUsageSummary usage={{
+      coverage: 'COMPLETED_EVALUATION_ATTEMPTS_ONLY', attempt_count: -1, fallback_attempt_count: 'many',
+      prompt_tokens: NaN, completion_tokens: 1.5, token_provenance: 'COMPLETE',
+      estimated_cost_usd: Infinity, cost_provenance: 'COMPLETE',
+    }} />);
+    expect(html).toContain('Per-run completed evaluation attempts: unavailable');
+    expect(html).toContain('Fallback attempts: unavailable');
+    expect(html).toContain('Prompt tokens: unavailable');
+    expect(html).toContain('Estimated cost: unavailable');
+  });
+
+  it('keeps usage with out-of-scope coverage unavailable', () => {
+    const html = renderToStaticMarkup(<AIEvaluationUsageSummary usage={{
+      coverage: 'WORKER_GLOBAL', attempt_count: 3, fallback_attempt_count: 1,
+      prompt_tokens: 100, completion_tokens: 50, token_provenance: 'COMPLETE',
+      estimated_cost_usd: 0.01, cost_provenance: 'COMPLETE',
+    }} />);
+    expect(html).toContain('Per-run completed evaluation attempts: unavailable');
+    expect(html).toContain('Estimated cost: unavailable');
   });
 });

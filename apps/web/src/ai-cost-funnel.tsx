@@ -30,6 +30,49 @@ export interface AICostFunnelProps {
   onResetDefaults?: () => void;
 }
 
+export interface AIEvaluationUsage {
+  coverage?: unknown;
+  attempt_count?: unknown;
+  sent_attempt_count?: unknown;
+  fallback_attempt_count?: unknown;
+  prompt_tokens?: unknown;
+  completion_tokens?: unknown;
+  token_provenance?: unknown;
+  estimated_cost_usd?: unknown;
+  cost_provenance?: unknown;
+}
+
+function nonnegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function validCost(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+export function AIEvaluationUsageSummary({ usage }: { usage?: AIEvaluationUsage | null }) {
+  const bounded = usage?.coverage === 'COMPLETED_EVALUATION_ATTEMPTS_ONLY';
+  const attempts = bounded && nonnegativeInteger(usage?.attempt_count) ? usage.attempt_count : null;
+  const fallbacks = bounded && nonnegativeInteger(usage?.fallback_attempt_count)
+    ? usage.fallback_attempt_count
+    : null;
+  const tokensComplete = bounded && usage?.token_provenance === 'COMPLETE'
+    && nonnegativeInteger(usage.prompt_tokens) && nonnegativeInteger(usage.completion_tokens);
+  const costComplete = bounded && usage?.cost_provenance === 'COMPLETE'
+    && validCost(usage.estimated_cost_usd);
+  const money = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 6 });
+
+  return (
+    <p aria-label="Evaluation attempt usage" className="muted">
+      Per-run completed evaluation attempts: {attempts === null ? 'unavailable' : attempts.toLocaleString()}
+      {' · '}Fallback attempts: {fallbacks === null ? 'unavailable' : fallbacks.toLocaleString()}
+      {' · '}Prompt tokens: {tokensComplete ? Number(usage.prompt_tokens).toLocaleString() : 'unavailable'}
+      {' · '}Completion tokens: {tokensComplete ? Number(usage.completion_tokens).toLocaleString() : 'unavailable'}
+      {' · '}Estimated cost: {costComplete ? money.format(Number(usage.estimated_cost_usd)) : 'unavailable'}
+    </p>
+  );
+}
+
 export const DEFAULT_COST_POLICY: AICostPolicyConfig = {
   minimumScore: 75,
   maxInputCandidates: 5000,

@@ -16,6 +16,19 @@ from cli.ui_navigation import navigate_to_tab
 
 class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
     def test_selection_stale_preview_worker_and_history_reload(self):
+        from services.ai.usage_receipt import capture_attempt
+
+        class ZeroUsageRouter(self.router):
+            def generate_structured(self, **kwargs):
+                result = super().generate_structured(**kwargs)
+                capture_attempt({
+                    'provider': 'synthetic', 'model': 'fixture', 'status': 'SUCCESS',
+                    'request_sent': True, 'prompt_tokens': 0, 'completion_tokens': 0,
+                    'estimated_cost': 0, 'cost_provenance': 'PRICE_TABLE_ESTIMATE',
+                })
+                return result
+
+        self.router = ZeroUsageRouter
         self.store.save_ai_cost_policy('fixture', {
             **self.store.ai_cost_policy('fixture'), 'max_document_candidates': 1})
         sock = bound_browser_socket()
@@ -83,11 +96,22 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                     with self.store.engine.begin() as c:
                         c.execute(update(m.search_profiles).where(m.search_profiles.c.id=='cloud').values(name='Changed after admission'))
                     self.assertEqual(self.run_worker(operation)['status'],'COMPLETED')
+                    saved_run = self.client.get('/profiles/fixture/ai-cost-plan/evaluations').json()['runs'][0]
+                    self.assertEqual(saved_run['usage']['attempt_count'], 1)
+                    self.assertEqual(saved_run['usage']['sent_attempt_count'], 1)
+                    self.assertEqual(saved_run['usage']['prompt_tokens'], 0)
+                    self.assertEqual(saved_run['usage']['completion_tokens'], 0)
+                    self.assertEqual(saved_run['usage']['estimated_cost_usd'], 0.0)
+                    self.assertEqual(saved_run['usage']['token_provenance'], 'COMPLETE')
+                    self.assertEqual(saved_run['usage']['cost_provenance'], 'COMPLETE')
                     page.reload(wait_until='domcontentloaded')
                     navigate_to_tab(page, "AI Settings")
                     history=page.get_by_role('region',name='AI evaluation history',exact=True)
                     expect(history).to_contain_text('Cloud revised')
                     expect(history).to_contain_text('Cloud engineer')
+                    expect(history).to_contain_text('Per-run completed evaluation attempts: 1')
+                    expect(history).to_contain_text('Fallback attempts: 0')
+                    expect(history).to_contain_text('Prompt tokens: 0 · Completion tokens: 0 · Estimated cost: $0.00')
                     expect(history).not_to_contain_text('Changed after admission')
                     history.get_by_text('Why this candidate was selected',exact=True).click()
                     expect(history).to_contain_text('ai_intensity: 95')
@@ -121,6 +145,7 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                     expect(history.get_by_role('button', name='Prepare reviewed documents', exact=True)).to_have_count(0)
                     page.locator('#active-profile').select_option('other')
                     expect(history).to_contain_text('No saved AI evaluations for this profile')
+                    expect(history).not_to_contain_text('Per-run completed evaluation attempts: 1')
                     self.assertEqual(len(self.calls), 1)
                     page.locator('#active-profile').select_option('fixture')
                     panel.get_by_label('AI candidate search',exact=True).select_option('')
