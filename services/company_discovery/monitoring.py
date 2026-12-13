@@ -233,7 +233,16 @@ def _insert_replacement_source(connection, proposal):
         m.company_sources.c.id == source_id).with_for_update()).mappings().one())
 
 
-_JSON_MIGRATION_PREDECESSORS = (('rss', 'RSS'), ('structured_html', 'PUBLIC_HTML'))
+_JSON_MIGRATION_TRANSITIONS = frozenset({
+    (('rss', 'RSS'), ('json_feed', 'PUBLIC_JSON')),
+    (('structured_html', 'PUBLIC_HTML'), ('json_feed', 'PUBLIC_JSON')),
+})
+
+
+def _json_migration_transition_allowed(previous_provider, previous_strategy,
+                                       provider, strategy):
+    """Share exact predecessor/successor eligibility across discovery and approval."""
+    return ((previous_provider, previous_strategy), (provider, strategy)) in _JSON_MIGRATION_TRANSITIONS
 
 
 def approve_source_migration(store, proposal_id, proposal_digest, *, expected_source_id,
@@ -317,7 +326,9 @@ def approve_source_migration(store, proposal_id, proposal_digest, *, expected_so
                 or source_version(old) != expected_source_version
                 or proposal.get('source_version') != expected_source_version):
             raise ValueError('MONITOR_REPLACEMENT_SOURCE_STALE')
-        if ((old['provider'], old['collection_strategy']) not in _JSON_MIGRATION_PREDECESSORS
+        if (not _json_migration_transition_allowed(
+                    old['provider'], old['collection_strategy'],
+                    proposal.get('provider'), proposal.get('proposed_collection_strategy'))
                 or proposal.get('previous_collection_strategy') != old['collection_strategy']
                 or proposal.get('previous_provider') != old['provider']
                 or proposal.get('previous_company_id') != old['company_id']

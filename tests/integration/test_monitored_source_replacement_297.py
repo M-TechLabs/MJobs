@@ -240,25 +240,11 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         self.assertEqual(payload["identity_authorization"], "VERIFIED_DOMAIN_MATCH")
         self.assertEqual(payload["monitoring_operation_id"], rediscovery_id)
         self.assertEqual(payload["monitoring_revision"], 1)
-        self.assertIs(payload["consent_ready"], True)
-        self.assertEqual(payload["proposal_version"], 1)
-        self.assertEqual(payload["proposal_state"], "PENDING")
-        self.assertEqual(payload["source_version"], source_version(
-            self._source(self.store, self.primary_source["id"])))
-        self.assertEqual(payload["monitoring_operation_attempt"], 1)
-        self.assertEqual(payload["verified_company_id"], self.primary_company)
-        self.assertEqual(payload["verified_tenant"], self.primary_company)
-        self.assertEqual(payload["verified_origin"], self.primary_origin)
-        self.assertEqual(payload["validated_feed_final_url"], self.primary_origin + "/jobs-v2.json")
-        self.assertEqual(payload["validated_feed_content_type"], "application/feed+json")
-        feed_bytes = (
-            b'{"version":"https://jsonfeed.org/version/1.1","items":['
-            b'{"id":"v2-role","title":"Replacement Engineer",'
-            b'"url":"https://monitored.example/jobs/v2-role",'
-            b'"content_text":"Python services"}]}'
-        )
-        self.assertEqual(payload["validated_feed_sha256"], hashlib.sha256(feed_bytes).hexdigest())
+        self.assertNotIn("consent_ready", payload)
+        self.assertNotIn("proposal_state", payload)
+        self.assertNotIn("monitoring_operation_attempt", payload)
         self.assertNotIn("response_body", payload)
+        self.assertEqual(self._source(self.store, self.primary_source["id"]), self.primary_source)
 
         self._assert_no_effect_after_reopen()
 
@@ -700,6 +686,206 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         self._approve_migration_from_cli(
             source_id, proposal_id, proposal, rediscovery_id,
             original_source, old_job, old_observation)
+
+    def test_json_to_json_rediscovery_stays_review_only_without_source_mutation(self):
+        """Unsupported JSON predecessor rotations remain review-only and fail closed."""
+        seeded_source_ids = [self.primary_source["id"], self.sibling_source["id"]]
+        with self.store.engine.begin() as connection:
+            connection.execute(delete(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id.in_(seeded_source_ids)))
+            connection.execute(delete(m.company_sources).where(
+                m.company_sources.c.id.in_(seeded_source_ids)))
+
+        record_company_domain(
+            self.store, self.primary_company, "monitored.example",
+            "VERIFIED_EXISTING_DOMAIN", ["verified-official-domain"],
+        )
+        candidate = {
+            "company_name": "Monitored Employer",
+            "company_website": self.primary_origin + "/",
+            "reason": "USER_ADDED_COMPANY",
+        }
+        initial_pages = {
+            "/robots.txt": "User-agent: *\nAllow: /",
+            "/": '<html><head><title>Monitored Employer</title></head>'
+                '<body><a href="/careers">Careers</a></body></html>',
+            "/careers": (
+                '<link rel="alternate" type="application/feed+json" href="/jobs-v1.json">'
+            ),
+        }
+        absent_career_paths = {
+            "/sitemap.xml", "/jobs", "/careers/jobs", "/jobs/search",
+            "/work-with-us", "/join-us", "/join-our-team", "/employment",
+            "/opportunities",
+        }
+        old_feed = (
+            '{"version":"https://jsonfeed.org/version/1.1","items":['
+            '{"id":"json-v1-role","title":"Historical JSON Engineer",'
+            '"url":"https://monitored.example/jobs/json-v1-role",'
+            '"content_text":"Python services"}]}'
+        )
+
+        def initial_discovery_fetch(url, _deadline):
+            request = httpx.Request("GET", url)
+            if request.url.host != "monitored.example":
+                self.fail(f"JSON source enrollment escaped its synthetic origin: {url}")
+            if request.url.path in absent_career_paths:
+                return httpx.Response(404, request=request)
+            if request.url.path == "/jobs-v1.json":
+                return httpx.Response(200, text=old_feed,
+                    headers={"content-type": "application/feed+json"}, request=request)
+            if request.url.path == "/jobs/json-v1-role":
+                return httpx.Response(200, text="<html>Historical role</html>",
+                    headers={"content-type": "text/html"}, request=request)
+            body = initial_pages.get(request.url.path)
+            if body is None:
+                self.fail(f"unexpected JSON source enrollment request: {url}")
+            content_type = ("text/plain" if request.url.path == "/robots.txt"
+                            else "text/html; charset=utf-8")
+            return httpx.Response(200, text=body, headers={"content-type": content_type},
+                                  request=request)
+
+        queued = queue_company_discovery(
+            self.store, candidate, "USER_ADDED_COMPANY", profile_id="fixture", public=True)
+        result = self._run_with_fetch(queued["operation_id"], initial_discovery_fetch)
+        self.assertEqual(result["status"], "COMPLETED", result)
+        with self.store.engine.connect() as connection:
+            source_rows = [dict(row) for row in connection.execute(
+                select(m.company_sources).where(
+                    m.company_sources.c.company_id == self.primary_company,
+                )
+            ).mappings()]
+            self.assertEqual(connection.execute(
+                select(m.company_source_monitoring)
+            ).all(), [])
+        self.assertEqual(len(source_rows), 1)
+        source_id = source_rows[0]["id"]
+        self.assertEqual(source_rows[0]["provider"], "json_feed")
+        self.assertEqual(source_rows[0]["collection_strategy"], "PUBLIC_JSON")
+        self.assertEqual(source_rows[0]["endpoint"], self.primary_origin + "/jobs-v1.json")
+
+        initial_schedule = schedule_company_sources(
+            self.store, at=datetime.now(timezone.utc) + timedelta(days=2))["scheduled"]
+        self.assertEqual([row["source_id"] for row in initial_schedule], [source_id])
+
+        def old_refresh_fetch(url, _deadline):
+            request = httpx.Request("GET", url)
+            if request.url.path == "/robots.txt":
+                text = "User-agent: *\nAllow: /"
+            elif request.url.path == "/careers":
+                text = initial_pages["/careers"]
+            elif request.url.path == "/jobs-v1.json":
+                response = httpx.Response(200, text=old_feed,
+                    headers={"content-type": "application/feed+json"}, request=request)
+                return response
+            elif request.url.path == "/jobs/json-v1-role":
+                text = "<html>Historical role</html>"
+            else:
+                self.fail(f"unexpected request during JSON source refresh: {url}")
+            return httpx.Response(200, text=text, headers={"content-type": "text/html; charset=utf-8"},
+                                  request=request)
+
+        old_refresh = self._run_with_fetch(
+            initial_schedule[0]["operation_id"], old_refresh_fetch)
+        self.assertEqual(old_refresh["status"], "COMPLETED", old_refresh)
+        original_source = self._source(self.store, source_id)
+        original_monitor = self._monitor(self.store, source_id)
+        with self.store.engine.connect() as connection:
+            old_job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.requisition == "json-v1-role")).mappings().one())
+            old_observation = connection.execute(select(m.source_quality_observations).where(
+                m.source_quality_observations.c.company_source_id == source_id,
+                m.source_quality_observations.c.succeeded.is_(True),
+            ).order_by(m.source_quality_observations.c.observed_at.desc())).mappings().first()
+        self.assertIsNotNone(old_observation)
+        old_observation = dict(old_observation)
+
+        changed_careers_html = (
+            '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == source_id
+            ).values(next_due=(datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()))
+        broken_schedule = schedule_company_sources(self.store)["scheduled"]
+        self.assertEqual([row["source_id"] for row in broken_schedule], [source_id])
+        broken_requests = []
+
+        def changed_json_refresh_fetch(url, _deadline):
+            broken_requests.append(url)
+            request = httpx.Request("GET", url)
+            if request.url.path == "/robots.txt":
+                text = "User-agent: *\nAllow: /"
+            elif request.url.path == "/careers":
+                text = changed_careers_html
+            else:
+                self.fail(f"refresh fetched an unadvertised JSON successor: {url}")
+            return httpx.Response(200, text=text, request=request)
+
+        broken = self._run_with_fetch(
+            broken_schedule[0]["operation_id"], changed_json_refresh_fetch)
+        self.assertEqual(broken["status"], "BLOCKED", broken)
+        self.assertTrue(all("/jobs-v2.json" not in url for url in broken_requests))
+        monitor = self._monitor(self.store, source_id)
+        self.assertEqual(monitor["status"], "REDISCOVERY_REQUIRED")
+        self.assertEqual(monitor["source_snapshot"], original_monitor["source_snapshot"])
+        self.assertEqual(monitor["revision"], original_monitor["revision"])
+        rediscovery_id = monitor["rediscovery_operation_id"]
+        self.assertIsNotNone(rediscovery_id)
+
+        rediscovery = self._run_with_fetch(
+            rediscovery_id, self._v2_rediscovery_fetch(changed_careers_html))
+        self.assertEqual(rediscovery["status"], "BLOCKED", rediscovery)
+        operation = self._operation(self.store, rediscovery_id)
+        self.assertEqual(operation["state"], "BLOCKED")
+        self.assertEqual(operation["error"], "COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED")
+        receipt = self._migration_audits(self.store, source_id)
+        self.assertEqual(len(receipt), 1)
+        proposal_id, payload = receipt[0]["id"], receipt[0]["payload"]
+        self.assertEqual(payload["previous_provider"], "json_feed")
+        self.assertEqual(payload["provider"], "json_feed")
+        self.assertEqual(payload["endpoint"], self.primary_origin + "/jobs-v2.json")
+        self.assertNotIn("consent_ready", payload)
+        self.assertNotIn("proposal_state", payload)
+        self.assertEqual(self._source(self.store, source_id), original_source)
+
+        list_out, list_err = StringIO(), StringIO()
+        with patch.dict(os.environ, self.env):
+            list_rc = migration_cli_main(
+                ["list", "--limit", "10"], output=list_out, errors=list_err)
+        self.assertEqual(list_rc, 0, list_err.getvalue())
+        self.assertEqual(json.loads(list_out.getvalue())["proposals"], [])
+        typed_prompts = []
+        approve_out, approve_err = StringIO(), StringIO()
+        with patch.dict(os.environ, self.env):
+            approve_rc = migration_cli_main([
+                "approve", "--source-id", source_id,
+                "--source-version", source_version(original_source),
+                "--proposal-id", proposal_id,
+                "--proposal-sha256", "0" * 64,
+                "--monitoring-revision", str(monitor["revision"]),
+                "--operation-id", rediscovery_id,
+                "--operation-attempt", str(operation["attempt_count"]),
+            ], input_fn=lambda prompt: typed_prompts.append(prompt) or f"approve {proposal_id}",
+                output=approve_out, errors=approve_err)
+        self.assertEqual(approve_rc, 2)
+        self.assertIn("MIGRATION_PROPOSAL_NOT_APPROVABLE", approve_err.getvalue())
+        self.assertEqual(typed_prompts, [])
+
+        self.store.engine.dispose()
+        self.store = Store(self.url)
+        self.assertEqual(self._source(self.store, source_id), original_source)
+        final_monitor = self._monitor(self.store, source_id)
+        self.assertEqual(final_monitor["status"], "REDISCOVERY_REQUIRED")
+        for key in ("poll_interval", "request_timeout", "rate_limit", "concurrency",
+                    "jitter_seconds", "source_snapshot", "revision"):
+            self.assertEqual(final_monitor[key], original_monitor[key])
+        with self.store.engine.connect() as connection:
+            self.assertEqual(dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == old_job["id"])).mappings().one()), old_job)
+            self.assertEqual(dict(connection.execute(select(m.source_quality_observations).where(
+                m.source_quality_observations.c.id == old_observation["id"]
+            )).mappings().one()), old_observation)
 
     def test_unverified_domain_does_not_claim_authorization_in_migration_review(self):
         careers_html = (
