@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from sqlalchemy import create_engine, select
 
@@ -13,6 +14,7 @@ from services.ai.shared_admission import AdmissionLimitScope, SharedAdmissionRej
 from services.ai.shared_admission_store import (
     SQLAlchemySharedAdmissionAuthority, _lease_scopes, _leases, _rates,
 )
+import services.ai.shared_admission_store as admission_store
 
 
 LIMITS = (AdmissionLimitScope("workspace", 1, 2), AdmissionLimitScope("provider", 1, 1))
@@ -72,6 +74,66 @@ class SQLiteSharedAdmissionTests(unittest.TestCase):
         recovered.release()
         with self.assertRaises(SharedAdmissionUnavailableError):
             lease.release()
+
+    def test_expired_dispatched_owner_stays_admitted_until_owner_finalizes(self):
+        # Two independent engines model separate processes sharing one ledger.
+        other_engine = create_engine(
+            "sqlite:///" + str(Path(self.directory.name) / "admission.sqlite3"),
+            connect_args={"timeout": 5},
+        )
+        other_authority = SQLAlchemySharedAdmissionAuthority(other_engine)
+        now = [120.0]
+        try:
+            with patch.object(admission_store, "_database_time", side_effect=lambda _c: now[0]):
+                owner = self.authority.acquire(workspace_id="workspace-fixture", provider="openai",
+                    owner_token="dispatched-owner", timeout_seconds=0, lease_seconds=5,
+                    limits=LIMITS, rate_window_seconds=5, cancellation_event=None)
+                owner.mark_dispatched()
+
+                # An expired pre-dispatch reservation is recoverable and refunds
+                # its reserved rate token.
+                pre_dispatch = self.authority.acquire(workspace_id="pre-dispatch-workspace", provider="ollama",
+                    owner_token="pre-dispatch-owner", timeout_seconds=0, lease_seconds=5,
+                    limits=LIMITS, rate_window_seconds=5, cancellation_event=None)
+                now[0] = 126.0
+                replacement = other_authority.acquire(workspace_id="pre-dispatch-workspace", provider="ollama",
+                    owner_token="replacement-owner", timeout_seconds=0, lease_seconds=5,
+                    limits=LIMITS, rate_window_seconds=5, cancellation_event=None)
+                replacement.release()
+
+                # The rotated rate window does not prove that remote work ended.
+                with self.assertRaises(SharedAdmissionRejected) as caught:
+                    other_authority.acquire(workspace_id="workspace-fixture", provider="openai",
+                        owner_token="blocked-owner", timeout_seconds=0, lease_seconds=5,
+                        limits=LIMITS, rate_window_seconds=5, cancellation_event=None)
+                self.assertEqual(caught.exception.kind, "concurrency")
+
+                # Only the exact dispatched owner can finalize after expiry;
+                # the consumed rate count remains consumed in its original window.
+                stale = type(owner)(other_engine, "wrong-owner")
+                with self.assertRaises(SharedAdmissionUnavailableError):
+                    stale.release()
+                owner.release()
+                with self.assertRaises(SharedAdmissionUnavailableError):
+                    stale.release()
+                after_finalize = other_authority.acquire(workspace_id="workspace-fixture", provider="openai",
+                    owner_token="after-finalize-owner", timeout_seconds=0, lease_seconds=5,
+                    limits=LIMITS, rate_window_seconds=5, cancellation_event=None)
+                after_finalize.release()
+
+                with self.engine.connect() as connection:
+                    dispatched_scopes = connection.execute(select(_lease_scopes.c.scope_key).where(
+                        _lease_scopes.c.owner_token == "dispatched-owner")).scalars().all()
+                    old_rate = connection.execute(select(_rates).where(
+                        _rates.c.scope_key.in_(dispatched_scopes), _rates.c.window_id == 24
+                    )).mappings().all()
+                self.assertEqual(len(old_rate), 2)
+                self.assertTrue(all(row["reserved"] == 0 for row in old_rate))
+                self.assertTrue(all(row["dispatched"] == 1 for row in old_rate))
+                with self.assertRaises(SharedAdmissionUnavailableError):
+                    pre_dispatch.release()
+        finally:
+            other_engine.dispose()
 
     def test_owner_tokens_are_never_reusable(self):
         lease = self.acquire("unique-owner")

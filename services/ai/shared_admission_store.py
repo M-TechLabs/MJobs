@@ -13,7 +13,7 @@ import math
 import time
 from typing import Any
 
-from sqlalchemy import Column, Float, Integer, MetaData, String, Table, func, insert, select, update
+from sqlalchemy import Column, Float, Integer, MetaData, String, Table, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -149,8 +149,10 @@ class SQLAlchemySharedAdmissionAuthority:
             for limit, key in resolved:
                 active = connection.execute(select(func.count()).select_from(_lease_scopes.join(
                     _leases, _lease_scopes.c.owner_token == _leases.c.owner_token)).where(
-                    _lease_scopes.c.scope_key == key, _leases.c.state.in_(("active", "dispatched")),
-                    _leases.c.expires_at > now)).scalar_one()
+                    _lease_scopes.c.scope_key == key,
+                    or_(_leases.c.state == "dispatched",
+                        (_leases.c.state == "active") & (_leases.c.expires_at > now))
+                )).scalar_one()
                 if active >= limit.concurrency_limit:
                     raise _ConcurrencyFull(active, limit.concurrency_limit)
             scoped_windows = []
@@ -185,7 +187,12 @@ class SQLAlchemySharedAdmissionAuthority:
         expired = connection.execute(select(_leases.c.owner_token).select_from(
             _leases.join(_lease_scopes, _leases.c.owner_token == _lease_scopes.c.owner_token)
         ).where(_lease_scopes.c.scope_key.in_(scope_keys),
-                _leases.c.state.in_(("active", "dispatched")),
+                # A dispatched transport may still be running after its
+                # admission lease expires. A crash therefore fails closed:
+                # only pre-dispatch reservations are recoverable by time, and
+                # dispatched work needs owner-fenced completion. Any operator
+                # disposition is a separate workflow, not inferred here.
+                _leases.c.state == "active",
                 _leases.c.expires_at <= now).with_for_update(of=_leases)).scalars().all()
         expired = tuple(dict.fromkeys(expired))
         for token in expired:
@@ -226,7 +233,7 @@ class SQLAlchemyAdmissionLease:
                 _leases.c.owner_token == self.owner_token).with_for_update()).mappings().one_or_none()
             allowed_states = {"active", "dispatched"} if not dispatch else {"active"}
             if (lease is None or lease["state"] not in allowed_states
-                    or lease["expires_at"] <= now):
+                    or (lease["state"] == "active" and lease["expires_at"] <= now)):
                 raise SharedAdmissionUnavailableError()
             rows = connection.execute(select(_lease_scopes).where(
                 _lease_scopes.c.owner_token == self.owner_token).order_by(
