@@ -3,13 +3,13 @@ import base64
 import hashlib
 import json
 from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 from sqlalchemy.engine import Connection
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
+from services.documents.private_storage import create_private_directory
 from services.data_export import (
     DataExportError,
     export_applications_csv,
@@ -17,11 +17,12 @@ from services.data_export import (
     export_profile_backup,
     export_profile_json,
 )
+from tests.integration.private_storage_fixture import PrivateTemporaryDirectory
 
 
 class DataExportTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="mjobs-export-test-")
+        self.temporary = PrivateTemporaryDirectory(prefix="mjobs-export-test-")
         database = Path(self.temporary.name) / "export.db"
         self.output_dir = Path(self.temporary.name) / "output"
         self.output_dir.mkdir()
@@ -112,7 +113,7 @@ class DataExportTests(unittest.TestCase):
         generated.write_bytes(b"generated resume bytes")
         uploads = self.output_dir / "uploads"
         # Match the private originals created by the upload service.
-        uploads.mkdir(mode=0o700)
+        create_private_directory(uploads)
         (uploads / "upload-a.pdf").write_bytes(b"uploaded pdf bytes")
         (uploads / "upload-a.pdf").chmod(0o600)
 
