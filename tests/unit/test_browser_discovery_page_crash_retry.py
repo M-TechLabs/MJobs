@@ -7,6 +7,8 @@ browser fixture: it never starts Chromium, reads a network resource or writes a
 database. Retry-plan assertions use the production durable policy directly.
 """
 from contextlib import contextmanager
+import json
+import os
 from types import SimpleNamespace
 import sys
 import unittest
@@ -17,6 +19,7 @@ from services.discovery.sources.browser import (
     BROWSER_PAGE_CRASH_CODE, MAX_DOCUMENT_BYTES, BrowserCollection,
 )
 from services.discovery.sources.errors import SourceError
+from services.discovery.sources.registry import source_adapter
 from workers.operations import (
     MAX_ATTEMPTS, OperationCancelled, OperationTimedOut,
 )
@@ -59,11 +62,16 @@ class _Route:
 
 class _Page:
     def __init__(self, *, fire_crash=False, error=None, deny_route=False,
-                 on_supported=True, content=None):
+                 on_supported=True, content=None, authorized_routes=False,
+                 paginate=False):
         self.fire_crash = fire_crash
         self.error = error
         self.deny_route = deny_route
         self.content_value = content or "<html>synthetic page</html>"
+        self.authorized_routes = authorized_routes
+        self.paginate = paginate
+        self.goto_count = 0
+        self.url = None
         self.context = None
         self.events = []
         self.handlers = {}
@@ -81,6 +89,8 @@ class _Page:
         pass
 
     def goto(self, url, **_kwargs):
+        self.goto_count += 1
+        self.url = url
         if self.fire_crash:
             handler = self.handlers.get("crash")
             if handler is None:
@@ -94,6 +104,10 @@ class _Page:
             route = _Route(url)
             self.context.route_handler(route)
             self.context.routes.append((route.request.url, route.action))
+        elif self.authorized_routes:
+            route = _Route(url)
+            self.context.route_handler(route)
+            self.context.routes.append((route.request.url, route.action))
         if self.error is not None:
             raise self.error
         return SimpleNamespace(status=200)
@@ -102,7 +116,23 @@ class _Page:
         return self.content_value
 
     def locator(self, selector):
+        if self.paginate:
+            return _PageLocator(self, selector)
         raise AssertionError(f"Unexpected product selector: {selector}")
+
+
+class _PageLocator:
+    def __init__(self, page, selector):
+        self.page, self.selector = page, selector
+
+    def all_text_contents(self):
+        return []
+
+    def count(self):
+        return 1 if self.page.goto_count == 1 else 0
+
+    def get_attribute(self, _name, timeout=None):
+        return "/page2"
 
 
 class _Context:
@@ -197,6 +227,107 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
             {"kind": kind, "params": params or {}, "attempt_count": attempt},
             failure, STAMP,
         )
+
+    def test_configured_rate_limit_paces_admission_and_respects_deadline(self):
+        clock = {"now": 0.0}
+
+        def sleep(seconds):
+            clock["now"] += seconds
+
+        check = _Check()
+        check.remaining_seconds = lambda: max(0.0, 10.0 - clock["now"])
+        source = BrowserCollection("fixture", check=check, trusted_origin=ORIGIN,
+                                  rate_limit=60)
+        with patch("services.discovery.sources.browser.time.monotonic",
+                   side_effect=lambda: clock["now"]), patch(
+                       "services.discovery.sources.browser.time.sleep", side_effect=sleep):
+            source._wait_for_rate_limit()
+            source._wait_for_rate_limit()
+
+        self.assertGreaterEqual(clock["now"], 1.0)
+        self.assertEqual(source.rate_limit, 60)
+
+        check.remaining_seconds = lambda: 0.0
+        with patch("services.discovery.sources.browser.time.monotonic",
+                   side_effect=lambda: clock["now"]):
+            with self.assertRaises(SourceError) as failure:
+                source._wait_for_rate_limit()
+        self.assertEqual(failure.exception.code, "SOURCE_TIME_LIMIT")
+
+    def test_real_route_admission_paces_pages_and_rejects_foreign_before_pacing(self):
+        clock = {"now": 0.0}
+        check = _Check()
+        check.remaining_seconds = lambda: max(0.0, 10.0 - clock["now"])
+        source = BrowserCollection("fixture", check=check, trusted_origin=ORIGIN,
+                                  rate_limit=60)
+        page = _Page(authorized_routes=True, paginate=True)
+        context = _Context(page)
+        browser = _Browser(context)
+        fetch_times = []
+
+        def sleep(seconds):
+            clock["now"] += seconds
+
+        def fetch(url):
+            fetch_times.append((url, clock["now"]))
+            return b"<html>synthetic</html>", "text/html"
+
+        with patch("playwright.sync_api.sync_playwright",
+                   side_effect=lambda: _fixture_playwright(_Playwright(browser))), \
+             patch.object(source, "_fetch_document", side_effect=fetch), \
+             patch("services.discovery.sources.browser.time.monotonic",
+                   side_effect=lambda: clock["now"]), \
+             patch("services.discovery.sources.browser.time.sleep", side_effect=sleep):
+            batch = source.search()
+
+        self.assertEqual([item[0] for item in fetch_times], [ORIGIN + "/", ORIGIN + "/page2"])
+        self.assertGreaterEqual(fetch_times[1][1] - fetch_times[0][1], 1.0)
+        self.assertEqual(context.routes, [(ORIGIN + "/", "fulfill"),
+                                          (ORIGIN + "/page2", "fulfill")])
+        self.assertTrue(batch.complete_inventory)
+
+        denied_source = BrowserCollection("fixture", check=_Check(), trusted_origin=ORIGIN,
+                                          rate_limit=60)
+        denied_page = _Page(deny_route=True)
+        denied_context = _Context(denied_page)
+        denied_browser = _Browser(denied_context)
+        admitted = []
+        fetched = []
+        with patch("playwright.sync_api.sync_playwright",
+                   side_effect=lambda: _fixture_playwright(_Playwright(denied_browser))), \
+             patch.object(denied_source, "_wait_for_rate_limit",
+                          side_effect=lambda: admitted.append(True)), \
+             patch.object(denied_source, "_fetch_document",
+                          side_effect=lambda _url: fetched.append(True)):
+            with self.assertRaises(SourceError) as failure:
+                denied_source.search()
+
+        self.assertEqual(failure.exception.code, "SOURCE_REDIRECT_BLOCKED")
+        self.assertEqual(denied_context.routes,
+                         [("https://outside.invalid/tracker", "abort")])
+        self.assertEqual(admitted, [])
+        self.assertEqual(fetched, [])
+
+    def test_registry_passes_persisted_browser_rate_limit(self):
+        with patch.dict(os.environ, {
+                "MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({"fixture": ORIGIN})}):
+            source = source_adapter({
+                "provider": "browser", "tenant": "fixture", "rate_limit": 7,
+            }, check=_Check())
+
+        self.assertIsInstance(source, BrowserCollection)
+        self.assertEqual(source.rate_limit, 7)
+
+    def test_configured_rate_limit_wait_preserves_cancellation(self):
+        check = _Check()
+        source = BrowserCollection("fixture", check=check, trusted_origin=ORIGIN,
+                                  rate_limit=1)
+        with patch("services.discovery.sources.browser.time.monotonic", side_effect=(0.0, 0.0)), \
+             patch("services.discovery.sources.browser.time.sleep",
+                   side_effect=OperationCancelled()):
+            source._wait_for_rate_limit()
+            with self.assertRaises(OperationCancelled):
+                source._wait_for_rate_limit()
 
     def test_typed_crash_event_becomes_bounded_transient_even_behind_generic_error(self):
         page = _Page(

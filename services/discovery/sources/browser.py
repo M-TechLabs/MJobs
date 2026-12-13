@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 from urllib.parse import urlsplit
 
@@ -34,6 +35,7 @@ _MAX_ITEMS_PER_PAGE = 100
 _MAX_TOTAL_ITEMS = 10_000
 MAX_ROUTED_REQUESTS = 128
 _STREAM_CHUNK_BYTES = 64 * 1024
+_RATE_LIMIT_POLL_SECONDS = .05
 # Only an observed Playwright page-crash event maps to this canonical transient
 # code. It is already accepted by the bounded read-only worker retry policy; a
 # new uncategorized code would be withheld by the collection boundary.
@@ -159,14 +161,19 @@ class BrowserCollection:
     """Configured JSON-LD browser source; no caller-controlled browser surface."""
 
     def __init__(self, tenant: str, *, check=None, trusted_origin: str | None = None,
-                 request_timeout: int = 10):
+                 request_timeout: int = 10, rate_limit: int = 60):
         if not isinstance(tenant, str) or not _TENANT.fullmatch(tenant):
             raise SourceError("SOURCE_INVALID_TENANT")
         if type(request_timeout) is not int or not 2 <= request_timeout <= 60:
             raise SourceError("SOURCE_INVALID_REQUEST_TIMEOUT")
+        if type(rate_limit) is not int or not 1 <= rate_limit <= 600:
+            raise SourceError("SOURCE_INVALID_RATE_LIMIT")
         self.tenant = tenant.casefold()
         self.check = check or (lambda: None)
         self.request_timeout = request_timeout
+        self.rate_limit = rate_limit
+        self._rate_limit_lock = threading.Lock()
+        self._last_request = None
         self.origin = _origin(trusted_origin) if trusted_origin is not None else _configured_origin(tenant)
         self.status = "NOT_CHECKED"
 
@@ -176,6 +183,29 @@ class BrowserCollection:
 
     def health(self):
         return self.status
+
+    def _wait_for_rate_limit(self):
+        """Admit each permitted document request under the configured source cap."""
+        interval = 60.0 / self.rate_limit
+        while True:
+            self.check()
+            with self._rate_limit_lock:
+                now = time.monotonic()
+                wait = (0 if self._last_request is None else
+                        self._last_request + interval - now)
+                if wait <= 0:
+                    self._last_request = now
+                    return
+            remaining = getattr(self.check, "remaining_seconds", None)
+            if callable(remaining):
+                budget = remaining()
+                if budget <= 0:
+                    self.check()
+                    raise SourceError("SOURCE_TIME_LIMIT")
+                sleep_for = min(wait, _RATE_LIMIT_POLL_SECONDS, budget)
+            else:
+                sleep_for = min(wait, _RATE_LIMIT_POLL_SECONDS)
+            time.sleep(sleep_for)
 
     def _fetch_document(self, url: str) -> tuple[bytes, str]:
         """Read one already-origin-checked document with byte and time ceilings."""
@@ -325,6 +355,7 @@ class BrowserCollection:
                         # The page permit is one-use and is consumed before source I/O.
                         fetch_permit_url = None
                         try:
+                            self._wait_for_rate_limit()
                             body, media_type = self._fetch_document(request_url)
                             route.fulfill(
                                 status=200,

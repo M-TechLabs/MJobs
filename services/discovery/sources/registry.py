@@ -38,6 +38,7 @@ def _browser_factory(source, *, transport=None, check=None):
     return BrowserCollection(
         source.get("tenant"), check=check,
         request_timeout=source.get("request_timeout", 10),
+        rate_limit=source.get("rate_limit", 60),
     )
 
 
