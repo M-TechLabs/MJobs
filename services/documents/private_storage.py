@@ -432,6 +432,112 @@ def require_private_file_descriptor(descriptor: int) -> None:
         raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE") from None
 
 
+def require_private_file_path(path: str | Path, *, expected_root: str | Path) -> None:
+    """Check a regular file on a no-follow handle confined to its admitted root."""
+    if os.name != "nt":
+        return
+    try:
+        _require_private_file_path_windows(path, expected_root=expected_root)
+    except PrivateStorageError:
+        raise
+    except Exception:
+        raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE") from None
+
+
+def _final_child_matches(parent_final: str, component: str, child_final: str) -> bool:
+    expected = parent_final.rstrip("\\") + "\\" + component
+    return child_final.casefold() == expected.casefold()
+
+
+def _require_private_file_path_windows(path: str | Path, *, expected_root: str | Path) -> None:
+    """Verify each path component and the file on the same no-follow handles."""
+    _, kernel, wintypes = _win32()
+    create_file = kernel.CreateFileW
+    create_file.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                            wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                            wintypes.HANDLE]
+    create_file.restype = wintypes.HANDLE
+    invalid = ctypes.c_void_p(-1).value
+    handles = []
+
+    def open_component(target: Path, *, directory: bool,
+                       check_acl: bool = False) -> tuple[object, str]:
+        flags = 0x00200000 | (0x02000000 if directory else 0)
+        handle = create_file(str(target), 0x00020080, 0x7, None, 3, flags, None)
+        handle_value = getattr(handle, "value", handle)
+        if handle_value is None or handle_value == invalid:
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        handles.append(handle)
+        class ATTRIBUTE_TAG_INFO(ctypes.Structure):
+            _fields_ = [("attributes", wintypes.DWORD), ("tag", wintypes.DWORD)]
+        info = ATTRIBUTE_TAG_INFO()
+        get_info = kernel.GetFileInformationByHandleEx
+        get_info.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID,
+                             wintypes.DWORD]
+        get_info.restype = wintypes.BOOL
+        if not get_info(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        if (bool(info.attributes & 0x10) != directory
+                or info.attributes & 0x400):
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        get_type = kernel.GetFileType
+        get_type.argtypes = [wintypes.HANDLE]
+        get_type.restype = wintypes.DWORD
+        if get_type(handle) != 1:  # FILE_TYPE_DISK
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        get_final = kernel.GetFinalPathNameByHandleW
+        get_final.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD,
+                              wintypes.DWORD]
+        get_final.restype = wintypes.DWORD
+        buffer = ctypes.create_unicode_buffer(32768)
+        length = get_final(handle, buffer, len(buffer), 0x2)
+        if length == 0 or length >= len(buffer):
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        if check_acl:
+            _check_acl(handle, directory=directory)
+        return handle, buffer.value.rstrip("\\")
+
+    try:
+        target = Path(path).absolute()
+        root = Path(expected_root).absolute()
+        relative = target.relative_to(root)
+        if (not root.anchor or not relative.parts
+                or any(part in ("", ".", "..") for part in relative.parts)):
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+
+        current = Path(root.anchor)
+        _, final_path = open_component(current, directory=True)
+        for part in root.parts[1:]:
+            current = current / part
+            _, child_final = open_component(current, directory=True)
+            if not _final_child_matches(final_path, str(part), child_final):
+                raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+            final_path = child_final
+
+        trusted_root_final = final_path
+        for part in relative.parts[:-1]:
+            current = current / part
+            _, child_final = open_component(current, directory=True)
+            if (not _final_child_matches(final_path, str(part), child_final)
+                    or not child_final.casefold().startswith(
+                        (trusted_root_final.rstrip("\\") + "\\").casefold())):
+                raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+            final_path = child_final
+
+        current = current / relative.parts[-1]
+        handle, file_final = open_component(current, directory=False, check_acl=True)
+        if (not _final_child_matches(final_path, str(relative.parts[-1]), file_final)
+                or not file_final.casefold().startswith(
+                    (trusted_root_final.rstrip("\\") + "\\").casefold())):
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+    finally:
+        close_handle = kernel.CloseHandle
+        close_handle.argtypes = [wintypes.HANDLE]
+        close_handle.restype = wintypes.BOOL
+        for handle in reversed(handles):
+            close_handle(handle)
+
+
 def _require_private_file_descriptor_windows(descriptor: int) -> None:
     import msvcrt
 

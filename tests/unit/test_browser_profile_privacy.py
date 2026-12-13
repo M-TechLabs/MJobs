@@ -26,6 +26,15 @@ class BrowserProfilePrivacyTests(unittest.TestCase):
         selection.write_text(json.dumps({"schema_version": 1, "name": name}), encoding="utf-8")
         return selection
 
+    def test_opened_cookie_handle_path_must_match_exact_parent_and_leaf(self):
+        from services.documents.private_storage import _final_child_matches
+
+        parent = r"\\?\Volume{fixture}\app\browser-profile\Default\Network"
+        self.assertTrue(_final_child_matches(parent, "Cookies", parent + r"\Cookies"))
+        self.assertTrue(_final_child_matches(parent, "Cookies", parent + r"\cookies"))
+        self.assertFalse(_final_child_matches(parent, "Cookies", parent + r"\Cookies-copy"))
+        self.assertFalse(_final_child_matches(parent, "Cookies", parent + r"\outside\Cookies"))
+
     @unittest.skipUnless(os.name == "posix", "POSIX directory-mode admission")
     def test_fresh_default_and_named_directories_are_private_under_open_umask(self):
         for label in ("default", "review"):
@@ -103,6 +112,46 @@ class BrowserProfilePrivacyTests(unittest.TestCase):
                     self.assertFalse((root / "browser-profile-selection.json").exists())
         finally:
             temporary.cleanup()
+
+    @unittest.skipUnless(os.name == "nt", "Windows cookie-file ACL admission")
+    def test_windows_inherited_cookie_file_and_supported_legacy_locations_are_admitted(self):
+        from services.documents.private_storage import create_private_directory
+
+        for label in ("default", "review"):
+            root = self.application(f"windows-cookie-{label}")
+            with self.subTest(label=label), patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": label}):
+                profile = browser_profile_path(root, initialize=True)
+                layouts = (("Default", "Network", "Cookies"), ("Default", "Cookies"))
+                for parts in layouts:
+                    candidate = profile.joinpath(*parts)
+                    with self.subTest(layout=parts):
+                        directory = profile
+                        for component in parts[:-1]:
+                            directory = directory / component
+                            create_private_directory(directory)
+                        candidate.write_bytes(b"")
+                        self.assertEqual(browser_profile_path(root), profile)
+
+                # SQLite may leave bounded sidecars beside the active cookie database.
+                for suffix in ("-journal", "-shm", "-wal"):
+                    (profile / "Default" / "Network" / f"Cookies{suffix}").write_bytes(b"")
+                self.assertEqual(browser_profile_path(root), profile)
+
+    @unittest.skipUnless(os.name == "nt", "Windows file-handle confinement")
+    def test_windows_cookie_file_handle_must_stay_under_the_admitted_profile(self):
+        from services.documents.private_storage import (
+            PrivateStorageError, create_private_directory, require_private_file_path,
+        )
+
+        profile = self.root / "profile-root"
+        outside = self.root / "outside-cookie-root"
+        create_private_directory(profile)
+        create_private_directory(outside)
+        cookie = outside / "Cookies"
+        cookie.write_bytes(b"")
+        with self.assertRaisesRegex(PrivateStorageError,
+                                    "^DOCUMENT_STORAGE_NOT_PRIVATE$"):
+            require_private_file_path(cookie, expected_root=profile)
 
     @unittest.skipUnless(os.name == "posix", "POSIX directory-mode admission")
     def test_pinned_session_checks_parent_and_selected_directory_without_repair(self):

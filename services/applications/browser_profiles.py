@@ -16,11 +16,23 @@ from services.documents.private_storage import (
     PrivateStorageError,
     create_private_directory,
     require_private_directory,
+    require_private_file_path,
 )
 
 
 _NAME = re.compile(r"[a-z][a-z0-9-]{0,31}\Z")
 _SELECTION = "browser-profile-selection.json"
+_COOKIE_DATABASES = (
+    # Playwright passes this selected directory as Chromium's user-data-dir;
+    # Chromium's default profile is Default. The first path is current, the
+    # second is the legacy pre-Network layout. MJobs default and named legacy
+    # selections each pass their selected directory as the same user-data-dir.
+    # No --profile-directory is supplied; Chromium may retain another internal
+    # last-used profile. This deliberately guards only the known Default paths.
+    ("Default", "Network", "Cookies"),
+    ("Default", "Cookies"),
+)
+_COOKIE_DATABASE_SUFFIXES = ("", "-journal", "-shm", "-wal")
 _RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
              *(f"lpt{i}" for i in range(1, 10))}
 
@@ -108,6 +120,38 @@ def _profile_directory(path: Path, *, initialize: bool = False) -> bool:
     return True
 
 
+def _check_cookie_database_acls(path: Path) -> None:
+    """Refuse existing Windows Chromium cookie databases with broad ACLs."""
+    if os.name != "nt":
+        return
+    # If Chromium's default profile directories already exist, they control
+    # creation and replacement of the cookie store even before its DB exists.
+    for parts in (("Default",), ("Default", "Network")):
+        directory = path.joinpath(*parts)
+        _unalias(directory)
+        try:
+            directory.lstat()
+        except FileNotFoundError:
+            continue
+        _profile_directory(directory)
+    for parts in _COOKIE_DATABASES:
+        database = path.joinpath(*parts)
+        for suffix in _COOKIE_DATABASE_SUFFIXES:
+            candidate = database.with_name(database.name + suffix)
+            _unalias(candidate)
+            try:
+                metadata = candidate.lstat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(metadata.st_mode):
+                raise ValueError("BROWSER_PROFILE_UNSAFE")
+            try:
+                require_private_file_path(candidate, expected_root=path)
+            except PrivateStorageError:
+                raise ValueError("BROWSER_PROFILE_UNSAFE") from None
+            _unalias(candidate)
+
+
 def browser_profile_path(application_root: Path, *, initialize: bool = False) -> Path:
     """Resolve a pinned selection; initialize only before an authorized launch.
 
@@ -148,6 +192,7 @@ def browser_profile_path(application_root: Path, *, initialize: bool = False) ->
         _profile_directory(profile_root, initialize=initialize)
         if profile != profile_root:
             _profile_directory(profile, initialize=initialize)
+        _check_cookie_database_acls(profile)
         return profile
     except OSError:
         # OS errors can contain private local paths. Consumers already handle
