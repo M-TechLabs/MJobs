@@ -69,8 +69,19 @@ describe('skill gap heatmap', () => {
     expect(noJobs).toContain('No scored jobs to summarize');
     expect(noSkills).toContain('No recurring skill requirements found');
     expect(noSkills).toContain('3 scored jobs examined');
-    expect(noJobs).toContain('Requirements metadata is missing or unclassifiable for 1 job.');
+    expect(noJobs).not.toContain('Requirements metadata is missing or unclassifiable');
     expect(noSkills).toContain('Requirements metadata is missing or unclassifiable for 1 job.');
+  });
+
+  it('bounds the incomplete metadata count to jobs examined', () => {
+    const html = renderToStaticMarkup(<SkillGapHeatmap status="ready" data={{
+      ...sample,
+      jobs_examined: 2,
+      unknown_requirements_job_count: 9,
+      skills: [],
+    }} />);
+
+    expect(html).toContain('Requirements metadata is missing or unclassifiable for 2 jobs.');
   });
 
   it('separates unknown posting metadata from missing approved evidence and labels user reports', () => {
