@@ -22,6 +22,14 @@ def upgrade():
             "fk_source_candidate_review_integration_observation",
             "source_quality_observations", ["integration_observation_id"], ["id"],
         )
+    op.create_index(
+        "ix_source_candidates_integration_observation_id",
+        "source_candidates", ["integration_observation_id"],
+    )
+    op.create_index(
+        "ix_source_candidate_reviews_integration_observation_id",
+        "source_candidate_reviews", ["integration_observation_id"],
+    )
 
 
 def downgrade():
@@ -35,6 +43,14 @@ def downgrade():
         raise RuntimeError(
             "Refusing to discard source-candidate integration evidence links"
         )
+    op.drop_index(
+        "ix_source_candidate_reviews_integration_observation_id",
+        table_name="source_candidate_reviews",
+    )
+    op.drop_index(
+        "ix_source_candidates_integration_observation_id",
+        table_name="source_candidates",
+    )
     with op.batch_alter_table("source_candidate_reviews") as batch:
         batch.drop_constraint(
             "fk_source_candidate_review_integration_observation", type_="foreignkey",

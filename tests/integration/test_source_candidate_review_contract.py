@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import MetaData, Table, create_engine, select, text
+from sqlalchemy import MetaData, Table, create_engine, inspect, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 from fastapi.testclient import TestClient
@@ -320,6 +320,19 @@ class SourceCandidateReviewApiContractTests(unittest.TestCase):
             self.assertEqual(evidence["configured_source_id"], source_id)
             self.assertIsNone(evidence["company_source_id"])
 
+        candidate_before = next(row for row in self.client.get(
+            "/source-candidates", params={"profile_id": "fixture"},
+        ).json()["candidates"] if row["id"] == candidate_id)
+        self.assertFalse(candidate_before["collection_enabled"])
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.job_sources).where(
+                m.job_sources.c.id == source_id,
+            ).values(enabled=False))
+        with self.store.engine.connect() as connection:
+            self.assertFalse(connection.execute(select(m.job_sources.c.enabled).where(
+                m.job_sources.c.id == source_id,
+            )).scalar_one())
+
         url = f"/profiles/fixture/source-candidates/{candidate_id}/evaluation"
         queued = self.client.put(url, json=self._review_payload(
             "INTEGRATION_QUEUED", "configured-source-queue",
@@ -333,7 +346,12 @@ class SourceCandidateReviewApiContractTests(unittest.TestCase):
         self.assertEqual(integrated.json()["candidate"]["state"], "INTEGRATED")
         self.assertEqual(integrated.json()["candidate"]["integration_observation_id"], evidence_id)
         self.assertEqual(integrated.json()["evaluation"]["integration_observation_id"], evidence_id)
-        self.assertFalse(integrated.json()["candidate"]["collection_enabled"])
+        self.assertEqual(integrated.json()["candidate"]["collection_enabled"],
+                         candidate_before["collection_enabled"])
+        with self.store.engine.connect() as connection:
+            self.assertFalse(connection.execute(select(m.job_sources.c.enabled).where(
+                m.job_sources.c.id == source_id,
+            )).scalar_one())
 
 
 class SourceCandidateIntegrationEvidenceMigrationTests(unittest.TestCase):
@@ -369,6 +387,21 @@ class SourceCandidateIntegrationEvidenceMigrationTests(unittest.TestCase):
                             capabilities_limits_note="Unknown", expected_value_maintenance_note="Unknown",
                             integration_issue=77, reviewed_at="2026-12-01T00:00:00Z"))
                     command.upgrade(config, "head")
+                    index_columns = {
+                        table: {index["name"]: index["column_names"]
+                                for index in inspect(engine).get_indexes(table)}
+                        for table in ("source_candidates", "source_candidate_reviews")
+                    }
+                    self.assertEqual(
+                        index_columns["source_candidates"].get(
+                            "ix_source_candidates_integration_observation_id"),
+                        ["integration_observation_id"],
+                    )
+                    self.assertEqual(
+                        index_columns["source_candidate_reviews"].get(
+                            "ix_source_candidate_reviews_integration_observation_id"),
+                        ["integration_observation_id"],
+                    )
                     with engine.connect() as connection:
                         legacy_candidate = connection.execute(select(m.source_candidates).where(
                             m.source_candidates.c.id == "legacy-candidate",
@@ -413,6 +446,24 @@ class SourceCandidateIntegrationEvidenceMigrationTests(unittest.TestCase):
                         self.assertEqual(connection.execute(select(
                             m.source_candidate_reviews.c.integration_observation_id,
                         )).scalar_one(), "durable-evidence")
+                    with engine.begin() as connection:
+                        connection.execute(m.source_candidates.update().values(
+                            integration_observation_id=None))
+                        connection.execute(m.source_candidate_reviews.update().values(
+                            integration_observation_id=None))
+                    command.downgrade(config, "20261210ss01")
+                    remaining_indexes = {
+                        table: {index["name"] for index in inspect(engine).get_indexes(table)}
+                        for table in ("source_candidates", "source_candidate_reviews")
+                    }
+                    self.assertNotIn(
+                        "ix_source_candidates_integration_observation_id",
+                        remaining_indexes["source_candidates"],
+                    )
+                    self.assertNotIn(
+                        "ix_source_candidate_reviews_integration_observation_id",
+                        remaining_indexes["source_candidate_reviews"],
+                    )
             finally:
                 engine.dispose()
 

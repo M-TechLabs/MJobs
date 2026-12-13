@@ -401,6 +401,8 @@ source_candidates = table(
 )
 Index("ix_source_candidates_profile_state", source_candidates.c.profile_id,
       source_candidates.c.state, source_candidates.c.last_seen_at)
+Index("ix_source_candidates_integration_observation_id",
+      source_candidates.c.integration_observation_id)
 source_candidate_observations = table(
     "source_candidate_observations",
     Column("candidate_id", ForeignKey("source_candidates.id", ondelete="CASCADE"), nullable=False),
@@ -454,6 +456,8 @@ source_candidate_reviews = table(
 )
 Index("ix_source_candidate_reviews_candidate_time", source_candidate_reviews.c.candidate_id,
       source_candidate_reviews.c.reviewed_at)
+Index("ix_source_candidate_reviews_integration_observation_id",
+      source_candidate_reviews.c.integration_observation_id)
 company_discovery_requests = table(
     "company_discovery_requests",
     Column("company_id", ForeignKey("companies.id"), nullable=False),
