@@ -449,11 +449,12 @@ def execute_operation(operation_id, *, registry_module=None,
                 if fixture_native and (operation_mode != "FIXTURE" or not params.get("discovery_request_id")):
                     raise FixtureOperationDisabled()
                 if params.get("monitoring_source_id") or params.get("discovery_request_id"):
+                    if params.get("monitoring_source_id"):
+                        from services.company_discovery.monitoring import authorize_rediscovery
                     cancellation_check = check
                     def check():
                         cancellation_check()
                         if params.get("monitoring_source_id"):
-                            from services.company_discovery.monitoring import authorize_rediscovery
                             authorize_rediscovery(store, operation)
                         if params.get("discovery_request_id"):
                             return authorize_discovery_request(store, operation)
