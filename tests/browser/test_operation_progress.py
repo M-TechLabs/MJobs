@@ -1,22 +1,28 @@
 """Connected browser proof for safe, durable operation progress in Activity."""
 from pathlib import Path
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+import json
 import os
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from urllib.parse import urlsplit
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
 from playwright.sync_api import expect, sync_playwright
-from sqlalchemy import update
+from sqlalchemy import select, update
 import uvicorn
 
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from tests.browser.test_agent_browser_run_budget_403 import (
+    build_jsonld_posting_html, start_loopback_collection_fixture,
+)
 from tests.integration.test_spine import PROFILE
 from services.discovery.sources.collect import configure_source
 from services.operations.progress import record_operation_progress
@@ -31,6 +37,77 @@ ROOT = Path(__file__).resolve().parents[2]
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
                      "Build apps/web before browser acceptance")
 class OperationProgressBrowserTests(unittest.TestCase):
+    @contextmanager
+    def _mounted_uvicorn(self, store, root):
+        sock = bound_browser_socket()
+        thread = None
+        server = None
+        try:
+            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+            app = create_app(
+                store, "http://127.0.0.1:1", root,
+                "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
+            )
+            server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+            thread.start()
+            deadline = time.monotonic() + 10
+            while not server.started:
+                if not thread.is_alive() or time.monotonic() > deadline:
+                    self.fail("Isolated operation-progress API did not start")
+                time.sleep(0.02)
+            yield origin
+        finally:
+            if server is not None:
+                server.should_exit = True
+            if thread is not None and thread.ident is not None:
+                thread.join(timeout=10)
+            sock.close()
+            if thread is not None:
+                self.assertFalse(thread.is_alive(), "Operation-progress API server did not stop")
+
+    @contextmanager
+    def _mounted_browser(self, origin, *, init_script=None):
+        expected = urlsplit(origin)
+        external_requests = []
+        websocket_requests = []
+        captured_requests = []
+        page_errors = []
+        with sync_playwright() as playwright, ExitStack() as browser_cleanup:
+            browser = playwright.chromium.launch(headless=True)
+            browser_cleanup.callback(browser.close)
+            context = browser.new_context()
+            browser_cleanup.callback(context.close)
+
+            def fail_closed_route(route):
+                parsed = urlsplit(route.request.url)
+                if (parsed.scheme, parsed.netloc) != (expected.scheme, expected.netloc):
+                    external_requests.append(route.request.url)
+                    route.abort()
+                else:
+                    route.continue_()
+
+            def block_websocket(web_socket):
+                websocket_requests.append(web_socket.url)
+                web_socket.close(code=1008, reason="mounted UI fail-closed guard")
+
+            context.route("**/*", fail_closed_route)
+            context.route_web_socket("**/*", block_websocket)
+            if init_script:
+                context.add_init_script(init_script)
+            page = context.new_page()
+            browser_cleanup.callback(page.close)
+            page.set_default_timeout(10000)
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.on("request", lambda req: captured_requests.append((req.method, req.url)))
+            yield SimpleNamespace(
+                page=page,
+                external_requests=external_requests,
+                websocket_requests=websocket_requests,
+                captured_requests=captured_requests,
+                page_errors=page_errors,
+            )
+
     def test_saved_progress_is_safe_profile_scoped_and_survives_reload(self):
         with tempfile.TemporaryDirectory(prefix="mjobs-operation-progress-browser-") as directory:
             root = Path(directory)
@@ -73,67 +150,38 @@ class OperationProgressBrowserTests(unittest.TestCase):
                 connection.execute(update(m.operations).where(
                     m.operations.c.id == operation_id).values(error=private_error))
 
-            sock = bound_browser_socket()
-            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
-            app = create_app(store, "http://127.0.0.1:1", root,
-                             "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
-            server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
-            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-            external_requests = []
             progress_get_requests = []
-            page_errors = []
+            init_script = """
+                (() => {
+                  const NativeEventSource = window.EventSource;
+                  window.__mjobsTargetOperationId = null;
+                  window.EventSource = class extends NativeEventSource {
+                    constructor(...args) {
+                      super(...args);
+                      this.addEventListener('open', () => {
+                        document.documentElement.dataset.mjobsProgressSseOpened = 'true';
+                      });
+                      this.addEventListener('message', event => {
+                        try {
+                          const payload = JSON.parse(event.data);
+                          const operation = payload.operations.find(item =>
+                            item.operation_id === window.__mjobsTargetOperationId);
+                          if (!operation) return;
+                          const root = document.documentElement;
+                          root.dataset.mjobsProgressSseOperation = operation.operation_id;
+                          root.dataset.mjobsProgressSseState = operation.state;
+                          root.dataset.mjobsProgressSseStep = operation.current_step || '';
+                          root.dataset.mjobsProgressSsePercent = String(operation.progress ?? '');
+                        } catch { }
+                      });
+                    }
+                  };
+                })();
+            """
             try:
-                thread.start()
-                deadline = time.monotonic() + 10
-                while not server.started:
-                    if not thread.is_alive() or time.monotonic() > deadline:
-                        self.fail("Isolated operation-progress API did not start")
-                    time.sleep(0.02)
-
-                with sync_playwright() as playwright, ExitStack() as browser_cleanup:
-                    browser = playwright.chromium.launch(headless=True)
-                    context = browser.new_context()
-                    browser_cleanup.callback(browser.close)
-                    browser_cleanup.callback(context.close)
-
-                    def local_only(route):
-                        if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
-                            external_requests.append(route.request.url)
-                            route.abort()
-                        else:
-                            route.continue_()
-
-                    context.route("**/*", local_only)
-                    context.add_init_script("""
-                        (() => {
-                          const NativeEventSource = window.EventSource;
-                          window.__mjobsTargetOperationId = null;
-                          window.EventSource = class extends NativeEventSource {
-                            constructor(...args) {
-                              super(...args);
-                              this.addEventListener('open', () => {
-                                document.documentElement.dataset.mjobsProgressSseOpened = 'true';
-                              });
-                              this.addEventListener('message', event => {
-                                try {
-                                  const payload = JSON.parse(event.data);
-                                  const operation = payload.operations.find(item =>
-                                    item.operation_id === window.__mjobsTargetOperationId);
-                                  if (!operation) return;
-                                  const root = document.documentElement;
-                                  root.dataset.mjobsProgressSseOperation = operation.operation_id;
-                                  root.dataset.mjobsProgressSseState = operation.state;
-                                  root.dataset.mjobsProgressSseStep = operation.current_step || '';
-                                  root.dataset.mjobsProgressSsePercent = String(operation.progress ?? '');
-                                } catch { }
-                              });
-                            }
-                          };
-                        })();
-                    """)
-                    page = context.new_page()
-                    page.set_default_timeout(10000)
-                    page.on("pageerror", lambda error: page_errors.append(str(error)))
+                with self._mounted_uvicorn(store, root) as origin, \
+                        self._mounted_browser(origin, init_script=init_script) as mounted:
+                    page = mounted.page
                     page.on("request", lambda request: progress_get_requests.append(request.url)
                             if request.method == "GET" and urlsplit(request.url).path ==
                             "/profiles/fixture/operations/progress" else None)
@@ -365,14 +413,260 @@ class OperationProgressBrowserTests(unittest.TestCase):
                         self.assertNotIn(operation_id, other_response.text())
                     finally:
                         other_response.dispose()
-                    self.assertEqual(external_requests, [])
-                    self.assertEqual(page_errors, [])
+                    self.assertEqual(mounted.external_requests, [])
+                    self.assertEqual(mounted.page_errors, [])
             finally:
-                server.should_exit = True
-                thread.join(timeout=10)
-                sock.close()
                 store.engine.dispose()
-                self.assertFalse(thread.is_alive(), "Operation-progress API server did not stop")
+
+    def _assert_mounted_budget_cards(self, panel, primary_profile, fixture_origin):
+        cards = panel.get_by_role("article", name="Discovery operation", exact=True)
+        expect(cards).to_have_count(2)
+        expected_cards = (
+            ("Collection finished with validated results", "Operation status: Completed",
+             "Current step: Completed", "100%", "Pages collected: 2 of 2", "Observed results: 2"),
+            ("Collection stopped at its page limit", "Operation status: Blocked",
+             "Current step: Finalizing", None, "Pages collected: 1 of 1", None),
+        )
+        for summary_text, status_label, step_text, percent_text, pages_text, observed_text in expected_cards:
+            card = cards.filter(has_text=summary_text)
+            expect(card).to_have_count(1)
+            expect(card).to_be_visible()
+            expect(card.get_by_label(status_label, exact=True)).to_be_visible()
+            expect(card).to_contain_text(primary_profile)
+            expect(card).to_contain_text(step_text)
+            if percent_text is not None:
+                expect(card).to_contain_text(percent_text)
+            budget = card.get_by_role("region", name="Collection budget summary", exact=True)
+            expect(budget).to_contain_text(pages_text)
+            expect(budget).to_contain_text("Collection and finalization time:")
+            if observed_text is not None:
+                expect(budget).to_contain_text(observed_text)
+            else:
+                expect(budget).not_to_contain_text("Observed results:")
+        panel_text = panel.inner_text()
+        for forbidden in ("SUCCESS_ARTIFACT_VERIFIED", "PAGE_BUDGET_EXHAUSTED",
+                          "OUTPUT_VALID", fixture_origin):
+            self.assertNotIn(forbidden, panel_text)
+
+    @unittest.skipUnless(
+        os.environ.get("MJOBS_BROWSER_BUDGET_403_LIVE") == "1",
+        "set MJOBS_BROWSER_BUDGET_403_LIVE=1 only in a coordinated Chromium slot",
+    )
+    def test_real_browser_collection_terminal_receipt_in_mounted_activity(self):
+        primary_profile = "profile-mounted-budget-403-a"
+        secondary_profile = "profile-mounted-budget-403-b"
+        job_1_id, job_2_id = "mounted-budget-403-job-1", "mounted-budget-403-job-2"
+        exhausted_1_id = "mounted-budget-403-exhausted-1"
+        exhausted_2_id = "mounted-budget-403-exhausted-2"
+
+        with ExitStack() as cleanup:
+            root = Path(cleanup.enter_context(
+                tempfile.TemporaryDirectory(prefix="mjobs-mounted-budget-403-")))
+            store = Store(f"sqlite:///{(root / 'browser.db').as_posix()}")
+            cleanup.callback(store.engine.dispose)
+            store.migrate()
+            store.bind_workspace_mode("FIXTURE")
+            for profile_id, label, email in (
+                (primary_profile, "Synthetic Budget Primary", "mounted-budget-primary@example.test"),
+                (secondary_profile, "Synthetic Budget Secondary", "mounted-budget-secondary@example.test"),
+            ):
+                store.save_profile({**PROFILE, "id": profile_id, "name": label, "email": email})
+
+            secondary_operation_id = enqueue_operation(store, "DISCOVER", secondary_profile, {
+                "query": "SECONDARY_BUDGET_403_PRIVATE_SENTINEL",
+                "request_id": "req-mounted-budget-403-secondary",
+            })
+            record_operation_progress(
+                store, secondary_operation_id,
+                current_step="NORMALIZING", progress=37, state="RUNNING",
+            )
+
+            fixture_state, fixture_origin = start_loopback_collection_fixture(cleanup)
+            fixture_parts = urlsplit(fixture_origin)
+            self.assertEqual((fixture_parts.scheme, fixture_parts.hostname), ("http", "127.0.0.1"))
+            self.assertTrue(fixture_parts.port)
+
+            two_page_tenant = "mounted-budget-403-two-page"
+            one_page_tenant = "mounted-budget-403-one-page"
+            environment = {
+                "MJOBS_DATABASE_URL": store.url,
+                "MJOBS_OPERATION_MODE": "FIXTURE",
+                "MJOBS_OUTPUT_DIR": str(root / "outputs"),
+                "MJOBS_OPERATION_TIMEOUT": "30",
+                "MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({
+                    two_page_tenant: fixture_origin,
+                    one_page_tenant: fixture_origin,
+                }),
+            }
+            cases = (
+                {
+                    "tenant": two_page_tenant,
+                    "request_id": "req-mounted-budget-403-two-page",
+                    "max_pages": 2,
+                    "expected_tail": job_2_id,
+                    "root_html": build_jsonld_posting_html(
+                        job_1_id, fixture_origin, title="Synthetic Mounted Systems Engineer",
+                        next_href="/next", include_pixel=True, mutate_json_ld=True,
+                    ),
+                    "next_html": build_jsonld_posting_html(
+                        job_2_id, fixture_origin, title="Synthetic Mounted Platform Engineer",
+                    ),
+                    "expected_requests": {"/": 1, "/next": 1},
+                    "expected_state": "COMPLETED",
+                    "expected_step": "COMPLETED",
+                    "expected_stop_reason": "SUCCESS_ARTIFACT_VERIFIED",
+                    "expected_pages_consumed": 2,
+                    "expected_result": {"code": "OUTPUT_VALID", "observed_count": 2, "tail_matches": True},
+                },
+                {
+                    "tenant": one_page_tenant,
+                    "request_id": "req-mounted-budget-403-one-page",
+                    "max_pages": 1,
+                    "expected_tail": exhausted_2_id,
+                    "root_html": build_jsonld_posting_html(
+                        exhausted_1_id, fixture_origin, title="Synthetic Mounted Exhausted Role",
+                        next_href="/next", include_pixel=True,
+                    ),
+                    "next_html": build_jsonld_posting_html(
+                        exhausted_2_id, fixture_origin, title="Synthetic Mounted Unreachable Page Two",
+                    ),
+                    "expected_requests": {"/": 1},
+                    "expected_state": "BLOCKED",
+                    "expected_step": "FINALIZING",
+                    "expected_stop_reason": "PAGE_BUDGET_EXHAUSTED",
+                    "expected_pages_consumed": 1,
+                    "expected_result": None,
+                },
+            )
+
+            operation_ids = []
+            with patch.dict(os.environ, environment), TestClient(create_app(
+                    store, "http://127.0.0.1:1", root,
+                    "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
+                for case in cases:
+                    source_id = configure_source(
+                        store, case["tenant"], provider="browser", request_timeout=4)
+                    fixture_state["requests"] = {}
+                    fixture_state["root"] = case["root_html"]
+                    fixture_state["next"] = case["next_html"]
+                    response = client.post("/discovery", json={
+                        "profile_id": primary_profile,
+                        "source_id": source_id,
+                        "request_id": case["request_id"],
+                        "max_pages": case["max_pages"],
+                        "collection_contract": {
+                            "expected_count": 2,
+                            "tail_key": "id",
+                            "expected_tail": case["expected_tail"],
+                            "required_item_fields": ["id", "position", "company"],
+                        },
+                    })
+                    self.assertEqual(response.status_code, 202, response.text)
+                    operation_id = response.json()["operation_id"]
+                    operation_ids.append(operation_id)
+                    result = execute_operation(operation_id)
+                    self.assertEqual(result["status"], case["expected_state"], result)
+                    self.assertEqual(fixture_state["requests"], case["expected_requests"])
+
+                    store.engine.dispose()
+                    with store.engine.connect() as connection:
+                        operation = dict(connection.execute(select(m.operations).where(
+                            m.operations.c.id == operation_id)).mappings().one())
+                        terminal = dict(connection.execute(select(m.audit).where(
+                            m.audit.c.entity_id == operation_id,
+                            m.audit.c.action == "OPERATION_ATTEMPT_FINISHED",
+                        )).mappings().one())
+                        jobs = {row.requisition for row in connection.execute(select(m.jobs.c.requisition))}
+                        postings = {row.source_job_id for row in connection.execute(select(m.postings.c.source_job_id))}
+                        primary_matches = list(connection.execute(select(m.matches.c.job_id).where(
+                            m.matches.c.profile_id == primary_profile)))
+                        secondary_matches = list(connection.execute(select(m.matches.c.job_id).where(
+                            m.matches.c.profile_id == secondary_profile)))
+                    self.assertEqual(operation["state"], case["expected_state"])
+                    self.assertEqual(operation["current_step"], case["expected_step"])
+                    self.assertIsNotNone(operation["completed_at"])
+                    self.assertEqual(terminal["payload"]["state"], case["expected_state"])
+                    budget = terminal["payload"]["collection_budget"]
+                    self.assertEqual(budget["stop_reason"], case["expected_stop_reason"])
+                    self.assertEqual(budget["max_pages"], case["max_pages"])
+                    self.assertEqual(budget["pages_consumed"], case["expected_pages_consumed"])
+                    self.assertIs(type(budget["budget_consumed_ms"]), int)
+                    self.assertGreaterEqual(budget["budget_consumed_ms"], 0)
+                    self.assertEqual(budget["collection_result"], case["expected_result"])
+                    self.assertEqual(jobs, {job_1_id, job_2_id})
+                    self.assertEqual(postings, {job_1_id, job_2_id})
+                    self.assertEqual(len(primary_matches), 2)
+                    self.assertEqual(secondary_matches, [])
+
+            with self._mounted_uvicorn(store, root) as ui_origin, \
+                    self._mounted_browser(ui_origin) as mounted:
+                expected_ui = urlsplit(ui_origin)
+                self.assertEqual((expected_ui.scheme, expected_ui.hostname), ("http", "127.0.0.1"))
+                self.assertTrue(expected_ui.port)
+                self.assertNotEqual(ui_origin, fixture_origin)
+                page = mounted.page
+                primary_event_path = f"/profiles/{primary_profile}/operations/progress/events"
+                secondary_event_path = f"/profiles/{secondary_profile}/operations/progress/events"
+
+                page.goto(ui_origin, wait_until="domcontentloaded")
+                page.evaluate(
+                    "profileId => { localStorage.setItem('mjobs-profile', profileId); }",
+                    primary_profile,
+                )
+                for dispose_pool in (False, True):
+                    if dispose_pool:
+                        store.engine.dispose()
+                    page.reload(wait_until="domcontentloaded")
+                    expect(page.get_by_label("Active profile", exact=True)).to_have_value(
+                        primary_profile)
+                    with page.expect_response(lambda item:
+                            urlsplit(item.url).path == primary_event_path):
+                        navigate_to_tab(page, "Activity")
+                    self._assert_mounted_budget_cards(
+                        page.get_by_role("region", name="Saved operation progress", exact=True),
+                        primary_profile,
+                        fixture_origin,
+                    )
+
+                with page.expect_response(lambda item:
+                        urlsplit(item.url).path == secondary_event_path):
+                    page.get_by_label("Active profile", exact=True).select_option(secondary_profile)
+                secondary_response = page.request.get(
+                    f"{ui_origin}/profiles/{secondary_profile}/operations/progress")
+                try:
+                    self.assertEqual(secondary_response.status, 200, secondary_response.text())
+                    self.assertEqual(
+                        [item["operation_id"] for item in secondary_response.json()["operations"]],
+                        [secondary_operation_id],
+                    )
+                    secondary_serialized = secondary_response.text()
+                    for forbidden in (*operation_ids, primary_profile, fixture_origin):
+                        self.assertNotIn(forbidden, secondary_serialized)
+                finally:
+                    secondary_response.dispose()
+
+                secondary_panel = page.get_by_role(
+                    "region", name="Saved operation progress", exact=True)
+                expect(secondary_panel).to_contain_text(secondary_profile)
+                expect(secondary_panel).to_contain_text("37%")
+                expect(secondary_panel.get_by_role(
+                    "region", name="Collection budget summary", exact=True)).to_have_count(0)
+                secondary_text = secondary_panel.inner_text()
+                self.assertNotIn(primary_profile, secondary_text)
+                self.assertNotIn(fixture_origin, secondary_text)
+
+                self.assertEqual(mounted.external_requests, [])
+                self.assertEqual(mounted.websocket_requests, [])
+                self.assertEqual(mounted.page_errors, [])
+                self.assertTrue(mounted.captured_requests)
+                self.assertTrue(all(
+                    (urlsplit(url).scheme, urlsplit(url).netloc)
+                    == (expected_ui.scheme, expected_ui.netloc)
+                    for _method, url in mounted.captured_requests
+                ))
+                self.assertFalse(any(
+                    fixture_origin in url for _method, url in mounted.captured_requests
+                ))
 
 
 if __name__ == "__main__":
