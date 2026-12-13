@@ -5,6 +5,7 @@ import hashlib
 from io import BytesIO
 import re
 from pathlib import Path
+import sys
 import tempfile
 import threading
 import time
@@ -27,6 +28,29 @@ from services.documents.history import application_documents
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 from cli.ui_navigation import navigate_to_tab
+
+
+def _teardown_failure_diagnostic(thread, server):
+    try:
+        frame = sys._current_frames().get(thread.ident)
+        stack = []
+        while frame is not None:
+            stack.append(f'{frame.f_code.co_name}:{frame.f_lineno}')
+            frame = frame.f_back
+        state = server.server_state
+        connections = len(getattr(state, 'connections', ()) or ())
+        tasks = len(getattr(state, 'tasks', ()) or ())
+        frames = ' <- '.join(reversed(stack)) or 'unavailable'
+        return (
+            'Uvicorn teardown exceeded the existing 10-second join; '
+            f'thread_stack={frames}; server_started={server.started}; '
+            f'server_should_exit={server.should_exit}; connections={connections}; tasks={tasks}'
+        )
+    except Exception as error:
+        return (
+            'Uvicorn teardown exceeded the existing 10-second join; '
+            f'diagnostic_capture=unavailable; error_type={type(error).__name__}'
+        )
 
 
 class FactReviewBrowserTests(unittest.TestCase):
@@ -305,6 +329,9 @@ class FactReviewBrowserTests(unittest.TestCase):
             finally:
                 server.should_exit = True
                 thread.join(timeout=10)
+                teardown_diagnostic = None
+                if field == 'source' and thread.is_alive():
+                    teardown_diagnostic = _teardown_failure_diagnostic(thread, server)
                 sock.close()
                 store.engine.dispose()
-                self.assertFalse(thread.is_alive())
+                self.assertFalse(thread.is_alive(), teardown_diagnostic)
