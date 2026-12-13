@@ -3,7 +3,7 @@
   "issue": 396,
   "requirement": "MJ-REF-026",
   "result": "PASS",
-  "recorded_at_utc": "2026-12-13T05:03:14Z",
+  "recorded_at_utc": "2026-12-13T05:19:47Z",
   "scope": "Five literal local acceptance criteria for deterministic skill-gap counts, metadata uncertainty, application/interview ranking, an opt-in profile-bound learning plan, and safe fallback behavior.",
   "criteria": [
     {
@@ -83,11 +83,32 @@
   },
   "additional_validation": {
     "typecheck_and_build": "PASS on 77f3e1eb; product blobs match tested source, and later test-only change was navigation/cleanup.",
-    "postmerge_unit": "PASS, 28 tests plus 26 subtests on protected main JUnit SHA-256 474C46C353FAD7918A9A697F27263AA41697E6CB181BF18FD59842F24ECC56CB; selectors included heatmap, unknowns, evidence pairs, plan API, and seven-task settings acceptance."
+    "postmerge_unit": "PASS, 28 tests plus 26 subtests on protected main JUnit SHA-256 474C46C353FAD7918A9A697F27263AA41697E6CB181BF18FD59842F24ECC56CB; selectors included heatmap, unknowns, evidence pairs, plan API, and seven-task settings acceptance.",
+    "historical_full_windows": {
+      "result": "PARTIAL",
+      "tests_passed": 9059,
+      "tests_skipped": 60,
+      "subtests_passed": 7954,
+      "failures": 1,
+      "failure": "Catalogue fixture order failure.",
+      "junit_sha256": "A34E99163B766775F7F7C41FA9A45DFD2C3791860247F3CC18EA7E4933788E09"
+    },
+    "pr_1256_postmerge_focused": {
+      "result": "PASS",
+      "tests_passed": 31,
+      "subtests_passed": 34,
+      "junit_sha256": "F03DD58A5E6E7F2AB364C29662EBCCF0F7E99FFE635E809A5B4B3371EDC7510A",
+      "scope": "Post-merge catalogue-focused checks after PR #1256."
+    },
+    "current_full_windows_rerun": {
+      "status": "IN_PROGRESS",
+      "tree": "95d1fc1554fc1a252ef6826ffdc9f1eea65b1ae9",
+      "as_of_utc": "2026-12-13T05:19:47Z"
+    }
   },
   "limits": [
     "Acceptance is limited to the five literal local reference criteria; it is not an all-application or release-readiness claim.",
-    "The full Windows unit suite is still in progress and is NOT_RUN for this record; no result is claimed.",
+    "The prior full Windows run had one catalogue fixture order failure despite 9,059 passed tests and 7,954 subtests; the complete rerun on tree 95d1fc1554fc1a252ef6826ffdc9f1eea65b1ae9 remains in progress as of this record.",
     "Hosted CI/manual validation, deployment, production, and real-provider activity were not run. Synthetic provider fixtures do not establish live-provider behavior.",
     "The prior browser failure was superseded by the passing focused browser JUnit; retained prior JUnit SHA-256 6AE02F8183AF54D46ADFAC0F8768C1F7D51E7988F375C1DBF195865102F9C436."
   ]
