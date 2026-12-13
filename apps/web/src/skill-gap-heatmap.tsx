@@ -30,7 +30,7 @@ export type SkillGapHeatmapSkill = {
 export type SkillGapHeatmapData = {
   profile_version: string;
   jobs_examined: number;
-  unknown_requirements_job_count: number;
+  unknown_requirements_job_count?: number;
   skills: SkillGapHeatmapSkill[];
 };
 
@@ -54,8 +54,8 @@ function jobs(value: number) {
   return `${safeCount} ${safeCount === 1 ? 'job' : 'jobs'}`;
 }
 
-function UnknownRequirementsNotice({ count: value, maximum }: { count: number; maximum: number }) {
-  const safeCount = boundedCount(value, maximum);
+function UnknownRequirementsNotice({ count: value, maximum }: { count?: number; maximum: number }) {
+  const safeCount = boundedCount(value ?? 0, maximum);
   return safeCount > 0
     ? <p className="muted">Requirements metadata is missing or unclassifiable for {jobs(safeCount)}. Explicitly empty requirement lists are not counted.</p>
     : null;
