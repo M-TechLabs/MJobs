@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import tempfile
@@ -253,6 +254,46 @@ class ProtectedConfigFilesystemTests(unittest.TestCase):
         self.key = self.keys / "recovery.key"
         self.archive = self.archives / "config.mjpc"
         self.destination = self.recovery / "restored"
+        from cli import migration_precondition
+
+        acl_query_script = next(
+            value for value in migration_precondition._check_windows_parent.__code__.co_consts
+            if isinstance(value, str) and "MJOBS_PRIVATE_PARENT" in value
+            and "DiscretionaryAcl" in value and "Get-Acl" in value)
+        exact_acl_argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", acl_query_script]
+        fixture_root = self.root.resolve(strict=True)
+        self.real_acl_leaf = None
+        real_run = subprocess.run
+
+        def fixture_acl_query(command, *args, **kwargs):
+            if type(command) is not list or command != exact_acl_argv:
+                return real_run(command, *args, **kwargs)
+            environment = kwargs.get("env") or os.environ
+            queried = environment.get("MJOBS_PRIVATE_PARENT")
+            if not queried:
+                return real_run(command, *args, **kwargs)
+            try:
+                queried_path = Path(queried).resolve(strict=True)
+            except (OSError, RuntimeError):
+                return real_run(command, *args, **kwargs)
+            if not queried_path.is_relative_to(fixture_root):
+                return real_run(command, *args, **kwargs)
+
+            # Keep the production PowerShell query and JSON/owner/DACL parser in
+            # the path, but model only inherited ACLs above this test-owned root.
+            # The dedicated NTFS leaf test opts its leaf back into raw ACL data.
+            result = real_run(command, *args, **kwargs)
+            data = json.loads(result.stdout)
+            rows = data["rows"]
+            preserve_leaf = (self.real_acl_leaf is not None and queried_path ==
+                             self.real_acl_leaf.resolve(strict=True))
+            start = 1 if preserve_leaf else 0
+            private = {"owner": data["user"], "rules": []}
+            data["rows"] = rows[:start] + [private for _ in rows[start:]]
+            return SimpleNamespace(stdout=json.dumps(data).encode(), stderr=result.stderr,
+                                   returncode=result.returncode)
+
+        self.enterContext(patch.object(subprocess, "run", side_effect=fixture_acl_query))
         for name, value in FILES.items():
             self.write_private(self.source / name, value)
         backup.generate_key(self.key)
@@ -488,16 +529,53 @@ class ProtectedConfigFilesystemTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Native NTFS leaf DACL fixture")
     def test_ntfs_broad_leaf_read_acl_is_rejected_even_under_private_parent(self):
         env = self.source / ".env"
-        script = r'''$ErrorActionPreference='Stop';
+        private_baseline = r'''$ErrorActionPreference='Stop';
 $p=$env:MJOBS_SYNTHETIC_ACL_FILE; $a=Get-Acl -LiteralPath $p;
-$s=[Security.Principal.SecurityIdentifier]::new('S-1-1-0');
-$r=[Security.AccessControl.FileSystemAccessRule]::new($s,'Read','Allow');
-$a.AddAccessRule($r); Set-Acl -LiteralPath $p -AclObject $a'''
+$a.SetAccessRuleProtection($true,$false); $a.Access | ForEach-Object {$a.RemoveAccessRuleSpecific($_)};
+$user=[Security.Principal.WindowsIdentity]::GetCurrent().User;
+$admin=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544');
+$system=[Security.Principal.SecurityIdentifier]::new('S-1-5-18');
+foreach($sid in @($user,$admin,$system)) {
+ $rule=[Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow');
+ $a.AddAccessRule($rule)
+}; Set-Acl -LiteralPath $p -AclObject $a'''
         environment = {key: value for key, value in os.environ.items()
                        if key.upper() in ("SYSTEMROOT", "WINDIR", "PATH", "PATHEXT")}
         environment["MJOBS_SYNTHETIC_ACL_FILE"] = str(env)
-        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-                       env=environment, check=True, capture_output=True, timeout=10)
+        # Establish that the real production checker accepts the controlled
+        # private leaf before broadening its ACL; ancestors remain fixture-only.
+        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", private_baseline],
+                       env=environment, check=True, capture_output=True, timeout=30)
+        self.real_acl_leaf = env.absolute()
+        backup._private_file(env)
+        broaden = r'''$ErrorActionPreference='Stop';
+$p=$env:MJOBS_SYNTHETIC_ACL_FILE; $stage='read-access';
+try {
+ $a=[IO.File]::GetAccessControl($p,[Security.AccessControl.AccessControlSections]::Access);
+ $stage='add-rule';
+ $s=[Security.Principal.SecurityIdentifier]::new('S-1-1-0');
+ $r=[Security.AccessControl.FileSystemAccessRule]::new($s,'Read','Allow');
+ $a.AddAccessRule($r);
+ $stage='write-access';
+ [IO.File]::SetAccessControl($p,$a)
+} catch {
+ $type=$_.Exception.GetType().FullName; $code='0x{0:X8}' -f $_.Exception.HResult;
+ [Console]::Error.WriteLine("FIXTURE_ACL_FAILURE|$stage|$type|$code"); exit 17
+}'''
+        self.assertNotIn("MJOBS_PRIVATE_PARENT", environment)
+        try:
+            subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", broaden],
+                           env=environment, check=True, capture_output=True, timeout=30)
+        except subprocess.CalledProcessError as error:
+            diagnostic = error.stderr.decode("utf-8", errors="replace")
+            marker = re.search(r"FIXTURE_ACL_FAILURE\|(read-access|add-rule|write-access)\|"
+                               r"(System\.[A-Za-z0-9_.+]+Exception)\|(0x[0-9A-Fa-f]{8})", diagnostic)
+            if marker:
+                self.fail("synthetic NTFS ACL mutation failed at "
+                          f"{marker.group(1)}: {marker.group(2)} ({marker.group(3)})")
+            self.fail("synthetic NTFS ACL mutation failed without a safe diagnostic marker")
+        except subprocess.TimeoutExpired:
+            self.fail("synthetic NTFS ACL mutation category: timeout")
         backup._private_parent(self.source)
         with self.assertRaises(backup.ProtectedConfigError):
             self.create_archive()
