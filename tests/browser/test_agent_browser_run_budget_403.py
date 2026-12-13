@@ -26,6 +26,7 @@ from services.discovery.sources.registry import (
     DEFAULT_SOURCE_ADAPTER_REGISTRY, SourceAdapterRegistry,
 )
 from tests.integration.test_spine import PROFILE
+from workers.operations import OperationCancelled
 from workers.tasks import execute_operation
 
 
@@ -142,6 +143,8 @@ class _FixtureContext:
         self.subframe_document_request = False
         self.duplicate_main_frame_request = False
         self.stale_document_request = False
+        self.close_count = 0
+        self.browser_close_count = 0
 
     def route(self, _pattern, handler):
         self.route_handler = handler
@@ -153,7 +156,7 @@ class _FixtureContext:
         return _FixturePage(self)
 
     def close(self):
-        pass
+        self.close_count += 1
 
 
 class _FixtureBrowser:
@@ -165,7 +168,7 @@ class _FixtureBrowser:
         return self.context
 
     def close(self):
-        pass
+        self.context.browser_close_count += 1
 
 
 class _FixtureChromium:
@@ -266,16 +269,23 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         self.assertEqual(params["max_pages"], max_pages)
         return operation_id
 
-    def _execute(self, operation_id, *, external_request=False):
+    def _execute(self, operation_id, *, external_request=False, fetch_error=None):
         self.browser_context.external_request = external_request
+
+        def fetch_fixture(url):
+            self.fetched_documents.append(url)
+            if fetch_error is not None:
+                raise fetch_error
+            return self.fixture_pages[url]["html"].encode("utf-8"), "text/html"
+
         with patch.dict(os.environ, self.environment), patch(
                 "playwright.sync_api.sync_playwright",
                 side_effect=lambda: _fixture_playwright(self.browser_context)), patch.object(
-                    BrowserCollection, "_fetch_document",
-                    side_effect=lambda url: (
-                        self.fetched_documents.append(url) or
-                        (self.fixture_pages[url]["html"].encode("utf-8"), "text/html"))):
-            return execute_operation(operation_id, source_registry=self.registry)
+                    BrowserCollection, "_fetch_document", side_effect=fetch_fixture):
+            result = execute_operation(operation_id, source_registry=self.registry)
+        self.assertEqual(self.browser_context.close_count, 1)
+        self.assertEqual(self.browser_context.browser_close_count, 1)
+        return result
 
     def _reopen_and_read_terminal(self, operation_id):
         database_url = self.store.url
@@ -453,6 +463,20 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         self.assertEqual(self.fetched_documents, [])
         self.assertEqual(self.browser_context.routes, [(f"{ORIGIN}/stale", "abort")])
 
+    def test_cancellation_during_fetch_is_durable_and_closes_browser_context(self):
+        operation_id = self._queued_operation()
+
+        result = self._execute(operation_id, fetch_error=OperationCancelled())
+
+        self.assertEqual(result["status"], "CANCELLED", result)
+        operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+        self.assertEqual(operation["state"], "CANCELLED")
+        self.assertEqual(jobs, [])
+        self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                         "CANCEL_REQUESTED")
+        self.assertEqual(self.browser_context.close_count, 1)
+        self.assertEqual(self.browser_context.browser_close_count, 1)
+
     def test_redirect_response_is_rejected_before_body_read(self):
         class _Check:
             def __call__(self):
@@ -550,48 +574,90 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         "set MJOBS_BROWSER_BUDGET_403_LIVE=1 only in a coordinated Chromium slot",
     )
     def test_opt_in_real_playwright_default_registry_loopback_discovery(self):
-        item = json.loads(_posting("fixture-live-403", "Synthetic Systems Administrator"))
-        item["url"] = "http://127.0.0.1/fixture-live-403"
-        structured = json.dumps(item).replace("</", "<\\/")
-        fixture_html = (
-            "<html><body>"
-            f"<script type='application/ld+json'>{structured}</script>"
-            "<script>document.querySelector('script[type=\"application/ld+json\"]').textContent='[]';</script>"
-            "</body></html>"
-        ).encode("utf-8")
+        servers = []
 
-        class _Handler(BaseHTTPRequestHandler):
-            def do_GET(self):
-                body = fixture_html if self.path == "/" else b"not found"
-                self.send_response(200 if self.path == "/" else 404)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+        def start_fixture_server():
+            state = {"requests": {}, "root": b"", "next": b"", "redirect": None}
 
-            def log_message(self, _format, *_args):
-                pass
+            class _Handler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    state["requests"][self.path] = state["requests"].get(self.path, 0) + 1
+                    if self.path == "/" and state["redirect"]:
+                        status, body, content_type = 302, b"", "text/html"
+                    elif self.path == "/":
+                        status, body, content_type = 200, state["root"], "text/html; charset=utf-8"
+                    elif self.path == "/next":
+                        status, body, content_type = 200, state["next"], "text/html; charset=utf-8"
+                    elif self.path == "/pixel":
+                        status, body, content_type = 200, b"fixture pixel", "image/png"
+                    else:
+                        status, body, content_type = 404, b"not found", "text/plain"
+                    self.send_response(status)
+                    if self.path == "/" and state["redirect"]:
+                        self.send_header("Location", state["redirect"])
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
 
-        server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        server.daemon_threads = True
-        origin = f"http://127.0.0.1:{server.server_address[1]}"
-        thread = Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
+                def log_message(self, _format, *_args):
+                    pass
+
+            server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+            server.daemon_threads = True
+            origin = f"http://127.0.0.1:{server.server_address[1]}"
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            servers.append((server, thread))
+            return state, origin
+
+        def posting_html(identifier, origin, *, next_href=None, include_pixel=False,
+                         mutate_json_ld=False):
+            posting = json.loads(_posting(
+                identifier, "Synthetic Systems Administrator",
+            ))
+            posting["url"] = f"{origin}/jobs/{identifier}"
+            html = ["<html><body>",
+                    f"<script type='application/ld+json'>{json.dumps(posting)}</script>"]
+            if mutate_json_ld:
+                html.append(
+                    "<script>document.querySelector('script[type=\"application/ld+json\"]').textContent='[]';</script>"
+                )
+            if include_pixel:
+                html.append("<img src='/pixel' alt='fixture'>")
+            if next_href is not None:
+                html.append(f"<a rel='next' href='{next_href}'>Next</a>")
+            html.append("</body></html>")
+            return "".join(html).encode("utf-8")
+
+        primary, primary_origin = start_fixture_server()
+        redirect_target, redirect_target_origin = start_fixture_server()
+        primary["root"] = posting_html(
+            "fixture-live-success", primary_origin, include_pixel=True,
+            mutate_json_ld=True,
+        )
+        primary["next"] = posting_html("fixture-live-next", primary_origin)
+
+        def run_default_registry_case(tenant, origin, *, expected_count,
+                                      expected_tail, max_pages=1):
+            primary["requests"] = {}
             environment = {
                 **self.environment,
-                "MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({"fixture": origin}),
+                "MJOBS_OPERATION_TIMEOUT": "30",
+                "MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({tenant: origin}),
             }
             with patch.dict(os.environ, environment):
-                source_id = configure_source(self.store, "fixture", provider="browser")
+                source_id = configure_source(
+                    self.store, tenant, provider="browser", request_timeout=4,
+                )
                 request = {
                     "profile_id": "fixture",
                     "source_id": source_id,
-                    "max_pages": 1,
+                    "max_pages": max_pages,
                     "collection_contract": {
-                        "expected_count": 1,
+                        "expected_count": expected_count,
                         "tail_key": "id",
-                        "expected_tail": "fixture-live-403",
+                        "expected_tail": expected_tail,
                         "required_item_fields": ["id", "position", "company"],
                     },
                 }
@@ -602,17 +668,91 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 202, response.text)
                 operation_id = response.json()["operation_id"]
                 result = execute_operation(operation_id)
+            return operation_id, result
+
+        try:
+            operation_id, result = run_default_registry_case(
+                "fixture-success", primary_origin,
+                expected_count=1, expected_tail="fixture-live-success",
+            )
             self.assertEqual(result["status"], "COMPLETED", result)
             operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
             self.assertEqual(operation["state"], "COMPLETED")
             self.assertEqual(len(jobs), 1)
             self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
                              "SUCCESS_ARTIFACT_VERIFIED")
+            self.assertEqual(terminal["payload"]["collection_budget"]["collection_result"], {
+                "code": "OUTPUT_VALID", "observed_count": 1, "tail_matches": True,
+            })
+            self.assertEqual(primary["requests"].get("/"), 1)
+            self.assertEqual(primary["requests"].get("/pixel", 0), 0)
+
+            primary["root"] = posting_html(
+                "fixture-live-budget", primary_origin, next_href="/next",
+            )
+            operation_id, result = run_default_registry_case(
+                "fixture-budget", primary_origin,
+                expected_count=2, expected_tail="fixture-live-next", max_pages=1,
+            )
+            self.assertEqual(result["status"], "BLOCKED", result)
+            operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+            self.assertEqual(operation["state"], "BLOCKED")
+            self.assertEqual(len(jobs), 1)
+            self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                             "PAGE_BUDGET_EXHAUSTED")
+            self.assertEqual(terminal["payload"]["collection_budget"]["pages_consumed"], 1)
+            self.assertEqual(primary["requests"].get("/"), 1)
+            self.assertEqual(primary["requests"].get("/next", 0), 0)
+
+            primary["root"] = posting_html("fixture-live-count", primary_origin)
+            operation_id, result = run_default_registry_case(
+                "fixture-count-mismatch", primary_origin,
+                expected_count=2, expected_tail=None,
+            )
+            self.assertEqual(result["status"], "BLOCKED", result)
+            operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+            self.assertEqual(operation["state"], "BLOCKED")
+            self.assertEqual(len(jobs), 1)
+            self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                             "COUNT_MISMATCH")
+            self.assertEqual(terminal["payload"]["collection_budget"]["collection_result"], {
+                "code": "COUNT_MISMATCH", "observed_count": 1, "tail_matches": None,
+            })
+
+            primary["root"] = posting_html("fixture-live-tail", primary_origin)
+            operation_id, result = run_default_registry_case(
+                "fixture-tail-mismatch", primary_origin,
+                expected_count=1, expected_tail="wrong-tail",
+            )
+            self.assertEqual(result["status"], "BLOCKED", result)
+            operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+            self.assertEqual(operation["state"], "BLOCKED")
+            self.assertEqual(len(jobs), 1)
+            self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                             "TAIL_MISMATCH")
+            self.assertEqual(terminal["payload"]["collection_budget"]["collection_result"], {
+                "code": "TAIL_MISMATCH", "observed_count": 1, "tail_matches": False,
+            })
+
+            primary["redirect"] = f"{redirect_target_origin}/redirected"
+            operation_id, result = run_default_registry_case(
+                "fixture-redirect", primary_origin,
+                expected_count=1, expected_tail="fixture-live-success",
+            )
+            self.assertEqual(result["status"], "DEAD_LETTERED", result)
+            operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+            self.assertEqual(operation["state"], "DEAD_LETTERED")
+            self.assertEqual(len(jobs), 1)
+            self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                             "SOURCE_BLOCKED")
+            self.assertEqual(primary["requests"].get("/"), 1)
+            self.assertEqual(redirect_target["requests"], {})
         finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=3)
-            self.assertFalse(thread.is_alive(), "loopback fixture server did not stop")
+            for server, thread in reversed(servers):
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
+                self.assertFalse(thread.is_alive(), "loopback fixture server did not stop")
 
 
 if __name__ == "__main__":
