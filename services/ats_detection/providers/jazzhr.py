@@ -4,7 +4,7 @@ from services.ats_detection.providers.declaration import ProviderDetectionAdapte
 
 JAZZHR_ADAPTER = ProviderDetectionAdapter(
     provider_id="jazzhr",
-    host_suffixes=("jazz.co", "jazzhr.com"),
+    host_suffixes=("jazz.co", "jazzhr.com", "applytojob.com"),
     url_patterns=(("URL_STRUCTURE", r"/careers/[^/]+/jobs/"),),
     html_signature_tokens=frozenset(),
     configuration_aliases=frozenset({"jazzhr", "jazz"}),

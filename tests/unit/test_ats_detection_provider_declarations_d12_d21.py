@@ -57,7 +57,7 @@ class AtsDetectionProviderDeclarationsD12D21Tests(unittest.TestCase):
             ("adp_recruiting", ("jobs.adp.com", "recruiting.adp.com"),
              (("URL_STRUCTURE", r"/careers/(?:detail|job)/"),),
              {"adp", "adprecruiting"}),
-            ("jazzhr", ("jazz.co", "jazzhr.com"),
+            ("jazzhr", ("jazz.co", "jazzhr.com", "applytojob.com"),
              (("URL_STRUCTURE", r"/careers/[^/]+/jobs/"),),
              {"jazzhr", "jazz"}),
             ("applicantpro", ("applicantpro.com",), (), {"applicantpro"}),
@@ -127,6 +127,9 @@ class AtsDetectionProviderDeclarationsD12D21Tests(unittest.TestCase):
         )
         self.assert_match(icims_script, "icims", "SCRIPT_URL")
 
+        jazzhr_hosted = detect_ats("https://careerpagejazzhr3.applytojob.com/apply/")
+        self.assert_match(jazzhr_hosted, "jazzhr", "HOSTNAME")
+
     def test_weak_path_only_and_untrusted_signals_fail_closed(self):
         weak_paths = (
             "https://careers.acme.example/jobs/1234/job",
@@ -138,6 +141,7 @@ class AtsDetectionProviderDeclarationsD12D21Tests(unittest.TestCase):
             "https://careers.acme.example/careers/job/123",
             "https://careers.acme.example/v4/ats/web.php/jobs/123",
             "https://careers.acme.example/recruiting/",
+            "https://careers.acme.example/apply/",
         )
         for url in weak_paths:
             with self.subTest(url=url):
@@ -158,6 +162,7 @@ class AtsDetectionProviderDeclarationsD12D21Tests(unittest.TestCase):
             ("https://dayforcehcm.com.attacker.example/mydayforce/", ""),
             ("https://jobs.adp.com.attacker.example/careers/job/1", ""),
             ("https://jazzhr.com.attacker.example/careers/acme/jobs/1", ""),
+            ("https://applytojob.com.attacker.example/apply/", ""),
             ("https://applicantpro.com.attacker.example/jobs", ""),
             ("https://jobs.ukg.com.attacker.example/careers/job/1", ""),
             ("https://paycomonline.net.attacker.example/v4/ats/web.php/jobs/1", ""),
