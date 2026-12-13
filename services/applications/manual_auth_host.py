@@ -12,7 +12,8 @@ import sys
 from time import monotonic
 
 from services.applications.manual_auth import (
-    MANUAL_AUTH_WINDOW_CLOSED, OPEN_UNAVAILABLE, STALE, _manual_login_url, run_browser,
+    MANUAL_AUTH_WINDOW_CLOSED, OPEN_UNAVAILABLE, STALE, _manual_login_url,
+    _manual_intervention_url, run_browser,
     _has_reparse_component,
 )
 from services.discovery.pipeline import MockClient
@@ -37,8 +38,9 @@ def run(stream) -> int:
         if not isinstance(raw, bytes) or not raw or len(raw) > 2048:
             return 2
         payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
-        if (not isinstance(payload, dict) or set(payload) - {"debug_capture"} != _FIELDS
+        if (not isinstance(payload, dict) or set(payload) - {"debug_capture", "challenge_intervention"} != _FIELDS
                 or type(payload.get("debug_capture", False)) is not bool
+                or type(payload.get("challenge_intervention", False)) is not bool
                 or type(payload["schema"]) is not int or payload["schema"] != 1
                 or type(payload["budget_seconds"]) is not int
                 or not 1 <= payload["budget_seconds"] <= 900):
@@ -63,7 +65,12 @@ def run(stream) -> int:
                 or not profile.is_dir()):
             return 2
         client = MockClient(payload["mock_origin"])
-        login = _manual_login_url(payload["mock_origin"], payload["requisition"], client)
+        if payload.get("challenge_intervention", False):
+            route = {"provider": "mock-ats", "requisition": payload["requisition"],
+                     "url": f"{payload['mock_origin'].rstrip('/')}/ats/apply/{payload['requisition']}?challenge=true"}
+            login = _manual_intervention_url(payload["mock_origin"], route, client)
+        else:
+            login = _manual_login_url(payload["mock_origin"], payload["requisition"], client)
         if login is None:
             client.close()
             return 2

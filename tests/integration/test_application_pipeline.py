@@ -16,6 +16,7 @@ from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.tracking.applications import record_external_application_report
 from services.documents.generate import prepare
+from services.applications.mock_adapter import apply_mock
 from tests.integration.test_spine import PROFILE
 
 
@@ -405,6 +406,155 @@ class ApplicationPipelineTests(unittest.TestCase):
         own = self.client.post(url, json={"submit": False})
         self.assertEqual(own.status_code, 202, own.text)
         self.assertEqual(self.store.count("worker_operations"), 1)
+
+    def test_mock_intervention_window_is_current_and_resume_is_fresh(self):
+        with fixture_server() as origin:
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.routes).where(
+                    m.routes.c.id == self.store.application(self.application_id)["route_id"]
+                ).values(url=origin + "/ats/apply/B?challenge=true"))
+
+            stopped = apply_mock(self.store, self.application_id, origin, self.root,
+                                 submit=True, request_id="challenge-api-initial")
+            self.assertEqual(stopped["state"], "USER_INTERVENTION_REQUIRED")
+            with self.store.engine.connect() as connection:
+                first_attempt = connection.execute(select(m.attempts).where(
+                    m.attempts.c.application_id == self.application_id
+                )).mappings().one()
+            self.assertEqual(first_attempt["state"], "USER_INTERVENTION_REQUIRED")
+            self.assertEqual(__import__("httpx").get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+
+            from services.applications.manual_auth import _resolve_auth_attempt
+            self.assertIsNone(_resolve_auth_attempt(
+                self.store, self.application_id, "0" * 64, self.root,
+                challenge_intervention=True))
+            foreign = self.client.post(
+                f"/profiles/other/applications/{self.application_id}/manual-auth")
+            self.assertEqual(foreign.status_code, 404)
+
+            from apps.api import manual_auth as manual_auth_api
+            with patch.object(manual_auth_api, "open_mock_authentication",
+                              return_value="MANUAL_AUTH_WINDOW_CLOSED") as opened:
+                stale = self.client.post(
+                    f"/profiles/fixture/applications/{self.application_id}/manual-auth",
+                    json={"expected_attempt_id": "0" * 32})
+                self.assertEqual(stale.status_code, 409)
+                opened.assert_not_called()
+                response = self.client.post(
+                    f"/profiles/fixture/applications/{self.application_id}/manual-auth",
+                    json={"expected_attempt_id": first_attempt["id"]})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["status"], "MANUAL_INTERVENTION_WINDOW_CLOSED")
+            self.assertEqual(response.json()["attempt_id"], first_attempt["id"])
+            self.assertTrue(opened.call_args.kwargs["challenge_intervention"])
+
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as playwright:
+                context = playwright.chromium.launch_persistent_context(
+                    str(self.root / self.application_id / "browser-profile"), headless=True)
+                try:
+                    page = context.new_page()
+                    page.goto(origin + "/ats/apply/B?challenge=true")
+                    page.get_by_role("button", name="Complete fictional challenge",
+                                     exact=True).click()
+                finally:
+                    context.close()
+
+            mock_run_url = f"/profiles/fixture/applications/{self.application_id}/mock-run"
+            for payload, expected_code in [
+                ({"submit": True, "request_id": "challenge-submit-denied"},
+                 "APPLICATION_INTERVENTION_REQUIRES_DRY_RUN"),
+                ({"submit": True}, "APPLICATION_INTERVENTION_REQUIRES_DRY_RUN"),
+                ({"submit": False}, "APPLICATION_INTERVENTION_FRESH_REQUEST_REQUIRED"),
+            ]:
+                forbidden = self.client.post(mock_run_url, json=payload)
+                self.assertEqual(forbidden.status_code, 409, forbidden.text)
+                self.assertEqual(forbidden.json()["detail"]["code"], expected_code)
+            with self.store.engine.connect() as connection:
+                apply_operations = list(connection.execute(select(m.operations.c.id).where(
+                    m.operations.c.entity_id == self.application_id,
+                    m.operations.c.kind == "APPLY_MOCK")).all())
+            self.assertEqual(apply_operations, [])
+            self.assertEqual(self.client.get(f"{mock_run_url}s/challenge-submit-denied").status_code,
+                             404)
+            from services.applications.attempt_history import AttemptConflict
+            from services.applications.run_requests import validate_run_operation
+            with self.assertRaises(AttemptConflict) as stale_submission:
+                validate_run_operation(self.store, {
+                    "entity_id": self.application_id, "params": {"submit": True},
+                })
+            self.assertEqual(stale_submission.exception.code,
+                             "APPLICATION_INTERVENTION_REQUIRES_DRY_RUN")
+
+            request = {"submit": False, "request_id": "challenge-api-fresh"}
+            resumed = self.client.post(
+                f"/profiles/fixture/applications/{self.application_id}/mock-run", json=request)
+            self.assertEqual(resumed.status_code, 202, resumed.text)
+            from workers.tasks import execute_operation
+            with patch.dict("os.environ", {
+                "MJOBS_DATABASE_URL": f"sqlite:///{self.database.as_posix()}",
+                "MJOBS_OUTPUT_DIR": str(self.root),
+                "MJOBS_MOCK_ORIGIN": origin,
+                "MJOBS_OPERATION_MODE": "FIXTURE",
+            }):
+                completed = execute_operation(resumed.json()["operation_id"])
+            self.assertEqual(completed["status"], "COMPLETED")
+            self.assertEqual(self.store.application(self.application_id)["state"],
+                             "DRY_RUN_COMPLETE")
+            self.assertEqual(__import__("httpx").get(origin + "/_test/request-counts").json()["submit"], 0)
+            replay = self.client.post(
+                f"/profiles/fixture/applications/{self.application_id}/mock-run", json=request)
+            self.assertEqual(replay.status_code, 202, replay.text)
+            self.assertTrue(replay.json()["replayed"])
+            self.assertEqual(resumed.json()["operation_id"], replay.json()["operation_id"])
+
+    def test_challenge_state_blocks_stale_submission_retry_and_legacy_retry(self):
+        from datetime import datetime, timedelta, timezone
+
+        from services.applications.run_requests import queue_mock_run
+        from workers.operations import OperationActionError, recover_expired, retry_dead_letter
+        from workers.dispatch import enqueue_operation
+
+        stale_submit = queue_mock_run(
+            self.store, "fixture", self.application_id, submit=True,
+            request_id="submitted-before-challenge")
+        legacy_dry_run = enqueue_operation(
+            self.store, "APPLY_MOCK", self.application_id, {"submit": False})
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == self.application_id
+            ).values(state="USER_INTERVENTION_REQUIRED"))
+            for operation_id in (stale_submit["operation_id"], legacy_dry_run):
+                connection.execute(update(m.operations).where(
+                    m.operations.c.id == operation_id
+                ).values(state="DEAD_LETTERED", error="RETRY_LIMIT",
+                         lease_expires_at=None))
+
+        with self.assertRaisesRegex(OperationActionError,
+                                    "APPLICATION_INTERVENTION_REQUIRES_DRY_RUN"):
+            retry_dead_letter(self.store, stale_submit["operation_id"])
+        with self.assertRaisesRegex(OperationActionError,
+                                    "APPLICATION_INTERVENTION_FRESH_REQUEST_REQUIRED"):
+            retry_dead_letter(self.store, legacy_dry_run)
+        with self.store.engine.connect() as connection:
+            self.assertEqual([connection.execute(select(m.operations.c.state).where(
+                m.operations.c.id == operation_id)).scalar_one()
+                for operation_id in (stale_submit["operation_id"], legacy_dry_run)],
+                ["DEAD_LETTERED", "DEAD_LETTERED"])
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == stale_submit["operation_id"]
+            ).values(state="RUNNING", attempt_count=1, started_at=datetime.now(timezone.utc).isoformat(),
+                     lease_expires_at=(datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()))
+        self.assertEqual(recover_expired(self.store), 1)
+        with self.store.engine.connect() as connection:
+            recovered = connection.execute(select(m.operations).where(
+                m.operations.c.id == stale_submit["operation_id"]
+            )).mappings().one()
+        self.assertEqual((recovered["state"], recovered["error"]),
+                         ("BLOCKED", "APPLICATION_INTERVENTION_REQUIRES_DRY_RUN"))
 
     def test_concurrent_updates_allocate_a_single_ordered_history(self):
         barrier = Barrier(3)

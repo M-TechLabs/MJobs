@@ -18,7 +18,8 @@ from services.applications.attempt_history import (
 )
 
 _REQUEST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
-_EDITABLE = frozenset({"PREPARED", "DRY_RUN_COMPLETE", "REVIEW_REQUIRED", "AUTH_REQUIRED"})
+_EDITABLE = frozenset({"PREPARED", "DRY_RUN_COMPLETE", "REVIEW_REQUIRED", "AUTH_REQUIRED",
+                       "USER_INTERVENTION_REQUIRED"})
 
 
 def _identifier(profile_id, application_id, request_id):
@@ -66,6 +67,20 @@ def current_input_snapshot(connection, application, *, submit):
     return input_snapshot(application, route, documents, submit=submit, supporting_documents=supporting)
 
 
+def intervention_run_blocker(application, params):
+    """Keep challenge-state run intents fresh, dry-run-only, and non-legacy."""
+    if application.get("state") != "USER_INTERVENTION_REQUIRED":
+        return None
+    if not isinstance(params, dict):
+        return "APPLICATION_RUN_INPUT_CHANGED"
+    if params.get("submit", False) is not False:
+        return "APPLICATION_INTERVENTION_REQUIRES_DRY_RUN"
+    version = params.get("run_contract_version")
+    if type(version) is not int or version != 1:
+        return "APPLICATION_INTERVENTION_FRESH_REQUEST_REQUIRED"
+    return None
+
+
 def _view(operation, *, replayed):
     return {"operation_id": operation["id"], "state": operation["state"],
             "error_code": operation.get("error"), "replayed": replayed,
@@ -85,6 +100,11 @@ def queue_mock_run(store, profile_id, application_id, *, submit=False, request_i
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
         application = _application(connection, profile_id, application_id, lock=True)
+        blocker = intervention_run_blocker(application, {
+            "submit": submit, "run_contract_version": 1,
+        })
+        if blocker:
+            raise AttemptConflict(blocker)
         snapshot = current_input_snapshot(connection, application, submit=submit)
         fingerprint = input_fingerprint(snapshot)
         previous = connection.execute(select(m.operations).where(
@@ -142,6 +162,9 @@ def read_mock_run(store, profile_id, application_id, request_id):
 
 def _validate_inputs(connection, operation, application):
     params = operation["params"]
+    blocker = intervention_run_blocker(application, params)
+    if blocker:
+        raise AttemptConflict(blocker)
     if "run_contract_version" not in params:
         return  # Legacy requests remain readable; they have no frozen queue snapshot.
     if type(params["run_contract_version"]) is not int or params["run_contract_version"] != 1:
@@ -156,8 +179,6 @@ def _validate_inputs(connection, operation, application):
 
 def validate_run_operation(store, operation):
     """Fail before provider access if the queued reviewed inputs changed."""
-    if "run_contract_version" not in operation["params"]:
-        return  # Legacy adapter retains its own original application validation.
     with store.engine.connect() as connection:
         application = connection.execute(select(m.applications).where(
             m.applications.c.id == operation["entity_id"])).mappings().one()
@@ -178,7 +199,8 @@ def application_retry_blocker(connection, operation, *, lock=True):
             m.attempts.c.application_id == application["id"],
             m.attempts.c.state == "RUNNING").limit(1)).first() is not None:
         return "APPLICATION_ATTEMPT_IN_PROGRESS"
-    if application["state"] not in {"PREPARED", "DRY_RUN_COMPLETE"}:
+    if application["state"] not in {"PREPARED", "DRY_RUN_COMPLETE",
+                                    "USER_INTERVENTION_REQUIRED"}:
         return "APPLICATION_REVIEW_REQUIRED"
     if connection.execute(select(m.operations.c.id).where(
             m.operations.c.entity_id == application["id"],

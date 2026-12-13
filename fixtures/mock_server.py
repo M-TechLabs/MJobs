@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import secrets
 import socket
 import threading
 import time
@@ -9,7 +10,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -35,6 +36,8 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
     app = FastAPI(title="MJobs fictional mock ATS")
     receipts = json.loads(Path(receipt_file).read_text(encoding="utf-8")) if receipt_file and Path(receipt_file).exists() else {}
     request_counts = {"review": 0, "submit": 0}
+    challenge_tokens = {}
+    completed_challenge_sessions = {}
     supporting_uploads = []
     lock = threading.Lock()
 
@@ -139,8 +142,19 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
         if flow not in {None, "onepage"}:
             return HTMLResponse('<p role="alert">Unknown fictional application flow</p>', status_code=422)
         one_page = flow == "onepage"
-        if challenge:
-            return '<h1 data-intervention="CAPTCHA">Manual challenge required</h1>'
+        with lock:
+            challenge_complete = (completed_challenge_sessions.get(
+                request.cookies.get("mock_challenge_session")) == requisition_path)
+        if challenge and not challenge_complete:
+            token = secrets.token_urlsafe(24)
+            with lock:
+                if len(challenge_tokens) >= 100:
+                    return HTMLResponse("Too many open fixture challenges", status_code=429)
+                challenge_tokens[token] = requisition_path
+            return (f'<h1 data-intervention="CAPTCHA">Manual challenge required</h1>'
+                    f'<form method="post" action="/ats/challenge/{requisition_path}/complete">'
+                    f'<input type="hidden" name="challenge_token" value="{escape(token, quote=True)}">'
+                    '<button type="submit">Complete fictional challenge</button></form>')
         if auth_expired and request.cookies.get("mock_session") != "fixture-authenticated":
             return (f'<h1 data-auth-required="true">Sign in required</h1>'
                     f'<a href="/ats/login/{requisition_path}">Sign in manually</a>')
@@ -186,6 +200,38 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
           if (!visible) field.value = '';
         }});
         </script>''' if dynamic_mode else ''}'''
+
+    @app.post("/ats/challenge/{requisition}/complete")
+    async def complete_manual_challenge(requisition: str, request: Request):
+        if requisition not in ("A", "B"):
+            return HTMLResponse("Unknown fixture application", status_code=404)
+        if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/x-www-form-urlencoded":
+            return HTMLResponse("Challenge action is unavailable", status_code=415)
+        body = await request.body()
+        if len(body) > 512:
+            return HTMLResponse("Challenge action is unavailable", status_code=409)
+        try:
+            form = parse_qs(body.decode("ascii"), max_num_fields=2, strict_parsing=True)
+        except (UnicodeDecodeError, ValueError):
+            return HTMLResponse("Challenge action is unavailable", status_code=409)
+        token = form.get("challenge_token", [None])[0]
+        # Only the one-time token rendered in a currently open challenge form
+        # can complete this local fixture condition; no clearance query flag.
+        if not isinstance(token, str) or len(token) > 128:
+            return HTMLResponse("Challenge action is unavailable", status_code=409)
+        with lock:
+            if challenge_tokens.get(token) != requisition:
+                return HTMLResponse("Challenge action is unavailable", status_code=409)
+            if len(completed_challenge_sessions) >= 1000:
+                return HTMLResponse("Challenge action is unavailable", status_code=429)
+            del challenge_tokens[token]
+            session_token = secrets.token_urlsafe(24)
+            completed_challenge_sessions[session_token] = requisition
+        response = RedirectResponse(
+            f"/ats/apply/{quote(requisition, safe='')}?challenge=true", status_code=303)
+        response.set_cookie("mock_challenge_session", session_token, max_age=3600,
+                            path="/ats", httponly=True, samesite="strict")
+        return response
 
     @app.get("/ats/login/{requisition}", response_class=HTMLResponse)
     def login_page(requisition: str):

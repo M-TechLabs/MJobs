@@ -13,7 +13,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from sqlalchemy import select
 
 from packages.persistence import models as m
-from packages.persistence.store import now
+from packages.persistence.store import identity, now
 from services.discovery.pipeline import MockClient
 from services.applications.debug_capture import capture_browser_failure, subscribe_debug_events
 
@@ -310,6 +310,30 @@ def _manual_login_url(mock_origin: str, requisition: str, client: MockClient) ->
     return login if client.allowed(login) else None
 
 
+def _manual_intervention_url(mock_origin: str, route: dict, client: MockClient) -> str | None:
+    """Return only the exact fictional challenge page saved on this mock route."""
+    if (not isinstance(route, dict)
+            or route.get("provider") != "mock-ats"
+            or not isinstance(route.get("requisition"), str)
+            or not _SAFE_REQUISITION.fullmatch(route["requisition"])
+            or not isinstance(route.get("url"), str)
+            or not 1 <= len(route["url"]) <= 2048):
+        return None
+    try:
+        origin = urlsplit(mock_origin)
+        saved = urlsplit(route["url"])
+    except (TypeError, ValueError):
+        return None
+    expected_path = f"/ats/apply/{quote(route['requisition'], safe='')}"
+    if (origin.scheme != "http" or not origin.netloc or origin.username or origin.password
+            or origin.path not in ("", "/") or origin.query or origin.fragment
+            or saved.scheme != origin.scheme or saved.netloc != origin.netloc
+            or saved.path != expected_path or saved.query != "challenge=true"
+            or saved.fragment):
+        return None
+    return route["url"] if client.allowed(route["url"]) else None
+
+
 def _has_reparse_component(path: Path) -> bool:
     """Reject aliases before a private browser profile path is canonicalized."""
     try:
@@ -326,7 +350,7 @@ def _has_reparse_component(path: Path) -> bool:
 
 
 def _resolve_auth_attempt(store, application_id: str, attempt_id: str,
-                          output_dir: str | Path):
+                          output_dir: str | Path, *, challenge_intervention=False):
     """Return the exact persisted mock attempt and its private browser profile."""
     if (not isinstance(application_id, str)
             or not _FINGERPRINT.fullmatch(application_id)):
@@ -347,7 +371,8 @@ def _resolve_auth_attempt(store, application_id: str, attempt_id: str,
         application = store.application(application_id)
     except Exception:
         return None
-    if application.get("target") != "MOCK" or application.get("state") != "AUTH_REQUIRED":
+    expected_state = "USER_INTERVENTION_REQUIRED" if challenge_intervention else "AUTH_REQUIRED"
+    if application.get("target") != "MOCK" or application.get("state") != expected_state:
         return None
 
     with store.engine.connect() as connection:
@@ -362,11 +387,48 @@ def _resolve_auth_attempt(store, application_id: str, attempt_id: str,
             m.attempts.c.application_id == application_id,
         )).mappings().one_or_none()
 
+        if challenge_intervention:
+            started = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.id == identity("application-attempt-event-v1",
+                                          "APPLICATION_ATTEMPT_STARTED_V1", attempt_id)
+            )).scalar_one_or_none()
+            snapshot = started.get("snapshot") if isinstance(started, dict) else None
+            finished = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.id == identity("application-attempt-event-v1",
+                                          "APPLICATION_ATTEMPT_FINISHED_V1", attempt_id)
+            )).scalar_one_or_none()
+            from services.applications.attempt_history import input_fingerprint
+
+            started_fingerprint = (started.get("input_fingerprint")
+                                   if isinstance(started, dict) else None)
+        else:
+            snapshot = finished = started_fingerprint = None
+
     if (route is None or route["provider"] != "mock-ats" or latest_attempt is None
             or selected_attempt is None or latest_attempt["id"] != attempt_id
-            or selected_attempt["state"] != "AUTH_REQUIRED"
+            or selected_attempt["state"] != expected_state
             or "NAVIGATE:COMPLETED" not in (selected_attempt["steps"] or [])):
         return None
+
+    if challenge_intervention:
+        if (not isinstance(snapshot, dict)
+                or not isinstance(finished, dict)
+                or started.get("schema_version") != 1
+                or started.get("attempt_id") != attempt_id
+                or not isinstance(started_fingerprint, str)
+                or input_fingerprint(snapshot) != started_fingerprint
+                or finished.get("state") != "USER_INTERVENTION_REQUIRED"
+                or finished.get("attempt_id") != attempt_id
+                or snapshot.get("profile_id") != application.get("profile_id")
+                or snapshot.get("profile_version") != application.get("profile_version")
+                or snapshot.get("document_version") != application.get("document_version")
+                or snapshot.get("route_id") != application.get("route_id")
+                or snapshot.get("provider") != "mock-ats"
+                or snapshot.get("requisition") != route.get("requisition")
+                or not isinstance(snapshot.get("route_url_sha256"), str)
+                or hashlib.sha256(route["url"].encode("utf-8")).hexdigest()
+                   != snapshot["route_url_sha256"]):
+            return None
 
     try:
         configured_root = Path(output_dir)
@@ -397,7 +459,8 @@ def _resolve_auth_attempt(store, application_id: str, attempt_id: str,
 
 def open_manual_auth_window(store, application_id: str, attempt_id: str,
                             mock_origin: str, output_dir: str | Path,
-                            check=None, on_process=None) -> str:
+                            check=None, on_process=None,
+                            challenge_intervention=False) -> str:
     """Open the attempt's existing mock profile and wait for the user to close it.
 
     This function never queues or reruns an application. It does not inspect,
@@ -411,7 +474,8 @@ def open_manual_auth_window(store, application_id: str, attempt_id: str,
     application_path_id = os.path.basename(application_id)
     if application_path_id != application_id:
         return STALE
-    resolved = _resolve_auth_attempt(store, application_id, attempt_id, output_dir)
+    resolved = _resolve_auth_attempt(store, application_id, attempt_id, output_dir,
+                                     challenge_intervention=challenge_intervention)
     if resolved is None:
         return STALE
     route, profile = resolved
@@ -439,7 +503,9 @@ def open_manual_auth_window(store, application_id: str, attempt_id: str,
         if not client.allowed(route["url"]):
             client.close()
             return STALE
-        login_url = _manual_login_url(mock_origin, route["requisition"], client)
+        login_url = (_manual_intervention_url(mock_origin, route, client)
+                     if challenge_intervention
+                     else _manual_login_url(mock_origin, route["requisition"], client))
         if login_url is None:
             client.close()
             return STALE

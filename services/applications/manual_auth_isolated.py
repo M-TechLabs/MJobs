@@ -17,7 +17,7 @@ from services.applications.browser_tree import BrowserTreeJob
 from services.applications.browser_tree_certificate import _scope
 from services.applications.browser_tree_ipc import BrowserTreeObserver, _status
 from services.applications.manual_auth import (
-    _resolve_auth_attempt, _manual_login_url, MANUAL_AUTH_WINDOW_CLOSED,
+    _resolve_auth_attempt, _manual_login_url, _manual_intervention_url, MANUAL_AUTH_WINDOW_CLOSED,
     OPEN_UNAVAILABLE, STALE,
 )
 from services.discovery.pipeline import MockClient
@@ -85,7 +85,8 @@ def _confirm_unlaunched_rollback(store, operation_id, owner_token, binding, obse
 
 def open_isolated_manual_auth_window(*, store, operation_id, application_id,
                                     attempt_id, mock_origin, output_dir,
-                                    owner_token, budget_seconds, check=None):
+                                    owner_token, budget_seconds, check=None,
+                                    challenge_intervention=False):
     """Enroll outside the Job before its only private fixture host launch."""
     if type(budget_seconds) is not int or not 1 <= budget_seconds <= 900:
         return STALE
@@ -97,7 +98,8 @@ def open_isolated_manual_auth_window(*, store, operation_id, application_id,
             or binding['application_id'] != application_id
             or binding['attempt_id'] != attempt_id):
         return STALE
-    resolved = _resolve_auth_attempt(store, application_id, attempt_id, output_dir)
+    resolved = _resolve_auth_attempt(store, application_id, attempt_id, output_dir,
+                                     challenge_intervention=challenge_intervention)
     if resolved is None:
         return STALE
     if sys.platform != 'win32':
@@ -107,13 +109,17 @@ def open_isolated_manual_auth_window(*, store, operation_id, application_id,
     launch_attempted = False
     try:
         client = MockClient(mock_origin, check=check)
-        if not client.allowed(route['url']) or _manual_login_url(mock_origin, route['requisition'], client) is None:
+        window_url = (_manual_intervention_url(mock_origin, route, client)
+                      if challenge_intervention
+                      else _manual_login_url(mock_origin, route['requisition'], client))
+        if not client.allowed(route['url']) or window_url is None:
             return STALE
         if check is not None:
             check()
         payload = json.dumps({'schema': 1, 'output_dir': str(Path(output_dir).resolve()),
             'application_id': application_id, 'mock_origin': mock_origin,
             'requisition': route['requisition'], 'budget_seconds': budget_seconds,
+            'challenge_intervention': challenge_intervention,
             'debug_capture': os.environ.get('MJOBS_BROWSER_DEBUG_CAPTURE', '0') == '1'}).encode('utf-8')
         if len(payload) > 2048:
             return STALE

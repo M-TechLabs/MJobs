@@ -31,6 +31,13 @@ class UserAuthCompletionRequest(BaseModel):
         return value
 
 
+class ManualAuthWindowRequest(BaseModel):
+    """Bind a challenge window to the exact stopped attempt shown to the user."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+    expected_attempt_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 def open_mock_authentication(*args, **kwargs):
     """Load the MOCK adapter lazily so unsupported runtimes keep API startup safe."""
     if sys.platform == 'win32':
@@ -116,7 +123,8 @@ def create_manual_auth_router(store, mock_origin: str, output_dir: str | Path,
             raise HTTPException(status, {'code': error.code, 'message': message}) from None
 
     @router.post("/profiles/{profile_id}/applications/{application_id}/manual-auth")
-    def open_manual_auth(profile_id: str, application_id: str):
+    def open_manual_auth(profile_id: str, application_id: str,
+                         value: ManualAuthWindowRequest | None = Body(default=None)):
         if operation_mode != "FIXTURE":
             raise HTTPException(409, "Manual sign-in is available only in verification mode")
 
@@ -125,8 +133,10 @@ def create_manual_auth_router(store, mock_origin: str, output_dir: str | Path,
             raise HTTPException(404, "Application not found")
         if application["target"] != "MOCK":
             raise HTTPException(409, "Manual sign-in is unavailable for external applications")
-        if application["state"] != "AUTH_REQUIRED":
-            raise HTTPException(409, "Application is not waiting for authentication")
+        challenge_intervention = application["state"] == "USER_INTERVENTION_REQUIRED"
+        expected_state = "USER_INTERVENTION_REQUIRED" if challenge_intervention else "AUTH_REQUIRED"
+        if application["state"] not in {"AUTH_REQUIRED", "USER_INTERVENTION_REQUIRED"}:
+            raise HTTPException(409, "Application is not waiting for user intervention")
 
         with store.engine.connect() as connection:
             attempt = connection.execute(
@@ -134,8 +144,13 @@ def create_manual_auth_router(store, mock_origin: str, output_dir: str | Path,
                 .where(m.attempts.c.application_id == application_id)
                 .order_by(m.attempts.c.started_at.desc(), m.attempts.c.id.desc())
             ).mappings().first()
-        if attempt is None or attempt["state"] != "AUTH_REQUIRED":
-            raise HTTPException(409, "No current authentication-required attempt is available")
+        if attempt is None or attempt["state"] != expected_state:
+            raise HTTPException(409, "No current user-intervention attempt is available")
+        if challenge_intervention and (value is None
+                                       or value.expected_attempt_id != attempt["id"]):
+            raise HTTPException(409, "The stopped attempt changed; reload before opening it")
+        if value is not None and value.expected_attempt_id != attempt["id"]:
+            raise HTTPException(409, "The stopped attempt changed; reload before opening it")
 
         owner_token = token_hex(32)
         try:
@@ -184,6 +199,7 @@ def create_manual_auth_router(store, mock_origin: str, output_dir: str | Path,
                 output_dir=output_dir,
                 check=check,
                 on_process=on_process,
+                challenge_intervention=challenge_intervention,
             )
             if status == "CLOSE_UNCONFIRMED":
                 terminal, error = "BLOCKED", "BROWSER_RELEASE_UNCONFIRMED"
@@ -211,7 +227,8 @@ def create_manual_auth_router(store, mock_origin: str, output_dir: str | Path,
             raise HTTPException(503, "Manual sign-in could not be completed on this runtime")
 
         return {
-            "status": status,
+            "status": ("MANUAL_INTERVENTION_WINDOW_CLOSED" if challenge_intervention
+                       else status),
             "application_id": application_id,
             "attempt_id": attempt["id"],
         }

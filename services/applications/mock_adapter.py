@@ -508,7 +508,8 @@ def _record_dynamic_review(store, application_id, preflight, problem):
 
 
 def open_mock_authentication(store, application_id, attempt_id, mock_origin,
-                             output_dir, check=None, on_process=None):
+                             output_dir, check=None, on_process=None,
+                             challenge_intervention=False):
     """Open the exact saved MOCK attempt for a deliberate manual sign-in.
 
     The user initiated this synchronous action from an AUTH_REQUIRED
@@ -519,7 +520,8 @@ def open_mock_authentication(store, application_id, attempt_id, mock_origin,
     from services.applications.manual_auth import open_manual_auth_window as open_window
 
     return open_window(store, application_id, attempt_id, mock_origin,
-                       output_dir, check=check, on_process=on_process)
+                       output_dir, check=check, on_process=on_process,
+                       challenge_intervention=challenge_intervention)
 
 
 def apply_mock(store, application_id, mock_origin, output_dir, submit=False, check=None,
@@ -564,7 +566,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 store.transition(application_id, ["SUBMITTING"], "SUBMISSION_UNCONFIRMED")
             return store.application(application_id)
         if application["state"] not in (
-                "PREPARED", "DRY_RUN_COMPLETE", "REVIEW_REQUIRED", "AUTH_REQUIRED"):
+                "PREPARED", "DRY_RUN_COMPLETE", "REVIEW_REQUIRED", "AUTH_REQUIRED",
+                "USER_INTERVENTION_REQUIRED"):
             return application
         from services.discovery.lifecycle import CLOSED_STATES
         with store.engine.connect() as connection:
