@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T16:25:12Z",
+  "timestamp": "2026-12-13T16:57:58Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2594,12 +2594,13 @@
     },
     {
       "requirement_id": "MJ-REQ-198",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-09-30-user-testing.md",
-        "docs/evidence/2026-10-08-cover-letter-history-comparison.json"
+        "docs/evidence/2026-10-08-cover-letter-history-comparison.json",
+        "docs/evidence/2026-12-13-mj-req-198-documents-screen.json"
       ],
-      "note": "The immutable same-application cover-letter comparison condition is locally PASS at main 41513c0f3c2c75970bfc8173f0ca8576acb63519 with readable Added/Removed lines, validated fresh previews, fail-closed avoid-list/integrity checks, scope clearing, and preserved downloads. MJ-REQ-198 remains PARTIAL for broader acceptance; hosted/full-suite checks are not claimed.",
+      "note": "Mounted Documents exercises view, download, compare, edit, regenerate and archive for resumes and cover letters. Local API, React and Chromium proofs are pinned to protected source.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
