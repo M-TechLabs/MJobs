@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "task_id": "MJ-REQ-184",
-  "objective": "Implement and verify the MJ-REQ-184 Diagnostics page from current origin/main; publish a focused PR and monitor hosted checks.",
-  "owner": "Codex worker mjobs-46",
-  "branch": "orchestrator/mjobs-46/root/error-management-ui",
-  "head_sha": "de6412a099eeaf16d55f7af74b60925d050e4d40",
-  "routing_state": "VERIFY",
-  "next_action": "Monitor hosted CI and native review for PR #1130; address any required findings, and retain MJ-REQ-184 as PARTIAL pending acceptance review and standalone ATS failure-persistence support.",
+  "objective": "Verify all authored Diagnostics failure groups on protected main.",
+  "owner": "MWorker integration",
+  "branch": "main",
+  "head_sha": "42441f2860121b992544e151ecebd3a25610655b",
+  "routing_state": "COMPLETE",
+  "next_action": "Use the protected Diagnostics acceptance evidence for issue #185. Release verification is tracked separately.",
   "created_at": "2026-12-06T15:07:26.163129+00:00",
   "requirements": [
     "MJ-REQ-184"
@@ -19,9 +19,22 @@
     {
       "command": "Broad Windows unit suite: 6578 passed, 49 skipped, 21 failures in local socket/ACL/remote-provider cases; POSIX fcntl test file excluded.",
       "result": "NOT_RUN"
+    },
+    {
+      "command": "2026-12-13 protected #1340. Focused Diagnostics Vitest 4 passed; offline typecheck and build passed; mounted Chromium 1 passed plus 14 subtests. See docs/evidence/2026-12-13-mj-req-184-error-management.json.",
+      "result": "PASS"
     }
   ],
-  "blockers": [
-    "Windows-only broad-suite failures are retained as NOT_RUN for formal MJ-REQ acceptance; hosted review/gates pending."
-  ]
+  "blockers": [],
+  "previous_checkpoint": {
+    "objective": "Implement and verify the MJ-REQ-184 Diagnostics page from current origin/main; publish a focused PR and monitor hosted checks.",
+    "owner": "Codex worker mjobs-46",
+    "branch": "orchestrator/mjobs-46/root/error-management-ui",
+    "head_sha": "de6412a099eeaf16d55f7af74b60925d050e4d40",
+    "routing_state": "VERIFY",
+    "next_action": "Monitor hosted CI and native review for PR #1130; address any required findings, and retain MJ-REQ-184 as PARTIAL pending acceptance review and standalone ATS failure-persistence support.",
+    "blockers": [
+      "Windows-only broad-suite failures are retained as NOT_RUN for formal MJ-REQ acceptance; hosted review/gates pending."
+    ]
+  }
 }

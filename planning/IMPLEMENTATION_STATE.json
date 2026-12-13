@@ -224,7 +224,6 @@
   ],
   "blocked_capabilities": [],
   "active_requirements": [
-    "MJ-REQ-184",
     "MJ-REQ-186",
     "MJ-REQ-201",
     "MJ-REQ-199",
