@@ -92,10 +92,18 @@ def _pending_operations(connection):
         (m.operations.c.params["dispatch_priority"].as_string() == "HIGH", 0),
         else_=1,
     )
-    rows = list(connection.execute(select(m.operations).where(
+    statement = select(m.operations).where(
         m.operations.c.state == "QUEUED",
         or_(m.operations.c.next_attempt_at.is_(None), m.operations.c.next_attempt_at <= now()),
-    ).order_by(priority, m.operations.c.updated_at, m.operations.c.id)).mappings())
+    )
+    from workers.browser_quiet_hours import is_quiet, scheduled_browser_discovery_clause
+    if is_quiet():
+        # Leave due browser work durable and unclaimed. The outbox can dispatch
+        # it on the first post-window pass without creating RQ delivery churn.
+        statement = statement.where(~scheduled_browser_discovery_clause())
+    rows = list(connection.execute(
+        statement.order_by(priority, m.operations.c.updated_at, m.operations.c.id),
+    ).mappings())
     rows = [row for row in rows if not is_inert_lever_operation(connection, row)]
     from services.matching.preparation_priority import scheduling_key
     timestamp = now()
