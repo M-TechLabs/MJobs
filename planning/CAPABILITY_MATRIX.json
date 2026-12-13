@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T18:50:08Z",
+  "timestamp": "2026-12-13T19:49:29Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -779,9 +779,10 @@
       "evidence": [
         "docs/evidence/2026-10-01-company-discovery-core.json",
         "docs/evidence/2026-10-03-company-discovery-requests.json",
-        "docs/evidence/2026-10-04-company-source-monitoring.json"
+        "docs/evidence/2026-10-04-company-source-monitoring.json",
+        "docs/evidence/2026-12-13-protected-local-continuation.json"
       ],
-      "note": "Configured unseen/high-match intake, rescoring and broken public-feed rediscovery are wired. Saved/preferred companies, new ATS tenant signals and repeated aggregator appearances remain open.",
+      "note": "Configured unseen/high-match intake, rescoring and broken public-feed rediscovery are wired. At that checkpoint, saved/preferred companies, new ATS tenant signals and repeated aggregator appearances remained open.\n\n2026-12-13. Protected PR #1400 verified a bounded scope. The real preference service coalesces repeated preferred-company requests for the exact selected posting, source and profile. A mismatched company/job context rolls back and preserves the existing request. Saved-company, new ATS tenant and repeated aggregator triggers remain open. Optional PostgreSQL cases were skipped without a disposable database.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -940,9 +941,10 @@
       "evidence": [
         "docs/evidence/2026-10-02-company-machine-readable-feeds.json",
         "docs/evidence/2026-10-03-public-company-discovery.json",
-        "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json"
+        "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json",
+        "docs/evidence/2026-12-13-protected-local-continuation.json"
       ],
-      "note": "Protected #1318 and #1322 verify this bounded structured HTML fallback, including linked and sitemap precedence. Live and broader collection acceptance remains open.",
+      "note": "Protected #1318 and #1322 verify this bounded structured HTML fallback, including linked and sitemap precedence. Live and broader collection acceptance remains open.\n\n2026-12-13. Protected PR #1399 verified a bounded scope. Explicitly job-labeled, same-origin generic JSON alternates precede RSS and Atom while explicit JSON Feed stays first. Malformed labeled feeds fall through to a verified supported feed. The recorded fixtures cover bounded endpoint ordering, schema refusal and fallback. Broader external-provider collection is outside this scope.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1048,9 +1050,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-10-02-company-source-confidence-and-view.json",
-        "docs/evidence/2026-12-13-protected-partial-workflow-slices.json"
+        "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
+        "docs/evidence/2026-12-13-protected-local-continuation.json"
       ],
-      "note": "PARTIAL: new fixture/feed discovery events carry explicit source IDs and the view exposes bounded source-linked evidence; historic unlinked events are not inferred or backfilled.\n\n2026-12-13, protected PR #1308. Company Sources now exposes a scoped public job ID and allowlisted collection origin from exact durable enrollment/request/operation/profile/candidate evidence. Duplicate and malformed evidence fails closed. Older unlinked history and unsupported learned origins remain unknown.",
+      "note": "PARTIAL: new fixture/feed discovery events carry explicit source IDs and the view exposes bounded source-linked evidence; historic unlinked events are not inferred or backfilled.\n\n2026-12-13, protected PR #1308. Company Sources now exposes a scoped public job ID and allowlisted collection origin from exact durable enrollment/request/operation/profile/candidate evidence. Duplicate and malformed evidence fails closed. Older unlinked history and unsupported learned origins remain unknown.\n\n2026-12-13. Protected PR #1394 verified a bounded scope. Normal feed and ATS enrollment preserve an exact site-only web-search origin. The actual aggregator worker retains the separately bound originating job, and associated profiles can read it after reopening storage. Legacy unlinked records and unsupported origins remain unknown. The receipt covers locally supported, synthetic discovery and mounted evidence readback.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1071,9 +1074,10 @@
       "requirement_id": "MJ-REQ-081",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-10-02-company-source-confidence-and-view.json"
+        "docs/evidence/2026-10-02-company-source-confidence-and-view.json",
+        "docs/evidence/2026-12-13-protected-local-continuation.json"
       ],
-      "note": "PARTIAL: responsive Companies/Sources view, pin/enable/watch controls and evidence are browser-tested. Run Now, Rediscover, Verify, Edit and next-check scheduling remain explicitly unavailable.",
+      "note": "PARTIAL: responsive Companies/Sources view, pin/enable/watch controls and evidence are browser-tested. Run Now, Rediscover, Verify, Edit and next-check scheduling remain explicitly unavailable.\n\n2026-12-13. Protected PR #1395 verified a bounded scope. Cadence Edit focuses the eligible existing interval editor. Its draft uses the current source and monitor revision. The mounted test verifies the exact guarded update and durable readback after reload. Manual Rediscover and Verify still lack a corresponding supported user action.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1446,9 +1450,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-10-05-reviewed-application-answers.json",
-        "docs/evidence/2026-10-08-legal-question-preflight.json"
+        "docs/evidence/2026-10-08-legal-question-preflight.json",
+        "docs/evidence/2026-12-13-protected-local-continuation.json"
       ],
-      "note": "Question-aware, versioned answer review and application-linked export merged in PR #511 at fb8ab73. Exact candidate 22d9a36 had passing independent review, push 37307763776 and pull_request 37307771220 Verification, nine PASS reports per artifact, and matching GitHub artifact digests. These requirements remain PARTIAL for fuzzy/semantic matching, configurable confidence, full sensitive/legal controls, and durable unexported drafts. Latest scoped legal preflight supports only exact work-authorization and current/future sponsorship profile mappings, keeps compound/historical/uncertain cases UNKNOWN before browser launch, and does not expose or autofill values; full MJ-REQ-107 remains PARTIAL.",
+      "note": "Question-aware, versioned answer review and application-linked export merged in PR #511 at fb8ab73. Exact candidate 22d9a36 had passing independent review, push 37307763776 and pull_request 37307771220 Verification, nine PASS reports per artifact, and matching GitHub artifact digests. These requirements remain PARTIAL for fuzzy/semantic matching, configurable confidence, full sensitive/legal controls, and durable unexported drafts. At the prior checkpoint, scoped legal preflight supported only exact work-authorization and current/future sponsorship profile mappings, kept compound/historical/uncertain cases UNKNOWN before browser launch, and does not expose or autofill values; full MJ-REQ-107 remains PARTIAL.\n\n2026-12-13. Protected PR #1390 verified a bounded scope. Recognized the exact salary-expectations prompt with one explicit saved profile mapping. Preflight keeps the salary value out of its receipt and returns UNKNOWN for missing, ambiguous, mismapped and compound cases. Other legally significant profile categories remain outside this proof.",
       "priority": "P3",
       "area": "career_profile_documents",
       "category": "major-feature"
@@ -1501,9 +1506,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-10-06-ai-structured-output.json",
-        "docs/evidence/2026-10-13-ai-source-quotes.json"
+        "docs/evidence/2026-10-13-ai-source-quotes.json",
+        "docs/evidence/2026-12-13-protected-local-continuation.json"
       ],
-      "note": "Strict schema and structured-capability-aware task router pass local synthetic tests; no real provider or production task consumer is implemented. Bounded typed posting quotations now receive exact supplied-text validation, durable checkpoint/restart and owner-scoped UI readback; missing evidence remains UNKNOWN and rationale stays advisory. SQLite/PostgreSQL/browser evidence PASS; full requirement remains PARTIAL.",
+      "note": "At the initial checkpoint, strict schema and structured-capability-aware task router passed local synthetic tests. Production task consumption and real-provider behavior were outside that initial proof. Bounded typed posting quotations now receive exact supplied-text validation, durable checkpoint/restart and owner-scoped UI readback; missing evidence remains UNKNOWN and rationale stays advisory. SQLite/PostgreSQL/browser evidence PASS; full requirement remains PARTIAL.\n\n2026-12-13. Protected PR #1391 verified a bounded scope. Rejected non-finite JSON numeric overflow at every nesting depth while preserving finite inputs and fixed sanitized parser errors. The receipt covers numeric decoding within the existing structured schemas. Other output consumers and provider paths retain their current acceptance scope.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"
@@ -1977,9 +1983,10 @@
       "requirement_id": "MJ-REQ-154",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json"
+        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json",
+        "docs/evidence/2026-12-13-protected-local-continuation.json"
       ],
-      "note": "Protected #1368 verifies optional IANA-zone notification quiet hours and durable resumption. Other quiet-hours consumers remain open.",
+      "note": "Protected #1368 verifies optional IANA-zone notification quiet hours and durable resumption. Other quiet-hours consumers remain open.\n\n2026-12-13. Protected PR #1396 verified a bounded scope. The optional IANA browser quiet window defers scheduled browser discovery in both dispatch and claim without spending an attempt or lease. Manual and non-browser work stays eligible. The existing notification policy is covered by the same local test run. High-CPU work and browser operations outside scheduled discovery remain open.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -2243,9 +2250,10 @@
       "evidence": [
         "docs/evidence/2026-11-03-webpro-642e4b-web-security/source-execution.json",
         "docs/evidence/2026-11-03-webpro-642e4b-web-security/review.json",
-        "docs/evidence/2026-11-03-webpro-642e4b-web-security/protected-merge.json"
+        "docs/evidence/2026-11-03-webpro-642e4b-web-security/protected-merge.json",
+        "docs/evidence/2026-12-13-protected-local-continuation.json"
       ],
-      "note": "Not implemented or verified in current milestones\n\n2026-11-03 UTC, webpro-20261103T031738Z-642e4b, source d096d03deba8aa749f478f9dd6c91029379ec50f: Verified PARTIAL web-request slice: strict Referer-origin fallback, duplicate security-header rejection, public-host mutation admission, durable saved-data preservation and controlled Chromium proxy-condition coverage. Exact source: 151 tests / 33 subtests PASS, no skips; independent internal review found no blocker. Headerless local-native compatibility remains an explicit exception. Complete authentication/authorization coverage, including the external-evaluation Access policy, remains unverified. No whole-parent PASS or production rollout is claimed by this source record; containing PR final receipt records protected delivery.\n\n2026-11-03 UTC, webpro-20261103T031738Z-642e4b: Protected PR #893 merged at ea5fbf9f0c3c27ecb0d86b90168f276df0349c6b, tree 68712813bd808cb1b16572b26b2f4ab94ef52348 identical to tested candidate cbc172fadfb66e5cf661ca6eff667f57f1db379f. Candidate 151 tests/33 subtests PASS, no skips; all five required hosted gates and CodeQL PASS. Parent remains PARTIAL. New-main deployment gates and guarded rollout were pending at this integration checkpoint; see protected-merge.json and containing PR final release receipt.",
+      "note": "Not implemented or verified in current milestones\n\n2026-11-03 UTC, webpro-20261103T031738Z-642e4b, source d096d03deba8aa749f478f9dd6c91029379ec50f: Verified PARTIAL web-request slice: strict Referer-origin fallback, duplicate security-header rejection, public-host mutation admission, durable saved-data preservation and controlled Chromium proxy-condition coverage. Exact source: 151 tests / 33 subtests PASS, no skips; independent internal review found no blocker. Headerless local-native compatibility remains an explicit exception. Complete authentication/authorization coverage, including the external-evaluation Access policy, remains unverified. No whole-parent PASS or production rollout is claimed by this source record; containing PR final receipt records protected delivery.\n\n2026-11-03 UTC, webpro-20261103T031738Z-642e4b: Protected PR #893 merged at ea5fbf9f0c3c27ecb0d86b90168f276df0349c6b, tree 68712813bd808cb1b16572b26b2f4ab94ef52348 identical to tested candidate cbc172fadfb66e5cf661ca6eff667f57f1db379f. Candidate 151 tests/33 subtests PASS, no skips; all five required hosted gates and CodeQL PASS. Parent remains PARTIAL. New-main deployment gates and guarded rollout were pending at this integration checkpoint; see protected-merge.json and containing PR final release receipt.\n\n2026-12-13. Protected PR #1397 verified a bounded scope. An inert synthetic third-party job description survives normal collection, storage and the Jobs API as capped normalized text. Mounted React renders both the normalized description and benign literal legacy formatting as text. Deployed authentication, authorization and session-cookie behavior remain unverified by this local fixture set.",
       "priority": "P1",
       "area": "orchestration_data_security",
       "category": "major-feature"
@@ -2536,9 +2544,10 @@
       "evidence": [
         "docs/evidence/2026-10-05-job-dispositions-notes.json",
         "docs/evidence/2026-10-05-core-workflow-trial-combined.json",
-        "docs/evidence/2026-12-13-mj-req-192-profile-blacklist.json"
+        "docs/evidence/2026-12-13-mj-req-192-profile-blacklist.json",
+        "docs/evidence/2026-12-13-protected-local-continuation.json"
       ],
-      "note": "Profile-owned blacklist is verified through the mounted app. Other job-action acceptance remains partial.",
+      "note": "Profile-owned blacklist is verified through the mounted app. Other job-action acceptance remains partial.\n\n2026-12-13. Protected PR #1393 verified a bounded scope. Open Original uses the exact captured reference URL, separate from the application route. The mounted popup omits the referrer and leaves application, attempt and operation records unchanged. The proof covers Open Original and retains the profile-scoped blacklist checks. Broader action combinations remain open.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"

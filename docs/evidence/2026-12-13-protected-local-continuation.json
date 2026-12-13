@@ -1,0 +1,419 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T19:49:29Z",
+  "protected_base": "e94c12654d7986e638c774761958f35b2186700c",
+  "scoped_receipts": [
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-107",
+          "issue": 108
+        }
+      ],
+      "source_pr": 1390,
+      "revision": "8ed9ba8bc9d2dd22df551006907e4afd9ced0b19",
+      "protected_revision": "8ac2310267a40f56178c1de04c74be55936ac943",
+      "tree": "08ab274fe7a8e8c8ba0f736554c7257da61a267f",
+      "source_sha256": {
+        "services/applications/preflight.py": "2DC2380E9843FFDA4F58571E353AF749D1BB8ED927D1F44F774C291EA7EE5C39",
+        "tests/integration/test_legal_question_preflight.py": "40D2BFC60FE4001CA5FEC00629972984AAF81B91C2E0901C1338391AE2CED6D1"
+      },
+      "runs": [
+        {
+          "kind": "local application preflight",
+          "passed": 21,
+          "subtests": 25,
+          "skipped": 0,
+          "sha256": "E9610AA813D8AE713B67B587414CFAA84BA479C07EB6B41A5F2D6FF7D6024D9B",
+          "selectors": [
+            "tests/integration/test_legal_question_preflight.py",
+            "tests/integration/test_application_preflight.py"
+          ]
+        }
+      ],
+      "scope": "Recognized the exact salary-expectations prompt with one explicit saved profile mapping. Preflight keeps the salary value out of its receipt and returns UNKNOWN for missing, ambiguous, mismapped and compound cases.",
+      "remaining": "Other legally significant profile categories remain outside this proof.",
+      "review": "Independent local review approved the bounded change. Protected main has the tested tree."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-111",
+          "issue": 112
+        }
+      ],
+      "source_pr": 1391,
+      "revision": "629219bda3a344f434e2f11ef06614342044d33f",
+      "protected_revision": "6a99f45f7742bf8d4060416724aa6858a77f85f1",
+      "tree": "bac29e3a4bc1d3e63db18cd5eba6b2607672425e",
+      "source_sha256": {
+        "services/ai/structured_output.py": "F02996AA101CCC1668C8001C50AAA0042ABD9A58ED5F788F9481F2F05DE98906",
+        "tests/unit/test_ai_structured_output.py": "90DF00242B73EFE475015A04F68FB33746BDA535725782D44103905823AD3DA2"
+      },
+      "runs": [
+        {
+          "kind": "local structured output unit",
+          "passed": 11,
+          "subtests": 9,
+          "skipped": 0,
+          "sha256": "660F356C548B490AD387B5683280B6E6BDFA0C22117DD36FFC9F05FC20293331",
+          "selectors": [
+            "tests/unit/test_ai_structured_output.py"
+          ]
+        }
+      ],
+      "scope": "Rejected non-finite JSON numeric overflow at every nesting depth while preserving finite inputs and fixed sanitized parser errors.",
+      "remaining": "The receipt covers numeric decoding within the existing structured schemas. Other output consumers and provider paths retain their current acceptance scope.",
+      "review": "Independent local review approved the bounded change. Protected main has the tested tree."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REF-042",
+          "issue": 426
+        }
+      ],
+      "source_pr": 1392,
+      "revision": "510a91019b6a2c41b7884af7a23ca291d3667221",
+      "protected_revision": "cf003ce6d7293aba58b782d40aaa0d693217257b",
+      "tree": "fee2d94bb21f779d80cf3e5430055db1f240064b",
+      "source_sha256": {
+        "apps/web/src/retention-policy.tsx": "4AD6E5CAB2AB700E6FF97591E0D255EA0C6F7F86FE809D8A7A5EE35C1B7346BE",
+        "apps/web/src/retention-policy.test.tsx": "9F29C6FAD0BABA8ACE54E180DA76308C559699C3D243A386A75212B8D7E7883F",
+        "apps/web/src/injected-request-lifecycle.test.tsx": "B5AF36FFE3118DA8D81A783172F7CBE974EDE3FE5CFF7D715AF1D6076F848051",
+        "tests/browser/test_retention_policy.py": "01C4783CFD8DE0E5E16EFFE63ED492D209216747488C1D3A3E25AA68C65E7074"
+      },
+      "runs": [
+        {
+          "kind": "offline React settings",
+          "passed": 70,
+          "subtests": 0,
+          "skipped": 0,
+          "sha256": "79A6653E62C90D560399DD07F93EEC252DCAD9CD68AFEDA78989DA8D055AE4BB",
+          "selectors": [
+            "src/retention-policy.test.tsx",
+            "src/feature-connections.test.tsx",
+            "src/injected-request-lifecycle.test.tsx",
+            "src/application-readback-guards.test.tsx"
+          ]
+        },
+        {
+          "kind": "mounted Chromium retention",
+          "passed": 1,
+          "subtests": 0,
+          "skipped": 0,
+          "sha256": "792F1150631DC5F42A4B8647E3391B60AA50E8461B2C7F0BD800596DEDF4BE64",
+          "selectors": [
+            "tests/browser/test_retention_policy.py::RetentionPolicyBrowserTests::test_activity_saves_and_reloads_policy_without_running_cleanup"
+          ]
+        }
+      ],
+      "scope": "Settings explains workspace files, local or remote database deployment, conditional external integrations, configured retention eligibility, and protected path controls. The mounted user can save and reload the policy without a sweep.",
+      "remaining": "This scope covers retention settings. Other destination-specific flows require separate evidence.",
+      "review": "Independent local review approved the bounded change. Protected main has the tested tree."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-192",
+          "issue": 193
+        }
+      ],
+      "source_pr": 1393,
+      "revision": "f82f399b7b04aa79f5b7201ac06ad5b97aea1cbd",
+      "protected_revision": "f4c083ce70253ba23781e8ad93047aeab3b993d9",
+      "tree": "a44eefbd72b61f8e14e58e2fa5a32e565bdc2243",
+      "source_sha256": {
+        "tests/browser/test_job_actions_193.py": "5F3AFB7808AF565E800D5F7216A88CCF526411F7F0E84DFE9CD196A399653282"
+      },
+      "runs": [
+        {
+          "kind": "mounted Chromium job actions",
+          "passed": 1,
+          "subtests": 0,
+          "skipped": 0,
+          "sha256": "F5B38B77F0D94491133D0B9119AAA759989397199036C5C430351BE30175ADFF",
+          "selectors": [
+            "tests/browser/test_job_actions_193.py::JobActions193BrowserTests::test_blacklist_is_profile_scoped_for_same_persisted_job_after_reload"
+          ]
+        }
+      ],
+      "scope": "Open Original uses the exact captured reference URL, separate from the application route. The mounted popup omits the referrer and leaves application, attempt and operation records unchanged.",
+      "remaining": "The proof covers Open Original and retains the profile-scoped blacklist checks. Broader action combinations remain open.",
+      "review": "Independent local review approved the bounded change. Protected main has the tested tree."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-079",
+          "issue": 80
+        }
+      ],
+      "source_pr": 1394,
+      "revision": "b2261b380ecbb6c98bf9ec9cf7c8d6142297cf70",
+      "protected_revision": "ded39563655efbb5bad77fa6b538ed2e78ba0e16",
+      "tree": "dc60c3c06ed3031c9169518803fa0fd4fcec99b2",
+      "source_sha256": {
+        "services/company_discovery/ats_enrollment.py": "AE6BC006CC1963D2BD09FEC60A84C1C39BC24E7EECA151091D9377E6ABA6066C",
+        "services/company_discovery/flywheel.py": "AE4D1F906F2BA13403FBDDFB1469487496899243C3DC6B98766D9379F7544158",
+        "services/company_discovery/sources.py": "1E3131206954D23912CBF7575030E4DD447A88BD31470259A61A557547ED4960",
+        "tests/integration/test_company_discovery.py": "75623A7CCA7464019156AAF47BD93CED57BF146F977F371CBA1E01A7194F535F",
+        "tests/integration/test_aggregator_bootstrap_worker.py": "1A88223B701057FF76E8D7CD04E1A84EF7477EA9FBFD49EABD7B9766EB558D0E"
+      },
+      "runs": [
+        {
+          "kind": "local discovery, enrollment, and mounted Chromium",
+          "passed": 48,
+          "subtests": 14,
+          "skipped": 0,
+          "sha256": "6CF30ECBBEE3DB52552D744D72BF05455DB886E67C9FE91738774E8DC1CB1E7D",
+          "selectors": [
+            "tests/integration/test_aggregator_bootstrap_worker.py::AggregatorBootstrapWorkerTests::test_worker_revalidates_resolves_persists_domain_then_enrolls_source",
+            "tests/integration/test_employer_discovery_provenance.py",
+            "tests/browser/test_company_source_view.py::CompanySourceBrowserTests::test_personal_source_controls_persist_and_feedback_layout_remains_usable",
+            "tests/integration/test_company_discovery.py",
+            "tests/integration/test_company_discovery_sitemaps.py",
+            "tests/unit/test_greenhouse_enrollment.py"
+          ]
+        }
+      ],
+      "scope": "Normal feed and ATS enrollment preserve an exact site-only web-search origin. The actual aggregator worker retains the separately bound originating job, and associated profiles can read it after reopening storage.",
+      "remaining": "Legacy unlinked records and unsupported origins remain unknown. The receipt covers locally supported, synthetic discovery and mounted evidence readback.",
+      "review": "Independent local review approved the bounded change. Protected main has the tested tree."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-081",
+          "issue": 82
+        }
+      ],
+      "source_pr": 1395,
+      "revision": "ef681a730827cc75044838df0029ea3f760b9402",
+      "protected_revision": "a35c9ff8511adb815a9570dc5178b226db1d6a63",
+      "tree": "92e85d2c6afca967532c8f6ebf1bd94348d532b7",
+      "source_sha256": {
+        "apps/web/src/company-sources.tsx": "9407CC8001342A6F3590C25BCCD8A328FDE593BB6FF59327EC3F33E504023FBC",
+        "apps/web/src/company-source-monitoring.tsx": "4E146B40FB29E6223874F0FCC51694BC683D2CEBE92E8B79E7640B1C45082804",
+        "apps/web/src/company-source-monitoring.test.tsx": "B6D943FD2504F8BEEF35C735254BF1C1FFC103FDD303D0FBB404BCFA3C5D4CD7",
+        "tests/browser/test_company_source_monitoring.py": "A16B29EFEA69434E68D88D6E32CCE178D223506121E828D344CA2E53B5EDA1B5"
+      },
+      "runs": [
+        {
+          "kind": "offline React company-source controls",
+          "passed": 20,
+          "subtests": 0,
+          "skipped": 0,
+          "sha256": "E7ED4EC22AFC708FE0C2FEFA042C84C93D1571BE8BDC9EF09E2A315146BACE0A",
+          "selectors": [
+            "src/company-source-monitoring.test.tsx",
+            "src/company-sources.test.tsx"
+          ]
+        },
+        {
+          "kind": "local SQLite and mounted Chromium company-source controls",
+          "passed": 20,
+          "subtests": 3,
+          "skipped": 0,
+          "sha256": "0DF66F9B81B2B89AE50E27295056263CE9157023650F3E4F758FD29BF9C526ED",
+          "selectors": [
+            "tests/integration/test_company_source_monitoring.py",
+            "tests/browser/test_company_source_monitoring.py::CompanySourceMonitoringBrowserTests::test_edit_existing_monitoring_interval_is_revision_gated_and_persists_without_provider_requests"
+          ]
+        }
+      ],
+      "scope": "Cadence Edit focuses the eligible existing interval editor. Its draft uses the current source and monitor revision. The mounted test verifies the exact guarded update and durable readback after reload.",
+      "remaining": "Manual Rediscover and Verify still lack a corresponding supported user action.",
+      "review": "Independent local review approved the bounded change. Protected main has the tested tree."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-154",
+          "issue": 155
+        }
+      ],
+      "source_pr": 1396,
+      "revision": "401cc09532040976125de5bbd8b189814a0f0240",
+      "protected_revision": "308e237e4f26899a0dadc17c6607dfb71bcbb3b0",
+      "tree": "5e9f8cac8ceb9ccd31ae8b2e858954543b50e0f6",
+      "source_sha256": {
+        "workers/browser_quiet_hours.py": "854FCA943C9F33CE10F2F86FB23A06489B0B3D7EAD20F098BAD2765F7851EBAB",
+        "workers/dispatch.py": "69EC08E52128634C9B2166D9777C32661B27C3D9E9740D69A371E8C7B0AD6474",
+        "workers/operations.py": "99B5D9F2EC1129FF71AC7DF32C846C2AEA717EEAA706734B791F24F7448802C0",
+        "tests/integration/test_browser_quiet_hours_155.py": "5F9A4CB2D100B74B2FDB13F64BE8553E9D95A2473F38AD806C00F3735969229C"
+      },
+      "runs": [
+        {
+          "kind": "local browser quiet-hours and notification fixtures",
+          "passed": 13,
+          "subtests": 2,
+          "skipped": 0,
+          "sha256": "66F6E51CB474E45B1125D80858134A75DE1D33082A7D57060910EAED0E6AC380",
+          "selectors": [
+            "tests/integration/test_browser_quiet_hours_155.py",
+            "tests/unit/test_notification_quiet_hours.py"
+          ]
+        }
+      ],
+      "scope": "The optional IANA browser quiet window defers scheduled browser discovery in both dispatch and claim without spending an attempt or lease. Manual and non-browser work stays eligible. The existing notification policy is covered by the same local test run.",
+      "remaining": "High-CPU work and browser operations outside scheduled discovery remain open.",
+      "review": "Independent local review approved the bounded change. Protected main has the tested tree."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-172",
+          "issue": 173
+        }
+      ],
+      "source_pr": 1397,
+      "revision": "73d6531ca88f80fdc8177ec5e14072acf1d3f84d",
+      "protected_revision": "968b0531bc7694d7ec94ec183f28026d859e8e8b",
+      "tree": "5ae58a5fc07b4df6f23ba4300bc3494dba6f687b",
+      "source_sha256": {
+        "tests/browser/test_third_party_job_description_rendering_173.py": "E405F1A565061EF95A3CEDD07E62290388A6A89BE45C91C7E79AE4B16AE4A1AC"
+      },
+      "runs": [
+        {
+          "kind": "local request boundary, profile scope, and mounted description",
+          "passed": 151,
+          "subtests": 45,
+          "skipped": 0,
+          "sha256": "9B8D452CE2619D9F5331877A62AB3D60D42E9AE4042251CF99F149D09D65F7E8",
+          "selectors": [
+            "tests/browser/test_third_party_job_description_rendering_173.py::ThirdPartyJobDescriptionRendering173Tests::test_normalized_description_is_text_through_storage_api_and_mounted_detail",
+            "tests/unit/test_structured_text_web_security_sustain_173.py",
+            "tests/unit/test_structured_posting_descriptions.py",
+            "tests/unit/test_request_security_boundary.py",
+            "tests/integration/test_operation_profile_scope.py"
+          ]
+        }
+      ],
+      "scope": "An inert synthetic third-party job description survives normal collection, storage and the Jobs API as capped normalized text. Mounted React renders both the normalized description and benign literal legacy formatting as text.",
+      "remaining": "Deployed authentication, authorization and session-cookie behavior remain unverified by this local fixture set.",
+      "review": "Independent local review approved the bounded change. Protected main has the tested tree."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REF-042",
+          "issue": 426
+        }
+      ],
+      "source_pr": 1398,
+      "revision": "6fd400e98a98a23a0de36fb9d5d7ebb2031a6ae4",
+      "protected_revision": "1c580c120f1eec49ea6138c05b400c687da9a9a1",
+      "tree": "f4e1d8dbd8295938018dfc5be2edab46c4511a20",
+      "source_sha256": {
+        "apps/web/src/gmail-verification.tsx": "6F40F0A7CA595D12123B6299E70605709E165002582F03F5157413A11D29C553",
+        "apps/web/src/gmail-verification.test.tsx": "837C8B6D6EAEDACF696614A22F8F4575EFB6998CD850A99FC8399440C58D406F",
+        "tests/browser/test_gmail_verification.py": "B1A82A65FCA15A1BFBB750381B2638F78AAFD6656D7E250AD657949392E56598"
+      },
+      "runs": [
+        {
+          "kind": "offline React Gmail disclosure",
+          "passed": 7,
+          "subtests": 0,
+          "skipped": 0,
+          "sha256": "9C707947A2A97ADD3750291139A568BFBA522CC8FAED305FD3C01FA88877FF1A",
+          "selectors": [
+            "src/gmail-verification.test.tsx"
+          ]
+        },
+        {
+          "kind": "local mailbox and mounted synthetic Gmail",
+          "passed": 17,
+          "subtests": 0,
+          "skipped": 0,
+          "sha256": "0CED31E4042377E276E931B428D7DB285945EE17E48EC52424152997A30D3B95",
+          "selectors": [
+            "tests/unit/test_gmail_verification.py",
+            "tests/integration/test_gmail_verification_api.py",
+            "tests/browser/test_gmail_verification.py::GmailVerificationBrowserTests::test_user_connects_scans_reviews_copies_and_disconnects_without_continuation"
+          ]
+        }
+      ],
+      "scope": "The Gmail panel tells users which service receives an explicit scan, the bounded header read and conditional body fetch, and how results appear for review. Synthetic tests exercise consent, scan and application-state preservation.",
+      "remaining": "The receipt covers the configured Gmail verification flow. A complete destination-level inventory across all external integrations remains open.",
+      "review": "Independent local review approved the bounded change. Protected main has the tested tree."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-070",
+          "issue": 71
+        }
+      ],
+      "source_pr": 1399,
+      "revision": "20ad1c874dc36680bae98d871a1c4356624268b9",
+      "protected_revision": "3c198383837675da90443d11d5de6523a41fbe02",
+      "tree": "a59c8ebee13775d4f418364fe8934d85027b577b",
+      "source_sha256": {
+        "services/company_discovery/endpoints.py": "5CEE0BAF52997BC696D72C33775E37495B683EA38A4D7979EFB5DED7C2EB1C37",
+        "tests/unit/test_company_job_endpoints.py": "015257D2818DA951000B2F24D06F59766D5E2DA42BE55434397DECD50A15CE24",
+        "tests/integration/test_company_discovery.py": "C066AA0F5D96FE2F46D83A6D0696711C767902E3DE3FED5786B5756D04B2AF1B"
+      },
+      "runs": [
+        {
+          "kind": "local endpoint, company discovery and sitemap fixtures",
+          "passed": 53,
+          "subtests": 24,
+          "skipped": 0,
+          "sha256": "12AD466829ABE773D52E5BE4381537414FD040142FDF8D9CE9C88ABB2BA15B6D",
+          "selectors": [
+            "tests/unit/test_company_job_endpoints.py",
+            "tests/integration/test_company_discovery.py",
+            "tests/integration/test_company_discovery_sitemaps.py"
+          ]
+        }
+      ],
+      "scope": "Explicitly job-labeled, same-origin generic JSON alternates precede RSS and Atom while explicit JSON Feed stays first. Malformed labeled feeds fall through to a verified supported feed.",
+      "remaining": "The recorded fixtures cover bounded endpoint ordering, schema refusal and fallback. Broader external-provider collection is outside this scope.",
+      "review": "Independent local review approved the bounded change. Protected main has the tested tree."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-056",
+          "issue": 57
+        }
+      ],
+      "source_pr": 1400,
+      "revision": "f55fce00aae5bc7e7d2bcb185dff3148fc8d1043",
+      "protected_revision": "e94c12654d7986e638c774761958f35b2186700c",
+      "tree": "9e2579cf41ef45aab58c655c2bf3ddf75e66171b",
+      "source_sha256": {
+        "tests/integration/test_company_discovery_policy.py": "4D760DE3C9F25C80C34B85C75CFD1A136FAF7B30BA29C016F8F1C2DAF2F2CB04"
+      },
+      "runs": [
+        {
+          "kind": "local SQLite and company preference API fixtures",
+          "passed": 29,
+          "subtests": 25,
+          "skipped": 32,
+          "sha256": "61C17B848BFB655B3368615B9463B627D76A66936E4B36767A05FF441B50DC05",
+          "selectors": [
+            "tests/integration/test_company_discovery_policy.py",
+            "tests/integration/test_company_preferences_api.py"
+          ]
+        }
+      ],
+      "scope": "The real preference service coalesces repeated preferred-company requests for the exact selected posting, source and profile. A mismatched company/job context rolls back and preserves the existing request.",
+      "remaining": "Saved-company, new ATS tenant and repeated aggregator triggers remain open. Optional PostgreSQL cases were skipped without a disposable database.",
+      "review": "Independent local review approved the bounded change. Protected main has the tested tree."
+    }
+  ],
+  "scope": "Local deterministic fixtures, pinned frontend builds, and protected Git integration. All recorded scopes remain partial."
+}
