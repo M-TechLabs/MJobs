@@ -10,13 +10,13 @@
     "as_of": "2026-12-13T01:42:25Z"
   },
   "reference": {
-    "pass": 21,
-    "partial": 6,
+    "pass": 22,
+    "partial": 5,
     "not_run": 32,
     "total": 59,
-    "accepted_percent": 35.6,
-    "as_of": "2026-12-13T02:12:37Z"
+    "accepted_percent": 37.3,
+    "as_of": "2026-12-13T05:05:15Z"
   },
-  "milestone": "20261212-mj-ref-002-career-story-bank-acceptance",
+  "milestone": "20261212-mj-ref-026-skill-gap-learning-plan-acceptance",
   "release_readiness": "UNKNOWN"
 }

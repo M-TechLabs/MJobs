@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261212-mj-ref-002-career-story-bank-acceptance",
+  "current_milestone": "20261212-mj-ref-026-skill-gap-learning-plan-acceptance",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3161,12 +3161,51 @@
         "evidence_path": "docs/evidence/2026-12-12-mj-ref-002-career-story-bank-acceptance.json",
         "git_commit": "c5399fa55c8b854ae5c207acd009b34290f2c083"
       }
+    },
+    {
+      "milestone_id": "20261212-mj-ref-026-skill-gap-learning-plan-acceptance",
+      "timestamp": "2026-12-13T05:05:15Z",
+      "current_phase": "MJobs protected delivery and issue acceptance",
+      "completed_steps": [
+        "Verified the five literal local MJ-REF-026 criteria against exact-tree focused Python, Vitest, and connected browser evidence."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-12-mj-ref-026-skill-gap-learning-plan-acceptance.json"
+      ],
+      "files_modified": [
+        "planning/REFERENCE_GAP_MATRIX.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/reference/REFERENCE_PROJECT_GAP_ANALYSIS.md"
+      ],
+      "tests_completed": [
+        "Focused Python acceptance: 62 tests plus 60 subtests; JUnit SHA-256 C9EF45863869E541EC1BBFED348E6243F89DF07B3CAB8479C5F497494FF1DD57.",
+        "Focused Vitest acceptance: 33 tests; JUnit SHA-256 2F24EF083B94E82F00B26956510601E4747BD4779B74E37726D857B3C6205218.",
+        "Focused connected browser acceptance: 2 tests; JUnit SHA-256 58CE0EBC90196F882BBE72D589E7493FF089248649DBB3309AE7E3FE4562FA59.",
+        "Protected-main postmerge focused unit JUnit SHA-256 474C46C353FAD7918A9A697F27263AA41697E6CB181BF18FD59842F24ECC56CB: 28 tests plus 26 subtests."
+      ],
+      "tests_remaining": [
+        "Full Windows unit suite remains in progress; do not report it as PASS.",
+        "Hosted/manual validation and real-provider activity were not run."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Local synthetic evidence covers only the five literal reference criteria. It does not establish all-app, hosted, deployment, production, or real-provider acceptance."
+      ],
+      "last_safe_checkpoint": {
+        "evidence_path": "docs/evidence/2026-12-12-mj-ref-026-skill-gap-learning-plan-acceptance.json",
+        "git_commit": "4f8a7ea58a42fe82aab1e2e3f568b0aa4129402d"
+      }
     }
   ],
   "current_phase": "MJobs protected delivery and issue acceptance",
   "last_safe_checkpoint": {
-    "evidence_path": "docs/evidence/2026-12-12-mj-ref-002-career-story-bank-acceptance.json",
-    "git_commit": "c5399fa55c8b854ae5c207acd009b34290f2c083"
+    "evidence_path": "docs/evidence/2026-12-12-mj-ref-026-skill-gap-learning-plan-acceptance.json",
+    "git_commit": "4f8a7ea58a42fe82aab1e2e3f568b0aa4129402d"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",
@@ -5335,7 +5374,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-07T16:13:03.585Z",
+  "updated_at": "2026-12-13T05:05:15Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [

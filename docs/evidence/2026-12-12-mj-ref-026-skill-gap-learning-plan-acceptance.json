@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "issue": 396,
+  "requirement": "MJ-REF-026",
+  "result": "PASS",
+  "recorded_at_utc": "2026-12-13T05:03:14Z",
+  "scope": "Five literal local acceptance criteria for deterministic skill-gap counts, metadata uncertainty, application/interview ranking, an opt-in profile-bound learning plan, and safe fallback behavior.",
+  "criteria": [
+    {
+      "id": "C1",
+      "result": "PASS",
+      "evidence": "Focused unit tests test_aliases_duplicates_and_order_preserve_distinct_job_counts, test_duplicate_requirements_count_distinct_jobs_and_order_is_repeatable, and test_missing_and_unclassifiable_sections_are_counted_once_per_job cover normalized aliases, duplicates, deterministic order, and per-scored-job missing-skill counts."
+    },
+    {
+      "id": "C2",
+      "result": "PASS",
+      "evidence": "On metadata implementation commit 9c3ce27b35f7e0eec89ec506401ab10e5ef1a33d, test_separates_unknown_posting_metadata_from_explicit_unapproved_evidence, test_top_level_unknown_requirement_count_distinguishes_empty_valid_and_legacy, and test_unknown_strength_is_not_counted_as_no_approved_profile_evidence keep missing/unclassifiable posting metadata and unknown values distinct from candidate skill evidence."
+    },
+    {
+      "id": "C3",
+      "result": "PASS",
+      "evidence": "test_interview_counts_are_distinct_from_applied_and_profile_scoped, test_user_reported_interview_and_application_gaps_sort_before_unreported_gaps, and test_visualizes_raw_gap_application_and_interview_counts_on_the_scored-job scale exercise distinct user-reported application/interview counts and ranking precedence."
+    },
+    {
+      "id": "C4",
+      "result": "PASS",
+      "evidence": "test_structured_plan_uses_only_ranked_ids_and_aggregate_counts, test_plan_input_is_capped_and_only_eligible_skills_are_sent, test_enabled_request_sends_only_selected_profile_aggregates_and_known_ids and test_stale_version_and_foreign_profile_header_are_denied_before_factory establish known-skill-only, selected-profile/version-bound inputs; test_every_declared_provider_and_task_has_one_offline_fixture verifies the existing synthetic provider matrix. The connected test_profile_bound_plan_success_abort_and_fallbacks covers the profile-bound plan flow."
+    },
+    {
+      "id": "C5",
+      "result": "PASS",
+      "evidence": "test_ai_is_opt_in_and_default_fallback_preserves_heatmap_without_router_call, test_disabled_default_configuration_falls_back_even_when_opted_in, test_fabricated_output_and_provider_unavailable_return_heatmap_fallback, and test_stale_version_and_foreign_profile_header_are_denied_before_factory cover disabled/unavailable fallback with heatmap retained and stale or foreign-profile result rejection. The connected test_profile_bound_plan_success_abort_and_fallbacks exercises plan abort and fallback behavior."
+    }
+  ],
+  "source": {
+    "tested_commit": "4f8a7ea58a42fe82aab1e2e3f568b0aa4129402d",
+    "tested_tree": "ef645dcd07351221862a49d45b25d64791e1b86f",
+    "protected_base_after_pr_1254": "a1abb2ab8974d7685cf1319c8ee4a00fdbecb105",
+    "protected_base_tree": "ef645dcd07351221862a49d45b25d64791e1b86f",
+    "metadata_implementation_commit": "9c3ce27b35f7e0eec89ec506401ab10e5ef1a33d",
+    "tested_tree_matches_protected_base_after_pr_1254": true,
+    "current_protected_base_after_pr_1255": "4633be807c8c3a324b1ff6ff91af2eff5aec87d9",
+    "current_protected_base_tree": "27c0c10df33f196c8f0c1c830575c3d79ab8e966",
+    "pr_1255_delta_paths": [
+      "tests/integration/test_mj_req_264_priority_threshold.py",
+      "tests/integration/test_profile_projection_privacy_172.py"
+    ],
+    "product_paths_unchanged_by_pr_1255": true
+  },
+  "backend": {
+    "result": "PASS",
+    "tests_passed": 62,
+    "subtests_passed": 60,
+    "junit_sha256": "C9EF45863869E541EC1BBFED348E6243F89DF07B3CAB8479C5F497494FF1DD57",
+    "junit_path": "%TEMP%/mjobs-396-4f8a7ea-20261213/python-focused.xml",
+    "selectors": [
+      "tests/unit/test_skill_gap_heatmap.py",
+      "tests/unit/test_skill_gap_heatmap_unknowns.py",
+      "tests/unit/test_skill_gap_heatmap_evidence_pairs.py",
+      "tests/unit/test_skill_gap_learning_plan.py",
+      "tests/unit/test_skill_gap_heatmap_plan_api.py",
+      "tests/unit/test_seven_task_settings_acceptance.py"
+    ]
+  },
+  "frontend": {
+    "result": "PASS",
+    "tests_passed": 33,
+    "junit_sha256": "2F24EF083B94E82F00B26956510601E4747BD4779B74E37726D857B3C6205218",
+    "junit_path": "%TEMP%/mjobs-396-4f8a7ea-20261213/vitest-focused.xml",
+    "selectors": [
+      "src/skill-gap-heatmap.test.tsx"
+    ]
+  },
+  "browser": {
+    "result": "PASS",
+    "tests_passed": 2,
+    "junit_sha256": "58CE0EBC90196F882BBE72D589E7493FF089248649DBB3309AE7E3FE4562FA59",
+    "junit_path": "%TEMP%/mjobs-396-4f8a7ea-20261213/browser-focused.xml",
+    "selectors": [
+      "tests/browser/test_skill_gap_learning_plan_connected.py::SkillGapLearningPlanConnectedBrowserTests::test_profile_bound_plan_success_abort_and_fallbacks",
+      "tests/browser/test_skill_gap_heatmap_reload_recovery.py::SkillGapHeatmapReloadRecoveryBrowserTests::test_transient_heatmap_failure_retries_and_reads_same_result_after_reload"
+    ]
+  },
+  "additional_validation": {
+    "typecheck_and_build": "PASS on 77f3e1eb; product blobs match tested source, and later test-only change was navigation/cleanup.",
+    "postmerge_unit": "PASS, 28 tests plus 26 subtests on protected main JUnit SHA-256 474C46C353FAD7918A9A697F27263AA41697E6CB181BF18FD59842F24ECC56CB; selectors included heatmap, unknowns, evidence pairs, plan API, and seven-task settings acceptance."
+  },
+  "limits": [
+    "Acceptance is limited to the five literal local reference criteria; it is not an all-application or release-readiness claim.",
+    "The full Windows unit suite is still in progress and is NOT_RUN for this record; no result is claimed.",
+    "Hosted CI/manual validation, deployment, production, and real-provider activity were not run. Synthetic provider fixtures do not establish live-provider behavior.",
+    "The prior browser failure was superseded by the passing focused browser JUnit; retained prior JUnit SHA-256 6AE02F8183AF54D46ADFAC0F8768C1F7D51E7988F375C1DBF195865102F9C436."
+  ]
+}

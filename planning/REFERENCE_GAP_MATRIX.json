@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-13T02:12:37Z",
+  "generated_at": "2026-12-13T05:05:15Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -215,10 +215,9 @@
       "evidence": []
     },
     "MJ-REF-026": {
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-10-09-skill-gap-priority.json",
-        "docs/evidence/2026-10-09-skill-gap-job-evidence.json"
+        "docs/evidence/2026-12-12-mj-ref-026-skill-gap-learning-plan-acceptance.json"
       ]
     },
     "MJ-REF-027": {
