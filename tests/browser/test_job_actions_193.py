@@ -1,0 +1,241 @@
+"""Connected browser proof for profile-scoped job actions."""
+from copy import deepcopy
+from pathlib import Path
+import json
+import re
+import tempfile
+import threading
+import time
+import unittest
+from urllib.parse import quote, urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+from sqlalchemy import select
+import uvicorn
+
+from apps.api.main import create_app
+from fixtures.browser_ports import bound_browser_socket
+from packages.persistence import models as persistence_models
+from packages.persistence.store import Store
+from services.discovery.manual_capture import capture_manual_job
+from tests.integration.test_spine import PROFILE
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _persisted_application_activity(store):
+    tables = (
+        persistence_models.applications,
+        persistence_models.attempts,
+        persistence_models.operations,
+    )
+    with store.engine.connect() as connection:
+        return {
+            table.name: tuple(
+                dict(row) for row in connection.execute(
+                    select(table).order_by(*table.primary_key.columns)
+                ).mappings()
+            )
+            for table in tables
+        }
+
+
+@unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
+                     "Build apps/web before browser acceptance")
+class JobActions193BrowserTests(unittest.TestCase):
+    def test_blacklist_is_profile_scoped_for_same_persisted_job_after_reload(self):
+        with tempfile.TemporaryDirectory(prefix="mjobs-job-actions-browser-") as directory:
+            root = Path(directory)
+            store = Store(f"sqlite:///{(root / 'job-actions.db').as_posix()}")
+            sock = None
+            server = None
+            thread = None
+            thread_started = False
+            external_requests = []
+            unexpected_mutations = []
+            try:
+                store.migrate()
+                store.bind_workspace_mode("FIXTURE")
+                store.save_profile(deepcopy(PROFILE))
+                store.save_profile({
+                    **deepcopy(PROFILE),
+                    "id": "other",
+                    "name": "Other Synthetic Applicant",
+                    "email": "other@example.invalid",
+                })
+                job = capture_manual_job(store, {
+                    "request_id": "job-actions-profile-scope",
+                    "title": "Synthetic Profile-Scoped Role",
+                    "company": "Synthetic Profile-Scoped Employer",
+                    "description": "Fictional systems role for profile-scoped action validation.",
+                    "reference_url": "https://jobs.example.test/profile-scoped-role",
+                    "application_url": "https://apply.example.test/profile-scoped-role",
+                    "profile_id": "fixture",
+                    "source_details": {"synthetic": True},
+                })["job"]
+                sock = bound_browser_socket()
+                origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+                origin_parts = urlsplit(origin)
+                company_path_segment = quote(job["company_id"], safe="~!*'()-._")
+                expected_preference_path = (
+                    f"/profiles/fixture/company-preferences/{company_path_segment}")
+                app = create_app(store, "http://127.0.0.1:1", root,
+                                 "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
+                server = uvicorn.Server(uvicorn.Config(
+                    app, log_level="error", timeout_graceful_shutdown=10))
+                thread = threading.Thread(
+                    target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+                thread.start()
+                thread_started = True
+                deadline = time.monotonic() + 10
+                while not server.started:
+                    if not thread.is_alive() or time.monotonic() > deadline:
+                        self.fail("Isolated job-actions API did not start")
+                    time.sleep(0.02)
+
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(headless=True)
+                    context = None
+                    try:
+                        context = browser.new_context()
+                        context.add_init_script(
+                            "localStorage.setItem('mjobs-profile', 'fixture')")
+
+                        def safe_local_requests(route):
+                            request = route.request
+                            request_parts = urlsplit(request.url)
+                            if (request_parts.scheme != origin_parts.scheme or
+                                    request_parts.netloc != origin_parts.netloc):
+                                external_requests.append(request.url)
+                                route.abort()
+                                return
+
+                            if request.method.upper() not in {"GET", "HEAD", "OPTIONS"}:
+                                try:
+                                    payload = json.loads(request.post_data or "")
+                                except (TypeError, ValueError):
+                                    payload = None
+                                allowed_preference_write = (
+                                    request.method == "PUT" and
+                                    request_parts.path == expected_preference_path and
+                                    not request_parts.query and
+                                    not request_parts.fragment and
+                                    isinstance(payload, dict) and
+                                    set(payload) == {"status", "request_id", "job_id"} and
+                                    payload.get("status") == "BLACKLISTED" and
+                                    payload.get("job_id") == job["id"] and
+                                    isinstance(payload.get("request_id"), str) and
+                                    bool(payload["request_id"].strip()) and
+                                    payload["request_id"] == payload["request_id"].strip()
+                                )
+                                allowed_job_view = (
+                                    request.method == "POST" and
+                                    request_parts.path in {
+                                        f"/profiles/{profile}/jobs/{job['id']}/view"
+                                        for profile in ("fixture", "other")
+                                    } and
+                                    not request_parts.query and
+                                    not request_parts.fragment and
+                                    not request.post_data
+                                )
+                                if not (allowed_preference_write or allowed_job_view):
+                                    unexpected_mutations.append(
+                                        (request.method, request.url))
+                                    route.abort()
+                                    return
+                            route.continue_()
+
+                        context.route("**/*", safe_local_requests)
+                        page = context.new_page()
+                        page.set_default_timeout(10000)
+                        page.goto(origin, wait_until="domcontentloaded")
+                        expect(page.get_by_label(
+                            "Active profile", exact=True)).to_have_value("fixture")
+                        card = page.locator(".job-list .job-card").filter(
+                            has_text="Synthetic Profile-Scoped Role")
+                        expect(card).to_have_count(1)
+                        card.click()
+
+                        preference = page.get_by_role(
+                            "region", name="Company preference", exact=True)
+                        expect(preference).to_contain_text(
+                            "No explicit choice has been saved; the current default is neutral.")
+                        preference.get_by_role(
+                            "radio", name=re.compile("Avoid this company")).check()
+                        activity_before = _persisted_application_activity(store)
+                        with page.expect_response(lambda response:
+                                response.request.method == "PUT" and
+                                urlsplit(response.url).path == expected_preference_path) as saved:
+                            preference.get_by_role(
+                                "button", name="Save company preference", exact=True).click()
+                        self.assertEqual(saved.value.status, 200, saved.value.text())
+                        payload = json.loads(saved.value.request.post_data or "{}")
+                        self.assertEqual(set(payload), {"status", "request_id", "job_id"})
+                        self.assertEqual(payload["status"], "BLACKLISTED")
+                        self.assertEqual(payload["job_id"], job["id"])
+                        self.assertTrue(payload["request_id"].strip())
+                        expect(preference).to_contain_text("Preference saved and read back")
+
+                        page.reload(wait_until="domcontentloaded")
+                        expect(page.locator(".job-list .job-card").filter(
+                            has_text="Synthetic Profile-Scoped Role")).to_have_count(0)
+                        page.get_by_label("Show blacklisted companies", exact=True).check()
+                        card = page.locator(".job-list .job-card").filter(
+                            has_text="Synthetic Profile-Scoped Role")
+                        expect(card).to_have_count(1)
+                        card.click()
+                        preference = page.get_by_role(
+                            "region", name="Company preference", exact=True)
+                        expect(preference).to_contain_text("Saved preference: BLACKLISTED")
+
+                        page.get_by_label("Active profile", exact=True).select_option("other")
+                        expect(page.get_by_label(
+                            "Active profile", exact=True)).to_have_value("other")
+                        other_card = page.locator(".job-list .job-card").filter(
+                            has_text="Synthetic Profile-Scoped Role")
+                        expect(other_card).to_have_count(1)
+                        other_card.click()
+                        other_preference = page.get_by_role(
+                            "region", name="Company preference", exact=True)
+                        expect(other_preference).to_contain_text(
+                            "No explicit choice has been saved; the current default is neutral.")
+
+                        fixture_readback = page.request.get(
+                            origin + f"/profiles/fixture/company-preferences/{job['company_id']}")
+                        other_readback = page.request.get(
+                            origin + f"/profiles/other/company-preferences/{job['company_id']}")
+                        self.assertEqual(fixture_readback.status, 200, fixture_readback.text())
+                        self.assertEqual(other_readback.status, 200, other_readback.text())
+                        self.assertEqual(fixture_readback.json()["status"], "BLACKLISTED")
+                        self.assertEqual(other_readback.json()["status"], "NEUTRAL")
+                        self.assertEqual(
+                            _persisted_application_activity(store), activity_before,
+                            "Company preference action changed applications, attempts, or operations")
+                        self.assertEqual(external_requests, [])
+                        self.assertEqual(unexpected_mutations, [])
+                    finally:
+                        try:
+                            if context is not None:
+                                context.close()
+                        finally:
+                            browser.close()
+            finally:
+                try:
+                    if server is not None:
+                        server.should_exit = True
+                    if thread_started:
+                        thread.join(timeout=5)
+                        self.assertFalse(
+                            thread.is_alive(),
+                            "Isolated job-actions API thread did not exit within five seconds")
+                finally:
+                    try:
+                        if sock is not None:
+                            sock.close()
+                    finally:
+                        store.engine.dispose()
+
+
+if __name__ == "__main__":
+    unittest.main()
