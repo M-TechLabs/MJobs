@@ -219,9 +219,15 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
         seen.add(question["id"])
         mapping = _valid_mapping(question)
         legal_path = _legal_profile_mapping(question, mapping)
+        salary_shape_incompatible = (
+            ("type" in question and question["type"] != "text")
+            or ("tag" in question and question["tag"] not in {"input", "textarea"})
+            or ("input_type" in question
+                and question["input_type"] not in {"text", "textarea"})
+            or ("options" in question and bool(question["options"]))
+        )
         if (legal_path == "preferences.salary_expectations"
-                and (("type" in question and question["type"] != "text")
-                     or ("options" in question and question["options"]))):
+                and salary_shape_incompatible):
             return _unknown(profile, route, questionnaire, document_kinds,
                             "UNMAPPED_REQUIRED_QUESTION")
         mapped_question_answer_ids = set() if mapping is None else {

@@ -89,17 +89,27 @@ class LegalQuestionPreflightTests(unittest.TestCase):
     def test_salary_expectations_rejects_incompatible_explicit_field_shapes(self):
         profile = self.profile()
         profile["preferences"]["salary_expectations"] = "USD 90000-110000 annually"
-        for field_type, options in (("file", []), ("boolean", []),
-                                    ("select", ["Under 50k", "Over 200k"])):
+        for tag, input_type, options in (("input", "file", []),
+                                         ("input", "checkbox", []),
+                                         ("select", "select-one", ["Under 50k", "Over 200k"])):
             item = question("What are your salary expectations?",
                             "preferences.salary_expectations", "salary-shape")
-            item["type"] = field_type
-            item["options"] = options
-            with self.subTest(field_type=field_type):
+            item.update(tag=tag, input_type=input_type, options=options)
+            with self.subTest(tag=tag, input_type=input_type):
                 result = self.evaluate(profile, item)
                 self.assertEqual(result["result"], "UNKNOWN")
                 self.assertEqual(result["mappings"], [])
                 self.assertNotIn(profile["preferences"]["salary_expectations"], str(result))
+
+    def test_salary_expectations_accepts_explicit_text_input_shape(self):
+        profile = self.profile()
+        profile["preferences"]["salary_expectations"] = "USD 90000-110000 annually"
+        item = question("What are your salary expectations?",
+                        "preferences.salary_expectations", "salary-text")
+        item.update(tag="input", input_type="text")
+        result = self.evaluate(profile, item)
+        self.assertEqual(result["result"], "PASS")
+        self.assertNotIn(profile["preferences"]["salary_expectations"], str(result))
 
     def test_salary_expectations_mapping_fails_closed_for_unsupported_or_unusable_values(self):
         prompt = "What are your salary expectations?"
