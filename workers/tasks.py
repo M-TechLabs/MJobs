@@ -471,8 +471,13 @@ def execute_operation(operation_id, *, registry_module=None,
                     discovery_kwargs = dict(check=check, profile_id=params.get("profile_id"),
                                             profile_version=params.get("profile_version"))
                     if params.get("monitoring_source_id"):
+                        from services.company_discovery.flywheel import MonitoredOperationContext
                         discovery_kwargs["preserve_source_id"] = params.get("monitoring_source_id")
                         discovery_kwargs["enrollment_guard"] = lambda connection: authorize_rediscovery(store, operation, connection=connection)
+                        discovery_kwargs["monitored_operation"] = MonitoredOperationContext(
+                            operation_id=operation["id"],
+                            monitoring_revision=params.get("monitoring_revision"),
+                        )
                     if params.get("discovery_request_id"):
                         discovery_kwargs["enrollment_guard"] = lambda connection: authorize_discovery_request(
                             store, operation, connection=connection)
