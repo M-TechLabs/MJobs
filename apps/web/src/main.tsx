@@ -772,7 +772,12 @@ function App() {
     jobsLoadingMoreRef.current=false;
     setJobs([]);setJobsNextCursor(null);setJobsHasMore(false);setJobsLoadingMore(false);setJobsPaginationScope(null);setJobsLoadMoreError('');setJobsPaginationTruncated(false);
   }
-  async function loadJobs(id=profileId,onCurrentError?:(error:unknown)=>void,cursor?:string) {
+  async function loadJobs(
+    id=profileId,
+    onCurrentError?:(error:unknown)=>void,
+    cursor?:string,
+    selectionRefresh?:{profileId:string;queryKey:string;selectionVersion:number;failedIds:readonly string[]},
+  ) {
     const current=queryRef.current;
     const requestedSearchId=current.searchProfileId;
     const queryKey=JSON.stringify(current);
@@ -829,7 +834,13 @@ function App() {
           return [...existing,...result.jobs.filter(job=>!seen.has(job.id))];
         });
       }else{
-        if(selectedJobIdsVersion.current===selectionVersion)resetSelectedJobIds();
+        const preserveFailedSelection=selectionRefresh?.profileId===id&&selectionRefresh.queryKey===queryKey&&
+          selectionRefresh.selectionVersion===selectionVersion;
+        if(preserveFailedSelection&&selectedJobIdsVersion.current===selectionVersion){
+          const visibleIds=new Set(result.jobs.map(job=>job.id));
+          const failedIds=new Set(selectionRefresh.failedIds);
+          setSelectedJobIds(current=>current.filter(jobId=>failedIds.has(jobId)&&visibleIds.has(jobId)));
+        }else if(selectedJobIdsVersion.current===selectionVersion)resetSelectedJobIds();
         setJobs(result.jobs);
         setJobsSearchScope(selectedSearchProfileActive?{
           profileId:id,searchProfileId:requestedSearchId,queryKey,sequence,membershipContext,
@@ -1249,9 +1260,18 @@ function App() {
     });
     return()=>{if(sequence===searchReceiptSequence.current)searchReceiptSequence.current+=1;};
   },[profileId,selectedSearchProfileId,searchProfiles,searchReceiptRevision,reviewJobsRevision]);
-  async function action(label:string, fn:()=>Promise<void>) {
+  async function action(
+    label:string,
+    fn:()=>Promise<void>,
+    getJobSelectionRefresh?:()=>{profileId:string;queryKey:string;selectionVersion:number;failedIds:readonly string[]}|undefined,
+  ) {
     if(busy)return;setBusy(label);setError('');setNotice('');
-    try {await fn();await refresh(profileRef.current);await loadJobs(profileRef.current);}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy('');setActiveOp('');}
+    try {
+      await fn();
+      const selectionRefresh=getJobSelectionRefresh?.();
+      await refresh(profileRef.current);
+      await loadJobs(profileRef.current,undefined,undefined,selectionRefresh);
+    }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy('');setActiveOp('');}
   }
   async function loadDocumentArchive(id=profileId, failureMessage='Could not load the document archive.') {
     if(!id)return false;
@@ -1504,6 +1524,9 @@ function App() {
   ) {
     const selectedProfile=profileId;
     if(!selectedProfile||!ids.length)return;
+    const selectedQueryKey=JSON.stringify(queryRef.current);
+    const selectionVersion=selectedJobIdsVersion.current;
+    let jobSelectionRefresh:{profileId:string;queryKey:string;selectionVersion:number;failedIds:readonly string[]}|undefined;
     await action(label,async()=>{
       const outcomes=await runBulkAction(ids,async id=>{
         if(profileRef.current!==selectedProfile)throw new Error('The active profile changed before this item was processed.');
@@ -1513,6 +1536,11 @@ function App() {
       const succeededIds=new Set(outcomes.filter(outcome=>outcome.ok).map(outcome=>outcome.id));
       const succeeded=succeededIds.size;
       const failures=outcomes.filter((outcome):outcome is Extract<BulkActionOutcome,{ok:false}>=>!outcome.ok);
+      if(selection==='jobs'&&failures.length&&selectedJobIdsVersion.current===selectionVersion&&
+        JSON.stringify(queryRef.current)===selectedQueryKey){
+        jobSelectionRefresh={profileId:selectedProfile,queryKey:selectedQueryKey,selectionVersion,
+          failedIds:failures.map(outcome=>outcome.id)};
+      }
       setNotice(`${succeeded} of ${outcomes.length} selected ${selection} completed ${label.toLowerCase()}.`);
       setError(failures.length?`${failures.length} item${failures.length===1?'':'s'} could not be completed: ${failures.slice(0,5).map(outcome=>`${outcome.id}: ${outcome.error}`).join('; ')}${failures.length>5?'; additional failures are not shown':''}`:'');
       if(selection==='jobs')setSelectedJobIds(current=>current.filter(id=>!succeededIds.has(id)));
@@ -1520,7 +1548,7 @@ function App() {
         setSelectedApplicationIds(current=>current.filter(id=>!succeededIds.has(id)));
         if(!failures.length)setBulkApplicationStatus('');
       }
-    });
+    },()=>jobSelectionRefresh);
   }
   function setBulkJobDisposition(ids:string[], disposition:JobTracking['disposition']) {
     void performBulkAction(`Setting ${disposition.toLowerCase()} status`,ids,'jobs',async(jobId,selectedProfile)=>{
