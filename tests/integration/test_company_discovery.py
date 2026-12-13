@@ -644,6 +644,128 @@ class CompanyDiscoveryTests(unittest.TestCase):
         self.assertEqual(event["payload"]["search_provider"], "fixture-search")
         self.assertEqual(event["payload"]["search_query"], "Employer Example careers jobs")
 
+    def test_adp_detection_requires_explicit_same_origin_feed_and_never_claims_application_support(self):
+        from types import SimpleNamespace
+        import json
+        from services.company_discovery.flywheel import discover_company_source
+
+        clients = {}
+
+        def run_discovery(origin, company_name, careers_markup):
+            feed_url = origin + "/jobs.json"
+            pages = {
+                origin + "/": SimpleNamespace(
+                    url=origin + "/", text='<h1>' + company_name + '</h1><a href="/careers">Careers</a>',
+                    headers={"content-type": "text/html"}, history=(), content=b"",
+                ),
+                origin + "/careers": SimpleNamespace(
+                    url=origin + "/careers", text=careers_markup,
+                    headers={"content-type": "text/html"}, history=(), content=b"",
+                ),
+                feed_url: SimpleNamespace(
+                    url=feed_url,
+                    text=json.dumps({"version": "https://jsonfeed.org/version/1.1", "items": [
+                        {"id": "adp-job-1", "title": "Systems Analyst", "url": origin + "/jobs/1"},
+                    ]}),
+                    headers={"content-type": "application/feed+json"}, history=(), content=b"",
+                ),
+                origin + "/jobs/1": httpx.Response(
+                    200, text="<h1>Systems Analyst</h1>", headers={"content-type": "text/html"},
+                    request=httpx.Request("GET", origin + "/jobs/1"),
+                ),
+            }
+
+            class FixtureTransport:
+                bounded_redirects = True
+                fixture_only = True
+
+                def __init__(self):
+                    self.urls = []
+
+                def allowed(self, url):
+                    from urllib.parse import urlsplit
+                    parsed = urlsplit(url)
+                    return parsed.scheme == "https" and parsed.netloc == urlsplit(origin).netloc
+
+                def get(self, url):
+                    self.urls.append(url)
+                    if url not in pages:
+                        raise AssertionError("unexpected fixture fetch: " + url)
+                    return pages[url]
+
+            client = FixtureTransport()
+            clients[company_name] = client
+            result = discover_company_source(self.store, {
+                "company_name": company_name, "company_website": origin + "/",
+            }, client)
+            return result, client
+
+        adp_script = '<script src="https://jobs.adp.com/careers/detail/123"></script>'
+        unlabelled_origin = "https://gate-employer.example"
+        try:
+            run_discovery(
+                unlabelled_origin, "Gate Employer",
+                adp_script + '<link rel="alternate" type="application/feed+json" href="/updates.json">',
+            )
+        except ValueError as error:
+            self.assertEqual(str(error), "COMPANY_ATS_ENUMERATION_UNSUPPORTED")
+        else:
+            self.fail("ADP detection must not authorize an unlabeled public feed")
+
+        with self.store.engine.connect() as connection:
+            unlabelled_company = resolve_company(self.store, {
+                "company_name": "Gate Employer", "company_website": unlabelled_origin + "/",
+            })["company_id"]
+            self.assertIsNone(connection.execute(select(m.companies.c.id).where(
+                m.companies.c.id == unlabelled_company
+            )).scalar_one_or_none())
+            unlabelled_ats_event = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == unlabelled_company,
+                m.audit.c.action == "COMPANY_ATS_DETECTION_REVIEW",
+            )).mappings().one()
+            rejected_sources = connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == unlabelled_company
+            )).mappings().all()
+        self.assertEqual(unlabelled_ats_event["payload"]["status"], "MATCH")
+        self.assertEqual(unlabelled_ats_event["payload"]["visible_careers_url"], unlabelled_origin + "/careers")
+        self.assertEqual(unlabelled_ats_event["payload"]["provider"], "adp_recruiting")
+        self.assertIn("SCRIPT_URL", unlabelled_ats_event["payload"]["evidence"])
+        self.assertFalse(unlabelled_ats_event["payload"]["application_supported"])
+        self.assertEqual(rejected_sources, [])
+        unlabelled_client = clients["Gate Employer"]
+        self.assertTrue(all(unlabelled_client.allowed(url) for url in unlabelled_client.urls))
+        self.assertNotIn(unlabelled_origin + "/updates.json", unlabelled_client.urls)
+
+        accepted_origin = "https://feed-employer.example"
+        accepted, accepted_client = run_discovery(
+            accepted_origin, "Feed Employer",
+            adp_script + '<link rel="alternate" type="application/feed+json" title="Jobs" href="/jobs.json">',
+        )
+        self.assertEqual(accepted["provider"], "json_feed")
+        self.assertEqual(accepted["endpoint"], accepted_origin + "/jobs.json")
+        self.assertEqual(accepted["jobs_enumerated"], 1)
+        self.assertTrue(all(accepted_client.allowed(url) for url in accepted_client.urls))
+        self.assertEqual(accepted_client.urls.count(accepted_origin + "/jobs.json"), 1)
+        with self.store.engine.connect() as connection:
+            accepted_ats_event = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == accepted["company"]["company_id"],
+                m.audit.c.action == "COMPANY_ATS_DETECTION_REVIEW",
+            )).mappings().one()
+            source_event = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == accepted["company"]["company_id"],
+                m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+            )).mappings().one()
+            source = connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == accepted["company_source_id"]
+            )).mappings().one()
+        self.assertEqual(accepted_ats_event["payload"]["status"], "MATCH")
+        self.assertEqual(accepted_ats_event["payload"]["provider"], "adp_recruiting")
+        self.assertIn("SCRIPT_URL", accepted_ats_event["payload"]["evidence"])
+        self.assertFalse(accepted_ats_event["payload"]["application_supported"])
+        self.assertEqual(source_event["payload"]["collection_strategy"], "PUBLIC_JSON")
+        self.assertEqual(source["provider"], "json_feed")
+        self.assertEqual(source["collection_strategy"], "PUBLIC_JSON")
+
     def test_custom_domain_ats_signature_corroborates_a_guessed_career_route(self):
         from types import SimpleNamespace
         from services.company_discovery.flywheel import discover_company_source
