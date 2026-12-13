@@ -53,9 +53,9 @@
     }
   ],
   "source_sha256": {
-    "apps/web/src/main.tsx": "a039a950bdd41df212d13f0c48a5bd1637bb0980b7b5ef93377dc35b986bc507",
-    "apps/web/src/saved-search-schedule.tsx": "ec13907bb644673734932d16e461143f876c7a522dfb783ddfe511551be8681e",
-    "apps/web/src/saved-search-schedule.test.tsx": "a9c763e69fbf638a9143795d8a2207459e3715f6c423e0b8405dedb508533bcf",
+    "apps/web/src/main.tsx": "3df197e999f403a1a0ecd8d93c3e9803779c2015a162166fd197e2a068fd1205",
+    "apps/web/src/saved-search-schedule.tsx": "35b6abf0970a49754989fbf04f32dc09c593c6c13f7dd9188430942ac481ded5",
+    "apps/web/src/saved-search-schedule.test.tsx": "a7b55c4547e76de65a5ae30e5912c8e2f2095a10e18a99187a484816355ee0df",
     "apps/api/main.py": "f0422e0b79e7f882301c5bc0af4544bdb67dde80c5a407ff8f5a6e89f52dcd92",
     "services/discovery/search_profiles.py": "f565cf7f41e89c986ad3bef86d97a69cf635b2f43de7fc6f3ddd36f2071a1e38",
     "services/discovery/scheduler.py": "e6870d7ca8ea4876c1dfe3bb84aba5151e11ba1ad3f21144fb51eda372c37c35",
@@ -77,7 +77,7 @@
     "failures": 0,
     "errors": 0,
     "skips": 0,
-    "network_scope": "Loopback fixture only; external requests were blocked and none were observed.",
+    "network_scope": "Browser-context routing observed no out-of-origin browser requests in these cases. Network-layer egress blocking was not tested.",
     "asset_manifest_filename": "asset-manifest.json",
     "asset_manifest_sha256": "1fdfe4e8d7c7e4664c488e0613f4b1933e4962aedea57ac76569cbbe7223a1b2",
     "revision": "d3d4ddb1a37881daba48d1490dd7cce3e3210141",
@@ -110,5 +110,11 @@
     "junit_filename": "mjobs-req191-sqlite-d3d4ddb1-tests.xml",
     "junit_sha256": "db44cfeaf369b705511deae66d4ca3c0706ab80d8d0458cbb736b57df2e0f18e"
   },
-  "claim_boundary": "PASS applies only to the two literal MJ-REQ-191 criteria above. No claim is made about providers, production or runtime services, external application submissions, whole-product release eligibility, or canonical acceptance-matrix status."
+  "claim_boundary": "PASS applies only to the two literal MJ-REQ-191 criteria above. No claim is made about providers, production or runtime services, external application submissions, whole-product release eligibility, or canonical acceptance-matrix status.",
+  "source_tree_equality": {
+    "result": "PASS",
+    "tested_commit": "d3d4ddb1a37881daba48d1490dd7cce3e3210141",
+    "paths_checked": 15,
+    "basis": "All listed paths are unchanged in the current tracked source tree; digests are calculated from raw git show blob bytes."
+  }
 }
