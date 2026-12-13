@@ -2521,7 +2521,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     def sensitive_answer_suggestion(profile_id: str, application_id: str,
                                     value: SensitiveAnswerSuggestionInput):
         from services.documents.sensitive_answer_policy import (
-            matching_sensitive_categories,
+            matching_sensitive_suggestion_categories,
             resolve_sensitive_answer,
         )
 
@@ -2532,7 +2532,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         # A configured response is meaningful only when this question names
         # one distinct sensitive category. The broader classifier used by
         # safety gates remains conservative for compound questions.
-        categories = matching_sensitive_categories(value.question)
+        categories = matching_sensitive_suggestion_categories(value.question)
         category = categories[0] if len(categories) == 1 else None
         category_keys = {
             "race_ethnicity": "RACE_ETHNICITY",

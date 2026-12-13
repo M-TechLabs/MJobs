@@ -196,6 +196,44 @@ class SensitiveAnswerPolicyIntegrationTests(unittest.TestCase):
             "review_required": True,
         })
 
+        race_response = "SYNTHETIC_CONFIGURED_RACE_RESPONSE_5c23"
+        profile["preferences"]["sensitive_answer_policies"]["RACE_ETHNICITY"] = {
+            "mode": "USE_CONFIGURED_RESPONSE", "response": race_response,
+        }
+        saved = self._save_profile(profile)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        demographic = self.client.post(
+            f"/profiles/fixture/applications/{self.application_id}/sensitive-answer-suggestion",
+            json={"question": "What is your race?"},
+        )
+        self.assertEqual(demographic.status_code, 200, demographic.text)
+        self.assertEqual(demographic.json(), {
+            "category": "RACE_ETHNICITY",
+            "response": race_response,
+            "mode": "USE_CONFIGURED_RESPONSE",
+            "source": "PROFILE_CONFIGURATION",
+            "review_required": True,
+        })
+
+        for question in (
+            "How do you debug a race condition?",
+            "How do you debug race conditions?",
+        ):
+            with self.subTest(question=question):
+                technical_race = self.client.post(
+                    f"/profiles/fixture/applications/{self.application_id}/sensitive-answer-suggestion",
+                    json={"question": question},
+                )
+                self.assertEqual(technical_race.status_code, 200, technical_race.text)
+                self.assertEqual(technical_race.json(), {
+                    "category": None,
+                    "response": "",
+                    "mode": "ALWAYS_REQUIRE_REVIEW",
+                    "review_required": True,
+                })
+                self.assertNotIn(race_response, technical_race.text)
+                self.assertTrue(is_review_sensitive_question(question))
+
         unknown = self.client.post(
             f"/profiles/fixture/applications/{self.application_id}/sensitive-answer-suggestion",
             json={"question": "How would you describe your background?"},
