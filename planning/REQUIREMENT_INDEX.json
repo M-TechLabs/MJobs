@@ -1698,7 +1698,7 @@
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-108.A02",
@@ -1706,7 +1706,7 @@
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-108.A03",
@@ -1714,7 +1714,7 @@
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-108.A04",
@@ -1722,7 +1722,7 @@
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-108.A05",
@@ -1730,7 +1730,7 @@
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-108.A06",
@@ -3447,8 +3447,8 @@
   ],
   "summary": {
     "PARTIAL": 85,
-    "PASS": 242,
-    "NOT_RUN": 98
+    "PASS": 247,
+    "NOT_RUN": 93
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T08:28:40Z",
+  "parent_requirement": "MJ-REQ-108",
+  "result": "PASS",
+  "source_pr": 1283,
+  "tested": {
+    "revision": "b69c44fbdbd5ff38f92592cdd2df1a283826dc79",
+    "candidate": "9850e3cf83a191edc38aae399d9c789b0b043c49",
+    "tree": "83f82077f392562258bcc497fb6d1dff455b9327",
+    "command": "python -B -m pytest -p no:cacheprovider -q tests/unit/test_ai_provider_child_contracts_340_342.py tests/unit/test_ai_provider_transport.py tests/unit/test_ai_providers.py::OpenAIProviderTests tests/unit/test_ai_providers.py::LocalEndpointProviderTests tests/unit/test_ollama_provider.py::OllamaProviderTests",
+    "tests": 27,
+    "subtests": 95,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "junit_sha256": "0EF8C50CAF2E22049D44989010D531D4DA24B1661E9BD631AE7912F6A73837AE",
+    "source_sha256": {
+      "services/ai/providers/__init__.py": "8c5f50c14e752fbe95c93ff7c9f7571fbd45b45ac5b62b6888b2905ca90f3765",
+      "services/ai/providers/azure_openai.py": "7a033fb144384ff1f15c567a244a5572437ac7e09d9863a09974525d436b9154",
+      "services/ai/providers/local_endpoint.py": "0a9adab7481cd4bacac3e82b36bff5cd6bdc38e4e22c57e1b60e7a3ca2e5b127",
+      "services/ai/providers/ollama.py": "118e02ef39ff1f0c831772a4cd0f71348530740f68d22a2c82e7c5ce86394821",
+      "services/ai/providers/openai.py": "fb93ad3608e3b4fce7bed262807a979547bc08b49d206246ecdc92f73d7a6ea2",
+      "services/ai/providers/openai_compatible.py": "4c8d9a3f9bc525b9df977a28f6652c85ba2b94215a19a03a65e632ed89ed85a4",
+      "services/ai/providers/transport.py": "592113f1820106b450727ffd2dff1555a9d35cb20c3e77960f7bd1b03b35c727",
+      "tests/unit/test_ai_provider_child_contracts_340_342.py": "67cfff469eb82ef6d3d9b826f88f5f4ceb94073661be08db9599a92e79a6db4d",
+      "tests/unit/test_ai_provider_transport.py": "205f264aae5a54f63d1d6021374f8ab2ee66f54891530d1753c53af177209054",
+      "tests/unit/test_ai_providers.py": "601c43f7652da961eeb05267d109089ef99a5b87f3b9368b764da1c950c32cc4",
+      "tests/unit/test_ollama_provider.py": "0c42e3fc70b077c14f294f9c4d6bd6416495b269d7294dea4ab06c5f09bdc67f"
+    }
+  },
+  "children": [
+    {
+      "issue": 340,
+      "requirement_id": "MJ-REQ-108.A01",
+      "provider": "OpenAI-compatible",
+      "result": "PASS",
+      "implementation": "services/ai/providers/openai_compatible.py",
+      "capabilities": {
+        "text_generation": true,
+        "structured_output": true,
+        "streaming": false
+      },
+      "criterion_evidence": {
+        "declaration": "Exact implementation declares supported non-streaming text and structured output.",
+        "deterministic_contract": [
+          "tests.unit.test_ai_provider_child_contracts_340_342.AIProviderChildContractTests::test_each_remote_provider_declares_only_its_supported_capabilities",
+          "tests.unit.test_ai_provider_child_contracts_340_342.AIProviderChildContractTests::test_mocked_transport_errors_project_to_fixed_sanitized_diagnostic"
+        ],
+        "live_read_where_appropriate_and_safe": "NOT_RUN. Scope uses deterministic local fixtures and requires no external credentials, paid inference, or existing user model service.",
+        "limitations": "Configured compatible endpoint and credential provider; unknown usage stays unknown.",
+        "access_policy": "Existing provider and transport URL and credential boundaries were exercised using fixture inputs. No access-control or rate-limit circumvention was introduced."
+      }
+    },
+    {
+      "issue": 341,
+      "requirement_id": "MJ-REQ-108.A02",
+      "provider": "OpenAI",
+      "result": "PASS",
+      "implementation": "services/ai/providers/openai.py",
+      "capabilities": {
+        "text_generation": true,
+        "structured_output": true,
+        "streaming": false
+      },
+      "criterion_evidence": {
+        "declaration": "Exact implementation declares supported non-streaming text and structured output.",
+        "deterministic_contract": [
+          "tests.unit.test_ai_provider_child_contracts_340_342.AIProviderChildContractTests::test_each_remote_provider_declares_only_its_supported_capabilities",
+          "tests.unit.test_ai_provider_child_contracts_340_342.AIProviderChildContractTests::test_openai_http_error_does_not_echo_credentials_prompt_or_upstream_body",
+          "tests.unit.test_ai_providers.OpenAIProviderTests::test_default_properties_and_api_key"
+        ],
+        "live_read_where_appropriate_and_safe": "NOT_RUN. Scope uses deterministic local fixtures and requires no external credentials, paid inference, or existing user model service.",
+        "limitations": "OpenAI-specific default endpoint and credential setup; no paid inference or account was used.",
+        "access_policy": "Existing provider and transport URL and credential boundaries were exercised using fixture inputs. No access-control or rate-limit circumvention was introduced."
+      }
+    },
+    {
+      "issue": 342,
+      "requirement_id": "MJ-REQ-108.A03",
+      "provider": "Azure OpenAI",
+      "result": "PASS",
+      "implementation": "services/ai/providers/azure_openai.py",
+      "capabilities": {
+        "text_generation": true,
+        "structured_output": true,
+        "streaming": false
+      },
+      "criterion_evidence": {
+        "declaration": "Exact implementation declares supported non-streaming text and structured output.",
+        "deterministic_contract": [
+          "tests.unit.test_ai_provider_child_contracts_340_342.AIProviderChildContractTests::test_each_remote_provider_declares_only_its_supported_capabilities",
+          "tests.unit.test_ai_provider_child_contracts_340_342.AIProviderChildContractTests::test_mocked_transport_errors_project_to_fixed_sanitized_diagnostic"
+        ],
+        "live_read_where_appropriate_and_safe": "NOT_RUN. Scope uses deterministic local fixtures and requires no external credentials, paid inference, or existing user model service.",
+        "limitations": "Configured Azure deployment scope and endpoint configuration; no Azure account or deployment was used.",
+        "access_policy": "Existing provider and transport URL and credential boundaries were exercised using fixture inputs. No access-control or rate-limit circumvention was introduced."
+      }
+    },
+    {
+      "issue": 343,
+      "requirement_id": "MJ-REQ-108.A04",
+      "provider": "Ollama",
+      "result": "PASS",
+      "implementation": "services/ai/providers/ollama.py",
+      "capabilities": {
+        "text_generation": true,
+        "structured_output": true,
+        "streaming": false
+      },
+      "criterion_evidence": {
+        "declaration": "Exact implementation declares supported non-streaming text and structured output.",
+        "deterministic_contract": [
+          "tests.unit.test_ollama_provider.OllamaProviderTests::test_endpoint_must_be_a_loopback_http_origin",
+          "tests.unit.test_ollama_provider.OllamaProviderTests::test_non_streaming_request_forwards_model_prompt_and_json_schema",
+          "tests.unit.test_ollama_provider.OllamaProviderTests::test_task_router_and_local_provider_complete_a_synthetic_structured_roundtrip",
+          "tests.unit.test_ollama_provider.OllamaProviderTests::test_http_and_transport_failures_do_not_echo_private_content"
+        ],
+        "live_read_where_appropriate_and_safe": "NOT_RUN. Scope uses deterministic local fixtures and requires no external credentials, paid inference, or existing user model service.",
+        "limitations": "Loopback-only local Ollama endpoint; no locally installed model or persistent Ollama service is assumed.",
+        "access_policy": "Existing provider and transport URL and credential boundaries were exercised using fixture inputs. No access-control or rate-limit circumvention was introduced."
+      }
+    },
+    {
+      "issue": 344,
+      "requirement_id": "MJ-REQ-108.A05",
+      "provider": "Local endpoint",
+      "result": "PASS",
+      "implementation": "services/ai/providers/local_endpoint.py",
+      "capabilities": {
+        "text_generation": true,
+        "structured_output": true,
+        "streaming": false
+      },
+      "criterion_evidence": {
+        "declaration": "Exact implementation declares supported non-streaming text and structured output.",
+        "deterministic_contract": [
+          "tests.unit.test_ai_providers.LocalEndpointProviderTests::test_loopback_validation",
+          "tests.unit.test_ai_providers.LocalEndpointProviderTests::test_local_endpoint_generation"
+        ],
+        "live_read_where_appropriate_and_safe": "NOT_RUN. Scope uses deterministic local fixtures and requires no external credentials, paid inference, or existing user model service.",
+        "limitations": "Loopback OpenAI-compatible local endpoint; no real local service, credential, or model was used.",
+        "access_policy": "Existing provider and transport URL and credential boundaries were exercised using fixture inputs. No access-control or rate-limit circumvention was introduced."
+      }
+    }
+  ],
+  "scope": "All five authored provider implementation contracts. No live inference, hosted workflow, deployment, or promotion of the parent capability."
+}
