@@ -177,7 +177,7 @@ The canonical namespace is `MJ-REF`. Concurrent audit work produced a richer cat
 
 ### Career facts, documents, and matching
 - #371 MJ-REF-001 — Role lenses and archetype-specific presentation strategies
-- #372 MJ-REF-002 — Career story bank and reusable bullet pool — PARTIAL on local main: approved, current, fact-linked story revisions can be explicitly reviewed for answers and cover letters; answer export history and generated cover-letter history retain provenance-only story revision/fact links. Cover-letter story wording stays exact and review-required. Resume story selection and broader story-bank acceptance remain incomplete. Evidence: `docs/evidence/2026-10-09-career-story-answer-citations.json`, `docs/evidence/2026-10-09-career-story-export-citations.json`, `docs/evidence/2026-10-09-cover-letter-story-reuse.json`.
+- #372 MJ-REF-002 — Career story bank and reusable bullet pool — PASS for the local product contract. Approved fact links and story revisions are retained in selected resume and cover-letter reuse, answer citations, and interview preparation. Import, edit and version readback are covered. Evidence: `docs/evidence/2026-12-12-mj-ref-002-career-story-bank-acceptance.json`.
 - #373 MJ-REF-003 — Enforced global avoid-list for generated career content
 - #375 MJ-REF-005 — Deterministic no-LLM fallback for core career workflows
 - #376 MJ-REF-006 — Deterministic resume page-fit and layout measurement — PASS on local main after measured-success connected browser acceptance; deterministic layout measurement, protected-fact preservation, bounded attempts, explicit preview review, and durable generated revision readback are verified. Evidence: `docs/evidence/2026-10-09-resume-page-fit-acceptance-audit.json`.

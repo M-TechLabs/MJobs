@@ -10,13 +10,13 @@
     "as_of": "2026-12-13T01:42:25Z"
   },
   "reference": {
-    "pass": 20,
-    "partial": 7,
+    "pass": 21,
+    "partial": 6,
     "not_run": 32,
     "total": 59,
-    "accepted_percent": 33.9,
-    "as_of": "2026-12-13T01:42:25Z"
+    "accepted_percent": 35.6,
+    "as_of": "2026-12-13T02:12:37Z"
   },
-  "milestone": "20261212-source-continuity-browser-and-usage",
+  "milestone": "20261212-mj-ref-002-career-story-bank-acceptance",
   "release_readiness": "UNKNOWN"
 }

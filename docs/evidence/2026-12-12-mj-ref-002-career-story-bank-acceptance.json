@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "issue": 372,
+  "requirement": "MJ-REF-002",
+  "result": "PASS",
+  "recorded_at_utc": "2026-12-13T02:12:37Z",
+  "scope": "The local career story bank, approved fact links, user-selected document reuse, answer and interview citations, and import/edit/version behavior.",
+  "criteria": [
+    {
+      "id": "C1",
+      "result": "PASS",
+      "evidence": "Career story bank and selection tests exercise structured versions attached to approved fact IDs, profile scope and separate review."
+    },
+    {
+      "id": "C2",
+      "result": "PASS",
+      "evidence": "Approved reference IDs, immutable revision provenance and allowed-use checks survive reopen and reject stale or unapproved input."
+    },
+    {
+      "id": "C3",
+      "result": "PASS",
+      "evidence": "Connected resume and cover-letter fixtures explicitly select an approved current story, preserve its exact wording and source references after reload, and retain manual review. Backend selection coverage checks the fact boundary."
+    },
+    {
+      "id": "C4",
+      "result": "PASS",
+      "evidence": "The connected application answer shows a scoped citation with separate approval. The selected-current-story interview backend case and connected interview pack fixture verify story reuse, persistence and deterministic export."
+    },
+    {
+      "id": "C5",
+      "result": "PASS",
+      "evidence": "Unit and synthetic API cases cover new story import, append-only revisions and edited version readback after the SQLite file is reopened."
+    }
+  ],
+  "source": {
+    "browser_commit": "2d947b05b5e4d8434d2efb79762326f80d3ea80b",
+    "browser_tree": "79d5ae2d369baa30f5042affcaf5e87d4176a1aa",
+    "backend_commit": "c5399fa55c8b854ae5c207acd009b34290f2c083",
+    "same_product_paths": true,
+    "web_index_sha256": "a0fa0b622baa098766652da78fed706277ee1ef2195b1307e2524bc526c25c62"
+  },
+  "browser": {
+    "resume": {
+      "shard_index": 2,
+      "node": "tests/browser/test_resume_story_reuse.py::ResumeStoryReuseBrowserTests::test_explicit_story_selection_generates_reviewable_resume_and_survives_readback",
+      "result": "PASS",
+      "junit_sha256": "10f3164ab7481f5eb449dba1a41544f5f3c8d08381d39fbc2e611ff2b5c8f013",
+      "shard_failures": 0
+    },
+    "cover_letter": {
+      "shard_index": 3,
+      "node": "tests/browser/test_cover_letter_story_reuse.py::CoverLetterStoryReuseBrowserTests::test_story_selection_generates_local_reviewable_letter_and_survives_readback",
+      "result": "PASS",
+      "junit_sha256": "245e2ae75f027610766b322cf76c0dfe7059c3def946559897794976156b58c9",
+      "shard_failures": 2
+    },
+    "answer": {
+      "shard_index": 1,
+      "node": "tests/browser/test_application_answer_story_references.py::ApplicationAnswerStoryReferenceBrowserTests::test_current_story_is_a_scoped_citation_with_separate_answer_review",
+      "result": "PASS",
+      "junit_sha256": "f5621c6847f7359a99f2e3f862ab9b93eed6f88b047c621e3ddcfa6b18b46b7c",
+      "shard_failures": 0
+    },
+    "interview": {
+      "shard_index": 2,
+      "node": "tests/browser/test_interview_preparation_ui.py::InterviewPreparationUiBrowserTests::test_grounded_pack_retry_readback_and_deterministic_download",
+      "result": "PASS",
+      "junit_sha256": "10f3164ab7481f5eb449dba1a41544f5f3c8d08381d39fbc2e611ff2b5c8f013",
+      "shard_failures": 0
+    }
+  },
+  "backend": {
+    "tests_passed": 18,
+    "subtests_passed": 13,
+    "junit_sha256": "2e9740e8fa86a1651d6d5b9ca69953fa0e6eea1d5f1e1b41df08e053910cd63c",
+    "selectors": [
+      "tests/unit/test_career_story_bank.py",
+      "tests/unit/test_career_story_selection.py",
+      "tests/unit/test_interview_preparation.py::InterviewPreparationTests::test_pack_uses_only_selected_current_story_and_exports_deterministically",
+      "tests/integration/test_career_story_bank_durable_readback.py",
+      "tests/integration/test_career_story_import_api.py"
+    ]
+  },
+  "frontend": {
+    "tests_passed": 2065,
+    "junit_sha256": "dec11942c677bacd0d8a1ea3d35c705f7864b9fa98405e68986755b096255de3",
+    "focused_suites": {
+      "src/career-story-selection-review.test.tsx": 5,
+      "src/career-story-selection.test.tsx": 6,
+      "src/document-history.test.tsx": 67
+    }
+  },
+  "limits": [
+    "All fixtures were synthetic and local. Hosted CI, production deployment and real provider activity were not tested.",
+    "The current story import verification uses the API.",
+    "The cover-letter case passed in a shard with two unrelated failures. Those failures and the failed combined inventory remain recorded."
+  ]
+}
