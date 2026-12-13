@@ -6,9 +6,33 @@ import unittest
 from packages.persistence import models as m
 from packages.persistence.store import Store, now
 from services.operations.progress import get_operation_progress, record_operation_progress
+from services.discovery.browser_diagnostic import browser_diagnostic_parent_hint
 
 
 class OperationProgressTests(unittest.TestCase):
+    def test_browser_diagnostic_parent_hint_requires_profile_owned_attempted_terminal_binding(self):
+        valid = {
+            "id": "discover-1", "kind": "DISCOVER", "entity_id": "profile-1", "state": "FAILED",
+            "attempt_count": 1, "next_attempt_at": None, "lease_expires_at": None,
+            "params": {"source_id": "source-1", "max_pages": 10, "browser_admission_binding": {
+                "version": 1, "digest": "a" * 64, "db_scope_digest": "b" * 64,
+            }},
+        }
+        self.assertTrue(browser_diagnostic_parent_hint(valid, profile_id="profile-1"))
+        for changed in (
+            {**valid, "entity_id": "foreign-profile"},
+            {**valid, "state": "RUNNING"},
+            {**valid, "attempt_count": 0},
+            {**valid, "next_attempt_at": "later"},
+            {**valid, "lease_expires_at": "held"},
+            {**valid, "kind": "COMPANY_DISCOVER"},
+            {**valid, "params": {"source_id": "source-1", "max_pages": 10}},
+            {**valid, "params": {"source_id": "source-1", "max_pages": 10, "browser_admission_binding": {"version": 1}}},
+            {**valid, "params": {"source_id": "source-1", "max_pages": True, "browser_admission_binding": valid["params"]["browser_admission_binding"]}},
+        ):
+            with self.subTest(changed=changed):
+                self.assertFalse(browser_diagnostic_parent_hint(changed, profile_id="profile-1"))
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="mjobs-operation-progress-")
         self.store = Store(f"sqlite:///{(Path(self.directory.name) / 'operations.db').as_posix()}")
