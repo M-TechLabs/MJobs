@@ -33,8 +33,21 @@ volume mounted at a 0755 parent remains compatible with a private 0700 child.
   return an error with an already committed private original; idempotent retry
   remains the recovery path.
 
-Windows retains descriptor/type/size/hash checks and normal upload behavior.
-POSIX mode assertions do not establish Windows ACL isolation.
+Windows checks the ACL and owner on the opened directory/file handles before
+sensitive access, in addition to descriptor/type/size/hash checks. Admission
+accepts only the current token user, SYSTEM, and Administrators; the directory
+case also accepts an inherit-only Creator Owner ACE. Unknown principals, deny
+ACEs, null/unreadable ACLs, and unrecognized ACE shapes fail closed with the
+same fixed storage error. Checks never rewrite ACLs. POSIX mode assertions do
+not establish Windows ACL isolation.
+
+On Windows, a newly created app-owned `uploads` leaf receives a protected DACL
+at `CreateDirectoryW` time for the current token user, SYSTEM, and
+Administrators. The configured output root retains its existing ACL and may be
+created with the historical ordinary `mkdir` behavior if missing. If the
+`uploads` leaf already exists, it is admitted read-only; broad/reparse ACLs are
+refused and never repaired. Thus a broad output-root grant does not flow into a
+new upload leaf, while existing unsuitable leaves remain unavailable.
 
 ## Focused verification
 
