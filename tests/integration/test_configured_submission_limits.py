@@ -16,12 +16,12 @@ from sqlalchemy import func, select, update
 from fixtures.mock_server import create_mock_app
 from packages.domain.safety import Policy
 from packages.persistence import models as m
-from packages.persistence.store import Store, now, upsert
+from packages.persistence.store import Store, identity, now, upsert
 from services.applications.mock_adapter import _authorize
 from services.applications import submission_admission
 from services.applications.submission_admission import ROUTE_CHECKED, authorize_submission
 from services.applications.attempt_history import (
-    STARTED, _event_id, input_fingerprint, input_snapshot,
+    FINISHED, STARTED, _event_id, input_fingerprint, input_snapshot,
 )
 from services.dedupe.routes import route_underlying_key
 from services.discovery import pipeline
@@ -96,6 +96,42 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
             return decision, state, audits
         finally:
             reopened.engine.dispose()
+
+    def _record_mock_attempt(self, application_id, attempt_id, steps, *, state="RUNNING",
+                              snapshot=None, finish=False):
+        application = self.store.application(application_id)
+        with self.store.engine.connect() as connection:
+            route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == application["route_id"])).mappings().one())
+            documents = [dict(row) for row in connection.execute(select(m.documents).where(
+                m.documents.c.application_id == application_id,
+                m.documents.c.version == application["document_version"])).mappings()]
+        snapshot = snapshot or input_snapshot(application, route, documents, submit=True)
+        started_at = now()
+        fingerprint = input_fingerprint(snapshot)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.attempts.insert().values(
+                id=attempt_id, application_id=application_id, state=state,
+                steps=steps, started_at=started_at))
+            connection.execute(m.audit.insert().values(
+                id=_event_id(STARTED, attempt_id), entity_id=application_id,
+                action=STARTED, timestamp=started_at,
+                payload={"schema_version": 1, "attempt_id": attempt_id,
+                         "adapter": "mock-ats", "input_fingerprint": fingerprint,
+                         "browser_session": identity("mock-browser-profile", application_id),
+                         "snapshot": snapshot}))
+            if finish:
+                finished_at = now()
+                finished_payload = {
+                    "schema_version": 1, "attempt_id": attempt_id, "state": state,
+                    "finished_at": finished_at,
+                    "current_step": steps[-1].split(":", 1)[0] if steps else None,
+                    "error_code": state, "confirmation": None,
+                }
+                connection.execute(m.audit.insert().values(
+                    id=_event_id(FINISHED, attempt_id), entity_id=application_id,
+                    action=FINISHED, timestamp=finished_at, payload=finished_payload))
+        return application, route
 
     def test_persisted_score_below_default_or_configured_minimum_never_claims(self):
         identifier = self.applications[0]
@@ -278,6 +314,241 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
                 self.assertTrue(all("underlying_key" not in row for row in receipts))
             finally:
                 reopened.engine.dispose()
+
+    def test_current_validated_mock_attempt_is_bound_to_atomic_route_reservation(self):
+        application_id = self.applications[0]
+        attempt_id = "a" * 32
+        self._record_mock_attempt(
+            application_id, attempt_id, ["VALIDATE:COMPLETED"])
+        with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"), ROUTE_LIMIT_KEY: "1"},
+                        clear=True):
+            decision = authorize_submission(
+                self.store, application_id, 100, active_attempt_id=attempt_id)
+        self.assertTrue(decision.allowed, decision.reasons)
+        self.assertEqual(self.store.application(application_id)["state"], "SUBMITTING")
+        with self.store.engine.connect() as connection:
+            receipt = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == application_id,
+                m.audit.c.action == "SUBMITTING")).scalar_one()
+        self.assertEqual(receipt["schema_version"], 2)
+        self.assertEqual(receipt["attempt_id"], attempt_id)
+        self.assertEqual(set(receipt), {
+            "provider", "schema_version", "profile_id", "job_id", "route_id",
+            "route_key_sha256", "attempt_id"})
+
+        reopened = Store(self.store.url)
+        try:
+            current = reopened.application(application_id)
+            with reopened.engine.connect() as connection:
+                job = dict(connection.execute(select(m.jobs).where(
+                    m.jobs.c.id == current["job_id"])).mappings().one())
+                reservations, digest = submission_admission._route_limit_history(
+                    connection, current, job)
+            self.assertIsNotNone(reservations)
+            self.assertEqual(reservations, {receipt["route_key_sha256"]})
+            self.assertEqual(digest, receipt["route_key_sha256"])
+        finally:
+            reopened.engine.dispose()
+
+    def test_unknown_active_attempt_id_does_not_hide_running_history(self):
+        application_id = self.applications[0]
+        self._record_mock_attempt(application_id, "b" * 32, ["VALIDATE:COMPLETED"])
+        with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"), ROUTE_LIMIT_KEY: "1"},
+                        clear=True):
+            decision = authorize_submission(
+                self.store, application_id, 100, active_attempt_id="c" * 32)
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.reasons,
+                         ("APPLICATION_ROUTE_LIMIT_HISTORY_UNAVAILABLE",))
+        self.assertEqual(self.store.application(application_id)["state"], "READY_TO_SUBMIT")
+
+    def test_foreign_application_attempt_cannot_be_suppressed(self):
+        application_id, foreign_application_id = self.applications
+        foreign_attempt_id = "3" * 32
+        self._record_mock_attempt(
+            foreign_application_id, foreign_attempt_id, ["VALIDATE:COMPLETED"])
+        with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"), ROUTE_LIMIT_KEY: "1"},
+                        clear=True):
+            decision = authorize_submission(
+                self.store, application_id, 100,
+                active_attempt_id=foreign_attempt_id)
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.reasons,
+                         ("APPLICATION_ROUTE_LIMIT_HISTORY_UNAVAILABLE",))
+        self.assertEqual(self.store.application(application_id)["state"], "READY_TO_SUBMIT")
+
+    def test_active_mock_attempt_must_match_the_current_route(self):
+        application_id = self.applications[0]
+        alternate_id = self._insert_route(
+            "active-attempt-stale-route", application_id, provider="fixture-ats",
+            tenant="fixture-tenant", requisition="stale-active-route")
+        application = self.store.application(application_id)
+        with self.store.engine.connect() as connection:
+            route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == alternate_id)).mappings().one())
+            documents = [dict(row) for row in connection.execute(select(m.documents).where(
+                m.documents.c.application_id == application_id,
+                m.documents.c.version == application["document_version"])).mappings()]
+        stale_route_application = {**application, "route_id": alternate_id}
+        stale_route_snapshot = input_snapshot(
+            stale_route_application, route, documents, submit=True)
+        self._assert_active_attempt_rejected(
+            "4" * 32, ["VALIDATE:COMPLETED"], stale_route_snapshot)
+
+    def _assert_active_attempt_rejected(self, attempt_id, steps, snapshot=None):
+        application_id = self.applications[0]
+        self._record_mock_attempt(application_id, attempt_id, steps, snapshot=snapshot)
+        with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"), ROUTE_LIMIT_KEY: "1"},
+                        clear=True):
+            decision = authorize_submission(
+                self.store, application_id, 100, active_attempt_id=attempt_id)
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.reasons,
+                         ("APPLICATION_ROUTE_LIMIT_HISTORY_UNAVAILABLE",))
+        self.assertEqual(self.store.application(application_id)["state"], "READY_TO_SUBMIT")
+
+    def test_active_mock_attempt_requires_current_profile_revision(self):
+        application_id = self.applications[0]
+        application = self.store.application(application_id)
+        with self.store.engine.connect() as connection:
+            route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == application["route_id"])).mappings().one())
+            documents = [dict(row) for row in connection.execute(select(m.documents).where(
+                m.documents.c.application_id == application_id,
+                m.documents.c.version == application["document_version"])).mappings()]
+        stale_snapshot = input_snapshot(application, route, documents, submit=True)
+        stale_snapshot["profile_version"] = "stale-profile-version"
+        self._assert_active_attempt_rejected("d" * 32, ["VALIDATE:COMPLETED"], stale_snapshot)
+
+    def test_active_mock_attempt_requires_completed_validation_marker(self):
+        self._assert_active_attempt_rejected("e" * 32, [])
+
+    def test_active_mock_attempt_with_submit_marker_is_not_suppressed(self):
+        self._assert_active_attempt_rejected(
+            "f" * 32, ["VALIDATE:COMPLETED", "SUBMIT:STARTED"])
+
+    def test_terminal_unsent_attempt_requires_bound_finish_and_no_submit_step(self):
+        application_id = self.applications[0]
+        terminal_id = "1" * 32
+        self._record_mock_attempt(
+            application_id, terminal_id, ["VALIDATE:COMPLETED"],
+            state="REVIEW_REQUIRED", finish=True)
+        with self.store.engine.connect() as connection:
+            application = self.store.application(application_id)
+            job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == application["job_id"])).mappings().one())
+            reservations, digest = submission_admission._route_limit_history(
+                connection, application, job)
+        self.assertEqual(reservations, set())
+        self.assertIsNotNone(digest)
+
+    def test_post_submit_attempt_without_matching_reservation_stays_blocked(self):
+        application_id = self.applications[0]
+        attempt_id = "2" * 32
+        self._record_mock_attempt(
+            application_id, attempt_id, ["VALIDATE:COMPLETED", "SUBMIT:STARTED"],
+            state="REVIEW_REQUIRED", finish=True)
+        with self.store.engine.connect() as connection:
+            application = self.store.application(application_id)
+            job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == application["job_id"])).mappings().one())
+            reservations, digest = submission_admission._route_limit_history(
+                connection, application, job)
+        self.assertIsNone(reservations)
+        self.assertIsNone(digest)
+
+    def test_schema_two_receipt_must_bind_the_attempts_exact_route_id(self):
+        application_id = self.applications[0]
+        application = self.store.application(application_id)
+        with self.store.engine.connect() as connection:
+            current_route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == application["route_id"])).mappings().one())
+        alias_id = self._insert_route(
+            "v2-receipt-route-alias", application_id, provider="fixture-alias",
+            tenant="alias-tenant", requisition=current_route["requisition"])
+        with self.store.engine.connect() as connection:
+            alias_route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == alias_id)).mappings().one())
+        self.assertEqual(submission_admission._route_digest(current_route),
+                         submission_admission._route_digest(alias_route))
+        attempt_id = "5" * 32
+        self._record_mock_attempt(
+            application_id, attempt_id, ["SUBMIT:STARTED"])
+        with self.store.engine.begin() as connection:
+            self.store._audit(connection, application_id, "SUBMITTING", {
+                "provider": "mock-ats", "schema_version": 2,
+                "profile_id": application["profile_id"],
+                "job_id": application["job_id"], "route_id": alias_id,
+                "route_key_sha256": submission_admission._route_digest(alias_route),
+                "attempt_id": attempt_id,
+            })
+        with self.store.engine.connect() as connection:
+            job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == application["job_id"])).mappings().one())
+            reservations, digest = submission_admission._route_limit_history(
+                connection, application, job)
+        self.assertIsNone(reservations)
+        self.assertIsNone(digest)
+
+    def test_mixed_v1_other_owner_and_v2_exact_attempt_history_is_preserved(self):
+        application_id = self.applications[0]
+        application = self.store.application(application_id)
+        old_attempt_id = "6" * 32
+        self._record_mock_attempt(
+            application_id, old_attempt_id, ["SUBMIT:STARTED"])
+        with self.store.engine.connect() as connection:
+            route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == application["route_id"])).mappings().one())
+        old_receipt = {
+            "provider": "mock-ats", "schema_version": 2,
+            "profile_id": application["profile_id"], "job_id": application["job_id"],
+            "route_id": application["route_id"],
+            "route_key_sha256": submission_admission._route_digest(route),
+            "attempt_id": old_attempt_id,
+        }
+        with self.store.engine.begin() as connection:
+            self.store._audit(connection, application_id, "SUBMITTING", old_receipt)
+
+        other_profile = {
+            **PROFILE, "id": "fixture-route-history-second-profile",
+            "email": "route-history-second@example.test",
+            "answers": [dict(row) for row in PROFILE["answers"]],
+            "facts": [dict(row) for row in PROFILE["facts"]],
+        }
+        self.store.save_profile(other_profile)
+        self._discover_fixture(other_profile["id"])
+        other_application_id = prepare(
+            self.store, application["job_id"], other_profile["id"], self.root)
+        self.store.transition(other_application_id, ["PREPARED"], "READY_TO_SUBMIT")
+
+        active_attempt_id = "7" * 32
+        self._record_mock_attempt(
+            application_id, active_attempt_id, ["VALIDATE:COMPLETED"])
+        other_application = self.store.application(other_application_id)
+        self.assertEqual(other_application["job_id"], application["job_id"])
+        with self.store.engine.connect() as connection:
+            other_route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == other_application["route_id"])).mappings().one())
+        other_digest = submission_admission._route_digest(other_route)
+        with self.store.engine.begin() as connection:
+            self.store._audit(connection, other_application_id, "SUBMITTING", {
+                "provider": "mock-ats", "schema_version": 1,
+                "profile_id": other_application["profile_id"],
+                "job_id": other_application["job_id"],
+                "route_id": other_application["route_id"],
+                "route_key_sha256": other_digest,
+            })
+        with self.store.engine.connect() as connection:
+            current = self.store.application(application_id)
+            job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == application["job_id"])).mappings().one())
+            reservations, digest = submission_admission._route_limit_history(
+                connection, current, job, active_attempt_id=active_attempt_id)
+        self.assertIsNotNone(reservations)
+        self.assertEqual(reservations,
+                         {old_receipt["route_key_sha256"], other_digest})
+        self.assertEqual(digest, old_receipt["route_key_sha256"])
+
 
     def test_legacy_submission_reservation_falls_back_to_bound_attempt_snapshot(self):
         application_id = self.applications[0]

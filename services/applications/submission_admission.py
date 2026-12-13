@@ -28,7 +28,7 @@ from services.dedupe.routes import qualify_route_authority, route_underlying_key
 
 GRANTED = "LIVE_SUBMISSION_INTENT_GRANTED"
 CONSUMED = "LIVE_SUBMISSION_INTENT_CONSUMED"
-_ROUTE_LIMIT_RECEIPT_SCHEMA = 1
+_ROUTE_LIMIT_RECEIPT_SCHEMA = 2
 _ROUTE_LIMIT_HISTORY_BOUND = 1000
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
@@ -199,7 +199,7 @@ def _route_digest(route):
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
-def _route_limit_history(connection, application, job):
+def _route_limit_history(connection, application, job, *, active_attempt_id=None):
     """Return actual guarded submission route identities, or fail closed.
 
     Preparation choices and dry-run attempts are deliberately excluded. New
@@ -207,7 +207,13 @@ def _route_limit_history(connection, application, job):
     legacy receipts are bound to their immutable attempt STARTED snapshot when
     possible. An unmatched old reservation never silently frees a route slot.
     """
-    from services.applications.attempt_history import STARTED, _event_id, input_fingerprint
+    from services.applications.attempt_history import (
+        FINISHED, STARTED, _event_id, _steps, input_fingerprint,
+    )
+    if (active_attempt_id is not None
+            and (not isinstance(active_attempt_id, str)
+                 or not re.fullmatch(r"[0-9a-f]{32}", active_attempt_id))):
+        return None, None
 
     routes = list(connection.execute(select(m.routes).where(
         m.routes.c.job_id == job["id"],
@@ -263,7 +269,7 @@ def _route_limit_history(connection, application, job):
 
     attempt_rows = list(connection.execute(select(
         m.attempts.c.id, m.attempts.c.application_id,
-        m.attempts.c.state, m.attempts.c.started_at,
+        m.attempts.c.state, m.attempts.c.started_at, m.attempts.c.steps,
     ).select_from(m.attempts.join(
         m.applications, m.attempts.c.application_id == m.applications.c.id
     )).where(m.applications.c.job_id == job["id"])
@@ -271,17 +277,22 @@ def _route_limit_history(connection, application, job):
         .limit(_ROUTE_LIMIT_HISTORY_BOUND + 1)).mappings())
     if len(attempt_rows) > _ROUTE_LIMIT_HISTORY_BOUND:
         return None, None
-    event_ids = [_event_id(STARTED, row["id"]) for row in attempt_rows]
+    event_ids = [_event_id(action, row["id"])
+                 for row in attempt_rows for action in (STARTED, FINISHED)]
     events = {}
     for offset in range(0, len(event_ids), 500):
         batch = event_ids[offset:offset + 500]
         events.update({row["id"]: dict(row) for row in connection.execute(
             select(m.audit).where(m.audit.c.id.in_(batch)).limit(
                 _ROUTE_LIMIT_HISTORY_BOUND + 1)).mappings()})
-    if len(events) > _ROUTE_LIMIT_HISTORY_BOUND:
+    if len(events) > _ROUTE_LIMIT_HISTORY_BOUND * 2:
         return None, None
 
     attempts_by_application = {identifier: [] for identifier in applications}
+    attempts_by_id = {}
+    proven_unsent_attempts = set()
+    active_attempt_seen = active_attempt_id is None
+    active_attempt_started_at = None
     for attempt in attempt_rows:
         owner = applications.get(attempt["application_id"])
         if owner is None:
@@ -307,6 +318,18 @@ def _route_limit_history(connection, application, job):
                 or not isinstance(snapshot.get("mode"), str)
                 or snapshot.get("mode") not in {"DRY_RUN", "MOCK_SUBMISSION"}):
             return None, None
+        if attempt["id"] == active_attempt_id and (
+                type(payload.get("schema_version")) is not int
+                or set(payload) != {"schema_version", "attempt_id", "adapter",
+                                    "input_fingerprint", "browser_session", "snapshot"}
+                or payload.get("adapter") != "mock-ats"
+                or payload.get("browser_session") != identity(
+                    "mock-browser-profile", owner["id"])
+                or set(snapshot) != {"route_id", "provider", "tenant", "requisition",
+                                     "route_url_sha256", "profile_id", "profile_version",
+                                     "document_version", "documents", "supporting_documents",
+                                     "mode"}):
+            return None, None
         route = routes_by_id[snapshot_route_id]
         if (snapshot.get("provider") != route["provider"]
                 or snapshot.get("tenant") != route["tenant"]
@@ -319,12 +342,87 @@ def _route_limit_history(connection, application, job):
         started_at = _aware_timestamp(event.get("timestamp"))
         if started_at is None:
             return None, None
+        row_started_at = _aware_timestamp(attempt.get("started_at"))
         if snapshot["mode"] == "MOCK_SUBMISSION":
+            route_digest = digests[snapshot_route_id]
+            raw_steps = attempt.get("steps")
+            parsed_steps = _steps(raw_steps)
+            if (not isinstance(raw_steps, list) or len(raw_steps) > 100
+                    or parsed_steps != raw_steps):
+                return None, None
+            if attempt["id"] == active_attempt_id:
+                active_attempt_seen = True
+                active_attempt_started_at = started_at
+                # Only the exact caller-owned, pre-admission attempt may be
+                # omitted from history. It must still be on the current exact
+                # application/profile/revision/route and stop at validation.
+                if (application["target"] != "MOCK"
+                        or owner["id"] != application["id"]
+                        or attempt["state"] != "RUNNING"
+                        or row_started_at != started_at
+                        or application["state"] != "READY_TO_SUBMIT"
+                        or snapshot.get("profile_id") != application["profile_id"]
+                        or snapshot.get("profile_version") != application["profile_version"]
+                        or snapshot.get("document_version") != application["document_version"]
+                        or snapshot_route_id != application["route_id"]
+                        or parsed_steps.count("VALIDATE:COMPLETED") != 1
+                        or not parsed_steps or parsed_steps[-1] != "VALIDATE:COMPLETED"
+                        or any(step.split(":", 1)[0] in {
+                            "SUBMIT", "VERIFY_CONFIRMATION"} for step in parsed_steps)):
+                    return None, None
+                continue
             attempts_by_application[owner["id"]].append(
-                (started_at, digests[snapshot_route_id]))
+                (attempt["id"], started_at, route_digest))
+            attempts_by_id[attempt["id"]] = {
+                "owner_id": owner["id"], "started_at": started_at,
+                "row_started_at": row_started_at, "route_id": snapshot_route_id,
+                "route_digest": route_digest,
+            }
+            if attempt["state"] != "RUNNING":
+                finished = events.get(_event_id(FINISHED, attempt["id"]))
+                finished_payload = finished.get("payload") if finished else None
+                safe_terminal_states = {
+                    "FAILED", "REVIEW_REQUIRED", "AUTH_REQUIRED",
+                    "USER_INTERVENTION_REQUIRED",
+                }
+                if (finished is not None
+                        and finished.get("entity_id") == owner["id"]
+                        and finished.get("action") == FINISHED
+                        and isinstance(finished_payload, dict)
+                        and set(finished_payload) == {
+                            "schema_version", "attempt_id", "state", "finished_at",
+                            "current_step", "error_code", "confirmation"}
+                        and finished_payload.get("schema_version") == 1
+                        and finished_payload.get("attempt_id") == attempt["id"]
+                        and finished_payload.get("state") == attempt["state"]
+                        and attempt["state"] in safe_terminal_states
+                        and row_started_at == started_at
+                        and (finished_payload.get("error_code") is None
+                             or (isinstance(finished_payload.get("error_code"), str)
+                                 and 0 < len(finished_payload["error_code"]) <= 80))
+                        and finished_payload.get("confirmation") is None
+                        and finished_payload.get("current_step") == (
+                            parsed_steps[-1].split(":", 1)[0] if parsed_steps else None)
+                        and _aware_timestamp(finished.get("timestamp")) is not None
+                        and _aware_timestamp(finished_payload.get("finished_at"))
+                        == _aware_timestamp(finished.get("timestamp"))
+                        and _aware_timestamp(finished.get("timestamp")) >= started_at
+                        and not any(step.split(":", 1)[0] in {
+                            "SUBMIT", "VERIFY_CONFIRMATION"} for step in parsed_steps)):
+                    proven_unsent_attempts.add(attempt["id"])
+
+    if not active_attempt_seen:
+        return None, None
 
     reserved = set()
     timeline_by_application = {identifier: [] for identifier in applications}
+    declared_bound_attempt_ids = {
+        row["payload"].get("attempt_id") for row in reservations
+        if isinstance(row.get("payload"), dict)
+        and row["payload"].get("schema_version") == 2
+        and isinstance(row["payload"].get("attempt_id"), str)
+    }
+    seen_bound_attempt_ids = set()
     for row in reservations:
         owner = applications.get(row.get("entity_id"))
         if owner is None:
@@ -335,26 +433,54 @@ def _route_limit_history(connection, application, job):
         timestamp = _aware_timestamp(row.get("timestamp"))
         if timestamp is None:
             return None, None
+        if (active_attempt_id is not None
+                and owner["id"] == application["id"]
+                and timestamp >= active_attempt_started_at):
+            # Only a receipt from another application can postdate this exact
+            # pre-admission attempt without an exact binding to it.
+            return None, None
         if "route_key_sha256" in payload:
             route_id = payload.get("route_id")
             digest = payload.get("route_key_sha256")
-            if (set(payload) != {"provider", "schema_version", "profile_id", "job_id",
-                                 "route_id", "route_key_sha256"}
+            schema_version = payload.get("schema_version")
+            expected_fields = {"provider", "schema_version", "profile_id", "job_id",
+                               "route_id", "route_key_sha256"}
+            if schema_version == 2:
+                expected_fields.add("attempt_id")
+            if (set(payload) != expected_fields
                     or payload.get("provider") not in ("mock-ats", "live-admission")
-                    or payload.get("schema_version") != _ROUTE_LIMIT_RECEIPT_SCHEMA
+                    or type(schema_version) is not int
+                    or schema_version not in (1, 2)
                     or payload.get("profile_id") != owner["profile_id"]
                     or payload.get("job_id") != job["id"]
                     or not isinstance(route_id, str) or route_id not in digests
                     or not isinstance(digest, str) or not _SHA256_HEX.fullmatch(digest)
                     or digest != digests[route_id]):
                 return None, None
+            bound_attempt_id = payload.get("attempt_id") if schema_version == 2 else None
+            if schema_version == 2:
+                if (not isinstance(bound_attempt_id, str)
+                        or not re.fullmatch(r"[0-9a-f]{32}", bound_attempt_id)):
+                    return None, None
+                bound = attempts_by_id.get(bound_attempt_id)
+                if (payload.get("provider") != "mock-ats"
+                        or bound is None
+                        or bound["owner_id"] != owner["id"]
+                        or bound["route_id"] != route_id
+                        or bound["route_digest"] != digest
+                        or bound["row_started_at"] != bound["started_at"]
+                        or bound["started_at"] > timestamp):
+                    return None, None
+                if bound_attempt_id in seen_bound_attempt_ids:
+                    return None, None
+                seen_bound_attempt_ids.add(bound_attempt_id)
             reserved.add(digest)
             timeline_by_application[owner["id"]].append(
-                (timestamp, row["id"], False, digest))
+                (timestamp, row["id"], False, digest, bound_attempt_id))
         elif set(payload) == {"provider"} and payload.get("provider") in (
                 "mock-ats", "live-admission"):
             timeline_by_application[owner["id"]].append(
-                (timestamp, row["id"], True, None))
+                (timestamp, row["id"], True, None, None))
         else:
             return None, None
 
@@ -365,22 +491,35 @@ def _route_limit_history(connection, application, job):
             return None, None
         attempts = attempts_by_application[owner_id]
         used_attempts = set()
-        for index, (timestamp, _event_id_value, is_legacy, receipt_digest) in enumerate(timeline):
+        for index, (timestamp, _event_id_value, is_legacy, receipt_digest,
+                    bound_attempt_id) in enumerate(timeline):
             next_timestamp = timeline[index + 1][0] if index + 1 < len(timeline) else None
-            candidates = [
-                position for position, (started_at, _digest) in enumerate(attempts)
-                if position not in used_attempts and started_at >= timestamp
-                and (next_timestamp is None or started_at < next_timestamp)
-            ]
+            if bound_attempt_id is not None:
+                candidates = [position for position, (attempt_id, started_at, _digest)
+                              in enumerate(attempts)
+                              if position not in used_attempts
+                              and attempt_id == bound_attempt_id
+                              and started_at <= timestamp]
+                if len(candidates) != 1:
+                    return None, None
+            else:
+                candidates = [
+                    position for position, (_attempt_id, started_at, _digest)
+                    in enumerate(attempts)
+                    if (position not in used_attempts
+                        and attempts[position][0] not in declared_bound_attempt_ids
+                        and started_at >= timestamp)
+                    and (next_timestamp is None or started_at < next_timestamp)
+                ]
             if len(candidates) > 1:
                 return None, None
             if len(candidates) == 1:
                 position = candidates[0]
-                if not is_legacy and attempts[position][1] != receipt_digest:
+                if (not is_legacy and attempts[position][2] != receipt_digest):
                     return None, None
                 used_attempts.add(position)
                 if is_legacy:
-                    reserved.add(attempts[position][1])
+                    reserved.add(attempts[position][2])
                 continue
             if not is_legacy:
                 continue
@@ -396,7 +535,11 @@ def _route_limit_history(connection, application, job):
 
         # Every submission-mode attempt must be fenced by a persisted receipt.
         # An orphan attempt is ambiguous, not a free slot.
-        if len(used_attempts) != len(attempts):
+        unmatched_attempt_ids = {
+            attempt_id for position, (attempt_id, _started_at, _digest) in enumerate(attempts)
+            if position not in used_attempts
+        }
+        if not unmatched_attempt_ids.issubset(proven_unsent_attempts):
             return None, None
     return reserved, current_digest
 
@@ -635,7 +778,7 @@ def _record_route_check(store, connection, application_id, probe, *, status=None
 def authorize_submission(
         store, application_id: str, confidence: float, policy: Policy | None = None,
         *, intent_receipt_id: str | None = None, barrier: str | None = None,
-        check=None) -> Decision:
+        check=None, active_attempt_id: str | None = None) -> Decision:
     """Check a REAL route outside locks, then atomically revalidate and claim.
 
     Disabled or otherwise inadmissible requests never fetch. The deployment's
@@ -644,7 +787,8 @@ def authorize_submission(
     continue only when every existing submission gate still permits it.
     """
     first = _authorize_transaction(store, application_id, confidence, policy,
-        intent_receipt_id=intent_receipt_id, barrier=barrier, check=check)
+        intent_receipt_id=intent_receipt_id, barrier=barrier, check=check,
+        active_attempt_id=active_attempt_id)
     if isinstance(first, Decision):
         return first
     if check:
@@ -657,12 +801,13 @@ def authorize_submission(
     probe = replace(first, result=_route_check_result(result, first),
                     completed_monotonic=time.monotonic())
     return _authorize_transaction(store, application_id, confidence, policy,
-        intent_receipt_id=intent_receipt_id, barrier=barrier, check=check, probe=probe)
+        intent_receipt_id=intent_receipt_id, barrier=barrier, check=check,
+        active_attempt_id=active_attempt_id, probe=probe)
 
 
 def _authorize_transaction(
         store, application_id, confidence, policy, *, intent_receipt_id,
-        barrier, check, probe=None):
+        barrier, check, active_attempt_id=None, probe=None):
     if policy is None:
         policy = configured_submission_policy()
     with store.engine.begin() as connection:
@@ -672,10 +817,15 @@ def _authorize_transaction(
             m.applications.c.id == application_id).with_for_update()).mappings().one())
         if application["target"] not in ("MOCK", "REAL"):
             return Decision(False, ("INVALID_SUBMISSION_TARGET",))
+        if active_attempt_id is not None and application["target"] != "MOCK":
+            return Decision(False, ("APPLICATION_ROUTE_LIMIT_HISTORY_UNAVAILABLE",))
         materials = ((True, True, True) if application["target"] == "MOCK"
                      else _validated_materials(connection, application))
         profile = connection.execute(select(m.profiles).where(
             m.profiles.c.id == application["profile_id"]).with_for_update()).mappings().one()
+        if (active_attempt_id is not None
+                and profile["version"] != application["profile_version"]):
+            return Decision(False, ("APPLICATION_ROUTE_LIMIT_HISTORY_UNAVAILABLE",))
         if check:
             check()
         job = dict(connection.execute(select(m.jobs).where(
@@ -735,7 +885,7 @@ def _authorize_transaction(
         if not decision.allowed:
             return decision
         route_reservations, route_digest = _route_limit_history(
-            connection, application, job)
+            connection, application, job, active_attempt_id=active_attempt_id)
         if route_reservations is None or route_digest is None:
             return Decision(False, ("APPLICATION_ROUTE_LIMIT_HISTORY_UNAVAILABLE",))
         route_limit = policy.max_application_routes_per_canonical_job
@@ -783,13 +933,18 @@ def _authorize_transaction(
                  trace=[*application["trace"], "SUBMIT"]))
         if changed.rowcount != 1:
             return Decision(False, ("SUBMISSION_ALREADY_CLAIMED",))
-        store._audit(connection, application_id, "SUBMITTING", {
+        receipt = {
             "provider": "mock-ats" if application["target"] == "MOCK"
             else "live-admission",
-            "schema_version": _ROUTE_LIMIT_RECEIPT_SCHEMA,
+            "schema_version": (_ROUTE_LIMIT_RECEIPT_SCHEMA
+                                if active_attempt_id is not None
+                                else 1),
             "profile_id": application["profile_id"],
             "job_id": job["id"],
             "route_id": application["route_id"],
             "route_key_sha256": route_digest,
-        })
+        }
+        if active_attempt_id is not None:
+            receipt["attempt_id"] = active_attempt_id
+        store._audit(connection, application_id, "SUBMITTING", receipt)
         return decision
