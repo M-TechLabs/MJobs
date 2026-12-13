@@ -24,6 +24,8 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
         answer["verified"] = False
         answer["user_approved"] = False
         self.store.save_profile(profile)
+        self.store.save_profile({**deepcopy(PROFILE), "id": "other",
+                                 "email": "other@example.test"})
         discover(self.store, self.fixture, "fixture")
         self.job = next(row for row in self.store.jobs("fixture")
                         if row["requisition"] == "B")
@@ -37,8 +39,11 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
 
     def _api_json(self, path):
         response = self.context.request.get(self.origin + path)
-        self.assertEqual(response.status, 200, response.text())
-        return response.json()
+        try:
+            self.assertEqual(response.status, 200, response.text())
+            return response.json()
+        finally:
+            response.dispose()
 
     def client_application(self):
         return self._api_json(f"/profiles/fixture/applications/{self.app_id}")
@@ -245,6 +250,65 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
         self.open_application()
         expect(self.page.get_by_role(
             "status", name="Application state", exact=True)).to_have_text("CONFIRMED")
+        tracking = self.page.get_by_role("region", name="Application tracking", exact=True)
+        tracking.get_by_label("Manual application status", exact=True).select_option("APPLIED")
+        with self.page.expect_response(
+                lambda response: response.request.method == "PUT"
+                and response.url == (self.origin +
+                    f"/profiles/fixture/applications/{self.app_id}/tracking/status")) as status_update:
+            tracking.get_by_role("button", name="Update status", exact=True).click()
+        self.assertEqual(status_update.value.status, 200, status_update.value.text())
+        expect(tracking).to_contain_text("Applied")
+        self.assertEqual(self.client_application()["state"], "CONFIRMED")
+        self.assertEqual(self._api_json(
+            f"/profiles/fixture/applications/{self.app_id}/tracking")["status"], "APPLIED")
+
         self.assertEqual(self.counts()["submit"], 1)
         self.assertEqual(len(self.posts), 3)
+        self.assertFalse(self.external)
+
+        # Human-reported pipeline status and verified mock confirmation are
+        # separate durable facts. Reopen SQLite, then read both through the
+        # normal profile-scoped mounted endpoints after a browser reload.
+        reopened = Store(self.store.url)
+        try:
+            from services.tracking.applications import read_application_tracking
+            persisted_tracking = read_application_tracking(
+                reopened, "fixture", self.app_id)
+            self.assertEqual(persisted_tracking["status"], "APPLIED")
+            self.assertEqual(persisted_tracking["attribution"], "USER_REPORTED")
+            self.assertEqual(len([event for event in persisted_tracking["history"]
+                                  if event["type"] == "status"]), 1)
+            self.assertEqual(reopened.application(self.app_id)["state"], "CONFIRMED")
+        finally:
+            reopened.engine.dispose()
+
+        self.open_application()
+        expect(self.page.get_by_role(
+            "status", name="Application state", exact=True)).to_have_text("CONFIRMED")
+        expect(tracking.get_by_label(
+            "Manual application status", exact=True)).to_have_value("APPLIED")
+        listed = self._api_json("/applications?profile_id=fixture")
+        listed_app = next(row for row in listed["applications"]
+                          if row["id"] == self.app_id)
+        self.assertEqual(listed_app["pipeline_status"], "APPLIED")
+        self.assertEqual(listed_app["pipeline_attribution"], "USER_REPORTED")
+        analytics = self._api_json("/analytics/source-attribution?profile_id=fixture")
+        job_analytics = next(row for row in analytics["jobs"]
+                             if row["job_id"] == self.job["id"])
+        application_source = job_analytics["application_source"]
+        self.assertIsNotNone(application_source)
+        self.assertEqual(application_source["application_state"], "CONFIRMED")
+        # This fixture creates lifecycle observations, not persisted source
+        # candidates, so the analytics projection must not invent attribution.
+        self.assertIsNone(application_source["source"])
+        other_analytics = self._api_json(
+            "/analytics/source-attribution?profile_id=other")
+        other_job = next(row for row in other_analytics["jobs"]
+                         if row["job_id"] == self.job["id"])
+        self.assertIsNone(other_job["application_source"])
+        other_apps = self._api_json("/applications?profile_id=other")
+        self.assertFalse(any(row["id"] == self.app_id
+                             for row in other_apps["applications"]))
+        self.assertEqual(self.counts()["submit"], 1)
         self.assertFalse(self.external)
