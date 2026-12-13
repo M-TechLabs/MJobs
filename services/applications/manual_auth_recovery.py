@@ -86,9 +86,12 @@ def recover_browser_capacity(store, profile_id, application_id, operation_id):
             m.attempts.c.application_id == application_id).order_by(
                 m.attempts.c.started_at.desc(), m.attempts.c.id.desc()).limit(1)
         ).mappings().one_or_none()
-        if (application['target'] != 'MOCK' or application['state'] != 'AUTH_REQUIRED'
+        expected_state = (attempt['state'] if attempt is not None else None)
+        if (application['target'] != 'MOCK'
+                or application['state'] not in {'AUTH_REQUIRED', 'USER_INTERVENTION_REQUIRED'}
+                or application['state'] != expected_state
                 or owner['profile_id'] != profile_id or attempt is None
-                or attempt['id'] != owner['attempt_id'] or attempt['state'] != 'AUTH_REQUIRED'):
+                or attempt['id'] != owner['attempt_id']):
             raise OperationActionError('BROWSER_RECOVERY_SCOPE_CHANGED')
         result = {'status': 'BROWSER_CAPACITY_RECOVERED', 'operation_id': operation_id,
                   'application_id': application_id, 'attempt_id': owner['attempt_id']}

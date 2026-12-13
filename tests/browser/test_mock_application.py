@@ -485,12 +485,60 @@ class MockApplicationTests(unittest.TestCase):
                                  for event in self.history()))
 
     def test_captcha_requires_intervention(self):
+        from playwright.sync_api import sync_playwright
+
         with fixture_server() as origin:
             app_id = self.prepared(origin)
             with self.store.engine.begin() as connection:
                 connection.execute(update(m.routes).where(m.routes.c.id == self.store.application(app_id)["route_id"]).values(url=origin + "/ats/apply/B?challenge=true"))
-            result = apply_mock(self.store, app_id, origin, self.root, submit=True)
-            self.assertEqual(result["state"], "USER_INTERVENTION_REQUIRED")
+            stopped = apply_mock(self.store, app_id, origin, self.root, submit=True,
+                                 request_id="challenge-initial-submit")
+            self.assertEqual(stopped["state"], "USER_INTERVENTION_REQUIRED")
+            with self.store.engine.connect() as connection:
+                first_attempt = connection.execute(select(m.attempts).where(
+                    m.attempts.c.application_id == app_id
+                )).mappings().one()
+            self.assertEqual(first_attempt["state"], "USER_INTERVENTION_REQUIRED")
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+
+            # This is a real user click in the exact per-application browser
+            # profile. No challenge-solving code exists in the adapter.
+            with sync_playwright() as playwright:
+                context = playwright.chromium.launch_persistent_context(
+                    str(self.root / app_id / "browser-profile"), headless=True)
+                try:
+                    page = context.new_page()
+                    page.goto(origin + "/ats/apply/B?challenge=true")
+                    self.assertTrue(page.locator('[data-intervention="CAPTCHA"]').is_visible())
+                    self.assertEqual(httpx.post(
+                        origin + "/ats/challenge/B/complete", content=b"",
+                        headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    ).status_code, 409)
+                    page.get_by_role("button", name="Complete fictional challenge",
+                                     exact=True).click()
+                    self.assertFalse(page.locator('[data-intervention="CAPTCHA"]').count())
+                    self.assertTrue(page.locator("form").is_visible())
+                    self.assertTrue(any(cookie["name"] == "mock_challenge_session"
+                                        for cookie in context.cookies()))
+                finally:
+                    context.close()
+
+            resumed = apply_mock(self.store, app_id, origin, self.root, submit=False,
+                                 request_id="challenge-fresh-dry-run")
+            self.assertNotEqual(resumed["state"], "USER_INTERVENTION_REQUIRED")
+            self.assertNotEqual(resumed["state"], "CONFIRMED")
+            with self.store.engine.connect() as connection:
+                attempts = list(connection.execute(select(m.attempts).where(
+                    m.attempts.c.application_id == app_id
+                )).mappings())
+            self.assertEqual(len(attempts), 2)
+            self.assertEqual(next(item["state"] for item in attempts
+                                  if item["id"] == first_attempt["id"]),
+                             "USER_INTERVENTION_REQUIRED")
+            self.assertEqual(next(item["state"] for item in attempts
+                                  if item["id"] != first_attempt["id"]), resumed["state"])
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json()["submit"], 0)
 
     def test_expired_mock_login_is_auth_required_not_a_challenge_and_never_submits(self):
         from sqlalchemy import select

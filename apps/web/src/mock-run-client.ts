@@ -98,3 +98,18 @@ export async function resumeMockDryRun(scope:MockRunScope,storage:IntentStorage,
   }
   return postMockRun(scope,saved,request);
 }
+
+/** Start a fresh non-submitting request after the user handled a MOCK challenge. */
+export async function resumeMockAfterIntervention(scope:MockRunScope,storage:IntentStorage,
+  request:typeof fetch=fetch,makeRequestId:()=>string=()=>crypto.randomUUID()):Promise<MockRunReceipt> {
+  const saved=loadMockRunIntent(storage,scope);
+  if(saved) {
+    const current=await lookupMockRun(scope,saved,request);
+    if(!current||!mockRunTerminal.has(current.state))
+      throw new Error('Resolve the saved run before starting a fresh challenge check.');
+    forgetTerminalMockRun(storage,scope,current);
+  }
+  const next:MockRunIntent={version:1,requestId:makeRequestId(),submit:false};
+  saveMockRunIntent(storage,scope,next);
+  return postMockRun(scope,next,request);
+}

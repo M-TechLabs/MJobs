@@ -1,6 +1,6 @@
 import {describe,expect,it,vi} from 'vitest';
 import {cancelMockRun,forgetTerminalMockRun,loadMockRunIntent,lookupMockRun,mockRunEndpoint,mockRunStorageKey,
-  postMockRun,resumeMockDryRun,saveMockRunIntent,type IntentStorage,type MockRunIntent,type MockRunReceipt} from './mock-run-client';
+  postMockRun,resumeMockAfterIntervention,resumeMockDryRun,saveMockRunIntent,type IntentStorage,type MockRunIntent,type MockRunReceipt} from './mock-run-client';
 const scope={profileId:'fixture',applicationId:'app-1'};
 const intent:MockRunIntent={version:1,requestId:'reviewed-run-1',submit:false};
 const queued:MockRunReceipt={operation_id:'operation-1',state:'QUEUED',error_code:null,replayed:false,
@@ -136,5 +136,33 @@ describe('separate non-submitting manual-auth resume',()=>{
     const local={...storage(),setItem:()=>{throw new Error('quota');}},send=request();
     await expect(resumeMockDryRun(scope,local,send)).rejects.toThrow('quota');
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('fresh explicit MOCK challenge resume',()=>{
+  it('reconciles the prior submit intent and posts one fresh non-submitting request',async()=>{
+    const local=storage();saveMockRunIntent(local,scope,{...intent,submit:true});
+    const send=request({...queued,state:'BLOCKED',error_code:'USER_INTERVENTION_REQUIRED'});
+    send.mockResolvedValueOnce(new Response(JSON.stringify({...queued,state:'BLOCKED',error_code:'USER_INTERVENTION_REQUIRED'})));
+    send.mockImplementationOnce(async()=>{
+      expect(loadMockRunIntent(local,scope)).toEqual({version:1,requestId:'challenge-fresh',submit:false});
+      return new Response(JSON.stringify({...queued,operation_id:'operation-fresh'}),
+        {status:202,headers:{'Content-Type':'application/json'}});
+    });
+    const receipt=await resumeMockAfterIntervention(scope,local,send,()=>'challenge-fresh');
+    expect(receipt.operation_id).toBe('operation-fresh');
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[0][1]).toMatchObject({method:'GET'});
+    expect(send.mock.calls[1][1]).toMatchObject({method:'POST',
+      body:JSON.stringify({request_id:'challenge-fresh',submit:false})});
+  });
+
+  it.each([null,{...queued,state:'RUNNING'}])('preserves unresolved prior intent %s',async current=>{
+    const local=storage();saveMockRunIntent(local,scope,{...intent,submit:true});
+    const send=request(current??{},current?200:404);
+    await expect(resumeMockAfterIntervention(scope,local,send,()=>{throw new Error('new ID allocated');}))
+      .rejects.toThrow('Resolve the saved run');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(loadMockRunIntent(local,scope)?.requestId).toBe(intent.requestId);
   });
 });
