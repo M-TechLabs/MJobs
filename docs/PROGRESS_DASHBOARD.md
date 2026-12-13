@@ -7,8 +7,8 @@ Original requirements: **248 PASS / 68 PARTIAL / 50 NOT_RUN** (366 total; 67.8% 
 Additional reference gaps: **25 PASS / 5 PARTIAL / 29 NOT_RUN** (59 total; 42.4% fully accepted).
 Full-spec release readiness: **UNKNOWN** (separate from local slice tests).
 
-Original matrix as of: `2026-12-13T15:56:06Z`. Reference matrix as of: `2026-12-13T10:13:10Z`.
-Latest recorded implementation milestone: `Verified the mounted Jobs card and truthful route provenance`.
+Original matrix as of: `2026-12-13T16:25:12Z`. Reference matrix as of: `2026-12-13T10:13:10Z`.
+Latest recorded implementation milestone: `Verified owned Ashby dry-run and existing native fixture compatibility`.
 
 PASS requires evidence for the whole acceptance contract of that ID. PARTIAL is not a percentage. NOT_RUN does not necessarily mean no code exists. Local PASS is not hosted CI or full release acceptance.
 
