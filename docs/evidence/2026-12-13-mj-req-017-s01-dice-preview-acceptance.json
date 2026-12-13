@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T07:23:26Z",
+  "requirement": "MJ-REQ-017.S01",
+  "issue": 302,
+  "result": "PASS",
+  "scope": "Manual Dice discovery preview under the literal child requirement.",
+  "implementation_pr": "https://github.com/MulattoTech/MJobs/pull/1270",
+  "tested_candidate": "3e912bcd2a2c6757d56837b7abad1202a607598b",
+  "accepted_main": "b72336f880b593e882229c873dc334c9c99c1513",
+  "exact_tree": "4195271a9f632e342c4bddf907f08566c3f24a04",
+  "source_inputs": {
+    "apps/api/dice_preview.py": {
+      "git_blob": "814f6da0b8c1eaefb9f4aa3a540d12c0972da94d",
+      "sha256": "dd074046edbd471ad8f10ec29de4ceb50b1670f96c630dde1dad523813f10077"
+    },
+    "docs/sources/DICE.md": {
+      "git_blob": "1b60422e0b70cc5846f91c5e0903f3670455ce5b",
+      "sha256": "40bb6028b30e10d7c176622c8b870ba3de9ea60a07e3eabfabe5c9634c797cfd"
+    },
+    "services/discovery/dice_preview.py": {
+      "git_blob": "4c2443c80346add4de07611aba05ab882f8f440d",
+      "sha256": "5e49024fc7336c998cfa81dce8cc69c3f508db6ae5fdeb2bce64c539f0e62522"
+    },
+    "services/discovery/sources/dice.py": {
+      "git_blob": "be42d2f2fc1dc16c48e61521f4101d5372857488",
+      "sha256": "0b1d25aecda1225981dcdd7ccb2a556ee6bea10fbb27c045d25e01ea3c00274a"
+    },
+    "tests/integration/test_dice_preview_api.py": {
+      "git_blob": "3ab2b5719d761b382e81ef21b0a2b4030808a30e",
+      "sha256": "461ba66a5461bebd52bf27ac44d6e0d991bc12a982c422cb1918254649d78005"
+    },
+    "tests/unit/test_dice_preview.py": {
+      "git_blob": "68f28640ad821fd5ec5e83d7e4c9ec36c13bf39b",
+      "sha256": "a61f9383f8e210a3507af48f5caefd1fd3652e8b5ac0c1eb3a435afb5f8cacff"
+    },
+    "tests/unit/test_dice_source_capabilities.py": {
+      "git_blob": "9a510458f517e65f6ee1e09e9260b0d59a160cca",
+      "sha256": "231109651646e551a313d927b00d08998bb12d39f78060b2254627d283efc8d2"
+    }
+  },
+  "focused_results": [
+    {
+      "revision": "3e912bcd2a2c6757d56837b7abad1202a607598b",
+      "tests": 46,
+      "subtests": 3,
+      "junit_sha256": "5D7F42A3EE2056641E095E15A00ECF2CFED3C44FAE9DBBF54C7526C46AABECB3"
+    },
+    {
+      "revision": "b72336f880b593e882229c873dc334c9c99c1513",
+      "tests": 46,
+      "subtests": 3,
+      "junit_sha256": "340BDF628F2B4D3C0660C99AC86D642BECDE737EE5F6228ADF5A97D79EA1E81C"
+    }
+  ],
+  "independent_review": {
+    "context": "ctx_d71f8cd812c8",
+    "result": "GO"
+  },
+  "criteria": [
+    {
+      "text": "Declare exact supported capabilities.",
+      "evidence": "services/discovery/sources/dice.py declares MANUAL and DISCOVERY only; the default collector registry excludes Dice."
+    },
+    {
+      "text": "Add deterministic fixtures and contract tests.",
+      "evidence": "Focused client, API and declaration tests pass on the exact candidate and protected main."
+    },
+    {
+      "text": "Perform bounded live read-only validation where safe.",
+      "evidence": "One explicit official Dice MCP preview on identical transport bytes returned ten canonical links with zero stored rows and no credentials."
+    },
+    {
+      "text": "Record limitations and last-tested evidence.",
+      "evidence": "docs/sources/DICE.md and this record link exact revisions, the count-only receipt and supported scope."
+    },
+    {
+      "text": "Preserve access controls.",
+      "evidence": "Explicit user action, fixed endpoint, bounded output, no redirects, no credential input and no collector enrollment."
+    }
+  ],
+  "live_count_only_receipt": {
+    "revision": "4190424bb73338120c209c7bd145904548d17197",
+    "tree": "11d305b80cc83980481661290ad769cbf31b34cf",
+    "sha256": "B6D69754FF6BDC9706432BFC5E1D37EF666D9BAA787C28212713AB38BFC8A7D5",
+    "finished_at": "2026-12-13T05:57:35.879827+00:00",
+    "preview_searches": 1,
+    "canonical_links": 10,
+    "stored_rows": 0,
+    "credentials_used": false
+  },
+  "limits": [
+    "The capability covers read-only manual preview. Enrollment, persistent collection, application and release acceptance are outside this scope."
+  ]
+}
