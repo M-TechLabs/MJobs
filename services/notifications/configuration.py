@@ -12,6 +12,7 @@ import stat
 from urllib.parse import urlsplit
 
 from services.notifications.contract import NotificationError
+from services.notifications.quiet_hours import QuietHoursPolicy
 
 
 CONFIG_ENV = "MJOBS_NOTIFICATION_CONFIG"
@@ -21,7 +22,7 @@ _FIELDS = {
     "smtp_host", "smtp_sender", "smtp_recipient", "smtp_username",
     "smtp_password_env", "smtp_password_file",
     "state_path", "token_env", "token_file", "allow_loopback_http",
-    "poll_seconds", "batch_size", "request_timeout",
+    "poll_seconds", "batch_size", "request_timeout", "quiet_hours",
 }
 _TOPIC = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 _ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
@@ -54,6 +55,7 @@ class NotificationConfig:
     poll_seconds: int = 10
     batch_size: int = 50
     request_timeout: int = 10
+    quiet_hours: QuietHoursPolicy = QuietHoursPolicy()
 
     @property
     def binding(self) -> str:
@@ -139,8 +141,14 @@ def parse_config(raw) -> NotificationConfig:
             or type(raw.get("version")) is not int or raw["version"] != 1
             or type(raw.get("enabled")) is not bool):
         _invalid()
+    try:
+        quiet_hours = QuietHoursPolicy.from_mapping(
+            raw.get("quiet_hours", {"enabled": False}),
+        )
+    except (TypeError, ValueError):
+        _invalid()
     if not raw["enabled"]:
-        return NotificationConfig()
+        return NotificationConfig(quiet_hours=quiet_hours)
     provider = raw.get("provider", "ntfy")
     if not isinstance(provider, str) or provider not in {"ntfy", "discord", "slack", "email"}:
         raise NotificationError("NOTIFICATION_PROVIDER_UNSUPPORTED")
@@ -258,6 +266,7 @@ def parse_config(raw) -> NotificationConfig:
         poll_seconds=_integer(raw.get("poll_seconds", 10), 2, 300),
         batch_size=_integer(raw.get("batch_size", 50), 1, 200),
         request_timeout=_integer(raw.get("request_timeout", 10), 2, 30),
+        quiet_hours=quiet_hours,
     )
 
 

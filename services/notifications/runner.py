@@ -1,11 +1,13 @@
 """Bounded notification scans independent of discovery/application work."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from services.notifications.contract import DeliveryResult
 from services.notifications.events import read_event_page
 
 
-def run_once(store, config, journal, provider):
+def run_once(store, config, journal, provider, *, clock=None):
     if not config.enabled:
         return {"enabled": False, "queued": 0, "attempted": 0}
     activated_at, cursor = journal.scan_position()
@@ -14,6 +16,15 @@ def run_once(store, config, journal, provider):
         after_id=cursor, limit=config.batch_size,
     )
     queued = journal.enqueue_page(events, expected_cursor=cursor, next_cursor=next_cursor)
+    if (config.quiet_hours.enabled
+            and config.quiet_hours.is_quiet(
+                datetime.now(timezone.utc) if clock is None else clock(),
+            )):
+        journal.mark_tick()
+        return {
+            "enabled": True, "queued": queued, "attempted": 0,
+            "outcome": "NOTIFICATION_QUIET_HOURS",
+        }
     # At most one POST per tick. The journal also reserves a global one-second
     # admission gap across instances sharing this exact state file, not a
     # guarantee about actual wire-request spacing under process descheduling.
