@@ -71,6 +71,40 @@ def test_sandbox_rejects_undocumented_response_shapes():
         adapter.search()
 
 
+def test_sandbox_rejects_invalid_media_type_before_json_parsing():
+    transport = httpx.MockTransport(lambda _request: httpx.Response(
+        200, headers={"content-type": "text/html"}, content=b"<html>not JSON</html>"))
+    adapter = source_adapter({"provider": "remoterocketship", "sandbox_preview": True},
+                             transport=transport)
+    with pytest.raises(SourceError, match="SOURCE_PAYLOAD_INVALID"):
+        adapter.search()
+
+
+def test_sandbox_whole_command_deadline_stops_drip_before_retaining_chunk(monkeypatch):
+    from services.discovery.sources import remoterocketship
+
+    class Clock:
+        now = 0.0
+
+    clock = Clock()
+    monkeypatch.setattr(remoterocketship.time, "monotonic", lambda: clock.now)
+
+    class Drip(httpx.SyncByteStream):
+        def __iter__(self):
+            clock.now = 3.0
+            yield b'{"jobOpenings":[]}'
+
+        def close(self):
+            pass
+
+    transport = httpx.MockTransport(lambda _request: httpx.Response(
+        200, headers={"content-type": "application/json"}, stream=Drip()))
+    adapter = source_adapter({"provider": "remoterocketship", "sandbox_preview": True,
+                              "request_timeout": 2}, transport=transport)
+    with pytest.raises(SourceError, match="SOURCE_TIME_LIMIT"):
+        adapter.search()
+
+
 def test_operator_preview_entrypoint_is_explicit_and_prints_only_safe_fields():
     output = StringIO()
 

@@ -5,6 +5,8 @@ supports only the provider's no-key sandbox, which returns fictional data and is
 not a production discovery source.
 """
 import json
+import math
+import time
 
 import httpx
 
@@ -13,9 +15,21 @@ from services.discovery.sources.contract import (
     SourceCompany, SourceItem,
 )
 from services.discovery.sources.errors import SourceError
+from services.discovery.sources.http_transport import SourceTransport
 
 SANDBOX_URL = "https://www.remoterocketship.com/api/openclaw/sandbox/"
 MAX_RESPONSE_BYTES = 256_000
+
+
+def _invalid_json_constant(_value):
+    raise ValueError()
+
+
+def _finite_json_float(value):
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError()
+    return parsed
 
 
 class RemoteRocketshipSandbox:
@@ -45,28 +59,47 @@ class RemoteRocketshipSandbox:
 
     def search(self):
         self.check()
-        with httpx.Client(transport=self.transport, timeout=self.request_timeout,
-                          follow_redirects=False, trust_env=False,
-                          headers={"Accept": "application/json",
-                                   "Content-Type": "application/json"}) as client:
-            try:
+        deadline = time.monotonic() + self.request_timeout
+
+        def bounded_check():
+            self.check()
+            if time.monotonic() >= deadline:
+                raise SourceError("SOURCE_TIME_LIMIT")
+
+        bounded_check()
+        transport = self.transport if self.transport is not None else SourceTransport(bounded_check)
+        try:
+            with httpx.Client(transport=transport, timeout=self.request_timeout,
+                              follow_redirects=False, trust_env=False,
+                              headers={"Accept": "application/json",
+                                       "Content-Type": "application/json",
+                                       "Accept-Encoding": "identity"}) as client:
+                bounded_check()
                 with client.stream("POST", SANDBOX_URL, json={"filters": {}}) as response:
-                    if response.is_redirect or response.status_code != 200:
-                        self.status = "SOURCE_UNAVAILABLE"
+                    bounded_check()
+                    if response.is_redirect:
+                        raise SourceError("SOURCE_REDIRECT_BLOCKED")
+                    if response.status_code != 200:
                         raise SourceError("SOURCE_UNAVAILABLE")
-                    body = bytearray()
-                    for chunk in response.iter_bytes():
-                        self.check()
-                        body.extend(chunk)
-                        if len(body) > MAX_RESPONSE_BYTES:
-                            self.status = "SOURCE_RESPONSE_TOO_LARGE"
+                    media_type = response.headers.get("content-type", "").partition(";")[0].strip().casefold()
+                    if media_type != "application/json":
+                        raise SourceError("SOURCE_PAYLOAD_INVALID")
+                    content = bytearray()
+                    for chunk in response.iter_bytes(chunk_size=None):
+                        bounded_check()
+                        if len(content) + len(chunk) > MAX_RESPONSE_BYTES:
                             raise SourceError("SOURCE_RESPONSE_TOO_LARGE")
-                payload = json.loads(body)
-            except SourceError:
-                raise
-            except (httpx.HTTPError, ValueError, UnicodeError):
-                self.status = "SOURCE_UNAVAILABLE"
-                raise SourceError("SOURCE_UNAVAILABLE") from None
+                        content.extend(chunk)
+                    bounded_check()
+                    payload = json.loads(content, parse_constant=_invalid_json_constant,
+                                         parse_float=_finite_json_float)
+                    bounded_check()
+        except SourceError as failure:
+            self.status = failure.code
+            raise
+        except (httpx.HTTPError, ValueError, UnicodeError, RecursionError):
+            self.status = "SOURCE_NETWORK_ERROR"
+            raise SourceError("SOURCE_NETWORK_ERROR") from None
         if not isinstance(payload, dict) or not isinstance(payload.get("jobOpenings"), list):
             self.status = "SOURCE_INVALID_RESPONSE"
             raise SourceError("SOURCE_INVALID_RESPONSE")
