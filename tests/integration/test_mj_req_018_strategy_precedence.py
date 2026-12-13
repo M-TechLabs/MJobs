@@ -31,6 +31,7 @@ from services.discovery.sources.contract import (
     SourceCapabilities,
     SourceCapability,
 )
+from services.discovery.sources.errors import SourceError
 from tests.integration.test_greenhouse import RAW as GREENHOUSE_RAW
 from tests.integration.test_spine import PROFILE
 from tests.unit.test_source_adapter_contract_sustain_223 import FIXTURES
@@ -234,6 +235,85 @@ def test_discovery_prefers_official_ats_api_over_advertised_feeds_without_browse
         assert sources[0]["collection_strategy"] == "API"
         assert store.count("job_postings") == 1
         assert client.requests == [f"{origin}/", f"{origin}/careers"]
+    finally:
+        store.engine.dispose()
+
+
+def test_discovery_holds_official_ats_precedence_when_api_is_denied(
+    tmp_path, monkeypatch
+):
+    _forbid_browser(monkeypatch)
+    store = _fixture_store(tmp_path, "discover-api-denied-precedence.db", mode="PERSONAL")
+    origin = "https://employer.example"
+    api_requests = []
+    try:
+        company_id = identity("company", "employer-example")
+        with store.engine.begin() as connection:
+            connection.execute(insert(m.companies).values(
+                id=company_id,
+                name="Employer Example",
+                domain="employer.example",
+            ))
+            connection.execute(insert(m.company_domains).values(
+                id=identity("company_domain", company_id, "employer.example"),
+                company_id=company_id,
+                domain="employer.example",
+                confidence=0.99,
+                verified=True,
+                verification_method="VERIFIED_EXISTING_DOMAIN",
+                first_seen_at="2026-12-12T00:00:00Z",
+                last_verified_at="2026-12-12T00:00:00Z",
+                evidence=["synthetic:verified-domain"],
+            ))
+        client = _OfflinePublicClient({
+            f"{origin}/": '<html><body><a href="/careers">Careers</a></body></html>',
+            f"{origin}/careers": (
+                "<html><head>"
+                '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+                "</head><body>"
+                '<script src="https://boards.greenhouse.io/embed/job_board/js?for=employerex"></script>'
+                "</body></html>"
+            ),
+        })
+
+        def _deny_greenhouse_api(request: httpx.Request) -> httpx.Response:
+            assert request.method == "GET"
+            assert request.url.scheme == "https"
+            api_requests.append(str(request.url))
+            return httpx.Response(403, request=request)
+
+        real_collect = collect_source
+
+        def _offline_collect(s, sid, pid, pv=None, *, check=None, transport=None, **kwargs):
+            return real_collect(
+                s,
+                sid,
+                pid,
+                pv,
+                check=check,
+                transport=transport or httpx.MockTransport(_deny_greenhouse_api),
+                **kwargs,
+            )
+
+        monkeypatch.setattr("services.discovery.sources.collect.collect_source", _offline_collect)
+        with pytest.raises(SourceError) as denied:
+            discover_company_source(
+                store,
+                {"company_name": "Employer Example", "company_website": f"{origin}/"},
+                client,
+                profile_id=PROFILE["id"],
+            )
+        assert denied.value.code == "SOURCE_BLOCKED"
+
+        sources = list_company_job_sources(store, company_id)
+        assert len(sources) == 1
+        assert sources[0]["provider"] == "greenhouse"
+        assert sources[0]["collection_strategy"] == "API"
+        assert client.requests == [f"{origin}/", f"{origin}/careers"]
+        assert api_requests
+        assert all(url.startswith("https://boards-api.greenhouse.io/v1/boards/employerex")
+                   for url in api_requests)
+        assert store.count("job_postings") == 0
     finally:
         store.engine.dispose()
 
