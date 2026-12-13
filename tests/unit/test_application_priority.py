@@ -24,14 +24,15 @@ def _known_signals():
     }
 
 
-def test_known_signals_produce_deterministic_weighted_explanations():
+def test_known_signals_show_unprovided_factor_weights_in_coverage():
     signals = _known_signals()
 
     result = explain_application_priority(signals, now=NOW)
 
     assert result["priority_score"] == 81.5
     assert result["priority_band"] == "HIGH"
-    assert result["coverage_percent"] == 100
+    assert result["coverage_percent"] == 90.91
+    assert {"update_age", "application_route_state"}.issubset(result["unknowns"])
     contributions = {row["key"]: row["contribution"] for row in result["factors"]}
     assert contributions == {
         "match": 20,
@@ -42,6 +43,8 @@ def test_known_signals_produce_deterministic_weighted_explanations():
         "application_complexity": 6,
         "source_freshness": 8,
         "expiration_risk": 4,
+        "update_age": None,
+        "application_route_state": None,
     }
     assert all(row["explanation"] and row["source"] for row in result["factors"])
     assert explain_application_priority(signals, now=NOW) == result
@@ -52,25 +55,30 @@ def test_known_signals_produce_deterministic_weighted_explanations():
     ({"work_arrangement_status": "ALIGNS", "seniority_status": "TOO_SENIOR",
       "seniority_level": "SENIOR"}, 77.92),
 ])
-def test_full_coverage_includes_optional_factors_without_exceeding_a_percentage(
+def test_optional_factor_coverage_includes_all_enabled_weights(
         optional_signals, expected_score):
     signals = {**_known_signals(), **optional_signals}
     before = deepcopy(signals)
 
     result = explain_application_priority(signals, now=NOW)
 
-    assert result["coverage_percent"] == 100
+    expected_coverage = 91.67 if "seniority_status" not in optional_signals else 92.31
+    assert result["coverage_percent"] == expected_coverage
+    assert {"update_age", "application_route_state"}.issubset(result["unknowns"])
     assert result["priority_score"] == expected_score
-    assert result["unknowns"] == []
+    assert result["unknowns"] == ["update_age", "application_route_state"]
     assert signals == before
-    assert all("relative weight" in row["explanation"] for row in result["factors"])
+    known_factors = [row for row in result["factors"] if row["status"] == "KNOWN"]
+    unknown_factors = [row for row in result["factors"] if row["status"] == "UNKNOWN"]
+    assert all("relative weight" in row["explanation"] for row in known_factors)
+    assert all("is unknown" in row["explanation"] for row in unknown_factors)
     assert all("% weight" not in row["explanation"] for row in result["factors"])
 
 
 @pytest.mark.parametrize(("direction", "expected_score"), [
     ("INCREASE", 82.38), ("DECREASE", 80.53),
 ])
-def test_fully_known_reviewed_weights_still_mean_full_coverage(direction, expected_score):
+def test_reviewed_weights_recompute_coverage_for_unprovided_factors(direction, expected_score):
     preferences = [{
         "id": "salary-review", "dimension": "salary", "direction": direction,
         "created_at": "2026-10-09T11:00:00Z",
@@ -81,19 +89,22 @@ def test_fully_known_reviewed_weights_still_mean_full_coverage(direction, expect
         _known_signals(), now=NOW, applied_preferences=preferences,
     )
 
-    assert result["coverage_percent"] == 100
+    assert result["coverage_percent"] == (91.3 if direction == "INCREASE" else 90.48)
+    assert {"update_age", "application_route_state"}.issubset(result["unknowns"])
     assert result["priority_score"] == expected_score
-    assert result["unknowns"] == []
+    assert result["unknowns"] == ["update_age", "application_route_state"]
     assert preferences == before
     assert result["advisory"] is True
     assert result["affects_match_score"] is False
 
 
 @pytest.mark.parametrize(("signals", "expected_coverage", "expected_score", "unknowns"), [
-    ({"work_arrangement_status": None}, 90.91, 81.5, ["work_arrangement"]),
+    ({"work_arrangement_status": None}, 83.33, 81.5,
+     ["update_age", "application_route_state", "work_arrangement"]),
     ({"work_arrangement_status": "ALIGNS", "seniority_status": "TOO_SENIOR",
       "seniority_level": "SENIOR", "expires_at": None},
-     95.83, 77.83, ["expiration_risk"]),
+     88.46, 77.83,
+     ["update_age", "application_route_state", "expiration_risk"]),
 ])
 def test_optional_factor_coverage_keeps_missing_evidence_visible(
         signals, expected_coverage, expected_score, unknowns):
@@ -105,7 +116,7 @@ def test_optional_factor_coverage_keeps_missing_evidence_visible(
 
 
 @pytest.mark.parametrize(("direction", "expected_coverage"), [
-    ("INCREASE", 80.95), ("DECREASE", 89.47),
+    ("INCREASE", 73.91), ("DECREASE", 80.95),
 ])
 def test_unknown_reviewed_factor_weight_is_included_in_possible_coverage(
         direction, expected_coverage):
@@ -119,7 +130,7 @@ def test_unknown_reviewed_factor_weight_is_included_in_possible_coverage(
 
     assert result["coverage_percent"] == expected_coverage
     assert result["priority_score"] == 78.24
-    assert result["unknowns"] == ["salary"]
+    assert result["unknowns"] == ["update_age", "application_route_state", "salary"]
 
 
 def test_explicit_feedback_preferences_adjust_only_advisory_priority_weights():
@@ -201,7 +212,7 @@ def test_missing_or_unusable_signals_stay_unknown_and_reduce_coverage():
     ):
         assert dimensions[name]["status"] == "UNKNOWN"
         assert dimensions[name]["contribution"] is None
-    assert result["coverage_percent"] == 25
+    assert result["coverage_percent"] == 22.73
     assert result["priority_score"] == 80
     assert set(result["unknowns"]) == set(dimensions) - {"match"}
 
@@ -270,4 +281,5 @@ def test_future_or_timezone_ambiguous_dates_do_not_create_recency_or_expiry_scor
     assert factors["expiration_risk"]["status"] == "UNKNOWN"
     assert set(result["unknowns"]) == {"match", "salary", "company_preference",
                                        "direct_employer_availability", "application_complexity",
-                                       "posting_age", "expiration_risk"}
+                                       "posting_age", "expiration_risk", "update_age",
+                                       "application_route_state"}
