@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T13:48:03Z",
+  "timestamp": "2026-12-13T13:52:42Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2915,9 +2915,10 @@
         "docs/evidence/2026-11-03-webpro-642e4b-workday-contract/source-execution.json",
         "docs/evidence/2026-11-03-webpro-642e4b-workday-contract/review.json",
         "docs/evidence/2026-11-03-webpro-1e2ff1-cohort/source-execution.json",
-        "docs/evidence/2026-12-13-protected-partial-workflow-slices.json"
+        "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
+        "docs/evidence/2026-12-13-verified-lever-controlled-adapter.json"
       ],
-      "note": "2026-11-01 Pro reliability acceptance at source 9993b184f90c6e46210dc441d28bdd61bd20b321, protected PR #879: Executed controlled mock-ATS adapter/browser coverage verifies multipage navigation, frozen contact and approved-answer DOM fills, document uploads, validation, idempotent confirmation/reopen, and revoked-answer rejection before browser or submission. Extended one-page journeys verify the fixture contract directly, not every registered adapter. The seven-dimension contract matrix across all supported application adapters, including ATS detection, remains incomplete; external submissions remain OFF. Criterion and merge proof: docs/evidence/2026-11-01-pro-reliability/criteria.json; delivery: docs/evidence/2026-11-01-pro-reliability-delivery.json. Deployment is recorded separately.\n\n2026-11-03 UTC, webpro-20261103T031738Z-642e4b: Source 1b8da8cf27c989a8a23e3733f6a9098fca5e00c3 corrects Workday's advertised fixture-upload capability and rejects the unsupported helper before browser/analysis/document access, preserving cancellation/deadline exception identity. Exact-source55 tests/23 subtests PASS, 0 FAIL / 0 SKIP; independent internal code review found no blocker. Separate controlled Workday rehearsal remains unchanged. Parent stays PARTIAL: all seven contract dimensions across every registered adapter are not accepted, and public ATS mutation/submission stays OFF. Protected delivery of the containing PR remains a separate final receipt.\n\n2026-12-13, protected PR #1307. Protected native Greenhouse and Lever mock dry runs retain exact saved-route digests, recover request and attempt history after SQLite reopen, and send only the required fixture GET with zero submissions. Full seven-dimension application adapter coverage and live providers remain open.",
+      "note": "Exact protected tests verify the seven controlled Lever fixture dimensions and lost-response recovery. The broader contract across all application adapters remains open.",
       "priority": "P1",
       "area": "test_harness",
       "category": "major-feature"

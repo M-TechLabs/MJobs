@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T13:52:42Z",
+  "protected_base": "5c20a3ec9d8f1b42d0910826aad97309386c7d6a",
+  "scoped_receipts": [
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T13:52:42Z",
+      "requirement_id": "MJ-REQ-224",
+      "issue": 225,
+      "result": "PARTIAL",
+      "tested_snapshot_pr": 1336,
+      "tested": {
+        "revision": "97641dd4112c429b79c0fd73f24ea384fe198a2e",
+        "protected_revision": "97641dd4112c429b79c0fd73f24ea384fe198a2e",
+        "tree": "e848b77110464dc6f477053ed8e4c6374d913482",
+        "runs": [
+          {
+            "command": "python -m pytest -q tests/browser/test_owned_ats_fixture.py::test_facade_forwards_real_upload_and_confirmation_then_caller_recovers_without_resubmit[False-lever] tests/browser/test_owned_ats_fixture.py::test_facade_forwards_real_upload_and_confirmation_then_caller_recovers_without_resubmit[True-lever] tests/browser/test_owned_ats_fixture.py::test_explicit_reviewed_consumer_fills_bound_answer_and_uses_actual_adapter_upload[lever] tests/browser/test_lever_application_adapter.py::LeverApplicationAdapterBrowserTests::test_recognizes_form_reviews_sensitive_fields_and_returns_no_values tests/integration/test_owned_ats_execution.py::test_actual_native_validation_rejects_invalid_filled_control_before_upload[lever] tests/integration/test_owned_ats_execution.py::test_unknown_question_requires_bound_approved_resume_without_post[lever] tests/unit/test_lever_application_adapter.py::LeverApplicationAdapterTests::test_normalizes_supported_public_lever_job_routes tests/unit/test_ats_detection.py::ATSDetectionTests::test_provider_specific_html_signatures_identify_custom_careers_pages",
+            "tests": 8,
+            "subtests": 5,
+            "skips": 0,
+            "junit_sha256": "3F88CD2D6C2A61C779C7D7AE1A201CE752C45B8789D14DBD4B23DCB3F27158D2"
+          }
+        ],
+        "source_sha256": {
+          "tests/browser/test_owned_ats_fixture.py": "EE60011DD0889ACF0B4B2240BF3EC82AA89D95F33C988946FFE44C078CF2F72B",
+          "tests/browser/test_lever_application_adapter.py": "1B14856FF5DFFE9B42CC1A1201565B3524440B2E08308C4B0E64E0BE276F0424",
+          "tests/integration/test_owned_ats_execution.py": "391B039A42FD127CBACB06EFAEB3BE20658F9DE5345482F3F3C63DD910A7FBEE",
+          "tests/unit/test_lever_application_adapter.py": "DC6ECD1D2A0CF00DF8A427D9CF201D89ADA51C8CA9DB9AA3E22E61D0EE9DF4EF",
+          "tests/unit/test_ats_detection.py": "E0C535DFF25EB551369D46C2F5C88CF41DB51A6CE76D1DE95A588309935F3196",
+          "services/applications/adapters/lever.py": "89FC088B7708459DDA4628210825A95A4323489E0F93AE03E8E45E2B925C806B",
+          "services/applications/owned_ats_fixture.py": "EECA7C94F0285AD3B8A60DAC325B603647F25768558CE07ACE273C47C6D4EC10",
+          "services/applications/owned_ats_execution.py": "8148BD0EA9713DBF9CFE9736B406296C7E29AEB99485950DA384F5A11F037B87",
+          "services/ats_detection/providers/lever.py": "81FBC9B913DC4E3D4CA13431835FB9B0EEE3C4978890DCAB5F10E73365E7E1B6",
+          "services/ats_detection/detector.py": "F4B0F0CAD540A71423251EE86F07DE4136EDBDAE625FC9DAA432E258E150F228"
+        },
+        "protected_tree": "e848b77110464dc6f477053ed8e4c6374d913482"
+      },
+      "criteria": [
+        "The controlled Lever fixture proves recognition and form navigation, explicitly reviewed field fill, upload and question review, invalid-input validation, and fictional application confirmation.",
+        "Normal and lost-response confirmation cases each issue one local fixture POST. Lost-response recovery reads the fixture receipt without resubmission. Unknown-question and validation denials issue no POST."
+      ],
+      "review": "Local source review mapped the seven dimensions and verified the loopback request allowlist and consent gates. Retained JUnit matches all eight named selectors and five subtests on exact protected source.",
+      "scope": "Fictional Lever loopback fixture and local SQLite/browser. Live ATS activity, real submissions and full coverage across the other application adapters remain open.",
+      "additional_verification": {
+        "browser": "Playwright 1.65.2 Chromium 1255",
+        "python": "3.12.10",
+        "pytest": "9.2.0",
+        "sqlalchemy": "2.1.9",
+        "httpx": "0.28.1",
+        "prior_dry_run_source_pr": 1307
+      }
+    }
+  ]
+}

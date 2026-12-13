@@ -3171,7 +3171,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-061-test-harness",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting. webpro-20261103T031738Z-642e4b: MJ-REQ-224 Workday capability correction verified at 1b8da8cf27c989a8a23e3733f6a9098fca5e00c3 (55 tests/23 subtests PASS). Parent and umbrella remain PARTIAL/QUEUED; publication branch work/webpro-20261103T031738Z-642e4b-295 also carries the factual implementation report.\n\n2026-12-13: MJ-REQ-224 scoped partial verification in protected PR #1307. Evidence docs/evidence/2026-12-13-protected-partial-workflow-slices.json."
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting. webpro-20261103T031738Z-642e4b: MJ-REQ-224 Workday capability correction verified at 1b8da8cf27c989a8a23e3733f6a9098fca5e00c3 (55 tests/23 subtests PASS). Parent and umbrella remain PARTIAL/QUEUED; publication branch work/webpro-20261103T031738Z-642e4b-295 also carries the factual implementation report.\n\n2026-12-13: MJ-REQ-224 scoped partial verification in protected PR #1307. Evidence docs/evidence/2026-12-13-protected-partial-workflow-slices.json.\n\n2026-12-13: Exact protected snapshot 97641dd4112c429b79c0fd73f24ea384fe198a2e verified the controlled Lever fixture for MJ-REQ-224. The full adapter matrix remains PARTIAL. Evidence docs/evidence/2026-12-13-verified-lever-controlled-adapter.json."
     },
     {
       "id": "MJ-PR-062",
