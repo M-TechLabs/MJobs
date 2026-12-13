@@ -371,6 +371,131 @@ class CompanyDiscoveryPolicyTests(unittest.TestCase):
         self.assertEqual(operation["params"]["dispatch_priority"], "HIGH")
         self.assertEqual(operation["params"]["fetch_mode"], "PUBLIC_HTTPS")
 
+    def test_rescore_releases_high_match_request_only_after_verified_company_origin(self):
+        """A score alone parks intent; current verified domain proof releases it once."""
+        from fastapi.testclient import TestClient
+        from unittest.mock import patch
+
+        from apps.api.main import create_app
+        from services.company_discovery.domains import record_company_domain
+        from workers.tasks import execute_operation
+
+        self.save_profile(minimum_match_for_discovery=60, priority_match_for_discovery=80)
+        self.collect()
+        profile = self.store.profile("fixture")
+        with self.store.engine.connect() as connection:
+            request = dict(connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.profile_id == profile["id"])).mappings().one())
+            match_score = connection.execute(select(m.matches.c.score).where(
+                m.matches.c.job_id == request["trigger_job_id"],
+                m.matches.c.profile_id == profile["id"],
+                m.matches.c.profile_version == profile["version"],
+            )).scalar_one()
+        self.assertGreaterEqual(match_score, 80)
+        self.assertIn("HIGH_MATCH_JOB", request["reasons"])
+        self.assertEqual(request["state"], "NEEDS_ORIGIN_REVIEW")
+        self.assertIsNone(request["operation_id"])
+        self.assertEqual(self.store.count("company_domains"), 0)
+
+        app = create_app(
+            self.store, "http://127.0.0.1:8090", self.root,
+            "redis://127.0.0.1:1/0", operation_mode="PERSONAL",
+        )
+        database_url = f"sqlite:///{(self.root / 'policy.db').as_posix()}"
+
+        def rescore(request_id):
+            with TestClient(app) as client:
+                response = client.post("/matches", json={
+                    "profile_id": profile["id"], "request_id": request_id,
+                })
+            self.assertEqual(response.status_code, 202, response.text)
+            operation_id = response.json()["operation_id"]
+            # rescore_only is the local DB path; no source collector or company
+            # discovery worker is executed by this fixture.
+            with patch.dict(os.environ, {
+                "MJOBS_DATABASE_URL": database_url,
+                "MJOBS_OPERATION_MODE": "PERSONAL",
+            }):
+                self.assertEqual(execute_operation(operation_id)["status"], "COMPLETED")
+            return operation_id
+
+        rescore("proof-resume-without-authority")
+        reopened = Store(database_url)
+        try:
+            with reopened.engine.connect() as connection:
+                parked = dict(connection.execute(select(m.company_discovery_requests).where(
+                    m.company_discovery_requests.c.id == request["id"])).mappings().one())
+                company_operations = connection.execute(select(m.operations).where(
+                    m.operations.c.kind == "COMPANY_DISCOVER",
+                    m.operations.c.params["discovery_request_id"].as_string() == request["id"],
+                )).mappings().all()
+            self.assertEqual(parked["state"], "NEEDS_ORIGIN_REVIEW")
+            self.assertIsNone(parked["operation_id"])
+            self.assertEqual(company_operations, [])
+        finally:
+            reopened.engine.dispose()
+
+        # Use the existing trusted proof writer; the source's Greenhouse label
+        # and aggregator URL are deliberately not used as authority.
+        record_company_domain(
+            self.store, request["company_id"], "employer.example",
+            "VERIFIED_EXISTING_DOMAIN", ["Synthetic independent employer evidence"],
+        )
+        rescore("proof-resume-after-verified-domain")
+        reopened = Store(database_url)
+        try:
+            with reopened.engine.connect() as connection:
+                promoted = dict(connection.execute(select(m.company_discovery_requests).where(
+                    m.company_discovery_requests.c.id == request["id"])).mappings().one())
+                company_operations = [dict(row) for row in connection.execute(select(m.operations).where(
+                    m.operations.c.kind == "COMPANY_DISCOVER",
+                    m.operations.c.params["discovery_request_id"].as_string() == request["id"],
+                )).mappings()]
+                current_profile = dict(connection.execute(select(m.profiles).where(
+                    m.profiles.c.id == profile["id"])).mappings().one())
+            self.assertEqual(promoted["state"], "QUEUED")
+            self.assertEqual(promoted["authorization"], "VERIFIED_DOMAIN")
+            self.assertEqual(promoted["selected_website"], "https://employer.example/")
+            self.assertEqual(promoted["profile_id"], profile["id"])
+            self.assertEqual(promoted["profile_version"], current_profile["version"])
+            self.assertEqual(promoted["revision"], request["revision"] + 1)
+            self.assertEqual(len(company_operations), 1)
+            operation = company_operations[0]
+            self.assertEqual(operation["entity_id"], request["company_id"])
+            self.assertEqual(operation["state"], "QUEUED")
+            self.assertEqual(operation["attempt_count"], 0)
+            self.assertEqual(operation["params"]["dispatch_priority"], "HIGH")
+            self.assertEqual(operation["params"]["fetch_mode"], "PUBLIC_HTTPS")
+            self.assertEqual(operation["params"]["discovery_request_revision"], promoted["revision"])
+            self.assertEqual(operation["params"]["profile_id"], profile["id"])
+            self.assertEqual(operation["params"]["profile_version"], current_profile["version"])
+            from services.company_discovery.requests import authorize_discovery_request
+            self.assertEqual(
+                authorize_discovery_request(reopened, operation)["authorization"],
+                "VERIFIED_DOMAIN",
+            )
+            authorized_snapshot = dict(promoted)
+        finally:
+            reopened.engine.dispose()
+
+        # A second ordinary refresh may update match evidence, but cannot enqueue
+        # or authorize a second company discovery for the same durable request.
+        rescore("proof-resume-repeat")
+        reopened = Store(database_url)
+        try:
+            with reopened.engine.connect() as connection:
+                final_request = dict(connection.execute(select(m.company_discovery_requests).where(
+                    m.company_discovery_requests.c.id == request["id"])).mappings().one())
+                final_operations = connection.execute(select(m.operations.c.id).where(
+                    m.operations.c.kind == "COMPANY_DISCOVER",
+                    m.operations.c.params["discovery_request_id"].as_string() == request["id"],
+                )).scalars().all()
+            self.assertEqual(final_request["operation_id"], authorized_snapshot["operation_id"])
+            self.assertEqual(final_request["revision"], authorized_snapshot["revision"])
+            self.assertEqual(final_operations, [authorized_snapshot["operation_id"]])
+        finally:
+            reopened.engine.dispose()
+
     def test_priority_request_requires_missing_direct_employer_source(self):
         self.save_profile(minimum_match_for_discovery=70, priority_match_for_discovery=90)
         self.collect()
