@@ -2,12 +2,12 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 253,
-    "partial": 65,
-    "not_run": 48,
+    "pass": 254,
+    "partial": 66,
+    "not_run": 46,
     "total": 366,
-    "accepted_percent": 69.1,
-    "as_of": "2026-12-13T18:09:40Z"
+    "accepted_percent": 69.4,
+    "as_of": "2026-12-13T18:30:41Z"
   },
   "reference": {
     "pass": 25,
@@ -17,6 +17,6 @@
     "accepted_percent": 42.4,
     "as_of": "2026-12-13T10:13:10Z"
   },
-  "milestone": "Configurable match weights verified through mounted editor and saved-search scoring",
+  "milestone": "Source-watch retention accepted and four mounted workflow checks recorded",
   "release_readiness": "UNKNOWN"
 }

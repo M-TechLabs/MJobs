@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T18:30:40Z",
+  "requirement_id": "MJ-REQ-196",
+  "issue": 197,
+  "result": "PARTIAL",
+  "source_pr": 1374,
+  "tested": {
+    "revision": "72ea3361a40e157d9fe49562dcecec973f5c9465",
+    "protected_revision": "72ea3361a40e157d9fe49562dcecec973f5c9465",
+    "tree": "e7ddc049ecb77f08a0599a37bd9b35654d00cd71",
+    "runs": [
+      {
+        "kind": "local SQLite and mounted Chromium",
+        "tests": 10,
+        "subtests": 2,
+        "junit_sha256": "A0525FB79AFEFFAC7FE2C003D625A2BBE1BFC43F8311AA2B600FA033BFCCB54A",
+        "selectors": [
+          "tests/integration/test_watched_source_retention.py::WatchedSourceRetentionTests::test_user_watched_pinned_source_survives_refresh_and_restart_and_disable_persists",
+          "tests/integration/test_watched_source_retention.py::WatchedSourceRetentionTests::test_explicit_unwatch_restores_auto_discovered_reprioritization_after_restart",
+          "tests/browser/test_company_source_view.py::CompanySourceBrowserTests::test_personal_source_controls_persist_and_feedback_layout_remains_usable",
+          "tests/browser/test_application_review_queue.py",
+          "tests/browser/test_job_actions_193.py::JobActions193BrowserTests::test_blacklist_is_profile_scoped_for_same_persisted_job_after_reload",
+          "tests/browser/test_company_source_pause_resume_154.py::CompanySourcePauseResume154BrowserTests::test_company_source_pause_resume_preserves_identity_monitoring_and_history",
+          "tests/browser/test_first_run_wizard.py::FirstRunWizardBrowserTests::test_wizard_runs_profile_scoped_saved_search_and_reads_back_history",
+          "tests/integration/test_product_outcome_sustain_300.py::test_public_product_flow_is_truthful_durable_and_idempotent"
+        ],
+        "members": [
+          "tests.browser.test_application_review_queue.ApplicationReviewQueueBrowserTests"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "apps/web/src/application-review-queue.tsx": "D23D9BE8C8F3360BD0156C330C6646D221C38A9A80DEEB49A0DE34AA853913D0",
+      "apps/web/src/application-review-queue.test.tsx": "D367955AB989BD367E5892C0E840255CB4AFFC5B9F57505C1363FCB295936B77",
+      "apps/web/src/main.tsx": "4C97A3191410F6D8DFDD496F416FCE4AECC7E912A14E41274A5344ED84373066",
+      "services/applications/form_review.py": "7FAFA1399FD1929CCDAC7DFBE72D8C7D6343B919229517069E72FDCDDB6DD093",
+      "tests/browser/test_application_review_queue.py": "AF3D3E5343A018F8DD3A55EBB12F9A0EE9A11542C8055BE402ED11C827C89DCC"
+    },
+    "protected_tree": "e7ddc049ecb77f08a0599a37bd9b35654d00cd71"
+  },
+  "criteria": {
+    "verified": "Current persisted sensitive-question and unsupported-ATS categories are distinct. Stale and other-profile evidence cannot specialize the label. The matching saved application opens through the mounted flow.",
+    "remaining": "Typed low-confidence and document-validation categories are separate outstanding work."
+  },
+  "review": "Scoped exact source, profile isolation and connected UI independently reviewed.",
+  "scope": "Local SQLite and loopback synthetic fixtures. No provider execution, hosted checks, or deployment.",
+  "additional_verification": {
+    "web_tree": "50ceebe0cc31f803dc4e714cdf56d235b4c0aaec",
+    "dist_manifest_sha256": "5C4C4D2F5477D31000D4172937EA001224D03633DF4AAB86D7C5FEAB810204FA"
+  }
+}

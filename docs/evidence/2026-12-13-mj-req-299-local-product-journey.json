@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T18:30:41Z",
+  "requirement_id": "MJ-REQ-299",
+  "issue": 300,
+  "result": "PARTIAL",
+  "source_pr": null,
+  "tested": {
+    "revision": "72ea3361a40e157d9fe49562dcecec973f5c9465",
+    "protected_revision": "72ea3361a40e157d9fe49562dcecec973f5c9465",
+    "tree": "e7ddc049ecb77f08a0599a37bd9b35654d00cd71",
+    "runs": [
+      {
+        "kind": "local SQLite and mounted Chromium",
+        "tests": 10,
+        "subtests": 2,
+        "junit_sha256": "A0525FB79AFEFFAC7FE2C003D625A2BBE1BFC43F8311AA2B600FA033BFCCB54A",
+        "selectors": [
+          "tests/integration/test_watched_source_retention.py::WatchedSourceRetentionTests::test_user_watched_pinned_source_survives_refresh_and_restart_and_disable_persists",
+          "tests/integration/test_watched_source_retention.py::WatchedSourceRetentionTests::test_explicit_unwatch_restores_auto_discovered_reprioritization_after_restart",
+          "tests/browser/test_company_source_view.py::CompanySourceBrowserTests::test_personal_source_controls_persist_and_feedback_layout_remains_usable",
+          "tests/browser/test_application_review_queue.py",
+          "tests/browser/test_job_actions_193.py::JobActions193BrowserTests::test_blacklist_is_profile_scoped_for_same_persisted_job_after_reload",
+          "tests/browser/test_company_source_pause_resume_154.py::CompanySourcePauseResume154BrowserTests::test_company_source_pause_resume_preserves_identity_monitoring_and_history",
+          "tests/browser/test_first_run_wizard.py::FirstRunWizardBrowserTests::test_wizard_runs_profile_scoped_saved_search_and_reads_back_history",
+          "tests/integration/test_product_outcome_sustain_300.py::test_public_product_flow_is_truthful_durable_and_idempotent"
+        ],
+        "members": [
+          "tests.browser.test_first_run_wizard.FirstRunWizardBrowserTests",
+          "tests.integration.test_product_outcome_sustain_300"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "apps/web/src/main.tsx": "4C97A3191410F6D8DFDD496F416FCE4AECC7E912A14E41274A5344ED84373066",
+      "apps/web/src/first-run-wizard.tsx": "096C9C00357F3A5CF165F6953396B69C056F5AE470E7AECF60758FDD866D6D2C",
+      "apps/api/main.py": "1A1D060A40FAC0436002A7C2D7E0B6A3B15BB9C52476A6F81CA1EE9ECA7A357A",
+      "workers/tasks.py": "CEE3452FE074BE79F1CB244E209E35E4CEF781B2A0C1447A3D570302E3C9A294",
+      "services/discovery/pipeline.py": "1F16D133D423B2CF015E55718C432F15A8D71C6D8300BD28CD854E23A0956E1E",
+      "services/company_discovery/flywheel.py": "DC3FB73401D6901CEABE4374A96C4E6D0E5B408F98CA746C57C4ECCCB9B3C609",
+      "tests/browser/test_first_run_wizard.py": "7CFFD085FBD645434F3A61789071D2033C6CD992C0F59FD20E16332D1BA3AD47",
+      "tests/integration/test_product_outcome_sustain_300.py": "A35A53F889E1861D41DE570F712371D83F626A9E34F53A0B05C6DD73096AAF94"
+    },
+    "protected_tree": "e7ddc049ecb77f08a0599a37bd9b35654d00cd71"
+  },
+  "criteria": {
+    "verified": "The first-run UI persists a profile-scoped saved search and reads history after reload. A separate owned API fixture exercises employer discovery, enrollment, matching, preparation, non-submitting dry run, and idempotent reopen.",
+    "remaining": "Continuous scheduling against real providers, production monitoring and external application execution remain unverified."
+  },
+  "review": "Independent acceptance review matched the local evidence to the literal broader product outcome.",
+  "scope": "Local SQLite and loopback synthetic fixtures. No provider execution, hosted checks, or deployment.",
+  "additional_verification": {
+    "web_tree": "50ceebe0cc31f803dc4e714cdf56d235b4c0aaec",
+    "dist_manifest_sha256": "5C4C4D2F5477D31000D4172937EA001224D03633DF4AAB86D7C5FEAB810204FA"
+  }
+}

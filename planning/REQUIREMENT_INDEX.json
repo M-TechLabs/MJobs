@@ -1426,7 +1426,7 @@
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-076",
@@ -2226,7 +2226,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REQ-154",
@@ -3434,7 +3434,7 @@
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REQ-300",
@@ -3446,9 +3446,9 @@
     }
   ],
   "summary": {
-    "PARTIAL": 70,
-    "PASS": 278,
-    "NOT_RUN": 77
+    "PARTIAL": 71,
+    "PASS": 279,
+    "NOT_RUN": 75
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }
