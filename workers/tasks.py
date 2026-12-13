@@ -20,6 +20,13 @@ from services.applications.answer_resume import (
     complete_resume_result,
     validate_resume_binding,
 )
+from services.discovery.browser_diagnostic import (
+    KIND as BROWSER_DIAGNOSTIC_KIND,
+    BrowserDiagnosticError,
+    record_diagnostic_result_audit,
+    revalidate_browser_discovery_admission,
+    run_browser_collection_diagnostic,
+)
 from services.discovery.pipeline import discover, MockClient
 from services.company_discovery.flywheel import discover_company_source
 from services.company_discovery.public_client import PublicCompanyClient, PublicFetchError
@@ -234,9 +241,18 @@ def execute_operation(operation_id, *, registry_module=None,
     local_cancellation = None
     try:
         store.assert_workspace_mode(operation_mode)
-        operation = claim(store, operation_id)
+        operation = claim(store, operation_id, _return_diagnostic_refusal=True)
         if operation is None:
             return {"status": "ALREADY_CLAIMED_OR_CAPACITY"}
+        if operation.get("_claim_refused"):
+            refusal_code = operation["error"]
+            refusal_category = operation_error_category(refusal_code)
+            return {
+                "operation_id": operation_id,
+                "status": "BLOCKED",
+                "error_category": refusal_code,
+                "failure": {"code": refusal_code, "category": refusal_category},
+            }
         local_cancellation = register_operation_cancellation(operation_id)
         started_at = time.monotonic()
         params = operation["params"] if isinstance(operation.get("params"), dict) else {}
@@ -276,6 +292,7 @@ def execute_operation(operation_id, *, registry_module=None,
         durable_resume_result = None
         durable_comparison_result = None
         durable_ai_result = None
+        diagnostic_outcome = None
         deadline = None
         try:
             deadline = time.monotonic() + timeout()
@@ -361,6 +378,12 @@ def execute_operation(operation_id, *, registry_module=None,
                             raise FixtureOperationDisabled()
                         collection_options["native_posting_id"] = params["native_posting_id"]
                     collection_started_at = time.monotonic()
+                    revalidate_browser_discovery_admission(
+                        store,
+                        operation,
+                        source_registry=source_registry,
+                        check=check,
+                    )
                     try:
                         progress_recorded = record_running_operation_progress(
                             store, operation_id,
@@ -436,6 +459,17 @@ def execute_operation(operation_id, *, registry_module=None,
                             profile_version=params.get("profile_version"),
                         )
                         history_results = len(discovery_jobs)
+            elif operation["kind"] == BROWSER_DIAGNOSTIC_KIND:
+                diagnostic_outcome = run_browser_collection_diagnostic(
+                    store,
+                    operation,
+                    check=check,
+                    source_registry=source_registry,
+                )
+                state = diagnostic_outcome["state"]
+                error = diagnostic_outcome["error"]
+                collection_stop_reason = diagnostic_outcome["stop_reason"]
+                collection_validation = diagnostic_outcome["collection_result"]
             elif operation["kind"] == "COMPANY_DISCOVER" and "aggregator_bootstrap" in operation["params"]:
                 # Presence selects this restricted path even for malformed
                 # markers. An unverified aggregator hint must never fall through
@@ -631,6 +665,8 @@ def execute_operation(operation_id, *, registry_module=None,
             retry_failure = failure
         except FixtureOperationDisabled:
             state, error = "BLOCKED", "FIXTURE_OPERATION_DISABLED"
+        except BrowserDiagnosticError as failure:
+            state, error = "BLOCKED", failure.code
         except FixtureSearchUnavailable as failure:
             state, error = "BLOCKED", failure.code
         except SourceCollectionContractError as failure:
@@ -784,6 +820,17 @@ def execute_operation(operation_id, *, registry_module=None,
                          "OPERATION_RETRY_SCHEDULED" if retry else
                          "OPERATION_DEAD_LETTERED" if state == "DEAD_LETTERED" else "OPERATION_ATTEMPT_FINISHED",
                          terminal_payload)
+            if operation["kind"] == BROWSER_DIAGNOSTIC_KIND:
+                record_diagnostic_result_audit(
+                    connection,
+                    store,
+                    operation=current,
+                    state=state,
+                    error=error,
+                    error_category=canonical_error_category,
+                    diagnostic_outcome=diagnostic_outcome,
+                    elapsed_ms=max(0, int(round((time.monotonic() - started_at) * 1000))),
+                )
             if records_search:
                 for profile_id in history_profiles:
                     new_count = history_counts.get(profile_id)

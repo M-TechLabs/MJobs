@@ -80,7 +80,7 @@ from services.audit_history import list_audit_history
 from services.operations.profile_scope import operation_profile_scope
 from workers.dispatch import enqueue_operation
 from workers.operations import (
-    QUEUES, OperationActionError, request_cancel, retry_dead_letter, discard_dead_letter,
+    NON_RETRYABLE_KINDS, QUEUES, OperationActionError, request_cancel, retry_dead_letter, discard_dead_letter,
 )
 
 
@@ -1660,11 +1660,13 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             raise HTTPException(422, "A source and bounded collection controls must be supplied together")
         if bounded_collection and (value.query is not None or value.filters is not None):
             raise HTTPException(422, "Source collection cannot ignore query or filter descriptors")
+        source = None
+        saved_search = None
         if value.source_id is not None:
             with store.engine.connect() as connection:
-                source_exists = connection.execute(select(m.job_sources.c.id).where(
-                    m.job_sources.c.id == value.source_id)).scalar_one_or_none()
-            if source_exists is None:
+                source = connection.execute(select(m.job_sources).where(
+                    m.job_sources.c.id == value.source_id)).mappings().one_or_none()
+            if source is None:
                 raise HTTPException(404, "Source not found")
             params.update({
                 "source_id": value.source_id,
@@ -1672,13 +1674,45 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 "collection_contract": value.collection_contract.model_dump(mode="json"),
             })
         if value.search_profile_id:
-            try:
-                get_fixture_search_profile(store, value.search_profile_id, value.profile_id)
-            except FixtureSearchUnavailable as exc:
-                raise HTTPException(exc.status_code, str(exc)) from exc
+            if value.source_id is not None:
+                from services.discovery.browser_diagnostic import (
+                    BrowserDiagnosticError, validate_saved_search_for_source,
+                )
+                try:
+                    with store.engine.connect() as connection:
+                        saved_search = validate_saved_search_for_source(
+                            connection,
+                            profile_id=value.profile_id,
+                            source_id=value.source_id,
+                            search_profile_id=value.search_profile_id,
+                        )
+                except BrowserDiagnosticError as exc:
+                    raise HTTPException(exc.status_code, exc.code) from exc
+            else:
+                try:
+                    get_fixture_search_profile(store, value.search_profile_id, value.profile_id)
+                except FixtureSearchUnavailable as exc:
+                    raise HTTPException(exc.status_code, str(exc)) from exc
             if value.query is not None or value.filters is not None:
                 raise HTTPException(409, "Edit the selected saved search instead of supplying separate query or filter descriptors")
             params["search_profile_id"] = value.search_profile_id
+        if source is not None:
+            from services.discovery.browser_diagnostic import (
+                BrowserDiagnosticError, bind_browser_collection_admission,
+            )
+            try:
+                binding = bind_browser_collection_admission(
+                    profile=profile,
+                    source=dict(source),
+                    max_pages=value.max_pages,
+                    collection_contract=params["collection_contract"],
+                    search_profile=saved_search,
+                    source_registry=source_registry,
+                )
+            except BrowserDiagnosticError as exc:
+                raise HTTPException(exc.status_code, exc.code) from exc
+            if binding is not None:
+                params["browser_admission_binding"] = binding
         if value.query is not None:
             params["query"] = value.query
         if value.filters is not None:
@@ -3022,7 +3056,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     if blocker:
                         item["retry_blocked_reason"] = blocker
                 else:
-                    item["retryable"] = item["kind"] in QUEUES
+                    item["retryable"] = item["kind"] in QUEUES and item["kind"] not in NON_RETRYABLE_KINDS
                     if not item["retryable"]:
                         item["retry_blocked_reason"] = "OPERATION_NOT_RETRYABLE"
                 operations.append(item)
@@ -3065,6 +3099,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     from apps.api.pipeline_workbench import create_pipeline_workbench_router
     from apps.api.email_status import create_email_status_router
     from apps.api.gmail_verification import create_gmail_verification_router
+    from apps.api.browser_diagnostics import create_browser_diagnostics_router
     app.include_router(create_application_rehearsal_router(store))
     app.include_router(create_profile_restore_router(store, output_dir))
     app.include_router(create_pipeline_workbench_router(
@@ -3072,6 +3107,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             ApplicationInput(**values), operation_connection=connection)))
     app.include_router(create_email_status_router(store))
     app.include_router(create_gmail_verification_router(store))
+    app.include_router(create_browser_diagnostics_router(store, source_registry=source_registry))
 
     web = Path(__file__).resolve().parents[1] / "web" / "dist"
     if web.is_dir():
