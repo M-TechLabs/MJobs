@@ -622,15 +622,17 @@ def _aggregator_bootstrap_candidates(connection, profile, candidate_ids, new_com
     return hints
 
 
-def _collection_parent_lineage(connection, source_id, profile, operation_id, attempt):
+def _collection_parent_lineage(connection, source_id, profile, operation_id, attempt, *, lock=False):
     """Bind a staged child to the currently running source-collection attempt."""
     if operation_id is None and attempt is None:
         return {}
     if (not isinstance(operation_id, str) or not operation_id or len(operation_id) > 128
             or type(attempt) is not int or attempt < 1 or profile is None):
         raise SourceError('SOURCE_CHANGED')
-    operation = connection.execute(select(m.operations).where(
-        m.operations.c.id == operation_id)).mappings().one_or_none()
+    operation_query = select(m.operations).where(m.operations.c.id == operation_id)
+    if lock:
+        operation_query = operation_query.with_for_update()
+    operation = connection.execute(operation_query).mappings().one_or_none()
     if (operation is None or operation['kind'] != 'DISCOVER'
             or operation['state'] != 'RUNNING' or operation['cancel_requested']
             or operation['attempt_count'] != attempt or operation['entity_id'] != profile['id']):
@@ -661,6 +663,14 @@ def _configured_company_source_disabled(connection, source, source_id):
         m.company_sources.c.collector_source_id == source_id,
         m.company_sources.c.enabled.is_(False),
     ).limit(1)).first() is not None
+
+
+def _global_source_snapshot_eligible(
+        strategy, collection_contract, native_posting_id, bound, collection_operation):
+    """Only expose counts from ordinary source-wide searches to /sources."""
+    return (native_posting_id is None and collection_contract is None
+            and strategy != CollectionStrategy.BROWSER and bound is None
+            and collection_operation is None)
 
 
 def collect_source(store, source_id, profile_id, profile_version=None, check=None, transport=None,
@@ -726,6 +736,12 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
         quarantined = batch.quarantined_id_count if isinstance(batch, QuarantinedSearchBatch) else 0
         enumerated = len(batch.items) + quarantined
         complete_inventory = batch.complete_inventory and not quarantined
+        # These are aggregate full-feed source collections only. A native
+        # single-posting fetch, a browser session, or an explicitly bounded
+        # collection contract cannot define global source totals.
+        global_snapshot_eligible = _global_source_snapshot_eligible(
+            capabilities.strategy, collection_contract, native_posting_id,
+            bound, collection_operation)
         normalized = []
         rejected = quarantined
         for item in batch.items:
@@ -834,6 +850,10 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     import_guard(connection)
                 current_source = connection.execute(select(m.job_sources).where(
                     m.job_sources.c.id == source_id).with_for_update()).mappings().one()
+                if (global_snapshot_eligible
+                        and (current_source['last_attempt'] != timestamp
+                             or current_source['health_status'] != 'COLLECTING')):
+                    raise SourceError('SOURCE_CHANGED')
                 if _configured_company_source_disabled(connection, source, source_id):
                     raise SourceError("COMPANY_SOURCE_DISABLED")
                 if not current_source['enabled']:
@@ -845,7 +865,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 if (fresh_bound or {}).get('id') != (bound or {}).get('id'):
                     raise SourceError('COMPANY_ATS_BINDING_REVIEW_REQUIRED')
                 _collection_parent_lineage(connection, source_id, profile,
-                                           parent_operation_id, parent_operation_attempt)
+                                           parent_operation_id, parent_operation_attempt,
+                                           lock=global_snapshot_eligible)
             except Exception:
                 authority_rejected = True
                 raise
@@ -1001,9 +1022,43 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     "raw": item.raw, "fetched_at": timestamp})
                 posting_activity[activity] += 1
                 pending_candidates.append((posting_id, company_sources[company_id], job_id, job))
-            connection.execute(update(m.job_sources).where(m.job_sources.c.id == source_id).values(**({"name": batch.source_company.name} if batch.source_company else {}),
-                last_success=timestamp, consecutive_failures=0, last_error=None, backoff_until=None,
-                health_status="PARTIAL" if rejected else "HEALTHY", jobs_seen=len(normalized)))
+            success_values = {
+                **({"name": batch.source_company.name} if batch.source_company else {}),
+                "last_success": timestamp, "consecutive_failures": 0, "last_error": None,
+                "backoff_until": None, "health_status": "PARTIAL" if rejected else "HEALTHY",
+                "jobs_seen": len(normalized),
+            }
+            if global_snapshot_eligible:
+                # Keep the established success update before quality observation,
+                # candidate resolution, and request admission. This row update
+                # remains inside the shared ingestion transaction.
+                try:
+                    _collection_parent_lineage(
+                        connection, source_id, profile, parent_operation_id,
+                        parent_operation_attempt, lock=True)
+                except SourceError:
+                    authority_rejected = True
+                    raise
+                success_values.update(
+                    last_collection_at=timestamp,
+                    last_collection_new_postings=posting_activity["new"],
+                    last_collection_duplicates=duplicate_postings,
+                    last_collection_rejected=rejected,
+                    last_collection_operation_id=parent_operation_id,
+                    last_collection_attempt=parent_operation_attempt,
+                )
+                changed = connection.execute(update(m.job_sources).where(
+                    m.job_sources.c.id == source_id,
+                    m.job_sources.c.last_attempt == timestamp,
+                    m.job_sources.c.health_status == "COLLECTING",
+                ).values(**success_values))
+                if changed.rowcount != 1:
+                    raise SourceError("SOURCE_CHANGED")
+            else:
+                # Preserve the original write order and update behavior for
+                # query-bounded, browser, and native single-posting collections.
+                connection.execute(update(m.job_sources).where(
+                    m.job_sources.c.id == source_id).values(**success_values))
             observation_at = now()
             observation_id = record_observation(connection, configured_source_id=source_id, observed_at=observation_at,
                 source_endpoint=observed_endpoint,
@@ -1025,7 +1080,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     generated_candidate_ids, new_companies, prepared_bootstrap, check)
                 try:
                     parent_lineage = _collection_parent_lineage(connection, source_id, profile,
-                        parent_operation_id, parent_operation_attempt)
+                        parent_operation_id, parent_operation_attempt,
+                        lock=global_snapshot_eligible)
                 except SourceError:
                     authority_rejected = True
                     raise

@@ -19,6 +19,14 @@ export type GlobalSourceHealth = {
   consecutive_failures?: number;
   backoff_until?: string | null;
   jobs_seen: number;
+  collection_snapshot?: {
+    captured_at: string;
+    new_postings: number;
+    duplicates: number;
+    rejected: number;
+    partial: boolean;
+    scope: 'OBSERVED_BATCH';
+  } | null;
 };
 
 export type CompanySourceHealth = Pick<CompanySourceView,
@@ -42,6 +50,7 @@ type HealthRow = {
   jobsSeen: string;
   newJobs: string;
   duplicates: string;
+  countsAsOf: string;
   duration: string;
   nextRun: string;
 };
@@ -55,28 +64,35 @@ function timestamp(value: string | null | undefined): string {
   return parsed.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 }
 
-function count(value: number): string {
-  return Number.isSafeInteger(value) && value >= 0 ? String(value) : unrecorded;
+function count(value: number | null | undefined): string {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? String(value) : unrecorded;
 }
 
 function globalRows(sources: GlobalSourceHealth[]): HealthRow[] {
-  return sources.map(source => ({
-    id: source.id,
-    name: source.name,
-    type: 'Global',
-    strategy: source.strategy || unrecorded,
-    health: source.enabled ? (source.health_status || 'Unknown') : 'Disabled',
-    lastSuccess: timestamp(source.last_success),
-    lastFailure: source.consecutive_failures && source.consecutive_failures > 0
-      ? timestamp(source.last_attempt) : unrecorded,
-    jobsSeen: count(source.jobs_seen),
-    newJobs: unrecorded,
-    duplicates: unrecorded,
-    duration: unrecorded,
-    nextRun: !source.enabled ? 'Paused'
-      : source.backoff_until ? 'Earliest retry ' + timestamp(source.backoff_until)
-      : 'Schedule not exposed',
-  }));
+  return sources.map(source => {
+    const snapshot = source.collection_snapshot;
+    const partialSuffix = snapshot?.partial
+      ? ` (partial observed batch; ${count(snapshot.rejected)} rejected)` : '';
+    return ({
+      id: source.id,
+      name: source.name,
+      type: 'Global',
+      strategy: source.strategy || unrecorded,
+      health: source.enabled ? (source.health_status || 'Unknown') : 'Disabled',
+      lastSuccess: timestamp(source.last_success),
+      lastFailure: source.consecutive_failures && source.consecutive_failures > 0
+        ? timestamp(source.last_attempt) : unrecorded,
+      jobsSeen: count(source.jobs_seen),
+      newJobs: snapshot ? count(snapshot.new_postings) + partialSuffix : unrecorded,
+      duplicates: snapshot ? count(snapshot.duplicates) + partialSuffix : unrecorded,
+      countsAsOf: timestamp(snapshot?.captured_at),
+      duration: unrecorded,
+      nextRun: !source.enabled ? 'Paused'
+        : source.backoff_until ? 'Earliest retry ' + timestamp(source.backoff_until)
+        : 'Schedule not exposed',
+    });
+  });
 }
 
 function companyRows(sources: CompanySourceHealth[]): HealthRow[] {
@@ -93,6 +109,7 @@ function companyRows(sources: CompanySourceHealth[]): HealthRow[] {
       ? unrecorded : count(source.jobs_found) + ' (currently found)',
     newJobs: unrecorded,
     duplicates: unrecorded,
+    countsAsOf: unrecorded,
     duration: unrecorded,
     nextRun: !source.enabled || source.monitoring?.enabled === false ? 'Paused'
       : source.next_check ? timestamp(source.next_check)
@@ -143,7 +160,7 @@ const columns = [
   ['name', 'Source'], ['type', 'Type'], ['strategy', 'Strategy'],
   ['health', 'Health'], ['lastSuccess', 'Last Success'],
   ['lastFailure', 'Last Failure'], ['jobsSeen', 'Jobs Seen'],
-  ['newJobs', 'New Jobs'], ['duplicates', 'Duplicates'],
+  ['newJobs', 'New Jobs'], ['duplicates', 'Duplicates'], ['countsAsOf', 'Count Snapshot'],
   ['duration', 'Duration'], ['nextRun', 'Next Run'],
 ] as const;
 
@@ -195,7 +212,10 @@ export function SourceHealthDashboard({globalSources, companySources}: Props) {
       empty="No company sources enrolled."/>
     <CompanyHealthTable sources={companySources}/>
     <p className="muted">Global Jobs Seen is the configured collector counter; company Jobs Seen
-      shows currently discovered jobs only. New Jobs, Duplicates, and Duration are not
-      recorded per source. Historical failures without a supported timestamp stay unknown.</p>
+      shows currently discovered jobs only. New Jobs and Duplicates are recorded for the latest
+      qualifying global observed batch: New Jobs means newly
+      persisted source posting identities, and Duplicates means exact same-batch repeats. Partial
+      batches include their rejected count; these are not profile match totals or full-feed totals.
+      Unqualified or failed runs preserve the prior snapshot; missing history stays unknown.</p>
   </section>;
 }

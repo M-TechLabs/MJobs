@@ -1777,9 +1777,48 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     @app.get("/sources")
     def sources():
         from services.company_discovery.quality import source_quality
+
+        def source_health_projection(row):
+            source = dict(row)
+            captured_at = source.pop("last_collection_at", None)
+            new_postings = source.pop("last_collection_new_postings", None)
+            duplicates = source.pop("last_collection_duplicates", None)
+            rejected = source.pop("last_collection_rejected", None)
+            # These are internal CAS/fencing fields, never part of the global
+            # dashboard read model.
+            operation_id = source.pop("last_collection_operation_id", None)
+            operation_attempt = source.pop("last_collection_attempt", None)
+            lineage_valid = ((operation_id is None and operation_attempt is None)
+                             or (isinstance(operation_id, str) and bool(operation_id)
+                                 and type(operation_attempt) is int and operation_attempt > 0))
+            time_valid = False
+            if isinstance(captured_at, str):
+                try:
+                    parsed_at = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+                    time_valid = parsed_at.tzinfo is not None and parsed_at.utcoffset() is not None
+                except ValueError:
+                    pass
+            snapshot = None
+            if (time_valid and lineage_valid
+                    and all(type(value) is int and value >= 0
+                            for value in (new_postings, duplicates, rejected))):
+                snapshot = {
+                    "captured_at": captured_at,
+                    "new_postings": new_postings,
+                    "duplicates": duplicates,
+                    "rejected": rejected,
+                    "partial": rejected > 0,
+                    "scope": "OBSERVED_BATCH",
+                }
+            return {**source, "collection_snapshot": snapshot}
+
         with store.engine.connect() as connection:
-            return {"sources": [{**dict(row), "quality": source_quality(connection, configured_source_id=row['id'])}
-                for row in connection.execute(select(m.job_sources).order_by(m.job_sources.c.name)).mappings()]}
+            rows = []
+            for row in connection.execute(select(m.job_sources).order_by(m.job_sources.c.name)).mappings():
+                projected = source_health_projection(row)
+                projected["quality"] = source_quality(connection, configured_source_id=row['id'])
+                rows.append(projected)
+            return {"sources": rows}
 
     @app.get("/search-profiles")
     def search_profiles(profile_id: str | None = None):
