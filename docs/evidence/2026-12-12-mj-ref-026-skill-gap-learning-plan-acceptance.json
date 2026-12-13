@@ -19,7 +19,7 @@
     {
       "id": "C3",
       "result": "PASS",
-      "evidence": "test_interview_counts_are_distinct_from_applied_and_profile_scoped, test_user_reported_interview_and_application_gaps_sort_before_unreported_gaps, and test_visualizes_raw_gap_application_and_interview_counts_on_the_scored-job scale exercise distinct user-reported application/interview counts and ranking precedence."
+      "evidence": "tests/unit/test_skill_gap_heatmap.py::test_interview_counts_are_distinct_from_applied_and_profile_scoped and tests/unit/test_skill_gap_heatmap_unknowns.py::test_user_reported_interview_and_application_gaps_sort_before_unreported_gaps cover distinct application/interview counts and rank precedence; apps/web/src/skill-gap-heatmap.test.tsx: \"visualizes raw gap, application, and interview counts on the scored-job scale\" confirms the displayed counts."
     },
     {
       "id": "C4",
