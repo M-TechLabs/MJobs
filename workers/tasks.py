@@ -252,6 +252,8 @@ def execute_operation(operation_id, *, registry_module=None,
                     m.operations.c.id == operation_id)).scalar_one_or_none()
             if requested_kind != "APPLY_MOCK":
                 raise ValueError("FIXTURE_MOCK_SESSION_APPLY_MOCK_ONLY")
+            if fixture_browser_session.operation_id != operation_id:
+                raise ValueError("FIXTURE_MOCK_SESSION_OPERATION_MISMATCH")
         operation = claim(store, operation_id, _return_diagnostic_refusal=True)
         if operation is None:
             return {"status": "ALREADY_CLAIMED_OR_CAPACITY"}

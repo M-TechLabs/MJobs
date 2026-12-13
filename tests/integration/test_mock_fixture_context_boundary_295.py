@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from sqlalchemy import select, update
 
@@ -41,6 +41,7 @@ class MockFixtureContextBoundary295Tests(unittest.TestCase):
 
     def session(self, **overrides):
         values = {
+            "operation_id": "fixture-operation",
             "application_id": self.application_id,
             "profile_id": "fixture",
             "origin": self.origin,
@@ -49,11 +50,11 @@ class MockFixtureContextBoundary295Tests(unittest.TestCase):
         values.update(overrides)
         return FixtureMockBrowserSession(**values)
 
-    def assert_rejected_before_browser(self, session, message):
+    def assert_rejected_before_browser(self, session, message, request_id=None):
         with patch("services.applications.mock_adapter.sync_playwright") as browser:
             with self.assertRaisesRegex(ValueError, message):
                 apply_mock(self.store, self.application_id, self.origin, self.root,
-                           fixture_browser_session=session)
+                           fixture_browser_session=session, request_id=request_id)
         browser.assert_not_called()
         self.assertEqual(self.store.application(self.application_id)["state"], "PREPARED")
         with self.store.engine.connect() as connection:
@@ -80,6 +81,42 @@ class MockFixtureContextBoundary295Tests(unittest.TestCase):
             with self.subTest(expires_at=capability.expires_at):
                 self.assert_rejected_before_browser(
                     capability, "FIXTURE_MOCK_SESSION_EXPIRED_OR_UNBOUNDED")
+
+    def test_capability_must_match_exact_adapter_run_id_before_browser(self):
+        self.assert_rejected_before_browser(
+            self.session(operation_id="held-operation"),
+            "FIXTURE_MOCK_SESSION_SCOPE_MISMATCH", request_id="different-operation")
+
+    def test_valid_capability_uses_fresh_ephemeral_context_without_profile_metadata(self):
+        browser = MagicMock()
+        context = browser.new_context.return_value
+        page = context.new_page.return_value
+        page.goto.side_effect = RuntimeError("SYNTHETIC_NAVIGATION_STOP")
+        page.locator.return_value.count.return_value = 0
+        playwright = MagicMock()
+        playwright.chromium.launch.return_value = browser
+        playwright.__enter__.return_value = playwright
+        playwright.__exit__.return_value = False
+        operation_id = "fixture-operation"
+        with patch("services.applications.mock_adapter.sync_playwright",
+                   return_value=playwright), \
+                patch("services.applications.browser_profiles.browser_profile_path",
+                      side_effect=AssertionError("private profile path must stay unused")) as profile_path, \
+                patch("services.applications.browser_profile_metadata.record_browser_profile_use") as profile_use, \
+                patch("services.applications.browser_profile_metadata.record_browser_profile_auth_required") as profile_auth:
+            with self.assertRaisesRegex(RuntimeError, "SYNTHETIC_NAVIGATION_STOP"):
+                apply_mock(self.store, self.application_id, self.origin, self.root,
+                           submit=False, request_id=operation_id,
+                           fixture_browser_session=self.session(operation_id=operation_id))
+
+        playwright.chromium.launch.assert_called_once()
+        browser.new_context.assert_called_once_with(service_workers="block")
+        context.close.assert_called_once()
+        browser.close.assert_called_once()
+        profile_path.assert_not_called()
+        profile_use.assert_not_called()
+        profile_auth.assert_not_called()
+        self.assertEqual(self.store.application(self.application_id)["state"], "REVIEW_REQUIRED")
 
     def test_non_fixture_workspace_is_refused_before_browser(self):
         with self.store.engine.begin() as connection:
@@ -128,6 +165,25 @@ class MockFixtureContextBoundary295Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "FIXTURE_MOCK_SESSION_REQUIRES_FIXTURE_MODE"):
                 execute_operation(operation_id, fixture_browser_session=self.session())
         with personal_store.engine.connect() as connection:
+            state = connection.execute(select(m.operations.c.state).where(
+                m.operations.c.id == operation_id)).scalar_one()
+        self.assertEqual(state, "QUEUED")
+
+    def test_worker_cannot_use_same_app_capability_for_another_operation_id(self):
+        operation_id = "fixture-session-requested-operation"
+        with self.store.engine.begin() as connection:
+            connection.execute(m.operations.insert().values(
+                id=operation_id, kind="APPLY_MOCK", entity_id=self.application_id,
+                params={"submit": False}, state="QUEUED",
+                updated_at=datetime.now(timezone.utc).isoformat()))
+        from workers.tasks import execute_operation
+        with patch.dict(os.environ, {"MJOBS_DATABASE_URL": self.store.url,
+                                     "MJOBS_OPERATION_MODE": "FIXTURE"}):
+            with self.assertRaisesRegex(ValueError, "FIXTURE_MOCK_SESSION_OPERATION_MISMATCH"):
+                execute_operation(
+                    operation_id,
+                    fixture_browser_session=self.session(operation_id="held-capability-operation"))
+        with self.store.engine.connect() as connection:
             state = connection.execute(select(m.operations.c.state).where(
                 m.operations.c.id == operation_id)).scalar_one()
         self.assertEqual(state, "QUEUED")

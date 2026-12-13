@@ -48,13 +48,15 @@ FIXTURE_MOCK_SESSION_MAX_AGE = timedelta(minutes=2)
 class FixtureMockBrowserSession:
     """One-run permission to use an empty ephemeral context for a local fixture."""
 
+    operation_id: str
     application_id: str
     profile_id: str
     origin: str
     expires_at: datetime
 
 
-def _validate_fixture_mock_browser_session(session, store, application, route, client):
+def _validate_fixture_mock_browser_session(session, store, application, route, client,
+                                           request_id):
     if session is None:
         return False
     if type(session) is not FixtureMockBrowserSession:
@@ -71,6 +73,7 @@ def _validate_fixture_mock_browser_session(session, store, application, route, c
     if (parsed_origin.scheme != "http" or parsed_origin.host != "127.0.0.1"
             or parsed_origin.port is None or parsed_origin.path not in ("", "/")
             or parsed_origin.username or parsed_origin.password or session.origin != origin
+            or session.operation_id != request_id
             or session.application_id != application["id"]
             or session.profile_id != application["profile_id"]
             or application["target"] != "MOCK" or route["provider"] != "mock-ats"
@@ -581,7 +584,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         if application["target"] != "MOCK" or route["provider"] != "mock-ats" or not client.allowed(route["url"]):
             raise ValueError("This adapter supports only the configured local mock origin")
         ephemeral_fixture_context = _validate_fixture_mock_browser_session(
-            fixture_browser_session, store, application, route, client)
+            fixture_browser_session, store, application, route, client, request_id)
         from services.applications.attempt_history import AttemptConflict
         from services.applications.owned_ats_execution import (
             execute_native,
