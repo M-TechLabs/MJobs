@@ -7,8 +7,8 @@ Original requirements: **236 PASS / 73 PARTIAL / 57 NOT_RUN** (366 total; 64.5% 
 Additional reference gaps: **25 PASS / 5 PARTIAL / 29 NOT_RUN** (59 total; 42.4% fully accepted).
 Full-spec release readiness: **UNKNOWN** (separate from local slice tests).
 
-Original matrix as of: `2026-12-13T12:31:54Z`. Reference matrix as of: `2026-12-13T10:13:10Z`.
-Latest recorded implementation milestone: `Protected local maintenance CLI verification for MJ-REQ-207`.
+Original matrix as of: `2026-12-13T12:45:21Z`. Reference matrix as of: `2026-12-13T10:13:10Z`.
+Latest recorded implementation milestone: `Verified employer discovery, privacy, and confirmation-to-tracking slices`.
 
 PASS requires evidence for the whole acceptance contract of that ID. PARTIAL is not a percentage. NOT_RUN does not necessarily mean no code exists. Local PASS is not hosted CI or full release acceptance.
 

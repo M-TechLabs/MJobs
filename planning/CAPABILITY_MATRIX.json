@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T12:31:54Z",
+  "timestamp": "2026-12-13T12:45:21Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -936,9 +936,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-10-02-company-machine-readable-feeds.json",
-        "docs/evidence/2026-10-03-public-company-discovery.json"
+        "docs/evidence/2026-10-03-public-company-discovery.json",
+        "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json"
       ],
-      "note": "Same-origin RSS/Atom and JSON Feed endpoint links are discovered, prioritized among supported feed types, fetched and validated with bounded input; vendor ATS APIs and structured HTML are not yet covered. PERSONAL-mode bounded public HTTPS and explicit company discovery are now connected; controlled employer-feed acceptance and live transport proof are separate. Full provider breadth and automatic intake wiring remain incomplete.",
+      "note": "Protected #1318 and #1322 verify this bounded structured HTML fallback, including linked and sitemap precedence. Live and broader collection acceptance remains open.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1428,9 +1429,10 @@
       "evidence": [
         "docs/evidence/2026-10-05-reviewed-application-answers.json",
         "docs/evidence/2026-10-06-avoid-list.json",
-        "docs/evidence/2026-10-08-sensitive-answer-policy.json"
+        "docs/evidence/2026-10-08-sensitive-answer-policy.json",
+        "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json"
       ],
-      "note": "Question-aware, versioned answer review and application-linked export merged in PR #511 at fb8ab73. Exact candidate 22d9a36 had passing independent review, push 37307763776 and pull_request 37307771220 Verification, nine PASS reports per artifact, and matching GitHub artifact digests. These requirements remain PARTIAL for fuzzy/semantic matching, configurable confidence, full sensitive/legal controls, and durable unexported drafts. Scoped MJ-REF-003 extension: current profile avoid terms block reviewed application-answer exports and historical conflicting export downloads. Full requirement remains PARTIAL. Bounded #107 / MJ-REQ-106 slice integrated locally at 9287de43eba3168f2c4d5f3ecd3e9e7c2f21f1d8: profile-owned explicit sensitive-answer policies now connect profile settings to attributed, user-selected per-application suggestions and reviewed export; 17 focused Python/API/Chromium tests, 127 frontend tests, TypeScript/Vite build and diff check pass. Evidence: docs/evidence/2026-10-08-sensitive-answer-policy.json. Whole requirement remains PARTIAL for broader semantic/legal coverage and durable unsaved drafts.",
+      "note": "Protected #1317 and #1319 verify compound and technical wording safeguards. Wider classification remains open.",
       "priority": "P3",
       "area": "career_profile_documents",
       "category": "major-feature"
@@ -1975,9 +1977,10 @@
       "requirement_id": "MJ-REQ-155",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-10-11-six-team-followups.json"
+        "docs/evidence/2026-10-11-six-team-followups.json",
+        "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json"
       ],
-      "note": "Connected persisted scheduler/source collection, normalization, reviewed employer enrollment, canonical deduplication, scoring, documents, manual review and controlled mock confirmation verified in separate proofs. Full continuous automated enrichment/application/analytics pipeline remains unverified.",
+      "note": "Protected #1321 verifies a single fictional confirmation followed by durable tracking and analytics. Wider continuous pipeline acceptance remains open.",
       "priority": "P1",
       "area": "orchestration_data_security",
       "category": "major-feature"
@@ -2212,9 +2215,10 @@
         "docs/evidence/2026-11-03-webpro-642e4b-171-refresh/preservation.json",
         "docs/evidence/2026-11-03-webpro-642e4b-resume-upload-privacy/hosted-unit-failure-9be83aa0.json",
         "docs/evidence/2026-11-03-webpro-642e4b-restored-upload-permissions/evidence-manifest.json",
-        "docs/evidence/2026-12-13-protected-partial-workflow-slices.json"
+        "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
+        "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json"
       ],
-      "note": "Scoped MJ-REF-014 extension locally verified: task-scoped profile paths expose only approved values and record accessed fact IDs without values. Broader PII controls remain partially verified.\n\n2026-11-03 Web Pro 1e2ff1, tested source 02db15748dae39b34848f6011327b6ce5c1cdf89: PARTIAL. Reviewed application-answer exports now create POSIX owner-only temporary files, retain private permissions after atomic publication and process death, and restrict/sync exact matching uncommitted recovery files before recording metadata. Corrupt or hard-linked artifacts are not reused or chmodded; storage failures are sanitized. 45 Linux tests PASS/0 SKIP; native Windows 39 PASS/26 subtests/6 POSIX SKIP, counterparts PASS in Linux. Profile-scoped download/reopen, hashes and no-store behavior verified. Full contact/resume/history/session security, Windows ACL isolation and historical-file remediation remain unproved. Protected merge/deployment are separate PR gates; no whole-requirement PASS.\n\n2026-11-03 coordinated cohort: Sourcea37d7bbc also normalizes directory-creation and combined fsync/unlink failures. Linux78PASS/0SKIP; Windows72PASS/66subtests/6POSIX SKIP, with Linux counterparts passing. Full PII umbrella, Windows ACLs and historic-file remediation remain PARTIAL.\n\n2026-11-03T07:54:26.390944+00:00, webpro-20261103T031738Z-642e4b, WEBPRO-642E4B-RESUME-STORAGE-PRIVACY-PARTIAL: Verified a bounded PARTIAL uploaded-original privacy admission slice at source f4f31aebc92acdeb9a3cd7da7811f4cd4a7b2954. Four real synthetic SQLite/API baseline cases demonstrated that existing uploads0755 or original0644 paths were accepted by download and repeat upload. The service now refuses encountered non-private POSIX directories/originals without chmodding historical paths. Both paths use a bounded descriptor reader with regular-file, mode, size and checksum checks; private0400 and multiple-link originals remain supported. Exact source: Linux29 tests+29 subtests PASS/0SKIP; native Windows19 tests+29 subtests PASS/10 explicit POSIX SKIP,0 failures/errors. Export, isolated restore/re-export, seven-kind library, durable extraction and native-format comparison were verified. The initial four assertion failures, provisional receipt-copy HARNESS_ERROR and absent artifacts, earlier9a44 scoped pass, and later export-fixture1ERROR are retained. Only the synthetic export fixture was corrected to private modes; no assertion or production guard was weakened. Independent source and62-raw-input evidence review found no material blocker; it is internal review, not formal human approval. Whole MJ-REQ-171 stays PARTIAL with no acceptance-count credit. Windows ACL isolation, historical-file remediation, hostile ancestor replacement, ongoing permission changes and broader contact/history/session/backup PII protection remain unproved. Protected candidate, CI, merge and changed-code deployment are separate delivery gates.\n\n2026-11-03T09:36:35.325456Z, webpro-20261103T031738Z-642e4b: Preserve protected PR909 merge 57e524abf4860a57cf6bdd68f4e78759c7d42e89 and every incoming acceptance/history record. Retain the dated171 admission history and reviewed corrections at bounds3e7863fed6e45bc71a4600db26c191462e8c4d5b, restore413fd1e7a41866c6324dec16519522f3c1248128, evidencef54453dd9c8fd2dff715a640b0cbec5130758bd9, and agreed clock mergee06bdfd689c8127c43a6dbe8f408a8f1d535d851, combined source8875db8fd46d539bcb7abcf5387e2375ef833372/tree2138c2dc30d0de86b91b6c11a86a67f9fea13e0f. Original hosted unit2FAIL and Compose409 failures remain recorded. The restore capsule demonstrates fresh-target mode preparation with synthetic orchestration; it is not an actual Compose acceptance run. Historical suites retain their original source/test blobs, and the final restore test has only its changed FIFO case rerun. Whole171 remains PARTIAL; new merged-candidate execution, exact-head hosted checks and171 deployment remain PENDING. Incoming269 PASS is preserved without a new acceptance decision. See docs/evidence/2026-11-03-webpro-642e4b-171-refresh/preservation.json.\n\n2026-12-13, protected PR #1306. New Windows app-owned resume-upload and answer-export leaf directories receive protected creation-time DACLs. Native disposable cases verify ordinary creation under a broader parent and refusal of existing broad grants before sensitive I/O. Broader contact, history, session, recovery and hosted PII controls remain open.",
+      "note": "Protected #1306 and #1316 establish this Windows document storage and verified preparation/export boundary. Wider PII handling remains open.",
       "priority": "P1",
       "area": "orchestration_data_security",
       "category": "major-feature"
