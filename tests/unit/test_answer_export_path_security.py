@@ -1,7 +1,6 @@
 """Answer exports must stay inside direct, private application paths."""
 import os
 from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -11,6 +10,7 @@ from fastapi.testclient import TestClient
 from apps.api.main import create_app
 from packages.persistence.store import Store
 from services.documents import answers
+from tests.integration.private_storage_fixture import PrivateTemporaryDirectory
 
 
 APPLICATION_ID = "a" * 64
@@ -82,7 +82,7 @@ class _Store:
 
 class AnswerExportPathSecurityTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix="mjobs-answer-path-")
+        self.directory = PrivateTemporaryDirectory(prefix="mjobs-answer-path-")
         self.addCleanup(self.directory.cleanup)
         self.workspace = Path(self.directory.name)
 
