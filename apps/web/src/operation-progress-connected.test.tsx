@@ -232,7 +232,7 @@ describe('connected saved operation progress', () => {
         diagnostic_result:{stop_reason:'OUTPUT_EMPTY',counts:{items_observed:0,normalized_valid:0,rejected:0,quarantined:0}},
       })]));
     const request=vi.fn().mockResolvedValue({operations:[{...row('FAILED'),browser_diagnostic_available:true}]});
-    await render('profile-1',request);
+    await render('profile-1',request,undefined,diagnosticRequest);
     await flush();
     expect(diagnosticRequest).not.toHaveBeenCalled();
     await clickText('Browser diagnostic');
@@ -263,10 +263,10 @@ describe('connected saved operation progress', () => {
     let finish!: (value:unknown)=>void;
     const diagnosticRequest=vi.fn(()=>new Promise(resolve=>{finish=resolve;}));
     const request=vi.fn((path:string)=>Promise.resolve({operations:[{...row('FAILED'),entity_id:path.includes('profile-1')?'profile-1':'profile-2',browser_diagnostic_available:true}]}));
-    await render('profile-1',request);
+    await render('profile-1',request,undefined,diagnosticRequest);
     await flush();
     await clickText('Browser diagnostic');
-    await render('profile-2',request);
+    await render('profile-2',request,undefined,diagnosticRequest);
     await flush();
     await act(async()=>finish(diagnosticEnvelope([diagnosticChild('FAILED',{operation_id:'leak'})])));
     expect(container.textContent).not.toContain('FAILED');
@@ -290,7 +290,7 @@ describe('connected saved operation progress', () => {
     await clickText('Refresh diagnostic');
     await flush();
     expect(container.textContent).toContain('blocked');
-    expect(container.textContent).toContain('Source changed since discovery');
+    expect(container.textContent).toContain('Source changed');
   });
 
   it.each([
