@@ -668,6 +668,178 @@ class OperationProgressBrowserTests(unittest.TestCase):
                     fixture_origin in url for _method, url in mounted.captured_requests
                 ))
 
+    @unittest.skipUnless(
+        os.environ.get("MJOBS_BROWSER_BUDGET_403_LIVE") == "1",
+        "set MJOBS_BROWSER_BUDGET_403_LIVE=1 only in a coordinated Chromium slot",
+    )
+    def test_activity_browser_diagnostic_runs_only_after_explicit_request(self):
+        """Mounted Activity reads a saved diagnostic; only Run diagnostic may queue one."""
+        with ExitStack() as cleanup:
+            root = Path(cleanup.enter_context(
+                tempfile.TemporaryDirectory(prefix="mjobs-activity-diagnostic-403-")))
+            store = Store(f"sqlite:///{(root / 'browser.db').as_posix()}")
+            cleanup.callback(store.engine.dispose)
+            store.migrate()
+            store.bind_workspace_mode("FIXTURE")
+            profile_id = "activity-diagnostic-fixture"
+            store.save_profile({**PROFILE, "id": profile_id,
+                                "name": "Synthetic Activity Diagnostic"})
+
+            fixture, fixture_origin = start_loopback_collection_fixture(cleanup)
+            fixture["root"] = build_jsonld_posting_html(
+                "activity-diagnostic-parent-1", fixture_origin,
+                title="Synthetic Activity Systems Engineer", next_href="/next",
+            )
+            fixture["next"] = build_jsonld_posting_html(
+                "activity-diagnostic-parent-2", fixture_origin,
+                title="Synthetic Activity Platform Engineer",
+            )
+            environment = {
+                "MJOBS_DATABASE_URL": store.url,
+                "MJOBS_OPERATION_MODE": "FIXTURE",
+                "MJOBS_OUTPUT_DIR": str(root / "outputs"),
+                "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+                "MJOBS_OPERATION_TIMEOUT": "30",
+                "MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({
+                    "activity-diagnostic-browser": fixture_origin,
+                }),
+            }
+
+            def snapshot_parent_and_products(parent_operation_id, source_id):
+                with store.engine.connect() as connection:
+                    parent = dict(connection.execute(select(m.operations).where(
+                        m.operations.c.id == parent_operation_id)).mappings().one())
+                    receipt = [dict(row) for row in connection.execute(select(m.audit).where(
+                        m.audit.c.entity_id == parent_operation_id,
+                        m.audit.c.action.in_(
+                            ("OPERATION_ATTEMPT_FINISHED", "OPERATION_DEAD_LETTERED"),
+                        ),
+                    )).mappings()]
+                    jobs = [dict(row) for row in connection.execute(
+                        select(m.jobs).order_by(m.jobs.c.id)).mappings()]
+                    postings = [dict(row) for row in connection.execute(
+                        select(m.postings).order_by(m.postings.c.id)).mappings()]
+                    source = dict(connection.execute(select(m.job_sources).where(
+                        m.job_sources.c.id == source_id)).mappings().one())
+                return parent, receipt, jobs, postings, source
+
+            with patch.dict(os.environ, environment):
+                source_id = configure_source(
+                    store, "activity-diagnostic-browser", provider="browser",
+                    request_timeout=4,
+                )
+                parent_request = {
+                    "profile_id": profile_id,
+                    "source_id": source_id,
+                    "request_id": "activity-diagnostic-parent",
+                    "max_pages": 2,
+                    "collection_contract": {
+                        "expected_count": 2,
+                        "tail_key": "id",
+                        "expected_tail": "activity-diagnostic-parent-2",
+                        "required_item_fields": ["id", "position", "company"],
+                    },
+                }
+                with TestClient(create_app(
+                        store, "http://127.0.0.1:1", root,
+                        "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
+                    admitted = client.post("/discovery", json=parent_request)
+                self.assertEqual(admitted.status_code, 202, admitted.text)
+                parent_id = admitted.json()["operation_id"]
+                self.assertEqual(execute_operation(parent_id)["status"], "COMPLETED")
+                self.assertEqual(fixture["requests"], {"/": 1, "/next": 1})
+                before = snapshot_parent_and_products(parent_id, source_id)
+
+                diagnostic_post_path = (
+                    f"/profiles/{profile_id}/collections/{parent_id}/diagnostic-reruns"
+                )
+                diagnostic_list_path = diagnostic_post_path
+                diagnostic_posts = []
+                with self._mounted_uvicorn(store, root) as origin, \
+                        self._mounted_browser(origin) as mounted:
+                    page = mounted.page
+                    page.on("request", lambda request: diagnostic_posts.append(request)
+                            if request.method == "POST" and
+                            urlsplit(request.url).path == diagnostic_post_path else None)
+                    page.goto(origin, wait_until="domcontentloaded")
+                    page.evaluate(
+                        "profileId => localStorage.setItem('mjobs-profile', profileId)",
+                        profile_id,
+                    )
+                    page.reload(wait_until="domcontentloaded")
+                    expect(page.get_by_label("Active profile", exact=True)).to_have_value(profile_id)
+                    self.assertEqual(diagnostic_posts, [], "mount/reload queued a diagnostic")
+
+                    navigate_to_tab(page, "Activity")
+                    diagnostic_panel = page.get_by_role(
+                        "region", name="Browser diagnostic", exact=True,
+                    )
+                    expect(diagnostic_panel).to_be_visible()
+                    self.assertEqual(diagnostic_posts, [], "first diagnostic inspection queued work")
+
+                    refresh_button = diagnostic_panel.get_by_role(
+                        "button", name="Refresh diagnostic", exact=True,
+                    )
+                    refresh_button.click()
+                    expect(diagnostic_panel).to_contain_text("Browser diagnostic")
+                    self.assertEqual(diagnostic_posts, [], "diagnostic refresh queued work")
+
+                    run_button = diagnostic_panel.get_by_role(
+                        "button", name="Run diagnostic", exact=True,
+                    )
+                    with page.expect_response(lambda response:
+                            response.request.method == "POST" and
+                            urlsplit(response.url).path == diagnostic_post_path) as posted:
+                        run_button.click()
+                    queued_response = posted.value
+                    self.assertEqual(queued_response.status, 202, queued_response.text())
+                    child_id = queued_response.json()["operation_id"]
+                    self.assertEqual(len(diagnostic_posts), 1)
+                    self.assertEqual(urlsplit(diagnostic_posts[0].url).netloc,
+                                     urlsplit(origin).netloc)
+                    payload = diagnostic_posts[0].post_data_json or {}
+                    self.assertNotIn("url", payload)
+                    self.assertNotIn("source_url", payload)
+                    self.assertNotIn(fixture_origin, str(payload))
+                    if "max_pages" in payload:
+                        self.assertEqual(payload["max_pages"], 2)
+                    self.assertEqual(execute_operation(child_id)["status"], "COMPLETED")
+                    self.assertEqual(fixture["requests"], {"/": 2, "/next": 2})
+
+                    with page.expect_response(lambda response:
+                            response.request.method == "GET" and
+                            urlsplit(response.url).path == diagnostic_list_path):
+                        refresh_button.click()
+                    expect(diagnostic_panel).to_contain_text("Completed")
+                    detail_response = page.request.get(
+                        f"{origin}/profiles/{profile_id}/diagnostic-reruns/{child_id}"
+                    )
+                    try:
+                        self.assertEqual(detail_response.status, 200, detail_response.text())
+                        detail = detail_response.json()
+                        self.assertEqual(detail["state"], "COMPLETED")
+                        self.assertEqual(detail["correctness"], "NOT_ESTABLISHED")
+                        self.assertEqual(detail["interpretation"],
+                                         "AGREEMENT_IS_NOT_CORRECTNESS")
+                    finally:
+                        detail_response.dispose()
+
+                    page.reload(wait_until="domcontentloaded")
+                    expect(page.get_by_label("Active profile", exact=True)).to_have_value(profile_id)
+                    navigate_to_tab(page, "Activity")
+                    saved_panel = page.get_by_role(
+                        "region", name="Browser diagnostic", exact=True,
+                    )
+                    expect(saved_panel).to_contain_text("Completed")
+                    self.assertEqual(len(diagnostic_posts), 1,
+                                     "reloading or viewing the saved child queued another diagnostic")
+                    self.assertEqual(fixture["requests"], {"/": 2, "/next": 2},
+                                     "viewing the saved child recollected postings")
+                    self.assertEqual(mounted.external_requests, [])
+                    self.assertEqual(mounted.page_errors, [])
+
+                self.assertEqual(snapshot_parent_and_products(parent_id, source_id), before)
+
 
 if __name__ == "__main__":
     unittest.main()
