@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import TypeVar
 
 from pydantic import BaseModel, ConfigDict
@@ -84,6 +85,13 @@ def _reject_constant(_value: str) -> None:
     raise ValueError("non-standard JSON constant")
 
 
+def _parse_finite_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("non-finite JSON number")
+    return number
+
+
 def parse_structured_output(raw: object, result_model: object) -> ResultT:
     """Parse one bounded JSON object into a strict typed result, failing closed."""
 
@@ -95,7 +103,8 @@ def parse_structured_output(raw: object, result_model: object) -> ResultT:
         raise StructuredOutputError("AI_STRUCTURED_OUTPUT_TOO_LARGE")
     try:
         value = json.loads(raw, object_pairs_hook=_unique_object,
-                           parse_constant=_reject_constant)
+                           parse_constant=_reject_constant,
+                           parse_float=_parse_finite_float)
         if not isinstance(value, dict):
             raise ValueError("expected JSON object")
         return model.model_validate(value, strict=True)
