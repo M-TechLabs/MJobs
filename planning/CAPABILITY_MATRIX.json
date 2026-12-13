@@ -4087,90 +4087,110 @@
     },
     {
       "requirement_id": "MJ-REQ-063.D12",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
+      ],
+      "note": "Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D13",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
+      ],
+      "note": "Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D14",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
+      ],
+      "note": "Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D15",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
+      ],
+      "note": "Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D16",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
+      ],
+      "note": "Detection-only declaration and deterministic fixtures verified on protected PR #1267. The bounded public read returned HTTP 403 and produced no live detector result. Acceptance remains PARTIAL.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D17",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
+      ],
+      "note": "Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D18",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
+      ],
+      "note": "Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D19",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
+      ],
+      "note": "Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D20",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
+      ],
+      "note": "Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D21",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
+      ],
+      "note": "Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"

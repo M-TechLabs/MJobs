@@ -1,0 +1,412 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T06:54:45Z",
+  "scope": "Literal detection-only child requirements MJ-REQ-063.D12 through MJ-REQ-063.D21 (#329-#338) only.",
+  "parent_requirement_id": "MJ-REQ-063",
+  "parent_requirement_status_unchanged": true,
+  "existing_siblings_unchanged": [
+    "MJ-REQ-063.D01 through MJ-REQ-063.D11",
+    "MJ-REQ-063.D22 and later"
+  ],
+  "result": "PARTIAL",
+  "implementation": {
+    "status": "MERGED",
+    "pull_request": "https://github.com/MulattoTech/MJobs/pull/1267",
+    "tested_candidate": "3acd11736723d752a4e89df29dd756384e9f6b7e",
+    "protected_merge": "12350c4ba56a6457f6fdf387996d36215b4c1a4d",
+    "tested_tree": "945762fb02b6691cbe4f6b641e5421620d8c52af",
+    "protected_tree_matches_candidate": true,
+    "independent_non_author_review": {
+      "context": "ctx_6d544b2b025c",
+      "result": "GO"
+    }
+  },
+  "children": [
+    {
+      "requirement_id": "MJ-REQ-063.D12",
+      "issue": 329,
+      "provider": "iCIMS",
+      "result": "PASS",
+      "literal_acceptance": [
+        "Declare exact capabilities supported rather than implying unsupported behavior.",
+        "Add deterministic fixtures/contract tests.",
+        "Perform bounded live read-only validation where appropriate and safe.",
+        "Record limitations and last-tested evidence.",
+        "Never add anti-bot/access-control circumvention to make the integration appear supported."
+      ],
+      "evidence_mapping": "Candidate declaration/contract test plus one sanitized HTTP 200 MATCH receipt; limitations and no application capability are recorded below."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D13",
+      "issue": 330,
+      "provider": "Oracle/Taleo",
+      "result": "PASS",
+      "literal_acceptance": [
+        "Declare exact capabilities supported rather than implying unsupported behavior.",
+        "Add deterministic fixtures/contract tests.",
+        "Perform bounded live read-only validation where appropriate and safe.",
+        "Record limitations and last-tested evidence.",
+        "Never add anti-bot/access-control circumvention to make the integration appear supported."
+      ],
+      "evidence_mapping": "Candidate declaration/contract test plus one sanitized HTTP 200 MATCH receipt; limitations and no application capability are recorded below."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D14",
+      "issue": 331,
+      "provider": "SuccessFactors",
+      "result": "PASS",
+      "literal_acceptance": [
+        "Declare exact capabilities supported rather than implying unsupported behavior.",
+        "Add deterministic fixtures/contract tests.",
+        "Perform bounded live read-only validation where appropriate and safe.",
+        "Record limitations and last-tested evidence.",
+        "Never add anti-bot/access-control circumvention to make the integration appear supported."
+      ],
+      "evidence_mapping": "Candidate declaration/contract test plus one sanitized HTTP 200 MATCH receipt; limitations and no application capability are recorded below."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D15",
+      "issue": 332,
+      "provider": "Dayforce",
+      "result": "PASS",
+      "literal_acceptance": [
+        "Declare exact capabilities supported rather than implying unsupported behavior.",
+        "Add deterministic fixtures/contract tests.",
+        "Perform bounded live read-only validation where appropriate and safe.",
+        "Record limitations and last-tested evidence.",
+        "Never add anti-bot/access-control circumvention to make the integration appear supported."
+      ],
+      "evidence_mapping": "Candidate declaration/contract test plus one sanitized HTTP 200 MATCH receipt; limitations and no application capability are recorded below."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D16",
+      "issue": 333,
+      "provider": "ADP Recruiting",
+      "result": "PARTIAL",
+      "literal_acceptance": [
+        "Declare exact capabilities supported rather than implying unsupported behavior.",
+        "Add deterministic fixtures/contract tests.",
+        "Perform bounded live read-only validation where appropriate and safe.",
+        "Record limitations and last-tested evidence.",
+        "Never add anti-bot/access-control circumvention to make the integration appear supported."
+      ],
+      "evidence_mapping": "Candidate declaration/contract test exists, but the bounded public read returned HTTP 403 with no detector result. Live validation is unconfirmed; no bypass was attempted."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D17",
+      "issue": 334,
+      "provider": "JazzHR",
+      "result": "PASS",
+      "literal_acceptance": [
+        "Declare exact capabilities supported rather than implying unsupported behavior.",
+        "Add deterministic fixtures/contract tests.",
+        "Perform bounded live read-only validation where appropriate and safe.",
+        "Record limitations and last-tested evidence.",
+        "Never add anti-bot/access-control circumvention to make the integration appear supported."
+      ],
+      "evidence_mapping": "Candidate implementation/declaration plus one sanitized HTTP 200 MATCH receipt; limitations and no application capability are recorded below."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D18",
+      "issue": 335,
+      "provider": "ApplicantPro",
+      "result": "PASS",
+      "literal_acceptance": [
+        "Declare exact capabilities supported rather than implying unsupported behavior.",
+        "Add deterministic fixtures/contract tests.",
+        "Perform bounded live read-only validation where appropriate and safe.",
+        "Record limitations and last-tested evidence.",
+        "Never add anti-bot/access-control circumvention to make the integration appear supported."
+      ],
+      "evidence_mapping": "Candidate declaration/contract test plus one sanitized HTTP 200 MATCH receipt; limitations and no application capability are recorded below."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D19",
+      "issue": 336,
+      "provider": "UKG",
+      "result": "PASS",
+      "literal_acceptance": [
+        "Declare exact capabilities supported rather than implying unsupported behavior.",
+        "Add deterministic fixtures/contract tests.",
+        "Perform bounded live read-only validation where appropriate and safe.",
+        "Record limitations and last-tested evidence.",
+        "Never add anti-bot/access-control circumvention to make the integration appear supported."
+      ],
+      "evidence_mapping": "Candidate declaration/contract test plus one sanitized HTTP 200 MATCH receipt; limitations and no application capability are recorded below."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D20",
+      "issue": 337,
+      "provider": "Paycom",
+      "result": "PASS",
+      "literal_acceptance": [
+        "Declare exact capabilities supported rather than implying unsupported behavior.",
+        "Add deterministic fixtures/contract tests.",
+        "Perform bounded live read-only validation where appropriate and safe.",
+        "Record limitations and last-tested evidence.",
+        "Never add anti-bot/access-control circumvention to make the integration appear supported."
+      ],
+      "evidence_mapping": "Candidate declaration/contract test plus one sanitized HTTP 200 MATCH receipt; limitations and no application capability are recorded below."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D21",
+      "issue": 338,
+      "provider": "Paylocity",
+      "result": "PASS",
+      "literal_acceptance": [
+        "Declare exact capabilities supported rather than implying unsupported behavior.",
+        "Add deterministic fixtures/contract tests.",
+        "Perform bounded live read-only validation where appropriate and safe.",
+        "Record limitations and last-tested evidence.",
+        "Never add anti-bot/access-control circumvention to make the integration appear supported."
+      ],
+      "evidence_mapping": "Candidate declaration/contract test plus one sanitized HTTP 200 MATCH receipt; limitations and no application capability are recorded below."
+    }
+  ],
+  "verification": {
+    "candidate_tests": {
+      "revision": "3acd11736723d752a4e89df29dd756384e9f6b7e",
+      "result": "PASS",
+      "tests": 50,
+      "subtests": 247,
+      "junit_sha256": "B639091EC0E4F003AF46E141CA17E12C198FDDA84801B319FC21722BC6EF9DE6",
+      "source_inputs": {
+        "services/ats_detection/detector.py": {
+          "git_blob": "7034d28ddd37ed964f714d07d94bdae4d4c714cd",
+          "sha256": "f4b0f0cad540a71423251ee86f07de4136edbdae625fc9daa432e258e150f228"
+        },
+        "services/ats_detection/providers/adp_recruiting.py": {
+          "git_blob": "2b594433e9eeb7be2335230446d6dfb260a2b9cd",
+          "sha256": "182bb8083ca8ed68d0c69bf3954b843cf78c2837f4b5d7864b0ea43230a204a0"
+        },
+        "services/ats_detection/providers/applicantpro.py": {
+          "git_blob": "1a0afe912df280d738b6e6a552d6f12b95042f23",
+          "sha256": "e349391865d00fb9db0111759874ca5db2a0a1a0a82ccd952cfab51619f908cf"
+        },
+        "services/ats_detection/providers/dayforce.py": {
+          "git_blob": "da1d3a234fba0555f78259ab2c9877214455ef78",
+          "sha256": "40bbf75dadc5a3494a360a36a73ac910b4c45318c0ed1cfe5f9225f989173623"
+        },
+        "services/ats_detection/providers/icims.py": {
+          "git_blob": "dbedbdc3846f0433884e502d5678d38e41e12029",
+          "sha256": "40cc1a449f9d3e20f7567aeb652f5975e200f6c6a52d497a990d70b3e3f0f958"
+        },
+        "services/ats_detection/providers/jazzhr.py": {
+          "git_blob": "dbbd3ceb9598aeaf23f6dc8b3b0c2cfc7866401f",
+          "sha256": "3711f2d9faa2e12e3b97732234430daee458ed1eb665a2b3f040ebd96ce543e8"
+        },
+        "services/ats_detection/providers/oracle_taleo.py": {
+          "git_blob": "d738ce96cc1aa9934924fe789178dafb5400426e",
+          "sha256": "03bbad8ef974499c95611d017f016821696c312fe1b2d89230a7776e3c43fba6"
+        },
+        "services/ats_detection/providers/paycom.py": {
+          "git_blob": "23512f9e6c83c1a2533edc31eaca161cd4ca1e7c",
+          "sha256": "0b69a45120f39bcb6fffe1e7e375a99270fceb0cb7ca377661f46d3620867c08"
+        },
+        "services/ats_detection/providers/paylocity.py": {
+          "git_blob": "6a4955bebd879704d4944e4c45ef5013f6b2f67c",
+          "sha256": "ecfb3c56f064b2172c67497fd432510eb12edea287705c5f8a4a12cb05a16891"
+        },
+        "services/ats_detection/providers/successfactors.py": {
+          "git_blob": "d273f6dba90854884f036418c3170efefe92794f",
+          "sha256": "aca5aeefdbd401c358c6628bf4a9ce4649854d792dab77398dd2dbfdb794287d"
+        },
+        "services/ats_detection/providers/ukg.py": {
+          "git_blob": "05af9622ab34a00f83f4be6eb6a77f9074e021b8",
+          "sha256": "cf6c7c910eebce817096eae4448024d3944dfa0d5935981b3215620d3a52152a"
+        },
+        "tests/unit/test_ats_detection.py": {
+          "git_blob": "2b214b980dc4f902b1a6b06c557232708a1f60a8",
+          "sha256": "e0c535dff25eb551369d46c2f5c88cf41db51a6ce76d1de95a588309935f3196"
+        },
+        "tests/unit/test_ats_detection_provider_declarations_d03_d05.py": {
+          "git_blob": "ddb0c0a9486a565a15eda431217b91c1ba3ac60b",
+          "sha256": "c2f3669bb3122650b9a46af57119045f95546b2f1d9ef5a5b3e1dcffc6d86133"
+        },
+        "tests/unit/test_ats_detection_provider_declarations_d06_d11.py": {
+          "git_blob": "1c6c37e2c8fda656bae0438f67eb085bc861a40f",
+          "sha256": "222e91a81ab5622feb2c37bfb2c8c8104a187877376efe0a3593b2217dc75fed"
+        },
+        "tests/unit/test_ats_detection_provider_declarations_d12_d21.py": {
+          "git_blob": "c559269940bbf6237137fbc469da86315e43f338",
+          "sha256": "34a8ab89b67f20e2d96bc7daaca3b7f6eb0c4965595951f748bab0f42d3ada9a"
+        },
+        "tests/unit/test_ats_detection_sustain_218.py": {
+          "git_blob": "3f6cbc9fe044511b32e882371cf32e8c53c66634",
+          "sha256": "53fd0371993ad4691e9700055d94673c284fa60162b7757169fc229b77353521"
+        },
+        "tests/unit/test_greenhouse_lever_detection_declarations.py": {
+          "git_blob": "2fdb5e7443fe27cfddf45b2939dead0cd5d74fe5",
+          "sha256": "58585e61265d6729b762348f89362540e6e9c00c4a735e3af998c560d85db3f3"
+        },
+        "tests/unit/test_neogov_detection_adapter.py": {
+          "git_blob": "24e9094de4d4958a593e38187c2e0300bdd8df91",
+          "sha256": "7ba2cd4c293b3cd4ac0c1ebe052d7a7ceb36307acc1365c65e674ad004c047f9"
+        }
+      }
+    },
+    "bounded_public_reads": {
+      "sanitized_receipt_file": "mjobs-ats-d12-d21-reads-d105800928734302a8d4d5d9d232968c.json",
+      "sanitized_receipt_sha256": "5ECF4B2E3A61BDB9E4F13221488CF6340ABAFF3EBC2CFD61656358E76A5A4313",
+      "receipt_revision": "f6147a266e89be5df74390518de17fc13190e21e",
+      "receipt_tree": "9b58b28c452eef308093979b15e56afe1519388f",
+      "candidate_tree_matches_receipt": false,
+      "read_count": 10,
+      "http_200_detection_matches": 9,
+      "http_403": 1,
+      "policy": {
+        "method": "GET",
+        "requests_per_url": 1,
+        "timeout_seconds": 8,
+        "maximum_response_bytes": 16384,
+        "redirects_followed": 0,
+        "credentials_used": false,
+        "raw_data_retained": false
+      },
+      "observations": [
+        {
+          "provider": "icims",
+          "http_status": 200,
+          "detector_status": "MATCH",
+          "evidence": [
+            "HOSTNAME"
+          ],
+          "application_supported": false,
+          "prefix_bytes": 16384,
+          "prefix_sha256": "9266fd8ae2d87521a68ee458c59d8b51af7a3d203685635c71e5bf9f7cb5fe51"
+        },
+        {
+          "provider": "oracle_taleo",
+          "http_status": 200,
+          "detector_status": "MATCH",
+          "evidence": [
+            "FORM_ACTION",
+            "HOSTNAME",
+            "URL_STRUCTURE"
+          ],
+          "application_supported": false,
+          "prefix_bytes": 16384,
+          "prefix_sha256": "b8680a9e39561a1c32c82e10185c00427584696e6d0c4bd5f0f5bfc5149d2e7d"
+        },
+        {
+          "provider": "successfactors",
+          "http_status": 200,
+          "detector_status": "MATCH",
+          "evidence": [
+            "HOSTNAME",
+            "URL_STRUCTURE"
+          ],
+          "application_supported": false,
+          "prefix_bytes": 16384,
+          "prefix_sha256": "16a9d01cf6920902d9b9132c2ab42ad3e06f1024531d07cb78be51f4b13d05b7"
+        },
+        {
+          "provider": "dayforce",
+          "http_status": 200,
+          "detector_status": "MATCH",
+          "evidence": [
+            "HOSTNAME"
+          ],
+          "application_supported": false,
+          "prefix_bytes": 16384,
+          "prefix_sha256": "cbf1955b6dc9decfd49aa72a87ea38c828de009fc85ecc72f3c1f8b47fb191da"
+        },
+        {
+          "provider": "adp_recruiting",
+          "http_status": 403,
+          "detector_status": "NOT_RECORDED"
+        },
+        {
+          "provider": "jazzhr",
+          "http_status": 200,
+          "detector_status": "MATCH",
+          "evidence": [
+            "HOSTNAME"
+          ],
+          "application_supported": false,
+          "prefix_bytes": 16384,
+          "prefix_sha256": "a504462d9daea444d6fa4d09fb02514d3ca83a0410eb289282cce8406ab2f27b"
+        },
+        {
+          "provider": "applicantpro",
+          "http_status": 200,
+          "detector_status": "MATCH",
+          "evidence": [
+            "HOSTNAME"
+          ],
+          "application_supported": false,
+          "prefix_bytes": 16384,
+          "prefix_sha256": "0b3442d457d2cb837be85f84a8b5f3f9c8abd7d84fbb21925f3867fa42f1233b"
+        },
+        {
+          "provider": "ukg",
+          "http_status": 200,
+          "detector_status": "MATCH",
+          "evidence": [
+            "HOSTNAME",
+            "SCRIPT_URL"
+          ],
+          "application_supported": false,
+          "prefix_bytes": 16384,
+          "prefix_sha256": "be246f27041d4692ee125a26712e3e795e20e50849ab79b52bae199f14eb251a"
+        },
+        {
+          "provider": "paycom",
+          "http_status": 200,
+          "detector_status": "MATCH",
+          "evidence": [
+            "HOSTNAME"
+          ],
+          "application_supported": false,
+          "prefix_bytes": 16384,
+          "prefix_sha256": "36172b6207d03a06b68a04fdefc18ccf62c710f61cb2d74763d02314fd7d368c"
+        },
+        {
+          "provider": "paylocity",
+          "http_status": 200,
+          "detector_status": "MATCH",
+          "evidence": [
+            "HOSTNAME",
+            "URL_STRUCTURE"
+          ],
+          "application_supported": false,
+          "prefix_bytes": 16384,
+          "prefix_sha256": "17d7c83a0c9ca2f48c383e9705ca813d4cd6bf39d8dbd76a32a392d33c2bdeb4"
+        }
+      ],
+      "identical_detector_provider_and_test_inputs": [
+        "services/ats_detection/detector.py",
+        "services/ats_detection/providers/adp_recruiting.py",
+        "services/ats_detection/providers/applicantpro.py",
+        "services/ats_detection/providers/dayforce.py",
+        "services/ats_detection/providers/icims.py",
+        "services/ats_detection/providers/jazzhr.py",
+        "services/ats_detection/providers/oracle_taleo.py",
+        "services/ats_detection/providers/paycom.py",
+        "services/ats_detection/providers/paylocity.py",
+        "services/ats_detection/providers/successfactors.py",
+        "services/ats_detection/providers/ukg.py",
+        "tests/unit/test_ats_detection.py",
+        "tests/unit/test_ats_detection_provider_declarations_d03_d05.py",
+        "tests/unit/test_ats_detection_provider_declarations_d06_d11.py",
+        "tests/unit/test_ats_detection_provider_declarations_d12_d21.py",
+        "tests/unit/test_ats_detection_sustain_218.py",
+        "tests/unit/test_greenhouse_lever_detection_declarations.py",
+        "tests/unit/test_neogov_detection_adapter.py"
+      ]
+    },
+    "protected_postmerge_tests": {
+      "revision": "12350c4ba56a6457f6fdf387996d36215b4c1a4d",
+      "test_count": 50,
+      "subtests": 247,
+      "skips": 0,
+      "junit_sha256": "9326F4D9388F2F1A890DF3A35312B8BB0E15EEF1747A78B4DD3C15A8FE39A94A"
+    }
+  },
+  "limitations": [
+    "The bounded public reads retain their own revision and tree. The detector, provider declarations, and focused ATS test inputs match byte for byte across that revision, the independently reviewed candidate and protected main.",
+    "ADP Recruiting returned HTTP 403. The detector did not produce a live result. D16 remains PARTIAL, and the denied request was left at one attempt.",
+    "The accepted scope is detection-only. Job inventory, application, authentication, hosted, deployment and release verification are outside this record."
+  ],
+  "submissions": "OFF"
+}
