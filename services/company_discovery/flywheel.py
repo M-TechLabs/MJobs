@@ -93,6 +93,26 @@ def _origin(value):
         return None
 
 
+def _web_search_origin(search_context, fetched_url):
+    """Keep only the selected public site's origin after same-origin corroboration."""
+    if search_context is None or not _same_origin(getattr(search_context, "url", None), fetched_url):
+        return None
+    try:
+        selected = urlsplit(str(search_context.url))
+        fetched = urlsplit(str(fetched_url))
+        if (selected.scheme.casefold() != "https" or fetched.scheme.casefold() != "https"
+                or selected.port not in (None, 443) or fetched.port not in (None, 443)
+                or not selected.hostname or not fetched.hostname):
+            return None
+        host = selected.hostname.encode("idna").decode("ascii").casefold().rstrip(".")
+        fetched_host = fetched.hostname.encode("idna").decode("ascii").casefold().rstrip(".")
+        if host != fetched_host or not normalize_domain(host):
+            return None
+        return {"kind": "WEB_SEARCH", "site": f"https://{host}"}
+    except (UnicodeError, ValueError):
+        return None
+
+
 def _sitemap_career_candidates(homepage, client, check):
     """Read a bounded same-origin sitemap chain and return career URL candidates."""
     homepage_url = str(homepage.url)
@@ -781,15 +801,19 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                     "CANDIDATE_DOMAIN_UNVERIFIED",
                     ["homepage supplied for bounded career discovery"],
                 )
+            source_audit = {
+                "company_source_id": source_record["id"],
+                "discovery_method": ("SAME_ORIGIN_STRUCTURED_HTML" if feed["strategy"] == "PUBLIC_HTML"
+                                     else "SAME_ORIGIN_MACHINE_READABLE_FEED"),
+                "careers_url": str(careers.url), "endpoint": feed["url"],
+                "collection_strategy": feed["strategy"], "jobs_enumerated": len(feed_jobs),
+                "jobs_imported": jobs_imported,
+            }
+            search_origin = _web_search_origin(search_context, homepage.url)
+            if search_origin is not None:
+                source_audit["web_search_origin"] = search_origin
             with store.engine.begin() as connection:
-                store._audit(connection, resolved["company_id"], "COMPANY_SOURCE_DISCOVERED", {
-                    "company_source_id": source_record["id"],
-                    "discovery_method": ("SAME_ORIGIN_STRUCTURED_HTML" if feed["strategy"] == "PUBLIC_HTML"
-                                         else "SAME_ORIGIN_MACHINE_READABLE_FEED"),
-                    "careers_url": str(careers.url), "endpoint": feed["url"],
-                    "collection_strategy": feed["strategy"], "jobs_enumerated": len(feed_jobs),
-                    "jobs_imported": jobs_imported,
-                })
+                store._audit(connection, resolved["company_id"], "COMPANY_SOURCE_DISCOVERED", source_audit)
             result = {
                 "company": resolved, "company_source_id": source_record["id"],
                 "provider": source_provider, "tenant": source_tenant,
@@ -828,7 +852,8 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 enrollment_guard=enrollment_guard, preserve_source_id=preserve_source_id,
                 identity_confirmation=identity_confirmation, provider=enrollment_provider,
                 native_apply_proof=native_apply_proof,
-                native_apply_authorization=initial_authorization if native_apply_proof else None)
+                native_apply_authorization=initial_authorization if native_apply_proof else None,
+                web_search_origin=_web_search_origin(search_context, homepage.url))
         raise (ValueError if fixture else PublicFetchError)("COMPANY_ATS_ENUMERATION_UNSUPPORTED")
     check()
     payload = bounded_get(client, endpoint, str(careers.url)).json()

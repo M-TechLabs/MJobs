@@ -10,6 +10,7 @@ from packages.persistence.store import now
 from services.ats_detection.board_links import greenhouse_board_tenants, lever_board_tenants
 from services.company_discovery.public_client import PublicFetchError
 from services.company_discovery.public_resolution import resolve_public_company
+from services.company_discovery.domains import normalize_domain
 from services.company_discovery.sources import register_ats_tenant, upsert_company_job_source
 from services.company_discovery.source_host_locks import lock_company_source_hosts
 from services.company_discovery.requests import (
@@ -34,6 +35,28 @@ def _endpoint(tenant, provider='greenhouse'):
         from services.discovery.sources.lever import endpoint
         return endpoint(tenant)
     return 'https://boards-api.greenhouse.io/v1/boards/' + tenant_identifier(tenant) + '/jobs'
+
+
+def _validated_web_search_origin(value, career_url):
+    if type(value) is not dict or set(value) != {'kind', 'site'} or value.get('kind') != 'WEB_SEARCH':
+        return None
+    site = value.get('site')
+    if type(site) is not str:
+        return None
+    try:
+        parsed = urlsplit(site)
+        career = urlsplit(str(career_url))
+        if (parsed.scheme != 'https' or parsed.username is not None or parsed.password is not None
+                or parsed.path or parsed.query or parsed.fragment or parsed.port not in (None, 443)
+                or not parsed.hostname or career.scheme != 'https' or not career.hostname):
+            return None
+        host = parsed.hostname.encode('idna').decode('ascii').casefold().rstrip('.')
+        career_host = career.hostname.encode('idna').decode('ascii').casefold().rstrip('.')
+        if (host != career_host or site != 'https://' + host or not normalize_domain(host)):
+            return None
+        return {'kind': 'WEB_SEARCH', 'site': 'https://' + host}
+    except (UnicodeError, ValueError):
+        return None
 
 
 def _owner_clause(provider, tenant):
@@ -310,7 +333,8 @@ def _retained_native_inventory(store, collector_id, source_id, authorization, en
 def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_id,
                       profile_version=None, check, enrollment_guard=None, preserve_source_id=None,
                       identity_confirmation=None, provider='greenhouse', native_apply_proof=None,
-                      native_apply_authorization=None, aggregator_bootstrap_authorization=None, collection_operation=None):
+                      native_apply_authorization=None, aggregator_bootstrap_authorization=None, collection_operation=None,
+                      web_search_origin=None):
     """Enroll once, then use the normal bounded collector, normalization and dedupe."""
     from services.discovery.sources.collect import configure_source, collect_source
 
@@ -419,6 +443,10 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
             'careers_url': career_url, 'endpoint': endpoint,
             'discovery_method': 'USER_CONFIRMED_ATS_BOARD' if identity_confirmation else 'VERIFIED_OFFICIAL_ATS_BOARD',
             'independent_verification': not bool(identity_confirmation), 'collection_strategy': 'API'}
+        if aggregator_bootstrap_authorization is None:
+            verified_search_origin = _validated_web_search_origin(web_search_origin, career_url)
+            if verified_search_origin is not None:
+                source_audit['web_search_origin'] = verified_search_origin
         if aggregator_bootstrap_authorization is not None:
             envelope = aggregator_bootstrap_authorization['aggregator_bootstrap_envelope']
             source_audit.update(

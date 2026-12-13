@@ -35,6 +35,19 @@ class CompanyDiscoveryTests(unittest.TestCase):
         self.store.engine.dispose()
         self.temp.cleanup()
 
+    def _personal_origin_store(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        url = f"sqlite:///{(Path(directory.name) / 'origin.db').as_posix()}"
+        store = Store(url)
+        self.addCleanup(store.engine.dispose)
+        store.migrate()
+        store.bind_workspace_mode("PERSONAL")
+        store.save_profile(PROFILE)
+        store.save_profile({**PROFILE, "id": "unassociated-profile", "name": "Other Fixture",
+                            "email": "other@example.test"})
+        return store, url
+
     def test_resolver_returns_identity_confidence_and_evidence(self):
         candidate = {
             "company_name": "Example Systems Inc.",
@@ -596,6 +609,229 @@ class CompanyDiscoveryTests(unittest.TestCase):
                                          FixtureTransport(), search_provider=SearchProvider())
         self.assertEqual(result["provider"], "mock-ats")
         self.assertEqual(result["jobs_enumerated"], 0)
+
+    def test_search_site_origin_is_bound_to_successful_source_and_profile_view(self):
+        from types import SimpleNamespace
+        from services.company_discovery.flywheel import discover_company_source
+
+        selected_url = "https://employer.example/company?search-secret=1#ignored"
+        origin = "https://employer.example"
+        pages = {
+            selected_url: SimpleNamespace(url=selected_url, text=
+                '<h1>Employer Example</h1><a href="/careers">Careers</a>'),
+            origin + "/careers": SimpleNamespace(url=origin + "/careers", text=
+                '<link rel="alternate" type="application/rss+xml" href="/careers/jobs.xml">'),
+            origin + "/careers/jobs.xml": SimpleNamespace(url=origin + "/careers/jobs.xml", text=
+                "<rss><channel></channel></rss>"),
+        }
+
+        class SearchProvider:
+            provider_id = "untrusted-provider-label"
+
+            def search(self, query, *, limit):
+                return [{"url": selected_url, "title": "private title", "snippet": "private snippet"}]
+
+        class MockPublicTransport:
+            bounded_redirects = True
+            fixture_only = False
+
+            def __init__(self):
+                self.requests = []
+
+            def allowed(self, url):
+                from urllib.parse import urlsplit
+                parsed = urlsplit(url)
+                return parsed.scheme == "https" and parsed.hostname == "employer.example"
+
+            def get(self, url):
+                self.requests.append(url)
+                return pages[url]
+
+        client = MockPublicTransport()
+        company = {"company_id": "search-origin-company", "name": "Employer Example",
+                   "domain": "employer.example", "is_new": False, "confidence": 0.99,
+                   "evidence": ["VERIFIED_DOMAIN_MATCH"]}
+        store, personal_url = self._personal_origin_store()
+        synthetic_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+        with patch("services.company_discovery.flywheel.resolve_public_company", return_value=company), \
+                patch("services.company_discovery.fetch_policy.socket.getaddrinfo", return_value=synthetic_dns):
+            result = discover_company_source(store, {"company_name": "Employer Example"},
+                                             client, search_provider=SearchProvider(), profile_id="fixture")
+        self.assertEqual(result["provider"], "rss")
+        self.assertEqual(client.requests, [selected_url, origin + "/careers", origin + "/careers/jobs.xml"])
+        with store.engine.begin() as connection:
+            store._audit(connection, "fixture", "COMPANY_DISCOVERED", {
+                "company_id": company["company_id"],
+            })
+            # A pre-feature source receipt remains unattributed when the field is absent.
+            store._audit(connection, company["company_id"], "COMPANY_SOURCE_DISCOVERED", {
+                "company_source_id": result["company_source_id"], "legacy": True,
+            })
+        store.engine.dispose()
+        reopened = Store(personal_url)
+        self.addCleanup(lambda: reopened.engine.dispose())
+        reopened.bind_workspace_mode("PERSONAL")
+        with TestClient(create_app(reopened, origin, self.root,
+                                   "redis://127.0.0.1:1/0", operation_mode="PERSONAL")) as api:
+            response = api.get("/company-sources/view", params={"profile_id": "fixture"})
+            other_profile = api.get("/company-sources/view", params={"profile_id": "unassociated-profile"})
+        self.assertEqual(response.status_code, 200)
+        source_view = next(row for row in response.json()["company_sources"]
+                           if row["id"] == result["company_source_id"])
+        details = source_view["provenance"]["events"]
+        source_event = next(item for item in details if item["action"] == "COMPANY_SOURCE_DISCOVERED"
+                            and item["details"].get("company_source_id") == result["company_source_id"]
+                            and item["details"].get("jobs_imported") is not None)
+        self.assertEqual(source_event["details"]["web_search_origin"], {
+            "kind": "WEB_SEARCH", "site": origin,
+        })
+        legacy_event = next(item for item in details if item["action"] == "COMPANY_SOURCE_DISCOVERED"
+                            and "jobs_imported" not in item["details"])
+        self.assertNotIn("web_search_origin", legacy_event["details"])
+        serialized = str(details)
+        for excluded in ("untrusted-provider-label", "private title", "private snippet",
+                         "search-secret", "#ignored", selected_url):
+            self.assertNotIn(excluded, serialized)
+        other_source = next(row for row in other_profile.json()["company_sources"]
+                            if row["id"] == result["company_source_id"])
+        self.assertFalse(other_source["profile_company_associated"])
+        self.assertNotIn("web_search_origin", str(other_source["provenance"]["events"]))
+
+    def test_mismatched_search_response_never_creates_source_origin(self):
+        from types import SimpleNamespace
+        from services.company_discovery.flywheel import discover_company_source
+
+        requested = "https://employer.example/company"
+
+        class SearchProvider:
+            provider_id = "synthetic-search"
+
+            def search(self, query, *, limit):
+                return [{"url": requested, "title": "Employer careers"}]
+
+        class MismatchedTransport:
+            bounded_redirects = True
+            fixture_only = True
+
+            def allowed(self, url):
+                return True
+
+            def get(self, url):
+                return SimpleNamespace(url="https://other.example/company", text="Employer Example careers")
+
+        with self.assertRaisesRegex(ValueError, "COMPANY_OFFICIAL_WEBSITE_NOT_FOUND"):
+            discover_company_source(self.store, {"company_name": "Employer Example"},
+                                    MismatchedTransport(), search_provider=SearchProvider())
+        with self.store.engine.connect() as connection:
+            events = [dict(row) for row in connection.execute(select(m.audit)).mappings().all()]
+        self.assertTrue(any(row["action"] == "COMPANY_SEARCH_REVIEW" for row in events))
+        self.assertFalse(any(row["action"] == "COMPANY_SOURCE_DISCOVERED"
+                             and row["payload"].get("web_search_origin") for row in events))
+
+    def test_search_site_origin_survives_normal_greenhouse_enrollment(self):
+        from types import SimpleNamespace
+        from services.company_discovery.flywheel import discover_company_source
+
+        selected_url = "https://employer.example/home?private-query=1"
+        origin = "https://employer.example"
+        pages = {
+            selected_url: SimpleNamespace(url=selected_url, text=
+                '<h1>Employer Example</h1><a href="/careers">Careers</a>'),
+            origin + "/careers": SimpleNamespace(url=origin + "/careers", text=
+                '<h1>Employer Example Careers</h1><script src="https://boards.greenhouse.io/embed/job_board/js?for=employer"></script>'),
+        }
+
+        class SearchProvider:
+            provider_id = "private-provider-label"
+
+            def search(self, query, *, limit):
+                return [{"url": selected_url, "title": "private ATS title", "snippet": "private ATS snippet"}]
+
+        class MockPublicTransport:
+            bounded_redirects = True
+            fixture_only = False
+
+            def __init__(self):
+                self.requests = []
+
+            def allowed(self, url):
+                from urllib.parse import urlsplit
+                parsed = urlsplit(url)
+                return parsed.scheme == "https" and parsed.hostname in {
+                    "employer.example", "boards.greenhouse.io",
+                }
+
+            def get(self, url):
+                self.requests.append(url)
+                return pages[url]
+
+        client = MockPublicTransport()
+        store, personal_url = self._personal_origin_store()
+        company_id = identity("public-company-origin", origin)
+        with store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": company_id, "name": "Canonical Provider Holdings", "domain": "",
+            })
+        from services.company_discovery.domains import record_company_domain
+        record_company_domain(store, company_id, origin, "VERIFIED_EXISTING_DOMAIN",
+                              ["synthetic independently verified employer domain"])
+        synthetic_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+        with patch("services.company_discovery.fetch_policy.socket.getaddrinfo", return_value=synthetic_dns), \
+                patch("services.discovery.sources.collect.collect_source", return_value={"jobs_seen": 0}) as collect:
+            result = discover_company_source(store, {"company_name": "Employer Example"},
+                                             client, search_provider=SearchProvider(), profile_id="fixture")
+        self.assertEqual(result["provider"], "greenhouse")
+        self.assertEqual(result["tenant"], "employer")
+        self.assertEqual(result["endpoint"],
+                         "https://boards-api.greenhouse.io/v1/boards/employer/jobs")
+        self.assertEqual(result["jobs_enumerated"], 0)
+        self.assertEqual(result["jobs_imported"], 0)
+        collect.assert_called_once()
+        self.assertEqual(client.requests, [selected_url, origin + "/careers"])
+        from services.company_discovery.ats_enrollment import bound_company_source
+        with store.engine.begin() as connection:
+            persisted_source = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == result["company_source_id"])).mappings().one())
+            collector = dict(connection.execute(select(m.job_sources).where(
+                m.job_sources.c.id == persisted_source["collector_source_id"])).mappings().one())
+            bound = bound_company_source(store, connection, collector, lock=True)
+        self.assertEqual(persisted_source["company_id"], company_id)
+        self.assertEqual(persisted_source["provider"], "greenhouse")
+        self.assertEqual(persisted_source["tenant"], "employer")
+        self.assertEqual(persisted_source["endpoint"], result["endpoint"])
+        self.assertEqual(persisted_source["collection_strategy"], "API")
+        self.assertTrue(persisted_source["enabled"])
+        self.assertTrue(persisted_source["discovered_automatically"])
+        self.assertEqual(collector["id"], persisted_source["collector_source_id"])
+        self.assertEqual(bound["id"], persisted_source["id"])
+        with store.engine.begin() as connection:
+            store._audit(connection, "fixture", "COMPANY_DISCOVERED", {
+                "company_id": company_id,
+            })
+        store.engine.dispose()
+        reopened = Store(personal_url)
+        self.addCleanup(lambda: reopened.engine.dispose())
+        reopened.bind_workspace_mode("PERSONAL")
+        with TestClient(create_app(reopened, origin, self.root,
+                                   "redis://127.0.0.1:1/0", operation_mode="PERSONAL")) as api:
+            response = api.get("/company-sources/view", params={"profile_id": "fixture"})
+            other_profile = api.get("/company-sources/view", params={"profile_id": "unassociated-profile"})
+        self.assertEqual(response.status_code, 200)
+        source = next(row for row in response.json()["company_sources"]
+                      if row["id"] == result["company_source_id"])
+        event = next(item for item in source["provenance"]["events"]
+                     if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+        self.assertEqual(event["details"]["web_search_origin"], {
+            "kind": "WEB_SEARCH", "site": origin,
+        })
+        serialized = str(response.json())
+        for excluded in ("private-provider-label", "private-query", "private ATS title",
+                         "private ATS snippet", selected_url):
+            self.assertNotIn(excluded, serialized)
+        other_source = next(row for row in other_profile.json()["company_sources"]
+                            if row["id"] == result["company_source_id"])
+        self.assertFalse(other_source["profile_company_associated"])
+        self.assertNotIn("web_search_origin", str(other_source["provenance"]["events"]))
 
     def test_custom_domain_ats_detection_is_audited_without_claiming_application_support(self):
         from types import SimpleNamespace
