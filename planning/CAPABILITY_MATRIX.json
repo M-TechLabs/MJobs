@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T13:18:03Z",
+  "timestamp": "2026-12-13T13:23:29Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -331,9 +331,10 @@
         "docs/evidence/2026-11-02-pro-boundaries/criteria.json",
         "docs/evidence/2026-11-02-pro-boundaries/pr890-protected-merge.json",
         "docs/evidence/2026-11-02-pro-boundaries/deployment.json",
-        "docs/evidence/2026-11-02-pro-boundaries/full-readiness.json"
+        "docs/evidence/2026-11-02-pro-boundaries/full-readiness.json",
+        "docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json"
       ],
-      "note": "Historical checkpoint: Four supported adapters expose bounded collection policies through the API/UI. HTML source structure and raw provenance survive document preparation. Greenhouse live read-only collection/preparation verified; other provider live evidence and broader strategy ladder remain incomplete. Current verified campaign closeout: Current campaign PR665 verifies strict canonical Remotive HTTPS origin/default port, invalid/lookalike/userinfo refusal, raw job preservation, durable collection/API/readback and rendered link safety. PUBLIC_JSON and MANUAL_ONLY preserved; broader strategy-ladder parent remains PARTIAL, no whole-parent approval or live-provider run claimed. Protected merged PR718 (c794d70c -> a7b33753) binds feed imports to persisted collection strategy initially and under lock, preserving disabled-source deliberate one-time import; exact employer-bound route evidence and qualified local/hosted checks are recorded in docs/evidence/2026-10-17-merged-saved-filter-employer-identity.json. Full source-strategy ladder and live provider breadth remain PARTIAL.\n\n2026-11-02 Pro boundaries, protected source e67c5dfcb14bfb126a93170819e2f5bd875665ec: Additional verified PARTIAL slice: typed adapter strategy/capability admission before egress and durable policy revalidation before import; detached fixed errors; preservation of newer provider backoff; and independently corroborated same-origin job-feed fallback when no supported official ATS API applies. News-only feeds, ambiguous ATS matches, cross-origin feeds, denial and rate limits do not silently fall through. Protected source PR890 is deployed; complete preference-ladder and desired-provider breadth remain incomplete.",
+      "note": "Protected #1332 verifies direct gone-feed structured HTML fallback and guarded denial controls. Wider source strategy remains open.",
       "priority": "P1",
       "area": "core_search_model",
       "category": "major-feature"
@@ -2218,9 +2219,10 @@
         "docs/evidence/2026-11-03-webpro-642e4b-resume-upload-privacy/hosted-unit-failure-9be83aa0.json",
         "docs/evidence/2026-11-03-webpro-642e4b-restored-upload-permissions/evidence-manifest.json",
         "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
-        "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json"
+        "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json",
+        "docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json"
       ],
-      "note": "Protected #1306 and #1316 establish this Windows document storage and verified preparation/export boundary. Wider PII handling remains open.",
+      "note": "Protected #1328 verifies private Windows browser profile directories through native fixtures and the ordinary disposable persistent Chromium path. Legacy files and broader PII remain open.",
       "priority": "P1",
       "area": "orchestration_data_security",
       "category": "major-feature"
@@ -2669,9 +2671,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-09-30-user-testing.md",
-        "docs/evidence/2026-12-06-real-time-operation-progress.json"
+        "docs/evidence/2026-12-06-real-time-operation-progress.json",
+        "docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json"
       ],
-      "note": "Source 2629915aa639288b271ce0d8215db1f245a75c7c adds profile-scoped operation progress SSE with a bounded safe snapshot and a live browser update. API 9, operation unit/lifecycle 12 plus 34 subtests, browser 1, web 1299, build, and validators passed (docs/evidence/2026-12-06-real-time-operation-progress.json). UI falls back to GET with 2s active and 30s idle intervals. Overall remains PARTIAL: broader source/UI/document/product clauses and hosted verification remain open.",
+      "note": "Protected #1329 verifies the configured-source worker's first progress marker and safety fences. Broader worker-to-browser progress coverage remains open.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
