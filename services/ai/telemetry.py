@@ -16,7 +16,13 @@ from math import isfinite
 import threading
 import time
 import re
+from uuid import uuid4
 from typing import Generator, Literal, Mapping, TypedDict
+
+from services.ai.shared_admission import (
+    AdmissionLimitScope, SharedAdmissionAuthority, SharedAdmissionLease,
+    SharedAdmissionRejected, SharedAdmissionUnavailableError,
+)
 
 
 MODEL_PRICING_PER_MILLION: dict[str, tuple[float, float]] = {
@@ -80,6 +86,13 @@ class AIAdmissionObserverError(RuntimeError):
 
     def __init__(self) -> None:
         super().__init__("AI_ADMISSION_OBSERVER_UNAVAILABLE")
+
+
+class AISharedAdmissionUnavailableError(RuntimeError):
+    """Shared admission was required but could not be proven available."""
+
+    def __init__(self) -> None:
+        super().__init__("AI_SHARED_ADMISSION_UNAVAILABLE")
 
 
 class AIConcurrencyLimitError(RuntimeError):
@@ -188,6 +201,9 @@ class LLMTelemetryEngine:
         budget_warning_threshold: float = 0.8,
         task_budget_ceilings_usd: Mapping[str, float] | None = None,
         provider_budget_ceilings_usd: Mapping[str, float] | None = None,
+        shared_admission: SharedAdmissionAuthority | None = None,
+        shared_admission_required: bool = False,
+        workspace_id: str = "workspace",
     ) -> None:
         self.global_concurrency_limit = max(1, int(global_concurrency_limit))
         self.provider_concurrency_limits = {
@@ -208,6 +224,13 @@ class LLMTelemetryEngine:
         self.budget_warning_threshold = budget_warning_threshold
         self.task_budget_ceilings_usd = self._validated_budgets(task_budget_ceilings_usd or {})
         self.provider_budget_ceilings_usd = self._validated_budgets(provider_budget_ceilings_usd or {})
+        if type(shared_admission_required) is not bool:
+            raise ValueError("Invalid shared AI admission setting")
+        if not isinstance(workspace_id, str) or not workspace_id.strip() or len(workspace_id) > 128:
+            raise ValueError("Invalid shared AI admission setting")
+        self.shared_admission = shared_admission
+        self.shared_admission_required = shared_admission_required
+        self.workspace_id = workspace_id.strip()
 
         self._lock = threading.Lock()
         self._active_global: int = 0
@@ -283,6 +306,16 @@ class LLMTelemetryEngine:
         """
         p_norm = provider.casefold().strip()
         deadline = time.monotonic() + timeout_seconds
+        if self.shared_admission_required and self.shared_admission is None:
+            raise AISharedAdmissionUnavailableError()
+        if self.shared_admission is not None and (
+            self.budget_ceiling_usd is not None
+            or self.task_budget_ceilings_usd
+            or self.provider_budget_ceilings_usd
+        ):
+            # Spend is still recorded per engine; a shared slot is not a shared
+            # spend ledger, so local ceilings cannot authorize a cross-process call.
+            raise AISharedAdmissionUnavailableError()
 
         def check_cancellation() -> None:
             if cancellation_event is None:
@@ -295,6 +328,7 @@ class LLMTelemetryEngine:
                 raise AIAdmissionCancelledError()
 
         acquired = False
+        shared_lease: SharedAdmissionLease | None = None
         try:
             check_cancellation()
             with self._lock:
@@ -342,6 +376,48 @@ class LLMTelemetryEngine:
                         acquired = True
 
                 if acquired:
+                    if self.shared_admission is not None:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        try:
+                            shared_lease = self.shared_admission.acquire(
+                                workspace_id=self.workspace_id,
+                                provider=p_norm,
+                                owner_token=uuid4().hex,
+                                timeout_seconds=remaining,
+                                # The transport is bounded by this same call budget;
+                                # grace permits orderly cleanup while crashes still expire.
+                                lease_seconds=max(1.0, remaining + 5.0),
+                                limits=(
+                                    AdmissionLimitScope(
+                                        "workspace", self.global_concurrency_limit,
+                                        self.global_request_rate_limit,
+                                    ),
+                                    AdmissionLimitScope(
+                                        "provider",
+                                        self.provider_concurrency_limits.get(
+                                            p_norm, self.global_concurrency_limit
+                                        ),
+                                        self.provider_request_rate_limits.get(p_norm),
+                                    ),
+                                ),
+                                rate_window_seconds=self.rate_window_seconds,
+                                cancellation_event=cancellation_event,
+                            )
+                            self._rate_reservation.shared_lease = shared_lease
+                        except SharedAdmissionUnavailableError:
+                            raise AISharedAdmissionUnavailableError() from None
+                        except SharedAdmissionRejected as error:
+                            if error.kind == "rate":
+                                raise AIRequestRateLimitError(provider, error.limit) from None
+                            raise AIConcurrencyLimitError(
+                                "Shared provider concurrency limit reached.", provider,
+                                error.current, error.limit,
+                            ) from None
+                        except Exception:
+                            # Required shared admission can never degrade to local-only.
+                            raise AISharedAdmissionUnavailableError() from None
                     # Reservation cleanup already covers observer exceptions,
                     # cancellation, deadline expiry, and the caller's body.
                     check_cancellation()
@@ -365,6 +441,13 @@ class LLMTelemetryEngine:
             )
         finally:
             if acquired:
+                if shared_lease is not None:
+                    try:
+                        shared_lease.release()
+                    except Exception:
+                        # A lost release is recovered by the authority's lease expiry.
+                        # Do not hide a provider result or its original failure.
+                        pass
                 with self._lock:
                     if getattr(self._rate_reservation, "pending", False):
                         self._global_rate_reserved = max(0, self._global_rate_reserved - 1)
@@ -372,12 +455,20 @@ class LLMTelemetryEngine:
                         self._rate_reservation.pending = False
                     self._active_global = max(0, self._active_global - 1)
                     self._active_by_provider[p_norm] = max(0, self._active_by_provider.get(p_norm, 1) - 1)
+                    self._rate_reservation.shared_lease = None
 
     def mark_request_sent(self) -> None:
         """Commit an admitted rate reservation immediately before transport dispatch."""
         if not getattr(self._rate_reservation, "pending", False):
             return
         provider = self._rate_reservation.provider
+        lease = getattr(self._rate_reservation, "shared_lease", None)
+        if lease is not None:
+            try:
+                lease.mark_dispatched()
+            except Exception:
+                # Never dispatch when shared rate-token commit cannot be proven.
+                raise AISharedAdmissionUnavailableError() from None
         with self._lock:
             now = time.monotonic()
             if now - self._rate_window_started >= self.rate_window_seconds:
@@ -389,6 +480,7 @@ class LLMTelemetryEngine:
             self._global_rate_count += 1
             self._provider_rate_counts[provider] = self._provider_rate_counts.get(provider, 0) + 1
             self._rate_reservation.pending = False
+            self._rate_reservation.shared_lease = None
 
     def record_attempt(
         self,

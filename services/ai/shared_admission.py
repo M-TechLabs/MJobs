@@ -1,0 +1,82 @@
+"""Injected contract for cross-process provider admission.
+
+This module intentionally contains no database, Redis, or network client. The
+integration owner supplies an authority backed by the existing workspace
+database; process-local operation remains the default until that wiring exists.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal, Protocol
+
+
+class SharedAdmissionUnavailableError(RuntimeError):
+    """The shared authority cannot safely make an admission decision."""
+
+    def __init__(self) -> None:
+        super().__init__("AI_SHARED_ADMISSION_UNAVAILABLE")
+
+
+class SharedAdmissionRejected(RuntimeError):
+    """A shared concurrency or rate limit rejected an admission attempt."""
+
+    def __init__(self, kind: str, limit: int, current: int = 0) -> None:
+        if kind not in {"concurrency", "rate"} or type(limit) is not int or limit < 1:
+            raise ValueError("Invalid shared admission rejection")
+        self.kind = kind
+        self.limit = limit
+        self.current = max(0, int(current))
+        super().__init__("AI_SHARED_ADMISSION_LIMIT")
+
+
+@dataclass(frozen=True)
+class AdmissionLimitScope:
+    """One independently bounded dimension of a shared admission transaction."""
+
+    name: Literal["workspace", "provider"]
+    concurrency_limit: int
+    request_rate_limit: int | None
+
+    def __post_init__(self) -> None:
+        if (self.name not in {"workspace", "provider"}
+                or type(self.concurrency_limit) is not int or self.concurrency_limit < 1
+                or (self.request_rate_limit is not None
+                    and (type(self.request_rate_limit) is not int or self.request_rate_limit < 1))):
+            raise ValueError("Invalid shared admission scope")
+
+
+class SharedAdmissionLease(Protocol):
+    """Owner-fenced reservation spanning one provider transport attempt."""
+
+    def mark_dispatched(self) -> None:
+        """Commit the rate token immediately before sending the request."""
+        ...
+
+    def release(self) -> None:
+        """Release concurrency and any uncommitted rate token for this owner."""
+        ...
+
+
+class SharedAdmissionAuthority(Protocol):
+    """Atomic shared limiter authority supplied by runtime wiring."""
+
+    def acquire(
+        self,
+        *,
+        workspace_id: str,
+        provider: str,
+        owner_token: str,
+        timeout_seconds: float,
+        lease_seconds: float,
+        limits: tuple[AdmissionLimitScope, ...],
+        rate_window_seconds: float,
+        cancellation_event: object | None,
+    ) -> SharedAdmissionLease:
+        """Atomically reserve one slot and rate token, or raise on refusal.
+
+        The authority must atomically reserve both workspace-global and
+        provider-specific scopes, use its own clock (monotonic clocks are not
+        shared between processes), enforce timeout/cancellation, expire
+        dead-owner leases, and reject stale owner-token release/dispatch.
+        """
+        ...
