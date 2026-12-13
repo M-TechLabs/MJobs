@@ -1,6 +1,9 @@
 """Complete declarations without widening source authorization or calling providers."""
 from copy import deepcopy
+import json
+import os
 import unittest
+from unittest.mock import patch
 
 from services.company_discovery.capabilities import company_source_capabilities, feed_capabilities
 from services.discovery.sources.contract import CollectionStrategy, SourceCapabilities, SourceCapability
@@ -37,14 +40,16 @@ class CompanySourceCapabilityTests(unittest.TestCase):
         providers = set(DEFAULT_SOURCE_ADAPTER_REGISTRY.providers())
         self.assertEqual(providers, {
             "greenhouse", "lever", "remotive", "remoteok", "wwr", "arbeitnow", "usajobs", "testedrecruits",
-            "yubhub",
+            "yubhub", "browser",
         })
         for provider in sorted(providers):
             with self.subTest(provider=provider):
                 tenant = ("default" if provider in {"arbeitnow", "usajobs", "yubhub"} else
                           "global:acme" if provider == "lever" else
                           "7/acme-company" if provider == "testedrecruits" else "acme")
-                declaration = source_adapter({"provider": provider, "tenant": tenant}).capabilities().as_dict()
+                origins = json.dumps({"acme": "http://127.0.0.1:8765"})
+                with patch.dict(os.environ, {"MJOBS_BROWSER_COLLECTION_ORIGINS": origins}):
+                    declaration = source_adapter({"provider": provider, "tenant": tenant}).capabilities().as_dict()
                 collector = dict(id="collector", provider=provider, tenant=tenant, enabled=False,
                                  strategy=declaration["strategy"], capabilities=declaration)
                 source = dict(provider=provider, tenant=tenant, collector_source_id="collector",
@@ -54,6 +59,16 @@ class CompanySourceCapabilityTests(unittest.TestCase):
                 self.assertEqual(actual, declaration)
                 if provider in {"wwr", "arbeitnow", "usajobs", "yubhub"}:
                     self.assertFalse(actual["salary"])
+                if provider == "browser":
+                    self.assertEqual(actual["strategy"], "BROWSER")
+                    self.assertEqual(actual["capabilities"], ["DISCOVERY"])
+                    self.assertTrue(actual["discovery"])
+                    self.assertFalse(actual["job_detail"])
+                    self.assertFalse(actual["salary"])
+                    self.assertFalse(actual["remote_metadata"])
+                    self.assertFalse(actual["application_redirect"])
+                    self.assertFalse(actual["direct_application"])
+                    self.assertFalse(actual["application_status"])
 
     def test_malformed_or_mismatched_link_never_falls_back_to_generic_feed_support(self):
         source = dict(provider="rss", tenant="legacy", collector_source_id="collector",

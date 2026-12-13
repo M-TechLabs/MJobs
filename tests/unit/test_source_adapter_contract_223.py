@@ -1,18 +1,23 @@
 """Registry-wide read-only source contracts for MJ-REQ-222.
 
 All responses are in-memory fixtures. No public request or provider call is made.
-The same assertions exercise every built-in adapter, including optional-field
-absence and explicit errors for missing required identity.
+HTTP-transport adapters use in-memory transport fixtures. The browser adapter
+has a separately scoped synthetic normalization fixture and no network or
+browser construction. Both paths exercise capability and identity contracts.
 """
 from copy import deepcopy
 from datetime import datetime
+import json
+import os
 from urllib.parse import urlsplit
+from unittest.mock import patch
 from xml.sax.saxutils import escape
 
 import httpx
 import pytest
 
 from services.discovery.sources.errors import SourceError
+from services.discovery.sources.contract import CollectionStrategy, SourceCapability
 from services.discovery.sources.registry import (
     DEFAULT_SOURCE_ADAPTER_REGISTRY,
     source_adapter,
@@ -66,6 +71,8 @@ MINIMAL_FIELDS = {
     'wwr': ('title', 'guid'),
     'yubhub': ('id', 'company', 'title', 'source_url'),
 }
+HTTP_TRANSPORT_FIXTURE_PROVIDERS = frozenset(FIXTURES)
+BROWSER_SOURCE_PROVIDERS = frozenset({"browser"})
 
 
 def adapter(provider, requests):
@@ -111,8 +118,65 @@ def adapter(provider, requests):
     return result
 
 
-def test_contract_fixture_covers_every_builtin_source_adapter():
-    assert set(FIXTURES) == set(DEFAULT_SOURCE_ADAPTER_REGISTRY.providers())
+def test_contract_inventory_distinguishes_http_and_browser_adapters():
+    assert set(FIXTURES) == HTTP_TRANSPORT_FIXTURE_PROVIDERS
+    assert set(FIXTURES) == set(DEFAULT_SOURCE_ADAPTER_REGISTRY.providers()) - BROWSER_SOURCE_PROVIDERS
+    assert set(FIXTURES) | BROWSER_SOURCE_PROVIDERS == set(DEFAULT_SOURCE_ADAPTER_REGISTRY.providers())
+
+
+def test_browser_synthetic_normalization_contract_uses_configured_registry():
+    origins = json.dumps({"acme": "http://127.0.0.1:8765"})
+    raw = {
+        "id": "browser-job-101",
+        "position": "<b>Platform Engineer</b>",
+        "company": "<span>Acme</span>",
+        "description": "<p>Build Python systems.</p><script>privateAttack()</script>",
+        "location": "<span>Remote, United States</span>",
+        "url": "http://127.0.0.1:8765/jobs/browser-job-101",
+    }
+
+    with patch.dict(os.environ, {"MJOBS_BROWSER_COLLECTION_ORIGINS": origins}):
+        first = source_adapter({"provider": "browser", "tenant": "acme"})
+        second = source_adapter({"provider": "browser", "tenant": "acme"})
+        first_job = first.normalize(deepcopy(raw))
+        second_job = second.normalize(deepcopy(raw))
+
+        declaration = first.capabilities()
+        assert declaration.strategy == CollectionStrategy.BROWSER
+        assert declaration.features == frozenset({SourceCapability.DISCOVERY})
+        assert declaration.as_dict()["capabilities"] == ["DISCOVERY"]
+        assert not declaration.supports(SourceCapability.JOB_DETAIL)
+        assert not declaration.supports(SourceCapability.DIRECT_APPLICATION)
+        assert not declaration.supports(SourceCapability.APPLICATION_STATUS)
+
+    assert first_job == second_job
+    assert first_job["requisition"] == "browser-job-101"
+    assert first_job["title"] == "Platform Engineer"
+    assert "Build Python systems." in first_job["description"]
+    assert "<p>" not in first_job["description"]
+    assert "<script>" not in first_job["description"]
+    assert "privateAttack" not in first_job["description"]
+    assert first_job["location"] == "Remote, United States"
+    assert first_job["skills"] == []
+    assert first_job["remote_type"] == "UNKNOWN"
+    assert first_job["application_url"] == "http://127.0.0.1:8765/jobs/browser-job-101"
+    assert first_job["attributes"]["provider"] == "browser"
+    assert first_job["attributes"]["tenant"] == "acme"
+    assert first_job["attributes"]["company_name"] == "Acme"
+    assert first_job["attributes"]["native_posting_id"] == "browser-job-101"
+    assert first_job["attributes"]["lifecycle_claim"] == "ACTIVE"
+
+    for missing in (
+        {**raw, "id": None},
+        {**raw, "position": ""},
+        {**raw, "company": ""},
+        {**raw, "description": ""},
+    ):
+        with pytest.raises(SourceError, match="SOURCE_INVALID_JOB"):
+            first.normalize(missing)
+
+    cross_origin = first.normalize({**raw, "url": "https://attacker.invalid/jobs/101"})
+    assert cross_origin["application_url"] == "http://127.0.0.1:8765/"
 
 
 @pytest.mark.parametrize('provider', FIXTURES)
