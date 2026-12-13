@@ -58,12 +58,14 @@ class Policy:
     hourly_limit: int = 3
     daily_limit: int = 10
     company_limit: int = 1
+    max_application_routes_per_canonical_job: int = 2
 
     def __post_init__(self) -> None:
         _boolean(self.external_submissions_enabled, "external_submissions_enabled")
         _score(self.minimum_match, "minimum_match")
         _score(self.minimum_confidence, "minimum_confidence")
-        for field in ("hourly_limit", "daily_limit", "company_limit"):
+        for field in ("hourly_limit", "daily_limit", "company_limit",
+                      "max_application_routes_per_canonical_job"):
             _count(getattr(self, field), field)
 
 
