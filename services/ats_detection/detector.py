@@ -8,16 +8,26 @@ from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 from services.ats_detection.board_links import greenhouse_board_tenants, lever_board_tenants
+from services.ats_detection.providers.adp_recruiting import ADP_RECRUITING_ADAPTER
+from services.ats_detection.providers.applicantpro import APPLICANTPRO_ADAPTER
 from services.ats_detection.providers.ashby import ASHBY_ADAPTER
 from services.ats_detection.providers.bamboohr import BAMBOOHR_ADAPTER
 from services.ats_detection.providers.breezy import BREEZY_ADAPTER
+from services.ats_detection.providers.dayforce import DAYFORCE_ADAPTER
 from services.ats_detection.providers.greenhouse import GREENHOUSE_ADAPTER
+from services.ats_detection.providers.icims import ICIMS_ADAPTER
+from services.ats_detection.providers.jazzhr import JAZZHR_ADAPTER
 from services.ats_detection.providers.jobvite import JOBVITE_ADAPTER
 from services.ats_detection.providers.lever import LEVER_ADAPTER
 from services.ats_detection.providers.neogov import NEOGOV_ADAPTER
+from services.ats_detection.providers.oracle_taleo import ORACLE_TALEO_ADAPTER
+from services.ats_detection.providers.paycom import PAYCOM_ADAPTER
+from services.ats_detection.providers.paylocity import PAYLOCITY_ADAPTER
 from services.ats_detection.providers.recruitee import RECRUITEE_ADAPTER
 from services.ats_detection.providers.smartrecruiters import SMARTRECRUITERS_ADAPTER
+from services.ats_detection.providers.successfactors import SUCCESSFACTORS_ADAPTER
 from services.ats_detection.providers.teamtailor import TEAMTAILOR_ADAPTER
+from services.ats_detection.providers.ukg import UKG_ADAPTER
 from services.ats_detection.providers.workable import WORKABLE_ADAPTER
 from services.ats_detection.providers.workday import WORKDAY_ADAPTER
 
@@ -70,35 +80,26 @@ _SIGNATURES = (
                TEAMTAILOR_ADAPTER.url_patterns),
     _Signature(BREEZY_ADAPTER.provider_id, BREEZY_ADAPTER.host_suffixes,
                BREEZY_ADAPTER.url_patterns),
-    _Signature("icims", ("icims.com",), (
-        ("URL_STRUCTURE", r"/jobs/\d+/(?:job|.*?jobid=)|[?&]jobid=\d+"),
-        ("SCRIPT_URL", r"(?:static|careers-[a-z0-9-]+)\.icims\.com"),
-    )),
-    _Signature("oracle_taleo", ("taleo.net",), (
-        ("URL_STRUCTURE", r"/careersection/|/careersection\.ftl"),
-    )),
-    _Signature("successfactors", ("successfactors.com", "successfactors.eu", "successfactors.de"), (
-        ("URL_STRUCTURE", r"/career\?company=|/careersection/"),
-    )),
-    _Signature("dayforce", ("dayforcehcm.com", "dayforce.com"), (
-        ("URL_STRUCTURE", r"/mydayforce/"),
-    )),
-    _Signature("adp_recruiting", ("jobs.adp.com", "recruiting.adp.com"), (
-        ("URL_STRUCTURE", r"/careers/(?:detail|job)/"),
-    )),
-    _Signature("jazzhr", ("jazz.co", "jazzhr.com"), (
-        ("URL_STRUCTURE", r"/careers/[^/]+/jobs/"),
-    )),
-    _Signature("applicantpro", ("applicantpro.com",), ()),
-    _Signature("ukg", ("ultipro.com", "jobs.ukg.com"), (
-        ("URL_STRUCTURE", r"/careers/job/|/careers/jobs/"),
-    )),
-    _Signature("paycom", ("paycomonline.net",), (
-        ("URL_STRUCTURE", r"/v4/ats/web.php/jobs/"),
-    )),
-    _Signature("paylocity", ("paylocity.com",), (
-        ("URL_STRUCTURE", r"/recruiting/"),
-    )),
+    _Signature(ICIMS_ADAPTER.provider_id, ICIMS_ADAPTER.host_suffixes,
+               ICIMS_ADAPTER.url_patterns),
+    _Signature(ORACLE_TALEO_ADAPTER.provider_id, ORACLE_TALEO_ADAPTER.host_suffixes,
+               ORACLE_TALEO_ADAPTER.url_patterns),
+    _Signature(SUCCESSFACTORS_ADAPTER.provider_id, SUCCESSFACTORS_ADAPTER.host_suffixes,
+               SUCCESSFACTORS_ADAPTER.url_patterns),
+    _Signature(DAYFORCE_ADAPTER.provider_id, DAYFORCE_ADAPTER.host_suffixes,
+               DAYFORCE_ADAPTER.url_patterns),
+    _Signature(ADP_RECRUITING_ADAPTER.provider_id, ADP_RECRUITING_ADAPTER.host_suffixes,
+               ADP_RECRUITING_ADAPTER.url_patterns),
+    _Signature(JAZZHR_ADAPTER.provider_id, JAZZHR_ADAPTER.host_suffixes,
+               JAZZHR_ADAPTER.url_patterns),
+    _Signature(APPLICANTPRO_ADAPTER.provider_id, APPLICANTPRO_ADAPTER.host_suffixes,
+               APPLICANTPRO_ADAPTER.url_patterns),
+    _Signature(UKG_ADAPTER.provider_id, UKG_ADAPTER.host_suffixes,
+               UKG_ADAPTER.url_patterns),
+    _Signature(PAYCOM_ADAPTER.provider_id, PAYCOM_ADAPTER.host_suffixes,
+               PAYCOM_ADAPTER.url_patterns),
+    _Signature(PAYLOCITY_ADAPTER.provider_id, PAYLOCITY_ADAPTER.host_suffixes,
+               PAYLOCITY_ADAPTER.url_patterns),
     _Signature(NEOGOV_ADAPTER.provider_id, NEOGOV_ADAPTER.host_suffixes,
                NEOGOV_ADAPTER.url_patterns),
 )
@@ -164,16 +165,16 @@ def _provider_for_config_value(value: object) -> list[str]:
         RECRUITEE_ADAPTER.provider_id: set(RECRUITEE_ADAPTER.configuration_aliases),
         TEAMTAILOR_ADAPTER.provider_id: set(TEAMTAILOR_ADAPTER.configuration_aliases),
         BREEZY_ADAPTER.provider_id: set(BREEZY_ADAPTER.configuration_aliases),
-        "icims": {"icims"},
-        "oracle_taleo": {"taleo", "oracletaleo"},
-        "successfactors": {"successfactors"},
-        "dayforce": {"dayforce"},
-        "adp_recruiting": {"adp", "adprecruiting"},
-        "jazzhr": {"jazzhr", "jazz"},
-        "applicantpro": {"applicantpro"},
-        "ukg": {"ukg", "ultipro"},
-        "paycom": {"paycom"},
-        "paylocity": {"paylocity"},
+        ICIMS_ADAPTER.provider_id: set(ICIMS_ADAPTER.configuration_aliases),
+        ORACLE_TALEO_ADAPTER.provider_id: set(ORACLE_TALEO_ADAPTER.configuration_aliases),
+        SUCCESSFACTORS_ADAPTER.provider_id: set(SUCCESSFACTORS_ADAPTER.configuration_aliases),
+        DAYFORCE_ADAPTER.provider_id: set(DAYFORCE_ADAPTER.configuration_aliases),
+        ADP_RECRUITING_ADAPTER.provider_id: set(ADP_RECRUITING_ADAPTER.configuration_aliases),
+        JAZZHR_ADAPTER.provider_id: set(JAZZHR_ADAPTER.configuration_aliases),
+        APPLICANTPRO_ADAPTER.provider_id: set(APPLICANTPRO_ADAPTER.configuration_aliases),
+        UKG_ADAPTER.provider_id: set(UKG_ADAPTER.configuration_aliases),
+        PAYCOM_ADAPTER.provider_id: set(PAYCOM_ADAPTER.configuration_aliases),
+        PAYLOCITY_ADAPTER.provider_id: set(PAYLOCITY_ADAPTER.configuration_aliases),
         NEOGOV_ADAPTER.provider_id: set(NEOGOV_ADAPTER.configuration_aliases),
     }
     return [provider for provider, values in aliases.items() if normalized in values]
