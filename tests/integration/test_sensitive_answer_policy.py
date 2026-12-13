@@ -10,6 +10,7 @@ from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
+from services.answers.review import is_review_sensitive_question
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 
@@ -212,6 +213,41 @@ class SensitiveAnswerPolicyIntegrationTests(unittest.TestCase):
             json={"question": "What is your gender identity?"},
         )
         self.assertIn(wrong_profile.status_code, (404, 422), wrong_profile.text)
+        self.assertEqual(self.store.count("documents"), documents_before)
+        self.assertEqual(self.store.count("application_attempts"), attempts_before)
+
+    def test_compound_question_gets_no_configured_suggestion_and_remains_sensitive(self):
+        race_response = "SYNTHETIC_RACE_RESPONSE_31af"
+        religion_response = "SYNTHETIC_RELIGION_RESPONSE_72bd"
+        profile = self.client.get("/profiles/fixture").json()
+        profile["preferences"]["sensitive_answer_policies"] = {
+            "RACE_ETHNICITY": {
+                "mode": "USE_CONFIGURED_RESPONSE", "response": race_response,
+            },
+            "RELIGION": {
+                "mode": "USE_CONFIGURED_RESPONSE", "response": religion_response,
+            },
+        }
+        saved = self._save_profile(profile)
+        self.assertEqual(saved.status_code, 200, saved.text)
+
+        documents_before = self.store.count("documents")
+        attempts_before = self.store.count("application_attempts")
+        question = "What is your race and religious affiliation?"
+        response = self.client.post(
+            f"/profiles/fixture/applications/{self.application_id}/sensitive-answer-suggestion",
+            json={"question": question},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {
+            "category": None,
+            "response": "",
+            "mode": "ALWAYS_REQUIRE_REVIEW",
+            "review_required": True,
+        })
+        self.assertNotIn(race_response, response.text)
+        self.assertNotIn(religion_response, response.text)
+        self.assertTrue(is_review_sensitive_question(question))
         self.assertEqual(self.store.count("documents"), documents_before)
         self.assertEqual(self.store.count("application_attempts"), attempts_before)
 
