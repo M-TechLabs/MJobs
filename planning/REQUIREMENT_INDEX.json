@@ -762,7 +762,7 @@
       "priority": "P5",
       "area": "core_search_model",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REQ-017.S07",
@@ -3446,9 +3446,9 @@
     }
   ],
   "summary": {
-    "PARTIAL": 73,
+    "PARTIAL": 74,
     "PASS": 271,
-    "NOT_RUN": 81
+    "NOT_RUN": 80
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

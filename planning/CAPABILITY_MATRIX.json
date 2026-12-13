@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T15:05:19Z",
+  "timestamp": "2026-12-13T15:15:09Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2220,9 +2220,10 @@
         "docs/evidence/2026-11-03-webpro-642e4b-restored-upload-permissions/evidence-manifest.json",
         "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
         "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json",
-        "docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json"
+        "docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json",
+        "docs/evidence/2026-12-13-verified-cookie-acls-and-source-sandbox.json"
       ],
-      "note": "Protected #1328 verifies private Windows browser profile directories through native fixtures and the ordinary disposable persistent Chromium path. Legacy files and broader PII remain open.",
+      "note": "Windows synthetic tests verify exact-handle ACL admission for the known Chromium Default cookie layouts and sidecars. Other profile paths and broader PII acceptance remain open.",
       "priority": "P1",
       "area": "orchestration_data_security",
       "category": "major-feature"
@@ -3916,9 +3917,11 @@
     },
     {
       "requirement_id": "MJ-REQ-017.S06",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-13-verified-cookie-acls-and-source-sandbox.json"
+      ],
+      "note": "Protected explicit fictional sandbox preview passes synthetic registry, deadline/response, transport and output checks. No live source or subscription integration recorded.",
       "priority": "P5",
       "area": "core_search_model",
       "category": "major-feature"
