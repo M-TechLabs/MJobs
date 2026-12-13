@@ -118,7 +118,7 @@ it('cancels retention save on unmount without replaying the PUT or publishing ol
   const pending = stall('headers');
   const fetcher = vi.fn<typeof fetch>((_url, init) => init?.method === 'PUT' ? pending.promise : Promise.resolve(Response.json(policy)));
   await render(<RetentionPolicyControls fetcher={fetcher}/>);
-  await act(async () => { fireEvent.click(getByLabelText(container, 'I understand cleanup applies only to configured transient data and never to application history.')); });
+  await act(async () => { fireEvent.click(getByLabelText(container, 'I understand cleanup applies only to operator-configured transient rules. File eligibility depends on the server-configured root and path guards.')); });
   await click('Save retention settings');
   await render(<p>Another screen</p>);
   expect(fetcher.mock.calls.find(([, init]) => init?.method === 'PUT')?.[1]?.signal?.aborted).toBe(true);
