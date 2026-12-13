@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T13:52:42Z",
+  "timestamp": "2026-12-13T14:11:23Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2401,12 +2401,13 @@
     },
     {
       "requirement_id": "MJ-REQ-184",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-09-30-user-testing.md",
-        "docs/evidence/2026-10-07-dead-letter-queue.json"
+        "docs/evidence/2026-10-07-dead-letter-queue.json",
+        "docs/evidence/2026-12-13-mj-req-184-error-management.json"
       ],
-      "note": "Scoped local user-testing behavior verified; broader source/UI/document/product clauses remain open Activity supports explicit dead-letter retry/discard with durable audit; broader error-management workflows remain open.",
+      "note": "Diagnostics displays all seven authored failure categories with scoped, safe details. Persisted ATS tenant and binding review failures retain their exact classification.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"

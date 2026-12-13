@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T14:11:23Z",
+  "requirement_id": "MJ-REQ-184",
+  "issue": 185,
+  "result": "PASS",
+  "source_pr": 1340,
+  "tested": {
+    "revision": "033ebce47fa88449e2ecf14b81babf4106240fbb",
+    "protected_revision": "42441f2860121b992544e151ecebd3a25610655b",
+    "tree": "5064d7a08d21be7a9050f89c49914c0189f09432",
+    "runs": [
+      {
+        "command": "node node_modules/vitest/vitest.mjs run --reporter=junit src/error-management.test.tsx (from apps/web)",
+        "tests": 4,
+        "subtests": 0,
+        "junit_sha256": "052C7097E01199D24FBBF02F6F9E1E4DF779BCB6CA7EC3DBDA7F5085D3D128F6"
+      },
+      {
+        "command": "python -m pytest -q tests/browser/test_company_discovery_activity.py::CompanyDiscoveryActivityBrowserTests::test_activity_is_visible_after_refresh_and_reload_and_is_profile_scoped",
+        "tests": 1,
+        "subtests": 14,
+        "junit_sha256": "BD3DFC5C14EDCB90FAEC6AEEE7563E5AD722D4879B1D356650E55A01B5A86077"
+      }
+    ],
+    "source_sha256": {
+      "apps/web/src/error-management.tsx": "131A5DB39ACE6B1A3FDC2D129EEF701BC1A92D6616F54C5F20195D50E379BEC2",
+      "apps/web/src/error-management.test.tsx": "8A17D70A16F5ED8BD63FF2A60B1DFE1918967A99ED45ED3A276A8C3D3B75A648",
+      "apps/web/src/main.tsx": "E7C94C825DA5C03A44774CFFF15849D2CF718C4BD1F06A1587C5098F5A78A8B4",
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "tests/browser/test_company_discovery_activity.py": "C33342944A36A2CE6EF8E7C1216860A116389A27CA00FB4A7379CBCF927B499C",
+      "services/company_discovery/activity.py": "619AB8A344F453479D682C3D858F59ABE6703C19E92C522A345BFE1B63271962",
+      "services/company_discovery/flywheel.py": "9D4FF13C86637F5C7E267E3C61891D23C0FB505BEF59C1792F49355DB8959664",
+      "services/company_discovery/ats_enrollment.py": "233B3939FCC287BD2B2F68302571B039ABB77F9CBAAAE989A00C0EFB406B9DBB",
+      "workers/tasks.py": "CEE3452FE074BE79F1CB244E209E35E4CEF781B2A0C1447A3D570302E3C9A294"
+    },
+    "protected_tree": "f9ebf5c1f1e2410ff0fc63858d8d841834d5de66",
+    "verified_non_executable_differences": [
+      "docs/PROGRESS_CARD.json",
+      "docs/PROGRESS_CARD.svg",
+      "docs/PROGRESS_DASHBOARD.md",
+      "docs/evidence/2026-12-13-verified-lever-controlled-adapter.json",
+      "planning/CAPABILITY_MATRIX.json",
+      "planning/IMPLEMENTATION_STATE.json",
+      "planning/PR_QUEUE.json"
+    ]
+  },
+  "criteria": [
+    "Display the seven required failure groups in Diagnostics covering source, company discovery, ATS detection, browser, AI, documents and submission.",
+    "Classify bounded exact ATS review codes in ATS detection failures. Similar codes retain the company failure category.",
+    "Display only safe details for the active profile and reject late prior-profile responses. Retry and Dismiss remain gated by saved operation state."
+  ],
+  "review": "Independent local review matched all seven literal categories, optional actions, the two final JUnit digests, exact component/test input hashes and all three saved production assets. Only documentation differs in the protected replay.",
+  "scope": "Local synthetic component and mounted Chromium with temporary SQLite. Hosted and deployed behavior do not form part of this run.",
+  "additional_verification": {
+    "replay_revision": "9d59383b979f1280b90bbe355ba282d60d49c46d",
+    "web_tree": "ef5da762821ab1e0105c49a45f5864ae6df410dc",
+    "dist_manifest_sha256": "937E29A0CAC621F9FCE492CA40D5E3658ADC7FB01423CA58CC939E78E170EACC",
+    "web_input_manifest_sha256": "01DAE5427294869139F4505823729F78A324219709822ECDF81416511D5DC86C",
+    "web_input_files": 388,
+    "node_version": "24.24.0",
+    "browser": "Playwright 1.65.2 Chromium 1255",
+    "typecheck": "PASS",
+    "offline_production_build": "PASS with existing large chunk advisory",
+    "earlier_test_receipts": [
+      {
+        "outcome": "wrong directory collected zero tests",
+        "junit_sha256": "C12F033CA32130A31896BED9863221CC3B6E03BE2B2019DDBCF60986D1173122"
+      },
+      {
+        "outcome": "substring control matched lookalike code, corrected to exact word boundary",
+        "junit_sha256": "3EC837BD62690D31CECE64505DE73EFE758CA134D804C4ED1E0BCFAE77155793"
+      }
+    ]
+  }
+}
