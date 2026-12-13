@@ -2,12 +2,12 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 243,
-    "partial": 68,
+    "pass": 244,
+    "partial": 67,
     "not_run": 55,
     "total": 366,
-    "accepted_percent": 66.4,
-    "as_of": "2026-12-13T14:11:23Z"
+    "accepted_percent": 66.7,
+    "as_of": "2026-12-13T14:21:51Z"
   },
   "reference": {
     "pass": 25,
@@ -17,6 +17,6 @@
     "accepted_percent": 42.4,
     "as_of": "2026-12-13T10:13:10Z"
   },
-  "milestone": "Verified Diagnostics failure categories and profile-scoped ATS faults",
+  "milestone": "Verified automatically queued discovery for eligible high-match companies",
   "release_readiness": "UNKNOWN"
 }

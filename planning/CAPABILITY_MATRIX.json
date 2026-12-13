@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T14:11:23Z",
+  "timestamp": "2026-12-13T14:21:51Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -3380,16 +3380,17 @@
     },
     {
       "requirement_id": "MJ-REQ-264",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-09-company-discovery-policy.json",
         "docs/evidence/2026-11-02-pro-boundaries/priority-promotion.json",
         "docs/evidence/2026-11-02-pro-boundaries/acceptance.json",
         "docs/evidence/2026-11-03-webpro-89c21f-candidate-refresh/source-execution.json",
         "docs/evidence/2026-11-03-webpro-89c21f-candidate-refresh/review.json",
-        "docs/evidence/2026-11-03-webpro-1e2ff1-cohort/source-execution.json"
+        "docs/evidence/2026-11-03-webpro-1e2ff1-cohort/source-execution.json",
+        "docs/evidence/2026-12-13-mj-req-264-priority-company-discovery.json"
       ],
-      "note": "Configured high-match scores enqueue durable high-priority company discovery only when eligible company-source discovery is needed; operation is ordered ahead of normal outbox work. Evidence: docs/evidence/2026-10-09-company-discovery-policy.json\n\n2026-11-02 Pro boundaries, protected source e67c5dfcb14bfb126a93170819e2f5bd875665ec: Acceptance correction: historical PASS was overstated. The original enqueue criterion does not contain the earlier note's extra eligible-origin qualification. A high-match job with no direct employer source, no verified origin and no narrow corroborated native link still creates NEEDS_ORIGIN_REVIEW with zero queued discovery operations. Retain original evidence and downgrade to PARTIAL. This publication also fixes in-place NORMAL-to-HIGH promotion and stale Redis-delivery claim ordering, preserving authorization, identity, queue age, retry/backoff and cancellation state; both PostgreSQL race orders pass. It does not complete automatic origin discovery or preempt running work.\n\n2026-11-03 coordinated cohort: Sourcec8bf39e7 refreshes an unreviewed parked request from later persisted eligible native evidence, preserving authority and atomic single admission. Owner77PASS/69subtests/0SKIP includes real PostgreSQL lock deferral, concurrency, rollback and reopen. The pre-correction FK deadlock remains retained. General employer-origin discovery remains PARTIAL.",
+      "note": "Eligible high matches without a direct source queue HIGH discovery under verified-origin safety. Local tests verify configured thresholds, current proof, exact request lineage, deduplication and outbox priority.",
       "priority": "P1",
       "area": "operations_ux_ci",
       "category": "major-feature"
