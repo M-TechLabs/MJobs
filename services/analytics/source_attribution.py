@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from statistics import median
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 
 from packages.persistence import models as m
 
@@ -55,7 +55,8 @@ def source_attribution_analytics(store, profile_id):
             candidates = [dict(row) for row in connection.execute(
                 select(m.postings.c.job_id, m.posting_value_candidates.c.posting_id,
                        m.posting_value_candidates.c.observed_at,
-                       m.posting_value_candidates.c.normalized)
+                       m.posting_value_candidates.c.normalized,
+                       m.posting_value_candidates.c.application_url)
                 .select_from(m.posting_value_candidates.join(
                     m.postings, m.postings.c.id == m.posting_value_candidates.c.posting_id))
                 .where(m.postings.c.job_id.in_(job_ids))
@@ -93,9 +94,14 @@ def source_attribution_analytics(store, profile_id):
                 row["job_id"]: dict(row)
                 for row in connection.execute(
                     select(m.applications.c.job_id, m.applications.c.state,
-                           m.routes.c.provider, m.routes.c.tenant)
-                    .select_from(m.applications.join(
-                        m.routes, m.routes.c.id == m.applications.c.route_id))
+                           m.routes.c.provider, m.routes.c.tenant, m.routes.c.url)
+                    .select_from(m.applications.outerjoin(
+                        m.jobs, m.jobs.c.id == m.applications.c.job_id).outerjoin(
+                        m.routes, and_(
+                            m.routes.c.id == m.applications.c.route_id,
+                            m.routes.c.job_id == m.applications.c.job_id,
+                            m.routes.c.company_id == m.jobs.c.company_id,
+                        )))
                     .where(m.applications.c.profile_id == profile_id,
                            m.applications.c.job_id.in_(job_ids))
                     .order_by(m.applications.c.created_at, m.applications.c.id)
@@ -103,7 +109,7 @@ def source_attribution_analytics(store, profile_id):
             }
 
     job_times = defaultdict(dict)
-    candidate_sources = defaultdict(lambda: defaultdict(set))
+    candidate_routes = defaultdict(lambda: defaultdict(set))
     posting_sources = defaultdict(lambda: defaultdict(set))
     for row in candidates:
         normalized = row.get("normalized")
@@ -118,8 +124,10 @@ def source_attribution_analytics(store, profile_id):
             prior = job_times[row["job_id"]].get(source_id)
             if prior is None or timestamp < prior:
                 job_times[row["job_id"]][source_id] = timestamp
-        candidate_sources[row["job_id"]][source_id].add(
-            (attributes.get("provider"), attributes.get("tenant")))
+        candidate_routes[row["job_id"]][source_id].add((
+            attributes.get("provider"), attributes.get("tenant"),
+            row.get("application_url"),
+        ))
         posting_sources[row["job_id"]][row["posting_id"]].add(source_id)
 
     source_stats = defaultdict(lambda: {
@@ -219,9 +227,13 @@ def source_attribution_analytics(store, profile_id):
         application_source = None
         application = applications.get(job_id)
         if application:
+            route_identity = (application.get("provider"), application.get("tenant"),
+                              application.get("url"))
+            route_is_usable = all(isinstance(value, str) and value.strip()
+                                  for value in route_identity)
             route_sources = {
-                source_id for source_id, identities in candidate_sources.get(job_id, {}).items()
-                if (application["provider"], application["tenant"]) in identities
+                source_id for source_id, identities in candidate_routes.get(job_id, {}).items()
+                if route_is_usable and route_identity in identities
             }
             route_labels = {labels.get(source_id) for source_id in route_sources if labels.get(source_id)}
             application_source = {

@@ -59,11 +59,11 @@ class SourceAttributionAnalyticsTests(unittest.TestCase):
                 self.company_sources[source_id] = company_source["id"]
 
             for job_id in ("job-alpha-first", "job-beta-first", "job-tied", "job-single",
-                           "job-empty", "job-ambiguous"):
+                           "job-empty", "job-ambiguous", "job-route-mismatch"):
                 attributes = {}
                 if job_id == "job-alpha-first":
                     attributes = {"source_resolution": {
-                        "selected_posting_id": "post-job-alpha-first-collector-beta",
+                        "selected_posting_id": "post-job-alpha-first-collector-alpha",
                         "authority": "VERIFIED_EMPLOYER",
                     }}
                 connection.execute(m.jobs.insert().values(
@@ -74,15 +74,26 @@ class SourceAttributionAnalyticsTests(unittest.TestCase):
             for source_id in ("collector-alpha", "collector-beta"):
                 source = self.sources[source_id]
                 for job_id in ("job-alpha-first", "job-beta-first", "job-tied", "job-single",
-                               "job-ambiguous"):
+                               "job-ambiguous", "job-route-mismatch"):
                     if job_id == "job-single" and source_id == "collector-beta":
                         continue
                     route_id = f"route-{job_id}-{source_id}"
                     connection.execute(m.routes.insert().values(
                         id=route_id, job_id=job_id, company_id="analytics-company",
                         provider="mock", tenant=source["tenant"], requisition=job_id,
-                        url=f"https://{source['tenant']}.example.test/apply/{job_id}",
+                        url=(
+                            f"https://beta.example.test/apply/{job_id}/different"
+                            if job_id == "job-route-mismatch" and source_id == "collector-beta"
+                            else f"https://{source['tenant']}.example.test/apply/{job_id}"
+                        ),
                     ))
+            # This route has the exact provider, tenant, and candidate URL for
+            # job-beta-first, but it is persisted as a route for a different job.
+            connection.execute(m.routes.insert().values(
+                id="route-wrong-job-owner", job_id="job-alpha-first",
+                company_id="analytics-company", provider="mock", tenant="beta",
+                requisition="wrong-owner", url="https://beta.example.test/apply/job-beta-first",
+            ))
             connection.execute(m.applications.insert().values(
                 id="application-alpha-first", job_id="job-alpha-first",
                 route_id="route-job-alpha-first-collector-beta", profile_id="fixture",
@@ -101,6 +112,18 @@ class SourceAttributionAnalyticsTests(unittest.TestCase):
                 profile_version=self.store.profile("fixture")["version"], state="PREPARED",
                 target="REAL", fact_ids=[], trace=[], created_at="2026-05-01T12:00:00+00:00",
             ))
+            connection.execute(m.applications.insert().values(
+                id="application-route-mismatch", job_id="job-route-mismatch",
+                route_id="route-job-route-mismatch-collector-beta", profile_id="fixture",
+                profile_version=self.store.profile("fixture")["version"], state="PREPARED",
+                target="REAL", fact_ids=[], trace=[], created_at="2026-05-01T12:00:00+00:00",
+            ))
+            connection.execute(m.applications.insert().values(
+                id="application-wrong-job-owner", job_id="job-beta-first",
+                route_id="route-wrong-job-owner", profile_id="fixture",
+                profile_version=self.store.profile("fixture")["version"], state="PREPARED",
+                target="REAL", fact_ids=[], trace=[], created_at="2026-05-01T12:30:00+00:00",
+            ))
 
         for job_id, source_id, observed_at in (
             ("job-alpha-first", "collector-alpha", "2026-05-01T08:00:00+00:00"),
@@ -112,6 +135,7 @@ class SourceAttributionAnalyticsTests(unittest.TestCase):
             ("job-single", "collector-alpha", "2026-05-01T11:00:00+00:00"),
             ("job-ambiguous", "collector-alpha", "2026-05-01T12:00:00+00:00"),
             ("job-ambiguous", "collector-alpha-copy", "2026-05-01T12:00:00+00:00"),
+            ("job-route-mismatch", "collector-beta", "2026-05-01T13:00:00+00:00"),
         ):
             self._observe(job_id, source_id, observed_at)
 
@@ -173,10 +197,17 @@ class SourceAttributionAnalyticsTests(unittest.TestCase):
         self.assertEqual(first["first_discovered"]["observed_at"], "2026-05-01T08:00:00+00:00")
         self.assertFalse(first["first_discovered"]["tied"])
         self.assertEqual(first["authoritative_posting"], {
-            "source": "Beta Board", "authority": "VERIFIED_EMPLOYER",
+            "source": "Alpha Board", "authority": "VERIFIED_EMPLOYER",
         })
+        # The saved application route is independent of the resolver-selected posting.
         self.assertEqual(first["application_source"], {
             "source": "Beta Board", "application_state": "PREPARED",
+        })
+        self.assertEqual(jobs["job-route-mismatch"]["application_source"], {
+            "source": None, "application_state": "PREPARED",
+        })
+        self.assertEqual(jobs["job-beta-first"]["application_source"], {
+            "source": None, "application_state": "PREPARED",
         })
         self.assertEqual(jobs["job-single"]["first_discovered"]["source"], "Alpha Board")
         self.assertIsNone(jobs["job-single"]["authoritative_posting"])
@@ -204,11 +235,22 @@ class SourceAttributionAnalyticsTests(unittest.TestCase):
         self.assertEqual(sources["Beta Board"]["tied_first_discoveries"], 1)
         self.assertEqual(sources["Alpha Mirror"]["tied_first_discoveries"], 1)
         self.assertEqual(data["coverage"], {
-            "total_jobs": 6, "sampled_jobs": 6, "first_discovered": 5,
+            "total_jobs": 7, "sampled_jobs": 7, "first_discovered": 6,
             "authoritative_posting": 1, "application_source": 1,
         })
+        other_profile = self.client.get("/analytics/source-attribution", params={
+            "profile_id": "other-profile",
+        })
+        self.assertEqual(other_profile.status_code, 200, other_profile.text)
+        other_jobs = {row["job_id"]: row for row in other_profile.json()["jobs"]}
+        self.assertEqual(other_jobs["job-alpha-first"]["application_source"], {
+            "source": "Alpha Board", "application_state": "PREPARED",
+        })
+        self.assertIsNone(other_jobs["job-route-mismatch"]["application_source"])
+        self.assertEqual(other_profile.json()["coverage"]["application_source"], 1)
         self.assertNotIn("other-profile", response.text)
         self.assertNotIn("secret-endpoint", response.text)
+        self.assertNotIn("example.test/apply", response.text)
         self.assertNotIn("native-job-alpha-first", response.text)
         self.assertEqual(self.store.count("posting_value_candidates"), before)
 
