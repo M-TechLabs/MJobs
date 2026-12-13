@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-191-SAVED-SEARCHES-20261213",
+  "issue": 192,
+  "requirement_id": "MJ-REQ-191",
+  "result": "PASS",
+  "recorded_at_utc": "2026-12-13T07:24:08Z",
+  "tested_revision": {
+    "branch": "codex/mj-req-191-evidence-20261213",
+    "base_commit": "d3d4ddb1a37881daba48d1490dd7cce3e3210141",
+    "commit": "d3d4ddb1a37881daba48d1490dd7cce3e3210141",
+    "tree": "639ccba9b5518293ed9758d948a978dd70d8ea7f"
+  },
+  "criteria": [
+    {
+      "criterion": "Users can save current filters.",
+      "result": "PASS",
+      "ui_methods": [
+        "saveCurrentJobFilters",
+        "selectSearchProfile"
+      ],
+      "api_methods": [
+        "PUT /search-profiles -> save_search_profile",
+        "GET /search-profiles -> list_search_profiles"
+      ],
+      "browser_selectors": [
+        "tests.browser.test_saved_search_filters.SavedSearchFiltersBrowserTests::test_saved_filters_restore_controls_results_and_clear_with_profile_isolation",
+        "tests.browser.test_saved_search_filters.SavedSearchFiltersBrowserTests::test_saved_priority_and_visibility_choices_restore_and_clear_without_policy_changes"
+      ],
+      "sqlite_selectors": [
+        "tests.integration.test_saved_search_filters.SavedSearchFiltersApiTests::test_saved_jobs_filters_persist_profile_scope_and_do_not_schedule_discovery",
+        "tests.integration.test_saved_search_filters.SavedSearchFiltersApiTests::test_salary_bounds_round_trip_as_profile_scoped_filters_without_side_effects"
+      ]
+    },
+    {
+      "criterion": "Each saved search may have its own scheduler.",
+      "result": "PASS",
+      "implementation_methods": [
+        "save_search_profile",
+        "list_search_profiles",
+        "schedule_due_search_profiles",
+        "schedule_due_sources"
+      ],
+      "browser_selectors": [
+        "tests.browser.test_saved_search_schedule.SavedSearchScheduleBrowserTests::test_saved_search_cadence_persists_and_never_starts_external_work",
+        "tests.browser.test_saved_search_schedule.SavedSearchScheduleBrowserTests::test_legacy_search_keeps_source_policy_after_edit_pause_and_resume"
+      ],
+      "sqlite_selectors": [
+        "tests.integration.test_saved_search_schedule.SavedSearchScheduleTests::test_profile_isolation_duplicate_ticks_schedule_changes_and_restart_readback",
+        "tests.integration.test_saved_search_schedule.SavedSearchScheduleTests::test_scheduler_bounds_and_legacy_default_are_disabled",
+        "tests.unit.test_saved_search_scheduler_validation.SavedSearchSchedulerValidationTests"
+      ]
+    }
+  ],
+  "source_sha256": {
+    "apps/web/src/main.tsx": "3df197e999f403a1a0ecd8d93c3e9803779c2015a162166fd197e2a068fd1205",
+    "apps/web/src/saved-search-schedule.tsx": "35b6abf0970a49754989fbf04f32dc09c593c6c13f7dd9188430942ac481ded5",
+    "apps/web/src/saved-search-schedule.test.tsx": "a7b55c4547e76de65a5ae30e5912c8e2f2095a10e18a99187a484816355ee0df",
+    "apps/api/main.py": "f0422e0b79e7f882301c5bc0af4544bdb67dde80c5a407ff8f5a6e89f52dcd92",
+    "services/discovery/search_profiles.py": "f565cf7f41e89c986ad3bef86d97a69cf635b2f43de7fc6f3ddd36f2071a1e38",
+    "services/discovery/scheduler.py": "e6870d7ca8ea4876c1dfe3bb84aba5151e11ba1ad3f21144fb51eda372c37c35",
+    "packages/domain/automation.py": "616ed624e2a9dda256b950613248882d71a7d37e6fa4973d9d8c2492bdfad24f",
+    "packages/persistence/models.py": "8c31b9b5902e2781e134ef7e7fd21a1ac8aaef5f88df412c9d77ef3f44a0ad20",
+    "packages/persistence/store.py": "949cf9d7ce5c8065d14c9d9eb583231ca921456c206c4ab662963d40175d53e8",
+    "tests/browser/test_saved_search_filters.py": "05c11575d7de722fca028e93a40b040b539dbb6587cb99ee7f343f124d695474",
+    "tests/browser/test_saved_search_schedule.py": "863f6e57c744ed177a9e78d8dfcddfcc44400909ef4da92134ccb60d71091fdd",
+    "tests/integration/test_saved_search_filters.py": "bb5da229419c8a96886240e82e21ae4424375345ad894da6a9793bf20c05afc5",
+    "tests/integration/test_saved_search_schedule.py": "8c6b3b378e763e670f8a9d2d4a3cbbac3aacbd95b9fc7c7e0ca262a63b3edb9b",
+    "tests/unit/test_saved_search_scheduler.py": "be0a194e4743b903dfc004a8d3a7fe3c61bbbfd4ca03d5bed452a7c3dd8d0050",
+    "tests/unit/test_saved_search_scheduler_validation.py": "cca119f5b8820dea47c296d8ff4f34bf72b17afdb62a5839334808ed6bd0f186"
+  },
+  "browser_receipt": {
+    "junit_filename": "tests.xml",
+    "junit_sha256": "13b1205f5a9c5f93f60a24dd5db0b435d7769fca3b1498e6734128fc3fc53324",
+    "test_count": 7,
+    "subtest_count": 3,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "network_scope": "Browser-context routing observed no out-of-origin browser requests in these cases. Network-layer egress blocking was not tested.",
+    "asset_manifest_filename": "asset-manifest.json",
+    "asset_manifest_sha256": "1fdfe4e8d7c7e4664c488e0613f4b1933e4962aedea57ac76569cbbe7223a1b2",
+    "revision": "d3d4ddb1a37881daba48d1490dd7cce3e3210141",
+    "tree": "639ccba9b5518293ed9758d948a978dd70d8ea7f",
+    "asset_source": "2f431c58bd6e9f463415f471c48c5640163b15ed",
+    "assets": [
+      {
+        "path": "assets/index-1fkrXbOS.css",
+        "sha256": "ee90e4c616ec8cab229edb810c5781d3de49ac75ecf6d235d905bc6223a99587"
+      },
+      {
+        "path": "assets/index-Ba7fOMVC.js",
+        "sha256": "d0de3479f0e22cc5b382bbe1a15a776b479c09318745162f34d2a85d577fecc7"
+      },
+      {
+        "path": "index.html",
+        "sha256": "500310cbd7c28cff885db455e316b7b7c5eda1506cc8ca2113c10b1ca8e97da0"
+      }
+    ]
+  },
+  "sqlite_validation": {
+    "runtime": "Python 3.12.10",
+    "command": "python -m pytest -q tests/integration/test_saved_search_filters.py::SavedSearchFiltersApiTests::test_saved_jobs_filters_persist_profile_scope_and_do_not_schedule_discovery tests/integration/test_saved_search_filters.py::SavedSearchFiltersApiTests::test_salary_bounds_round_trip_as_profile_scoped_filters_without_side_effects tests/integration/test_saved_search_schedule.py::SavedSearchScheduleTests::test_profile_isolation_duplicate_ticks_schedule_changes_and_restart_readback tests/integration/test_saved_search_schedule.py::SavedSearchScheduleTests::test_scheduler_bounds_and_legacy_default_are_disabled tests/unit/test_saved_search_scheduler_validation.py",
+    "result": "PASS",
+    "tests_passed": 9,
+    "subtests_passed": 17,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "junit_filename": "mjobs-req191-sqlite-d3d4ddb1-tests.xml",
+    "junit_sha256": "db44cfeaf369b705511deae66d4ca3c0706ab80d8d0458cbb736b57df2e0f18e"
+  },
+  "claim_boundary": "PASS applies only to the two literal MJ-REQ-191 criteria above. No claim is made about providers, production or runtime services, external application submissions, whole-product release eligibility, or canonical acceptance-matrix status.",
+  "source_tree_equality": {
+    "result": "PASS",
+    "tested_commit": "d3d4ddb1a37881daba48d1490dd7cce3e3210141",
+    "paths_checked": 15,
+    "basis": "All listed paths are unchanged in the current tracked source tree; digests are calculated from raw git show blob bytes."
+  }
+}
