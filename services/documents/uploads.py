@@ -15,6 +15,11 @@ from sqlalchemy import select
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
+from services.documents.private_storage import (
+    PrivateStorageCreationError, PrivateStorageError, create_private_directory,
+    require_private_directory,
+    require_private_file_descriptor,
+)
 
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -115,7 +120,20 @@ def _uploads_root(output_dir: str | Path, *, create: bool) -> Path:
         root = Path(output_dir).resolve()
         uploads = root / "uploads"
         if create:
-            uploads.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if os.name == "nt":
+                # Keep the configured root's historical creation behavior; the
+                # sensitive app-owned uploads leaf receives its DACL atomically.
+                root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                try:
+                    create_private_directory(uploads)
+                except PrivateStorageCreationError:
+                    raise UploadIntegrityError(
+                        "Uploaded resume storage path is unavailable or unsafe") from None
+                except PrivateStorageError:
+                    raise UploadIntegrityError(
+                        "Uploaded resume storage is not private") from None
+            else:
+                uploads.mkdir(mode=0o700, parents=True, exist_ok=True)
         if not uploads.is_dir() or uploads.is_symlink() or uploads.resolve().parent != root:
             raise UploadIntegrityError("Uploaded resume storage path is unavailable or unsafe")
         if os.name == "posix":
@@ -124,6 +142,11 @@ def _uploads_root(output_dir: str | Path, *, create: bool) -> Path:
                 _require_private_entry(os.fstat(descriptor), directory=True)
             finally:
                 os.close(descriptor)
+        else:
+            try:
+                require_private_directory(uploads)
+            except PrivateStorageError:
+                raise UploadIntegrityError("Uploaded resume storage is not private") from None
         return uploads
     except OSError as error:
         raise UploadIntegrityError("Uploaded resume storage path is unavailable or unsafe") from error
@@ -155,6 +178,10 @@ def _read_original(uploads: Path, filename: str, expected_size: int, expected_sh
             resources.callback(os.close, descriptor)
             info = os.fstat(descriptor)
             _require_private_entry(info)
+            try:
+                require_private_file_descriptor(descriptor)
+            except PrivateStorageError:
+                raise UploadIntegrityError("Uploaded resume storage is not private") from None
             if info.st_size != expected_size:
                 raise UploadIntegrityError("Uploaded resume size changed")
             stream = resources.enter_context(os.fdopen(descriptor, "rb", closefd=False))
@@ -205,6 +232,11 @@ def save_resume(store, output_dir: str | Path, profile_id: str, filename: str,
     try:
         with tempfile.NamedTemporaryFile(dir=uploads, prefix=".upload-", delete=False) as staged:
             staged_path = Path(staged.name)
+            if os.name == "nt":
+                try:
+                    require_private_file_descriptor(staged.fileno())
+                except PrivateStorageError:
+                    raise UploadIntegrityError("Uploaded resume storage is not private") from None
             staged.write(data)
             staged.flush()
             os.fsync(staged.fileno())

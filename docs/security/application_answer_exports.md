@@ -44,6 +44,18 @@ exports, backups, unknown directories or unrelated data. Operators should retain
 the document volume's existing access controls. Windows uses its configured
 directory ACLs; POSIX mode checks are not proof of Windows ACL isolation.
 
+On Windows, the exporter checks the ACL and owner through the opened directory
+and file handles before staging, reading, or reusing sensitive content. Only
+the current token user, SYSTEM, and Administrators are accepted; unknown
+principals, deny ACEs, null/unreadable ACLs, and unsupported ACE forms fail
+closed. ACLs are never changed. Newly created app-owned application, `answers`,
+and version directories receive a protected DACL at `CreateDirectoryW` time,
+so broad grants on their parent do not flow into those new leaves. A
+pre-existing broad/reparse leaf is refused without repair. The configured
+output root remains caller-owned and keeps its existing ACL; when missing, it
+may be created with the historical ordinary `mkdir` behavior before the
+app-owned private leaf is created.
+
 Profile-scoped downloads, immutable hashes, approval checks, current avoidance
 policy, no-store responses and disabled external submissions retain their
 existing contracts. The exported answers are still user-reviewed text; this

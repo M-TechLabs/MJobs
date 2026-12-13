@@ -2,7 +2,6 @@
 from pathlib import Path
 import os
 import stat
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -15,6 +14,7 @@ from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from tests.integration.test_spine import PROFILE
+from tests.integration.private_storage_fixture import PrivateTemporaryDirectory
 
 
 CONTENT = b"Synthetic Contact\nsynthetic@example.invalid\nSynthetic employment history\n"
@@ -23,7 +23,7 @@ PRIVATE_ERROR = "Uploaded resume storage is not private"
 
 class ResumeUploadPrivacyTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="mjobs-upload-privacy-")
+        self.temporary = PrivateTemporaryDirectory(prefix="mjobs-upload-privacy-")
         self.root = Path(self.temporary.name)
         self.url = f"sqlite:///{(self.root / 'test.db').as_posix()}"
         self.store = Store(self.url)
@@ -119,6 +119,34 @@ class ResumeUploadPrivacyTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertEqual(path.read_bytes(), CONTENT)
         self.assertEqual(len(self.rows()["uploaded_resumes"]), 1)
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACL admission required")
+    def test_windows_directory_acl_refusal_precedes_staging(self):
+        from services.documents import uploads
+        from services.documents.private_storage import PrivateStorageError
+
+        with patch.object(uploads, "require_private_directory",
+                          side_effect=PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")):
+            response = self.upload()
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json(), {"detail": "Uploaded resume storage is not private"})
+        self.assertEqual(self.rows()["uploaded_resumes"], [])
+        self.assertEqual(self.rows()["resume_revisions"], [])
+        self.assertEqual(list((self.root / "uploads").glob(".upload-*")), [])
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACL admission required")
+    def test_windows_file_acl_refusal_precedes_upload_bytes_and_metadata(self):
+        from services.documents import uploads
+        from services.documents.private_storage import PrivateStorageError
+
+        with patch.object(uploads, "require_private_file_descriptor",
+                          side_effect=PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")):
+            response = self.upload()
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json(), {"detail": "Uploaded resume storage is not private"})
+        self.assertEqual(self.rows()["uploaded_resumes"], [])
+        self.assertEqual(self.rows()["resume_revisions"], [])
+        self.assertEqual(list((self.root / "uploads").glob(".upload-*")), [])
 
     @unittest.skipUnless(os.name == "posix", "POSIX read-only file permissions required")
     def test_private_read_only_original_remains_readable_and_reusable(self):
@@ -329,6 +357,8 @@ finally:
         self.assertEqual(self.rows(), before)
 
     def test_directory_creation_failure_is_sanitized_without_metadata(self):
+        from services.documents import uploads
+        from services.documents.private_storage import PrivateStorageCreationError
         original_mkdir = Path.mkdir
 
         def refuse_upload_directory(path, *args, **kwargs):
@@ -336,8 +366,14 @@ finally:
                 raise PermissionError("synthetic-private-directory-path")
             return original_mkdir(path, *args, **kwargs)
 
-        with patch.object(Path, "mkdir", refuse_upload_directory):
-            response = self.upload()
+        if os.name == "nt":
+            with patch.object(uploads, "create_private_directory",
+                              side_effect=PrivateStorageCreationError(
+                                  "synthetic-private-directory-path")):
+                response = self.upload()
+        else:
+            with patch.object(Path, "mkdir", refuse_upload_directory):
+                response = self.upload()
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(response.json(), {"detail": "Uploaded resume storage path is unavailable or unsafe"})
         self.assertEqual(self.rows(), {"uploaded_resumes": [], "resume_revisions": []})

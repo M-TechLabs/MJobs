@@ -5,7 +5,7 @@ from pathlib import Path
 import stat
 import subprocess
 import sys
-import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +20,7 @@ from services.discovery.pipeline import discover
 from services.documents import answers
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.integration.private_storage_fixture import PrivateTemporaryDirectory
 
 
 QUESTION = "What should the synthetic reviewer know?"
@@ -29,7 +30,7 @@ CONTENT = f"Question: {QUESTION}\nAnswer: {ANSWER}\n".encode("utf-8")
 
 class AnswerExportPrivacyTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix="mjobs-answer-privacy-")
+        self.directory = PrivateTemporaryDirectory(prefix="mjobs-answer-privacy-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         self.url = f"sqlite:///{(self.root / 'workspace.db').as_posix()}"
@@ -57,6 +58,34 @@ class AnswerExportPrivacyTests(unittest.TestCase):
 
     def export(self):
         return self.client.post(self.endpoint, json=self.payload)
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACL admission required")
+    def test_windows_directory_acl_refusal_precedes_answer_staging(self):
+        from services.documents.private_storage import PrivateStorageError
+
+        with patch.object(answers, "create_private_directory",
+                          side_effect=PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")):
+            with self.assertRaisesRegex(ValueError, "ANSWER_EXPORT_STORAGE_UNAVAILABLE"):
+                answers.export_answers(self.store, self.application_id, self.root,
+                                       [SimpleNamespace(question=QUESTION, text=ANSWER,
+                                                        answer_id=None)])
+        self.assertEqual(self.rows(), [])
+        self.assertFalse(self.path.exists())
+        self.assertEqual(list(self.path.parent.glob(".*.tmp")), [])
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACL admission required")
+    def test_windows_file_acl_refusal_precedes_answer_bytes_and_metadata(self):
+        from services.documents.private_storage import PrivateStorageError
+
+        with patch.object(answers, "require_private_file_descriptor",
+                          side_effect=PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")):
+            with self.assertRaisesRegex(ValueError, "ANSWER_EXPORT_STORAGE_UNAVAILABLE"):
+                answers.export_answers(self.store, self.application_id, self.root,
+                                       [SimpleNamespace(question=QUESTION, text=ANSWER,
+                                                        answer_id=None)])
+        self.assertEqual(self.rows(), [])
+        self.assertFalse(self.path.exists())
+        self.assertEqual(list(self.path.parent.glob(".*.tmp")), [])
 
     def rows(self):
         with self.store.engine.connect() as connection:
@@ -227,16 +256,27 @@ with patch.object(answers.os, "fsync", side_effect=crash):
 
     def test_directory_permission_failures_are_sanitized_without_metadata(self):
         original_mkdir = Path.mkdir
+        original_create_private_directory = answers.create_private_directory
+        from services.documents.private_storage import PrivateStorageCreationError
         for refused in (self.root / self.application_id,
                         self.root / self.application_id / "answers", self.path.parent):
             with self.subTest(directory=refused.name):
                 def unavailable(path, *args, **kwargs):
                     if path == refused:
+                        if os.name == "nt":
+                            raise PrivateStorageCreationError(
+                                "synthetic-private-directory-location")
                         raise PermissionError("synthetic-private-directory-location")
+                    if os.name == "nt":
+                        return original_create_private_directory(path, *args, **kwargs)
                     return original_mkdir(path, *args, **kwargs)
 
-                with patch.object(Path, "mkdir", new=unavailable):
-                    response = self.export()
+                if os.name == "nt":
+                    with patch.object(answers, "create_private_directory", new=unavailable):
+                        response = self.export()
+                else:
+                    with patch.object(Path, "mkdir", new=unavailable):
+                        response = self.export()
                 self.assertEqual(response.status_code, 422, response.text)
                 self.assertEqual(response.json()["detail"], "ANSWER_EXPORT_STORAGE_UNAVAILABLE")
                 self.assertNotIn("synthetic-private", response.text)

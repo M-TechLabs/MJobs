@@ -15,6 +15,10 @@ from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 from services.ai.prompt_provenance import capture_document
 from services.documents.avoid_list import validate_content as validate_avoid_list
+from services.documents.private_storage import (
+    PrivateStorageError, create_private_directory, require_private_directory,
+    require_private_file_descriptor,
+)
 
 
 _SENSITIVE_TERMS = re.compile(
@@ -299,6 +303,8 @@ def _recover_private_answer_export(path, content, digest):
     try:
         descriptor = os.open(path, flags)
         with os.fdopen(descriptor, "rb") as existing_file:
+            if os.name == "nt":
+                require_private_file_descriptor(existing_file.fileno())
             metadata = os.fstat(existing_file.fileno())
             if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
                 raise ValueError(_PATH_ERROR)
@@ -308,13 +314,18 @@ def _recover_private_answer_export(path, content, digest):
             if os.name == "posix":
                 os.fchmod(existing_file.fileno(), 0o600)
                 os.fsync(existing_file.fileno())
-    except OSError:
+    except (OSError, PrivateStorageError):
         raise ValueError("ANSWER_EXPORT_STORAGE_UNAVAILABLE") from None
 
 
 def _create_private_export_directory(path, *, parents=False):
     try:
-        path.mkdir(mode=0o700, parents=parents, exist_ok=True)
+        if os.name == "nt":
+            create_private_directory(path, create_parents=parents)
+        else:
+            path.mkdir(mode=0o700, parents=parents, exist_ok=True)
+    except PrivateStorageError:
+        raise ValueError("ANSWER_EXPORT_STORAGE_UNAVAILABLE") from None
     except OSError:
         raise ValueError("ANSWER_EXPORT_STORAGE_UNAVAILABLE") from None
 
@@ -426,15 +437,17 @@ def export_answers(store, application_id, output_dir, items):
                 temporary = None
                 try:
                     with tempfile.NamedTemporaryFile(
-                            mode="wb", prefix=f".{path.name}.", suffix=".tmp",
+                            mode="w+b", prefix=f".{path.name}.", suffix=".tmp",
                             dir=path.parent, delete=False) as output:
                         temporary = Path(output.name)
+                        if os.name == "nt":
+                            require_private_file_descriptor(output.fileno())
                         output.write(content)
                         output.flush()
                         os.fsync(output.fileno())
                     path = _answer_export_path(application_root, version, file_name)
                     os.replace(temporary, path)
-                except OSError:
+                except (OSError, PrivateStorageError):
                     raise ValueError("ANSWER_EXPORT_STORAGE_UNAVAILABLE") from None
                 finally:
                     if temporary is not None:
