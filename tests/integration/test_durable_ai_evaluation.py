@@ -656,6 +656,59 @@ class DurableAIEvaluationTests(unittest.TestCase):
         self.assertFalse(proof.exception.request_sent)
         self.assertEqual(proof.exception.code, 'AI_PROVIDER_CONCURRENCY_LIMIT')
 
+    def test_provider_deadline_before_dispatch_retries_once(self):
+        from types import SimpleNamespace
+
+        import httpx
+
+        from services.ai.providers import OllamaProvider
+        from services.ai.tasks import AITaskRouter
+        from services.ai.telemetry import LLMTelemetryEngine
+
+        requests = []
+        answer = AIJobEvaluation(category='REVIEW', rationale='Synthetic retry result.')
+
+        def respond(request):
+            requests.append(request.method)
+            return httpx.Response(200, json={'response': answer.model_dump_json(), 'done': True})
+
+        transport = httpx.MockTransport(respond)
+        provider = OllamaProvider(
+            base_url='http://127.0.0.1:1',
+            client_factory=lambda **kwargs: httpx.Client(transport=transport, **kwargs),
+        )
+        self.router = lambda configuration: AITaskRouter(
+            configuration, provider_factory=lambda _name: provider)
+        admitted = self.queue()
+        self.assertEqual(admitted.status_code, 202, admitted.text)
+        operation_id = admitted.json()['operation_id']
+        engine = LLMTelemetryEngine(budget_ceiling_usd=None)
+        ticks = iter((0.0, 0.0, 31.0, 31.0))
+        clock = SimpleNamespace(monotonic=lambda: next(ticks))
+
+        with patch('services.ai.providers.ollama.get_default_telemetry_engine', return_value=engine):
+            with patch('services.ai.providers.ollama.time', clock):
+                first = self.run_worker(operation_id)
+            self.assertEqual(first['status'], 'QUEUED')
+            self.assertEqual(requests, [])
+            self.assertEqual(self.store.ai_evaluation_history('fixture'), [])
+
+            reopened = Store(self.url)
+            self.addCleanup(reopened.engine.dispose)
+            with reopened.engine.begin() as connection:
+                states = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                    m.ai_evaluation_batches.c.id == operation_id)).scalar_one()
+                proof, = states.values()
+                self.assertEqual((proof['state'], proof['attempt'], proof['error_code']),
+                                 ('NOT_SENT', 1, 'AI_PROVIDER_TIMEOUT'))
+                connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(
+                    next_attempt_at='2000-01-01T00:00:00+00:00'))
+            second = self.run_worker(operation_id)
+
+        self.assertEqual(second['status'], 'COMPLETED')
+        self.assertEqual(requests, ['POST'])
+        self.assertEqual(len(reopened.ai_evaluation_history('fixture')), 1)
+
     def test_batch_deadline_discards_late_response_without_partial_publication(self):
         response = self.queue()
         self.assertEqual(response.status_code, 202, response.text)
