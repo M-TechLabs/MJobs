@@ -115,7 +115,7 @@ export function AutomationScreen({
   const submissionLabel=externalSubmissionEnabled===false?'OFF':externalSubmissionEnabled===true?'Enabled':'Unavailable';
   const dailyCount=externalSubmissionEnabled===false?'0':'Unavailable';
 
-  return <section className="panel automation-screen" aria-label="Automation overview">
+  return <section id="automation" className="panel automation-screen" aria-label="Automation overview">
     <div className="toolbar">
       <div><h2>Automation overview</h2><p className="muted">Read-only status for schedules, queued work, and submission controls.</p></div>
       {onRefresh&&<button type="button" className="quiet" onClick={onRefresh}>Refresh automation status</button>}

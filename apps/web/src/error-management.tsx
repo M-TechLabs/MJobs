@@ -147,7 +147,7 @@ export function ErrorManagementDiagnostics(props: Props) {
     {name: 'Submission failures', description: 'Recorded local application workflow failures. External employer submission remains disabled.', operations: failedOperations.filter(operation => isCategory(operation, 'submission'))},
   ];
 
-  return <div aria-label="Diagnostics page">
+  return <div id="diagnostics" aria-label="Diagnostics page">
     <section className="panel">
       <h2>Error management</h2>
       <p>Review saved failures by workflow. Retry is available only for operations the server marked retryable. Dismiss keeps the operation history.</p>

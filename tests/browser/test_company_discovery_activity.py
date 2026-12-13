@@ -357,6 +357,37 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                                     expect(panel).to_contain_text("Discovered Acme Systems")
                                 context.unroute(activity_url, hold_fixture_response)
 
+                        # Exercise every primary destination through the mounted
+                        # application at a narrow viewport. The fixture already
+                        # proves profile switching and stale-response isolation;
+                        # this sweep checks the actual accessible controls and
+                        # each declared deep-link target without activating actions.
+                        page.set_viewport_size({"width": 390, "height": 844})
+                        destinations = [
+                            ("Dashboard", "Your opportunities at a glance.", "dashboard"),
+                            ("Jobs", "Find your next opportunity.", None),
+                            ("Saved Searches", "Manage reusable job searches.", "saved-searches"),
+                            ("Companies", "Explore company sources.", "companies"),
+                            ("Applications", "Track application progress.", None),
+                            ("Review Queue", "Review application blockers.", None),
+                            ("Documents", "Review and manage your saved documents.", "documents"),
+                            ("Automation", "See automation at a glance.", "automation"),
+                            ("Sources", "Choose where to look.", "sources"),
+                            ("Analytics", "Understand your activity and outcomes.", "analytics"),
+                            ("Settings", "Configure workspace settings.", None),
+                            ("Diagnostics", "Review recorded failures and recovery options.", "diagnostics"),
+                        ]
+                        main_navigation = page.get_by_role("navigation", name="Main navigation")
+                        for label, title, anchor in destinations:
+                            with self.subTest(destination=label):
+                                button = main_navigation.get_by_role("button", name=label, exact=False)
+                                expect(button).to_be_visible()
+                                button.click()
+                                expect(page.locator("main header h1")).to_have_text(title)
+                                if anchor:
+                                    expect(page.locator(f"#{anchor}")).to_have_count(1)
+                                    expect(page.locator(f"#{anchor}")).to_be_visible()
+
                         self.assertEqual(errors, [])
                         self.assertEqual(external, [])
                     finally:
