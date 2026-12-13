@@ -6,6 +6,7 @@ prompts, tasks, profiles, and other request data never enter this ledger.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -13,7 +14,7 @@ import math
 import time
 from typing import Any
 
-from sqlalchemy import Column, Float, Integer, MetaData, String, Table, func, insert, or_, select, update
+from sqlalchemy import Column, Float, Integer, MetaData, String, Table, func, insert, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -100,6 +101,26 @@ class SQLAlchemySharedAdmissionAuthority:
     def _transaction(self):
         return self.engine.begin()
 
+    @contextmanager
+    def _acquire_transaction(self, deadline):
+        with self._transaction() as connection:
+            if connection.dialect.name == "sqlite":
+                previous_busy_ms = int(connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one())
+                try:
+                    remaining = max(0.0, deadline - time.monotonic())
+                    connection.exec_driver_sql(
+                        f"PRAGMA busy_timeout={min(25, max(0, math.ceil(remaining * 1000)))}")
+                    yield connection
+                finally:
+                    connection.exec_driver_sql(f"PRAGMA busy_timeout={previous_busy_ms}")
+            elif connection.dialect.name == "postgresql":
+                remaining_ms = max(1, math.ceil((deadline - time.monotonic()) * 1000))
+                connection.execute(text("SELECT set_config('lock_timeout', :timeout, true)"),
+                                   {"timeout": f"{remaining_ms}ms"})
+                yield connection
+            else:
+                raise SharedAdmissionUnavailableError()
+
     def acquire(
         self, *, workspace_id: str, provider: str, owner_token: str,
         timeout_seconds: float, lease_seconds: float,
@@ -123,15 +144,26 @@ class SQLAlchemySharedAdmissionAuthority:
                 raise SharedAdmissionUnavailableError()
             try:
                 return self._acquire_once(workspace_key, provider_key, owner_token,
-                                          lease_seconds, rate_window_seconds, resolved)
+                                          lease_seconds, rate_window_seconds, resolved,
+                                          deadline)
             except _ConcurrencyFull as full:
                 if time.monotonic() >= deadline:
                     raise SharedAdmissionRejected("concurrency", full.limit, full.current) from None
                 time.sleep(min(0.05, max(0.001, deadline - time.monotonic())))
+            except Exception as error:
+                if not _is_lock_wait_error(error):
+                    raise
+                if cancellation_event is not None and cancellation_event.is_set():
+                    raise SharedAdmissionUnavailableError() from None
+                if time.monotonic() >= deadline:
+                    raise SharedAdmissionUnavailableError() from None
+                time.sleep(min(0.01, max(0.001, deadline - time.monotonic())))
 
-    def _acquire_once(self, workspace_key, provider_key, token, lease_seconds, window_seconds, resolved):
-        with self._transaction() as connection:
+    def _acquire_once(self, workspace_key, provider_key, token, lease_seconds, window_seconds, resolved,
+                      deadline):
+        with self._acquire_transaction(deadline) as connection:
             if connection.dialect.name == "sqlite":
+                # Short busy waits return control regularly for cancellation.
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
             now = _database_time(connection)
             scope_keys = sorted(key for _limit, key in resolved)
@@ -206,6 +238,13 @@ class SQLAlchemySharedAdmissionAuthority:
                     ).values(reserved=_rates.c.reserved - 1))
             connection.execute(update(_leases).where(_leases.c.owner_token == token,
                 _leases.c.state.in_(("active", "dispatched"))).values(state="expired"))
+
+
+def _is_lock_wait_error(error: BaseException) -> bool:
+    original = getattr(error, "orig", error)
+    message = str(original).casefold()
+    return ("database is locked" in message or "database is busy" in message
+            or "lock timeout" in message or "canceling statement due to lock timeout" in message)
 
 
 class _ConcurrencyFull(Exception):

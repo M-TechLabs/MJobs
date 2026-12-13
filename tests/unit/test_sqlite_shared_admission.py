@@ -141,6 +141,61 @@ class SQLiteSharedAdmissionTests(unittest.TestCase):
         with self.assertRaises(SharedAdmissionUnavailableError):
             self.acquire("unique-owner")
 
+    def test_held_write_lock_is_bounded_cancellable_and_recovers_without_reservations(self):
+        other_engine = create_engine(
+            "sqlite:///" + str(Path(self.directory.name) / "admission.sqlite3"),
+            connect_args={"timeout": 5},
+        )
+        other = SQLAlchemySharedAdmissionAuthority(other_engine)
+        blocker = other_engine.connect()
+        blocker.exec_driver_sql("BEGIN IMMEDIATE")
+        try:
+            started = time.monotonic()
+            with self.assertRaises(SharedAdmissionUnavailableError):
+                other.acquire(workspace_id="workspace-fixture", provider="openai",
+                    owner_token="deadline-owner", timeout_seconds=0.15, lease_seconds=5,
+                    limits=LIMITS, rate_window_seconds=60)
+            self.assertLess(time.monotonic() - started, 0.7)
+
+            cancelled = threading.Event()
+            outcomes = []
+            thread = threading.Thread(target=lambda: self._capture_unavailable(
+                other, cancelled, outcomes))
+            thread.start()
+            time.sleep(0.06)
+            cancelled.set()
+            thread.join(timeout=0.5)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(outcomes, ["unavailable"])
+            with other_engine.connect() as connection:
+                self.assertEqual(connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one(), 5000)
+            with self.engine.connect() as connection:
+                self.assertEqual(connection.execute(select(_leases.c.owner_token).where(
+                    _leases.c.owner_token.in_(("deadline-owner", "cancelled-owner"))
+                )).scalars().all(), [])
+                self.assertEqual(connection.execute(select(_rates.c.reserved).where(
+                    _rates.c.reserved != 0
+                )).scalars().all(), [])
+        finally:
+            blocker.rollback()
+            blocker.close()
+        try:
+            recovered = other.acquire(workspace_id="workspace-fixture", provider="openai",
+                owner_token="recovered-owner", timeout_seconds=0.2, lease_seconds=5,
+                limits=LIMITS, rate_window_seconds=60)
+            recovered.release()
+        finally:
+            other_engine.dispose()
+
+    @staticmethod
+    def _capture_unavailable(authority, cancellation_event, outcomes):
+        try:
+            authority.acquire(workspace_id="workspace-fixture", provider="openai",
+                owner_token="cancelled-owner", timeout_seconds=2, lease_seconds=5,
+                limits=LIMITS, rate_window_seconds=60, cancellation_event=cancellation_event)
+        except SharedAdmissionUnavailableError:
+            outcomes.append("unavailable")
+
     def test_concurrent_connections_serialize_workspace_and_provider_limits(self):
         barrier = threading.Barrier(3)
         outcomes = []
@@ -157,6 +212,10 @@ class SQLiteSharedAdmissionTests(unittest.TestCase):
                 with lock:
                     leases.append(lease)
             except SharedAdmissionRejected:
+                result = "rejected"
+            except SharedAdmissionUnavailableError:
+                # A zero-timeout loser may fail closed while the winner holds
+                # SQLite's write lock before a concurrency count is readable.
                 result = "rejected"
             with lock:
                 outcomes.append(result)
