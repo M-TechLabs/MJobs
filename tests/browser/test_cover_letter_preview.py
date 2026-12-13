@@ -1,7 +1,6 @@
 """Connected, read-only cover-letter preview acceptance on synthetic data."""
 from pathlib import Path
 import copy
-import hashlib
 import json
 import re
 import tempfile
@@ -12,13 +11,16 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 import uvicorn
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.company_discovery.company_context import review_company_context, save_company_context
+from services.company_discovery.domains import record_company_domain
+from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.pipeline import discover
 from tests.browser.visit_oracle import VisitOracle
 from tests.integration.test_spine import PROFILE
@@ -66,31 +68,37 @@ class CoverLetterPreviewBrowserTests(unittest.TestCase):
         self.directory.cleanup()
 
     def _add_synthetic_company_context(self):
-        """Attach reviewed synthetic text while keeping its content unverified."""
+        """Save and review synthetic context against the exact local feed source."""
         content = "Synthetic company description supplied for preview testing."
-        context = {
-            "id": "synthetic-company-context-v1",
-            "company_id": self.job.get("company_id"),
-            "company_source_id": "synthetic-company-source",
-            "version": 1,
-            "content_origin": "USER_PROVIDED",
-            "content_status": "UNVERIFIED",
-            "content": content,
-            "source_url": "https://careers.example.test/about/company",
-            "source_host": "careers.example.test",
-            "verified_domain": "example.test",
-            "source_identity_method": "VERIFIED_EXISTING_DOMAIN",
-            "identity_status": "VERIFIED",
-            "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
-            "user_reviewed": True,
-            "user_approved": True,
-            "reviewed_at": "2026-10-09T00:00:00Z",
-        }
-        attrs = dict(self.job.get("attributes") or {})
-        attrs["approved_company_context"] = context
+        domain = "fixture-company.example"
+        career_url = f"https://careers.{domain}/jobs"
+        feed_url = f"https://careers.{domain}/jobs.xml"
+        source = upsert_company_job_source(
+            self.store, company_id=self.job["company_id"], provider="rss",
+            tenant_identifier="browser-preview-fixture", career_url=career_url,
+            feed_url=feed_url, collection_strategy="RSS", confidence=0.90,
+        )
+        record_company_domain(
+            self.store, self.job["company_id"], domain,
+            "VERIFIED_EXISTING_DOMAIN", ["synthetic local browser fixture"],
+        )
         with self.store.engine.begin() as connection:
-            connection.execute(update(m.jobs).where(m.jobs.c.id == self.job["id"])
-                               .values(attributes=attrs))
+            posting = connection.execute(select(m.postings).where(
+                m.postings.c.job_id == self.job["id"]
+            )).mappings().one()
+            connection.execute(update(m.postings).where(
+                m.postings.c.id == posting["id"]
+            ).values(source="company-feed:" + source["id"], source_url=feed_url))
+        context = save_company_context(
+            self.store, source["id"], text=content,
+            source_url=f"https://careers.{domain}/about/company",
+            request_id="browser-preview-company-context-v1",
+        )
+        review_company_context(
+            self.store, context["id"], approved=True,
+            content_sha256=context["content_sha256"],
+            company_source_id=source["id"],
+        )
         self.job = self.store.job(self.job["id"], profile_id="fixture")
 
     def _open(self):

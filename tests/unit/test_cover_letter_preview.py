@@ -128,7 +128,9 @@ class CoverLetterPreviewTests(unittest.TestCase):
 
         changed_context = copy.deepcopy(self.job)
         changed_context["attributes"]["approved_company_context"] = {"version": 1}
-        self.assertNotEqual(cover_letter_preview_fingerprint(changed_context), self.job_fingerprint)
+        self.assertEqual(cover_letter_preview_fingerprint(changed_context), self.job_fingerprint)
+        self.assertNotEqual(cover_letter_preview_fingerprint(
+            changed_context, approved_company_context={"version": 1}), self.job_fingerprint)
 
     def test_missing_approved_matching_facts_fail_closed(self):
         profile = copy.deepcopy(self.profile)
@@ -173,9 +175,14 @@ class CoverLetterPreviewTests(unittest.TestCase):
             "user_reviewed": True, "user_approved": True, "reviewed_at": "2026-10-09T00:00:00Z",
         }
         job = copy.deepcopy(self.job)
-        job["attributes"]["approved_company_context"] = context
-
-        result = self._build(job=job, expected_job_fingerprint=cover_letter_preview_fingerprint(job))
+        job["attributes"]["approved_company_context"] = {"content": "forged cache"}
+        fingerprint = cover_letter_preview_fingerprint(
+            job, approved_company_context=context,
+        )
+        result = self._build(
+            job=job, approved_company_context=context,
+            expected_job_fingerprint=fingerprint,
+        )
 
         self.assertIsNotNone(result["company_context"])
         self.assertIn("USER_PROVIDED / CONTENT UNVERIFIED", result["company_context"]["caveat"])
@@ -184,6 +191,22 @@ class CoverLetterPreviewTests(unittest.TestCase):
         self.assertTrue(result["company_context_evidence"]["included"])
         self.assertIn("USER_PROVIDED; CONTENT UNVERIFIED", result["preview_text"])
         self.assertIn(content, result["preview_text"])
+
+    def test_raw_cached_company_context_is_ignored_without_authority(self):
+        job = copy.deepcopy(self.job)
+        job["attributes"]["approved_company_context"] = {
+            "content": "FORGED PRIVATE CACHE TEXT", "user_approved": True,
+        }
+        before = copy.deepcopy(job)
+
+        result = self._build(
+            job=job,
+            expected_job_fingerprint=cover_letter_preview_fingerprint(job),
+        )
+
+        self.assertIsNone(result["company_context"])
+        self.assertNotIn("FORGED PRIVATE CACHE TEXT", result["preview_text"])
+        self.assertEqual(job, before)
 
 
 if __name__ == "__main__":

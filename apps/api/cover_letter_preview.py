@@ -10,8 +10,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import models as m
-from services.documents.cover_letter_preview import build_cover_letter_preview
+from services.documents.cover_letter_preview import (
+    approved_company_context_job, build_cover_letter_preview,
+    cover_letter_preview_fingerprint,
+)
 from services.documents.errors import PreparationError
+from services.company_discovery.company_context import approved_company_context_for_job
 from services.documents.reviewed_cover_letter import (
     ReviewedCoverLetterError, materialize_reviewed_preview,
 )
@@ -22,6 +26,7 @@ _ERROR_STATUS = {
     "COVER_LETTER_PREVIEW_PROFILE_STALE": 409,
     "COVER_LETTER_PREVIEW_JOB_REQUIRED": 422,
     "COVER_LETTER_PREVIEW_JOB_STALE": 409,
+    "COVER_LETTER_PREVIEW_CONTEXT_INVALID": 422,
     "COVER_LETTER_PREVIEW_EVIDENCE_INVALID": 422,
     "COVER_LETTER_OPTIONS_INVALID": 422,
     "COVER_LETTER_JOB_CONTEXT_MISSING": 422,
@@ -71,14 +76,15 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
     @router.post("/profiles/{profile_id}/jobs/{job_id}/cover-letter-preview")
     def cover_letter_preview(profile_id: str, job_id: str, request: CoverLetterPreviewRequest):
         profile = _profile(store, profile_id)
-        job = _job(store, job_id)
         try:
+            job, company_context = approved_company_context_job(store, _job(store, job_id))
             preview = build_cover_letter_preview(
                 profile,
                 job,
                 profile.get("facts"),
                 expected_profile_version=request.expected_profile_version,
                 expected_job_fingerprint=request.expected_job_fingerprint,
+                approved_company_context=company_context,
                 style=request.style,
                 length=request.length,
             )
@@ -90,11 +96,15 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
         # changed while it was being assembled. The helper validates the same
         # exact inputs; this closes the route-level snapshot race.
         current_profile = _profile(store, profile_id)
-        current_job = _job(store, job_id)
         try:
-            from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
-            current_job_fingerprint = cover_letter_preview_fingerprint(current_job)
-        except (KeyError, TypeError, ValueError):
+            current_job = _job(store, job_id)
+            current_context = approved_company_context_for_job(
+                store, current_job.get("id"), current_job.get("company_id"),
+            )
+            current_job_fingerprint = cover_letter_preview_fingerprint(
+                current_job, approved_company_context=current_context,
+            )
+        except (KeyError, TypeError, ValueError, PreparationError):
             raise HTTPException(409, {"code": "COVER_LETTER_PREVIEW_JOB_STALE"}) from None
         if (current_profile.get("version") != profile.get("version")
                 or current_job_fingerprint != preview["job_fingerprint"]):
@@ -118,14 +128,17 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
             raise HTTPException(404, {"code": "APPLICATION_NOT_FOUND"}) from None
         if application.get("profile_id") != profile_id:
             raise HTTPException(404, {"code": "APPLICATION_NOT_FOUND"})
-        job = _job(store, application["job_id"])
         try:
+            job, company_context = approved_company_context_job(
+                store, _job(store, application["job_id"]),
+            )
             preview = build_cover_letter_preview(
                 profile,
                 job,
                 profile.get("facts"),
                 expected_profile_version=request.expected_profile_version,
                 expected_job_fingerprint=request.expected_job_fingerprint,
+                approved_company_context=company_context,
                 style=request.style,
                 length=request.length,
             )
