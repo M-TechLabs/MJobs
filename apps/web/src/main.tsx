@@ -361,13 +361,20 @@ function App() {
   const editorRef = useRef(editor);
   editorRef.current = editor;
   const [jobs,setJobs] = useState<Job[]>([]);
+  const [focusedJobListEvidence,setFocusedJobListEvidence] = useState<{jobId:string;evidence:Job['search_evidence']}|null>(null);
   const [jobsNextCursor,setJobsNextCursor] = useState<string|null>(null);
   const [jobsHasMore,setJobsHasMore] = useState(false);
   const [jobsLoadingMore,setJobsLoadingMore] = useState(false);
   const [jobsLoadMoreError,setJobsLoadMoreError] = useState('');
   const [jobsPaginationTruncated,setJobsPaginationTruncated] = useState(false);
   const [jobsPaginationScope,setJobsPaginationScope] = useState<{profileId:string;queryKey:string}|null>(null);
+  const [jobsFailedPageNavigation,setJobsFailedPageNavigation] = useState<{
+    profileId:string;queryKey:string;cursor:string|null;pageNumber:number;fromPageNumber:number;
+  }|null>(null);
   const jobsLoadingMoreRef = useRef(false);
+  const [jobsPageNumber,setJobsPageNumber] = useState(1);
+  const jobsPageCursors = useRef<(string|null)[]>([null]);
+  const jobsPageNumberRef = useRef(1);
   const [jobsCollectionReceipt,setJobsCollectionReceipt] = useState<JobsCollectionReceipt|null>(null);
   const [jobsSearchScope,setJobsSearchScope] = useState<{
     profileId:string;searchProfileId:string;queryKey:string;sequence:number;membershipContext?:JobsMembershipContext;
@@ -378,6 +385,7 @@ function App() {
   const [searchReceiptLookupState,setSearchReceiptLookupState]=useState<{profileId:string;searchProfileId:string;lookup:SearchReceiptLookup}|null>(null);
   const [searchReceiptRevision,setSearchReceiptRevision]=useState(0);
   const [selectedJobIds,setSelectedJobIds] = useState<string[]>([]);
+  const [selectedJobsById,setSelectedJobsById] = useState<Record<string,Pick<Job,'id'|'title'|'company'|'search_evidence'>>>({});
   const selectedJobIdsVersion = useRef(0);
   const [viewsRevision,setViewsRevision] = useState(0);
   const [showDismissed,setShowDismissed] = useState(false);
@@ -777,26 +785,28 @@ function App() {
   function resetJobsListState() {
     ++jobsPageAppendSequence.current;
     jobsLoadingMoreRef.current=false;
-    setJobs([]);setJobsNextCursor(null);setJobsHasMore(false);setJobsLoadingMore(false);setJobsPaginationScope(null);setJobsLoadMoreError('');setJobsPaginationTruncated(false);
+    jobsPageCursors.current=[null];jobsPageNumberRef.current=1;setJobsPageNumber(1);
+    setJobs([]);setFocusedJobListEvidence(null);setJobsNextCursor(null);setJobsHasMore(false);setJobsLoadingMore(false);setJobsPaginationScope(null);setJobsLoadMoreError('');setJobsFailedPageNavigation(null);setJobsPaginationTruncated(false);
   }
   async function loadJobs(
     id=profileId,
     onCurrentError?:(error:unknown)=>void,
     cursor?:string,
-    selectionRefresh?:{profileId:string;queryKey:string;selectionVersion:number;failedIds:readonly string[]},
+    selectionRefresh?:{profileId:string;queryKey:string;selectionVersion:number;cursor:string|null;pageNumber:number},
+    pageNavigation?:{cursor:string|null;pageNumber:number},
   ) {
     const current=queryRef.current;
     const requestedSearchId=current.searchProfileId;
     const queryKey=JSON.stringify(current);
-    const isAppend=cursor!==undefined;
+    const isAppend=pageNavigation!==undefined;
     const selectionVersion=selectedJobIdsVersion.current;
     if(isAppend){
-      if(!cursor||!jobsPaginationScope||jobsPaginationScope.profileId!==id||jobsPaginationScope.queryKey!==queryKey||jobsLoadingMoreRef.current)return;
+      if(!pageNavigation||!jobsPaginationScope||jobsPaginationScope.profileId!==id||jobsPaginationScope.queryKey!==queryKey||jobsLoadingMoreRef.current)return;
       jobsLoadingMoreRef.current=true;setJobsLoadingMore(true);
     }else{
       jobsLoadingMoreRef.current=false;setJobsLoadingMore(false);
     }
-    // Keep jobsSequence fixed during page appends so comparison scope and selected rows stay intact.
+    // Keep jobsSequence fixed during page navigation so comparison scope and selected rows stay intact.
     const sequence=isAppend?jobsSequence.current:++jobsSequence.current;
     const appendSequence=++jobsPageAppendSequence.current;
     const params = new URLSearchParams({q:current.q,sort:current.sort});
@@ -827,7 +837,8 @@ function App() {
       params.set('include_dismissed',String(current.showDismissed));
     params.set('include_blacklisted',String(current.showBlacklisted));
     const requestParams=new URLSearchParams(params);
-    if(isAppend)requestParams.set('cursor',cursor);
+    if(isAppend&&pageNavigation?.cursor)requestParams.set('cursor',pageNavigation.cursor);
+    else if(!isAppend&&cursor!==undefined)requestParams.set('cursor',cursor);
     try {
       const result=await api<{jobs:Job[];next_cursor?:string|null;has_more?:boolean;pagination_truncated?:boolean;membership_context?:JobsMembershipContext}>('/jobs?'+requestParams);
       if(!isCurrent())return;
@@ -835,19 +846,23 @@ function App() {
         ?requireJobsMembership(result.membership_context,id,requestedSearchId,params):undefined;
       setComparisonRefreshScope(null);
       setJobsLoadMoreError('');
-      if(isAppend){
-        setJobs(existing=>{
-          const seen=new Set(existing.map(job=>job.id));
-          return [...existing,...result.jobs.filter(job=>!seen.has(job.id))];
-        });
+      setJobsFailedPageNavigation(null);
+      if(isAppend&&pageNavigation){
+        setJobs(result.jobs);
+        jobsPageCursors.current=jobsPageCursors.current.slice(0,pageNavigation.pageNumber-1);
+        jobsPageCursors.current[pageNavigation.pageNumber-1]=pageNavigation.cursor;
+        jobsPageNumberRef.current=pageNavigation.pageNumber;setJobsPageNumber(pageNavigation.pageNumber);
       }else{
         const preserveFailedSelection=selectionRefresh?.profileId===id&&selectionRefresh.queryKey===queryKey&&
           selectionRefresh.selectionVersion===selectionVersion;
         if(preserveFailedSelection&&selectedJobIdsVersion.current===selectionVersion){
-          const visibleIds=new Set(result.jobs.map(job=>job.id));
-          const failedIds=new Set(selectionRefresh.failedIds);
-          setSelectedJobIds(current=>current.filter(jobId=>failedIds.has(jobId)&&visibleIds.has(jobId)));
-        }else if(selectedJobIdsVersion.current===selectionVersion)resetSelectedJobIds();
+          jobsPageCursors.current=jobsPageCursors.current.slice(0,selectionRefresh.pageNumber-1);
+          jobsPageCursors.current[selectionRefresh.pageNumber-1]=selectionRefresh.cursor;
+          jobsPageNumberRef.current=selectionRefresh.pageNumber;setJobsPageNumber(selectionRefresh.pageNumber);
+        }else{
+          jobsPageCursors.current=[null];jobsPageNumberRef.current=1;setJobsPageNumber(1);
+          if(selectedJobIdsVersion.current===selectionVersion)resetSelectedJobIds();
+        }
         setJobs(result.jobs);
         setJobsSearchScope(selectedSearchProfileActive?{
           profileId:id,searchProfileId:requestedSearchId,queryKey,sequence,membershipContext,
@@ -857,11 +872,15 @@ function App() {
       setJobsNextCursor(nextCursor);
       setJobsHasMore(Boolean(result.has_more&&nextCursor));
       setJobsPaginationTruncated(Boolean(result.pagination_truncated&&!nextCursor));
-      setJobsPaginationScope(nextCursor?{profileId:id,queryKey}:null);
+      const activePageNumber=pageNavigation?.pageNumber??(
+        selectionRefresh?.profileId===id&&selectionRefresh.queryKey===queryKey?selectionRefresh.pageNumber:1);
+      setJobsPaginationScope(nextCursor||activePageNumber>1?{profileId:id,queryKey}:null);
     } catch(error) {
       if(!isCurrent())return;
       if(isAppend){
         setJobsLoadMoreError(error instanceof Error?error.message:String(error));
+        if(pageNavigation)setJobsFailedPageNavigation({...pageNavigation,profileId:id,queryKey,
+          fromPageNumber:jobsPageNumberRef.current});
         return;
       }
       if(!onCurrentError)throw error;
@@ -1270,14 +1289,16 @@ function App() {
   async function action(
     label:string,
     fn:()=>Promise<void>,
-    getJobSelectionRefresh?:()=>{profileId:string;queryKey:string;selectionVersion:number;failedIds:readonly string[]}|undefined,
+    getJobSelectionRefresh?:()=>{profileId:string;queryKey:string;selectionVersion:number;cursor:string|null;pageNumber:number}|undefined,
   ) {
     if(busy)return;setBusy(label);setError('');setNotice('');
     try {
       await fn();
       const selectionRefresh=getJobSelectionRefresh?.();
       await refresh(profileRef.current);
-      await loadJobs(profileRef.current,undefined,undefined,selectionRefresh);
+      const keepPage=selectionRefresh?.profileId===profileRef.current&&selectionRefresh.queryKey===JSON.stringify(queryRef.current);
+      await loadJobs(profileRef.current,undefined,undefined,selectionRefresh,
+        keepPage?{cursor:selectionRefresh.cursor,pageNumber:selectionRefresh.pageNumber}:undefined);
     }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy('');setActiveOp('');}
   }
   async function loadDocumentArchive(id=profileId, failureMessage='Could not load the document archive.') {
@@ -1426,6 +1447,8 @@ function App() {
   }
   async function showJob(id:string) {
     const sequence=++detailSequence.current;const selected=profileRef.current;
+    const listRecord=jobs.find(job=>job.id===id)||selectedJobsById[id];
+    setFocusedJobListEvidence(listRecord?{jobId:id,evidence:listRecord.search_evidence}:null);
     const searchId=queryRef.current.searchProfileId;
     const isCurrent=()=>sequence===detailSequence.current&&selected===profileRef.current
       &&searchId===queryRef.current.searchProfileId;
@@ -1519,11 +1542,17 @@ function App() {
   }
   function toggleSelectedJob(id:string, selected:boolean) {
     ++selectedJobIdsVersion.current;
+    const record=jobs.find(job=>job.id===id);
     setSelectedJobIds(current=>selected?(current.includes(id)?current:[...current,id]):current.filter(value=>value!==id));
+    setSelectedJobsById(current=>{
+      if(!selected){const next={...current};delete next[id];return next;}
+      return record?{...current,[id]:{id:record.id,title:record.title,company:record.company,
+        ...(record.search_evidence?{search_evidence:record.search_evidence}:{})}}:current;
+    });
   }
   function resetSelectedJobIds() {
     ++selectedJobIdsVersion.current;
-    setSelectedJobIds([]);
+    setSelectedJobIds([]);setSelectedJobsById({});
   }
   function toggleSelectedApplication(id:string, selected:boolean) {
     setSelectedApplicationIds(current=>selected?(current.includes(id)?current:[...current,id]):current.filter(value=>value!==id));
@@ -1538,7 +1567,7 @@ function App() {
     if(!selectedProfile||!ids.length)return;
     const selectedQueryKey=JSON.stringify(queryRef.current);
     const selectionVersion=selectedJobIdsVersion.current;
-    let jobSelectionRefresh:{profileId:string;queryKey:string;selectionVersion:number;failedIds:readonly string[]}|undefined;
+    let jobSelectionRefresh:{profileId:string;queryKey:string;selectionVersion:number;cursor:string|null;pageNumber:number}|undefined;
     await action(label,async()=>{
       const outcomes=await runBulkAction(ids,async id=>{
         if(profileRef.current!==selectedProfile)throw new Error('The active profile changed before this item was processed.');
@@ -1551,11 +1580,15 @@ function App() {
       if(selection==='jobs'&&failures.length&&selectedJobIdsVersion.current===selectionVersion&&
         JSON.stringify(queryRef.current)===selectedQueryKey){
         jobSelectionRefresh={profileId:selectedProfile,queryKey:selectedQueryKey,selectionVersion,
-          failedIds:failures.map(outcome=>outcome.id)};
+          cursor:jobsPageCursors.current[jobsPageNumberRef.current-1]??null,
+          pageNumber:jobsPageNumberRef.current};
       }
       setNotice(`${succeeded} of ${outcomes.length} selected ${selection} completed ${label.toLowerCase()}.`);
       setError(failures.length?`${failures.length} item${failures.length===1?'':'s'} could not be completed: ${failures.slice(0,5).map(outcome=>`${outcome.id}: ${outcome.error}`).join('; ')}${failures.length>5?'; additional failures are not shown':''}`:'');
-      if(selection==='jobs')setSelectedJobIds(current=>current.filter(id=>!succeededIds.has(id)));
+      if(selection==='jobs'){
+        setSelectedJobIds(current=>current.filter(id=>!succeededIds.has(id)));
+        setSelectedJobsById(current=>Object.fromEntries(Object.entries(current).filter(([id])=>!succeededIds.has(id))));
+      }
       else {
         setSelectedApplicationIds(current=>current.filter(id=>!succeededIds.has(id)));
         if(!failures.length)setBulkApplicationStatus('');
@@ -1564,18 +1597,17 @@ function App() {
   }
   function setBulkJobDisposition(ids:string[], disposition:JobTracking['disposition']) {
     void performBulkAction(`Setting ${disposition.toLowerCase()} status`,ids,'jobs',async(jobId,selectedProfile)=>{
-      const job=jobs.find(row=>row.id===jobId);
-      if(!job)throw new Error('This job is no longer in the current results.');
-      if(job.tracking?.disposition===disposition)return;
       await api<JobTracking>(`/profiles/${encodeURIComponent(selectedProfile)}/jobs/${encodeURIComponent(jobId)}/tracking/disposition`,{
         method:'PUT',body:JSON.stringify({disposition,request_id:crypto.randomUUID()}),
       });
     });
   }
   function bulkQueueApplications(ids:string[]) {
-    void performBulkAction('Queueing application preparation',ids,'jobs',async jobId=>{
-      const job=jobs.find(row=>row.id===jobId);
-      if(!job)throw new Error('This job is no longer in the current results.');
+    void performBulkAction('Queueing application preparation',ids,'jobs',async(jobId,selectedProfile)=>{
+      if(!selectedProfile)throw new Error('Select a profile before queueing applications.');
+      const job=jobs.find(row=>row.id===jobId)||await api<Job>(
+        '/jobs/'+encodeURIComponent(jobId)+'?profile_id='+encodeURIComponent(selectedProfile));
+      if(profileRef.current!==selectedProfile)throw new Error('The active profile changed before this job could be queued.');
       if(apps.some(application=>application.profile_id===profileId&&application.job_id===jobId))
         throw new Error('An application already exists for this job. Select it in Applications to regenerate documents.');
       await prepareJobRoute(job,'DEFAULT',undefined,false);
@@ -2246,6 +2278,8 @@ function App() {
   const showScopedSearchEvidence=jobsSearchScope?.profileId===profileId&&jobsSearchScope.searchProfileId===activeSavedSearch?.id;
   const detailSearchEvidence=detail&&showScopedSearchEvidence
     ?jobs.find(job=>job.id===detail.id)?.search_evidence
+      ||selectedJobsById[detail.id]?.search_evidence
+      ||(focusedJobListEvidence?.jobId===detail.id?focusedJobListEvidence.evidence:undefined)
     :undefined;
   const activeSearchViewOnly=isJobsFilterSnapshot(activeSavedSearch);
   const hasRemoteSearchArrangement=searchWorkArrangements.includes('REMOTE');
@@ -2321,7 +2355,7 @@ function App() {
               {' · '}{reopenedSearchReceipt.receipt.results??'Unknown'} results
               {' · '}{stamp(reopenedSearchReceipt.receipt.finished_at)}</>:'No runs recorded for this saved search.'}</p>
         </section>}
-        <div className="toolbar"><p>{jobs.length} stored opportunities <span className="muted">· matching uses approved facts</span></p><div><button disabled={!!busy} onClick={()=>setManualCaptureOpen(value=>!value)}>{manualCaptureOpen?'Close capture':'Capture a job'}</button>{' '}<button disabled={!!busy||!profileId} onClick={()=>void action('Refreshing matches',async()=>{await queue('/matches',request());})}>Refresh matches</button></div></div>
+        <div className="toolbar"><p>Showing {jobs.length} jobs on page {jobsPageNumber} <span className="muted">· matching uses approved facts</span></p><div><button disabled={!!busy} onClick={()=>setManualCaptureOpen(value=>!value)}>{manualCaptureOpen?'Close capture':'Capture a job'}</button>{' '}<button disabled={!!busy||!profileId} onClick={()=>void action('Refreshing matches',async()=>{await queue('/matches',request());})}>Refresh matches</button></div></div>
         {!profileId&&<section className="welcome"><h2>Start with a profile.</h2><p>{operationMode==='FIXTURE'?'Add your own sourced career facts, or explore the flow with fictional demo data.':'Add your own sourced career facts to begin.'}</p><button className="primary" onClick={()=>setTab('Profile')}>Set up my profile</button> {operationMode==='FIXTURE'&&<button disabled={!!busy} onClick={()=>void action('Loading fictional demo',demo)}>Load fictional demo</button>}</section>}
         {manualCaptureOpen&&<form className="panel" aria-label="Manual job capture" onSubmit={event=>{event.preventDefault();void saveManualCapture();}}>
           <div className="toolbar"><div><h2>Capture a job manually</h2><p className="muted">Enter what the posting says. MJobs stores these links as references and does not visit them.</p></div></div>
@@ -2396,8 +2430,8 @@ function App() {
           </button>
         </p>}
         {profileId&&<RecentlyViewedPanel key={profileId} profileId={profileId} refreshToken={viewsRevision} onOpenJob={jobId=>{void showJob(jobId).catch(error=>setError(String(error)));}}/>}
-        <BulkJobActions selectedJobIds={jobs.filter(job=>selectedJobIds.includes(job.id)).map(job=>job.id)} profileAvailable={!!profileId} disabled={!!busy} onSave={ids=>setBulkJobDisposition(ids,'SAVED')} onHide={ids=>setBulkJobDisposition(ids,'HIDDEN')} onQueueApplications={bulkQueueApplications}/>
-        <div className="job-grid"><div className="job-list">{jobs.map(job=><JobCard job={{...job,remote_type:(showScopedSearchEvidence?job.search_evidence?.work_arrangement:undefined)??job.remote_type}} applicationStatus={apps.find(application=>application.profile_id===profileId&&application.job_id===job.id)?.pipeline_status} footerItems={[...(showScopedSearchEvidence&&job.search_evidence?.remote_residence?[{text:remoteResidenceLabel(job.search_evidence.remote_residence)}]:[]),{text:job.attributes.fictional?'Fictional demo':job.provider==='manual'?'Manual capture':'Application provider route',className:'tag '+(job.attributes.fictional?'fictional':'')},...(job.provider.toLowerCase().includes('yubhub')||job.posting_sources?.some(source=>source.toLowerCase().includes('yubhub'))?[{text:'Data by YubHub · yubhub.co',className:'tag'}]:[]),...(job.application_priority_score!==undefined?[{text:`Application priority ${job.application_priority_score===null?'unknown':`${job.application_priority_score} · ${job.application_priority_band}`}`}]:[]),{text:`${job.posting_count} posting${job.posting_count===1?'':'s'}`}]} provenance={{postingSources:job.posting_sources,routeProvider:job.provider}} bulkSelection={{id:job.id,selected:selectedJobIds.includes(job.id),disabled:!!busy||!profileId,onChange:selected=>toggleSelectedJob(job.id,selected)}} selected={detail?.id===job.id} key={job.id} onActivate={()=>void showJob(job.id).catch(e=>setError(String(e)))}/>)}{(jobsHasMore&&jobsNextCursor||jobsLoadingMore||jobsLoadMoreError||jobsPaginationTruncated)&&<div className="toolbar" role="region" aria-label="Jobs pagination">{jobsLoadMoreError&&<div role="alert" className="alert"><strong>Could not load more jobs</strong><p>{jobsLoadMoreError}</p></div>}{jobsLoadingMore&&<p role="status" aria-live="polite">Loading more jobs…</p>}{jobsPaginationTruncated&&<p role="status" className="muted">Maximum page depth reached. Narrow filters or sort to view more matches.</p>}{jobsHasMore&&jobsNextCursor&&<button type="button" disabled={!!busy||jobsLoadingMore} onClick={()=>void loadJobs(profileId,undefined,jobsNextCursor)}>{jobsLoadingMore?'Loading more jobs…':jobsLoadMoreError?'Retry loading more jobs':'Load more jobs'}</button>}</div>}{jobs.length===0&&(activeSavedSearch&&!activeSearchViewOnly?<SavedSearchJobsEmptyState searchName={activeSavedSearch.name} enabledSourceCount={enabledSourcesForSearch(activeSavedSearch,sources).length} sourcesLoaded={searchProfilesLoadedFor===profileId} lookup={currentSearchReceiptLookup} onManageSources={()=>setTab('Sources')} onCaptureJob={()=>setManualCaptureOpen(true)}/>:<section className="empty" aria-label={activeSearchViewOnly?`Empty jobs for ${activeSavedSearch?.name}`:undefined}><h2>No matching jobs yet.</h2><p>{activeSearchViewOnly?'Adjust these filters to see jobs already in the workspace.':operationMode==='FIXTURE'?'Clear your filters, load a fictional demo, or configure a public job board in Sources.':'Clear your filters or configure a public job board in Sources.'}</p>{!activeSearchViewOnly&&<><button onClick={()=>setTab('Sources')}>Manage sources</button>{' '}</>}<button onClick={()=>setManualCaptureOpen(true)}>Capture a job</button></section>)}</div>
+        <BulkJobActions selectedJobIds={selectedJobIds} profileAvailable={!!profileId} disabled={!!busy} onSave={ids=>setBulkJobDisposition(ids,'SAVED')} onHide={ids=>setBulkJobDisposition(ids,'HIDDEN')} onQueueApplications={bulkQueueApplications}/>
+        <div className="job-grid"><div className="job-list">{jobs.map(job=><JobCard job={{...job,remote_type:(showScopedSearchEvidence?job.search_evidence?.work_arrangement:undefined)??job.remote_type}} applicationStatus={apps.find(application=>application.profile_id===profileId&&application.job_id===job.id)?.pipeline_status} footerItems={[...(showScopedSearchEvidence&&job.search_evidence?.remote_residence?[{text:remoteResidenceLabel(job.search_evidence.remote_residence)}]:[]),{text:job.attributes.fictional?'Fictional demo':job.provider==='manual'?'Manual capture':'Application provider route',className:'tag '+(job.attributes.fictional?'fictional':'')},...(job.provider.toLowerCase().includes('yubhub')||job.posting_sources?.some(source=>source.toLowerCase().includes('yubhub'))?[{text:'Data by YubHub · yubhub.co',className:'tag'}]:[]),...(job.application_priority_score!==undefined?[{text:`Application priority ${job.application_priority_score===null?'unknown':`${job.application_priority_score} · ${job.application_priority_band}`}`}]:[]),{text:`${job.posting_count} posting${job.posting_count===1?'':'s'}`}]} provenance={{postingSources:job.posting_sources,routeProvider:job.provider}} bulkSelection={{id:job.id,selected:selectedJobIds.includes(job.id),disabled:!!busy||!profileId,onChange:selected=>toggleSelectedJob(job.id,selected)}} selected={detail?.id===job.id} key={job.id} onActivate={()=>void showJob(job.id).catch(e=>setError(String(e)))}/>)}{(jobsPageNumber>1||jobsHasMore||jobsLoadingMore||jobsLoadMoreError||jobsPaginationTruncated)&&<div className="toolbar" role="region" aria-label="Jobs pagination">{jobsLoadMoreError&&<div role="alert" className="alert"><strong>Could not load jobs page</strong><p>{jobsLoadMoreError}</p></div>}{jobsLoadingMore&&<p role="status" aria-live="polite">Loading jobs page…</p>}{jobsPaginationTruncated&&<p role="status" className="muted">Maximum page depth reached. Narrow filters or sort to view more matches.</p>}{jobsPageNumber>1&&<button type="button" disabled={!!busy||jobsLoadingMore} onClick={()=>void loadJobs(profileId,undefined,undefined,undefined,{cursor:jobsPageCursors.current[jobsPageNumber-2]??null,pageNumber:jobsPageNumber-1})}>Previous jobs</button>}<p role="status" aria-live="polite">Page {jobsPageNumber} · showing {jobs.length} jobs</p>{jobsFailedPageNavigation&&jobsFailedPageNavigation.profileId===profileId&&jobsFailedPageNavigation.queryKey===currentJobsQueryKey&&jobsFailedPageNavigation.fromPageNumber===jobsPageNumber&&<button type="button" disabled={!!busy||jobsLoadingMore} onClick={()=>void loadJobs(profileId,undefined,undefined,undefined,{cursor:jobsFailedPageNavigation.cursor,pageNumber:jobsFailedPageNavigation.pageNumber})}>{jobsFailedPageNavigation.pageNumber<jobsPageNumber?'Retry previous jobs page':'Retry next jobs page'}</button>}{jobsHasMore&&jobsNextCursor&&<button type="button" disabled={!!busy||jobsLoadingMore} onClick={()=>void loadJobs(profileId,undefined,undefined,undefined,{cursor:jobsNextCursor,pageNumber:jobsPageNumber+1})}>{jobsLoadingMore?'Loading jobs…':'Next jobs'}</button>}</div>}{jobs.length===0&&(activeSavedSearch&&!activeSearchViewOnly?<SavedSearchJobsEmptyState searchName={activeSavedSearch.name} enabledSourceCount={enabledSourcesForSearch(activeSavedSearch,sources).length} sourcesLoaded={searchProfilesLoadedFor===profileId} lookup={currentSearchReceiptLookup} onManageSources={()=>setTab('Sources')} onCaptureJob={()=>setManualCaptureOpen(true)}/>:<section className="empty" aria-label={activeSearchViewOnly?`Empty jobs for ${activeSavedSearch?.name}`:undefined}><h2>No matching jobs yet.</h2><p>{activeSearchViewOnly?'Adjust these filters to see jobs already in the workspace.':operationMode==='FIXTURE'?'Clear your filters, load a fictional demo, or configure a public job board in Sources.':'Clear your filters or configure a public job board in Sources.'}</p>{!activeSearchViewOnly&&<><button onClick={()=>setTab('Sources')}>Manage sources</button>{' '}</>}<button onClick={()=>setManualCaptureOpen(true)}>Capture a job</button></section>)}</div>
         <section className="job-detail" key={detail?.id||'empty'}>{detail?<><span className="eyebrow">{detail.company}</span><h2>{detail.title}</h2><p>{detail.location} · {detailSearchEvidence?.work_arrangement??detail.remote_type}</p>{detailSearchEvidence?.remote_residence&&<p className="muted" aria-label="Remote location eligibility">{remoteResidenceLabel(detailSearchEvidence.remote_residence)}</p>}{(detail.provider.toLowerCase().includes('yubhub')||detail.postings?.some(posting=>posting.source.toLowerCase().includes('yubhub')))&&<p className="muted">Data by <a href="https://yubhub.co" target="_blank" rel="noopener noreferrer">YubHub</a>. Job details are supplied by YubHub; employer identity and application routes require separate verification.</p>}<JobSalary job={detail}/><JobDetailFacts job={detail}/>{profileId&&<section className="panel" aria-label="Job tracking"><h3>Track this job</h3><p>Current status: <strong>{detail.tracking?.disposition||'ACTIVE'}</strong></p><div className="toolbar"><button disabled={!!busy} onClick={()=>void updateJobDisposition(detail.tracking?.disposition==='SAVED'?'ACTIVE':'SAVED')}>{detail.tracking?.disposition==='SAVED'?'Unsave job':'Save job'}</button>{' '}<button disabled={!!busy} onClick={()=>void updateJobDisposition(detail.tracking?.disposition==='HIDDEN'?'ACTIVE':'HIDDEN')}>{detail.tracking?.disposition==='HIDDEN'?'Restore hidden job':'Hide job'}</button>{' '}<button disabled={!!busy} onClick={()=>void updateJobDisposition(detail.tracking?.disposition==='NOT_INTERESTED'?'ACTIVE':'NOT_INTERESTED')}>{detail.tracking?.disposition==='NOT_INTERESTED'?'Clear not interested':'Not interested'}</button></div><form onSubmit={event=>{event.preventDefault();void addJobNote();}}><label htmlFor="job-note">Private job note</label><textarea id="job-note" aria-label="Job note" maxLength={4000} value={jobNoteDraft} onChange={event=>{setJobNoteDraft(event.target.value);setJobNoteRequestId(crypto.randomUUID());}}/><button className="primary" disabled={!!busy||!jobNoteDraft.trim()}>Add note</button></form><h4>Tracking history</h4>{detail.tracking?.history?.length?<ol aria-label="Job tracking history">{detail.tracking.history.map((event,index)=><li key={event.id||`${event.type}-${event.timestamp}-${index}`}><strong>{event.type==='note'?'Note':'Status: '+event.disposition}</strong>{event.text&&<p>{event.text}</p>}<small>{stamp(event.timestamp)}</small></li>)}</ol>:<p className="muted">No status changes or notes yet.</p>}</section>}{profileId&&detail.company_id&&<CompanyPreferences key={`${profileId}:${detail.company_id}`} profileId={profileId} companyId={detail.company_id} companyName={detail.company} jobId={detail.id} client={companyPreferenceClient} onPreferenceSaved={()=>{void loadJobs(profileId).catch(error=>setError(String(error)));}}/>}<div className="divider"/><h3>Why this match?</h3>{detail.match?<><strong className="big-score">{detail.match.score}%{matchCategory(detail.match.score)&&` · ${matchCategory(detail.match.score)}`}</strong><p>Weighted coverage of detected skill evidence; this is not a qualification assessment.</p>{detail.match.components.skill_evidence_coverage&&<section className="panel" role="group" aria-label="Base skill evidence coverage"><h4>Base skill evidence coverage</h4>{detail.match.components.skill_evidence_coverage.possible_weight>0?<p><strong>{detail.match.components.skill_evidence_coverage.covered_weight.toFixed(2)} / {detail.match.components.skill_evidence_coverage.possible_weight.toFixed(2)} weighted skill evidence ({detail.match.components.skill_evidence_coverage.percentage}%)</strong></p>:<p>No detected skills are available to compare.</p>}<p className="muted">This is the base skill coverage score. A selected saved-search scoring profile may adjust the displayed match score.</p></section>}{detail.match.components.fit_factors?.length?<><h4>Other fit signals</h4><p className="muted">Informational comparisons from explicit profile preferences and known job attributes; these do not change the score.</p><ul aria-label="Additional fit signals">{detail.match.components.fit_factors.map(factor=><li key={factor.id}><strong>{factor.label} — {factor.status.replaceAll('_',' ')}</strong><span className="muted">. {factor.explanation} This does not change the score.</span></li>)}</ul></>:null}<p><strong>Supported by approved facts:</strong> {detail.match.components.matched?.join(', ')||'None'}</p><p><strong>Not found in approved profile facts:</strong> {detail.match.missing.join(', ')||'None detected'}</p>{detail.match.components.requirements?.length?<ul aria-label="Skill match explanation">{detail.match.components.requirements.map((row,index)=><li key={row.skill+index}><strong>{row.skill}</strong> — {row.strength.replaceAll('_',' ')}; {row.profile_evidence==='APPROVED'?'supported by an approved fact':'no approved profile evidence'}{row.weight!==undefined&&row.covered_weight!==undefined&&<span> — covered weight {row.covered_weight.toFixed(2)} / {row.weight.toFixed(2)}</span>}<span className="muted">. {row.explanation}</span></li>)}</ul>:null}{detail.match.components.limitation&&<p className="muted">{detail.match.components.limitation}</p>}</>:<p>Unscored — select a profile and refresh matches to calculate a score.</p>}
             {profileId&&<div className="matching-explanation-with-lens">
               {selectedSearchProfileId&&<MatchingExplanationWorkflow key={`${profileId}:${selectedSearchProfileId}:${detail.id}`} profileId={profileId} searchProfileId={selectedSearchProfileId} jobId={detail.id} client={matchingExplanationClient} onRefresh={()=>refreshSelectedMatchData(profileId)}/>}

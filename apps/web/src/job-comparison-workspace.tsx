@@ -292,7 +292,7 @@ export type JobComparisonWorkspaceViewProps = {
 };
 
 function eligibleChoices(availableJobs:readonly JobComparisonChoice[]):boolean {
-  return Array.isArray(availableJobs)&&availableJobs.length>=2
+  return Array.isArray(availableJobs)&&availableJobs.length>=1
     &&availableJobs.every(job=>isRecord(job)&&isIdentifier(job.job_id)
       &&isText(job.title,300)&&isText(job.company,300))
     &&new Set(availableJobs.map(job=>job.job_id)).size===availableJobs.length;
@@ -454,7 +454,7 @@ export function JobComparisonWorkspaceView({
 }
 
 type WorkspaceModel=JobComparisonLoadResult&{scopeKey:string;requestKey:string};
-type WorkspaceSelection={scopeKey:string;recordsKey:string;jobIds:string[]};
+type WorkspaceSelection={scopeKey:string;recordsKey:string;jobIds:string[];records:JobComparisonChoice[]};
 
 function emptyModel(scopeKey:string,jobIds:string[],state:JobComparisonState='idle'):WorkspaceModel {
   return {scopeKey,requestKey:JSON.stringify(jobIds),state,response:null,error:null};
@@ -472,6 +472,13 @@ function makeRecordsKey(jobs:readonly JobComparisonChoice[],jobIds:readonly stri
   }));
 }
 
+function retainSelectedChoices(availableJobs:readonly JobComparisonChoice[],
+  selectedRecords:readonly JobComparisonChoice[]):JobComparisonChoice[] {
+  const byId=new Map(selectedRecords.map(job=>[job.job_id,job]));
+  for(const job of availableJobs)byId.set(job.job_id,job);
+  return [...byId.values()];
+}
+
 export function JobComparisonWorkspace({
   profileId,searchProfileId,availableJobs,onCompare,
 }: {
@@ -481,8 +488,10 @@ export function JobComparisonWorkspace({
   onCompare:JobComparisonCallback;
 }) {
   const scopeKey=makeScopeKey(profileId,searchProfileId);
-  const [selection,setSelection]=useState<WorkspaceSelection>({scopeKey:'',recordsKey:'',jobIds:[]});
-  const currentRecordsKey=makeRecordsKey(availableJobs,selection.jobIds);
+  const [selection,setSelection]=useState<WorkspaceSelection>({scopeKey:'',recordsKey:'',jobIds:[],records:[]});
+  const currentChoices=retainSelectedChoices(availableJobs,
+    selection.scopeKey===scopeKey?selection.records:[]);
+  const currentRecordsKey=makeRecordsKey(currentChoices,selection.jobIds);
   const [model,setModel]=useState<WorkspaceModel>(()=>emptyModel(scopeKey,[]));
   const [selectionError,setSelectionError]=useState<string|null>(null);
   const requestVersion=useRef(0);
@@ -493,7 +502,7 @@ export function JobComparisonWorkspace({
 
   useEffect(()=>{
     requestVersion.current+=1;
-    setSelection({scopeKey,recordsKey:'',jobIds:[]});
+    setSelection({scopeKey,recordsKey:'',jobIds:[],records:[]});
     setModel(emptyModel(scopeKey,[]));
     setSelectionError(null);
   },[scopeKey]);
@@ -501,7 +510,7 @@ export function JobComparisonWorkspace({
   useEffect(()=>{
     if(selection.scopeKey===scopeKey&&selection.recordsKey===currentRecordsKey) return;
     requestVersion.current+=1;
-    setSelection({scopeKey,recordsKey:makeRecordsKey(availableJobs,[]),jobIds:[]});
+    setSelection({scopeKey,recordsKey:makeRecordsKey(currentChoices,[]),jobIds:[],records:[]});
     setModel(emptyModel(scopeKey,[]));
     setSelectionError(null);
   },[scopeKey,selection.scopeKey,selection.recordsKey,currentRecordsKey,availableJobs]);
@@ -513,7 +522,15 @@ export function JobComparisonWorkspace({
       return;
     }
     const nextScopeKey=makeScopeKey(profileId,searchProfileId);
-    setSelection({scopeKey:nextScopeKey,recordsKey:makeRecordsKey(availableJobs,jobIds),jobIds});
+    const records=jobIds.flatMap(jobId=>{
+      const job=currentChoices.find(candidate=>candidate.job_id===jobId);
+      return job?[job]:[];
+    });
+    if(records.length!==jobIds.length) {
+      setSelectionError('Selected jobs changed. Choose the current jobs again before comparing.');
+      return;
+    }
+    setSelection({scopeKey:nextScopeKey,recordsKey:makeRecordsKey(currentChoices,jobIds),jobIds,records});
     setSelectionError(null);
     setModel(emptyModel(nextScopeKey,jobIds));
   };
@@ -540,7 +557,7 @@ export function JobComparisonWorkspace({
   return <JobComparisonWorkspaceView
     profileId={profileId}
     searchProfileId={searchProfileId}
-    availableJobs={availableJobs}
+    availableJobs={currentChoices}
     selectedJobIds={selectedJobIds}
     state={visibleModel.state}
     response={visibleModel.response}
