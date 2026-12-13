@@ -8,6 +8,7 @@ import unittest
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+from sqlalchemy import select
 import uvicorn
 
 from apps.api.main import create_app
@@ -15,6 +16,11 @@ from fixtures.browser_ports import bound_browser_socket, run_owned_browser_serve
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
+from services.applications.preflight import (
+    build_preflight_result,
+    latest_preflight,
+    persist_preflight,
+)
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
@@ -439,6 +445,491 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     expect(isolated_queue).not_to_contain_text(job["company"])
                     self.assertFalse(outside)
                     self.assertFalse(errors, errors)
+                    context.close()
+                    browser.close()
+            finally:
+                server.should_exit = True
+                thread.join(timeout=10)
+                sock.close()
+                store.engine.dispose()
+                self.assertFalse(thread.is_alive())
+
+    def test_persisted_preflight_categories_isolate_stale_and_profile_scopes_without_side_effects(self):
+        with tempfile.TemporaryDirectory(prefix="mjobs-review-categories-") as directory:
+            root = Path(directory)
+            store = Store(f"sqlite:///{(root / 'browser.db').as_posix()}")
+            store.migrate()
+            store.bind_workspace_mode("FIXTURE")
+            store.save_profile(dict(PROFILE))
+            store.save_profile(dict(
+                PROFILE,
+                id="other-profile",
+                name="Other synthetic applicant",
+                email="other@example.invalid",
+            ))
+
+            with fixture_server() as fixture:
+                discover(store, fixture, "fixture")
+
+            jobs = store.jobs("fixture")
+            job_a = next(row for row in jobs if row["requisition"] == "A")
+            job_b = next(row for row in jobs if row["requisition"] == "B")
+
+            with store.engine.begin() as connection:
+                upsert(connection, m.companies, {
+                    "id": "acme-unsupported",
+                    "name": "Acme Systems",
+                    "domain": "acme.example",
+                })
+                upsert(connection, m.jobs, {
+                    "id": "unsupported-job",
+                    "company_id": "acme-unsupported",
+                    "requisition": "role-unsupported",
+                    "title": "Platform Engineer",
+                    "description": "Responsibilities: Build Python and SQL services.",
+                    "skills": ["Python", "SQL"],
+                    "location": "Remote",
+                    "remote_type": "REMOTE",
+                })
+                upsert(connection, m.routes, {
+                    "id": "unsupported-route",
+                    "job_id": "unsupported-job",
+                    "company_id": "acme-unsupported",
+                    "provider": "workday",
+                    "tenant": "acme",
+                    "requisition": "role-unsupported",
+                    "url": "https://jobs.acme.example/role-unsupported",
+                })
+                upsert(connection, m.jobs, {
+                    "id": "stale-sensitive-job",
+                    "company_id": "acme-unsupported",
+                    "requisition": "role-stale-sensitive",
+                    "title": "Stale Sensitive Role",
+                    "description": "Responsibilities: Maintain Python services.",
+                    "skills": ["Python"],
+                    "location": "Remote",
+                    "remote_type": "REMOTE",
+                })
+                upsert(connection, m.routes, {
+                    "id": "stale-sensitive-route",
+                    "job_id": "stale-sensitive-job",
+                    "company_id": "acme-unsupported",
+                    "provider": "mock-ats",
+                    "tenant": "example",
+                    "requisition": "role-stale-sensitive",
+                    "url": "http://127.0.0.1:1/ats/apply/role-stale-sensitive",
+                })
+                upsert(connection, m.jobs, {
+                    "id": "stale-auth-job",
+                    "company_id": "acme-unsupported",
+                    "requisition": "role-stale-auth",
+                    "title": "Stale Auth Role",
+                    "description": "Responsibilities: Operate SQL pipelines.",
+                    "skills": ["SQL"],
+                    "location": "Remote",
+                    "remote_type": "REMOTE",
+                })
+                upsert(connection, m.routes, {
+                    "id": "stale-auth-route",
+                    "job_id": "stale-auth-job",
+                    "company_id": "acme-unsupported",
+                    "provider": "workday",
+                    "tenant": "acme",
+                    "requisition": "role-stale-auth",
+                    "url": "https://jobs.acme.example/role-stale-auth",
+                })
+                upsert(connection, m.companies, {
+                    "id": "other-corp",
+                    "name": "Other Corp",
+                    "domain": "other.example",
+                })
+                upsert(connection, m.jobs, {
+                    "id": "other-profile-job",
+                    "company_id": "other-corp",
+                    "requisition": "role-other",
+                    "title": "Other Profile Role",
+                    "description": "Responsibilities: Support Python systems.",
+                    "skills": ["Python"],
+                    "location": "Remote",
+                    "remote_type": "REMOTE",
+                })
+                upsert(connection, m.routes, {
+                    "id": "other-profile-route",
+                    "job_id": "other-profile-job",
+                    "company_id": "other-corp",
+                    "provider": "workday",
+                    "tenant": "other",
+                    "requisition": "role-other",
+                    "url": "https://jobs.other.example/role-other",
+                })
+
+            sensitive_app_id = prepare(store, job_b["id"], "fixture", root)
+            metadata_app_id = prepare(store, job_a["id"], "fixture", root)
+            unsupported_app_id = prepare(store, "unsupported-job", "fixture", root)
+            stale_sensitive_app_id = prepare(store, "stale-sensitive-job", "fixture", root)
+            stale_auth_app_id = prepare(store, "stale-auth-job", "fixture", root)
+            other_app_id = prepare(store, "other-profile-job", "other-profile", root)
+
+            def route_row(route_id: str) -> dict:
+                with store.engine.connect() as connection:
+                    return dict(
+                        connection.execute(
+                            select(m.routes).where(m.routes.c.id == route_id)
+                        ).mappings().one()
+                    )
+
+            fixture_profile = store.profile("fixture")
+            other_profile = store.profile("other-profile")
+            document_kinds = {"resume", "cover-letter"}
+
+            sensitive_app = store.application(sensitive_app_id)
+            sensitive_questionnaire = {
+                "provider": "mock-ats",
+                "tenant": "example",
+                "requisition": "B",
+                "revision": 1,
+                "questions": [
+                    {
+                        "id": "country",
+                        "label": "Country",
+                        "required": True,
+                        "requirements": {"answer_ids": ["country"]},
+                    },
+                    {
+                        "id": "gender",
+                        "label": "What is your gender?",
+                        "required": True,
+                        "requirements": {"answer_ids": ["gender-answer"]},
+                    },
+                ],
+            }
+            sensitive_preflight = build_preflight_result(
+                fixture_profile,
+                route_row(sensitive_app["route_id"]),
+                sensitive_questionnaire,
+                document_kinds,
+                application_id=sensitive_app_id,
+            )
+            sensitive_preflight["document_version"] = sensitive_app["document_version"]
+            persist_preflight(store, sensitive_app_id, sensitive_preflight)
+            store.transition(
+                sensitive_app_id, ["PREPARED"], "REVIEW_REQUIRED", "QUESTION_PREFLIGHT_UNKNOWN"
+            )
+            self.assertEqual(
+                latest_preflight(store, sensitive_app_id)["reason"],
+                "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION",
+            )
+            self.assertTrue(latest_preflight(store, sensitive_app_id)["is_current"])
+
+            unsupported_app = store.application(unsupported_app_id)
+            unsupported_preflight = build_preflight_result(
+                fixture_profile,
+                route_row(unsupported_app["route_id"]),
+                None,
+                document_kinds,
+                application_id=unsupported_app_id,
+            )
+            unsupported_preflight["document_version"] = unsupported_app["document_version"]
+            persist_preflight(store, unsupported_app_id, unsupported_preflight)
+            store.transition(
+                unsupported_app_id, ["PREPARED"], "REVIEW_REQUIRED", "QUESTION_PREFLIGHT_UNKNOWN"
+            )
+            self.assertEqual(
+                latest_preflight(store, unsupported_app_id)["reason"], "UNSUPPORTED_ATS"
+            )
+            self.assertTrue(latest_preflight(store, unsupported_app_id)["is_current"])
+
+            metadata_app = store.application(metadata_app_id)
+            metadata_preflight = build_preflight_result(
+                fixture_profile,
+                route_row(metadata_app["route_id"]),
+                None,
+                document_kinds,
+                application_id=metadata_app_id,
+            )
+            metadata_preflight["document_version"] = metadata_app["document_version"]
+            persist_preflight(store, metadata_app_id, metadata_preflight)
+            store.transition(
+                metadata_app_id, ["PREPARED"], "REVIEW_REQUIRED", "QUESTION_PREFLIGHT_UNKNOWN"
+            )
+            self.assertEqual(
+                latest_preflight(store, metadata_app_id)["reason"],
+                "QUESTION_METADATA_UNAVAILABLE",
+            )
+            self.assertTrue(latest_preflight(store, metadata_app_id)["is_current"])
+
+            stale_sensitive_app = store.application(stale_sensitive_app_id)
+            stale_sensitive_questionnaire = {
+                "provider": "mock-ats",
+                "tenant": "example",
+                "requisition": "role-stale-sensitive",
+                "revision": 1,
+                "questions": [
+                    {
+                        "id": "veteran",
+                        "label": "Are you a protected veteran?",
+                        "required": True,
+                        "requirements": {},
+                    }
+                ],
+            }
+            stale_sensitive_preflight = build_preflight_result(
+                fixture_profile,
+                route_row(stale_sensitive_app["route_id"]),
+                stale_sensitive_questionnaire,
+                document_kinds,
+                application_id=stale_sensitive_app_id,
+            )
+            stale_sensitive_preflight["document_version"] = stale_sensitive_app["document_version"]
+            persist_preflight(store, stale_sensitive_app_id, stale_sensitive_preflight)
+            prepare(store, "stale-sensitive-job", "fixture", root, cover_letter_style="direct")
+            self.assertEqual(
+                latest_preflight(store, stale_sensitive_app_id)["reason"],
+                "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION",
+            )
+            self.assertFalse(latest_preflight(store, stale_sensitive_app_id)["is_current"])
+
+            stale_auth_app = store.application(stale_auth_app_id)
+            stale_auth_preflight = build_preflight_result(
+                fixture_profile,
+                route_row(stale_auth_app["route_id"]),
+                None,
+                document_kinds,
+                application_id=stale_auth_app_id,
+            )
+            stale_auth_preflight["document_version"] = stale_auth_app["document_version"]
+            persist_preflight(store, stale_auth_app_id, stale_auth_preflight)
+            prepare(store, "stale-auth-job", "fixture", root, cover_letter_style="direct")
+            store.transition(stale_auth_app_id, ["PREPARED"], "AUTH_REQUIRED", "AUTH_REQUIRED")
+            self.assertEqual(
+                latest_preflight(store, stale_auth_app_id)["reason"], "UNSUPPORTED_ATS"
+            )
+            self.assertFalse(latest_preflight(store, stale_auth_app_id)["is_current"])
+
+            other_app = store.application(other_app_id)
+            other_preflight = build_preflight_result(
+                other_profile,
+                route_row(other_app["route_id"]),
+                None,
+                document_kinds,
+                application_id=other_app_id,
+            )
+            other_preflight["document_version"] = other_app["document_version"]
+            persist_preflight(store, other_app_id, other_preflight)
+            store.transition(
+                other_app_id, ["PREPARED"], "REVIEW_REQUIRED", "QUESTION_PREFLIGHT_UNKNOWN"
+            )
+            self.assertEqual(latest_preflight(store, other_app_id)["reason"], "UNSUPPORTED_ATS")
+            self.assertTrue(latest_preflight(store, other_app_id)["is_current"])
+
+            before_fixture = store.applications("fixture")
+            before_other = store.applications("other-profile")
+            app = create_app(
+                store,
+                "http://127.0.0.1:1",
+                root,
+                "redis://127.0.0.1:1/0",
+                operation_mode="FIXTURE",
+            )
+            sock = bound_browser_socket()
+            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+            server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+            thread = threading.Thread(
+                target=run_owned_browser_server,
+                args=(server,),
+                kwargs={"sockets": [sock]},
+                daemon=True,
+            )
+            thread.start()
+            try:
+                deadline = time.monotonic() + 10
+                while not server.started:
+                    if not thread.is_alive() or time.monotonic() > deadline:
+                        self.fail("Review category fixture API did not start")
+                    time.sleep(0.02)
+
+                unexpected, errors = [], []
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(headless=True)
+                    context = browser.new_context(service_workers="block")
+
+                    def reads_only(route):
+                        request = route.request
+                        if (
+                            urlsplit(request.url).netloc != urlsplit(origin).netloc
+                            or request.method not in {"GET", "HEAD", "OPTIONS"}
+                        ):
+                            unexpected.append((request.method, request.url))
+                            route.abort()
+                        else:
+                            route.continue_()
+
+                    context.route("**/*", reads_only)
+                    page = context.new_page()
+                    page.set_default_timeout(8000)
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.goto(origin, wait_until="domcontentloaded")
+                    expect(page.locator(".layout")).to_have_attribute(
+                        "data-operation-mode", "FIXTURE"
+                    )
+                    page.get_by_label("Active profile").select_option("fixture")
+                    nav = page.get_by_role("navigation", name="Main navigation")
+                    expect(
+                        nav.get_by_role("button", name="Applications", exact=False)
+                    ).to_contain_text("5")
+
+                    queue_tab = nav.get_by_role("button", name="Review Queue", exact=False)
+                    with (
+                        page.expect_response(
+                            lambda response: urlsplit(response.url).path
+                            == f"/profiles/fixture/applications/{sensitive_app_id}"
+                        ) as sensitive_response,
+                        page.expect_response(
+                            lambda response: urlsplit(response.url).path
+                            == f"/profiles/fixture/applications/{unsupported_app_id}"
+                        ) as unsupported_response,
+                        page.expect_response(
+                            lambda response: urlsplit(response.url).path
+                            == f"/profiles/fixture/applications/{stale_auth_app_id}"
+                        ) as stale_auth_response,
+                    ):
+                        queue_tab.click()
+
+                    self.assertEqual(sensitive_response.value.status, 200)
+                    sensitive_api = sensitive_response.value.json()["question_preflight"]
+                    self.assertEqual(sensitive_api["result"], "UNKNOWN")
+                    self.assertEqual(
+                        sensitive_api["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"
+                    )
+                    self.assertIs(sensitive_api["is_current"], True)
+
+                    self.assertEqual(unsupported_response.value.status, 200)
+                    unsupported_api = unsupported_response.value.json()["question_preflight"]
+                    self.assertEqual(unsupported_api["result"], "UNKNOWN")
+                    self.assertEqual(unsupported_api["reason"], "UNSUPPORTED_ATS")
+                    self.assertIs(unsupported_api["is_current"], True)
+
+                    self.assertEqual(stale_auth_response.value.status, 200)
+                    stale_auth_api = stale_auth_response.value.json()["question_preflight"]
+                    self.assertEqual(stale_auth_api["reason"], "UNSUPPORTED_ATS")
+                    self.assertIs(stale_auth_api["is_current"], False)
+
+                    queue = page.get_by_role("region", name="Application review queue")
+                    expect(queue).to_contain_text("4 known blockers")
+                    expect(page.locator(".layout")).to_contain_text("External submission OFF")
+
+                    sensitive_item = queue.get_by_role("listitem").filter(
+                        has_text=f"{job_b['company']} \u2014 {job_b['title']}"
+                    )
+                    expect(sensitive_item).to_contain_text(
+                        "Reason: UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"
+                    )
+                    expect(sensitive_item).to_contain_text("Question preflight: UNKNOWN")
+                    expect(sensitive_item).to_contain_text("Review category: Sensitive question")
+                    expect(sensitive_item).to_contain_text(
+                        "Review the flagged required question manually against your profile and the application policy."
+                    )
+                    expect(sensitive_item).to_contain_text("What is your gender?")
+                    expect(sensitive_item).to_contain_text("Question ID: gender")
+                    expect(sensitive_item).not_to_contain_text("Unsupported ATS")
+
+                    unsupported_item = queue.get_by_role("listitem").filter(
+                        has_text="Acme Systems \u2014 Platform Engineer"
+                    )
+                    expect(unsupported_item).to_contain_text("Reason: UNSUPPORTED_ATS")
+                    expect(unsupported_item).to_contain_text("Question preflight: UNKNOWN")
+                    expect(unsupported_item).to_contain_text("Review category: Unsupported ATS")
+                    expect(unsupported_item).to_contain_text(
+                        "This ATS has no supported question preflight; do not proceed with automated answers or submission."
+                    )
+                    expect(unsupported_item).not_to_contain_text("Sensitive question")
+
+                    metadata_item = queue.get_by_role("listitem").filter(
+                        has_text=f"{job_a['company']} \u2014 {job_a['title']}"
+                    )
+                    expect(metadata_item).to_contain_text("Reason: QUESTION_METADATA_UNAVAILABLE")
+                    expect(metadata_item).to_contain_text("Question preflight: UNKNOWN")
+                    expect(metadata_item).not_to_contain_text("Review category:")
+                    expect(metadata_item).not_to_contain_text("Sensitive question")
+                    expect(metadata_item).not_to_contain_text("Unsupported ATS")
+
+                    expect(queue).not_to_contain_text("Stale Sensitive Role")
+                    stale_auth_item = queue.get_by_role("listitem").filter(
+                        has_text="Acme Systems \u2014 Stale Auth Role"
+                    )
+                    expect(stale_auth_item).to_contain_text("Login required")
+                    expect(stale_auth_item).not_to_contain_text("Review category:")
+                    expect(stale_auth_item).not_to_contain_text("Unsupported ATS")
+                    expect(stale_auth_item).not_to_contain_text("UNSUPPORTED_ATS")
+                    expect(stale_auth_item).not_to_contain_text("Sensitive question")
+
+                    expect(queue).not_to_contain_text("Other Corp")
+                    expect(queue).not_to_contain_text("Other Profile Role")
+                    expect(queue.get_by_role("button", name="Submit", exact=False)).to_have_count(0)
+                    expect(queue.get_by_role("button", name="Continue", exact=False)).to_have_count(0)
+                    expect(queue.get_by_role("button", name="Save answer", exact=False)).to_have_count(0)
+
+                    sensitive_item.get_by_role(
+                        "button",
+                        name=f"Review application: {job_b['title']} at {job_b['company']}",
+                        exact=True,
+                    ).click()
+                    review = page.get_by_role("region", name="Application review", exact=True)
+                    expect(review).to_contain_text(job_b["title"])
+                    expect(review).to_contain_text(job_b["company"])
+                    preflight_panel = page.get_by_role("region", name="ATS question preflight")
+                    expect(preflight_panel).to_contain_text("UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
+                    expect(preflight_panel).to_contain_text("What is your gender?")
+                    self.assertEqual(
+                        page.evaluate("localStorage.getItem('mjobs-selected-application:fixture')"),
+                        sensitive_app_id,
+                    )
+
+                    queue_tab.click()
+                    unsupported_item.get_by_role(
+                        "button",
+                        name="Review application: Platform Engineer at Acme Systems",
+                        exact=True,
+                    ).click()
+                    expect(review).to_contain_text("Platform Engineer")
+                    expect(review).to_contain_text("Acme Systems")
+                    expect(preflight_panel).to_contain_text("UNSUPPORTED_ATS")
+                    self.assertEqual(
+                        page.evaluate("localStorage.getItem('mjobs-selected-application:fixture')"),
+                        unsupported_app_id,
+                    )
+
+                    queue_tab.click()
+                    with page.expect_response(
+                        lambda response: urlsplit(response.url).path
+                        == f"/profiles/other-profile/applications/{other_app_id}"
+                    ) as other_response:
+                        page.get_by_label("Active profile").select_option("other-profile")
+                    self.assertEqual(other_response.value.status, 200)
+                    self.assertEqual(
+                        other_response.value.json()["question_preflight"]["reason"],
+                        "UNSUPPORTED_ATS",
+                    )
+                    self.assertIs(
+                        other_response.value.json()["question_preflight"]["is_current"], True
+                    )
+
+                    isolated_queue = page.get_by_role("region", name="Application review queue")
+                    expect(isolated_queue).to_contain_text("1 known blocker")
+                    other_item = isolated_queue.get_by_role("listitem").filter(
+                        has_text="Other Corp \u2014 Other Profile Role"
+                    )
+                    expect(other_item).to_contain_text("Reason: UNSUPPORTED_ATS")
+                    expect(other_item).to_contain_text("Review category: Unsupported ATS")
+                    expect(isolated_queue).not_to_contain_text(job_b["company"])
+                    expect(isolated_queue).not_to_contain_text("Acme Systems")
+                    expect(isolated_queue).not_to_contain_text("Sensitive question")
+
+                    self.assertEqual(unexpected, [])
+                    self.assertEqual(errors, [])
+                    self.assertEqual(store.applications("fixture"), before_fixture)
+                    self.assertEqual(store.applications("other-profile"), before_other)
+                    self.assertEqual(store.count("application_attempts"), 0)
                     context.close()
                     browser.close()
             finally:

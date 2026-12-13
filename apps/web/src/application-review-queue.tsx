@@ -33,6 +33,11 @@ type ReviewQueueItem = {
   stateBlocker:StateBlocker|null;
   preflight:ReviewQueueApplication['question_preflight'];
   preflightUnavailable:boolean;
+  preflightCategory:PreflightCategory|null;
+};
+type PreflightCategory = {
+  label:string;
+  nextStep:string;
 };
 
 const mockLoginGuidance = {
@@ -68,6 +73,19 @@ function currentStateBlocker(application:ReviewQueueApplication,operationMode:Op
   return null;
 }
 
+function currentPreflightCategory(preflight:ReviewQueueApplication['question_preflight']):PreflightCategory|null {
+  if(!preflight||preflight.is_current!==true)return null;
+  if(preflight.reason==='UNEXPECTED_SENSITIVE_REQUIRED_QUESTION')return {
+    label:'Sensitive question',
+    nextStep:'Review the flagged required question manually against your profile and the application policy. Do not save an answer or proceed with automation until you have resolved the review.',
+  };
+  if(preflight.reason==='UNSUPPORTED_ATS')return {
+    label:'Unsupported ATS',
+    nextStep:'Open the saved application review to inspect its route and available manual options. This ATS has no supported question preflight; do not proceed with automated answers or submission.',
+  };
+  return null;
+}
+
 // Both the list and sidebar count applications, even when one has several blockers.
 export function selectApplicationReviewItems(applications:ReviewQueueApplication[],profileId:string,operationMode:OperationMode=null):ReviewQueueItem[] {
   if(!profileId)return [];
@@ -79,10 +97,11 @@ export function selectApplicationReviewItems(applications:ReviewQueueApplication
     const stateBlocker=currentStateBlocker(application,operationMode);
     const saved=application.question_preflight;
     const preflight=saved?.is_current!==false&&(saved?.result==='UNKNOWN'||saved?.result==='FAIL')?saved:null;
+    const preflightCategory=currentPreflightCategory(preflight);
     // A missing preparation check is unavailable evidence, not a persisted failure.
     // Finished, cancelled and externally reported applications do not need a new check.
     const preflightUnavailable=!saved&&['PREPARED','REVIEW_REQUIRED','DRY_RUN_COMPLETE'].includes(application.state||'');
-    return stateBlocker||preflight||preflightUnavailable?[{application,stateBlocker,preflight,preflightUnavailable}]:[];
+    return stateBlocker||preflight||preflightUnavailable?[{application,stateBlocker,preflight,preflightUnavailable,preflightCategory}]:[];
   });
 }
 
@@ -99,16 +118,17 @@ export function ApplicationReviewQueue({applications,profileId,onReview,operatio
   const emptyMessage=loading?null:loadError?<p>No successfully read applications currently need review; the queue is incomplete, and unread applications may still need review.</p>:<p>No saved applications currently need review.</p>;
   return <section className="panel" aria-label="Application review queue">
     <div className="toolbar"><div><h2>Applications needing review</h2><p>Saved login or intervention needs, unconfirmed submission results, and question preflight issues. Select an item to inspect its existing application review.</p></div><span className="tag">{pending.length} known blocker{pending.length===1?'':'s'}</span></div>
-    <p className="muted">This queue only opens saved application details. It does not answer questions, change application state, start browser automation, or submit anything. Sensitive questions, low-confidence fields, unsupported ATS, and document validation are not yet listed as separate review categories.</p>
+    <p className="muted">This queue only opens saved application details. It does not answer questions, change application state, start browser automation, or submit anything. Sensitive-question and unsupported-ATS categories appear only when the current persisted preflight records their exact reason code. Low-confidence fields and document validation are not separately categorized because this queue receives no current persisted typed outcome for either.</p>
     {!profileId?<p>Select a profile to view its applications needing review.</p>:<>
       {loading&&<p role="status">Loading saved application review details…</p>}
       {loadError&&<p role="alert">Some saved application details could not be read. Only successfully read blockers are shown and counted below; refresh the workspace and reopen this queue to check for the unread applications.</p>}
-      {pending.length===0?emptyMessage:<ul className="review-queue-items">{pending.map(({application,stateBlocker,preflight,preflightUnavailable})=>{
+      {pending.length===0?emptyMessage:<ul className="review-queue-items">{pending.map(({application,stateBlocker,preflight,preflightUnavailable,preflightCategory})=>{
       return <li key={application.id} className="fact">
         <h3>{application.company||'Company UNKNOWN'} — {application.title||'Job title UNKNOWN'}</h3>
         {stateBlocker&&<><p><strong>{stateBlocker.label}</strong></p><p><strong>What to do next:</strong> {stateBlocker.nextStep}</p></>}
         {preflight&&<><p><strong>Reason:</strong> {preflight.reason||'No reason was saved for this result.'}</p>
         <p><strong>Question preflight:</strong> {preflight.result}</p>
+        {preflightCategory&&<><p><strong>Review category:</strong> {preflightCategory.label}</p><p><strong>What to do next:</strong> {preflightCategory.nextStep}</p></>}
         {preflight.missing?.length?<ul aria-label={`Question details for ${application.title}`}>{preflight.missing.map(question=><li key={question.question_id}>
           <p><strong>Question:</strong> {question.question}</p>
           <p><strong>Question ID:</strong> {question.question_id}</p>
