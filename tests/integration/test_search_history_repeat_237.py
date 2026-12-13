@@ -23,7 +23,7 @@ from services.discovery.sources.collect import configure_source
 from services.discovery.sources.greenhouse import Greenhouse
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
-from workers.tasks import _classify_unexpected_failure, execute_operation
+from workers.tasks import FixtureOperationDisabled, _classify_unexpected_failure, execute_operation
 
 
 class SearchHistoryRepeatTests(unittest.TestCase):
@@ -86,14 +86,35 @@ class SearchHistoryRepeatTests(unittest.TestCase):
     def test_repeated_source_observations_keep_unchanged_zero_and_unknown_distinct(self):
         with patch.object(Greenhouse, "_get", lambda _adapter, suffix, params=None:
                           self._greenhouse_response(suffix, params)):
+            # A repeated exact provider identity is countable; the collector
+            # persists one posting identity and reports the extra observation.
+            self.jobs = [self.jobs[0], dict(self.jobs[0])]
             first_id, first = self._discover(1)
+            self.jobs = [self.jobs[0]]
             second_id, second = self._discover(2)
             self.jobs = []
             zero_id, zero = self._discover(3)
+            self.jobs = [
+                {
+                    "id": 1001, "title": "Python Engineer",
+                    "absolute_url": "https://boards.greenhouse.io/acme/jobs/1001",
+                    "content": "Build services with Python and SQL.",
+                    "location": {"name": "Remote - United States"},
+                    "updated_at": "2026-12-12T10:00:00Z",
+                },
+                {
+                    "id": 1002, "title": "Python Engineer",
+                    "absolute_url": "https://boards.greenhouse.io/acme/jobs/1002",
+                    "content": "Build services with Python and SQL.",
+                    "location": {"name": "Remote - United States"},
+                    "updated_at": "2026-12-12T10:00:00Z",
+                },
+            ]
+            alias_id, alias = self._discover(4)
         self.assertEqual(first["status"], "COMPLETED")
         self.assertEqual(second["status"], "COMPLETED")
         self.assertEqual(zero["status"], "COMPLETED")
-        self.assertEqual(len(self.requests), 6)
+        self.assertEqual(len(self.requests), 8)
         self.assertTrue(all(suffix in {"", "/jobs"} for suffix, _ in self.requests))
 
         reopened = Store(self.url)
@@ -103,29 +124,31 @@ class SearchHistoryRepeatTests(unittest.TestCase):
             first_run = by_id[f"{first_id}:1"]
             second_run = by_id[f"{second_id}:1"]
             zero_run = by_id[f"{zero_id}:1"]
+            alias_run = by_id[f"{alias_id}:1"]
             self.assertEqual(first_run["source"], "greenhouse:acme")
             self.assertEqual(first_run["query"], "Python Engineer")
             self.assertEqual(first_run["filters"], {"remote": True})
             self.assertEqual(first_run["profile_id"], "fixture")
             self.assertLessEqual(first_run["started_at"], first_run["finished_at"])
             self.assertEqual(first_run["errors"], [])
-            self.assertEqual((first_run["results"], first_run["new_jobs"]), (1, 1))
+            self.assertEqual((first_run["results"], first_run["new_jobs"], first_run["duplicates"]), (2, 1, 1))
             self.assertEqual(first_run["posting_activity"], {
-                "new": 1, "unchanged": 0, "updated": 0,
+                "new": 1, "unchanged": 1, "updated": 0,
             })
-            self.assertEqual((second_run["results"], second_run["new_jobs"]), (1, 0))
+            self.assertEqual((second_run["results"], second_run["new_jobs"], second_run["duplicates"]), (1, 0, 0))
             self.assertEqual(second_run["posting_activity"], {
                 "new": 0, "unchanged": 1, "updated": 0,
             })
-            # Existing job re-observation is source activity, not duplicate posting evidence.
-            self.assertIsNone(second_run["duplicates"])
+            # Re-observation across runs is not a duplicate; an empty complete
+            # batch is a measured zero, while omitted evidence remains unknown.
             self.assertEqual((zero_run["results"], zero_run["new_jobs"], zero_run["duplicates"]),
-                             (0, 0, None))
+                             (0, 0, 0))
             self.assertEqual(zero_run["posting_activity"], {
                 "new": 0, "unchanged": 0, "updated": 0,
             })
-            self.assertEqual(reopened.count("job_postings"), 1)
-            self.assertEqual(reopened.count("canonical_jobs"), 1)
+            self.assertEqual((alias_run["results"], alias_run["duplicates"]), (2, 0))
+            self.assertEqual(reopened.count("job_postings"), 2)
+            self.assertEqual(reopened.count("canonical_jobs"), 2)
 
             with reopened.engine.connect() as connection:
                 operations = connection.execute(select(m.operations).where(
@@ -208,13 +231,15 @@ class SearchHistoryRepeatTests(unittest.TestCase):
                 response = client.get("/profiles/fixture/search-history")
                 self.assertEqual(response.status_code, 200, response.text)
                 api_rows = {row["id"]: row for row in response.json()["items"]}
-                self.assertIsNone(api_rows[f"{second_id}:1"]["duplicates"])
+                self.assertEqual(api_rows[f"{first_id}:1"]["duplicates"], 1)
+                self.assertEqual(api_rows[f"{second_id}:1"]["duplicates"], 0)
                 self.assertEqual(api_rows[f"{second_id}:1"]["posting_activity"], {
                     "new": 0, "unchanged": 1, "updated": 0,
                 })
                 self.assertEqual((api_rows[f"{zero_id}:1"]["results"],
                                   api_rows[f"{zero_id}:1"]["new_jobs"],
-                                  api_rows[f"{zero_id}:1"]["duplicates"]), (0, 0, None))
+                                  api_rows[f"{zero_id}:1"]["duplicates"]), (0, 0, 0))
+                self.assertEqual(api_rows[f"{alias_id}:1"]["duplicates"], 0)
                 self.assertIsNone(api_rows["historic-missing-evidence:1"]["duplicates"])
                 explicit_counts = api_rows["synthetic-count-fixture:synthetic-independent-duplicates"]
                 self.assertEqual(explicit_counts["duplicates"], 2)
@@ -246,5 +271,24 @@ class SearchHistoryRepeatTests(unittest.TestCase):
                 self.assertEqual(invalid.json(), {
                     "detail": {"code": "SEARCH_HISTORY_RESPONSE_INVALID"},
                 })
+        finally:
+            reopened.engine.dispose()
+
+    def test_measured_duplicate_count_survives_error_after_collection(self):
+        self.jobs = [self.jobs[0], dict(self.jobs[0])]
+        with patch.object(Greenhouse, "_get", lambda _adapter, suffix, params=None:
+                          self._greenhouse_response(suffix, params)), \
+                patch("workers.tasks._record_supported_collection_candidates",
+                      side_effect=FixtureOperationDisabled()):
+            operation_id, result = self._discover(1)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        reopened = Store(self.url)
+        try:
+            history = list_search_history(reopened, "fixture")["runs"]
+            run = next(row for row in history if row["run_id"] == f"{operation_id}:1")
+            self.assertEqual(run["status"], "FAILED")
+            self.assertEqual((run["results"], run["duplicates"]), (2, 1))
+            self.assertEqual(run["errors"], ["FIXTURE_OPERATION_DISABLED"])
         finally:
             reopened.engine.dispose()
