@@ -492,6 +492,8 @@ def queue_rediscovery(store, source_id, profile_id, expected_source_version,
 _VERIFY_STATUSES = frozenset({'IDLE', 'SCHEDULED', 'HEALTHY', 'FAILED', 'BLOCKED', 'REDISCOVERY_REQUIRED'})
 _VERIFY_RESULTS = frozenset({'ENDPOINT_AVAILABLE', 'ENDPOINT_CHANGED', 'ENDPOINT_UNAVAILABLE'})
 _VERIFY_ERRORS = frozenset({'SOURCE_CHANGED', 'ENDPOINT_UNAVAILABLE'})
+_VERIFY_OPERATION_STATES = frozenset({
+    'QUEUED', 'RUNNING', 'COMPLETED', 'CANCELLED', 'FAILED', 'BLOCKED', 'DEAD_LETTERED'})
 
 
 def _verification_fingerprint(source_id, profile_id, request_id, source_hash, revision,
@@ -991,6 +993,58 @@ def _read_verify_receipt(connection, operation, spec):
     return dict(source_id=operation['entity_id'], operation_id=operation['id'],
         profile_id=spec['profile_id'], request_id=spec['request_id'],
         status=payload['result'], error_code=payload.get('error_code'))
+
+
+def read_verify_status(store, profile_id, source_id, request_id):
+    """Read one exact durable Verify request and result without scheduling or I/O."""
+    if (not isinstance(profile_id, str) or not profile_id
+            or not isinstance(source_id, str) or not source_id
+            or not isinstance(request_id, str) or not 1 <= len(request_id) <= 128
+            or request_id != request_id.strip()
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in request_id)):
+        raise ValueError('MONITOR_VERIFY_REQUEST_INVALID')
+    request_id_key = identity('company-source-verify-request-v1', source_id, profile_id, request_id)
+    with store.engine.connect() as connection:
+        if (connection.execute(select(m.profiles.c.id).where(
+                m.profiles.c.id == profile_id)).scalar_one_or_none() is None
+                or connection.execute(select(m.company_sources.c.id).where(
+                    m.company_sources.c.id == source_id)).scalar_one_or_none() is None):
+            raise ValueError('MONITOR_VERIFY_REQUEST_NOT_FOUND')
+        admission_row = connection.execute(select(m.audit).where(
+            m.audit.c.id == request_id_key, m.audit.c.entity_id == source_id,
+            m.audit.c.action == 'COMPANY_SOURCE_VERIFY_REQUEST')).mappings().one_or_none()
+        if admission_row is None:
+            raise ValueError('MONITOR_VERIFY_REQUEST_NOT_FOUND')
+        payload = admission_row['payload']
+        if not isinstance(payload, dict) or not isinstance(payload.get('operation_id'), str):
+            raise ValueError('MONITOR_VERIFY_REQUEST_INVALID')
+        operation_id = payload['operation_id']
+        admission = _validate_verify_admission(admission_row, source_id, operation_id)
+        if admission['profile_id'] != profile_id or admission['request_id'] != request_id:
+            raise ValueError('MONITOR_VERIFY_REQUEST_NOT_FOUND')
+        operation_row = connection.execute(select(m.operations).where(
+            m.operations.c.id == operation_id, m.operations.c.kind == 'COMPANY_SOURCE_REFRESH',
+            m.operations.c.entity_id == source_id)).mappings().one_or_none()
+        if operation_row is None:
+            raise ValueError('MONITOR_VERIFY_OPERATION_INVALID')
+        operation = dict(operation_row)
+        try:
+            _, spec = _validated_verify_authority(connection, operation)
+        except (TypeError, KeyError, ValueError):
+            raise ValueError('MONITOR_VERIFY_OPERATION_INVALID') from None
+        if operation['state'] not in _VERIFY_OPERATION_STATES:
+            raise ValueError('MONITOR_VERIFY_OPERATION_INVALID')
+        result_row = connection.execute(select(m.audit.c.id).where(
+            m.audit.c.id == _verify_result_id(source_id, profile_id, request_id),
+            m.audit.c.entity_id == source_id, m.audit.c.action == 'COMPANY_SOURCE_VERIFIED'))\
+            .scalar_one_or_none()
+        result = _read_verify_receipt(connection, operation, spec)
+        if result_row is not None and result is None:
+            raise ValueError('MONITOR_VERIFY_RESULT_INVALID')
+        return dict(profile_id=profile_id, source_id=source_id, request_id=request_id,
+            operation_id=operation_id, operation_status=operation['state'],
+            verification_status=result['status'] if result else None,
+            error_category=result['error_code'] if result else None)
 
 
 def _verify_company_source(store, operation, check):

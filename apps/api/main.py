@@ -802,6 +802,14 @@ class CompanyRediscoveryInput(BaseModel):
     request_id: str = Field(min_length=1, max_length=128)
 
 
+class CompanyVerifyInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    profile_id: str = Field(min_length=1, max_length=128)
+    source_version: str = Field(pattern=r"^[0-9a-f]{64}$")
+    monitoring_revision: int = Field(ge=1)
+    request_id: str = Field(min_length=1, max_length=128)
+
+
 class CompanySourceEnabledInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     enabled: bool
@@ -1905,6 +1913,27 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         return review_request_action(queue_rediscovery, source_id, profile_id=value.profile_id,
             expected_source_version=value.source_version, monitoring_revision=value.monitoring_revision,
             request_id=value.request_id)
+
+    @app.post('/company-sources/{source_id}/verify', status_code=202)
+    def company_source_verify(source_id: str, value: CompanyVerifyInput):
+        from services.company_discovery.monitoring import queue_verify
+        response = review_request_action(queue_verify, source_id, profile_id=value.profile_id,
+            expected_source_version=value.source_version, monitoring_revision=value.monitoring_revision,
+            request_id=value.request_id)
+        return {**response, 'profile_id': value.profile_id}
+
+    @app.get('/profiles/{profile_id}/company-sources/{source_id}/verifications/{request_id}')
+    def company_source_verify_status(profile_id: str, source_id: str, request_id: str):
+        from services.company_discovery.monitoring import read_verify_status
+        if operation_mode != 'PERSONAL':
+            raise HTTPException(409, 'Company source verification requires a personal workspace')
+        try:
+            return read_verify_status(store, profile_id, source_id, request_id)
+        except ValueError as exc:
+            code = str(exc)
+            if code == 'MONITOR_VERIFY_REQUEST_NOT_FOUND':
+                raise HTTPException(404, 'Company source verification not found') from None
+            raise HTTPException(409, 'Company source verification is invalid or stale') from None
 
     @app.put("/company-sources/{source_id}/watch")
     def company_source_watch(source_id: str, value: CompanySourceWatchInput):

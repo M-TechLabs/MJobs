@@ -9,7 +9,9 @@ from unittest.mock import patch
 
 import httpx
 from sqlalchemy import select, update
+from fastapi.testclient import TestClient
 
+from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now, upsert
 from services.audit_history import record_company_source_enrolled
@@ -65,11 +67,14 @@ class CompanySourceVerification82Tests(unittest.TestCase):
         self.temp.cleanup()
 
     def fetch(self, url, _deadline):
-        self.requests.append(url)
-        request = httpx.Request('GET', url)
-        return httpx.Response(200, text=self.pages.get(request.url.path, ''), request=request,
-            headers={'content-type': 'application/feed+json' if request.url.path == '/jobs.json'
-                     else 'text/html'})
+        def respond(request):
+            self.requests.append(str(request.url))
+            return httpx.Response(200, text=self.pages.get(request.url.path, ''), request=request,
+                headers={'content-type': 'application/feed+json' if request.url.path == '/jobs.json'
+                         else 'text/html'})
+        with httpx.MockTransport(respond) as transport:
+            request = httpx.Request('GET', url)
+            return transport.handle_request(request)
 
     def run_operation(self, operation_id):
         with patch.dict(os.environ, self.env), patch.object(
@@ -102,6 +107,94 @@ class CompanySourceVerification82Tests(unittest.TestCase):
         with self.store.engine.connect() as c:
             return dict(c.execute(select(m.operations).where(
                 m.operations.c.id == operation_id)).mappings().one())
+
+    def api(self):
+        return TestClient(create_app(self.store, 'http://127.0.0.1:1', self.root,
+            'redis://127.0.0.1:1/0', operation_mode='PERSONAL'))
+
+    def verify_path(self, request_id):
+        return f"/profiles/fixture/company-sources/{self.source['id']}/verifications/{request_id}"
+
+    def test_api_verify_queues_exact_request_and_get_is_read_only(self):
+        with self.store.engine.connect() as c:
+            source_before = dict(c.execute(select(m.company_sources)).mappings().one())
+        monitor_before = self.monitor()
+        payload = dict(profile_id='fixture', source_version=source_version(self.source),
+            monitoring_revision=1, request_id='api-fresh')
+        with self.api() as client:
+            queued = client.post(f"/company-sources/{self.source['id']}/verify", json=payload)
+            self.assertEqual(queued.status_code, 202, queued.text)
+            response = queued.json()
+            self.assertEqual(set(response), {'profile_id', 'source_id', 'request_id', 'operation_id', 'status'})
+            self.assertEqual(response, {'profile_id': 'fixture', 'source_id': self.source['id'],
+                'request_id': 'api-fresh', 'operation_id': response['operation_id'], 'status': 'QUEUED'})
+            with self.store.engine.connect() as c:
+                operations_before_get = len(c.execute(select(m.operations.c.id)).all())
+            queued_status = client.get(self.verify_path('api-fresh'))
+            self.assertEqual(queued_status.status_code, 200, queued_status.text)
+            self.assertEqual(queued_status.json(), {'profile_id': 'fixture', 'source_id': self.source['id'],
+                'request_id': 'api-fresh', 'operation_id': response['operation_id'],
+                'operation_status': 'QUEUED', 'verification_status': None, 'error_category': None})
+            with self.store.engine.connect() as c:
+                self.assertEqual(len(c.execute(select(m.operations.c.id)).all()), operations_before_get)
+            self.assertEqual(self.requests, [])
+            self.assertEqual(client.get(self.verify_path('foreign-request')).status_code, 404)
+            self.assertEqual(client.get(
+                f"/profiles/other/company-sources/{self.source['id']}/verifications/api-fresh").status_code, 404)
+            stale = client.post(f"/company-sources/{self.source['id']}/verify", json={
+                **payload, 'request_id': 'api-stale', 'monitoring_revision': 2})
+            self.assertEqual(stale.status_code, 409, stale.text)
+            stale_source = client.post(f"/company-sources/{self.source['id']}/verify", json={
+                **payload, 'request_id': 'api-stale-source', 'source_version': '0' * 64})
+            self.assertEqual(stale_source.status_code, 409, stale_source.text)
+            wrong_profile = client.post(f"/company-sources/{self.source['id']}/verify", json={
+                **payload, 'request_id': 'api-foreign', 'profile_id': 'unassociated'})
+            self.assertEqual(wrong_profile.status_code, 409, wrong_profile.text)
+            malformed = client.post(f"/company-sources/{self.source['id']}/verify", json={
+                **payload, 'request_id': 'api-malformed', 'monitoring_revision': True})
+            self.assertEqual(malformed.status_code, 422, malformed.text)
+        with self.store.engine.connect() as c:
+            self.assertEqual(dict(c.execute(select(m.company_sources)).mappings().one()), source_before)
+        after_monitor = self.monitor()
+        for field in ('status', 'last_error', 'failure_count', 'last_attempt',
+                      'last_collection_duration_ms', 'last_collection_new_postings',
+                      'last_collection_duplicates', 'completed_operation_id'):
+            self.assertEqual(after_monitor[field], monitor_before[field], field)
+
+    def test_api_get_replays_exact_result_after_store_reopen_and_rejects_tamper(self):
+        request_id = 'api-terminal'
+        payload = dict(profile_id='fixture', source_version=source_version(self.source),
+            monitoring_revision=1, request_id=request_id)
+        with self.api() as client:
+            queued = client.post(f"/company-sources/{self.source['id']}/verify", json=payload)
+            self.assertEqual(queued.status_code, 202, queued.text)
+            operation_id = queued.json()['operation_id']
+        result = self.run_operation(operation_id)
+        self.assertEqual(result['status'], 'COMPLETED', result)
+        self.assertEqual(self.store.count('canonical_jobs'), 0)
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        with self.api() as client:
+            response = client.get(self.verify_path(request_id))
+            self.assertEqual(response.status_code, 200, response.text)
+            expected = {'profile_id', 'source_id', 'request_id', 'operation_id',
+                'operation_status', 'verification_status', 'error_category'}
+            self.assertEqual(set(response.json()), expected)
+            self.assertEqual(response.json(), {'profile_id': 'fixture', 'source_id': self.source['id'],
+                'request_id': request_id, 'operation_id': operation_id,
+                'operation_status': 'COMPLETED', 'verification_status': 'ENDPOINT_AVAILABLE',
+                'error_category': None})
+            self.assertEqual(self.requests, ['https://verify.example/robots.txt',
+                'https://verify.example/careers', 'https://verify.example/jobs.json'])
+            with self.store.engine.begin() as c:
+                receipt = dict(c.execute(select(m.audit).where(
+                    m.audit.c.action == 'COMPANY_SOURCE_VERIFIED',
+                    m.audit.c.payload['request_id'].as_string() == request_id)).mappings().one())
+                tampered = dict(receipt['payload'])
+                tampered['operation_id'] = 'foreign-operation'
+                c.execute(update(m.audit).where(m.audit.c.id == receipt['id']).values(payload=tampered))
+            rejected = client.get(self.verify_path(request_id))
+            self.assertEqual(rejected.status_code, 409, rejected.text)
 
     def test_verify_receipt_replays_after_worker_ack_gap_without_import_or_health_write(self):
         with self.store.engine.connect() as c:
