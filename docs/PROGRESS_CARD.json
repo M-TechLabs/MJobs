@@ -2,12 +2,12 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 240,
-    "partial": 71,
+    "pass": 241,
+    "partial": 70,
     "not_run": 55,
     "total": 366,
-    "accepted_percent": 65.6,
-    "as_of": "2026-12-13T13:29:09Z"
+    "accepted_percent": 65.8,
+    "as_of": "2026-12-13T13:36:46Z"
   },
   "reference": {
     "pass": 25,
@@ -17,6 +17,6 @@
     "accepted_percent": 42.4,
     "as_of": "2026-12-13T10:13:10Z"
   },
-  "milestone": "Verified Jobs Screen search, sort, filters, cards and detail",
+  "milestone": "Verified worker-health metrics and stale registration reporting",
   "release_readiness": "UNKNOWN"
 }

@@ -6694,10 +6694,12 @@
       "depends_on": [
         "MJ-PR-043"
       ],
-      "status": "PR_OPEN_CI_PENDING",
+      "status": "MERGED",
       "branch": "orchestrator/worker-health/root",
       "draft_until_verified": true,
-      "notes": "Issue #184 implementation pushed to draft PR #1126 at 208a2a3c3d9cadfb69ec1e02cef62339296a6fae. Affected Python: 16 PASS; web: 1301 PASS; build/typecheck/lint PASS; repository validators PASS. Hosted CI pending; first native review attempt ended without submitting and needs retry. Full tests/unit collection is blocked on Windows by unavailable fcntl and missing markdown. No acceptance status is promoted; remains PARTIAL pending exact-head hosted checks and independent review."
+      "notes": "Earlier checkpoint: Issue #184 implementation pushed to draft PR #1126 at 208a2a3c3d9cadfb69ec1e02cef62339296a6fae. Affected Python: 16 PASS; web: 1301 PASS; build/typecheck/lint PASS; repository validators PASS. Hosted CI pending; first native review attempt ended without submitting and needs retry. Full tests/unit collection is blocked on Windows by unavailable fcntl and missing markdown. No acceptance status is promoted; remains PARTIAL pending exact-head hosted checks and independent review.\n\n2026-12-13: Worker health metrics and stale-worker display verified through protected PR #1335. Evidence docs/evidence/2026-12-13-mj-req-183-worker-health.json.",
+      "source_revision": "cc4ac6ccba9e30ba73804d9e088d23ca33cdf977",
+      "evidence": "docs/evidence/2026-12-13-mj-req-183-worker-health.json"
     },
     {
       "id": "MJ-PR-207-REALTIME-UI",
