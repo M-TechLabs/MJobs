@@ -3811,10 +3811,12 @@
       "depends_on": [
         "MJ-PR-005"
       ],
-      "status": "QUEUED",
+      "status": "MERGED",
       "branch": "codex/mj-pr-080-mj-req-017-s01-global-job-source-adapter-dice",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Manual Dice discovery preview accepted at protected b72336f880b593e882229c873dc334c9c99c1513. The live observation is client-only and the default collector stays separate.",
+      "pr": 1270,
+      "evidence": "docs/evidence/2026-12-13-mj-req-017-s01-dice-preview-acceptance.json"
     },
     {
       "id": "MJ-PR-081",

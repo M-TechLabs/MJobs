@@ -3811,9 +3811,12 @@
     },
     {
       "requirement_id": "MJ-REQ-017.S01",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-017-s01-dice-preview-acceptance.json",
+        "docs/sources/DICE.md"
+      ],
+      "note": "Independent manual Dice discovery preview verified on protected PR #1270, with exact fixture results and one bounded client-only search. Scheduled collection and persistent ingestion remain unsupported for Dice.",
       "priority": "P5",
       "area": "core_search_model",
       "category": "major-feature"

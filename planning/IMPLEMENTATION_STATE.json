@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261213-mj-req-063-d12-d21-detection-acceptance",
+  "current_milestone": "20261213-mj-req-017-s01-dice-preview",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3319,12 +3319,50 @@
         "evidence_path": "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json",
         "git_commit": "12350c4ba56a6457f6fdf387996d36215b4c1a4d"
       }
+    },
+    {
+      "milestone_id": "20261213-mj-req-017-s01-dice-preview",
+      "timestamp": "2026-12-13T07:23:26Z",
+      "current_phase": "MJobs protected delivery and issue acceptance",
+      "completed_steps": [
+        "Verified the manual Dice preview source capability on protected main."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-13-mj-req-017-s01-dice-preview-acceptance.json"
+      ],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/PR_QUEUE.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md"
+      ],
+      "tests_completed": [
+        "Exact candidate and protected main each passed 46 focused tests and 3 subtests."
+      ],
+      "tests_remaining": [
+        "Scheduled collection, persistence, hosted and production remain outside child scope."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [
+        "One bounded read-only Dice client search via the official MCP service."
+      ],
+      "known_errors": [],
+      "known_limitations": [
+        "The record covers the independently traceable manual preview only."
+      ],
+      "last_safe_checkpoint": {
+        "evidence_path": "docs/evidence/2026-12-13-mj-req-017-s01-dice-preview-acceptance.json",
+        "git_commit": "b72336f880b593e882229c873dc334c9c99c1513"
+      }
     }
   ],
   "current_phase": "MJobs protected delivery and issue acceptance",
   "last_safe_checkpoint": {
-    "evidence_path": "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json",
-    "git_commit": "12350c4ba56a6457f6fdf387996d36215b4c1a4d"
+    "evidence_path": "docs/evidence/2026-12-13-mj-req-017-s01-dice-preview-acceptance.json",
+    "git_commit": "b72336f880b593e882229c873dc334c9c99c1513"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",
@@ -5493,7 +5531,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-13T06:54:45Z",
+  "updated_at": "2026-12-13T07:23:26Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [
