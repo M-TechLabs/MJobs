@@ -219,6 +219,27 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
         seen.add(question["id"])
         mapping = _valid_mapping(question)
         legal_path = _legal_profile_mapping(question, mapping)
+        tag = question.get("tag")
+        input_type = question.get("input_type")
+        has_tag = "tag" in question and tag is not None
+        has_input_type = "input_type" in question and input_type is not None
+        if not has_tag and not has_input_type:
+            compatible_control_shape = True
+        elif tag == "input" and input_type == "text":
+            compatible_control_shape = True
+        elif tag == "textarea" and input_type in (None, "textarea"):
+            compatible_control_shape = True
+        else:
+            compatible_control_shape = False
+        salary_shape_incompatible = (
+            not compatible_control_shape
+            or ("type" in question and question["type"] != "text")
+            or ("options" in question and bool(question["options"]))
+        )
+        if (legal_path == "preferences.salary_expectations"
+                and salary_shape_incompatible):
+            return _unknown(profile, route, questionnaire, document_kinds,
+                            "UNMAPPED_REQUIRED_QUESTION")
         mapped_question_answer_ids = set() if mapping is None else {
             answer_id for answer_id in mapping["answer_ids"]
             if answer_id in review_answers_by_id

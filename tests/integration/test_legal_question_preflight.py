@@ -86,6 +86,62 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                          ["preferences.salary_expectations"])
         self.assertNotIn(salary, str(result))
 
+    def test_salary_expectations_rejects_incompatible_explicit_field_shapes(self):
+        profile = self.profile()
+        profile["preferences"]["salary_expectations"] = "USD 90000-110000 annually"
+        for tag, input_type, options in (("input", "file", []),
+                                         ("input", "checkbox", []),
+                                         ("select", "select-one", ["Under 50k", "Over 200k"])):
+            item = question("What are your salary expectations?",
+                            "preferences.salary_expectations", "salary-shape")
+            item.update(tag=tag, input_type=input_type, options=options)
+            with self.subTest(tag=tag, input_type=input_type):
+                result = self.evaluate(profile, item)
+                self.assertEqual(result["result"], "UNKNOWN")
+                self.assertEqual(result["mappings"], [])
+                self.assertNotIn(profile["preferences"]["salary_expectations"], str(result))
+
+    def test_salary_expectations_rejects_contradictory_tag_input_type_pairs(self):
+        profile = self.profile()
+        profile["preferences"]["salary_expectations"] = "USD 90000-110000 annually"
+        for tag, input_type in (("input", "textarea"), ("textarea", "checkbox")):
+            item = question("What are your salary expectations?",
+                            "preferences.salary_expectations", "salary-contradiction")
+            item.update(tag=tag, input_type=input_type)
+            with self.subTest(tag=tag, input_type=input_type):
+                result = self.evaluate(profile, item)
+                self.assertEqual(result["result"], "UNKNOWN")
+                self.assertEqual(result["mappings"], [])
+                self.assertNotIn(profile["preferences"]["salary_expectations"], str(result))
+
+    def test_salary_expectations_accepts_normal_absent_and_null_shape_metadata(self):
+        profile = self.profile()
+        profile["preferences"]["salary_expectations"] = "USD 90000-110000 annually"
+        cases = (
+            {"tag": "textarea", "input_type": None},
+            {"tag": "input", "input_type": "text"},
+            {"tag": "textarea"},
+            {},
+        )
+        for index, shape in enumerate(cases):
+            item = question("What are your salary expectations?",
+                            "preferences.salary_expectations", f"salary-normal-{index}")
+            item.update(shape)
+            with self.subTest(shape=shape):
+                result = self.evaluate(profile, item)
+                self.assertEqual(result["result"], "PASS")
+                self.assertNotIn(profile["preferences"]["salary_expectations"], str(result))
+
+    def test_salary_expectations_accepts_explicit_text_input_shape(self):
+        profile = self.profile()
+        profile["preferences"]["salary_expectations"] = "USD 90000-110000 annually"
+        item = question("What are your salary expectations?",
+                        "preferences.salary_expectations", "salary-text")
+        item.update(tag="input", input_type="text")
+        result = self.evaluate(profile, item)
+        self.assertEqual(result["result"], "PASS")
+        self.assertNotIn(profile["preferences"]["salary_expectations"], str(result))
+
     def test_salary_expectations_mapping_fails_closed_for_unsupported_or_unusable_values(self):
         prompt = "What are your salary expectations?"
         cases = (
