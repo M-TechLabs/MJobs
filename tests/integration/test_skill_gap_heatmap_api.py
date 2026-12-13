@@ -75,6 +75,7 @@ class SkillGapHeatmapApiTests(unittest.TestCase):
         payload = response.json()
         self.assertEqual(payload["profile_id"], "fixture")
         self.assertEqual(payload["jobs_examined"], 2)
+        self.assertEqual(payload["unknown_requirements_job_count"], 1)
         self.assertEqual([row["skill"] for row in payload["skills"]], ["Python", "Rust"])
         self.assertEqual(payload["skills"][0]["no_approved_evidence_job_count"], 1)
         self.assertEqual(payload["skills"][1]["unknown_posting_metadata_job_count"], 1)
@@ -106,6 +107,7 @@ class SkillGapHeatmapApiTests(unittest.TestCase):
             "profile_id": "fixture",
             "profile_version": self.store.profile("fixture")["version"],
             "jobs_examined": 0,
+            "unknown_requirements_job_count": 0,
             "skills": [],
         })
 
