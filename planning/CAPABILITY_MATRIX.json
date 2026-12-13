@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T13:04:00Z",
+  "timestamp": "2026-12-13T13:18:03Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2624,9 +2624,11 @@
     },
     {
       "requirement_id": "MJ-REQ-202",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-202-source-attribution.json"
+      ],
+      "note": "Protected #1330 verifies first discovery, authoritative posting, exact application-route attribution and comparable observed source speed. Two mounted SQLite and two focused frontend cases passed.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
