@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261212-mj-ref-026-skill-gap-learning-plan-acceptance",
+  "current_milestone": "20261212-mj-req-063-d01-d02-acceptance",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3201,12 +3201,51 @@
         "evidence_path": "docs/evidence/2026-12-12-mj-ref-026-skill-gap-learning-plan-acceptance.json",
         "git_commit": "4f8a7ea58a42fe82aab1e2e3f568b0aa4129402d"
       }
+    },
+    {
+      "milestone_id": "20261212-mj-req-063-d01-d02-acceptance",
+      "timestamp": "2026-12-13T05:43:09Z",
+      "current_phase": "MJobs protected delivery and issue acceptance",
+      "completed_steps": [
+        "Recorded scoped PASS for MJ-REQ-063.D01 (#318, Greenhouse) and MJ-REQ-063.D02 (#319, Lever) using exact PR #1261 candidate and protected-main evidence."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json"
+      ],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/PR_QUEUE.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md"
+      ],
+      "tests_completed": [
+        "Focused candidate and protected post-merge validation each passed 37 tests and 111 subtests; exact JUnit hashes are recorded in the scoped evidence file.",
+        "One bounded unauthenticated public GET each for Lever and the Greenhouse Job Board API; response bounds, statuses, detector outputs, and sanitized receipt hashes are recorded in the scoped evidence file."
+      ],
+      "tests_remaining": [
+        "Hosted checks, deployment, production behavior, tenant enumeration, authentication, and application submission were not run or claimed."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [
+        "Bounded public GET only: jobs.lever.co/lever and the Greenhouse Job Board API; no credentials, redirects, or raw job data retention."
+      ],
+      "known_errors": [],
+      "known_limitations": [
+        "Only the two named detection-only child requirements are accepted. Parent MJ-REQ-063 and sibling requirements are unchanged; application support, hosted acceptance, production, and release readiness are not established."
+      ],
+      "last_safe_checkpoint": {
+        "evidence_path": "docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json",
+        "git_commit": "d26213adc92132b11037af458ca37e48ed2e86a9"
+      }
     }
   ],
   "current_phase": "MJobs protected delivery and issue acceptance",
   "last_safe_checkpoint": {
-    "evidence_path": "docs/evidence/2026-12-12-mj-ref-026-skill-gap-learning-plan-acceptance.json",
-    "git_commit": "4f8a7ea58a42fe82aab1e2e3f568b0aa4129402d"
+    "evidence_path": "docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json",
+    "git_commit": "d26213adc92132b11037af458ca37e48ed2e86a9"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",
@@ -5375,7 +5414,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-13T05:05:15Z",
+  "updated_at": "2026-12-13T05:43:09Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [

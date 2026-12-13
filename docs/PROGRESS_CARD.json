@@ -2,12 +2,12 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 194,
-    "partial": 82,
-    "not_run": 90,
+    "pass": 196,
+    "partial": 81,
+    "not_run": 89,
     "total": 366,
-    "accepted_percent": 53.0,
-    "as_of": "2026-12-13T05:30:21Z"
+    "accepted_percent": 53.6,
+    "as_of": "2026-12-13T05:43:09Z"
   },
   "reference": {
     "pass": 22,
@@ -17,6 +17,6 @@
     "accepted_percent": 37.3,
     "as_of": "2026-12-13T05:05:15Z"
   },
-  "milestone": "20261212-mj-ref-026-skill-gap-learning-plan-acceptance",
+  "milestone": "20261212-mj-req-063-d01-d02-acceptance",
   "release_readiness": "UNKNOWN"
 }
