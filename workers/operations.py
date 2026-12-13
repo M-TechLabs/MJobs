@@ -661,6 +661,16 @@ def company_refresh_saved(connection, operation):
         return fixture_refresh_saved(connection, operation)
     if operation['kind'] != 'COMPANY_SOURCE_REFRESH':
         return False
+    params = operation.get('params')
+    if not isinstance(params, dict):
+        return False
+    if any(key in params for key in ('execution_mode', 'verification', 'verify_only', 'mode')):
+        try:
+            from services.company_discovery.monitoring import _read_verify_receipt, _verification_spec
+            spec = _verification_spec(operation)
+        except (TypeError, ValueError, KeyError):
+            return False
+        return _read_verify_receipt(connection, operation, spec) is not None
     return connection.execute(select(m.audit.c.id).where(
         m.audit.c.action == 'COMPANY_SOURCE_REFRESHED',
         m.audit.c.entity_id == operation['entity_id'],
