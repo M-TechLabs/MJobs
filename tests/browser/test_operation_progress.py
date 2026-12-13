@@ -3,6 +3,7 @@ from pathlib import Path
 from contextlib import ExitStack, contextmanager
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -683,7 +684,12 @@ class OperationProgressBrowserTests(unittest.TestCase):
             store.bind_workspace_mode("FIXTURE")
             profile_id = "activity-diagnostic-fixture"
             store.save_profile({**PROFILE, "id": profile_id,
-                                "name": "Synthetic Activity Diagnostic"})
+                                "name": "Synthetic Activity Diagnostic",
+                                "email": "activity-diagnostic@example.test"})
+            other_profile_id = "activity-diagnostic-other"
+            store.save_profile({**PROFILE, "id": other_profile_id,
+                                "name": "Synthetic Other Activity Profile",
+                                "email": "activity-diagnostic-other@example.test"})
 
             fixture, fixture_origin = start_loopback_collection_fixture(cleanup)
             fixture["root"] = build_jsonld_posting_html(
@@ -776,17 +782,34 @@ class OperationProgressBrowserTests(unittest.TestCase):
                     )
                     expect(diagnostic_panel).to_be_visible()
                     self.assertEqual(diagnostic_posts, [], "first diagnostic inspection queued work")
+                    open_button = diagnostic_panel.get_by_role(
+                        "button", name="Browser diagnostic", exact=True,
+                    )
+                    with page.expect_response(lambda response:
+                            response.request.method == "GET" and
+                            urlsplit(response.url).path == diagnostic_list_path):
+                        open_button.click()
+                    run_button = diagnostic_panel.get_by_role(
+                        "button", name="Run diagnostic", exact=True,
+                    )
+                    expect(run_button).to_be_visible()
+                    self.assertEqual(diagnostic_posts, [],
+                                     "opening the diagnostic inspection queued work")
+                    self.assertEqual(fixture["requests"], {"/": 1, "/next": 1},
+                                     "opening the diagnostic inspection recollected postings")
 
                     refresh_button = diagnostic_panel.get_by_role(
                         "button", name="Refresh diagnostic", exact=True,
                     )
-                    refresh_button.click()
-                    expect(diagnostic_panel).to_contain_text("Browser diagnostic")
+                    with page.expect_response(lambda response:
+                            response.request.method == "GET" and
+                            urlsplit(response.url).path == diagnostic_list_path):
+                        refresh_button.click()
+                    expect(run_button).to_be_visible()
                     self.assertEqual(diagnostic_posts, [], "diagnostic refresh queued work")
+                    self.assertEqual(fixture["requests"], {"/": 1, "/next": 1},
+                                     "diagnostic refresh recollected postings")
 
-                    run_button = diagnostic_panel.get_by_role(
-                        "button", name="Run diagnostic", exact=True,
-                    )
                     with page.expect_response(lambda response:
                             response.request.method == "POST" and
                             urlsplit(response.url).path == diagnostic_post_path) as posted:
@@ -810,7 +833,12 @@ class OperationProgressBrowserTests(unittest.TestCase):
                             response.request.method == "GET" and
                             urlsplit(response.url).path == diagnostic_list_path):
                         refresh_button.click()
-                    expect(diagnostic_panel).to_contain_text("Completed")
+                    refreshed_article = diagnostic_panel.get_by_role(
+                        "article", name="Saved browser diagnostic", exact=True,
+                    )
+                    expect(refreshed_article).to_contain_text(
+                        re.compile(r"diagnostic finished\.", re.IGNORECASE))
+                    expect(refreshed_article).to_contain_text("Postings observed: 2")
                     detail_response = page.request.get(
                         f"{origin}/profiles/{profile_id}/diagnostic-reruns/{child_id}"
                     )
@@ -821,6 +849,9 @@ class OperationProgressBrowserTests(unittest.TestCase):
                         self.assertEqual(detail["correctness"], "NOT_ESTABLISHED")
                         self.assertEqual(detail["interpretation"],
                                          "AGREEMENT_IS_NOT_CORRECTNESS")
+                        self.assertEqual(detail["diagnostic_result"]["budget"]["max_pages"], 2)
+                        self.assertEqual(detail["diagnostic_result"]["budget"]["pages_consumed"], 2)
+                        self.assertEqual(detail["diagnostic_result"]["counts"]["items_observed"], 2)
                     finally:
                         detail_response.dispose()
 
@@ -830,11 +861,40 @@ class OperationProgressBrowserTests(unittest.TestCase):
                     saved_panel = page.get_by_role(
                         "region", name="Browser diagnostic", exact=True,
                     )
-                    expect(saved_panel).to_contain_text("Completed")
+                    with page.expect_response(lambda response:
+                            response.request.method == "GET" and
+                            urlsplit(response.url).path == diagnostic_list_path):
+                        saved_panel.get_by_role(
+                            "button", name="Browser diagnostic", exact=True,
+                        ).click()
+                    saved_article = saved_panel.get_by_role(
+                        "article", name="Saved browser diagnostic", exact=True,
+                    )
+                    expect(saved_article).to_contain_text(
+                        re.compile(r"diagnostic finished\.", re.IGNORECASE))
+                    expect(saved_article).to_contain_text("Postings observed: 2")
                     self.assertEqual(len(diagnostic_posts), 1,
                                      "reloading or viewing the saved child queued another diagnostic")
                     self.assertEqual(fixture["requests"], {"/": 2, "/next": 2},
                                      "viewing the saved child recollected postings")
+
+                    other_events_path = (
+                        f"/profiles/{other_profile_id}/operations/progress/events"
+                    )
+                    with page.expect_response(lambda response:
+                            urlsplit(response.url).path == other_events_path):
+                        page.get_by_label("Active profile", exact=True).select_option(
+                            other_profile_id)
+                    expect(page.get_by_label("Active profile", exact=True)).to_have_value(
+                        other_profile_id)
+                    expect(page.get_by_role(
+                        "button", name="Browser diagnostic", exact=True)).to_have_count(0)
+                    expect(page.get_by_role(
+                        "button", name="Run diagnostic", exact=True)).to_have_count(0)
+                    self.assertEqual(len(diagnostic_posts), 1,
+                                     "switching profiles posted a diagnostic")
+                    self.assertEqual(fixture["requests"], {"/": 2, "/next": 2},
+                                     "switching profiles recollected postings")
                     self.assertEqual(mounted.external_requests, [])
                     self.assertEqual(mounted.page_errors, [])
 
