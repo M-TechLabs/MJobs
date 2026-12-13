@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy import update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -60,6 +61,8 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
         self.store.save_profile(dict(PROFILE))
+        self.store.save_profile({**PROFILE, "id": "other", "name": "Other Fixture",
+                                 "email": "other@example.test"})
         company = SourceCompany(
             identity_parts=("fixture-budget", "example-company"),
             name="Example Company",
@@ -148,6 +151,16 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
             jobs = list(connection.execute(select(m.jobs.c.id)))
         return operation, terminal, jobs
 
+    def _progress_row(self, operation_id, profile_id="fixture"):
+        self.store.engine.dispose()
+        with TestClient(create_app(
+                self.store, "http://127.0.0.1:1", self.root,
+                operation_mode="FIXTURE", source_registry=self.registry)) as client:
+            response = client.get(f"/profiles/{profile_id}/operations/progress?limit=200")
+        self.assertEqual(response.status_code, 200, response.text)
+        return next((row for row in response.json()["operations"]
+                     if row["operation_id"] == operation_id), None)
+
     def test_public_discover_persists_verified_budget_and_collection_artifact(self):
         operation_id = self._operation()
 
@@ -168,6 +181,54 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
             "tail_matches": True,
         })
         self.assertNotIn("description", repr(evidence))
+        progress = self._progress_row(operation_id)
+        self.assertEqual(progress["collection_budget"], {
+            "stop_reason": "SUCCESS_ARTIFACT_VERIFIED", "budget_consumed_ms": evidence["budget_consumed_ms"],
+            "max_pages": 2, "pages_consumed": 2,
+            "collection_result": {"code": "OUTPUT_VALID", "observed_count": 2, "tail_matches": True},
+        })
+        self.assertNotIn("params", progress)
+        self.assertIsNone(self._progress_row(operation_id, "other"))
+        self.assertNotIn("fixture.invalid", repr(progress))
+
+    def test_empty_output_has_safe_zero_count_projection(self):
+        self.state.update(items=(), pages=1)
+        operation_id = self._operation(expected_count=None, expected_tail=None)
+        self.assertEqual(self._execute(operation_id)["status"], "BLOCKED")
+        progress = self._progress_row(operation_id)
+        self.assertEqual(progress["collection_budget"]["stop_reason"], "OUTPUT_EMPTY")
+        self.assertEqual(progress["collection_budget"]["collection_result"], {
+            "code": "OUTPUT_EMPTY", "observed_count": 0, "tail_matches": None,
+        })
+
+    def test_browser_page_budget_exhaustion_uses_fixed_safe_stop_category(self):
+        # PageBudget exhaustion is the browser collector failure that crosses the
+        # durable boundary as a fixed collection stop code; per-page runtime
+        # diagnostics are intentionally withheld by the source boundary.
+        self.state.update(items=self.items, pages=3, escape=None)
+        operation_id = self._operation()
+        self.assertEqual(self._execute(operation_id)["status"], "BLOCKED")
+        progress = self._progress_row(operation_id)
+        self.assertEqual(progress["collection_budget"]["stop_reason"], "PAGE_BUDGET_EXHAUSTED")
+        self.assertIsNone(progress["collection_budget"]["collection_result"])
+
+    def test_progress_suppresses_unknown_or_forged_stop_category(self):
+        operation_id = self._operation()
+        self.assertEqual(self._execute(operation_id)["status"], "COMPLETED")
+        with self.store.engine.begin() as connection:
+            terminal = dict(connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == operation_id,
+                m.audit.c.action == "OPERATION_ATTEMPT_FINISHED",
+            )).mappings().one())
+            connection.execute(update(m.audit).where(m.audit.c.id == terminal["id"]).values(
+                payload={**terminal["payload"], "collection_budget": {
+                    **terminal["payload"]["collection_budget"],
+                    "stop_reason": "PRIVATE_FORGED_CATEGORY_SENTINEL",
+                }},
+            ))
+        progress = self._progress_row(operation_id)
+        self.assertNotIn("collection_budget", progress)
+        self.assertNotIn("PRIVATE_FORGED_CATEGORY_SENTINEL", repr(progress))
 
     def test_explicit_count_and_tail_anchor_an_incomplete_batch(self):
         self.state.update(complete_inventory=False)
@@ -215,6 +276,71 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
         self.assertEqual(evidence["stop_reason"], "COUNT_MISMATCH")
         self.assertEqual(evidence["pages_consumed"], 1)
         self.assertEqual(evidence["collection_result"]["observed_count"], 1)
+        progress = self._progress_row(operation_id)
+        self.assertEqual(progress["collection_budget"]["stop_reason"], "COUNT_MISMATCH")
+        self.assertEqual(progress["collection_budget"]["collection_result"], {
+            "code": "COUNT_MISMATCH", "observed_count": 1, "tail_matches": None,
+        })
+
+    def test_progress_hides_budget_for_stale_attempt_and_ambiguous_terminal_receipts(self):
+        operation_id = self._operation()
+        self.assertEqual(self._execute(operation_id)["status"], "COMPLETED")
+        with self.store.engine.begin() as connection:
+            operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+            terminal = dict(connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == operation_id,
+                m.audit.c.action == "OPERATION_ATTEMPT_FINISHED",
+            )).mappings().one())
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(
+                attempt_count=2))
+        self.assertNotIn("collection_budget", self._progress_row(operation_id))
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(
+                attempt_count=1))
+            connection.execute(m.audit.insert().values(
+                id="zzz-ambiguous-budget-receipt", entity_id=operation_id,
+                action="OPERATION_ATTEMPT_FINISHED", timestamp=terminal["timestamp"],
+                payload={**terminal["payload"], "collection_budget": {
+                    **terminal["payload"]["collection_budget"],
+                    "private_url": "https://private.invalid/secret",
+                }},
+            ))
+        progress = self._progress_row(operation_id)
+        self.assertNotIn("collection_budget", progress)
+        self.assertNotIn("private.invalid", repr(progress))
+
+    def test_current_attempt_receipt_survives_stale_rows_but_duplicate_current_is_ambiguous(self):
+        operation_id = self._operation()
+        self.assertEqual(self._execute(operation_id)["status"], "COMPLETED")
+        with self.store.engine.connect() as connection:
+            terminal = dict(connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == operation_id,
+                m.audit.c.action == "OPERATION_ATTEMPT_FINISHED",
+            )).mappings().one())
+        current_payload = {**terminal["payload"], "attempt_count": 2}
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(
+                attempt_count=2))
+            connection.execute(m.audit.insert().values(
+                id="current-attempt-two", entity_id=operation_id,
+                action="OPERATION_ATTEMPT_FINISHED", timestamp="2026-12-13T12:00:00+00:00",
+                payload=current_payload,
+            ))
+            connection.execute(m.audit.insert().values(
+                id="stale-attempt-one-newer", entity_id=operation_id,
+                action="OPERATION_ATTEMPT_FINISHED", timestamp="2030-01-01T00:00:00+00:00",
+                payload=terminal["payload"],
+            ))
+        self.assertEqual(self._progress_row(operation_id)["collection_budget"]["stop_reason"],
+                         "SUCCESS_ARTIFACT_VERIFIED")
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.insert().values(
+                id="current-attempt-two-duplicate", entity_id=operation_id,
+                action="OPERATION_ATTEMPT_FINISHED", timestamp="2026-12-13T12:01:00+00:00",
+                payload=current_payload,
+            ))
+        self.assertNotIn("collection_budget", self._progress_row(operation_id))
 
     def test_typed_escape_is_terminal_and_budgeted_without_retry_or_import(self):
         self.state.update(items=(), pages=1, escape="SOURCE_CHANGED")
@@ -232,6 +358,9 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
         self.assertEqual(evidence["stop_reason"], "SOURCE_CHANGED")
         self.assertEqual(evidence["pages_consumed"], 1)
         self.assertIsNone(evidence["collection_result"])
+        projected = self._progress_row(operation_id)["collection_budget"]
+        self.assertEqual(projected["stop_reason"], "SOURCE_CHANGED")
+        self.assertIsNone(projected["collection_result"])
 
     def test_page_budget_exhaustion_requires_review_without_poisoning_source_health(self):
         self.state.update(pages=3)
@@ -284,6 +413,9 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
             "code": "COUNT_UNKNOWN",
             "observed_count": None,
             "tail_matches": None,
+        })
+        self.assertEqual(self._progress_row(operation_id)["collection_budget"]["collection_result"], {
+            "code": "COUNT_UNKNOWN", "observed_count": None, "tail_matches": None,
         })
         with self.store.engine.connect() as connection:
             after = dict(connection.execute(select(m.job_sources).where(
