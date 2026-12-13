@@ -202,10 +202,16 @@ class SharedAIAdmissionPostgreSQLTests(unittest.TestCase):
                 _leases.c.owner_token == "pre-dispatch-expired"
             ).values(expires_at=0))
         replacement = self.acquire(self.authority_b, "pre-dispatch-replacement", limits=limits)
-        for scope in ("workspace", "provider"):
-            row = self._rate_row("pre-dispatch-expired", scope)
-            self.assertEqual((row["reserved"], row["dispatched"]), (0, 0))
+        self.assertEqual(self._lease_state("pre-dispatch-expired"), "expired")
+        self.assertEqual(self._lease_state("pre-dispatch-replacement"), "active")
+        # Acquiring the replacement proves that the expired pre-dispatch owner
+        # no longer consumes concurrency. Its new reservation can share the
+        # same aggregate rate row, so assert refunds only after it is released.
         replacement.release()
+        for scope in ("workspace", "provider"):
+            for token in ("pre-dispatch-expired", "pre-dispatch-replacement"):
+                row = self._rate_row(token, scope)
+                self.assertEqual((row["reserved"], row["dispatched"]), (0, 0))
         with self.assertRaises(SharedAdmissionUnavailableError):
             reserved.mark_dispatched()
 
@@ -219,6 +225,7 @@ class SharedAIAdmissionPostgreSQLTests(unittest.TestCase):
             self.acquire(self.authority_b, "must-not-overlap", limits=limits)
         self.assertEqual(blocked.exception.kind, "concurrency")
         self.assertIsNone(self._lease_state("must-not-overlap"))
+        self.assertEqual(self._lease_state("still-dispatched"), "dispatched")
 
     def test_lock_contention_refuses_within_the_admission_deadline(self):
         self.acquire(self.authority_a, "seed-lock-rows").release()
