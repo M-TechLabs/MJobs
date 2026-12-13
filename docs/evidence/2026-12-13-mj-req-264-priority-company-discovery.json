@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T14:21:51Z",
+  "requirement_id": "MJ-REQ-264",
+  "issue": 265,
+  "result": "PASS",
+  "source_pr": 1342,
+  "tested": {
+    "revision": "93576af4f09cba464c279ca2e9d63f22e077617b",
+    "protected_revision": "9054bd6f88609a3ccee0a5b2c4106685cd08ce8c",
+    "tree": "2ad77e4fbc83d3007d0fbfe459f8a6a7a4298c9d",
+    "runs": [
+      {
+        "command": "python -m pytest -q tests/integration/test_company_discovery_policy.py::CompanyDiscoveryPolicyTests::test_thresholds_control_high_priority_and_rate_limit_new_requests tests/integration/test_company_discovery_policy.py::CompanyDiscoveryPolicyTests::test_high_match_threshold_is_configurable_and_dispatch_priority_survives_review tests/integration/test_company_discovery_policy.py::CompanyDiscoveryPolicyTests::test_priority_request_requires_missing_direct_employer_source tests/integration/test_company_discovery_policy.py::CompanyDiscoveryPolicyTests::test_shared_ats_and_foreign_company_sources_do_not_suppress_priority_discovery tests/integration/test_company_discovery_policy.py::CompanyDiscoveryPolicyTests::test_outbox_dispatches_high_priority_work_before_older_normal_work tests/integration/test_company_discovery_policy.py::CompanyDiscoveryPolicyTests::test_rescore_releases_high_match_request_only_after_verified_company_origin",
+        "tests": 6,
+        "subtests": 3,
+        "junit_sha256": "D164C2CD02D1900105532EC1C2A9E5CE47DFC877E623F3845F9CF2EACB77CA70"
+      }
+    ],
+    "source_sha256": {
+      "tests/integration/test_company_discovery_policy.py": "AF396674C0A9F2AAEB1124392D4E2D7AFA725B460C80B4525E585E26765F77B3",
+      "apps/api/main.py": "0F9DF3836A58240F8B110E6AB42C410BE19EDA93418B08C3FBDA1D71B24DD28B",
+      "workers/tasks.py": "CEE3452FE074BE79F1CB244E209E35E4CEF781B2A0C1447A3D570302E3C9A294",
+      "workers/dispatch.py": "3738F87F3321CC4D155614DCB76D9BCAF9F2883E3F4CBFC5D938AD416E84BAE9",
+      "services/discovery/matching.py": "DBCB618A8DA91B9EA30BBD6DAECAC405A0EF034B45D413310E013AF61CCB2C40",
+      "services/discovery/sources/collect.py": "7F0F24D46E3BFAF69F0337B42F8D9E4C6D6DE0F3A43575FA9EDB4AEFB47629E1",
+      "services/discovery/sources/greenhouse.py": "2EBB04469275D92D704D9CAF45853D1F0C95060DA353CC18D28FEA1B8EC503C3",
+      "services/company_discovery/requests.py": "714C29CA1C462C4335AA38DB91575A1CD6828AE0ADB348355245FD4B6A979015",
+      "services/company_discovery/domains.py": "11D2811730CC4483BC450AEE2664829CE89BF7E330E5B03BC4B2FB90607242F0",
+      "packages/persistence/models.py": "8C31B9B5902E2781E134EF7E7FD21A1AC8AAEF5F88DF412C9D77EF3F44A0AD20",
+      "packages/persistence/store.py": "949CF9D7CE5C8065D14C9D9EB583231CA921456C206C4AB662963D40175D53E8"
+    },
+    "protected_tree": "7ca851c80dfa5ec474b4dafa7aa504c8f56d8a4b",
+    "verified_out_of_scope_differences": [
+      "apps/web/src/error-management.test.tsx",
+      "apps/web/src/error-management.tsx",
+      "docs/PROGRESS_CARD.json",
+      "docs/PROGRESS_CARD.svg",
+      "docs/PROGRESS_DASHBOARD.md",
+      "docs/evidence/2026-12-13-mj-req-184-error-management.json",
+      "docs/evidence/2026-12-13-verified-lever-controlled-adapter.json",
+      "planning/CAPABILITY_MATRIX.json",
+      "planning/IMPLEMENTATION_STATE.json",
+      "planning/PR_QUEUE.json",
+      "planning/REQUIREMENT_INDEX.json",
+      "planning/agent_handoffs/MJ-REQ-184.json",
+      "tests/browser/test_company_discovery_activity.py"
+    ]
+  },
+  "criteria": [
+    "At the configured threshold, prioritize company discovery if the employer has no qualifying direct source. Below-threshold matches do not gain high priority.",
+    "Eligible verified-origin match rescoring automatically queues one HIGH company discovery operation for the same durable request with current profile, revision and origin authority.",
+    "Active direct sources suppress redundant discovery. Unrelated or shared ATS sources do not impersonate a direct source.",
+    "Keep unverified origins in review, ensure repeated rescores do not duplicate the operation, and prioritize the high operation in the durable outbox."
+  ],
+  "review": "Independent local source and literal review verified mounted match refresh, exact current proof and priority lineage, database reopen, retry-safe idempotence and the six direct selectors. The coordinator checked the retained receipt and scope-preserving protected replay.",
+  "scope": "Local SQLite and synthetic source transport. This evidence covers enqueue and current origin authorization. External discovery execution, real employer verification and deployments remain outside this run.",
+  "additional_verification": {
+    "existing_review_ui_pr": 1236,
+    "replay_revision": "510a163405e3903e0ab474f81b90e60f3e3e42ad",
+    "earlier_named_case_junit_sha256": "E8C073DECD8B4144A13722C93E05C7ADFE55181D5E4B1420A680D82E9D03D7DB",
+    "lineage": "Only earlier documentation and the separate browser Diagnostics classifier/fixture differ from the test revision; scoped API, worker, matcher, policy, storage and source collector files are identical."
+  }
+}

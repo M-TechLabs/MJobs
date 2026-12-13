@@ -3154,7 +3154,7 @@
       "priority": "P1",
       "area": "operations_ux_ci",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-265",
@@ -3446,8 +3446,8 @@
     }
   ],
   "summary": {
-    "PARTIAL": 73,
-    "PASS": 268,
+    "PARTIAL": 72,
+    "PASS": 269,
     "NOT_RUN": 84
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
