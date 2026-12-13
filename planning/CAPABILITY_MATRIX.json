@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T15:27:41Z",
+  "timestamp": "2026-12-13T15:45:16Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2605,9 +2605,11 @@
     },
     {
       "requirement_id": "MJ-REQ-199",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-199-automation-screen.json"
+      ],
+      "note": "All eight Automation screen fields verified locally. Receipt-backed UTC daily real count remains independent of external workflow enablement, profile-fenced, and unavailable on incomplete evidence.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"

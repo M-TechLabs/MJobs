@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T15:45:16Z",
+  "requirement_id": "MJ-REQ-199",
+  "issue": 200,
+  "result": "PASS",
+  "source_pr": 1355,
+  "tested": {
+    "revision": "eb1fc0839a8a026661ada1830433516adf0db405",
+    "protected_revision": "a93d6c61b96a57060f1ee0e96c20d19f2ac9e4a3",
+    "tree": "9f72f100d25d93416773d1f7a28135253a06ebfd",
+    "runs": [
+      {
+        "command": "Node 24.24.0 with co-located npm CLI: npm --prefix apps/web test -- --run src/navigation.test.tsx --reporter=junit --outputFile=<private>",
+        "tests": 8,
+        "subtests": 0,
+        "junit_sha256": "1A36FE4304694C78FA8DF384E9382562F23BD6BB05C2C4D657050CDA83B7544C"
+      },
+      {
+        "command": "py -3.12 -m pytest -q tests/browser/test_automation_profile_counts.py::AutomationProfileCountsBrowserTests::test_delayed_failed_and_stale_profile_refreshes_do_not_relabel_counts --junitxml=<private>",
+        "tests": 1,
+        "subtests": 0,
+        "junit_sha256": "2B0751C9B0ED2079D2F8767210A6E68209D2E3BFF5251193F98F20E390AF0835"
+      },
+      {
+        "command": "python -m pytest -q tests/integration/test_acceptance_205_b40d54.py::test_job_save_prepare_application_list_and_retry_survive_reopen --junitxml=<private>",
+        "tests": 1,
+        "subtests": 0,
+        "junit_sha256": "1B5C22C9B6F4610DDF3039D184035A1A26BB109BAD7DFCC5F4BEB75D776DAE77"
+      }
+    ],
+    "source_sha256": {
+      "apps/api/main.py": "4F3376B4C74B84F35E859E7EEDD51B37881632EB4B2DFF4CC5BCE65582274ECD",
+      "apps/web/src/main.tsx": "3ECF8B920E3C8577DDC31A730292E1EC580E8C2A89E54A8FD36E49C9F5CF9DF3",
+      "apps/web/src/navigation.test.tsx": "B014BF8634F15C7DE96BB752C6068FB20EA846A219A40A1B95E3D20C9C0BF78D",
+      "apps/web/src/navigation.tsx": "0F40FECEA638D919A498A41557A374B551CC5C0D508083A0FDB2122FFA7F1DA3",
+      "tests/browser/test_automation_profile_counts.py": "CAD30D579B7BB671868388B36393AA0E23BDFC8A2426F9E375C58E063849E07C",
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "packages/persistence/models.py": "107789330BD34DE8BA1957D5157EFF9B5DD8A549C49025E4A1F46E35B9495A25",
+      "packages/persistence/store.py": "949CF9D7CE5C8065D14C9D9EB583231CA921456C206C4AB662963D40175D53E8",
+      "tests/integration/test_acceptance_205_b40d54.py": "14A4541644F5FF42AFCED868A314BFD4F35499F52274826E345B2E7D0B81B60D"
+    },
+    "protected_tree": "bef45805439a8e34fbbf51b83ef2fcb50ffa3971",
+    "verified_non_executable_differences": [
+      "docs/PROGRESS_CARD.json",
+      "docs/PROGRESS_CARD.svg",
+      "docs/PROGRESS_DASHBOARD.md",
+      "docs/evidence/2026-12-13-verified-mock-attempt-admission.json",
+      "planning/CAPABILITY_MATRIX.json",
+      "planning/IMPLEMENTATION_STATE.json",
+      "planning/PR_QUEUE.json"
+    ]
+  },
+  "criteria": [
+    "The Automation navigation exposes global state, durable queue depth, pending applications, source and saved-search schedule, company discovery schedule, daily submission count, limits, and automation rules.",
+    "The daily count is based on receipt-bearing confirmed REAL-target history in a rolling 24-hour UTC interval. Real external submission stays OFF independently. The synthetic mounted fixture displays a confirmed historical count while OFF and excludes MOCK and reported manual records.",
+    "Selected profile generation fencing preserves stale-response and error controls. Unresolved, missing or malformed receipt/time evidence stays unavailable.",
+    "The default Applications API returns the original application list and pending count without querying the daily aggregate. Automation explicitly opts in."
+  ],
+  "review": "Independent local source review verified opt-in API compatibility, profile-generation scope, conditional count query and OFF/unknown behavior. The coordinator matched exact web/source replay and verified all retained JUnit hashes and counts.",
+  "scope": "PASS for the literal local Automation screen display and the mounted receipt count. Used disposable synthetic SQLite and local Chromium. PostgreSQL execution, large history scan performance, hosted checks, live providers, production and actual submissions remain unverified.",
+  "additional_verification": {
+    "web_tree": "e64e52bcf7793bbc346c861954b77a41afc67a0a",
+    "dist_manifest_sha256": "B32D22DB82BEDF667CAEFF686B090BBB8D0490CD2077463A9184440CB11862AA",
+    "dist_build_receipt_sha256": "C450AA22E29A47810CBC9DE356A7BC4FB9A4D2155BABC4C5183339595075B060",
+    "executed": [
+      "npm --prefix apps/web run typecheck",
+      "npm --prefix apps/web run build"
+    ],
+    "result": "PASS",
+    "runtime": {
+      "node": "24.24.0",
+      "python": "3.12",
+      "playwright": "1.65.2",
+      "chromium_revision": "1255"
+    },
+    "retained_red": {
+      "navigation_junit_sha256": "C5FD1E50C6C28E01F514E5206C33C4F8059291D5F447F77555ED58F8A4A6D317",
+      "browser_junit_sha256": "8821E49661A118622DE0638E9270B28DB89F59A2B245E8FD2A00280F8A1F0F39",
+      "browser_correction": "A row moved from PREPARED to SUBMISSION_UNCONFIRMED stays pending. Corrected the synthetic expected pending count and reran the selector."
+    }
+  }
+}
