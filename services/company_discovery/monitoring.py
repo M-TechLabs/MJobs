@@ -231,6 +231,9 @@ def _insert_replacement_source(connection, proposal):
         m.company_sources.c.id == source_id).with_for_update()).mappings().one())
 
 
+_JSON_MIGRATION_PREDECESSORS = (('rss', 'RSS'), ('structured_html', 'PUBLIC_HTML'))
+
+
 def approve_source_migration(store, proposal_id, proposal_digest, *, expected_source_id,
                              expected_source_version, monitoring_revision,
                              operation_id, operation_attempt, approved, profile_id=None,
@@ -312,9 +315,9 @@ def approve_source_migration(store, proposal_id, proposal_digest, *, expected_so
                 or source_version(old) != expected_source_version
                 or proposal.get('source_version') != expected_source_version):
             raise ValueError('MONITOR_REPLACEMENT_SOURCE_STALE')
-        if (old['collection_strategy'] != 'RSS' or old['provider'] != 'rss'
-                or proposal.get('previous_collection_strategy') != 'RSS'
-                or proposal.get('previous_provider') != 'rss'
+        if ((old['provider'], old['collection_strategy']) not in _JSON_MIGRATION_PREDECESSORS
+                or proposal.get('previous_collection_strategy') != old['collection_strategy']
+                or proposal.get('previous_provider') != old['provider']
                 or proposal.get('previous_company_id') != old['company_id']
                 or proposal.get('previous_tenant') != old['tenant']
                 or proposal.get('previous_endpoint') != old['endpoint']

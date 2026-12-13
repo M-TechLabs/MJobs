@@ -19,6 +19,7 @@ from services.company_discovery.domains import record_company_domain
 from services.company_discovery.monitoring import (
     configure_monitoring, schedule_company_sources, source_version,
 )
+from services.company_discovery.triggers import queue_company_discovery
 from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.search_profiles import save_search_profile
 from tests.integration.test_spine import PROFILE
@@ -261,6 +262,140 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
 
         self._assert_no_effect_after_reopen()
 
+    def _approve_migration_from_cli(self, source_id, proposal_id, proposal, rediscovery_id,
+                                    original_source, old_job, old_observation):
+        list_out, list_err = StringIO(), StringIO()
+        with patch.dict(os.environ, self.env):
+            list_rc = migration_cli_main(
+                ["list", "--limit", "10"], output=list_out, errors=list_err)
+        self.assertEqual(list_rc, 0, list_err.getvalue())
+        self.assertEqual([item["proposal_id"] for item in
+                          json.loads(list_out.getvalue())["proposals"]], [proposal_id])
+
+        inspect_out, inspect_err = StringIO(), StringIO()
+        with patch.dict(os.environ, self.env):
+            inspect_rc = migration_cli_main(
+                ["inspect", "--source-id", source_id, "--proposal-id", proposal_id],
+                output=inspect_out, errors=inspect_err)
+        self.assertEqual(inspect_rc, 0, inspect_err.getvalue())
+        inspected = json.loads(inspect_out.getvalue())
+        self.assertEqual(inspected["source_id"], source_id)
+        self.assertEqual(inspected["operation_id"], rediscovery_id)
+        self.assertEqual(inspected["proposed_strategy"], "PUBLIC_JSON")
+        self.assertTrue(proposal["consent_ready"])
+        self.assertEqual(proposal["proposal_state"], "PENDING")
+        self.assertEqual(proposal["previous_provider"], original_source["provider"])
+        self.assertEqual(proposal["previous_collection_strategy"],
+                         original_source["collection_strategy"])
+        self.assertEqual(proposal["monitoring_operation_id"], rediscovery_id)
+
+        with self.store.engine.connect() as connection:
+            current_sources = [dict(row) for row in connection.execute(
+                select(m.company_sources).where(
+                    m.company_sources.c.company_id == self.primary_company,
+                )
+            ).mappings()]
+        current_source = self._source(self.store, source_id)
+        current_monitor = self._monitor(self.store, source_id)
+        current_operation = self._operation(self.store, rediscovery_id)
+        self.assertEqual([row["id"] for row in current_sources], [source_id])
+        self.assertEqual(current_source, original_source)
+        self.assertEqual(current_monitor["status"], "REDISCOVERY_REQUIRED")
+        self.assertEqual(current_monitor["source_snapshot"], {
+            key: current_source[key] for key in (
+                "company_id", "provider", "tenant", "endpoint", "career_url",
+                "collection_strategy", "collector_source_id",
+            )
+        })
+        self.assertEqual(current_monitor["rediscovery_operation_id"], rediscovery_id)
+        self.assertEqual(current_monitor["revision"], proposal["monitoring_revision"])
+        self.assertEqual(current_operation["state"], "BLOCKED")
+        self.assertEqual(current_operation["error"], "COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED")
+        self.assertEqual(current_operation["params"]["monitoring_source_id"], source_id)
+        self.assertEqual(current_operation["params"]["monitoring_revision"],
+                         current_monitor["revision"])
+        self.assertEqual(current_operation["attempt_count"],
+                         proposal["monitoring_operation_attempt"])
+        self.assertEqual(inspected["monitoring_revision"], current_monitor["revision"])
+        self.assertEqual(inspected["operation_attempt"], current_operation["attempt_count"])
+        self.assertEqual(proposal["source_version"], inspected["source_version"])
+        self.assertEqual(source_version(current_source), proposal["source_version"])
+
+        typed_prompts = []
+        approve_out, approve_err = StringIO(), StringIO()
+        with patch.dict(os.environ, self.env):
+            approve_rc = migration_cli_main([
+                "approve", "--source-id", source_id,
+                "--source-version", inspected["source_version"],
+                "--proposal-id", proposal_id,
+                "--proposal-sha256", inspected["proposal_sha256"],
+                "--monitoring-revision", str(inspected["monitoring_revision"]),
+                "--operation-id", inspected["operation_id"],
+                "--operation-attempt", str(inspected["operation_attempt"]),
+            ], input_fn=lambda _prompt: typed_prompts.append(True) or f"approve {proposal_id}",
+                output=approve_out, errors=approve_err)
+        self.assertEqual(approve_rc, 0, approve_err.getvalue())
+        self.assertEqual(typed_prompts, [True])
+        approval = json.loads(approve_out.getvalue().splitlines()[-1])
+        self.assertEqual(approval["result"], "APPROVED")
+        replacement_id = approval["replacement_source_id"]
+
+        self.store.engine.dispose()
+        self.store = Store(self.url)
+        list_out, list_err = StringIO(), StringIO()
+        with patch.dict(os.environ, self.env):
+            list_rc = migration_cli_main(
+                ["list", "--limit", "10"], output=list_out, errors=list_err)
+        self.assertEqual(list_rc, 0, list_err.getvalue())
+        self.assertEqual(json.loads(list_out.getvalue())["proposals"], [])
+        old_after = self._source(self.store, source_id)
+        old_monitor_after = self._monitor(self.store, source_id)
+        replacement_after = self._source(self.store, replacement_id)
+        replacement_monitor_after = self._monitor(self.store, replacement_id)
+        with self.store.engine.connect() as connection:
+            all_sources = [dict(row) for row in connection.execute(
+                select(m.company_sources).where(
+                    m.company_sources.c.company_id == self.primary_company,
+                ).order_by(m.company_sources.c.id)).mappings()]
+            retained_job = connection.execute(select(m.jobs).where(
+                m.jobs.c.id == old_job["id"],
+            )).mappings().one_or_none()
+            retained_observation = connection.execute(
+                select(m.source_quality_observations).where(
+                    m.source_quality_observations.c.id == old_observation["id"],
+                    m.source_quality_observations.c.company_source_id == source_id,
+                )).mappings().one_or_none()
+            approvals = list(connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == source_id,
+                m.audit.c.action == "COMPANY_SOURCE_MIGRATION_APPROVED",
+            )).mappings())
+            reviews = list(connection.execute(select(m.audit).where(
+                m.audit.c.id == proposal_id,
+                m.audit.c.action == "COMPANY_SOURCE_MIGRATION_REVIEW",
+            )).mappings())
+        self.assertFalse(old_after["enabled"])
+        self.assertFalse(old_monitor_after["enabled"])
+        self.assertEqual(old_monitor_after["last_error"], "MONITOR_SOURCE_REPLACED")
+        self.assertEqual(old_after, {**original_source, "enabled": False})
+        self.assertEqual(replacement_after["provider"], "json_feed")
+        self.assertEqual(replacement_after["collection_strategy"], "PUBLIC_JSON")
+        self.assertEqual(replacement_after["career_url"], original_source["career_url"])
+        self.assertEqual(replacement_after["endpoint"], proposal["validated_feed_final_url"])
+        self.assertTrue(replacement_after["enabled"])
+        self.assertTrue(replacement_monitor_after["enabled"])
+        self.assertEqual(replacement_monitor_after["poll_interval"],
+                         current_monitor["poll_interval"])
+        self.assertIsNotNone(retained_job)
+        self.assertIsNotNone(retained_observation)
+        self.assertEqual(dict(retained_job), old_job)
+        self.assertEqual(dict(retained_observation), old_observation)
+        self.assertEqual({row["id"] for row in all_sources}, {source_id, replacement_id})
+        self.assertEqual([row["id"] for row in all_sources if row["enabled"]], [replacement_id])
+        self.assertEqual(len(approvals), 1)
+        self.assertEqual(approvals[0]["payload"]["proposal_id"], proposal_id)
+        self.assertEqual(approvals[0]["payload"]["operation_id"], rediscovery_id)
+        self.assertEqual(len(reviews), 1)
+
     def test_verified_rss_to_json_rediscovery_is_approved_from_durable_cli_receipt(self):
         """Run the real RSS monitor -> rediscovery -> durable receipt -> CLI path."""
         # Keep only the RSS identity for this company/career URL: a preexisting
@@ -311,6 +446,7 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
 
         initial_result = self._run_with_fetch(scheduled[0]["operation_id"], old_rss_fetch)
         self.assertEqual(initial_result["status"], "COMPLETED", initial_result)
+        original_source = self._source(self.store, source_id)
         with self.store.engine.connect() as connection:
             old_job = dict(connection.execute(select(m.jobs).where(
                 m.jobs.c.requisition == "old-rss-role")).mappings().one())
@@ -375,93 +511,195 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         self.assertEqual(proposal["monitoring_operation_attempt"], rediscovery_op["attempt_count"])
         self.assertEqual(proposal["monitoring_revision"], monitor["revision"])
         self.assertIs(proposal["consent_ready"], True)
-        self.assertEqual(self._source(self.store, source_id)["provider"], "rss")
-        self.assertTrue(self._source(self.store, source_id)["enabled"])
+        self._approve_migration_from_cli(
+            source_id, proposal_id, proposal, rediscovery_id,
+            original_source, old_job, old_observation)
 
-        # Inspect and approve via the ordinary local CLI. The proposal itself
-        # comes only from the durable worker receipt; the test seeds no proposal.
-        list_out, list_err = StringIO(), StringIO()
-        with patch.dict(os.environ, self.env):
-            list_rc = migration_cli_main(
-                ["list", "--limit", "10"], output=list_out, errors=list_err)
-        self.assertEqual(list_rc, 0, list_err.getvalue())
-        self.assertEqual([item["proposal_id"] for item in
-                          json.loads(list_out.getvalue())["proposals"]], [proposal_id])
-        inspect_out, inspect_err = StringIO(), StringIO()
-        with patch.dict(os.environ, self.env):
-            inspect_rc = migration_cli_main(
-                ["inspect", "--source-id", source_id, "--proposal-id", proposal_id],
-                output=inspect_out, errors=inspect_err)
-        self.assertEqual(inspect_rc, 0, inspect_err.getvalue())
-        inspected = json.loads(inspect_out.getvalue())
-        self.assertEqual(inspected["operation_id"], rediscovery_id)
-        self.assertEqual(inspected["source_id"], source_id)
-        self.assertEqual(inspected["proposed_strategy"], "PUBLIC_JSON")
-        typed_prompts = []
-        approve_out, approve_err = StringIO(), StringIO()
-        with patch.dict(os.environ, self.env):
-            approve_rc = migration_cli_main([
-                "approve", "--source-id", source_id,
-                "--source-version", inspected["source_version"],
-                "--proposal-id", proposal_id,
-                "--proposal-sha256", inspected["proposal_sha256"],
-                "--monitoring-revision", str(inspected["monitoring_revision"]),
-                "--operation-id", inspected["operation_id"],
-                "--operation-attempt", str(inspected["operation_attempt"]),
-            ], input_fn=lambda _prompt: typed_prompts.append(True) or f"approve {proposal_id}",
-                output=approve_out, errors=approve_err)
-        self.assertEqual(approve_rc, 0, approve_err.getvalue())
-        self.assertEqual(typed_prompts, [True])
-        approval = json.loads(approve_out.getvalue().splitlines()[-1])
-        self.assertEqual(approval["result"], "APPROVED")
-        replacement_id = approval["replacement_source_id"]
+    def test_verified_structured_html_to_json_rediscovery_is_approved_from_durable_cli_receipt(self):
+        """A real PUBLIC_HTML monitor must preserve its source until typed migration approval."""
+        seeded_source_ids = [self.primary_source["id"], self.sibling_source["id"]]
+        with self.store.engine.begin() as connection:
+            connection.execute(delete(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id.in_(seeded_source_ids)))
+            connection.execute(delete(m.company_sources).where(
+                m.company_sources.c.id.in_(seeded_source_ids)))
 
-        # Reopen and verify insert-only transfer plus retained RSS job,
-        # observation and both immutable review/approval history rows.
-        self.store.engine.dispose()
-        self.store = Store(self.url)
-        list_out, list_err = StringIO(), StringIO()
-        with patch.dict(os.environ, self.env):
-            list_rc = migration_cli_main(
-                ["list", "--limit", "10"], output=list_out, errors=list_err)
-        self.assertEqual(list_rc, 0, list_err.getvalue())
-        self.assertEqual(json.loads(list_out.getvalue())["proposals"], [])
-        old_after = self._source(self.store, source_id)
-        old_monitor_after = self._monitor(self.store, source_id)
-        replacement_after = self._source(self.store, replacement_id)
-        replacement_monitor_after = self._monitor(self.store, replacement_id)
-        self.assertFalse(old_after["enabled"])
-        self.assertFalse(old_monitor_after["enabled"])
-        self.assertEqual(old_monitor_after["last_error"], "MONITOR_SOURCE_REPLACED")
-        self.assertEqual(old_after["endpoint"], self.primary_source["endpoint"])
-        self.assertEqual(replacement_after["provider"], "json_feed")
-        self.assertEqual(replacement_after["collection_strategy"], "PUBLIC_JSON")
-        self.assertEqual(replacement_after["endpoint"], proposal["validated_feed_final_url"])
-        self.assertTrue(replacement_after["enabled"])
-        self.assertTrue(replacement_monitor_after["enabled"])
-        self.assertEqual(replacement_monitor_after["poll_interval"], monitor["poll_interval"])
+        record_company_domain(
+            self.store, self.primary_company, "monitored.example",
+            "VERIFIED_EXISTING_DOMAIN", ["verified-official-domain"],
+        )
+        candidate = {
+            "company_name": "Monitored Employer",
+            "company_website": self.primary_origin + "/",
+            "reason": "USER_ADDED_COMPANY",
+        }
+        structured_posting = {
+            "@context": "https://schema.org",
+            "@type": "JobPosting",
+            "identifier": {"@type": "PropertyValue", "value": "structured-role"},
+            "title": "Historical Structured Engineer",
+            "url": self.primary_origin + "/jobs/structured-role",
+            "potentialAction": {
+                "@type": "ApplyAction",
+                "target": self.primary_origin + "/apply/structured-role",
+            },
+            "description": "Python services",
+            "datePosted": "2026-12-01",
+            "hiringOrganization": {
+                "@type": "Organization",
+                "name": "Monitored Employer",
+                "url": self.primary_origin + "/",
+            },
+            "jobLocation": {
+                "@type": "Place",
+                "address": {
+                    "@type": "PostalAddress",
+                    "addressLocality": "Remote",
+                    "addressCountry": "US",
+                },
+            },
+        }
+        old_careers_html = (
+            '<html><title>Careers</title><h1>Open jobs</h1>'
+            '<script type="application/ld+json">'
+            + json.dumps(structured_posting) + "</script></html>"
+        )
+        initial_pages = {
+            "/robots.txt": "User-agent: *\nAllow: /",
+            "/": '<html><head><title>Monitored Employer</title></head>'
+                '<body><a href="/careers">Careers</a></body></html>',
+            "/careers": old_careers_html,
+            "/jobs/structured-role": "<html>No additional structured identity</html>",
+        }
+        absent_careers_pages = {
+            "/sitemap.xml", "/jobs", "/careers/jobs", "/jobs/search",
+            "/work-with-us", "/join-us", "/join-our-team", "/employment",
+            "/opportunities",
+        }
+
+        def initial_discovery_fetch(url, _deadline):
+            request = httpx.Request("GET", url)
+            if request.url.host != "monitored.example":
+                self.fail(f"structured discovery escaped its synthetic origin: {url}")
+            if request.url.path in absent_careers_pages:
+                return httpx.Response(404, request=request)
+            body = initial_pages.get(request.url.path)
+            if body is None:
+                self.fail(f"unexpected structured discovery request: {url}")
+            content_type = ("text/plain" if request.url.path == "/robots.txt"
+                            else "text/html; charset=utf-8")
+            return httpx.Response(
+                200, text=body, headers={"content-type": content_type}, request=request)
+
+        queued = queue_company_discovery(
+            self.store, candidate, "USER_ADDED_COMPANY", profile_id="fixture", public=True)
+        initial_result = self._run_with_fetch(
+            queued["operation_id"], initial_discovery_fetch)
+        self.assertEqual(initial_result["status"], "COMPLETED", initial_result)
+
         with self.store.engine.connect() as connection:
-            retained_job = connection.execute(select(m.jobs.c.id).where(
-                m.jobs.c.id == old_job["id"], m.jobs.c.requisition == "old-rss-role"
-            )).scalar_one_or_none()
-            retained_observation = connection.execute(select(m.source_quality_observations.c.id).where(
-                m.source_quality_observations.c.id == old_observation["id"],
-                m.source_quality_observations.c.company_source_id == source_id,
-            )).scalar_one_or_none()
-            approvals = list(connection.execute(select(m.audit).where(
-                m.audit.c.entity_id == source_id,
-                m.audit.c.action == "COMPANY_SOURCE_MIGRATION_APPROVED",
-            )).mappings())
-            reviews = list(connection.execute(select(m.audit).where(
-                m.audit.c.id == proposal_id,
-                m.audit.c.action == "COMPANY_SOURCE_MIGRATION_REVIEW",
-            )).mappings())
-        self.assertEqual(retained_job, old_job["id"])
-        self.assertEqual(retained_observation, old_observation["id"])
-        self.assertEqual(len(approvals), 1)
-        self.assertEqual(approvals[0]["payload"]["proposal_id"], proposal_id)
-        self.assertEqual(approvals[0]["payload"]["operation_id"], rediscovery_id)
-        self.assertEqual(len(reviews), 1)
+            source_rows = [dict(row) for row in connection.execute(
+                select(m.company_sources).where(
+                    m.company_sources.c.company_id == self.primary_company,
+                )
+            ).mappings()]
+            self.assertEqual(connection.execute(
+                select(m.company_source_monitoring)
+            ).all(), [])
+        self.assertEqual(len(source_rows), 1)
+        source_id = source_rows[0]["id"]
+        enrolled_source = source_rows[0]
+        self.assertEqual(enrolled_source["provider"], "structured_html")
+        self.assertEqual(enrolled_source["collection_strategy"], "PUBLIC_HTML")
+        self.assertEqual(enrolled_source["endpoint"], self.primary_origin + "/careers")
+        self.assertTrue(enrolled_source["enabled"])
+
+        initial_schedule = schedule_company_sources(
+            self.store, at=datetime.now(timezone.utc) + timedelta(days=2))["scheduled"]
+        self.assertEqual([row["source_id"] for row in initial_schedule], [source_id])
+
+        def old_structured_fetch(url, _deadline):
+            request = httpx.Request("GET", url)
+            if request.url.path == "/robots.txt":
+                text = "User-agent: *\nAllow: /"
+            elif request.url.path == "/careers":
+                text = old_careers_html
+            elif request.url.path == "/jobs/structured-role":
+                text = initial_pages[request.url.path]
+            else:
+                self.fail(f"structured monitor fetched an unexpected URL: {url}")
+            return httpx.Response(
+                200, text=text, headers={"content-type": "text/html; charset=utf-8"},
+                request=request)
+
+        old_refresh = self._run_with_fetch(
+            initial_schedule[0]["operation_id"], old_structured_fetch)
+        self.assertEqual(old_refresh["status"], "COMPLETED", old_refresh)
+        original_source = self._source(self.store, source_id)
+        with self.store.engine.connect() as connection:
+            old_job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.requisition == "structured-role")).mappings().one())
+            old_observation = connection.execute(
+                select(m.source_quality_observations).where(
+                    m.source_quality_observations.c.company_source_id == source_id,
+                    m.source_quality_observations.c.succeeded.is_(True),
+                ).order_by(m.source_quality_observations.c.observed_at.desc())
+            ).mappings().first()
+        self.assertIsNotNone(old_observation)
+        old_observation = dict(old_observation)
+
+        monitor = self._monitor(self.store, source_id)
+        next_due = datetime.fromisoformat(monitor["next_due"].replace("Z", "+00:00"))
+        changed_careers_html = (
+            '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
+        )
+        broken_schedule = schedule_company_sources(
+            self.store, at=next_due + timedelta(seconds=1))["scheduled"]
+        self.assertEqual([row["source_id"] for row in broken_schedule], [source_id])
+        broken_requests = []
+
+        def broken_structured_fetch(url, _deadline):
+            broken_requests.append(url)
+            request = httpx.Request("GET", url)
+            if request.url.path == "/robots.txt":
+                text = "User-agent: *\nAllow: /"
+            elif request.url.path == "/careers":
+                text = changed_careers_html
+            else:
+                self.fail(f"broken structured refresh fetched an unadvertised URL: {url}")
+            return httpx.Response(200, text=text, request=request)
+
+        broken_result = self._run_with_fetch(
+            broken_schedule[0]["operation_id"], broken_structured_fetch)
+        self.assertEqual(broken_result["status"], "BLOCKED", broken_result)
+        self.assertTrue(all("/jobs-v2.json" not in url for url in broken_requests))
+        monitor = self._monitor(self.store, source_id)
+        self.assertEqual(monitor["status"], "REDISCOVERY_REQUIRED")
+        rediscovery_id = monitor["rediscovery_operation_id"]
+        self.assertIsNotNone(rediscovery_id)
+        rediscovery_op = self._operation(self.store, rediscovery_id)
+        self.assertEqual(rediscovery_op["kind"], "COMPANY_DISCOVER")
+        self.assertEqual(rediscovery_op["entity_id"], self.primary_company)
+        self.assertEqual(rediscovery_op["params"]["monitoring_source_id"], source_id)
+        self.assertEqual(rediscovery_op["params"]["monitoring_revision"], monitor["revision"])
+
+        rediscovery_result = self._run_with_fetch(
+            rediscovery_id, self._v2_rediscovery_fetch(changed_careers_html))
+        self.assertEqual(rediscovery_result["status"], "BLOCKED", rediscovery_result)
+        rediscovery_op = self._operation(self.store, rediscovery_id)
+        self.assertEqual(
+            rediscovery_op["error"], "COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED")
+        receipts = self._migration_audits(self.store, source_id)
+        self.assertEqual(len(receipts), 1)
+        proposal_id = receipts[0]["id"]
+        proposal = receipts[0]["payload"]
+        self.assertEqual(proposal["previous_provider"], "structured_html")
+        self.assertEqual(proposal["validated_feed_final_url"],
+                         self.primary_origin + "/jobs-v2.json")
+        self.assertEqual(proposal["validated_feed_content_type"], "application/feed+json")
+        self._approve_migration_from_cli(
+            source_id, proposal_id, proposal, rediscovery_id,
+            original_source, old_job, old_observation)
 
     def test_unverified_domain_does_not_claim_authorization_in_migration_review(self):
         careers_html = (
