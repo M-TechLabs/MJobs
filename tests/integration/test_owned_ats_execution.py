@@ -96,6 +96,63 @@ def execute_native_operation(case, operation_id):
         execute_operation(operation_id)
 
 
+def test_mounted_native_dry_run_reopens_exact_saved_route_receipt_without_submit(native_application):
+    case = native_application
+    dry, operation_id = run_native(case, "native-dry-reopened", submit=False)
+    assert dry["state"] == "DRY_RUN_COMPLETE", dry["trace"]
+    assert case["faults"]["posts"] == 0
+
+    with case["store"].engine.connect() as connection:
+        application = connection.execute(select(m.applications).where(
+            m.applications.c.id == case["app_id"])).mappings().one()
+        route = dict(connection.execute(select(m.routes).where(
+            m.routes.c.id == application["route_id"])).mappings().one())
+        operation = connection.execute(select(m.operations).where(
+            m.operations.c.id == operation_id)).mappings().one()
+    assert operation["state"] == "COMPLETED"
+
+    from services.applications.owned_ats_execution import _hash
+
+    case["store"].engine.dispose()
+    reopened = Store(case["store"].url)
+    try:
+        with reopened.engine.connect() as connection:
+            review = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == case["app_id"],
+                m.audit.c.action == "OWNED_ATS_EXECUTION_REVIEWED",
+            )).mappings().one()["payload"]
+        assert review["submit"] is False
+        assert review["request_id"] == operation_id
+        assert review["route_sha256"] == _hash(route)
+        assert review["forwarding"]["upstream_origin"] == case["origin"]
+        assert review["forwarding"]["routes"] == [["GET", "/ats/native/" + case["provider"] + "/B"]]
+
+        history_path = f'/profiles/fixture/applications/{case["app_id"]}/attempt-history'
+        with TestClient(create_app(reopened, case["origin"], case["root"],
+                                   operation_mode="FIXTURE")) as client:
+            request_readback = client.get(
+                f'/profiles/fixture/applications/{case["app_id"]}/mock-runs/native-dry-reopened')
+            history_response = client.get(history_path)
+        assert request_readback.status_code == 200, request_readback.text
+        request_record = request_readback.json()
+        assert request_record["operation_id"] == operation_id
+        assert request_record["state"] == "COMPLETED"
+        assert request_record["external_submission_enabled"] is False
+        assert history_response.status_code == 200, history_response.text
+        history = history_response.json()
+        assert history["external_submission_enabled"] is False
+        attempt = history["attempts"][0]
+        assert attempt["state"] == "DRY_RUN_COMPLETE"
+        assert attempt["native_fixture"]["request_id"] == operation_id
+        assert attempt["native_fixture"]["route_sha256"] == _hash(route)
+        assert case["faults"]["posts"] == 0
+        assert httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json() == {
+            "status": "not_found"
+        }
+    finally:
+        reopened.engine.dispose()
+
+
 def test_public_mock_run_uses_real_native_adapter_and_server_receipt(native_application):
     case = native_application
     dry, _ = run_native(case, "native-dry")
