@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-13T19:49:29Z",
+  "generated_at": "2026-12-13T21:20:59Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -205,8 +205,10 @@
       "evidence": []
     },
     "MJ-REF-023": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-ref-023-gmail-verification-acceptance.json"
+      ]
     },
     "MJ-REF-024": {
       "result": "PASS",

@@ -2,6 +2,10 @@
 
 > **CURRENT STATUS:** Read the [generated progress dashboard](PROGRESS_DASHBOARD.md) and its [batched-refresh policy](PROGRESS_TRACKING.md). The old numbers below are dated historical snapshots and must not be cited as current. Only the integration owner refreshes the dashboard after an accepted batch or changed session closeout, not on every turn.
 
+## Read-only Gmail verification
+
+MJ-REF-023 meets all five issue criteria in local synthetic tests. Gmail reads use the exact read-only scope, fetch minimal headers before selected bodies, and show candidates for the user to review without changing the mailbox or continuing an application. The scan audit retains counts. The current product revision passed 26 Python and mounted Chromium checks, including the false-positive regression. The unchanged web source passed eight focused frontend checks and the offline production build. Live Gmail and OAuth qualification remain pending. [Acceptance evidence](evidence/2026-12-13-mj-ref-023-gmail-verification-acceptance.json)
+
 ## Preserved October 7 snapshot
 
 # Current feature accounting — 2026-10-07
