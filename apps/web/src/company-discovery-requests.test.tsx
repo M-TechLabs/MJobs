@@ -1,7 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { CompanyDiscoveryRequests, identityConfirmationMatches, type DiscoveryRequest, type IdentityConfirmationDraft } from './company-discovery-requests';
+import { CompanyDiscoveryRequests, discoveryRequestReadbackIsCurrent, identityConfirmationMatches, type DiscoveryRequest, type IdentityConfirmationDraft } from './company-discovery-requests';
 
 const row: DiscoveryRequest = {id:'request-1', revision:2, company_name:'Example Systems', job_title:'Python Engineer',
   reasons:['PREVIOUSLY_UNSEEN_COMPANY','HIGH_MATCH_JOB'], highest_match_score:91, status:'NEEDS_ORIGIN_REVIEW',
@@ -21,6 +21,26 @@ describe('company discovery requests', () => {
     expect(html).toContain('Dismiss request');
     expect(html).toContain('Reviewing a site does not verify employer ownership');
     expect(html).not.toContain('PREVIOUSLY_UNSEEN_COMPANY');
+  });
+
+  it('ranks high matches first with stable ties and says origin review is still required', () => {
+    const highB = {...row, id:'high-b', company_name:'High B Systems', last_seen_at:'2026-12-12T10:00:00Z'};
+    const highA = {...row, id:'high-a', company_name:'High A Systems', last_seen_at:'2026-12-12T10:00:00Z'};
+    const newerNormal = {...row, id:'normal-new', company_name:'Normal New Systems',
+      reasons:['PREVIOUSLY_UNSEEN_COMPANY'], last_seen_at:'2026-12-12T11:00:00Z'};
+    const html = renderToStaticMarkup(<CompanyDiscoveryRequests rows={[highB, newerNormal, highA]} busy={false} onReview={vi.fn()} onDismiss={vi.fn()} />);
+    expect(html.indexOf('High A Systems')).toBeLessThan(html.indexOf('High B Systems'));
+    expect(html.indexOf('High B Systems')).toBeLessThan(html.indexOf('Normal New Systems'));
+    expect(html).toContain('High priority · website review required before discovery can run.');
+    expect(html).toContain('Needs website review');
+    expect(html).toContain('A website must be reviewed before discovery can continue.');
+  });
+
+  it('rejects a readback after a profile switch or a newer request', () => {
+    expect(discoveryRequestReadbackIsCurrent('fixture', 'fixture', 4, 4)).toBe(true);
+    expect(discoveryRequestReadbackIsCurrent('fixture', 'other-profile', 4, 4)).toBe(false);
+    expect(discoveryRequestReadbackIsCurrent('fixture', 'fixture', 4, 5)).toBe(false);
+    expect(discoveryRequestReadbackIsCurrent(null, null, 4, 4)).toBe(false);
   });
 
   it('leaves company identity confirmation unchecked and explains its limited meaning', () => {

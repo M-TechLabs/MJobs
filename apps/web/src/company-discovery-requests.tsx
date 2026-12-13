@@ -62,16 +62,28 @@ function reasonLabel(value: string): string { return reasonLabels[value] || plai
 function statusLabel(value: string): string { return statusLabels[value] || 'Status unavailable'; }
 function reviewable(status: string): boolean { return status === 'NEEDS_ORIGIN_REVIEW' || ['FAILED', 'BLOCKED', 'CANCELLED'].includes(status); }
 function terminal(status: string): boolean { return ['COMPLETED', 'DISMISSED'].includes(status); }
+function highPriority(row: DiscoveryRequest): boolean { return row.reasons.includes('HIGH_MATCH_JOB'); }
+export function discoveryRequestReadbackIsCurrent(
+  requestedProfileId: string | null, selectedProfileId: string | null,
+  requestSequence: number, currentSequence: number,
+): boolean {
+  return !!requestedProfileId && requestedProfileId === selectedProfileId
+    && requestSequence === currentSequence;
+}
 
 export function CompanyDiscoveryRequests({rows, busy, loading=false, onReview, onDismiss}: Props) {
   const [drafts, setDrafts] = useState<Record<string, IdentityConfirmationDraft>>({});
+  const orderedRows = [...rows].sort((first, second) =>
+    Number(highPriority(second)) - Number(highPriority(first))
+      || second.last_seen_at.localeCompare(first.last_seen_at)
+      || first.id.localeCompare(second.id));
   return <section className="panel" aria-labelledby="company-discovery-requests-heading" aria-busy={loading}>
     <div className="toolbar"><div><h2 id="company-discovery-requests-heading">Company discovery requests</h2>
       <p>Review the latest 100 company requests raised while finding jobs. Failed or blocked attempts require an explicit review before retrying.</p></div>
       <span className="tag">{rows.length} request{rows.length === 1 ? '' : 's'}</span></div>
     {loading && <p role="status" aria-label="Company requests loading">Refreshing company requests. Review controls become available when the latest requests are loaded.</p>}
-    {rows.length === 0 && <p className="empty">No company discovery requests need attention.</p>}
-    {rows.map(row => {
+    {orderedRows.length === 0 && <p className="empty">No company discovery requests need attention.</p>}
+    {orderedRows.map(row => {
       const canReview = reviewable(row.status);
       const canDismiss = row.status === 'NEEDS_ORIGIN_REVIEW';
       const draft = drafts[row.id];
@@ -80,6 +92,7 @@ export function CompanyDiscoveryRequests({rows, busy, loading=false, onReview, o
       const confirmCompanyIdentity = identityConfirmationMatches(row, website, currentDraft);
       return <article className="company-source-card" key={row.id} aria-label={`${row.company_name} discovery request`}>
         <div className="toolbar"><div><h3>{row.company_name}</h3>{row.job_title && <p>{row.job_title}</p>}</div><span className="tag">{statusLabel(row.status)}</span></div>
+        {highPriority(row) && <p className="priority-review">High priority{row.status === 'NEEDS_ORIGIN_REVIEW' ? ' · website review required before discovery can run.' : ''}</p>}
         <p><strong>Why this was raised:</strong> {row.reasons.length ? row.reasons.map(reasonLabel).join('; ') : row.reason ? reasonLabel(row.reason) : 'No reason recorded'}</p>
         {row.highest_match_score !== null && <p><strong>Highest observed match:</strong> {row.highest_match_score}%</p>}
         {!row.selected_website && <p className="alert">A website must be reviewed before discovery can continue.</p>}
