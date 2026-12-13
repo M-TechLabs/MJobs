@@ -77,6 +77,7 @@ export type AutomationScreenProps = {
   schedulerReady: boolean | null;
   queueDepth: AutomationQueueDepth | null;
   pendingApplications: number | null;
+  dailySubmissionCount: number | null;
   countScope: 'selected profile' | 'whole workspace';
   externalSubmissionEnabled: boolean | null;
   limits: {hourly:number;daily:number;company:number} | null;
@@ -108,12 +109,12 @@ function nextDueLabel(value:string | null):string {
 }
 
 export function AutomationScreen({
-  schedulerReady, queueDepth, pendingApplications, countScope, externalSubmissionEnabled,
+  schedulerReady, queueDepth, pendingApplications, dailySubmissionCount, countScope, externalSubmissionEnabled,
   limits, sourceSchedules, savedSearchSchedules, companySchedules, onRefresh,
 }:AutomationScreenProps) {
   const schedulerLabel=schedulerReady===null?'Scheduler state unavailable':schedulerReady?'Scheduler ready':'Scheduler not ready';
   const submissionLabel=externalSubmissionEnabled===false?'OFF':externalSubmissionEnabled===true?'Enabled':'Unavailable';
-  const dailyCount=externalSubmissionEnabled===false?'0':'Unavailable';
+  const dailyCount=dailySubmissionCount===null?'Unavailable':dailySubmissionCount;
 
   return <section id="automation" className="panel automation-screen" aria-label="Automation overview">
     <div className="toolbar">
@@ -127,10 +128,10 @@ export function AutomationScreen({
         ? `${queueDepth.total} (${queueDepth.queued} queued, ${queueDepth.running} running)`
         : 'Unavailable'}</dd></div>
       <div><dt>Pending applications</dt><dd>{pendingApplications===null?'Unavailable':pendingApplications}</dd></div>
-      <div><dt>Daily submission count</dt><dd>{dailyCount}</dd></div>
+      <div><dt>Daily submission count (rolling 24 hours, UTC)</dt><dd>{dailyCount}</dd></div>
     </dl>
-    <p className="muted">Queue depth and pending application counts cover the {countScope}.</p>
-    {externalSubmissionEnabled===false&&<p className="muted">The daily submission count is 0 because external submission is disabled.</p>}
+    <p className="muted">Queue depth, pending applications, and daily submission count cover the {countScope}.</p>
+    <p className="muted">Daily count includes only real submissions with a confirmed receipt. Mock and user-reported applications are excluded; unavailable means the saved evidence could not establish an exact count.</p>
 
     <section aria-label="Source schedule">
       <h3>Source schedule</h3>

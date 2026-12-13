@@ -158,6 +158,7 @@ describe('automation navigation and overview', () => {
         schedulerReady: true,
         queueDepth: {queued: 2, running: 1, total: 3},
         pendingApplications: 4,
+        dailySubmissionCount: 1,
         countScope: 'selected profile',
         externalSubmissionEnabled: false,
         limits: {hourly: 3, daily: 10, company: 1},
@@ -174,15 +175,15 @@ describe('automation navigation and overview', () => {
     for (const text of [
       'Global automation state', 'Scheduler ready', 'Durable queue depth', '3',
       'Pending applications', '4', 'Source schedule', 'Greenhouse Feed', 'Remote roles',
-      'counts cover the selected profile',
-      'Company discovery schedule', 'Example Co', 'Daily submission count',
-      '0', 'External submission is disabled', 'Hourly limit', '3',
+      'daily submission count cover the selected profile',
+      'Company discovery schedule', 'Example Co', 'Daily submission count (rolling 24 hours, UTC)',
+      '1', 'only real submissions with a confirmed receipt', 'Hourly limit', '3',
       'Daily limit', '10', 'Per-company limit', '1', 'Automation rules',
       'does not submit applications',
     ]) expect(html).toContain(text);
   });
 
-  it('does not invent a daily submission count when external submission is enabled', () => {
+  it('keeps the daily submission count unavailable when its receipt read is unknown, even while OFF', () => {
     const screen = (navigation as unknown as Record<string, unknown>).AutomationScreen;
     expect(screen).toBeTypeOf('function');
     if (typeof screen !== 'function') return;
@@ -193,8 +194,9 @@ describe('automation navigation and overview', () => {
         schedulerReady: null,
         queueDepth: null,
         pendingApplications: null,
+        dailySubmissionCount: null,
         countScope: 'whole workspace',
-        externalSubmissionEnabled: true,
+        externalSubmissionEnabled: false,
         limits: null,
         sourceSchedules: [],
         savedSearchSchedules: [],
@@ -204,6 +206,31 @@ describe('automation navigation and overview', () => {
 
     expect(html).toContain('Daily submission count');
     expect(html).toContain('>Unavailable</dd>');
-    expect(html).not.toContain('daily submission count is 0');
+    expect(html).toContain('could not establish an exact count');
+    expect(html).not.toContain('>0</dd>');
+  });
+
+  it('shows zero only when the receipt query supplies a known zero', () => {
+    const screen = (navigation as unknown as Record<string, unknown>).AutomationScreen;
+    expect(screen).toBeTypeOf('function');
+    if (typeof screen !== 'function') return;
+
+    const html = renderToStaticMarkup(React.createElement(
+      screen as React.ComponentType<Record<string, unknown>>,
+      {
+        schedulerReady: true,
+        queueDepth: {queued: 0, running: 0, total: 0},
+        pendingApplications: 0,
+        dailySubmissionCount: 0,
+        countScope: 'selected profile',
+        externalSubmissionEnabled: false,
+        limits: {hourly: 3, daily: 10, company: 1},
+        sourceSchedules: [],
+        savedSearchSchedules: [],
+        companySchedules: [],
+      },
+    ));
+
+    expect(html).toMatch(/<dt>Daily submission count \(rolling 24 hours, UTC\)<\/dt><dd>0<\/dd>/);
   });
 });

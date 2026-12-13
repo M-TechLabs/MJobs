@@ -1,5 +1,6 @@
 """Connected Automation counts retain their selected-profile attribution."""
 import copy
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import threading
@@ -54,6 +55,29 @@ class AutomationProfileCountsBrowserTests(unittest.TestCase):
                         connection.execute(m.operations.insert().values(
                             id=f"queue-{profile_id}-{index}", kind="DISCOVER", entity_id=profile_id,
                             params={}, state="QUEUED", error=None, updated_at=now()))
+                recent = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+                for app_id, profile_id, target, state, confirmation in (
+                    ("confirmed-real-fixture", "fixture", "REAL", "CONFIRMED",
+                     {"receipt": "synthetic-real-receipt"}),
+                    ("confirmed-mock-other", "other", "MOCK", "CONFIRMED",
+                     {"receipt": "MOCK-synthetic-receipt"}),
+                    ("manual-reported-other", "other", "EXTERNAL_REPORTED",
+                     "EXTERNALLY_APPLIED", None),
+                ):
+                    job_id = f"job-{app_id}"
+                    connection.execute(m.jobs.insert().values(
+                        id=job_id, company_id="counts-company", requisition=job_id,
+                        title="Synthetic receipt-count role", description="Synthetic fixture",
+                        skills=[], location="Remote", remote_type="REMOTE", attributes={}))
+                    connection.execute(m.routes.insert().values(
+                        id=f"route-{app_id}", job_id=job_id, company_id="counts-company",
+                        provider="greenhouse", tenant="synthetic", requisition=job_id,
+                        url=f"https://example.invalid/apply/{app_id}"))
+                    connection.execute(m.applications.insert().values(
+                        id=app_id, job_id=job_id, route_id=f"route-{app_id}",
+                        profile_id=profile_id, profile_version=profiles[profile_id][0],
+                        state=state, target=target, fact_ids=[], trace=[], document_version=1,
+                        confirmation=confirmation, created_at=now(), submitted_at=recent))
 
             app = create_app(store, "http://127.0.0.1:1", ROOT,
                              "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
@@ -89,15 +113,33 @@ class AutomationProfileCountsBrowserTests(unittest.TestCase):
                     overview = page.get_by_role("region", name="Automation overview")
                     queue = overview.get_by_text("Durable queue depth", exact=True).locator("..").locator("dd")
                     pending = overview.get_by_text("Pending applications", exact=True).locator("..").locator("dd")
+                    daily = overview.get_by_text(
+                        "Daily submission count (rolling 24 hours, UTC)", exact=True
+                    ).locator("..").locator("dd")
                     expect(queue).to_have_text("2 (2 queued, 0 running)")
                     expect(pending).to_have_text("1")
+                    expect(daily).to_have_text("1")
+                    expect(overview.get_by_text("External application submission", exact=True).locator("..").locator("dd")).to_have_text("OFF")
+                    default_readback = page.request.get(
+                        f"{origin}/applications?profile_id=fixture").json()
+                    self.assertEqual(set(default_readback), {"applications", "pending_count"})
+                    profile_readback = page.request.get(
+                        f"{origin}/applications?profile_id=fixture&include_daily_submission_count=true").json()
+                    self.assertEqual(profile_readback["daily_submission_count"], 1)
+                    self.assertEqual(profile_readback["daily_submission_count_window"],
+                                     "ROLLING_24H_UTC")
+                    self.assertEqual(profile_readback["daily_submission_count_scope"], "PROFILE")
+                    workspace_readback = page.request.get(
+                        f"{origin}/applications?include_daily_submission_count=true").json()
+                    self.assertEqual(workspace_readback["daily_submission_count"], 1)
+                    self.assertEqual(workspace_readback["daily_submission_count_scope"], "WORKSPACE")
 
                     held = []
 
                     def hold_response(route):
                         held.append((route, route.fetch()))
 
-                    other_url = f"{origin}/applications?profile_id=other"
+                    other_url = f"{origin}/applications?profile_id=other&include_daily_submission_count=true"
                     context.route(other_url, hold_response)
                     with page.expect_request(lambda request: request.url == other_url):
                         page.get_by_label("Active profile", exact=True).select_option("other")
@@ -107,6 +149,7 @@ class AutomationProfileCountsBrowserTests(unittest.TestCase):
                     self.assertEqual(len(held), 1)
                     expect(queue).to_have_text("Unavailable")
                     expect(pending).to_have_text("Unavailable")
+                    expect(daily).to_have_text("Unavailable")
 
                     with page.expect_response(lambda response: response.url == other_url
                                                and response.status == 503):
@@ -121,9 +164,10 @@ class AutomationProfileCountsBrowserTests(unittest.TestCase):
                         page.get_by_role("button", name="Refresh automation status", exact=True).click()
                     expect(queue).to_have_text("3 (3 queued, 0 running)")
                     expect(pending).to_have_text("2")
+                    expect(daily).to_have_text("0")
 
                     held.clear()
-                    fixture_url = f"{origin}/applications?profile_id=fixture"
+                    fixture_url = f"{origin}/applications?profile_id=fixture&include_daily_submission_count=true"
                     context.route(fixture_url, hold_response)
                     with page.expect_request(lambda request: request.url == fixture_url):
                         page.get_by_label("Active profile", exact=True).select_option("fixture")
@@ -137,6 +181,7 @@ class AutomationProfileCountsBrowserTests(unittest.TestCase):
                         page.get_by_label("Active profile", exact=True).select_option("other")
                     expect(queue).to_have_text("3 (3 queued, 0 running)")
                     expect(pending).to_have_text("2")
+                    expect(daily).to_have_text("0")
                     # Return to the original profile with a newer durable snapshot.
                     # Its first, still-pending response must not replace the newer read.
                     context.unroute(fixture_url, hold_response)
@@ -154,6 +199,45 @@ class AutomationProfileCountsBrowserTests(unittest.TestCase):
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
                     expect(queue).to_have_text("0 (0 queued, 0 running)")
                     expect(pending).to_have_text("1")
+                    expect(daily).to_have_text("1")
+
+                    # A real in-window unresolved attempt makes the exact actual
+                    # submission count unavailable without affecting queue depth.
+                    with store.engine.begin() as connection:
+                        connection.execute(m.applications.update().where(
+                            m.applications.c.id == "other-0").values(
+                                target="REAL", state="SUBMISSION_UNCONFIRMED",
+                                submitted_at=now(), confirmation=None))
+                    with page.expect_response(lambda response: response.url == other_url):
+                        page.get_by_label("Active profile", exact=True).select_option("other")
+                    expect(queue).to_have_text("3 (3 queued, 0 running)")
+                    expect(pending).to_have_text("2")
+                    expect(daily).to_have_text("Unavailable")
+                    # A terminal CONFIRMED label without a retained receipt is
+                    # also inconclusive; it must not turn into a false count.
+                    with store.engine.begin() as connection:
+                        connection.execute(m.applications.update().where(
+                            m.applications.c.id == "other-0").values(
+                                state="CONFIRMED", confirmation=None))
+                    with page.expect_response(lambda response: response.url == other_url):
+                        page.get_by_role("button", name="Refresh automation status", exact=True).click()
+                    expect(daily).to_have_text("Unavailable")
+                    with store.engine.begin() as connection:
+                        connection.execute(m.applications.update().where(
+                            m.applications.c.id == "other-0").values(
+                                confirmation={"receipt": "synthetic-receipt"},
+                                submitted_at="not-an-ISO-timestamp"))
+                    with page.expect_response(lambda response: response.url == other_url):
+                        page.get_by_role("button", name="Refresh automation status", exact=True).click()
+                    expect(daily).to_have_text("Unavailable")
+                    with store.engine.begin() as connection:
+                        connection.execute(m.applications.update().where(
+                            m.applications.c.id == "other-0").values(
+                                confirmation={"receipt": "\t\r\n"},
+                                submitted_at=now()))
+                    with page.expect_response(lambda response: response.url == other_url):
+                        page.get_by_role("button", name="Refresh automation status", exact=True).click()
+                    expect(daily).to_have_text("Unavailable")
                     self.assertEqual(external, [])
                     context.close()
                     browser.close()
