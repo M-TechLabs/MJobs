@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "task_id": "MJ-REQ-193",
-  "objective": "Recover selected Save, Hide, Queue Applications, Generate Documents and manual Change Status actions with retryable partial failures",
-  "owner": "ChatGPT-Web recovery reviewer",
-  "branch": "recovery/mjobs-58-bulk-actions",
-  "head_sha": "70493e2714641e8269fc34356f640f9b803f8fb8",
-  "routing_state": "VERIFY",
-  "next_action": "Independent integration-owner review, required hosted checks and serialized merge. Formal acceptance remains separate.",
+  "objective": "Verify the five safe Bulk Actions on protected main.",
+  "owner": "MWorker integration",
+  "branch": "main",
+  "head_sha": "6893936f3e317bc85eca70e519986d0dcfc4ef1f",
+  "routing_state": "COMPLETE",
+  "next_action": "Use the protected Bulk Actions acceptance record for issue #194.",
   "created_at": "2026-12-07T14:55:57.427590+00:00",
   "requirements": [
     "MJ-REQ-193"
@@ -31,6 +31,10 @@
     {
       "command": "Hosted required checks and independent review pending integration owner",
       "result": "NOT_RUN"
+    },
+    {
+      "command": "2026-12-13 exact protected Chromium bulk actions selector passed; the retained source and result are in docs/evidence/2026-12-13-mj-req-193-safe-bulk-actions.json",
+      "result": "PASS"
     }
   ],
   "blockers": [],
@@ -41,5 +45,13 @@
       "reason": "User-authorized recovery of preserved current work in an isolated branch; original checkpoint remains in verified private backup",
       "transferred_at": "2026-12-07T14:55:53.231677+00:00"
     }
-  ]
+  ],
+  "previous_checkpoint": {
+    "objective": "Recover selected Save, Hide, Queue Applications, Generate Documents and manual Change Status actions with retryable partial failures",
+    "owner": "ChatGPT-Web recovery reviewer",
+    "branch": "recovery/mjobs-58-bulk-actions",
+    "head_sha": "70493e2714641e8269fc34356f640f9b803f8fb8",
+    "routing_state": "VERIFY",
+    "next_action": "Independent integration-owner review, required hosted checks and serialized merge. Formal acceptance remains separate."
+  }
 }
