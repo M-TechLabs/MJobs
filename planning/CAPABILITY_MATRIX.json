@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T15:56:06Z",
+  "timestamp": "2026-12-13T16:25:12Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2926,9 +2926,10 @@
         "docs/evidence/2026-11-03-webpro-1e2ff1-cohort/source-execution.json",
         "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
         "docs/evidence/2026-12-13-verified-lever-controlled-adapter.json",
-        "docs/evidence/2026-12-13-verified-mock-attempt-admission.json"
+        "docs/evidence/2026-12-13-verified-mock-attempt-admission.json",
+        "docs/evidence/2026-12-13-mj-req-224-owned-ashby-dry-run.json"
       ],
-      "note": "Protected Greenhouse and Lever controlled fixture evidence now includes mounted mock admission with exact attempt-bound route reservations, plus repeated denial and no-resubmission controls. Other adapters/runtime scope remain open.",
+      "note": "Controlled exact Ashby preparation, approved review/resume, synthetic upload, validation and durable dry-run readback verified, alongside Greenhouse and Lever fixture compatibility. Broader per-adapter criteria including Ashby confirmation remain open.",
       "priority": "P1",
       "area": "test_harness",
       "category": "major-feature"

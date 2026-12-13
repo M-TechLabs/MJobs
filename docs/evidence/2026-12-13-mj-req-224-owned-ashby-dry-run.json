@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T16:25:12Z",
+  "protected_base": "05f4f550b73a252bc1c249e1c2ac5c9030d0ec20",
+  "scoped_receipts": [
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T16:25:12Z",
+      "requirement_id": "MJ-REQ-224",
+      "issue": 225,
+      "result": "PARTIAL",
+      "source_pr": 1358,
+      "tested": {
+        "revision": "d4844bbd8208a0128989df1d6099f540cc592379",
+        "protected_revision": "05f4f550b73a252bc1c249e1c2ac5c9030d0ec20",
+        "tree": "86de0ae086e518b5dfde75e43363792c5a102898",
+        "runs": [
+          {
+            "command": "py -3.12 -B -m pytest -q tests/unit/test_ashby_application_adapter.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/integration/test_ashby_owned_dry_run_225.py tests/integration/test_owned_ats_execution.py::test_mounted_native_dry_run_reopens_exact_saved_route_receipt_without_submit tests/integration/test_owned_ats_execution.py::test_public_mock_run_uses_real_native_adapter_and_server_receipt --junitxml=<private>",
+            "tests": 53,
+            "subtests": 74,
+            "junit_sha256": "93A1E1901CE88437561B2536DE684373D83157FBA2FB3878CECB149962A952EC"
+          }
+        ],
+        "source_sha256": {
+          "apps/api/main.py": "C9BAB6B0C7252AB69E817388CDCE113EAF229CA725F65A46D67A78843C789868",
+          "fixtures/mock_server.py": "EA2D1B76396E4652A10DE68E30B53E3B4D22B6931F8015058775BA7DD495F72C",
+          "services/applications/adapters/ashby.py": "8181E63FC4D858A7E5B669DD2FE4938BB378B1E4B7F0FC37BFF7A3565D422324",
+          "services/applications/mock_adapter.py": "FD0C44C2D6BE96571B1F5BF50531BEC4D38FD6F02144B3716F585417D84793C5",
+          "services/applications/owned_ats_execution.py": "2EC3602D5C12D7B219163F7EA0FFAD48F865FC87BF35347E89365D5FA91E8D3C",
+          "services/applications/owned_ats_fixture.py": "1B4C67FF93C789C75C480D5F5F57681697F7FCFAF83C191F70C821B23809D423",
+          "services/applications/run_requests.py": "092E03BC21EDDBCBCDEDC82250DB8C6FF66E5195FE6164FEFACB36D958105D20",
+          "tests/integration/test_ashby_owned_dry_run_225.py": "9B16B05486371C60204DE4A3C4C618C6E60044D95B36088EBF89C12ED49AE234",
+          "tests/unit/test_application_adapter_contract_sustain_225.py": "4C815A9FA1190FB32C5D1369E7811781B1CE46EA42D30A8BB38F2FECE3CF69BC",
+          "tests/unit/test_application_adapter_registry_parity_225.py": "2E667044E66FDC8F973DC27E54691505F583FB484B8A130D1DDD0DCC87F1202D",
+          "tests/unit/test_ashby_application_adapter.py": "96131D2805CF228A1D4A82A2566267515914F6C462CC386BAFBD4F43920EC30A"
+        },
+        "protected_tree": "86de0ae086e518b5dfde75e43363792c5a102898"
+      },
+      "criteria": [
+        "The owned Ashby fixture recognizes the exact saved route, navigates through the fixture allowlist, fills approved fields and two synthetic document inputs, and checks form validity and the saved route/document receipt.",
+        "Both legacy and request-ID queue APIs deny Ashby submit requests before operation insertion. Direct and worker paths independently deny the same boundary, and the synthetic page has no submit control or accepting endpoint. Mounted dry runs and reviewed resumes verify zero Ashby POST.",
+        "The exact SQLite fixture reads the saved dry-run and attempt history after database reopen, verifies hashes, requires a fresh reviewed answer when needed, and replays the same request without a second browser.",
+        "Greenhouse and Lever keep their existing fixture review rules and execute their controlled dry-run and server-receipt compatibility cases."
+      ],
+      "review": "Independent local source review checked queue denial before admission, exact route and review binding, old provider policy preservation, and scoped corrections from failed initial verification. Test source hashes and the passing JUnit were matched to protected source.",
+      "scope": "PARTIAL for MJ-REQ-224. Ashby proves bounded owned navigation, review, synthetic upload, validation and dry-run receipt only. Ashby submission confirmation and other adapter surfaces are outside this slice. No live ATS, production or hosted checks were run.",
+      "additional_verification": {
+        "runtime": {
+          "python": "3.12",
+          "playwright": "1.65.2",
+          "chromium_revision": "1255"
+        },
+        "initial_junit_sha256": "EC823D54E05A2AA07AA56D81A63F5B8DC4019492AC96963E1ADE0F0C6B1A4820",
+        "initial_result": "49 tests passed, 74 subtests passed, four failures. Repaired shared mixin method binding and corrected the strict synthetic public profile save and exact reviewed-resume readback before replay."
+      }
+    }
+  ]
+}
