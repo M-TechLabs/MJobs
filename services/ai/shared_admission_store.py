@@ -212,7 +212,11 @@ class SQLAlchemySharedAdmissionAuthority:
                  "rate_enabled": int(rate_enabled), "dispatched": 0}
                 for key, window_id, rate_enabled in scoped_windows
             ])
-        return SQLAlchemyAdmissionLease(self.engine, token)
+        return SQLAlchemyAdmissionLease(
+            self.engine, token,
+            rate_limits={key: limit.request_rate_limit for limit, key in resolved},
+            rate_window_seconds=window_seconds,
+        )
 
     @staticmethod
     def _recover_expired(connection, now, scope_keys):
@@ -256,6 +260,10 @@ class _ConcurrencyFull(Exception):
 class SQLAlchemyAdmissionLease:
     engine: Any
     owner_token: str
+    # Kept on the owner handle rather than in the ledger schema. Dispatch must
+    # revalidate rollover against the same limits used for the reservation.
+    rate_limits: dict[str, int | None] | None = None
+    rate_window_seconds: float | None = None
 
     def mark_dispatched(self) -> None:
         self._finish(dispatch=True)
@@ -264,10 +272,25 @@ class SQLAlchemyAdmissionLease:
         self._finish(dispatch=False)
 
     def _finish(self, *, dispatch: bool) -> None:
+        rollover_rejected = False
         with self.engine.begin() as connection:
             if connection.dialect.name == "sqlite":
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
             now = _database_time(connection)
+            scope_keys = connection.execute(select(_lease_scopes.c.scope_key).where(
+                _lease_scopes.c.owner_token == self.owner_token
+            )).scalars().all()
+            if not scope_keys:
+                raise SharedAdmissionUnavailableError()
+            # Match acquire's scope-lock -> lease -> lease-scope -> rate order.
+            # This fence makes rollover validation and the counter transfer one
+            # atomic decision across SQLite and PostgreSQL.
+            scope_keys = sorted(scope_keys)
+            for key in scope_keys:
+                _insert_ignore(connection, _locks, {"scope_key": key}, ["scope_key"])
+            connection.execute(select(_locks.c.scope_key).where(
+                _locks.c.scope_key.in_(scope_keys)).order_by(_locks.c.scope_key)
+                .with_for_update()).all()
             lease = connection.execute(select(_leases).where(
                 _leases.c.owner_token == self.owner_token).with_for_update()).mappings().one_or_none()
             allowed_states = {"active", "dispatched"} if not dispatch else {"active"}
@@ -277,27 +300,87 @@ class SQLAlchemyAdmissionLease:
             rows = connection.execute(select(_lease_scopes).where(
                 _lease_scopes.c.owner_token == self.owner_token).order_by(
                     _lease_scopes.c.scope_key).with_for_update()).mappings().all()
-            for row in rows:
-                if dispatch and row["rate_enabled"] and not row["dispatched"]:
-                    changed = connection.execute(update(_rates).where(
-                        _rates.c.scope_key == row["scope_key"],
-                        _rates.c.window_id == row["window_id"], _rates.c.reserved > 0,
-                    ).values(reserved=_rates.c.reserved - 1,
-                             dispatched=_rates.c.dispatched + 1)).rowcount
-                    if changed != 1:
-                        raise SharedAdmissionUnavailableError()
-                    connection.execute(update(_lease_scopes).where(
-                        _lease_scopes.c.owner_token == self.owner_token,
-                        _lease_scopes.c.scope_key == row["scope_key"],
-                    ).values(dispatched=1))
-                elif not dispatch and row["rate_enabled"] and not row["dispatched"]:
-                    changed = connection.execute(update(_rates).where(
-                        _rates.c.scope_key == row["scope_key"],
-                        _rates.c.window_id == row["window_id"], _rates.c.reserved > 0,
-                    ).values(reserved=_rates.c.reserved - 1)).rowcount
-                    if changed != 1:
-                        raise SharedAdmissionUnavailableError()
-            connection.execute(update(_leases).where(
-                _leases.c.owner_token == self.owner_token,
-                _leases.c.state.in_(("active", "dispatched"))
-            ).values(state="dispatched" if dispatch else "released"))
+            current_windows = {}
+            if dispatch:
+                if self.rate_limits is None or self.rate_window_seconds is None:
+                    raise SharedAdmissionUnavailableError()
+                current_windows = {
+                    row["scope_key"]: math.floor(now / self.rate_window_seconds)
+                    for row in rows if row["rate_enabled"]
+                }
+                for row in rows:
+                    if not row["rate_enabled"]:
+                        continue
+                    key = row["scope_key"]
+                    limit = self.rate_limits.get(key)
+                    if limit is None:
+                        continue
+                    window_id = current_windows[key]
+                    _insert_ignore(connection, _rates, {"scope_key": key, "window_id": window_id,
+                                                        "reserved": 0, "dispatched": 0},
+                                   ["scope_key", "window_id"])
+                    rate = connection.execute(select(_rates).where(
+                        _rates.c.scope_key == key, _rates.c.window_id == window_id
+                    ).with_for_update()).mappings().one()
+                    own_reservation = int(row["window_id"] == window_id and not row["dispatched"])
+                    if rate["reserved"] + rate["dispatched"] - own_reservation >= limit:
+                        rollover_rejected = True
+                        break
+            if rollover_rejected:
+                # Commit a clean release before reporting refusal. Raising in
+                # this transaction would roll the refund back.
+                self._refund_reservations(connection, rows)
+                connection.execute(update(_leases).where(
+                    _leases.c.owner_token == self.owner_token,
+                    _leases.c.state == "active").values(state="released"))
+            else:
+                for row in rows:
+                    if dispatch and row["rate_enabled"] and not row["dispatched"]:
+                        key = row["scope_key"]
+                        new_window = current_windows[key]
+                        old_window = row["window_id"]
+                        if old_window == new_window:
+                            changed = connection.execute(update(_rates).where(
+                                _rates.c.scope_key == key, _rates.c.window_id == old_window,
+                                _rates.c.reserved > 0,
+                            ).values(reserved=_rates.c.reserved - 1,
+                                     dispatched=_rates.c.dispatched + 1)).rowcount
+                        else:
+                            changed = connection.execute(update(_rates).where(
+                                _rates.c.scope_key == key, _rates.c.window_id == old_window,
+                                _rates.c.reserved > 0,
+                            ).values(reserved=_rates.c.reserved - 1)).rowcount
+                            if changed == 1:
+                                changed = connection.execute(update(_rates).where(
+                                    _rates.c.scope_key == key, _rates.c.window_id == new_window,
+                                ).values(dispatched=_rates.c.dispatched + 1)).rowcount
+                        if changed != 1:
+                            raise SharedAdmissionUnavailableError()
+                        connection.execute(update(_lease_scopes).where(
+                            _lease_scopes.c.owner_token == self.owner_token,
+                            _lease_scopes.c.scope_key == key,
+                        ).values(window_id=new_window, dispatched=1))
+                    elif not dispatch and row["rate_enabled"] and not row["dispatched"]:
+                        changed = connection.execute(update(_rates).where(
+                            _rates.c.scope_key == row["scope_key"],
+                            _rates.c.window_id == row["window_id"], _rates.c.reserved > 0,
+                        ).values(reserved=_rates.c.reserved - 1)).rowcount
+                        if changed != 1:
+                            raise SharedAdmissionUnavailableError()
+                connection.execute(update(_leases).where(
+                    _leases.c.owner_token == self.owner_token,
+                    _leases.c.state.in_(("active", "dispatched"))
+                ).values(state="dispatched" if dispatch else "released"))
+        if rollover_rejected:
+            raise SharedAdmissionUnavailableError()
+
+    @staticmethod
+    def _refund_reservations(connection, rows) -> None:
+        for row in rows:
+            if row["rate_enabled"] and not row["dispatched"]:
+                changed = connection.execute(update(_rates).where(
+                    _rates.c.scope_key == row["scope_key"],
+                    _rates.c.window_id == row["window_id"], _rates.c.reserved > 0,
+                ).values(reserved=_rates.c.reserved - 1)).rowcount
+                if changed != 1:
+                    raise SharedAdmissionUnavailableError()

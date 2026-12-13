@@ -135,6 +135,111 @@ class SQLiteSharedAdmissionTests(unittest.TestCase):
         finally:
             other_engine.dispose()
 
+    def test_rollover_dispatch_contention_charges_only_current_window_cap(self):
+        limits = (AdmissionLimitScope("workspace", 10, 3),
+                  AdmissionLimitScope("provider", 10, 2))
+        now = [120.0]
+        leases = []
+        with patch.object(admission_store, "_database_time", side_effect=lambda _c: now[0]):
+            for index, provider in enumerate(("openai", "ollama", "local")):
+                leases.append(self.authority.acquire(
+                    workspace_id="rollover-workspace", provider=provider,
+                    owner_token=f"rollover-owner-{index}", timeout_seconds=0,
+                    lease_seconds=30, limits=limits, rate_window_seconds=5,
+                    cancellation_event=None))
+
+            # All three hold valid reservations from window 24. In window 25,
+            # two are already charged, so only one may be charged even when
+            # their finalization races.
+            now[0] = 126.0
+            for index, provider in enumerate(("current-a", "current-b")):
+                current = self.authority.acquire(
+                    workspace_id="rollover-workspace", provider=provider,
+                    owner_token=f"rollover-current-{index}", timeout_seconds=0,
+                    lease_seconds=30, limits=limits, rate_window_seconds=5,
+                    cancellation_event=None)
+                current.mark_dispatched()
+            barrier = threading.Barrier(4)
+            outcomes = []
+            outcome_lock = threading.Lock()
+
+            def dispatch(lease):
+                barrier.wait(timeout=3)
+                try:
+                    lease.mark_dispatched()
+                    outcome = "dispatched"
+                except SharedAdmissionUnavailableError:
+                    outcome = "refused"
+                with outcome_lock:
+                    outcomes.append(outcome)
+
+            workers = [threading.Thread(target=dispatch, args=(lease,)) for lease in leases]
+            for worker in workers:
+                worker.start()
+            barrier.wait(timeout=3)
+            for worker in workers:
+                worker.join(timeout=5)
+            self.assertTrue(all(not worker.is_alive() for worker in workers))
+            self.assertEqual(sorted(outcomes), ["dispatched", "refused", "refused"])
+
+        with self.engine.connect() as connection:
+            workspace_scope = admission_store._scope(
+                admission_store._digest("workspace:rollover-workspace"), limits[0],
+                admission_store._digest("provider:unused"))
+            rates = connection.execute(select(_rates).where(
+                _rates.c.scope_key == workspace_scope
+            )).mappings().all()
+            owner_states = connection.execute(select(_leases.c.state).where(
+                _leases.c.owner_token.like("rollover-owner-%")
+            )).scalars().all()
+        by_window = {row["window_id"]: row for row in rates}
+        self.assertEqual(by_window[24]["reserved"], 0)
+        self.assertEqual(by_window[24]["dispatched"], 0)
+        self.assertEqual(by_window[25]["reserved"], 0)
+        self.assertEqual(by_window[25]["dispatched"], 3)
+        self.assertEqual(sorted(owner_states), ["dispatched", "released", "released"])
+
+    def test_rollover_refusal_refunds_old_reservation_and_fails_closed(self):
+        limits = (AdmissionLimitScope("workspace", 10, 2),
+                  AdmissionLimitScope("provider", 10, 2))
+        now = [120.0]
+        with patch.object(admission_store, "_database_time", side_effect=lambda _c: now[0]):
+            stale = self.authority.acquire(workspace_id="refund-workspace", provider="openai",
+                owner_token="refund-old-owner", timeout_seconds=0, lease_seconds=30,
+                limits=limits, rate_window_seconds=5, cancellation_event=None)
+            now[0] = 126.0
+            for index, provider in enumerate(("ollama", "local")):
+                current = self.authority.acquire(workspace_id="refund-workspace", provider=provider,
+                    owner_token=f"refund-current-{index}", timeout_seconds=0, lease_seconds=30,
+                    limits=limits, rate_window_seconds=5, cancellation_event=None)
+                current.mark_dispatched()
+            with self.assertRaises(SharedAdmissionUnavailableError):
+                stale.mark_dispatched()
+
+        with self.engine.connect() as connection:
+            stale_state = connection.execute(select(_leases.c.state).where(
+                _leases.c.owner_token == "refund-old-owner")).scalar_one()
+            stale_scopes = connection.execute(select(_lease_scopes.c.scope_key).where(
+                _lease_scopes.c.owner_token == "refund-old-owner")).scalars().all()
+            old_rows = connection.execute(select(_rates).where(
+                _rates.c.scope_key.in_(stale_scopes), _rates.c.window_id == 24
+            )).mappings().all()
+            workspace_scope = admission_store._scope(
+                admission_store._digest("workspace:refund-workspace"), limits[0],
+                admission_store._digest("provider:unused"))
+            current_workspace = connection.execute(select(_rates).where(
+                _rates.c.scope_key == workspace_scope, _rates.c.window_id == 25
+            )).mappings().first()
+        self.assertEqual(stale_state, "released")
+        self.assertTrue(all(row["reserved"] == 0 and row["dispatched"] == 0 for row in old_rows))
+        # Finalization refused before transport and left the new window's
+        # already consumed counters intact.
+        self.assertIsNotNone(current_workspace)
+        self.assertEqual(current_workspace["reserved"], 0)
+        self.assertEqual(current_workspace["dispatched"], 2)
+        with self.assertRaises(SharedAdmissionUnavailableError):
+            stale.release()  # A committed refusal cannot be finalized twice.
+
     def test_owner_tokens_are_never_reusable(self):
         lease = self.acquire("unique-owner")
         lease.release()
