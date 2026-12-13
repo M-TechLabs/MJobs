@@ -203,6 +203,7 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         }
         self.network = []
         self.saw_unconfigured_source_before_first_fetch = None
+        self.first_party_inventory = None
 
     def test_queued_v1_without_employer_verification_consent_blocks_before_egress(self):
         from services.company_discovery.aggregator_bootstrap import canonical_digest
@@ -416,7 +417,8 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
     def _greenhouse_board(self, suffix, params=None):
         if not suffix:
             return {'name': self.company}
-        return {'jobs': [dict(self.native_job)]}
+        return {'jobs': deepcopy(self.first_party_inventory)
+                if self.first_party_inventory is not None else [dict(self.native_job)]}
 
     def _execute(self, *, mutate=None, operation_mode='FIXTURE', rate_aware_wire=None):
         if mutate:
@@ -558,6 +560,90 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         self.assertEqual(source_audit['aggregator_receipt_sha256'], receipt['sha256'])
         self.assertTrue(any(job['company_id'] == self.request['company_id'] for job in jobs))
         self.assertEqual(snapshots[0]['raw'], self.raw_before)
+
+    def test_aggregator_trigger_immediately_imports_employer_only_jobs_through_api_after_reopen(self):
+        """The actual aggregator worker must import employer-only inventory on enrollment."""
+        from fastapi.testclient import TestClient
+        from apps.api.main import create_app
+
+        employer_only = [
+            {
+                'id': 1002,
+                'title': 'Python Engineer',
+                'content': '<p>Build Python and SQL services for the employer.</p>',
+                'absolute_url': 'https://boards.greenhouse.io/acme/jobs/1002',
+            },
+            {
+                'id': 1003,
+                'title': 'Data Engineer',
+                'content': '<p>Build Python and SQL data pipelines for the employer.</p>',
+                'absolute_url': 'https://boards.greenhouse.io/acme/jobs/1003',
+            },
+        ]
+        self.first_party_inventory = [dict(self.native_job), *employer_only]
+        with self.case.store.engine.connect() as connection:
+            aggregator_job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == self.request['trigger_job_id'])).mappings().one())
+            aggregator_postings = list(connection.execute(select(m.postings).where(
+                m.postings.c.job_id == self.request['trigger_job_id'])).mappings())
+            prior_employer_only = list(connection.execute(select(m.jobs.c.requisition).where(
+                m.jobs.c.requisition.in_(('1002', '1003')))).scalars())
+        self.assertTrue(aggregator_postings, 'Job A must exist from aggregator collection before bootstrap')
+        self.assertEqual(aggregator_job['company_id'], self.request['company_id'])
+        self.assertEqual(prior_employer_only, [],
+                         'first-party-only B/C must be absent from canonical inventory before bootstrap')
+
+        outcome = self._execute()
+
+        self.assertEqual(outcome['status'], 'COMPLETED', outcome)
+        with self.case.store.engine.connect() as connection:
+            sources = list(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == self.request['company_id'],
+                m.company_sources.c.provider == 'greenhouse',
+                m.company_sources.c.tenant == 'acme')).mappings())
+            canonical = list(connection.execute(select(m.jobs).where(
+                m.jobs.c.company_id == self.request['company_id'])).mappings())
+            postings = list(connection.execute(select(m.postings).where(
+                m.postings.c.job_id.in_([row['id'] for row in canonical]))).mappings())
+        self.assertEqual(len(sources), 1)
+        source = dict(sources[0])
+        self.assertTrue(source['enabled'])
+        self.assertEqual(source['tenant'], 'acme')
+        self.assertEqual(source['provider'], 'greenhouse')
+        first_party_requisitions = {
+            str(posting['source_job_id']) for posting in postings
+            if posting['source'] == source['endpoint']
+        }
+        self.assertTrue({'1001', '1002', '1003'} <= first_party_requisitions)
+
+        by_requisition = {str(row['requisition']): row for row in canonical}
+        self.assertTrue({'1002', '1003'} <= set(by_requisition))
+        for requisition in ('1002', '1003'):
+            with self.subTest(requisition=requisition):
+                job = by_requisition[requisition]
+                self.assertNotEqual(job['id'], aggregator_job['id'])
+                self.assertTrue(any(posting['job_id'] == job['id'] and
+                                    posting['source'] == source['endpoint']
+                                    for posting in postings))
+                matches = self.case.store.job(job['id'], profile_id='fixture')['match']
+                self.assertIsNotNone(matches)
+                self.assertGreater(matches['score'], 0)
+
+        reopened = Store(self.case.url)
+        try:
+            with TestClient(create_app(
+                    reopened, 'http://127.0.0.1:1', self.output_dir,
+                    'redis://127.0.0.1:1/0', operation_mode='FIXTURE')) as client:
+                response = client.get('/jobs', params={'profile_id': 'fixture'})
+            self.assertEqual(response.status_code, 200, response.text)
+            api_jobs = {str(row['requisition']): row for row in response.json()['jobs']}
+            for requisition in ('1002', '1003'):
+                with self.subTest(api_requisition=requisition):
+                    self.assertIn(requisition, api_jobs)
+                    self.assertIn(source['endpoint'], api_jobs[requisition]['posting_sources'])
+                    self.assertIsNotNone(api_jobs[requisition]['match_score'])
+        finally:
+            reopened.engine.dispose()
 
     def test_personal_worker_runs_same_public_https_chain_without_fixture_marker(self):
         from tests.integration.test_aggregator_bootstrap_collection import AggregatorBootstrapCollectionTests
