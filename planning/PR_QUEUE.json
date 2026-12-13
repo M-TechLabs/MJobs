@@ -2870,13 +2870,13 @@
           "status_note": "Exact source checks passed for the Automation slice. Full unit suite is partial on Windows; test_host_release_deploy.py is NOT_RUN because fcntl is unavailable. Independent review and protected delivery remain pending; index acceptance remains NOT_RUN."
         }
       ],
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting. Narrow issue #199/MJ-REQ-198 same-application comparison condition integrated locally at 41513c0f3c2c75970bfc8173f0ca8576acb63519; readable Added/Removed line output is covered. At that October checkpoint, this slice was PARTIAL for MJ-REQ-198 and issue #199 was open. Evidence docs/evidence/2026-10-08-cover-letter-history-comparison.json. Parent dependency set MJ-PR-053 and MJ-PR-043 remains unchanged. Additional #198 / MJ-REQ-197 application-review slice integrated at 4861439ba189502b8f0b6ed26b16b37c17ba87dc; evidence docs/evidence/2026-10-08-application-review-ux.json. The #199 slice is preserved in slice_history with its October open and partial status. Current #201 / MJ-REQ-200 dashboard metrics slice passed local focused checks on orchestrator/dashboard-metrics/mj-req-200-dashboard-metrics; independent review and hosted gates remain pending; parent dependencies remain unchanged. Historical automation handoff: Keep this PR coherent; split further if the diff becomes broad or cross-cutting. Narrow issue #199/MJ-REQ-198 same-application comparison condition integrated locally at 41513c0f3c2c75970bfc8173f0ca8576acb63519; readable Added/Removed line output is covered. At that October checkpoint, this slice was PARTIAL for MJ-REQ-198 and issue #199 was open. Evidence docs/evidence/2026-10-08-cover-letter-history-comparison.json. Parent MJ-PR-054 remains QUEUED with original dependencies MJ-PR-053 and MJ-PR-043 unchanged. Additional #198 / MJ-REQ-197 application-review slice integrated at 4861439ba189502b8f0b6ed26b16b37c17ba87dc; evidence docs/evidence/2026-10-08-application-review-ux.json. Existing #199 active_slice and parent dependencies preserved; issue remains OPEN/PARTIAL. Protected issue #198: application review UX literal acceptance PASS. Evidence docs/evidence/2026-12-13-mj-req-197-review-continue-acceptance.json. Bundled queue dependencies and status are retained.\n\n2026-12-13: MJ-REQ-199 authored scope verified in protected PR #1355. Evidence docs/evidence/2026-12-13-mj-req-199-automation-screen.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-198 authored scope verified in protected PR #1360. Evidence docs/evidence/2026-12-13-mj-req-198-documents-screen.json. Other queue requirements retain their own status.",
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting. Narrow issue #199/MJ-REQ-198 same-application comparison condition integrated locally at 41513c0f3c2c75970bfc8173f0ca8576acb63519; readable Added/Removed line output is covered. At that October checkpoint, this slice was PARTIAL for MJ-REQ-198 and issue #199 was open. Evidence docs/evidence/2026-10-08-cover-letter-history-comparison.json. Parent dependency set MJ-PR-053 and MJ-PR-043 remains unchanged. Additional #198 / MJ-REQ-197 application-review slice integrated at 4861439ba189502b8f0b6ed26b16b37c17ba87dc; evidence docs/evidence/2026-10-08-application-review-ux.json. The #199 slice is preserved in slice_history with its October open and partial status. The #201 Dashboard Metrics slice completed independent review and protected local acceptance in PR #1372. Parent dependencies remain unchanged. Historical automation handoff: Keep this PR coherent; split further if the diff becomes broad or cross-cutting. Narrow issue #199/MJ-REQ-198 same-application comparison condition integrated locally at 41513c0f3c2c75970bfc8173f0ca8576acb63519; readable Added/Removed line output is covered. At that October checkpoint, this slice was PARTIAL for MJ-REQ-198 and issue #199 was open. Evidence docs/evidence/2026-10-08-cover-letter-history-comparison.json. Parent MJ-PR-054 remains QUEUED with original dependencies MJ-PR-053 and MJ-PR-043 unchanged. Additional #198 / MJ-REQ-197 application-review slice integrated at 4861439ba189502b8f0b6ed26b16b37c17ba87dc; evidence docs/evidence/2026-10-08-application-review-ux.json. Existing #199 active_slice and parent dependencies preserved; issue remains OPEN/PARTIAL. Protected issue #198: application review UX literal acceptance PASS. Evidence docs/evidence/2026-12-13-mj-req-197-review-continue-acceptance.json. Bundled queue dependencies and status are retained.\n\n2026-12-13: MJ-REQ-199 authored scope verified in protected PR #1355. Evidence docs/evidence/2026-12-13-mj-req-199-automation-screen.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-198 authored scope verified in protected PR #1360. Evidence docs/evidence/2026-12-13-mj-req-198-documents-screen.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-200 authored scope verified in protected PR #1372. Evidence docs/evidence/2026-12-13-mj-req-200-dashboard-metrics.json. Other queue requirements retain their own status.",
       "active_slice": {
         "name": "Dashboard metrics API and profile-scoped overview",
         "issue": 201,
         "requirement_id": "MJ-REQ-200",
-        "status": "FEATURE_SLICE_VERIFIED_REVIEW_PENDING",
-        "publication_state": "READY_FOR_PREFLIGHT",
+        "status": "INTEGRATED_PASS",
+        "publication_state": "MERGED",
         "base_commit": "6b12b477e8a80b2e191418d55126435ed5896d38",
         "depends_on": [],
         "parent_dependencies_preserved": [
@@ -2903,8 +2903,11 @@
         "acceptance": "Display all eleven specified dashboard metrics from persisted source data, using the existing Strong match bands and explicit confirmed/user-reported application outcomes.",
         "rationale": "Started from current origin/main. This slice does not consume the parent PR dependencies and preserves them unchanged.",
         "started_at": "2026-12-06T15:38:48Z",
-        "verification": "PASS: API integration tests 3/3, including old-posting refetch regression; Dashboard Metrics UI Vitest 7/7; full web Vitest suite 1305/1305; web typecheck/Vite production build; catalogue, progress validate, progress_dashboard --check, git diff --check. LIMITED: full unit suite excluding test_host_release_deploy.py reported 6553 passed, 68 skipped, 26 failed, 2 errors. Failures are unrelated host-sensitive subprocess/deadline and protected-config tests; Discord parametrization hits Windows 32767-character environment limit and teardown fallout. Canonical acceptance remains PARTIAL pending independent review and hosted gates.",
-        "verified_at": "2026-12-06T21:50:57Z"
+        "verification": "Protected PR #1372 verifies all eleven mounted Dashboard Metrics after independent review. The December 6 detailed check and limitations remain in Git history. Hosted and deployed checks were outside this acceptance scope.",
+        "verified_at": "2026-12-06T21:50:57Z",
+        "pr": 1372,
+        "integrated_main": "dd7e97dff416ed97baff47b05075360b97d85c78",
+        "evidence_path": "docs/evidence/2026-12-13-mj-req-200-dashboard-metrics.json"
       },
       "slice_history": [
         {
@@ -2995,7 +2998,7 @@
       "status": "IN_PROGRESS",
       "branch": "orchestrator/freshness-metrics/root",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting. Local implementation for MJ-REQ-203 is tested at source SHA c68371e63c1e5e7e45b31ff10c5dc32e22460229 on orchestrator/freshness-metrics/root. Reviewer A/B reported provisional product-code APPROVE and independent validator #5 reported focused tests successful; these do not constitute formal acceptance. No external PR or publication exists. Canonical acceptance remains NOT_RUN, not PASS; this note records only the MJ-REQ-203 local slice and does not certify the other bundled requirements. MJ-REQ-201 is split into its own focused analytics report/UI PR. Keep source attribution, freshness, and notifications scoped to their own criteria.\n\n2026-12-13: MJ-REQ-204 authored in-app and provider-interface scope verified on protected 61776410 with exact local tests; PR #916 supplies the dismissal lineage. Evidence docs/evidence/2026-12-13-mj-req-204-in-app-notifications.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-202 authored scope verified in protected PR #1330. Evidence docs/evidence/2026-12-13-mj-req-202-source-attribution.json. Other queue requirements retain their own status.",
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting. Local implementation for MJ-REQ-203 is tested at source SHA c68371e63c1e5e7e45b31ff10c5dc32e22460229 on orchestrator/freshness-metrics/root. Reviewer A/B reported provisional product-code APPROVE and independent validator #5 reported focused tests successful; these do not constitute formal acceptance. No external PR or publication exists. Canonical acceptance remains NOT_RUN, not PASS; this note records only the MJ-REQ-203 local slice and does not certify the other bundled requirements. MJ-REQ-201 is split into its own focused analytics report/UI PR. Keep source attribution, freshness, and notifications scoped to their own criteria.\n\n2026-12-13: MJ-REQ-204 authored in-app and provider-interface scope verified on protected 61776410 with exact local tests; PR #916 supplies the dismissal lineage. Evidence docs/evidence/2026-12-13-mj-req-204-in-app-notifications.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-202 authored scope verified in protected PR #1330. Evidence docs/evidence/2026-12-13-mj-req-202-source-attribution.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-201 authored scope verified in protected PR #1372. Evidence docs/evidence/2026-12-13-mj-req-201-mounted-analytics.json. Other queue requirements retain their own status.",
       "slice_history": [
         {
           "name": "Source attribution analytics",
@@ -6662,11 +6665,14 @@
       ],
       "target_area": "apps/api analytics report; services/analytics; apps/web Analytics view",
       "depends_on": [],
-      "status": "VERIFIED_SOURCE_PENDING_REVIEW_AND_PROTECTED_DELIVERY",
+      "status": "INTEGRATED_PASS",
       "branch": "orchestrator/analytics-completion/mj-req-201",
       "draft_until_verified": true,
-      "evidence": "docs/evidence/2026-12-06-mj-req-201-analytics.json",
-      "notes": "Source f46b34df1a936df13602d5431ead42167afa9a53; analytics tests 5+2, web 1302, build, catalogue and progress validation pass. Broad Python suite has unrelated Windows/POSIX process/filesystem failures; browser smoke, hosted checks and independent review remain pending. Keep this requirement PARTIAL until all acceptance evidence is reviewed."
+      "evidence": "docs/evidence/2026-12-13-mj-req-201-mounted-analytics.json",
+      "notes": "Protected PR #1372 completes local mounted Analytics acceptance after independent review. The December 6 source-only results and broader Windows suite limitations are retained in docs/evidence/2026-12-06-mj-req-201-analytics.json. Hosted and deployed checks were outside this acceptance scope.",
+      "publication_state": "MERGED",
+      "pr": 1372,
+      "integrated_main": "dd7e97dff416ed97baff47b05075360b97d85c78"
     },
     {
       "id": "MJ-PR-206",
