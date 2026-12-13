@@ -7,6 +7,37 @@ from services.learning.skill_gap_heatmap import _aggregate
 
 
 class SkillGapHeatmapUnknownsTests(unittest.TestCase):
+    def test_top_level_unknown_requirement_count_distinguishes_empty_valid_and_legacy(self):
+        result = _aggregate([
+            {"job_id": "unknown-strength", "components": {"requirements": [
+                {"skill": "Kubernetes", "strength": "UNKNOWN",
+                 "profile_evidence": "NO_APPROVED_EVIDENCE"},
+            ]}},
+            {"job_id": "malformed", "components": {"requirements": [None]}},
+            {"job_id": "legacy", "missing": ["Python"], "components": {}},
+            {"job_id": "valid-empty", "components": {"requirements": []}},
+        ], {})
+
+        self.assertEqual(result["jobs_examined"], 4)
+        self.assertEqual(result["unknown_requirements_job_count"], 3)
+        # Unknown/legacy requirements never become candidate evidence gaps.
+        by_skill = {row["skill_id"]: row for row in result["skills"]}
+        self.assertEqual(by_skill["KUBERNETES"]["no_approved_evidence_job_count"], 0)
+        self.assertEqual(by_skill["PYTHON"]["no_approved_evidence_job_count"], 0)
+
+    def test_missing_and_unclassifiable_sections_are_counted_once_per_job(self):
+        result = _aggregate([
+            {"job_id": "missing", "components": {}},
+            {"job_id": "unclassifiable", "components": {"requirements": [
+                {"skill": "Not a canonical skill", "strength": "REQUIRED"},
+                {"skill": "AWS", "strength": "UNSURE"},
+            ]}},
+        ], {})
+
+        self.assertEqual(result["unknown_requirements_job_count"], 2)
+        self.assertEqual([row["skill_id"] for row in result["skills"]], ["AWS"])
+        self.assertEqual(result["skills"][0]["no_approved_evidence_job_count"], 0)
+
     def test_unknown_strength_is_not_counted_as_no_approved_profile_evidence(self):
         result = _aggregate([
             {
