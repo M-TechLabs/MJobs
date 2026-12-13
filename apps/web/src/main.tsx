@@ -1328,14 +1328,19 @@ function App() {
     if(contentTab==='Documents'&&profileId)void loadDocumentArchive(profileId);
   },[tab,profileId]);
   function editApplicationDocuments(applicationId:string) {
+    const selectedProfile=profileRef.current;
     const application=apps.find(row=>row.id===applicationId);
-    if(!application?.job_id) {
-      setError('The saved job for this document is no longer available. Its immutable history can still be viewed and downloaded.');
+    if(!selectedProfile||!application||application.profile_id!==selectedProfile) {
+      setError('The saved application is not available for the active profile. Its immutable history can still be viewed and downloaded.');
       return;
     }
     setError('');
-    setTab('Jobs');
-    void showJob(application.job_id).catch(error=>setError(error instanceof Error?error.message:String(error)));
+    const readback=showApp(applicationId,application);
+    const sequence=appSequence.current;
+    void readback.catch(error=>{
+      if(profileRef.current===selectedProfile&&appSequence.current===sequence)
+        setError(error instanceof Error?error.message:String(error));
+    });
   }
   async function queue(path:string, body:unknown, onTerminal?:()=>void) {
     const result=await api<{operation_id:string;application_id?:string}>(path,{method:'POST',body:JSON.stringify(body)});

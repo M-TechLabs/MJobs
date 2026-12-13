@@ -64,9 +64,9 @@ export function DocumentLibrary({profileId,saved,baseResumes,busy,action,onBaseS
       <h3>Generated application documents</h3><p>These retain their application revision and original profile snapshot. Generic generated resumes are not labeled as tailored.</p>
       {Array.from(new Map(library.generated.map(row=>[row.application_id,row])).values()).map(application=><section key={application.application_id}>
         <h4>{application.job_title} · {application.company}</h4>
-        <p>Edit approved source selection and prepare a new immutable version in the saved job workflow. Earlier generated versions remain unchanged.</p>
-        {onEditApplication&&<button type="button" aria-label={`Edit or regenerate documents for ${application.job_title} at ${application.company}`}
-          onClick={()=>onEditApplication(application.application_id)}>Edit or regenerate documents</button>}
+        <p>Open the saved application to review its documents and, if needed, explicitly prepare a new immutable revision. Earlier generated versions remain unchanged.</p>
+        {onEditApplication&&<button type="button" aria-label={`Open saved application for ${application.job_title} at ${application.company}`}
+          onClick={()=>onEditApplication(application.application_id)}>Open saved application</button>}
         <DocumentHistory documents={library.generated.filter(row=>row.application_id===application.application_id)}/>
       </section>)}
       {!library.uploaded.length&&!library.generated.length&&<p>No documents stored for this profile.</p>}

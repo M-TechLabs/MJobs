@@ -47,6 +47,17 @@ class DocumentArchiveRecoveryBrowserTests(unittest.TestCase):
                 control_bytes, document_kind='COVER_LETTER',
                 label='Archive recovery control',
             )
+            base_resume_bytes = b'Synthetic base resume version 1\n'
+            edited_base_resume_bytes = b'Synthetic edited base resume revision\n'
+            base_resume = save_resume(
+                store, root, PROFILE['id'], 'archive-recovery-base-resume-v1.txt',
+                'text/plain', base_resume_bytes, document_kind='BASE_RESUME',
+                label='Archive recovery base resume',
+            )
+            base_resume_digest = base_resume['sha256']
+            edited_base_resume_digest = hashlib.sha256(edited_base_resume_bytes).hexdigest()
+            self.assertEqual(base_resume['version'], 1)
+            self.assertEqual(hashlib.sha256(base_resume_bytes).hexdigest(), base_resume_digest)
             self.assertEqual(archived_revision['version'], 2)
             self.assertNotEqual(archived_revision['revision_id'], active_control['revision_id'])
             before_digest = hashlib.sha256(original_bytes).hexdigest()
@@ -102,6 +113,22 @@ class DocumentArchiveRecoveryBrowserTests(unittest.TestCase):
                     })
                     library.get_by_role('button', name='Store document', exact=True).click()
                     expect(library.get_by_text('Version 3 · archive-recovery-edited.txt', exact=True)).to_be_visible()
+                    base_resume_revision = library.get_by_role(
+                        'button',
+                        name='Upload revised version of Archive recovery base resume version 1',
+                        exact=True,
+                    )
+                    with page.expect_file_chooser() as chooser_info:
+                        base_resume_revision.click()
+                    chooser_info.value.set_files({
+                        'name': 'archive-recovery-base-resume-edited.txt',
+                        'mimeType': 'text/plain',
+                        'buffer': edited_base_resume_bytes,
+                    })
+                    library.get_by_role('button', name='Store document', exact=True).click()
+                    expect(library.get_by_text(
+                        'Version 2 · archive-recovery-base-resume-edited.txt', exact=True,
+                    )).to_be_visible()
 
                     archive = page.get_by_role('region', name='Document archive', exact=True)
                     prior_name = 'cover letter: Archive recovery target · version 1'
@@ -230,6 +257,45 @@ class DocumentArchiveRecoveryBrowserTests(unittest.TestCase):
                     restored_bytes = download_revision(archived_revision['revision_id'])
                     self.assertEqual(restored_bytes, original_bytes)
                     self.assertEqual(hashlib.sha256(restored_bytes).hexdigest(), before_digest)
+                    library = page.get_by_role('region', name='Document library', exact=True)
+                    base_resume_group = library.get_by_role(
+                        'region', name='Archive recovery base resume collection', exact=True,
+                    )
+                    expect(base_resume_group.get_by_role(
+                        'link', name='Download original version 1', exact=True,
+                    )).to_be_visible()
+                    expect(base_resume_group.get_by_role(
+                        'link', name='Download original version 2', exact=True,
+                    )).to_be_visible()
+                    uploaded_rows = context.request.get(
+                        f'{origin}/profiles/fixture/document-library',
+                    ).json()['uploaded']
+                    base_resume_revisions = sorted(
+                        (row for row in uploaded_rows if row['series_id']==base_resume['series_id']),
+                        key=lambda row:row['version'],
+                    )
+                    self.assertEqual([row['version'] for row in base_resume_revisions], [1, 2])
+                    self.assertEqual(base_resume_revisions[0]['revision_id'], base_resume['revision_id'])
+                    self.assertNotEqual(
+                        base_resume_revisions[1]['revision_id'],
+                        base_resume_revisions[0]['revision_id'],
+                    )
+                    self.assertEqual(base_resume_revisions[0]['sha256'], base_resume_digest)
+                    self.assertEqual(base_resume_revisions[1]['sha256'], edited_base_resume_digest)
+                    original_base_resume_download = download_revision(base_resume['revision_id'])
+                    edited_base_resume_download = download_revision(
+                        base_resume_revisions[1]['revision_id'],
+                    )
+                    self.assertEqual(original_base_resume_download, base_resume_bytes)
+                    self.assertEqual(
+                        hashlib.sha256(original_base_resume_download).hexdigest(),
+                        base_resume_digest,
+                    )
+                    self.assertEqual(edited_base_resume_download, edited_base_resume_bytes)
+                    self.assertEqual(
+                        hashlib.sha256(edited_base_resume_download).hexdigest(),
+                        edited_base_resume_digest,
+                    )
                     self.assertFalse(external)
                     self.assertEqual(errors, [])
                     context.close()
