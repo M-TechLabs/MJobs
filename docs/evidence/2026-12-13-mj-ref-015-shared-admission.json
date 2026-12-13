@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T07:58:56Z",
+  "issue": 385,
+  "reference_gap_id": "MJ-REF-015",
+  "result": "PARTIAL",
+  "source_pr": 1277,
+  "protected_revision": "fd3721d87b61801066255e0ab7ecf40412d70b7b",
+  "candidate_revision": "09385f05cab54201ac619eb922ac9000b9f7db35",
+  "tested_tree": "3da4e4a0e5d8ff27e7213aacdbe02300f5eeb14f",
+  "protected_test": {
+    "tests": 32,
+    "subtests": 5,
+    "junit_sha256": "7F73BF13C8895A10F3878253F7D394A6E297B52CE032D1E9489D8AF41F572487",
+    "selectors": [
+      "tests/integration/test_shared_ai_admission_connected.py",
+      "tests/integration/test_shared_ai_admission_migration.py",
+      "tests/unit/test_llm_shared_admission.py",
+      "tests/unit/test_sqlite_shared_admission.py"
+    ]
+  },
+  "guarded_fixture": {
+    "result": "PASS",
+    "postgresql_cases": 7,
+    "redis_cases": 2,
+    "selectors": {
+      "postgres": [
+        "tests/integration/test_shared_ai_admission_postgres.py::SharedAIAdmissionPostgreSQLTests",
+        "tests/integration/test_durable_ai_evaluation_postgres.py::DurableAIEvaluationPostgreSQLTests::test_admission_replay_and_history_on_postgresql"
+      ],
+      "redis": [
+        "tests/integration/test_durable_ai_dispatch.py::DurableAIDispatchTests::test_actual_redis_outbox_carries_only_identity_and_completes_one_saved_run",
+        "tests/integration/test_fleet_t11_rq_recovery.py::FleetT11RqRecoveryTests::test_rq_stale_started_maintenance_allows_stable_id_redelivery"
+      ]
+    },
+    "terminal_receipt_sha256": "02563ECDFE57F6346B95A18692B40FA5DF0245AAD821D609E92206A37FB9E63A",
+    "postcheck_sha256": "CEAF10ABA0B5F2ACB230CFD7B27E580A224CBE9D57EF18A5DE4D80F53F62DD0A",
+    "cleanup": "Verified watchdog and three independent exact observations found no owned containers, volumes, or networks."
+  },
+  "scope": "Default-off durable workspace and provider concurrency/rate-window limits, migration-backed reservation, owner-only release, pre-dispatch expiry and retention of a dispatched owner's fence. Synthetic AI workload only.",
+  "remaining": "Shared monetary budget warnings/stops, reconciliation after a dispatched worker crash, and deployed provider execution remain outside this evidence."
+}

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T06:30:33Z",
+  "timestamp": "2026-12-13T07:58:56Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1080,13 +1080,14 @@
     },
     {
       "requirement_id": "MJ-REQ-083",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-03-source-quality-observations.json",
         "docs/evidence/2026-10-03-authoritative-source-values.json",
-        "docs/evidence/2026-10-03-application-link-evidence.json"
+        "docs/evidence/2026-10-03-application-link-evidence.json",
+        "docs/evidence/2026-12-13-mj-req-083-observed-quality-acceptance.json"
       ],
-      "note": "Durable source quality, authority-first canonical selection and candidate-bound public-feed link samples implemented; other ATS origin scope and full application-link usability acceptance remain incomplete.",
+      "note": "Verified seven source-quality dimensions and use in equal-authority duplicate value resolution, including persisted declared-link samples and explicit unknowns.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -2505,9 +2506,11 @@
     },
     {
       "requirement_id": "MJ-REQ-193",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-193-bulk-actions-acceptance.json"
+      ],
+      "note": "All five safe bulk actions and selected-item partial retry verified in the connected loopback fixture. An explicit enabled bulk submission policy path was not demonstrated.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
@@ -2550,11 +2553,12 @@
     },
     {
       "requirement_id": "MJ-REQ-197",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-10-08-application-review-ux.json"
+        "docs/evidence/2026-10-08-application-review-ux.json",
+        "docs/evidence/2026-12-13-mj-req-197-review-continue-acceptance.json"
       ],
-      "note": "A scoped connected review slice is locally verified: persisted missing-answer reasons route the exact question into selected-application review; changing saved answers clears prior application review, Answer Bank reuse consent and confidence; explicit renewed consent, confidence choice, profile-version protection, sensitive-answer restriction and durable readback are verified. Evidence docs/evidence/2026-10-08-application-review-ux.json. Issue #198 and MJ-REQ-197 remain PARTIAL; live ATS, separately named Continue workflow and hosted checks remain NOT_RUN.",
+      "note": "Verified literal review UX including reason, question, suggestion, confidence, edit, explicit Answer Bank consent, and Continue after fresh exact-revision validation. External submission OFF.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
