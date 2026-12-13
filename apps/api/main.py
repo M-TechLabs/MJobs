@@ -2521,7 +2521,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     def sensitive_answer_suggestion(profile_id: str, application_id: str,
                                     value: SensitiveAnswerSuggestionInput):
         from services.documents.sensitive_answer_policy import (
-            classify_sensitive_category,
+            matching_sensitive_categories,
             resolve_sensitive_answer,
         )
 
@@ -2529,7 +2529,11 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if application["profile_id"] != profile_id:
             raise NoResultFound("Application is not owned by this profile")
         profile = store.profile(profile_id)
-        category = classify_sensitive_category(value.question)
+        # A configured response is meaningful only when this question names
+        # one distinct sensitive category. The broader classifier used by
+        # safety gates remains conservative for compound questions.
+        categories = matching_sensitive_categories(value.question)
+        category = categories[0] if len(categories) == 1 else None
         category_keys = {
             "race_ethnicity": "RACE_ETHNICITY",
             "religion": "RELIGION",

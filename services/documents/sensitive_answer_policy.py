@@ -46,12 +46,16 @@ _CATEGORY_PATTERNS = (
 
 def classify_sensitive_category(question: object) -> str | None:
     """Classify recognized sensitive demographic wording; unknown text stays unknown."""
+    categories = matching_sensitive_categories(question)
+    return categories[0] if categories else None
+
+
+def matching_sensitive_categories(question: object) -> tuple[str, ...]:
+    """Return each recognized category once, in the established pattern order."""
     if not isinstance(question, str) or len(question) > MAX_QUESTION_LENGTH:
-        return None
-    for category, pattern in _CATEGORY_PATTERNS:
-        if pattern.search(question):
-            return category
-    return None
+        return ()
+    return tuple(category for category, pattern in _CATEGORY_PATTERNS
+                 if pattern.search(question))
 
 
 def _review_required(response: str = "") -> dict[str, object]:
