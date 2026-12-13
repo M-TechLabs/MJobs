@@ -12,6 +12,7 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from packages.domain.operation_mode import WorkspaceModeError
+from services.applications import browser_profile_metadata
 from services.applications.mock_adapter import (
     FixtureMockBrowserSession,
     apply_mock,
@@ -102,8 +103,8 @@ class MockFixtureContextBoundary295Tests(unittest.TestCase):
                    return_value=playwright), \
                 patch("services.applications.browser_profiles.browser_profile_path",
                       side_effect=AssertionError("private profile path must stay unused")) as profile_path, \
-                patch("services.applications.browser_profile_metadata.record_browser_profile_use") as profile_use, \
-                patch("services.applications.browser_profile_metadata.record_browser_profile_auth_required") as profile_auth:
+                patch.object(browser_profile_metadata, "record_browser_profile_use") as profile_use, \
+                patch.object(browser_profile_metadata, "record_browser_profile_auth_required") as profile_auth:
             with self.assertRaisesRegex(RuntimeError, "SYNTHETIC_NAVIGATION_STOP"):
                 apply_mock(self.store, self.application_id, self.origin, self.root,
                            submit=False, request_id=operation_id,
