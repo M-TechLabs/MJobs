@@ -1,5 +1,6 @@
 """Controlled real browser flow for the explicit local mock ATS provider."""
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import hashlib
 import math
 from pathlib import Path
@@ -40,6 +41,45 @@ from services.documents.answers import get_answer_confidence_policy, validate_an
 
 _DYNAMIC_QUESTION_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MAX_DYNAMIC_REQUIRED_FIELDS = 20
+FIXTURE_MOCK_SESSION_MAX_AGE = timedelta(minutes=2)
+
+
+@dataclass(frozen=True, slots=True)
+class FixtureMockBrowserSession:
+    """One-run permission to use an empty ephemeral context for a local fixture."""
+
+    operation_id: str
+    application_id: str
+    profile_id: str
+    origin: str
+    expires_at: datetime
+
+
+def _validate_fixture_mock_browser_session(session, store, application, route, client,
+                                           request_id):
+    if session is None:
+        return False
+    if type(session) is not FixtureMockBrowserSession:
+        raise ValueError("FIXTURE_MOCK_SESSION_INVALID")
+    store.assert_workspace_mode("FIXTURE")
+    now = datetime.now(timezone.utc)
+    expiry = session.expires_at
+    if (not isinstance(expiry, datetime) or expiry.tzinfo is None
+            or expiry.utcoffset() != timedelta(0)
+            or expiry <= now or expiry > now + FIXTURE_MOCK_SESSION_MAX_AGE):
+        raise ValueError("FIXTURE_MOCK_SESSION_EXPIRED_OR_UNBOUNDED")
+    origin = client.origin
+    parsed_origin = httpx.URL(origin)
+    if (parsed_origin.scheme != "http" or parsed_origin.host != "127.0.0.1"
+            or parsed_origin.port is None or parsed_origin.path not in ("", "/")
+            or parsed_origin.username or parsed_origin.password or session.origin != origin
+            or session.operation_id != request_id
+            or session.application_id != application["id"]
+            or session.profile_id != application["profile_id"]
+            or application["target"] != "MOCK" or route["provider"] != "mock-ats"
+            or not client.allowed(route["url"])):
+        raise ValueError("FIXTURE_MOCK_SESSION_SCOPE_MISMATCH")
+    return True
 
 
 def _playwright_action_timeout_ms(check, maximum_ms=10000):
@@ -527,7 +567,8 @@ def open_mock_authentication(store, application_id, attempt_id, mock_origin,
 
 
 def apply_mock(store, application_id, mock_origin, output_dir, submit=False, check=None,
-               debug_capture=False, request_id=None, expected_fingerprint=None):
+               debug_capture=False, request_id=None, expected_fingerprint=None, *,
+               fixture_browser_session=None):
     check = check or (lambda: None)
     if type(submit) is not bool:
         raise ValueError("Mock submission selection must be explicit boolean")
@@ -542,6 +583,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 m.documents.c.version == application["document_version"])).mappings())
         if application["target"] != "MOCK" or route["provider"] != "mock-ats" or not client.allowed(route["url"]):
             raise ValueError("This adapter supports only the configured local mock origin")
+        ephemeral_fixture_context = _validate_fixture_mock_browser_session(
+            fixture_browser_session, store, application, route, client, request_id)
         from services.applications.attempt_history import AttemptConflict
         from services.applications.owned_ats_execution import (
             execute_native,
@@ -550,6 +593,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             validate_native_receipt,
         )
         native = native_route(route, client.origin)
+        if ephemeral_fixture_context and native is not None:
+            raise ValueError("FIXTURE_MOCK_SESSION_NATIVE_ROUTE_UNSUPPORTED")
         if native is not None:
             store.assert_workspace_mode("FIXTURE")
             if native["provider"] == "ashby" and submit is True:
@@ -678,6 +723,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         attempt_id = reservation["id"]
         attempt_error = None
         page = None
+        browser = None
         browser_events = []
         browser_failure_handled = False
         active_step = None
@@ -766,16 +812,31 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     start_step=start_step, finish_step=finish_step,
                 )
             with sync_playwright() as playwright:
-                from services.applications.browser_profiles import browser_profile_path
-                browser_profile = browser_profile_path(root, initialize=True)
-                context = playwright.chromium.launch_persistent_context(str(browser_profile), headless=True,
-                    args=["--disable-gpu"], timeout=_playwright_action_timeout_ms(check, 15000))
+                browser_profile = None
+                if ephemeral_fixture_context:
+                    browser = playwright.chromium.launch(
+                        headless=True, args=["--disable-gpu"],
+                        timeout=_playwright_action_timeout_ms(check, 15000))
+                    try:
+                        context = browser.new_context(service_workers="block")
+                    except BaseException:
+                        try:
+                            browser.close()
+                        except Exception:
+                            pass
+                        raise
+                else:
+                    from services.applications.browser_profiles import browser_profile_path
+                    browser_profile = browser_profile_path(root, initialize=True)
+                    context = playwright.chromium.launch_persistent_context(str(browser_profile), headless=True,
+                        args=["--disable-gpu"], timeout=_playwright_action_timeout_ms(check, 15000))
                 try:
-                    from services.applications.browser_profile_metadata import (
-                        record_browser_profile_auth_required, record_browser_profile_use,
-                    )
-                    record_browser_profile_use(
-                        root, browser_profile, provider=route["provider"], site=client.origin)
+                    if browser_profile is not None:
+                        from services.applications.browser_profile_metadata import (
+                            record_browser_profile_auth_required, record_browser_profile_use,
+                        )
+                        record_browser_profile_use(
+                            root, browser_profile, provider=route["provider"], site=client.origin)
                     context.route("**/*", lambda route: route.continue_() if client.allowed(route.request.url) else route.abort())
                     page = context.new_page()
                     if debug_capture:
@@ -796,8 +857,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     if auth_required_detected:
                         store.transition(application_id, ["FILLING"], "AUTH_REQUIRED",
                                          "AUTH_REQUIRED")
-                        record_browser_profile_auth_required(
-                            root, browser_profile, provider=route["provider"], site=client.origin)
+                        if browser_profile is not None:
+                            record_browser_profile_auth_required(
+                                root, browser_profile, provider=route["provider"], site=client.origin)
                         return store.application(application_id)
                     if intervention_detected:
                         store.transition(application_id, ["FILLING"], "USER_INTERVENTION_REQUIRED", "CHALLENGE_DETECTED")
@@ -970,7 +1032,11 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     handle_browser_failure(error)
                     raise
                 finally:
-                    context.close()
+                    try:
+                        context.close()
+                    finally:
+                        if browser is not None:
+                            browser.close()
         except Exception as error:
             attempt_error = error
             if not browser_failure_handled:
