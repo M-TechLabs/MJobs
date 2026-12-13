@@ -16,6 +16,7 @@ from sqlalchemy.orm.exc import NoResultFound
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
+from services.applications.browser_profiles import BrowserProfileUnsafe
 
 STARTED = "APPLICATION_ATTEMPT_STARTED_V1"
 FINISHED = "APPLICATION_ATTEMPT_FINISHED_V1"
@@ -308,6 +309,8 @@ def failure_code(error):
     timeout_code = timeout_failure_code(error)
     if timeout_code is not None:
         return timeout_code
+    if isinstance(error, BrowserProfileUnsafe):
+        return error.code
     return {"OperationCancelled": "OPERATION_CANCELLED",
             "OperationTimedOut": "OPERATION_TIMEOUT",
             "UploadIntegrityError": "UPLOAD_INTEGRITY_FAILED"}.get(type(error).__name__,
