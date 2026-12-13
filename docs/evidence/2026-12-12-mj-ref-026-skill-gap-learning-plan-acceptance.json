@@ -85,7 +85,7 @@
     "typecheck_and_build": "PASS on 77f3e1eb; product blobs match tested source, and later test-only change was navigation/cleanup.",
     "postmerge_unit": "PASS, 28 tests plus 26 subtests on protected main JUnit SHA-256 474C46C353FAD7918A9A697F27263AA41697E6CB181BF18FD59842F24ECC56CB; selectors included heatmap, unknowns, evidence pairs, plan API, and seven-task settings acceptance.",
     "historical_full_windows": {
-      "result": "PARTIAL",
+      "result": "FAIL",
       "tests_passed": 9059,
       "tests_skipped": 60,
       "subtests_passed": 7954,
