@@ -352,6 +352,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
     careers_url = str(homepage.url) if careers is not None else ""
     structured_fallback = None
     thin_fallback = None
+    inspected_career_urls = {str(homepage.url)}
     if careers is None:
         if _career_page_is_corroborated(homepage, fixture, homepage_url=homepage.url,
                                         company_name=resolved.get("name")):
@@ -362,6 +363,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         if careers is not None:
             break
         check()
+        inspected_career_urls.add(str(linked_url))
         try:
             linked_page = bounded_get(client, linked_url, str(homepage.url))
         except (httpx.HTTPStatusError, PublicHTTPStatusError) as error:
@@ -369,6 +371,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             if status not in {404, 410}:
                 raise
             continue
+        inspected_career_urls.update((str(linked_url), str(linked_page.url)))
         if _career_page_is_corroborated(
                 linked_page, fixture, homepage_url=homepage.url,
                 native_apply_proof=native_apply_proof):
@@ -382,32 +385,40 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             # Preserve a fetched thin page for the existing review outcome if no
             # stronger source or structured fallback is found.
             thin_fallback = (linked_url, linked_page)
-    if careers is None:
-        fallback = structured_fallback or thin_fallback
-        if fallback is not None:
-            careers_url, careers = fallback
     # A linked careers page remains authoritative when its content exposes an ATS or
-    # supported public feed. If it is absent or too thin to identify either, inspect
-    # a small same-origin sitemap chain before trying low-confidence common routes.
-    if careers is None or not _career_page_is_corroborated(careers, fixture, homepage_url=homepage.url,
-                                                            company_name=resolved.get("name")):
+    # supported public feed. Preserve any structured HTML result as a fallback
+    # while the ordinary bounded sitemap and common-route probes look for a
+    # stronger supported endpoint.
+    if careers is None:
         sitemap_candidates = _sitemap_career_candidates(homepage, client, check)
         for sitemap_candidate in sitemap_candidates:
+            if sitemap_candidate in inspected_career_urls:
+                continue
             check()
+            inspected_career_urls.add(str(sitemap_candidate))
             try:
                 candidate_page = bounded_get(client, sitemap_candidate, str(homepage.url))
             except (httpx.HTTPError, ValueError, PublicFetchError):
                 continue
-            if _career_page_is_corroborated(candidate_page, fixture, homepage_url=homepage.url,
-                                            company_name=resolved.get("name")):
+            inspected_career_urls.update((str(sitemap_candidate), str(candidate_page.url)))
+            if _career_page_is_corroborated(candidate_page, fixture, homepage_url=homepage.url):
                 careers_url, careers = str(candidate_page.url), candidate_page
                 break
-    if careers is None or not _career_page_is_corroborated(careers, fixture, homepage_url=homepage.url,
-                                                            company_name=resolved.get("name")):
+            if _career_page_is_corroborated(candidate_page, fixture, homepage_url=homepage.url,
+                                            company_name=resolved.get("name")):
+                if structured_fallback is None:
+                    structured_fallback = (str(candidate_page.url), candidate_page)
+            elif thin_fallback is None:
+                thin_fallback = (str(candidate_page.url), candidate_page)
+    if careers is None:
         # Guesses are low-confidence probes only. A guessed route is accepted only
-        # after its fetched content exposes a supported ATS integration.
+        # after its fetched content exposes a supported ATS/feed or as the retained
+        # structured HTML fallback after every bounded candidate has been checked.
         for guessed_url in common_career_routes(str(homepage.url)):
+            if guessed_url in inspected_career_urls:
+                continue
             check()
+            inspected_career_urls.add(str(guessed_url))
             try:
                 guessed_page = bounded_get(client, guessed_url, str(homepage.url))
             except (httpx.HTTPStatusError, PublicHTTPStatusError) as error:
@@ -415,10 +426,20 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 if status == 404:
                     continue
                 raise
-            if _career_page_is_corroborated(guessed_page, fixture, homepage_url=homepage.url,
-                                            company_name=resolved.get("name")):
+            inspected_career_urls.update((str(guessed_url), str(guessed_page.url)))
+            if _career_page_is_corroborated(guessed_page, fixture, homepage_url=homepage.url):
                 careers_url, careers = str(guessed_page.url), guessed_page
                 break
+            if _career_page_is_corroborated(guessed_page, fixture, homepage_url=homepage.url,
+                                            company_name=resolved.get("name")):
+                if structured_fallback is None:
+                    structured_fallback = (str(guessed_page.url), guessed_page)
+            elif thin_fallback is None:
+                thin_fallback = (str(guessed_page.url), guessed_page)
+    if careers is None:
+        fallback = structured_fallback or thin_fallback
+        if fallback is not None:
+            careers_url, careers = fallback
     if careers is None:
         provenance = _search_provenance(candidate, search_provider, search_context, rejected_search_candidates,
                                         attempted=search_attempted)

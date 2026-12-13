@@ -337,7 +337,7 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
             verified.engine.dispose()
         self.assertTrue(all(urlsplit(url).scheme == 'https' and
                             urlsplit(url).hostname == 'employer.example' for url in seen))
-        self.assertFalse(any(urlsplit(url).path.startswith('/jobs/') for url in seen))
+        self.assertFalse(any(urlsplit(url).path in {'/jobs/role-1', '/jobs/role-2'} for url in seen))
 
     def test_structured_html_rejects_detail_only_posting_without_application_route(self):
         candidate = dict(self.candidate, reason='USER_ADDED_COMPANY')
@@ -426,6 +426,66 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
         self.assertEqual(self.store.count('canonical_jobs'), 0)
         self.assertTrue(all(urlsplit(url).scheme == 'https' and
                             urlsplit(url).hostname == 'employer.example' for url in seen))
+
+    def test_sitemap_feed_precedes_inline_structured_html_fallback(self):
+        candidate = dict(self.candidate, reason='USER_ADDED_COMPANY')
+        resolved = resolve_public_company(self.store, candidate)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                'id': resolved['company_id'], 'name': 'Example Systems', 'domain': '',
+            })
+        record_company_domain(self.store, resolved['company_id'], 'employer.example',
+                              'VERIFIED_EXISTING_DOMAIN', ['synthetic independent employer proof'])
+        posting = {
+            '@context': 'https://schema.org', '@type': 'JobPosting',
+            'identifier': {'@type': 'PropertyValue', 'value': 'inline-role'},
+            'title': 'Inline Engineer', 'url': 'https://employer.example/roles/inline-role',
+            'potentialAction': {'@type': 'ApplyAction',
+                                'target': 'https://employer.example/apply/inline-role'},
+            'hiringOrganization': {'@type': 'Organization', 'name': 'Example Systems',
+                                   'url': 'https://employer.example/'},
+        }
+        pages = {
+            '/robots.txt': 'User-agent: *\nAllow: /',
+            '/': ('<html><title>Careers at Example Systems</title><h1>Open jobs</h1>'
+                 '<link rel="sitemap" href="/sitemap.xml">'
+                 '<script type="application/ld+json">' + json.dumps(posting) + '</script></html>'),
+            '/sitemap.xml': ('<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                             '<url><loc>https://employer.example/careers/jobs</loc></url></urlset>'),
+            '/careers/jobs': ('<html><title>Jobs</title><h1>Open jobs</h1>'
+                              '<link rel="alternate" type="application/feed+json" href="/jobs.json"></html>'),
+            '/jobs.json': json.dumps({'version': 'https://jsonfeed.org/version/1.1', 'items': [{
+                'id': 'sitemap-role', 'title': 'Sitemap Engineer',
+                'url': 'https://employer.example/roles/sitemap-role', 'content_text': 'Sitemap job',
+            }]}),
+        }
+        seen = []
+
+        def fetch(_client, url, _deadline):
+            seen.append(url)
+            request = httpx.Request('GET', url)
+            body = pages.get(request.url.path)
+            if body is None:
+                return httpx.Response(404, request=request)
+            content_type = ('application/json' if request.url.path.endswith('.json') else
+                            'application/xml' if request.url.path.endswith('.xml') else 'text/html; charset=utf-8')
+            return httpx.Response(200, text=body, headers={'content-type': content_type}, request=request)
+
+        queued = queue_company_discovery(self.store, candidate, 'USER_ADDED_COMPANY',
+                                         profile_id='fixture', public=True)
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', fetch):
+            result = execute_operation(queued['operation_id'])
+        self.assertEqual(result['status'], 'COMPLETED', result)
+        with self.store.engine.connect() as connection:
+            source = connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == resolved['company_id'])).mappings().one()
+            jobs = connection.execute(select(m.jobs.c.title)).all()
+        self.assertEqual(source['provider'], 'json_feed')
+        self.assertEqual(source['endpoint'], 'https://employer.example/jobs.json')
+        self.assertEqual({job[0] for job in jobs}, {'Sitemap Engineer'})
+        self.assertIn('https://employer.example/sitemap.xml', seen)
+        self.assertIn('https://employer.example/careers/jobs', seen)
+        self.assertNotIn('https://employer.example/roles/inline-role', seen)
 
     def test_supported_linked_feed_precedes_homepage_structured_html_fallback(self):
         candidate = dict(self.candidate, reason='USER_ADDED_COMPANY')
