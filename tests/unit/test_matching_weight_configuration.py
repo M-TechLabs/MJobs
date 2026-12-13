@@ -75,6 +75,11 @@ class MatchWeightConfigurationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_weights({"title": float("inf")})
 
+    def test_validate_weights_rejects_unknown_dimensions(self):
+        # A misspelled dimension must not silently fall back to defaults.
+        with self.assertRaises(ValueError):
+            validate_weights({"tiitle": 100.0})
+
     def test_to_component_dimension_weights_mapping(self):
         model = WeightModel(
             title=20.0,

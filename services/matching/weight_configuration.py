@@ -166,6 +166,10 @@ def validate_weights(weights: Mapping[str, Any]) -> dict[str, float]:
     if not isinstance(weights, Mapping):
         raise ValueError("Weights must be a mapping")
 
+    for dimension in weights.keys():
+        if dimension not in CONFIGURABLE_DIMENSIONS:
+            raise ValueError("Weights contain unknown dimensions")
+
     result: dict[str, float] = {}
     for dim in CONFIGURABLE_DIMENSIONS:
         if dim not in weights:
