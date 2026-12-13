@@ -25,6 +25,8 @@ class CollectionContract:
             raise ValueError("Collection tail key must be a non-empty string")
         if self.expected_tail is not None and self.tail_key is None:
             raise ValueError("An expected tail requires a tail key")
+        if self.expected_tail is not None and type(self.expected_tail) not in (str, int):
+            raise ValueError("Expected collection tail must be a string or integer")
         if not isinstance(self.required_item_fields, tuple) or any(
                 not isinstance(key, str) or not key for key in self.required_item_fields):
             raise ValueError("Required collection fields must be a tuple of non-empty strings")
@@ -73,7 +75,9 @@ def validate_collection_output(output: object, contract: CollectionContract) -> 
 
     tail_matches = None
     if contract.expected_tail is not None:
-        tail_matches = items[-1].get(contract.tail_key) == contract.expected_tail
+        observed_tail = items[-1].get(contract.tail_key)
+        tail_matches = (type(observed_tail) is type(contract.expected_tail)
+                        and observed_tail == contract.expected_tail)
         if not tail_matches:
             return CollectionValidation("TAIL_MISMATCH", observed_count, False)
     elif contract.tail_key is not None and contract.tail_key not in items[-1]:
