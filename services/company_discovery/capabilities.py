@@ -17,7 +17,8 @@ def feed_capabilities(strategy):
     if not isinstance(strategy, str):
         return UNSUPPORTED
     declared = {"RSS": CollectionStrategy.FEED, "FEED": CollectionStrategy.FEED,
-                "PUBLIC_JSON": CollectionStrategy.PUBLIC_JSON}.get(strategy)
+                "PUBLIC_JSON": CollectionStrategy.PUBLIC_JSON,
+                "PUBLIC_HTML": CollectionStrategy.PUBLIC_HTML}.get(strategy)
     return SourceCapabilities(declared, FEED_FEATURES) if declared else UNSUPPORTED
 
 
@@ -52,6 +53,9 @@ def company_source_capabilities(source, collector=None):
                 or source.get("collection_strategy") != declaration.strategy.value):
             return UNSUPPORTED
         return declaration
+    if source.get("provider") == "structured_html":
+        return (feed_capabilities("PUBLIC_HTML")
+                if source.get("collection_strategy") == "PUBLIC_HTML" else UNSUPPORTED)
     if source.get("provider") in {"rss", "json_feed"}:
         # Legacy imports can have a distinct tenant or an RSS-labelled JSON feed.
         # Monitoring eligibility remains a separate, stricter admission decision.

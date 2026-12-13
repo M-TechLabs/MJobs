@@ -13,13 +13,16 @@ from packages.persistence.store import identity, now, upsert
 from services.company_discovery.monitoring_policy import MonitoringPolicy, next_due
 from services.company_discovery.source_learning import source_schedule_learning
 from services.company_discovery.domains import VERIFIED_METHODS
-from services.company_discovery.endpoints import machine_readable_job_endpoints, parse_public_job_feed
+from services.company_discovery.endpoints import (
+    machine_readable_job_endpoints, parse_public_job_feed, parse_structured_html_jobs,
+)
 from services.company_discovery.public_client import PublicCompanyClient, PublicFetchError, HTTPStatusError
 from services.company_discovery.public_resolution import resolve_public_company
 from services.company_discovery.requests import _website
 from services.company_discovery.sources import _url
 from workers.dispatch import enqueue_operation
 from workers.operations import OperationCancelled, timeout
+from services.ats_detection.detector import detect_ats
 
 
 FIELDS = ('company_id', 'provider', 'tenant', 'endpoint', 'career_url', 'collection_strategy', 'collector_source_id')
@@ -37,7 +40,9 @@ def source_version(source):
 
 def supported_source(source):
     return (not source['collector_source_id'] and source['tenant'] == source['company_id']
-            and (source['provider'], source['collection_strategy']) in {('rss', 'RSS'), ('json_feed', 'PUBLIC_JSON')})
+            and (source['provider'], source['collection_strategy']) in {
+                ('rss', 'RSS'), ('json_feed', 'PUBLIC_JSON'), ('structured_html', 'PUBLIC_HTML')}
+            and (source['provider'] != 'structured_html' or source['endpoint'] == source['career_url']))
 
 
 def _instant(value):
@@ -578,18 +583,39 @@ def refresh_company_source(store, operation, check=None):
             careers = client.get(source['career_url'])
             if _url(str(careers.url), 'CAREER_URL') != source['career_url']:
                 raise PublicFetchError('MONITOR_CAREER_URL_CHANGED')
-            feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
-            if not any(_url(feed['url'], 'ENDPOINT') == source['endpoint'] and
-                       feed['strategy'] == source['collection_strategy'] for feed in feeds):
-                raise PublicFetchError('MONITOR_FEED_CHANGED')
-            feed_attempted = True
-            response = client.get(source['endpoint'])
-            available = True
-            if _url(str(response.url), 'ENDPOINT') != source['endpoint']:
-                raise PublicFetchError('MONITOR_FEED_CHANGED')
-            items = parse_public_job_feed(response.text, source['collection_strategy'])
-            from services.company_discovery.application_links import sample_feed_links
-            reports = sample_feed_links(items, source['collection_strategy'], source['endpoint'], client, check=authorized)
+            if source['collection_strategy'] == 'PUBLIC_HTML':
+                if source['endpoint'] != source['career_url']:
+                    raise PublicFetchError('MONITOR_FEED_CHANGED')
+                feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
+                detected = detect_ats(str(careers.url), careers.text,
+                    redirect_chain=[str(response.url) for response in getattr(careers, 'history', ())])
+                # A newly appeared higher-precedence endpoint or conflicting ATS
+                # never silently retargets an existing monitored source.
+                if feeds or detected.status != 'NO_MATCH':
+                    raise PublicFetchError('MONITOR_FEED_CHANGED')
+                feed_attempted = True
+                media_type = (careers.headers.get('content-type') or '').split(';', 1)[0].strip().casefold()
+                if media_type not in {'text/html', 'application/xhtml+xml'}:
+                    raise PublicFetchError('COMPANY_STRUCTURED_HTML_MEDIA_TYPE_INVALID')
+                with store.engine.connect() as c:
+                    company_name = c.execute(select(m.companies.c.name).where(
+                        m.companies.c.id == source['company_id'])).scalar_one_or_none()
+                items = parse_structured_html_jobs(careers.text, str(careers.url), company_name)
+                available = True
+                reports = None
+            else:
+                feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
+                if not any(_url(feed['url'], 'ENDPOINT') == source['endpoint'] and
+                           feed['strategy'] == source['collection_strategy'] for feed in feeds):
+                    raise PublicFetchError('MONITOR_FEED_CHANGED')
+                feed_attempted = True
+                response = client.get(source['endpoint'])
+                available = True
+                if _url(str(response.url), 'ENDPOINT') != source['endpoint']:
+                    raise PublicFetchError('MONITOR_FEED_CHANGED')
+                items = parse_public_job_feed(response.text, source['collection_strategy'])
+                from services.company_discovery.application_links import sample_feed_links
+                reports = sample_feed_links(items, source['collection_strategy'], source['endpoint'], client, check=authorized)
         profiles = params['profile_ids']
         if not params.get('manual'):
             with store.engine.connect() as c:
@@ -630,7 +656,9 @@ def refresh_company_source(store, operation, check=None):
         imported = True
     except Exception as failure:
         code = failure.code if isinstance(failure, PublicFetchError) else str(failure) if isinstance(failure, ValueError) and str(failure).isidentifier() else type(failure).__name__
-        structural = code in {'MONITOR_FEED_CHANGED', 'MONITOR_CAREER_URL_CHANGED', 'COMPANY_JOB_FEED_INVALID', 'COMPANY_JOB_FEED_STRATEGY_INVALID', 'REDIRECT_BLOCKED'} or isinstance(failure, HTTPStatusError) and failure.status_code in {404,410}
+        structural = (code in {'MONITOR_FEED_CHANGED', 'MONITOR_CAREER_URL_CHANGED', 'COMPANY_JOB_FEED_INVALID', 'COMPANY_JOB_FEED_STRATEGY_INVALID', 'REDIRECT_BLOCKED'}
+                      or code.startswith('COMPANY_STRUCTURED_HTML_')
+                      or isinstance(failure, HTTPStatusError) and failure.status_code in {404,410})
         retryable = (isinstance(failure, HTTPStatusError) and failure.status_code >= 500) or code in {
             'NETWORK_FAILED', 'TRANSPORT_TRANSIENT', 'FETCH_DEADLINE',
             'DNS_TIMEOUT', 'DNS_FAILED', 'DNS_BUSY', 'DNS_EMPTY',
