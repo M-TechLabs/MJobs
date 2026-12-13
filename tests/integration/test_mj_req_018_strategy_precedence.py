@@ -1,0 +1,322 @@
+"""MJ-REQ-018 (#19): source collection strategy precedence and no-browser proof.
+
+Exercises normal ``collect_source`` and ``discover_company_source`` paths using
+only temporary SQLite stores, strict offline mock transports, and fail-closed
+browser construction guards.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+import json
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+from xml.etree import ElementTree
+
+import httpx
+import pytest
+from sqlalchemy import insert, select
+
+from packages.persistence import models as m
+from packages.persistence.store import Store, identity
+from services.company_discovery.flywheel import discover_company_source
+from services.company_discovery.public_client import HTTPStatusError, PublicCompanyClient
+from services.company_discovery.sources import list_company_job_sources
+from services.discovery.sources.collect import (
+    SourceCollectionContractError,
+    collect_source,
+    configure_source,
+)
+from services.discovery.sources.contract import (
+    CollectionStrategy,
+    SourceCapabilities,
+    SourceCapability,
+)
+from tests.integration.test_greenhouse import RAW as GREENHOUSE_RAW
+from tests.integration.test_spine import PROFILE
+from tests.unit.test_source_adapter_contract_sustain_223 import FIXTURES
+
+
+def _fixture_store(tmp_path, name: str, *, mode: str = "FIXTURE") -> Store:
+    store = Store(f"sqlite:///{(tmp_path / name).as_posix()}")
+    store.migrate()
+    store.bind_workspace_mode(mode)
+    store.save_profile(PROFILE)
+    return store
+
+
+def _forbid_browser(monkeypatch):
+    def _fail(*_args, **_kwargs):
+        raise AssertionError("BrowserCollection must not be constructed for clean structured endpoints")
+
+    monkeypatch.setattr("services.discovery.sources.browser.BrowserCollection", _fail)
+    monkeypatch.setattr("services.discovery.sources.registry._browser_factory", _fail)
+
+
+def _structured_transport(provider: str, *, tenant: str = "example") -> httpx.MockTransport:
+    def _respond(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.url.scheme == "https"
+        if provider == "greenhouse":
+            row = deepcopy(GREENHOUSE_RAW)
+            row.update(
+                id=1801,
+                title="Platform Engineer",
+                absolute_url=f"https://boards.greenhouse.io/{tenant}/jobs/1801",
+            )
+            return httpx.Response(200, json={"jobs": [row]})
+        if provider == "wwr":
+            root = ElementTree.Element("rss", version="2.0")
+            channel = ElementTree.SubElement(root, "channel")
+            item = ElementTree.fromstring(FIXTURES["wwr"]["rss"]).find("./channel/item")
+            assert item is not None
+            item.find("description").text = "<p>Build Python services with SQL.</p>"
+            for tag in ("guid", "link"):
+                item.find(tag).text = "https://weworkremotely.com/remote-jobs/example-python-engineer-1801"
+            channel.append(item)
+            return httpx.Response(
+                200,
+                content=ElementTree.tostring(root),
+                headers={"content-type": "application/rss+xml"},
+            )
+        if provider == "remotive":
+            row = deepcopy(FIXTURES["remotive"]["raw"])
+            row.update(
+                id=1801,
+                url="https://remotive.com/remote-jobs/software-dev/python-engineer-1801",
+                description="<p>Build Python services with SQL.</p>",
+            )
+            return httpx.Response(200, json={"jobs": [row]})
+        raise AssertionError(f"unexpected provider {provider!r}")
+
+    return httpx.MockTransport(_respond)
+
+
+@pytest.mark.parametrize(
+    ("provider", "tenant", "expected_strategy"),
+    [
+        ("greenhouse", "example", CollectionStrategy.API),
+        ("wwr", "default", CollectionStrategy.FEED),
+        ("remotive", "default", CollectionStrategy.PUBLIC_JSON),
+    ],
+)
+def test_structured_collection_path_completes_without_browser_construction(
+    tmp_path, monkeypatch, provider, tenant, expected_strategy
+):
+    _forbid_browser(monkeypatch)
+    store = _fixture_store(tmp_path, f"collect-{provider}.db")
+    try:
+        source_id = configure_source(store, tenant, provider=provider)
+        result = collect_source(
+            store,
+            source_id,
+            "fixture",
+            refresh_matches=False,
+            transport=_structured_transport(provider),
+        )
+        assert (result["jobs_seen"], result["rejected"]) == (1, 0)
+        assert store.count("canonical_jobs") == 1
+        assert store.count("job_postings") == 1
+        with store.engine.connect() as connection:
+            policy = connection.execute(
+                select(m.job_sources).where(m.job_sources.c.id == source_id)
+            ).mappings().one()
+            observation = connection.execute(
+                select(m.source_quality_observations)
+            ).mappings().one()
+        assert policy["strategy"] == expected_strategy.value
+        assert policy["health_status"] == "HEALTHY"
+        assert observation["available"] is True
+        assert observation["accepted"] == 1
+    finally:
+        store.engine.dispose()
+
+
+def test_browser_strategy_requires_browser_contract_unlike_structured_endpoints(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv(
+        "MJOBS_BROWSER_COLLECTION_ORIGINS",
+        json.dumps({"example": "https://employer.example"}),
+    )
+    store = _fixture_store(tmp_path, "collect-browser-contract.db")
+    try:
+        source_id = configure_source(store, "example", provider="browser")
+        with pytest.raises(SourceCollectionContractError) as raised:
+            collect_source(store, source_id, "fixture", refresh_matches=False)
+        assert raised.value.stop_reason == "PAGE_BUDGET_REQUIRED"
+        assert store.count("job_postings") == 0
+    finally:
+        store.engine.dispose()
+
+
+class _OfflinePublicClient(PublicCompanyClient):
+    fixture_only = False
+    bounded_redirects = True
+
+    def __init__(self, pages: dict[str, str], statuses: dict[str, int] | None = None):
+        self.pages = pages
+        self.statuses = dict(statuses or {})
+        self.requests: list[str] = []
+
+    def allowed(self, url: str) -> bool:
+        parsed = urlsplit(url)
+        return (parsed.scheme, parsed.netloc) == ("https", "employer.example")
+
+    def get(self, url: str):
+        self.requests.append(url)
+        if url in self.statuses:
+            raise HTTPStatusError(self.statuses[url], final_url=url)
+        if url not in self.pages:
+            raise HTTPStatusError(404, final_url=url)
+        return SimpleNamespace(url=url, text=self.pages[url])
+
+
+def test_discovery_prefers_official_ats_api_over_advertised_feeds_without_browser(
+    tmp_path, monkeypatch
+):
+    _forbid_browser(monkeypatch)
+    store = _fixture_store(tmp_path, "discover-api-precedence.db", mode="PERSONAL")
+    origin = "https://employer.example"
+    try:
+        company_id = identity("company", "employer-example")
+        with store.engine.begin() as connection:
+            connection.execute(insert(m.companies).values(
+                id=company_id,
+                name="Employer Example",
+                domain="employer.example",
+            ))
+            connection.execute(insert(m.company_domains).values(
+                id=identity("company_domain", company_id, "employer.example"),
+                company_id=company_id,
+                domain="employer.example",
+                confidence=0.99,
+                verified=True,
+                verification_method="VERIFIED_EXISTING_DOMAIN",
+                first_seen_at="2026-12-12T00:00:00Z",
+                last_verified_at="2026-12-12T00:00:00Z",
+                evidence=["synthetic:verified-domain"],
+            ))
+        client = _OfflinePublicClient({
+            f"{origin}/": '<html><body><a href="/careers">Careers</a></body></html>',
+            f"{origin}/careers": (
+                "<html><head>"
+                '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+                '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+                "</head><body>"
+                '<script src="https://boards.greenhouse.io/embed/job_board/js?for=employerex"></script>'
+                "</body></html>"
+            ),
+        })
+        real_collect = collect_source
+
+        def _offline_collect(s, sid, pid, pv=None, *, check=None, transport=None, **kwargs):
+            return real_collect(
+                s,
+                sid,
+                pid,
+                pv,
+                check=check,
+                transport=transport or _structured_transport("greenhouse", tenant="employerex"),
+                **kwargs,
+            )
+
+        monkeypatch.setattr("services.discovery.sources.collect.collect_source", _offline_collect)
+        result = discover_company_source(
+            store,
+            {"company_name": "Employer Example", "company_website": f"{origin}/"},
+            client,
+            profile_id=PROFILE["id"],
+        )
+        assert result["provider"] == "greenhouse"
+        sources = list_company_job_sources(store, result["company"]["company_id"])
+        assert len(sources) == 1
+        assert sources[0]["provider"] == "greenhouse"
+        assert sources[0]["collection_strategy"] == "API"
+        assert store.count("job_postings") == 1
+        assert client.requests == [f"{origin}/", f"{origin}/careers"]
+    finally:
+        store.engine.dispose()
+
+
+def test_discovery_prefers_public_json_over_atom_and_falls_back_stably_without_browser(
+    tmp_path, monkeypatch
+):
+    _forbid_browser(monkeypatch)
+    origin = "https://employer.example"
+    careers_html = (
+        "<html><head>"
+        '<link rel="alternate" type="application/atom+xml" href="/jobs.atom">'
+        '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+        "</head><body><h1>Careers</h1></body></html>"
+    )
+    json_body = json.dumps({
+        "version": "https://jsonfeed.org/version/1.1",
+        "items": [{
+            "id": "json-1",
+            "title": "Systems Engineer",
+            "url": f"{origin}/jobs/json-1",
+            "content_text": "Build resilient distributed services.",
+        }],
+    })
+    atom_body = (
+        '<feed xmlns="http://www.w3.org/2005/Atom">'
+        "<title>Employer Example Jobs</title>"
+        "<entry>"
+        "<id>atom-1</id>"
+        "<title>Platform Engineer</title>"
+        f'<link rel="alternate" href="{origin}/jobs/atom-1"/>'
+        "<summary>Python and SQL infrastructure.</summary>"
+        "</entry>"
+        "</feed>"
+    )
+    pages = {
+        f"{origin}/": '<html><body><a href="/careers">Careers</a></body></html>',
+        f"{origin}/careers": careers_html,
+        f"{origin}/jobs.json": json_body,
+        f"{origin}/jobs.atom": atom_body,
+    }
+
+    primary_store = _fixture_store(tmp_path, "discover-json-first.db")
+    try:
+        primary_client = _OfflinePublicClient(pages)
+        primary = discover_company_source(
+            primary_store,
+            {"company_name": "Employer Example", "company_website": f"{origin}/"},
+            primary_client,
+            profile_id=PROFILE["id"],
+        )
+        assert primary["endpoint"] == f"{origin}/jobs.json"
+        sources = list_company_job_sources(primary_store, primary["company"]["company_id"])
+        primary_source = next(row for row in sources if row["endpoint"] == f"{origin}/jobs.json")
+        assert primary_source["collection_strategy"] == "PUBLIC_JSON"
+        assert primary_client.requests == [
+            f"{origin}/",
+            f"{origin}/careers",
+            f"{origin}/jobs.json",
+            f"{origin}/jobs/json-1",
+            f"{origin}/jobs.atom",
+            f"{origin}/jobs/atom-1",
+        ]
+    finally:
+        primary_store.engine.dispose()
+
+    fallback_store = _fixture_store(tmp_path, "discover-atom-fallback.db")
+    try:
+        fallback_client = _OfflinePublicClient(pages, statuses={f"{origin}/jobs.json": 404})
+        fallback = discover_company_source(
+            fallback_store,
+            {"company_name": "Employer Example", "company_website": f"{origin}/"},
+            fallback_client,
+            profile_id=PROFILE["id"],
+        )
+        assert fallback["endpoint"] == f"{origin}/jobs.atom"
+        fallback_sources = list_company_job_sources(fallback_store, fallback["company"]["company_id"])
+        assert len(fallback_sources) == 1
+        assert fallback_sources[0]["collection_strategy"] == "RSS"
+        assert fallback["jobs_imported"] == 1
+        assert fallback["feed_errors"] == [
+            {"feed_index": 1, "strategy": "PUBLIC_JSON", "error_code": "HTTP_STATUS_ERROR"}
+        ]
+        assert fallback_store.count("job_postings") == 1
+    finally:
+        fallback_store.engine.dispose()
