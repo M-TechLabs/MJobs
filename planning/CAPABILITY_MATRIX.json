@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T20:39:03Z",
+  "timestamp": "2026-12-13T20:53:22Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1075,9 +1075,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-10-02-company-source-confidence-and-view.json",
-        "docs/evidence/2026-12-13-protected-local-continuation.json"
+        "docs/evidence/2026-12-13-protected-local-continuation.json",
+        "docs/evidence/2026-12-13-protected-local-workflow-evidence.json"
       ],
-      "note": "PARTIAL: responsive Companies/Sources view, pin/enable/watch controls and evidence are browser-tested. Run Now, Rediscover, Verify, Edit and next-check scheduling remain explicitly unavailable.\n\n2026-12-13. Protected PR #1395 verified a bounded scope. Cadence Edit focuses the eligible existing interval editor. Its draft uses the current source and monitor revision. The mounted test verifies the exact guarded update and durable readback after reload. Manual Rediscover and Verify still lack a corresponding supported user action.",
+      "note": "PARTIAL: responsive Companies/Sources view, pin/enable/watch controls and evidence are browser-tested. Run Now, Rediscover, Verify, Edit and next-check scheduling remain explicitly unavailable.\n\n2026-12-13. Protected PR #1395 verified a bounded scope. Cadence Edit focuses the eligible existing interval editor. Its draft uses the current source and monitor revision. The mounted test verifies the exact guarded update and durable readback after reload. Manual Rediscover and Verify still lack a corresponding supported user action.\n\n2026-12-13 protected PR #1413. Manual Rediscover queues the selected workspace profile's authorized monitored source with exact source and monitor revision, durable replay, cooldown and pending approval checks. The mounted control and worker preserve the existing source. The separate explicit Verify action and generic source editing remain open.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -2955,9 +2956,10 @@
         "docs/evidence/2026-12-13-verified-lever-controlled-adapter.json",
         "docs/evidence/2026-12-13-verified-mock-attempt-admission.json",
         "docs/evidence/2026-12-13-mj-req-224-owned-ashby-dry-run.json",
-        "docs/evidence/2026-12-13-mj-req-224-recruitee-validation.json"
+        "docs/evidence/2026-12-13-mj-req-224-recruitee-validation.json",
+        "docs/evidence/2026-12-13-protected-local-workflow-evidence.json"
       ],
-      "note": "Recruitee controlled DOM validation is verified. Broader provider adapter, confirmation and live coverage remains partial.",
+      "note": "Recruitee controlled DOM validation is verified. Broader provider adapter, confirmation and live coverage remains partial.\n\n2026-12-13 protected PR #1408. A synthetic Recruitee custom question takes the normal form-review worker path and persists a value-free review outcome after reopen. Other provider behaviors and confirmation remain under their individual capability gates.",
       "priority": "P1",
       "area": "test_harness",
       "category": "major-feature"
@@ -3037,9 +3039,11 @@
     },
     {
       "requirement_id": "MJ-REQ-231",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-13-protected-local-workflow-evidence.json"
+      ],
+      "note": "2026-12-13 protected PR #1407. The Jobs view retains one cursor page, preserves compact explicit selections across pages, and retries the failed navigation destination. A single visible job can start a comparison selection. Large datasets in other views and sustained scale remain unverified.",
       "priority": "P2",
       "area": "performance_learning_history",
       "category": "major-feature"

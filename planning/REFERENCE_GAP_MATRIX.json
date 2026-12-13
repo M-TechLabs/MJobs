@@ -260,8 +260,10 @@
         "docs/evidence/2026-10-07-agent-run-budget-output-validation.json",
         "docs/evidence/2026-10-07-agent-page-budget.json",
         "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
-        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json"
-      ]
+        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json",
+        "docs/evidence/2026-12-13-protected-local-workflow-evidence.json"
+      ],
+      "note": "2026-12-13 protected PR #1409. Queued default BrowserCollection receipts show two-page success and one-page budget exhaustion after SQLite reopen and mounted Activity reload. The exhausted run makes no next-page request and imports no partial output. A true diagnostic rerun needs immutable source scope and a separate diagnostic result. Broader hard-preemption behavior remains separate."
     },
     "MJ-REF-034": {
       "result": "NOT_RUN",
