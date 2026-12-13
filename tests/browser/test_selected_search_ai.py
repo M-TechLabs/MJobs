@@ -117,7 +117,7 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                     expect(aggregate.get_by_label('Profile AI usage totals', exact=True)).to_contain_text(
                         'Attempts: 1 · Sent attempts: 1 · Fallback attempts: 0 · Prompt tokens: 0 · Completion tokens: 0')
                     expect(aggregate.get_by_label('Profile AI usage totals', exact=True)).to_contain_text(
-                        'Estimated cost: $0.000000')
+                        'Estimated cost: $0.00')
                     expect(history).not_to_contain_text('Changed after admission')
                     history.get_by_text('Why this candidate was selected',exact=True).click()
                     expect(history).to_contain_text('ai_intensity: 95')

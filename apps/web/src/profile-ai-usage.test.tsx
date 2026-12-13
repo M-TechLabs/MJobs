@@ -56,7 +56,7 @@ describe('profile AI usage aggregate', () => {
     }));
     await render('profile-a', 1);
     expect(getByRole(container, 'region', { name: 'Profile AI evaluation usage' }).textContent)
-      .toContain('Prompt tokens: 0 · Completion tokens: 0 · Estimated cost: $0.000000');
+      .toContain('Prompt tokens: 0 · Completion tokens: 0 · Estimated cost: $0.00');
   });
 
   it('clears old-profile data and ignores a late response for that profile', async () => {
