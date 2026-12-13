@@ -1,10 +1,11 @@
-"""Review-first capability boundary for public Ashby application routes."""
+"""Review-first capability boundary for Ashby application routes and owned fixtures."""
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
+from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
 from services.applications.adapters.lever_markup import analyze_lever_markup
 
 
@@ -55,6 +56,12 @@ def _known_contact_field(field) -> bool:
         return bool(visible) and all(label in _KNOWN_CONTACT_FIELDS for label in visible)
     if field.get("tag") == "textarea":
         return False
+    aria_label = field.get("aria_label")
+    if isinstance(aria_label, str) and aria_label.strip():
+        if not aria_label.isascii():
+            return False
+        normalized_aria = re.sub(r"[^a-z0-9]+", " ", aria_label.casefold()).strip()
+        return normalized_aria in _KNOWN_CONTACT_FIELDS
     for key in ("placeholder", "aria_label"):
         prompts = field.get(key)
         if isinstance(prompts, str):
@@ -128,18 +135,18 @@ def _project_analysis(analysis) -> dict:
     return {"status": "ANALYZED", "reason": None, "fields": fields}
 
 
-class AshbyApplicationAdapter:
-    """Normalize Ashby job routes and inspect static form markup without acting."""
+class AshbyApplicationAdapter(GreenhouseApplicationAdapter):
+    """Normalize Ashby job routes and inspect forms without live interaction or submission."""
 
     provider = "ashby"
 
     def capabilities(self) -> dict[str, bool]:
-        """Declare the route and review behavior implemented by this adapter."""
+        """Declare route, review, and owned-fixture behavior implemented by this adapter."""
         return {
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
-            "mock_fixture_upload": False,
+            "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,
             "submission": False,
@@ -214,3 +221,18 @@ class AshbyApplicationAdapter:
         except Exception:
             # Parser exception text may contain supplied private form data.
             return {"status": "REVIEW_REQUIRED", "reason": "ANALYSIS_FAILED", "fields": []}
+
+    @staticmethod
+    def requires_human_review(analysis) -> bool:
+        """Require review for custom prompts as well as sensitive or ambiguous fields."""
+        if (not isinstance(analysis, Mapping) or analysis.get("status") != "PASS"
+                or not isinstance(analysis.get("fields"), list)
+                or not analysis["fields"]):
+            return True
+        for field in analysis["fields"]:
+            if (not isinstance(field, Mapping)
+                    or field.get("ambiguous") is not False
+                    or field.get("sensitivity") != "STANDARD"
+                    or not _known_contact_field(field)):
+                return True
+        return False

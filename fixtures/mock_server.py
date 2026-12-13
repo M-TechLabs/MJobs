@@ -28,7 +28,7 @@ _NATIVE_SYNTHETIC_PERSONAS = (
 
 
 def create_mock_app(receipt_file=None, *, scenario="baseline"):
-    scenarios = {"baseline", "coverage", "native-greenhouse", "native-lever"}
+    scenarios = {"baseline", "coverage", "native-greenhouse", "native-lever", "native-ashby"}
     if not isinstance(scenario, str) or scenario not in scenarios:
         raise ValueError("Unknown fictional fixture scenario")
     native_provider = (scenario.removeprefix("native-")
@@ -370,13 +370,28 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
         return version, questions, digest
 
     def native_route_enabled(provider, requisition):
-        return (native_provider == provider and provider in {"greenhouse", "lever"}
+        return (native_provider == provider and provider in {"greenhouse", "lever", "ashby"}
                 and requisition in {"A", "B"})
 
     @app.get("/ats/native/{provider}/{requisition}", response_class=HTMLResponse)
     def native_application(provider: str, requisition: str):
         if not native_route_enabled(provider, requisition):
             return HTMLResponse("Native fictional application is unavailable", status_code=404)
+        if provider == "ashby":
+            return f'''<!doctype html><html><body>
+        <div id="ashby-job-board" data-ashby-fixture="native-v1" data-ashby-dry-run-only="true">
+          <h1>Fictional ashby application</h1>
+          <p>Owned dry-run fixture only; submission disabled.</p>
+          <form id="ashby-application-form" data-ashby-form="true" action="/ats/native/ashby/{escape(requisition)}/dry-run" method="post" enctype="multipart/form-data">
+            <div class="ashby-field-group"><input id="ashby-name" aria-label="Name" name="name" required></div>
+            <div class="ashby-field-group"><input id="ashby-email" aria-label="Email" name="email" type="email" required></div>
+            <div class="ashby-field-group"><input id="ashby-country" aria-label="Country" name="country" type="text" required></div>
+            <div class="ashby-field-group"><input id="ashby-remote" aria-label="Remote role" name="remote" type="text" required></div>
+            <div class="ashby-field-group"><input id="ashby-resume" aria-label="Resume" name="resume" type="file" accept=".pdf,application/pdf" required></div>
+            <div class="ashby-field-group"><input id="ashby-cover-letter" aria-label="Cover letter" name="cover_letter" type="file" accept=".pdf,application/pdf" required></div>
+            <div class="ashby-field-group"><textarea id="ashby-fixture-question" aria-label="Approved fixture answer" name="fixture_question" required></textarea></div>
+          </form>
+        </div></body></html>'''
         return f'''<!doctype html><html><body><h1>Fictional {escape(provider)} application</h1>
         <form action="/ats/native/{escape(provider)}/{escape(requisition)}/submit" method="post" enctype="multipart/form-data">
           <input aria-label="Name" name="name" required>
@@ -401,6 +416,8 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
     async def native_submit(provider: str, requisition: str, request: Request):
         if not native_route_enabled(provider, requisition):
             return validation_error("Native fictional application is unavailable", status_code=404)
+        if provider == "ashby":
+            return validation_error("Native Ashby fixture submission is disabled", status_code=405)
         form = await request.form()
         try:
             required = ("name", "email", "country", "remote", "fixture_question",

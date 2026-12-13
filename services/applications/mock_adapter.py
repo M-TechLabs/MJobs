@@ -542,6 +542,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 m.documents.c.version == application["document_version"])).mappings())
         if application["target"] != "MOCK" or route["provider"] != "mock-ats" or not client.allowed(route["url"]):
             raise ValueError("This adapter supports only the configured local mock origin")
+        from services.applications.attempt_history import AttemptConflict
         from services.applications.owned_ats_execution import (
             execute_native,
             native_route,
@@ -551,6 +552,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         native = native_route(route, client.origin)
         if native is not None:
             store.assert_workspace_mode("FIXTURE")
+            if native["provider"] == "ashby" and submit is True:
+                raise AttemptConflict("OWNED_ATS_ASHBY_SUBMISSION_UNSUPPORTED")
 
         def read_receipt():
             receipt = _receipt(client, application, route["requisition"])
