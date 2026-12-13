@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-13T18:50:08Z",
+  "generated_at": "2026-12-13T19:49:29Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -309,8 +309,10 @@
       ]
     },
     "MJ-REF-042": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-13-protected-local-continuation.json"
+      ]
     },
     "MJ-REF-043": {
       "result": "NOT_RUN",
