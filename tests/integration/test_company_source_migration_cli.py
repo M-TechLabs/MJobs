@@ -4,7 +4,7 @@ import json
 import os
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from cli.company_source_migration import main
 from packages.persistence import models as m
@@ -19,11 +19,13 @@ class CompanySourceMigrationCLITests(MonitoredSourceApprovalTests):
         stale = {**self.proposal, 'source_version': '0' * 64}
         foreign = dict(self.proposal)
         ineligible = {**self.proposal, 'proposal_state': 'DISMISSED'}
+        invalid_hash = {**self.proposal, 'validated_feed_sha256': 'x' * 64}
         applied_id = uuid4().hex
         with self.store.engine.begin() as c:
             for payload, entity_id in ((stale, self.source['id']),
                                        (foreign, 'another-source'),
-                                       (ineligible, self.source['id'])):
+                                       (ineligible, self.source['id']),
+                                       (invalid_hash, self.source['id'])):
                 c.execute(m.audit.insert().values(id=uuid4().hex, entity_id=entity_id,
                     action='COMPANY_SOURCE_MIGRATION_REVIEW', payload=payload,
                     timestamp='2026-12-13T08:00:00+00:00'))
@@ -43,6 +45,13 @@ class CompanySourceMigrationCLITests(MonitoredSourceApprovalTests):
             self.assertEqual(main(['list', '--limit', '0'], output=io.StringIO(),
                                   errors=errors), 2)
             self.assertIn('MIGRATION_LIST_LIMIT_INVALID', errors.getvalue())
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.company_domains).where(
+                    m.company_domains.c.company_id == self.source['company_id']
+                ).values(verified=False))
+            output = io.StringIO()
+            self.assertEqual(main(['list'], output=output, errors=errors), 0)
+            self.assertEqual(json.loads(output.getvalue())['proposals'], [])
         finally:
             if old_env is None:
                 os.environ.pop('MJOBS_DATABASE_URL', None)

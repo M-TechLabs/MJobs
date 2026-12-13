@@ -61,7 +61,11 @@ MJ-REQ-054/056/060 remain PARTIAL: configured intake, rescoring, explicit prefer
 
 Each request rechecks source, domain proof, policy revision, operation attempt/lease and cancellation. The import transaction locks domain evidence, source, monitoring policy, operation and selected search-profile rows in that order; every selected automatic profile must still authorize unrestricted reads. Jobs, profile matches, observations, source success and the completed-operation receipt commit together. The receipt prevents refetch/reimport after an import-commit/worker-acknowledgment crash. Local authorization rejection is not an employer feed-quality failure.
 
-Structural career/feed changes queue bounded rediscovery while preserving the existing source and history. A different discovered endpoint produces an audited migration-review error; this slice does not implement provider replacement. Migration backfills no monitoring grants and refuses a populated downgrade. Sources exposes review, interval, run-now, status, last attempt and effective next check. Full ATS breadth and MJ-REQ-077 migration acceptance remain open.
+Structural career/feed changes queue bounded rediscovery while preserving the existing source and history. An endpoint change requires an audited review. The local PERSONAL workspace can approve a verified same-company, same-origin RSS-to-JSON replacement. Approval transfers monitoring to a new source, disables the old source, and retains its jobs and observations. It revalidates the receipt against current domain, source, operation, and policy state before changing any data.
+
+Use the intended local `MJOBS_DATABASE_URL` with `python -m cli.company_source_migration list` to find current proposals. Use `inspect --source-id SOURCE --proposal-id PROPOSAL` with the same module to review one receipt. Pass the exact values it reports to `approve` using the flags shown by `approve --help`, then type the requested approval phrase. The CLI does not fetch any URLs. Wider ATS migration remains under MJ-REQ-077.
+
+Migration backfills no monitoring grants and refuses a populated downgrade. Sources exposes review, interval, run-now, status, last attempt and effective next check.
 
 ## Sampled application-link observations
 

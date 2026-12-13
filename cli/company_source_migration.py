@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
 from services.company_discovery.monitoring import (
-    _monitor_origin, _personal, _proposal_digest, _snapshot, approve_source_migration,
+    _authority, _monitor_origin, _personal, _proposal_digest, _snapshot, approve_source_migration,
     source_version,
 )
 
@@ -128,9 +128,17 @@ def _eligible_pending_proposals(store, limit):
                     or _monitor_origin(payload.get('verified_origin')) != _monitor_origin(source['career_url'])
                     or _monitor_origin(payload.get('validated_feed_final_url')) != _monitor_origin(source['career_url'])
                     or payload.get('validated_feed_content_type') not in
-                        {'application/feed+json', 'application/json'}
+                        ('application/feed+json', 'application/json')
                     or not isinstance(payload.get('validated_feed_sha256'), str)
-                    or len(payload['validated_feed_sha256']) != 64):
+                    or len(payload['validated_feed_sha256']) != 64
+                    or any(character not in '0123456789abcdef'
+                           for character in payload['validated_feed_sha256'].casefold())):
+                continue
+            try:
+                proof = _authority(connection, source, monitor['authorization'], monitor['domain_evidence'])
+            except ValueError:
+                continue
+            if not proof:
                 continue
             replacement_id = identity(payload['proposed_company_id'], payload['provider'],
                                        payload['tenant'], payload['careers_url'])
