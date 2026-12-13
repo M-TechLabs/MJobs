@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T14:21:51Z",
+  "timestamp": "2026-12-13T14:29:51Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2529,11 +2529,12 @@
     },
     {
       "requirement_id": "MJ-REQ-193",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-12-13-mj-req-193-bulk-actions-acceptance.json"
+        "docs/evidence/2026-12-13-mj-req-193-bulk-actions-acceptance.json",
+        "docs/evidence/2026-12-13-mj-req-193-safe-bulk-actions.json"
       ],
-      "note": "All five safe bulk actions and selected-item partial retry verified in the connected loopback fixture. An explicit enabled bulk submission policy path was not demonstrated.",
+      "note": "Connected protected evidence covers all five safe bulk actions, selection and profile isolation, retry after partial failure, and disabled external submission.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"

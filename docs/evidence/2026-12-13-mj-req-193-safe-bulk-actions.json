@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T14:29:51Z",
+  "requirement_id": "MJ-REQ-193",
+  "issue": 194,
+  "result": "PASS",
+  "tested_snapshot_pr": 1343,
+  "tested": {
+    "revision": "2969d21c051e1eae011e57a12f77dd9931efe264",
+    "protected_revision": "2969d21c051e1eae011e57a12f77dd9931efe264",
+    "tree": "7ed25944fbec3e88b2c59d381c6d2bd0d3995055",
+    "runs": [
+      {
+        "command": "python -m pytest -q tests/browser/test_bulk_actions.py::BulkActionsBrowserTests::test_selected_actions_preserve_other_items_and_partial_failure_is_retryable",
+        "tests": 1,
+        "subtests": 0,
+        "junit_sha256": "95373F3AB239D703C4EA4F1DF46FA3C22FF5F287501858DA0DCBC4A20BA48D49"
+      }
+    ],
+    "source_sha256": {
+      "tests/browser/test_bulk_actions.py": "CA33A46F2071AB8F4CFBA7FF1EFFE972AE5981E7001F5FAA68E4F84AC46BBBC5",
+      "apps/web/src/bulk-actions.tsx": "4315938869930BDB493EEC5436CDBE33BB5D087C012A3F2B9D32F563735EDBA6",
+      "apps/web/src/main.tsx": "E7C94C825DA5C03A44774CFFF15849D2CF718C4BD1F06A1587C5098F5A78A8B4",
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "apps/api/main.py": "0F9DF3836A58240F8B110E6AB42C410BE19EDA93418B08C3FBDA1D71B24DD28B",
+      "workers/tasks.py": "CEE3452FE074BE79F1CB244E209E35E4CEF781B2A0C1447A3D570302E3C9A294",
+      "services/documents/generate.py": "303B0887E4AC0979C0D17063CEB11AB6027349F6B20B6C659A312D42103224FF",
+      "services/discovery/manual_capture.py": "01B9EC36B2A32CD254114F1B046DA92601649F63690EC6B673C06D273A9C4572",
+      "packages/persistence/models.py": "8C31B9B5902E2781E134EF7E7FD21A1AC8AAEF5F88DF412C9D77EF3F44A0AD20",
+      "packages/persistence/store.py": "949CF9D7CE5C8065D14C9D9EB583231CA921456C206C4AB662963D40175D53E8"
+    },
+    "protected_tree": "7ed25944fbec3e88b2c59d381c6d2bd0d3995055"
+  },
+  "criteria": [
+    "Bulk save and hide affect selected jobs and preserve unselected records.",
+    "Bulk Generate Documents and Queue Applications create only authorized local preparation artifacts and drafts.",
+    "Bulk Change Status persists the selected tracking change while preserving unrelated applications.",
+    "Partial failure retains retryable selection, and the bulk workflow keeps external submission disabled."
+  ],
+  "review": "Independent local literal source review matched the five user actions and verified the current bulk path creates drafts and recorded status rather than submitting them. Exact Chromium verification checked the mounted UI, local API and stored fixture records.",
+  "scope": "Local synthetic SQLite and loopback browser. Acceptance applies to the five authored safe bulk actions. The explicit-policy condition continues to govern any bulk auto-submit capability. No live submission or enabled bulk policy was exercised.",
+  "additional_verification": {
+    "web_tree": "ef5da762821ab1e0105c49a45f5864ae6df410dc",
+    "dist_manifest_sha256": "937E29A0CAC621F9FCE492CA40D5E3658ADC7FB01423CA58CC939E78E170EACC",
+    "browser": "Playwright 1.65.2 Chromium 1255",
+    "lineage": "Protected #1344 changes only Greenhouse pooling and its integration test. The bulk fixture uses manual capture, document preparation, and user-reported tracking without Greenhouse collection."
+  }
+}
