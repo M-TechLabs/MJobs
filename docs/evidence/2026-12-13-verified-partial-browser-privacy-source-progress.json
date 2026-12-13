@@ -1,0 +1,176 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T13:23:29Z",
+  "protected_base": "623e2bbe14fe4f9951fcb38d939d1566e07e64a4",
+  "scoped_receipts": [
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T13:23:27Z",
+      "requirement_id": "MJ-REQ-018",
+      "issue": 19,
+      "result": "PARTIAL",
+      "source_pr": 1332,
+      "tested": {
+        "revision": "1660eeac86b2bd36fd871f9609795107a8a6638a",
+        "protected_revision": "623e2bbe14fe4f9951fcb38d939d1566e07e64a4",
+        "tree": "02b9af038b9a3553062c143ab026cb67d7ee6312",
+        "runs": [
+          {
+            "command": "python -m pytest -q -s tests/integration/test_public_company_discovery.py tests/unit/test_public_company_client.py",
+            "tests": 44,
+            "subtests": 8,
+            "skips": 0,
+            "junit_sha256": "7733CD1A98AEA9C8558F7614340CE912FA5C8A5C9DE22DE388294AAD6679BC08"
+          }
+        ],
+        "source_sha256": {
+          "services/company_discovery/flywheel.py": "9D4FF13C86637F5C7E267E3C61891D23C0FB505BEF59C1792F49355DB8959664",
+          "services/company_discovery/public_client.py": "D65DB6DB717A7CCBD942537DF4EF971D4F6BF16CB09DC5DB164F208E9888E14A",
+          "tests/integration/test_public_company_discovery.py": "70193A1B13F31E6001397AE56F04B5815445317F55C1BE9D1546D8ED8A609200",
+          "tests/unit/test_public_company_client.py": "4D8F17C1E5CA44F4667287DCBCF74136EEE8F1C55723F57C421A1B5779784C38"
+        },
+        "protected_tree": "8bad0a78b0b74b76707fd44e8166e2949eee4fbf",
+        "verified_out_of_scope_differences": [
+          "docs/PROGRESS_CARD.json",
+          "docs/PROGRESS_CARD.svg",
+          "docs/PROGRESS_DASHBOARD.md",
+          "docs/evidence/2026-12-13-mj-req-202-source-attribution.json",
+          "planning/CAPABILITY_MATRIX.json",
+          "planning/IMPLEMENTATION_STATE.json",
+          "planning/PR_QUEUE.json",
+          "planning/REQUIREMENT_INDEX.json"
+        ]
+      },
+      "criteria": [
+        "Initial enrollment may use verified, same-origin structured HTML already fetched when each advertised feed returned a direct exact-URL 404 or 410.",
+        "Forbidden responses and redirected 404s do not enable fallback. Existing-source change review remains in force."
+      ],
+      "review": "Local source review and verified exact protected lineage.",
+      "scope": "Synthetic employer and HTTP transport fixtures. Broader ranked strategy, live collection and deployment remain open."
+    },
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T13:23:29Z",
+      "requirement_id": "MJ-REQ-171",
+      "issue": 172,
+      "result": "PARTIAL",
+      "source_pr": 1328,
+      "tested": {
+        "revision": "7241b9546d517b66108c9f37c263498134c2a3c8",
+        "protected_revision": "e20ae82e1d4eed659fdb2e1cfb5c46145983c0eb",
+        "tree": "31d3099b8179eff8b401665027bc0fc045ac741f",
+        "runs": [
+          {
+            "command": "python -m pytest -q tests/unit/test_browser_profile_privacy.py tests/unit/test_manual_auth_path_security.py tests/unit/test_browser_profile_metadata.py tests/unit/test_browser_profile_configuration.py -k 'not test_compose_preserves_selector_and_api_worker_validation'",
+            "tests": 75,
+            "subtests": 28,
+            "skips": 10,
+            "junit_sha256": "F29986945E2B5F6B0EC3B143B7195D6EEE5A7D2A60E6AB206A51ABE5CB7FEF94",
+            "revision": "62ded3feb41003e4c841840d2ec9e7384f3d248f"
+          },
+          {
+            "command": "python -m pytest -q tests/browser/test_mock_run_controls.py::MockRunControlsBrowserTests::test_reviewed_answer_reprepare_requires_explicit_fresh_run_after_terminal_dry_run",
+            "tests": 1,
+            "subtests": 0,
+            "skips": 0,
+            "junit_sha256": "0D7AFD4A39BE0E21B9396D3612D3E3681506DD450554EC55E1CFF543AEEAA31C"
+          },
+          {
+            "command": "python -m pytest -q tests/unit/test_backup_config_snapshot.py::BackupConfigurationSnapshotTests::test_backup_preserves_pinned_selection_but_excludes_all_named_and_legacy_cookies",
+            "tests": 1,
+            "subtests": 0,
+            "skips": 0,
+            "junit_sha256": "D12948C6E1FF949A8151248ABECCFAFDA666BFA89F9BC5D1D09BA184FA5664BC",
+            "revision": "62ded3feb41003e4c841840d2ec9e7384f3d248f"
+          }
+        ],
+        "source_sha256": {
+          "services/applications/browser_profiles.py": "5B6789394EDD81F441B7A8EF2C69C73DF7A0852B01A048F0CB2DAF3A03989FC0",
+          "tests/unit/test_browser_profile_configuration.py": "BB93A8F868AD84F1AA86CF54C4DBDCA1936A076BD18F2B7D40B45837E902A2A1",
+          "tests/unit/test_browser_profile_privacy.py": "CE88E9AB223C244A50D2766456D4E831C02435C1AEEB903BC5B3FBFA3A6DEA45",
+          "tests/unit/test_manual_auth_path_security.py": "559FD7D11B89DD65BABA03D7B14CCF6AA127279141B2D537C66815B6A0D496F3",
+          "services/documents/private_storage.py": "03C90B2D480A6186582809BC66FAB241EA929EC2CD52C267088001A166AB245A",
+          "services/applications/mock_adapter.py": "740E8AD0F98C36085A58C95F2255F0B29D1A359FBD3819E4866B31FF776564E0",
+          "tests/browser/test_mock_run_controls.py": "DC8CBE08A9FFA50A076DB1176B8C13030DBEA15C77AC4CF6B196AA47A25A6D6A",
+          "tests/unit/test_backup_config_snapshot.py": "A3D928CCF3FB0CB245A418BF12CF13218E676C81F7373F7564F2EDCA2A86986E"
+        },
+        "protected_tree": "3c0854309ba5a6277dffb5ccd24e83512e7ac99b",
+        "verified_out_of_scope_differences": [
+          "docs/PROGRESS_CARD.json",
+          "docs/PROGRESS_CARD.svg",
+          "docs/PROGRESS_DASHBOARD.md",
+          "docs/evidence/2026-12-13-mj-req-185-primary-navigation.json",
+          "planning/CAPABILITY_MATRIX.json",
+          "planning/IMPLEMENTATION_STATE.json",
+          "planning/PR_QUEUE.json",
+          "planning/REQUIREMENT_INDEX.json"
+        ]
+      },
+      "criteria": [
+        "Private Windows directory ACLs are applied on new browser profile leaves and verified on both new and existing directories. An existing broad folder is refused without changing its permissions.",
+        "Synthetic ordinary Chromium dry run uses the persistent profile and makes zero submissions. Backup exclusion of cookies remains enforced."
+      ],
+      "review": "Local source review and verified exact protected lineage.",
+      "scope": "Native Windows directory boundary and disposable local Chromium fixture. Ten platform skips and two deselected Compose cases. Legacy file-level ACLs and broader PII remain open.",
+      "additional_verification": {
+        "web_tree": "f20cf61b70829e997602c76ff8da09c9f384cc9c",
+        "dist_manifest_sha256": "1B4C82941201B146D4370690314A26B326BAB8719AD4F67C3BDE6985B58D48A6",
+        "earlier_unit_revision": "62ded3feb41003e4c841840d2ec9e7384f3d248f",
+        "platform_skips": {
+          "posix_only": 7,
+          "symlink_fixture_unavailable": 3
+        }
+      }
+    },
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T13:23:29Z",
+      "requirement_id": "MJ-REQ-206",
+      "issue": 207,
+      "result": "PARTIAL",
+      "source_pr": 1329,
+      "tested": {
+        "revision": "cb8e6e26d7c10a4e518d52b873e7b77b3af77169",
+        "protected_revision": "a5ec26112f531a34333020c8e8560d565a67c8b5",
+        "tree": "68b4eaa03c7beb465946844348ee4ab89bad79f1",
+        "runs": [
+          {
+            "command": "python -m pytest -q tests/integration/test_persistent_operation_progress.py",
+            "tests": 15,
+            "subtests": 0,
+            "skips": 0,
+            "junit_sha256": "EC2535E3BF113906BEE1087021B5875E9BCAE0AF7738F1AFAEEE4ED1C183DA58"
+          }
+        ],
+        "source_sha256": {
+          "services/operations/progress.py": "DD02CE816E995AC85336323EAF3019C1A13BB4121F57D253F495F754ED46DA06",
+          "tests/integration/test_persistent_operation_progress.py": "52D3186E7829337EA260A4C8087396CEE9CCCB63744E3B0BB4530E23833BD448",
+          "workers/tasks.py": "CEE3452FE074BE79F1CB244E209E35E4CEF781B2A0C1447A3D570302E3C9A294",
+          "apps/api/operation_progress.py": "C4A2E0F1BBB6DA767E096C0956BBA18417FB36F3493F25A7793B784AF09C1EB7",
+          "apps/web/src/operation-progress-connected.tsx": "604C858F9D596F76ED4BDB04B3FE10C2B2019048D0AE3FF2BC5239BBD862DA27"
+        },
+        "protected_tree": "5a6f39d5c95820ff9521483f0875a3b019e15a6d",
+        "verified_out_of_scope_differences": [
+          "docs/PROGRESS_CARD.json",
+          "docs/PROGRESS_CARD.svg",
+          "docs/PROGRESS_DASHBOARD.md",
+          "docs/evidence/2026-12-13-mj-req-185-primary-navigation.json",
+          "planning/CAPABILITY_MATRIX.json",
+          "planning/IMPLEMENTATION_STATE.json",
+          "planning/PR_QUEUE.json",
+          "planning/REQUIREMENT_INDEX.json",
+          "services/applications/browser_profiles.py",
+          "tests/unit/test_browser_profile_configuration.py",
+          "tests/unit/test_browser_profile_privacy.py",
+          "tests/unit/test_manual_auth_path_security.py"
+        ]
+      },
+      "criteria": [
+        "Ordinary configured-source worker progress is visible through the mounted profile-scoped API before collection. Stale attempt, expiry after the lock and cancellation checks guard the optional marker.",
+        "A failed optional progress write preserves valid work after a fresh authority check. Existing SSE snapshot and scope tests pass."
+      ],
+      "review": "Local source review and verified exact protected lineage.",
+      "scope": "Synthetic SQLite worker and mounted GET/SSE contract. The module does not execute browser delivery from the same worker run or cover all detailed phases."
+    }
+  ]
+}
