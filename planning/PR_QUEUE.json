@@ -1833,7 +1833,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-044-orchestration-data-security",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-11-02: MJ-REQ-161 full literal acceptance is recorded after protected PRs #881/#882/#883 and verified delivery. Historical bundle status/commits remain preserved; this does not close unrelated requirements in the bundle. Evidence: docs/evidence/2026-11-02-pro-ops-delivery.json",
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-11-02: MJ-REQ-161 full literal acceptance is recorded after protected PRs #881/#882/#883 and verified delivery. Historical bundle status/commits remain preserved; this does not close unrelated requirements in the bundle. Evidence: docs/evidence/2026-11-02-pro-ops-delivery.json\n\n2026-12-13: MJ-REQ-160 authored retry contract verified on protected PR #1285 and mapped in docs/evidence/2026-12-13-mj-req-160-retries-acceptance.json. Shared queue entry remains open for its other requirements.",
       "current_pro_sprint": {
         "name": "Bounded DOM and ordinary configuration with relational acceptance verification",
         "campaign": "pro-config-recovery-20261102",

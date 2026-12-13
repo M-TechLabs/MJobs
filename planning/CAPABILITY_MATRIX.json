@@ -2029,15 +2029,16 @@
     },
     {
       "requirement_id": "MJ-REQ-160",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-07-dead-letter-queue.json",
         "docs/evidence/2026-10-11-six-team-integration.json",
         "docs/evidence/2026-11-03-webpro-89c21f-source-retry/source-execution.json",
         "docs/evidence/2026-11-03-webpro-89c21f-source-retry/review.json",
-        "docs/evidence/2026-11-03-webpro-1e2ff1-cohort/source-execution.json"
+        "docs/evidence/2026-11-03-webpro-1e2ff1-cohort/source-execution.json",
+        "docs/evidence/2026-12-13-mj-req-160-retries-acceptance.json"
       ],
-      "note": "Persisted capped transient discovery retries survive reopen and honor provider cooldown/backoff; attempt ownership/cancellation fenced; actual provider exception contracts unified. PostgreSQL and real collector boundary tests verified. Application/AI/browser retries and complete broader retry policy remain open; ambiguous applications never automatically resubmit.\n\n2026-11-03 coordinated cohort: Sourcec75f8ba6 preserves bounded numeric/HTTP-date Retry-After across four read-only discovery adapters and the longest settled Greenhouse cooldown. Owner104PASS/125subtests/2 opt-in live-source SKIP; updated candidate17PASS/93subtests. No new retry loop or live-source claim; full retry breadth remains PARTIAL.",
+      "note": "Persisted capped transient discovery retries survive reopen and honor provider cooldown/backoff; attempt ownership/cancellation fenced; actual provider exception contracts unified. PostgreSQL and real collector boundary tests verified. Application/AI/browser retries and complete broader retry policy remain open; ambiguous applications never automatically resubmit.\n\n2026-11-03 coordinated cohort: Sourcec75f8ba6 preserves bounded numeric/HTTP-date Retry-After across four read-only discovery adapters and the longest settled Greenhouse cooldown. Owner104PASS/125subtests/2 opt-in live-source SKIP; updated candidate17PASS/93subtests. No new retry loop or live-source claim; full retry breadth remains PARTIAL.\n\n2026-12-13: Authored typed retries, terminal holds and duplicate prevention verified on protected 2e284fb3, including a single proven pre-dispatch AI timeout replacement. Potentially sent AI or application requests stay blocked. Live providers and production remain NOT_RUN.",
       "priority": "P1",
       "area": "orchestration_data_security",
       "category": "major-feature"
