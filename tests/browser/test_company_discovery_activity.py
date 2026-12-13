@@ -167,6 +167,15 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                     last_attempt_at="2026-10-08T09:19:00+00:00",
                     dead_lettered_at="2026-10-08T09:20:00+00:00",
                 ))
+                connection.execute(m.operations.insert().values(
+                    id="browser-company-ats-tenant-review", kind="COMPANY_DISCOVER",
+                    entity_id=request_row["company_id"],
+                    params={"profile_id": "fixture", "discovery_request_id": request_row["id"]},
+                    state="DEAD_LETTERED", error="COMPANY_ATS_TENANT_REVIEW_REQUIRED",
+                    updated_at="2026-10-08T09:21:00+00:00", attempt_count=1,
+                    last_attempt_at="2026-10-08T09:20:00+00:00",
+                    dead_lettered_at="2026-10-08T09:21:00+00:00",
+                ))
                 connection.execute(update(m.company_discovery_requests).where(
                     m.company_discovery_requests.c.id == request_row["id"]
                 ).values(operation_id="browser-company-history-attempt", authorization="USER_REVIEWED"))
@@ -302,6 +311,8 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                                     else "The careers system needs a manual review."
                                 )
                                 expect(panel).to_contain_text(expected_failure)
+                                if destination == "Diagnostics":
+                                    expect(panel).to_contain_text("COMPANY_ATS_TENANT_REVIEW_REQUIRED")
 
                                 navigate_to_tab(page, "Profile")
                                 held = []
