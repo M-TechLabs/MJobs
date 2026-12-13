@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T17:12:25Z",
+  "timestamp": "2026-12-13T17:31:30Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -332,9 +332,10 @@
         "docs/evidence/2026-11-02-pro-boundaries/pr890-protected-merge.json",
         "docs/evidence/2026-11-02-pro-boundaries/deployment.json",
         "docs/evidence/2026-11-02-pro-boundaries/full-readiness.json",
-        "docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json"
+        "docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json",
+        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json"
       ],
-      "note": "Protected #1332 verifies direct gone-feed structured HTML fallback and guarded denial controls. Wider source strategy remains open.",
+      "note": "Protected #1367 verifies explicit JobPosting microdata fallback with existing browser resource, structure and origin bounds. Wider source strategy remains PARTIAL.",
       "priority": "P1",
       "area": "core_search_model",
       "category": "major-feature"
@@ -1969,9 +1970,11 @@
     },
     {
       "requirement_id": "MJ-REQ-154",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json"
+      ],
+      "note": "Protected #1368 verifies optional IANA-zone notification quiet hours and durable resumption. Other quiet-hours consumers remain open.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -3827,9 +3830,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
-        "docs/evidence/2026-12-13-protected-partial-workflow-slices.json"
+        "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
+        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json"
       ],
-      "note": "PR #1233 verified local continuity after a malformed configured feed with and without a usable fallback. The full source and ATS investigation sequence remains open.\n\n2026-12-13, protected PR #1310. Resolved the company/source operation identity mismatch for supported same-origin RSS-to-JSON worker-created receipts. The real scheduled source, rediscovery and reviewed replacement complete with exact consent, retained history and bounded conflict behavior. The broader provider/ATS investigation sequence remains open.",
+      "note": "Protected #1362 verifies structured HTML to same-origin JSON approval in addition to the verified RSS-to-JSON path. Broader source and ATS recovery remains PARTIAL.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
@@ -4201,9 +4205,10 @@
       "requirement_id": "MJ-REQ-063.D16",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
+        "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json",
+        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json"
       ],
-      "note": "Detection-only declaration and deterministic fixtures verified on protected PR #1267. The bounded public read returned HTTP 403 and produced no live detector result. Acceptance remains PARTIAL.",
+      "note": "Protected #1369 verifies ordinary local detection with explicit same-origin feed gating. Live ADP detection and application remain unverified.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"

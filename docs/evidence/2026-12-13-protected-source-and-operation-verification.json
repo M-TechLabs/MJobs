@@ -1,0 +1,277 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T17:31:30Z",
+  "protected_base": "09b8cff446ba72738ca6c33a29022852d40b0a10",
+  "scoped_receipts": [
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T17:31:29Z",
+      "requirement_id": "MJ-REQ-296",
+      "issue": 297,
+      "result": "PARTIAL",
+      "source_pr": 1362,
+      "tested": {
+        "revision": "165e526760402acfc5e5d5ba1dedbcaa7e50664e",
+        "protected_revision": "60ebe37a4adea8b5a3eb592e2bf43c4205b44503",
+        "tree": "cf04df0c6c9c8e284cbc283de0eb3b352a1c93eb",
+        "runs": [
+          {
+            "kind": "local combined SQLite and mounted browser",
+            "revision": "165e526760402acfc5e5d5ba1dedbcaa7e50664e",
+            "tests": 93,
+            "subtests": 3,
+            "junit_sha256": "48F7EA33DE3DE592386754BAC5B67E21A596A9F9272EDC6CAEA6DE22AAD874F5",
+            "selectors": [
+              "tests/integration/test_source_health_snapshot.py",
+              "tests/integration/test_source_policy_scheduler.py",
+              "tests/integration/test_company_source_monitoring.py",
+              "tests/integration/test_migration_graph.py",
+              "tests/integration/test_company_workspace.py",
+              "tests/integration/test_monitored_source_approval_297.py",
+              "tests/integration/test_company_source_migration_cli.py",
+              "tests/integration/test_monitored_source_replacement_297.py",
+              "tests/browser/test_source_enrollment.py::SourceEnrollmentBrowserTests::test_aggregator_enrollment_reload_and_toggle_preserve_provider",
+              "tests/browser/test_company_source_monitoring.py::CompanySourceMonitoringBrowserTests::test_review_run_and_due_scheduler_refresh_real_source"
+            ]
+          }
+        ],
+        "source_sha256": {
+          "cli/company_source_migration.py": "CB416E5BB9E929ED9E557A2AE0B0C425C45EEA3E8DB3E28037BA19BE24956488",
+          "services/company_discovery/flywheel.py": "B6B582FC09FE1B462B417D5B15523E371A5B2C6FDD740BC8EB0214164A7E5E68",
+          "services/company_discovery/monitoring.py": "481833EA90C332BF19FF02F73F55530F524E68E7AAE0F1F68D9B93B17E9EC99B",
+          "tests/integration/test_monitored_source_replacement_297.py": "ACE42D2D71CFAC13564CF616A5AF0FC25F7031E19BAA2D00D465EDD07A5BC0FF"
+        },
+        "protected_tree": "3d3a14b232a94823d04900d8254daacb9b0644e5",
+        "verified_out_of_scope_differences": [
+          "apps/web/src/source-health-dashboard.test.tsx",
+          "apps/web/src/source-health-dashboard.tsx",
+          "docs/PROGRESS_CARD.json",
+          "docs/PROGRESS_CARD.svg",
+          "docs/PROGRESS_DASHBOARD.md",
+          "docs/evidence/2026-12-13-mj-req-198-documents-screen.json",
+          "planning/CAPABILITY_MATRIX.json",
+          "planning/IMPLEMENTATION_STATE.json",
+          "planning/PR_QUEUE.json",
+          "planning/REQUIREMENT_INDEX.json"
+        ]
+      },
+      "criteria": {
+        "continued_monitoring": "A scheduled structured HTML source remains intact after changed endpoints. Bound rediscovery creates a consent-ready same-origin JSON proposal.",
+        "typed_approval": "Explicit code and receipt pin consent before replacing the source. SQLite reopen retains the predecessor, jobs and observations. RSS remains a verified control.",
+        "remaining": "Broader provider/ATS changes and full fallback coverage remain open."
+      },
+      "review": "Independent local source review and failing protected baseline corroborated the missing durable approval. Final focused run verified the protected candidate.",
+      "scope": "Synthetic public-feed discovery, approved replacement and durable local SQLite state.",
+      "additional_verification": {
+        "source_pr_candidate": "f5d9309dbc698a7f8ff7f1503cf7c48d026ac479",
+        "source_pr_merge": "2d847aa3f79710748cea9bdaa1f825fcb23cc43c",
+        "original_focused_junit_sha256": "BEE676985A90C83C5AC93423048190ED2E3D4175BEC76DEEA32103D5F60E1F61",
+        "original_focused_tests": 22
+      }
+    },
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T17:31:29Z",
+      "requirement_id": "MJ-REF-033",
+      "issue": 403,
+      "result": "PARTIAL",
+      "source_pr": 1366,
+      "tested": {
+        "revision": "7236aa3e9d6696697d6d11e8e1dbf81819ae035d",
+        "protected_revision": "8d233f982a7214dadc3eecf8ec8197029f36c1df",
+        "tree": "043302e45ca9786d802e6897e3ffba9f1d39c837",
+        "runs": [
+          {
+            "kind": "local mounted SQLite and Chromium",
+            "junit_sha256": "711AA8B1BB7C4D6569BBDD244FFC58E76011A065A53C901917F263061B4E5FBC",
+            "tests": 16,
+            "subtests": 9,
+            "selectors": [
+              "tests/integration/test_agent_browser_budget_entrypoint_sustain_403.py",
+              "tests/browser/test_operation_progress.py::OperationProgressBrowserTests::test_saved_progress_is_safe_profile_scoped_and_survives_reload"
+            ]
+          },
+          {
+            "kind": "offline React component",
+            "junit_sha256": "A4EFB9173EBBBF427C08877AA8330E3FCAED3DDF36ABB7DFF90F19BCFA4B48EF",
+            "tests": 19,
+            "subtests": 0,
+            "selectors": [
+              "src/operation-progress.test.tsx"
+            ]
+          },
+          {
+            "kind": "local agent runtime and output contracts",
+            "junit_sha256": "2ED741A546CB0ADC1B0578A802F3AFB302CD0EBB9096865918625909B981E1D7",
+            "tests": 33,
+            "subtests": 47,
+            "selectors": [
+              "tests/integration/test_agent_tools.py",
+              "tests/integration/test_agent_browser_output_contract.py"
+            ]
+          }
+        ],
+        "source_sha256": {
+          "apps/api/operation_progress.py": "C6361F2FB168E3E8C07DA22E7A4412D1BA4873C0569620C8FAF9AFF74E25FAE9",
+          "apps/web/src/operation-progress.tsx": "6250D5DC31055152896F1215F82BC00089ACCB0E91173DF21AF64B5BD44E2B5C",
+          "apps/web/src/operation-progress.test.tsx": "2D7FBAFB858C3AA27FBB33ED82C38BF3502483AEDF5C76FEF8F820C3E820D514",
+          "tests/integration/test_agent_browser_budget_entrypoint_sustain_403.py": "BEEAA5B61D7DC4DC30FFAADCE7F98F97768AE27FD35DC04AE58B4EC7E3EEBB87",
+          "tests/browser/test_operation_progress.py": "EA4806805BF61979B8BB04AD9DDD82CE0302123287EAF1966E39DB0FB6BD7E5D",
+          "services/agents/runtime.py": "ADFD0CCB06889BD6C9027BC954E3AA9B33D10321C029D6E10F5662826975D5BB",
+          "services/agents/acceptance.py": "693A5DB1B266AF774B52ABC6F1BF261C0BD7CE48C3F0F6AF73D273483F243699"
+        },
+        "protected_tree": "043302e45ca9786d802e6897e3ffba9f1d39c837"
+      },
+      "criteria": {
+        "budget": "Activity reads the latest completed attempt’s durable browser budget and validation evidence within the owning profile. Tests cover explicit page-budget exhaustion, verified output and malformed or stale receipts.",
+        "diagnostics": "The scoped agent runtime permits bounded, read-only prior slices with fresh budgets and retains a diagnostic disposition. Mounted operations lack a diagnostic entrypoint.",
+        "scope_remaining": "General coverage across long operations and unsupported raw stop categories remains open."
+      },
+      "review": "Independent exact source review approved bound receipt selection, data minimization and known public labels.",
+      "scope": "Local synthetic browser budget collection, Activity and read-only runtime diagnostics.",
+      "additional_verification": {
+        "node_version": "24.24.0",
+        "typecheck": "PASS",
+        "build": "PASS",
+        "dist_manifest_sha256": "6D334A71CDC1BE63246D12064A81344478A8657CAB1AC53119962518A03CAF7F"
+      }
+    },
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T17:31:30Z",
+      "requirement_id": "MJ-REQ-018",
+      "issue": 19,
+      "result": "PARTIAL",
+      "source_pr": 1367,
+      "tested": {
+        "revision": "bc440156406c1cb012f6ce83ebd99cdf91266d93",
+        "protected_revision": "02c61d53ef3a284e7e5c1276088b5d3c26569077",
+        "tree": "5fe35126879086907537bd53bdba572829025336",
+        "runs": [
+          {
+            "kind": "local synthetic strategy and browser harness",
+            "junit_sha256": "0A0E85FE43F02447D696F9F2CBC42B840BFA8EE1B21EDBDD7FBA0F2192A3D49B",
+            "tests": 16,
+            "subtests": 7,
+            "selectors": [
+              "tests/unit/test_browser_semantic_fallback.py",
+              "tests/integration/test_mj_req_018_strategy_precedence.py"
+            ]
+          }
+        ],
+        "source_sha256": {
+          "services/discovery/sources/browser.py": "DEEB17D98F3580D208AE748BACFB08245236C4251FC0272BD26AE577153815E4",
+          "tests/unit/test_browser_semantic_fallback.py": "94C882C790FA9FAF22326A8A343ACA6A830C386C2AB10CFE0EEA7A03AC4862A5"
+        },
+        "protected_tree": "70b70ae40d73cf90f4f67371391c6a92f33cb5fe",
+        "verified_out_of_scope_differences": [
+          "apps/api/operation_progress.py",
+          "apps/web/src/operation-progress.test.tsx",
+          "apps/web/src/operation-progress.tsx",
+          "tests/browser/test_operation_progress.py",
+          "tests/integration/test_agent_browser_budget_entrypoint_sustain_403.py"
+        ]
+      },
+      "criteria": {
+        "structured_fallback": "Explicit JobPosting microdata can fill a configured same-origin browser collection when JSON-LD is absent.",
+        "operator_safety": "Valid JSON-LD has precedence. Malformed JSON-LD and ambiguous or foreign links fail closed. Browser limits remain enforced.",
+        "remaining": "The whole source-strategy ladder and real provider coverage remain open."
+      },
+      "review": "Independent local source review confirmed the normal BrowserCollection.search and normalization fixture.",
+      "scope": "Configured same-origin, local synthetic browser fallback and strategy precedence."
+    },
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T17:31:30Z",
+      "requirement_id": "MJ-REQ-154",
+      "issue": 155,
+      "result": "PARTIAL",
+      "source_pr": 1368,
+      "tested": {
+        "revision": "def6da6ca187e083bf1c094640ef2a440ae6e801",
+        "protected_revision": "43f258b87801deccb26b97accdb643b851bf0796",
+        "tree": "aa7e01f15d79d81b6927112eb1587b3202f6e5e2",
+        "runs": [
+          {
+            "kind": "local notification and policy fixtures",
+            "junit_sha256": "3D6252D6BE98E220EFB68889187F69609C9382A19BC9A5F1833C1B4533345550",
+            "tests": 10,
+            "subtests": 0,
+            "selectors": [
+              "tests/unit/test_notification_quiet_hours.py"
+            ]
+          }
+        ],
+        "source_sha256": {
+          "services/notifications/quiet_hours.py": "92BD09F5DEB7F3996EB626C706626C1F6ED221FDC7E9FA1DA08D1AA4E15577D1",
+          "services/notifications/configuration.py": "0D765DB9F57E51FF6576CA04FD87C8BCD921D7D279FB1210905983241739ED55",
+          "services/notifications/runner.py": "F973B965C35C2205AE43D0CCA71F98DF0A39FE6852E21F59DFF878AAE44B0861",
+          "tests/unit/test_notification_quiet_hours.py": "FF119CCF4EC1874FA46F2F4521DB96D9E56723F6123E19D8CC57342879ACDE5C"
+        },
+        "protected_tree": "95293af5e57c08d0a86a10aae5128ac001ecb971",
+        "verified_out_of_scope_differences": [
+          "apps/api/operation_progress.py",
+          "apps/web/src/operation-progress.test.tsx",
+          "apps/web/src/operation-progress.tsx",
+          "services/discovery/sources/browser.py",
+          "tests/browser/test_operation_progress.py",
+          "tests/integration/test_agent_browser_budget_entrypoint_sustain_403.py",
+          "tests/unit/test_browser_semantic_fallback.py"
+        ]
+      },
+      "criteria": {
+        "notifications": "Configured notification hours defer the claimed send and preserve pending journal records across restart. Time-zone window includes the start and excludes the end.",
+        "remaining": "Browser, high-CPU and wider automation quiet-hours controls remain open."
+      },
+      "review": "Independent local source review confirmed configuration, durable queue behavior and ordinary runner wiring.",
+      "scope": "Local fixture notification delivery and quiet-hours policy."
+    },
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T17:31:30Z",
+      "requirement_id": "MJ-REQ-063.D16",
+      "issue": 333,
+      "result": "PARTIAL",
+      "source_pr": 1369,
+      "tested": {
+        "revision": "1cef78e60902dbcf676d9a38718d441fc1f44c5f",
+        "protected_revision": "09b8cff446ba72738ca6c33a29022852d40b0a10",
+        "tree": "3d18a68b6fb82ec3ff3f8611105ea00de51da828",
+        "runs": [
+          {
+            "kind": "local ordinary discovery fixture",
+            "junit_sha256": "EBAC6AD3366F4B36BBE42FEF227952BECF75612E9FF956350E3EDDADB33FF60C",
+            "tests": 1,
+            "subtests": 0,
+            "selectors": [
+              "tests/integration/test_company_discovery.py::CompanyDiscoveryTests::test_adp_detection_requires_explicit_same_origin_feed_and_never_claims_application_support"
+            ]
+          }
+        ],
+        "source_sha256": {
+          "tests/integration/test_company_discovery.py": "7A7097257D59FB6822D1443D1CE318C542895C102084296D332111B3F63295B4"
+        },
+        "protected_tree": "2852a64b3104462ee4d87d2a55b4683d677514de",
+        "verified_out_of_scope_differences": [
+          "apps/api/operation_progress.py",
+          "apps/web/src/operation-progress.test.tsx",
+          "apps/web/src/operation-progress.tsx",
+          "services/discovery/sources/browser.py",
+          "services/notifications/configuration.py",
+          "services/notifications/quiet_hours.py",
+          "services/notifications/runner.py",
+          "tests/browser/test_operation_progress.py",
+          "tests/integration/test_agent_browser_budget_entrypoint_sustain_403.py",
+          "tests/unit/test_browser_semantic_fallback.py",
+          "tests/unit/test_notification_quiet_hours.py"
+        ]
+      },
+      "criteria": {
+        "detection": "ADP detection stays distinct from application support. An unlabeled feed remains unfetched. An explicitly advertised same-origin job feed can enroll.",
+        "remaining": "The last documented public attempt returned HTTP 403. Live provider detection remains unverified."
+      },
+      "review": "Independent source review confirmed supplier isolation and explicit feed admission.",
+      "scope": "Owned synthetic discovery paths and typed readback."
+    }
+  ]
+}
