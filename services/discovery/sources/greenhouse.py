@@ -130,6 +130,11 @@ class Greenhouse:
         if self._request_client_scope_active:
             if self._scoped_request_client is None:
                 self._scoped_request_client = self._new_request_client(timeout)
+            else:
+                # Public inventory requests are intentionally stateless. HTTPX
+                # otherwise carries Set-Cookie across pooled requests, unlike
+                # the former per-request client lifetime.
+                self._scoped_request_client.cookies.clear()
             yield self._scoped_request_client
         else:
             with self._new_request_client(timeout) as client:
@@ -295,6 +300,16 @@ class Greenhouse:
             time.sleep(min(wait, CANCELLATION_POLL_INTERVAL))
 
     def search(self):
+        # The default single-request worker executes this inventory's board,
+        # jobs, and optional metadata fallback requests sequentially. Keep one
+        # client only for that ordinary transport path; injected transports
+        # and concurrent request configurations retain per-request ownership.
+        if self.concurrency == 1 and self.transport is None:
+            with self._request_client_scope():
+                return self._search_inventory()
+        return self._search_inventory()
+
+    def _search_inventory(self):
         self._reset_request_status()
         # Board metadata and the bounded job inventory are independent public
         # GETs. Run them under the configured per-source cap; the cap is an
