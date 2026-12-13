@@ -135,12 +135,14 @@ def _signals(job: Mapping[str, Any], match: Mapping[str, Any],
     if not isinstance(attributes, Mapping):
         attributes = {}
 
+    bounded_dates = posting_dates if posting_dates is not None else _bounded_posting_dates(attributes)
     if "reported_posted_at" in attributes:
         # Keep malformed and unrepresentable values out of the scorer. Its
         # existing timestamp parser intentionally treats them as unknown, and
         # very large UTC offsets at year boundaries can otherwise overflow.
-        bounded_dates = posting_dates if posting_dates is not None else _bounded_posting_dates(attributes)
         signals["posted_at"] = bounded_dates.get("posted_at")
+    if "updated_at" in attributes:
+        signals["updated_at"] = bounded_dates.get("updated_at")
     salary_status = _salary_status(match.get("components"))
     if salary_status is not None:
         signals["salary_status"] = salary_status

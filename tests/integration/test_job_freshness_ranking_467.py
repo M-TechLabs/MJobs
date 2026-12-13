@@ -46,6 +46,8 @@ class JobFreshnessRanking467Tests(unittest.TestCase):
              None, None, None),
             ("future-date", "ACTIVE", "DIRECT_EMPLOYER", 60.0,
              self.now + timedelta(days=1), None, None),
+            ("updated-only", "ACTIVE", "DIRECT_EMPLOYER", 70.0,
+             None, self.now - timedelta(days=2), None),
         )
         with self.store.engine.begin() as connection:
             for job_id, status, authority, score, posted_at, updated_at, first_seen in cases:
@@ -145,6 +147,24 @@ class JobFreshnessRanking467Tests(unittest.TestCase):
         # Persisted application routes alone do not claim direct-employer
         # availability; only structured attributable evidence can score it.
         self.assertEqual(factors["direct_employer_availability"]["status"], "UNKNOWN")
+        self.assertEqual(factors["update_age"]["status"], "KNOWN")
+
+        open_detail = self.client.get(
+            "/profiles/freshness-profile/jobs/employer-open/application-priority",
+        )
+        self.assertEqual(open_detail.status_code, 200, open_detail.text)
+        open_factors = {factor["key"]: factor for factor in open_detail.json()["factors"]}
+        self.assertEqual(open_factors["update_age"]["status"], "KNOWN")
+        self.assertIn("source-reported update date", open_factors["update_age"]["explanation"])
+
+        updated_only = self.client.get(
+            "/profiles/freshness-profile/jobs/updated-only/application-priority",
+        )
+        self.assertEqual(updated_only.status_code, 200, updated_only.text)
+        updated_only_factors = {factor["key"]: factor for factor in updated_only.json()["factors"]}
+        self.assertEqual(updated_only_factors["posting_age"]["status"], "UNKNOWN")
+        self.assertEqual(updated_only_factors["update_age"]["status"], "KNOWN")
+        self.assertEqual(updated_only_factors["update_age"]["score"], 80)
 
         unknown = self.client.get(
             "/profiles/freshness-profile/jobs/date-unknown/application-priority",
