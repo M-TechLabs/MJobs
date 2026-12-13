@@ -10,7 +10,7 @@ const globalSource: GlobalSourceHealth = {
 };
 
 const companySource: CompanySourceHealth = {
-  id: 'employer-a', company_name: 'Example Employer', provider: 'greenhouse',
+  id: 'employer-a', company_name: 'Example Employer', provider: 'json_feed', ats_provider: 'greenhouse',
   collection_strategy: 'ATS_API', enabled: true, status: 'HEALTHY',
   profile_id: 'applicant-a', priority: 'USER_PINNED',
   jobs_found: 7, relevant_jobs: 3, last_checked: '2026-11-15T11:30:00Z',
@@ -99,17 +99,27 @@ describe('source health dashboard', () => {
   });
 
   it('shows a company-specific health table with all eight required live columns', () => {
-    const html = render([globalSource], [companySource]);
+    const feedSource: CompanySourceHealth = {
+      ...companySource, id: 'feed-source', company_name: 'JSON Feed Employer',
+      provider: 'json_feed', ats_provider: null,
+    };
+    const html = render([globalSource], [companySource, feedSource]);
     const table = html.match(/<table aria-label="Company health dashboard table">([\s\S]*?)<\/table>/)?.[1];
     expect(table).toBeDefined();
     for (const header of ['Company', 'ATS', 'Priority', 'Jobs', 'Relevant Jobs',
       'Last Validation', 'Last Collection', 'Consecutive Failures']) {
       expect(table).toContain('<th scope="col">' + header + '</th>');
     }
-    for (const value of ['Example Employer', 'greenhouse', 'USER_PINNED',
+    const knownAtsRow = table?.match(/<tr[^>]*>[\s\S]*?Example Employer[\s\S]*?<\/tr>/)?.[0];
+    expect(knownAtsRow).toContain('<td>greenhouse</td>');
+    const feedRow = table?.match(/<tr[^>]*>[\s\S]*?JSON Feed Employer[\s\S]*?<\/tr>/)?.[0];
+    expect(feedRow).toContain('<td>Not recorded</td>');
+    expect(feedRow).not.toContain('<td>json_feed</td>');
+    for (const value of ['Example Employer', 'USER_PINNED',
       '>7</td>', '>3</td>', '2026-11-15 11:30 UTC', '2026-11-15 13:00 UTC',
       'Not monitored']) expect(table).toContain(value);
     expect(html).toContain('Last Validation records source validation');
+    expect(html).toContain('Possible Match or stronger (score 60+)');
   });
 
   it('does not invent relevant jobs or failure counts for unmonitored companies', () => {
@@ -125,7 +135,7 @@ describe('source health dashboard', () => {
 
   it('shows monitored consecutive failures and escapes untrusted employer fields', () => {
     const html = render([], [{...companySource, company_name: '<img src=x>',
-      provider: '<script>ats</script>', priority: '<svg onload=alert(1)>',
+      ats_provider: '<script>ats</script>', priority: '<svg onload=alert(1)>',
       last_checked: 'invalid-time', monitoring: {
         revision: 1, enabled: true, poll_interval: 3600,
         status: 'FAILED', failure_count: 3, last_attempt: '2026-11-15T13:00:00Z',

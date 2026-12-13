@@ -14,6 +14,7 @@ from packages.persistence.store import Store, identity, now, upsert
 from services.audit_history import record_company_discovered, record_company_source_enrolled
 from services.company_discovery.source_host_locks import lock_company_source_hosts
 from services.company_discovery.capabilities import company_source_capabilities
+from services.matching.engine import CATEGORY_THRESHOLDS
 
 
 _PRIORITIES = {"USER_PINNED", "HIGH", "NORMAL", "LOW", "DORMANT"}
@@ -23,6 +24,11 @@ _COLLECTION_STRATEGIES = {
 }
 _UNSET = object()
 _ORIGIN_CONTEXT_BATCH_SIZE = 64
+
+_RELEVANT_MATCH_MINIMUM_SCORE = next(
+    threshold for threshold, category, _label in CATEGORY_THRESHOLDS
+    if category == "POSSIBLE"
+)
 
 # These are the only collection origins for which the employer-bootstrap path
 # currently stores enough durable, profile-bound posting lineage to display a
@@ -43,6 +49,42 @@ def _token(value, name, maximum, *, required=True, fold=False):
     if len(result) > maximum:
         raise ValueError(f"COMPANY_SOURCE_{name}_INVALID")
     return result.casefold() if fold else result
+
+
+def _recorded_ats_provider(source, tenant):
+    """Project only a validated, recognized ATS identity bound to this source."""
+    if not isinstance(tenant, dict):
+        return None
+    if (tenant.get("id") != source.get("ats_tenant_id")
+            or tenant.get("company_id") != source.get("company_id")
+            or tenant.get("provider") != source.get("provider")
+            or tenant.get("tenant_identifier") != source.get("tenant")):
+        return None
+    try:
+        source_confidence = source.get("confidence")
+        tenant_confidence = tenant.get("confidence")
+        if (type(source_confidence) not in (int, float)
+                or type(tenant_confidence) not in (int, float)
+                or not math.isfinite(source_confidence) or not math.isfinite(tenant_confidence)
+                or source_confidence < 0.90 or tenant_confidence < 0.90):
+            return None
+        validation = source.get("last_validation")
+        if not isinstance(validation, str):
+            return None
+        checked_at = datetime.fromisoformat(validation.replace("Z", "+00:00"))
+        if checked_at.tzinfo is None or checked_at.utcoffset() is None:
+            return None
+    except (TypeError, ValueError, OverflowError):
+        return None
+    evidence = tenant.get("evidence")
+    if (not isinstance(evidence, list)
+            or not any(isinstance(item, str) and item.strip() for item in evidence)):
+        return None
+    # A provider string identifies ATS only if the shared resolver recognizes it.
+    # This is a display fact, independent of source enablement or collection rights.
+    from services.company_discovery.resolution import candidate_ats_provider
+    provider = tenant.get("provider")
+    return provider if candidate_ats_provider({"ats_provider": provider}) == provider else None
 
 
 def _confidence(value):
@@ -738,7 +780,8 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
             matched = linked.join(m.matches, (m.matches.c.job_id == m.jobs.c.id)
                 & (m.matches.c.profile_id == profile_id) & (m.matches.c.profile_version == profile["version"]))
             matched_query = select(m.company_sources.c.id, func.count(func.distinct(m.jobs.c.id))) \
-                .select_from(matched).group_by(m.company_sources.c.id)
+                .select_from(matched).where(m.matches.c.score >= _RELEVANT_MATCH_MINIMUM_SCORE) \
+                .group_by(m.company_sources.c.id)
             if company_id is not None:
                 matched_query = matched_query.where(m.company_sources.c.company_id == company_id)
             relevant = dict(c.execute(matched_query).all())
@@ -829,6 +872,7 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
         # Equal-confidence distinct verified domains remain visible as ambiguity.
         domain = verified[0] if verified and (len(verified) == 1 or verified[0]["confidence"] > verified[1]["confidence"]) else None
         tenant = tenants.get(row["ats_tenant_id"], {})
+        ats_provider = _recorded_ats_provider(row, tenant)
         confidence = row["confidence"]
         valid_confidence = type(confidence) in (int, float) and math.isfinite(confidence) and 0 <= confidence <= 1
         quality = qualities[row['id']]
@@ -840,6 +884,7 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
             "profile_company_associated": profile_company_ids is None or row["company_id"] in profile_company_ids,
             "official_domain": domain["domain"] if domain else None,
             "career_url": _view_url(row["career_url"]), "provider": row["provider"], "tenant": row["tenant"],
+            "ats_provider": ats_provider,
             "collection_strategy": row["collection_strategy"], "confidence": confidence if valid_confidence else None,
             "capabilities": company_source_capabilities(
                 row, collector_sources.get(row['collector_source_id'])).as_dict(),

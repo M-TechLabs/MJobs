@@ -21,6 +21,8 @@ from fixtures.mock_server import fixture_server
 from services.discovery.sources.collect import configure_source
 from services.discovery.sources.contract import CollectionStrategy, SourceCapabilities, SourceCapability
 from services.discovery.sources.registry import SourceAdapterRegistry
+from services.discovery.sources.errors import SourceError
+from services.matching.engine import CATEGORY_THRESHOLDS, classify_match_category
 from tests.integration.test_spine import PROFILE
 
 
@@ -89,13 +91,22 @@ class CompanySourceViewTests(unittest.TestCase):
     def test_counts_are_distinct_portal_scoped_and_current_profile_only(self):
         a, b = self.source(), self.source('federal')
         version = self.store.profile('fixture')['version']
-        self.job(a, 'a1', 'a1', score=100, version=version)
+        minimum = next(score for score, category, _label in CATEGORY_THRESHOLDS
+                       if category == 'POSSIBLE')
+        self.assertEqual(classify_match_category(minimum)[0], 'POSSIBLE')
+        self.assertEqual(classify_match_category(minimum - 0.01)[0], 'WEAK')
+        self.job(a, 'a1', 'a1', score=minimum - 0.01, version=version)
         self.job(a, 'a1', 'a1-copy')
-        self.job(a, 'a2', 'a2', score=100, version='old-version')
-        self.job(b, 'b1', 'b1', score=100, version=version)
+        self.job(a, 'a2', 'a2', score=minimum, version=version)
+        self.job(a, 'a3', 'a3', score=100, version='old-version')
+        self.job(b, 'b1', 'b1', score=minimum, version=version)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {'id':'other-company', 'name':'Other', 'domain':'other.example'})
+        self.job(a, 'foreign-job', 'foreign-posting', company='other-company',
+                 score=100, version=version)
         rows = {r['id']:r for r in self.view('fixture')}
-        self.assertEqual((rows[a['id']]['jobs_found'], rows[a['id']]['relevant_jobs']), (2,1))
-        self.assertEqual((rows[b['id']]['jobs_found'], rows[b['id']]['relevant_jobs']), (1,1))
+        self.assertEqual((rows[a['id']]['jobs_found'], rows[a['id']]['relevant_jobs']), (3, 1))
+        self.assertEqual((rows[b['id']]['jobs_found'], rows[b['id']]['relevant_jobs']), (1, 1))
         self.assertEqual({r['relevant_jobs'] for r in self.view()}, {0})
 
     def test_application_counts_are_company_and_profile_scoped(self):
@@ -236,6 +247,84 @@ class CompanySourceViewTests(unittest.TestCase):
             self.assertEqual(client.get('/company-sources/view?profile_id=missing').status_code, 404)
             self.assertEqual(client.get('/company-sources/view', headers={'sec-fetch-site':'cross-site'}).status_code, 403)
 
+    def test_mounted_view_reports_only_valid_source_bound_ats_identity(self):
+        timestamp = sources.now()
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {'id':'acme-federal', 'name':'Acme Federal', 'domain':'federal.example'})
+        tenant = sources.register_ats_tenant(self.store, 'acme', provider='greenhouse',
+            tenant_identifier='acme', confidence=0.99,
+            evidence=['Verified official career page: https://careers.example/greenhouse'])
+        valid = sources.upsert_company_job_source(self.store, company_id='acme',
+            provider='greenhouse', tenant_identifier='acme',
+            career_url='https://careers.example/greenhouse',
+            public_api_url='https://boards-api.greenhouse.io/v1/boards/acme/jobs',
+            collection_strategy='PUBLIC_API', confidence=0.99, enabled=False,
+            ats_tenant_id=tenant['id'], last_validation=timestamp)
+        feed = self.source('json-feed', provider='json_feed', collection_strategy='PUBLIC_JSON')
+        unvalidated = sources.upsert_company_job_source(self.store, company_id='acme',
+            provider='greenhouse', tenant_identifier='acme',
+            career_url='https://careers.example/not-validated',
+            public_api_url='https://boards-api.greenhouse.io/v1/boards/acme/jobs',
+            collection_strategy='PUBLIC_API', confidence=0.99,
+            ats_tenant_id=tenant['id'])
+        weak_tenant = sources.register_ats_tenant(self.store, 'acme', provider='lever',
+            tenant_identifier='weak-board', confidence=0.89,
+            evidence=['Unconfirmed board hint'])
+        weak = sources.upsert_company_job_source(self.store, company_id='acme',
+            provider='lever', tenant_identifier='weak-board',
+            career_url='https://careers.example/weak-board',
+            public_api_url='https://jobs.lever.co/v0/postings/weak-board',
+            collection_strategy='PUBLIC_API', confidence=0.99,
+            ats_tenant_id=weak_tenant['id'], last_validation=timestamp)
+
+        foreign_tenant = sources.register_ats_tenant(self.store, 'acme-federal',
+            provider='greenhouse', tenant_identifier='foreign-board', confidence=0.99,
+            evidence=['Verified official career page: https://federal.example/greenhouse'])
+        sources.upsert_company_job_source(self.store, company_id='acme-federal',
+            provider='greenhouse', tenant_identifier='foreign-board',
+            career_url='https://federal.example/greenhouse',
+            public_api_url='https://boards-api.greenhouse.io/v1/boards/foreign-board/jobs',
+            collection_strategy='PUBLIC_API', confidence=0.99, enabled=False,
+            ats_tenant_id=foreign_tenant['id'], last_validation=timestamp)
+        mismatched = sources.upsert_company_job_source(self.store, company_id='acme',
+            provider='greenhouse', tenant_identifier='foreign-board',
+            career_url='https://careers.example/foreign-board',
+            public_api_url='https://boards-api.greenhouse.io/v1/boards/foreign-board/jobs',
+            collection_strategy='PUBLIC_API', confidence=0.99, last_validation=timestamp)
+
+        wrong_provider = sources.upsert_company_job_source(self.store, company_id='acme',
+            provider='greenhouse', tenant_identifier='weak-board',
+            career_url='https://careers.example/wrong-provider',
+            public_api_url='https://boards-api.greenhouse.io/v1/boards/weak-board/jobs',
+            collection_strategy='PUBLIC_API', confidence=0.99, last_validation=timestamp)
+        other_board_tenant = sources.register_ats_tenant(self.store, 'acme',
+            provider='greenhouse', tenant_identifier='other-board', confidence=0.99,
+            evidence=['Verified official career page: https://careers.example/other-board'])
+        wrong_tenant = sources.upsert_company_job_source(self.store, company_id='acme',
+            provider='greenhouse', tenant_identifier='acme',
+            career_url='https://careers.example/wrong-tenant',
+            public_api_url='https://boards-api.greenhouse.io/v1/boards/acme/jobs',
+            collection_strategy='PUBLIC_API', confidence=0.99, last_validation=timestamp)
+        with self.store.engine.begin() as connection:
+            for source in (mismatched, wrong_provider, wrong_tenant):
+                target_tenant = foreign_tenant if source is mismatched else (
+                    weak_tenant if source is wrong_provider else other_board_tenant)
+                connection.execute(update(m.company_sources).where(
+                    m.company_sources.c.id == source['id']).values(ats_tenant_id=target_tenant['id']))
+
+        with TestClient(self.app) as client:
+            response = client.get('/company-sources/view')
+            self.assertEqual(response.status_code, 200, response.text)
+            rows = {row['id']: row for row in response.json()['company_sources']}
+        self.assertEqual(rows[valid['id']]['ats_provider'], 'greenhouse')
+        self.assertFalse(rows[valid['id']]['enabled'], 'Recorded ATS identity is not collection authorization')
+        self.assertIsNone(rows[feed['id']]['ats_provider'])
+        self.assertIsNone(rows[unvalidated['id']]['ats_provider'])
+        self.assertIsNone(rows[weak['id']]['ats_provider'])
+        self.assertIsNone(rows[mismatched['id']]['ats_provider'])
+        self.assertIsNone(rows[wrong_provider['id']]['ats_provider'])
+        self.assertIsNone(rows[wrong_tenant['id']]['ats_provider'])
+
     def test_feed_capabilities_survive_api_readback_and_disabled_legacy_sources(self):
         rss = self.source()
         json_feed = self.source('json', provider='json_feed', collection_strategy='PUBLIC_JSON')
@@ -320,6 +409,24 @@ class CompanySourceViewTests(unittest.TestCase):
         registry = SourceAdapterRegistry([('fixture_extension', lambda source, **kwargs: Extension())])
         expected = {}
         for provider in registry.providers():
+            refusal = ("SOURCE_PREVIEW_NOT_ENABLED" if provider == "remoterocketship" else
+                       "BROWSER_COLLECTION_DISABLED" if provider == "browser" else None)
+            if refusal:
+                with self.store.engine.connect() as connection:
+                    before = connection.execute(select(m.job_sources.c.id).where(
+                        m.job_sources.c.provider == provider)).all()
+                if provider == "browser":
+                    with patch.dict(os.environ, {"MJOBS_BROWSER_COLLECTION_ORIGINS": ""}):
+                        with self.assertRaisesRegex(SourceError, refusal):
+                            configure_source(self.store, "acme", provider=provider, registry=registry)
+                else:
+                    with self.assertRaisesRegex(SourceError, refusal):
+                        configure_source(self.store, "acme", provider=provider, registry=registry)
+                with self.store.engine.connect() as connection:
+                    after = connection.execute(select(m.job_sources.c.id).where(
+                        m.job_sources.c.provider == provider)).all()
+                self.assertEqual(after, before)
+                continue
             tenant = ('default' if provider in {'arbeitnow', 'usajobs', 'yubhub'} else
                       'global:acme' if provider == 'lever' else
                       '7/acme-company' if provider == 'testedrecruits' else 'acme')

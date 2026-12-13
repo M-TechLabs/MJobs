@@ -14,6 +14,7 @@ export type CompanySourceView = {
   official_domain: string | null;
   career_url: string | null;
   provider: string;
+  ats_provider?: string | null;
   tenant: string;
   collection_strategy: string;
   capabilities?: {
