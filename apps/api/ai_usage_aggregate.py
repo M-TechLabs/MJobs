@@ -1,0 +1,68 @@
+"""Profile-scoped aggregate of durable completed AI evaluation usage."""
+
+from fastapi import APIRouter, HTTPException, Query
+from sqlalchemy import select
+from sqlalchemy.exc import NoResultFound
+
+from packages.persistence import models as m
+from services.ai.usage_receipt import project_usage_receipts
+
+
+def aggregate_completed_usage(store, profile_id: str, limit: int = 100) -> dict:
+    """Summarize the newest completed evaluation receipts for one profile."""
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("AI_USAGE_AGGREGATE_LIMIT_INVALID")
+    store.profile(profile_id)
+    with store.engine.connect() as connection:
+        run_ids = list(connection.execute(
+            select(m.ai_evaluation_runs.c.id)
+            .where(m.ai_evaluation_runs.c.profile_id == profile_id)
+            .order_by(m.ai_evaluation_runs.c.created_at.desc(), m.ai_evaluation_runs.c.id.desc())
+            .limit(limit + 1)
+        ).scalars())
+        has_more = len(run_ids) > limit
+        run_ids = run_ids[:limit]
+        batches = {}
+        if run_ids:
+            batches = {row["id"]: row["candidate_states"] for row in connection.execute(
+                select(m.ai_evaluation_batches.c.id, m.ai_evaluation_batches.c.candidate_states)
+                .where(m.ai_evaluation_batches.c.profile_id == profile_id,
+                       m.ai_evaluation_batches.c.id.in_(run_ids))
+            ).mappings()}
+
+    projected = [project_usage_receipts(batches.get(run_id, {})) for run_id in run_ids]
+    sent = sum(row["sent_attempt_count"] for row in projected)
+    attempts = sum(row["attempt_count"] for row in projected)
+    token_complete = sent > 0 and all(row["token_provenance"] == "COMPLETE" for row in projected if row["sent_attempt_count"])
+    cost_complete = sent > 0 and all(row["cost_provenance"] == "COMPLETE" for row in projected if row["sent_attempt_count"])
+    return {
+        "profile_id": profile_id,
+        "coverage": "LATEST_COMPLETED_EVALUATION_RUNS",
+        "run_limit": limit,
+        "run_count": len(run_ids),
+        "has_more_runs": has_more,
+        "uncertain_calls_included": False,
+        "attempt_count": attempts,
+        "sent_attempt_count": sent,
+        "fallback_attempt_count": sum(row["fallback_attempt_count"] for row in projected),
+        "prompt_tokens": sum(row["prompt_tokens"] for row in projected if row["sent_attempt_count"] and row["prompt_tokens"] is not None) if token_complete else None,
+        "completion_tokens": sum(row["completion_tokens"] for row in projected if row["sent_attempt_count"] and row["completion_tokens"] is not None) if token_complete else None,
+        "token_provenance": "COMPLETE" if token_complete else "NOT_SENT" if not sent else "INCOMPLETE",
+        "estimated_cost_usd": round(sum(row["estimated_cost_usd"] for row in projected if row["sent_attempt_count"] and row["estimated_cost_usd"] is not None), 6) if cost_complete else None,
+        "cost_provenance": "COMPLETE" if cost_complete else "NOT_SENT" if not sent else "INCOMPLETE",
+        "providers": sorted({value for row in projected for value in row["providers"]})[:8],
+        "models": sorted({value for row in projected for value in row["models"]})[:8],
+    }
+
+
+def create_ai_usage_aggregate_router(store) -> APIRouter:
+    router = APIRouter()
+
+    @router.get("/profiles/{profile_id}/ai-cost-plan/usage")
+    def ai_usage_aggregate(profile_id: str, limit: int = Query(default=100, ge=1, le=100)):
+        try:
+            return aggregate_completed_usage(store, profile_id, limit)
+        except NoResultFound:
+            raise HTTPException(404, {"code": "PROFILE_NOT_FOUND"}) from None
+
+    return router
