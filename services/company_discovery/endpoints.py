@@ -9,12 +9,13 @@ from bs4 import BeautifulSoup
 
 
 _FEED_TYPES = {
-    "application/feed+json": "PUBLIC_JSON",
-    "application/json": "PUBLIC_JSON",
-    "application/rss+xml": "RSS",
-    "application/atom+xml": "RSS",
+    # JSON Feed is explicit; generic JSON remains parseable as JSON Feed but
+    # ranks below RSS/Atom because its declaration alone is format ambiguous.
+    "application/feed+json": ("PUBLIC_JSON", 0),
+    "application/rss+xml": ("RSS", 1),
+    "application/atom+xml": ("RSS", 1),
+    "application/json": ("PUBLIC_JSON", 2),
 }
-_PREFERENCE = {"PUBLIC_JSON": 0, "RSS": 1}
 _MAX_FEED_BYTES = 2_000_000
 _MAX_JOBS = 1000
 
@@ -51,8 +52,9 @@ def machine_readable_job_endpoints(page_url, html):
             rel = rel.split()
         if "alternate" not in {str(item).casefold() for item in rel}:
             continue
-        strategy = _FEED_TYPES.get(str(link.get("type") or "").split(";")[0].strip().casefold())
-        if strategy is None:
+        media_type = str(link.get("type") or "").split(";")[0].strip().casefold()
+        candidate = _FEED_TYPES.get(media_type)
+        if candidate is None:
             continue
         try:
             target = urljoin(page_url, str(link["href"]).strip())
@@ -66,9 +68,14 @@ def machine_readable_job_endpoints(page_url, html):
         if normalized_origin(target_origin) != normalized_origin(origin):
             continue
         existing = found.get(target)
-        if existing is None or _PREFERENCE[strategy] < _PREFERENCE[existing["strategy"]]:
-            found[target] = {"url": target, "strategy": strategy}
-    return sorted(found.values(), key=lambda row: (_PREFERENCE[row["strategy"]], row["url"]))
+        if existing is None or candidate[1] < existing[1]:
+            found[target] = candidate
+    return [
+        {"url": target, "strategy": strategy}
+        for target, (strategy, _) in sorted(
+            found.items(), key=lambda item: (item[1][1], item[0])
+        )
+    ]
 
 
 def parse_public_job_feed(body, strategy):
