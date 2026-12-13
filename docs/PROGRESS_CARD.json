@@ -2,12 +2,12 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 250,
-    "partial": 67,
-    "not_run": 49,
+    "pass": 252,
+    "partial": 66,
+    "not_run": 48,
     "total": 366,
-    "accepted_percent": 68.3,
-    "as_of": "2026-12-13T17:31:30Z"
+    "accepted_percent": 68.9,
+    "as_of": "2026-12-13T17:51:28Z"
   },
   "reference": {
     "pass": 25,
@@ -17,6 +17,6 @@
     "accepted_percent": 42.4,
     "as_of": "2026-12-13T10:13:10Z"
   },
-  "milestone": "Protected local evidence for monitored source recovery, browser budgets, notification quiet hours and ADP discovery",
+  "milestone": "Dashboard Metrics and Analytics verified through the mounted app",
   "release_readiness": "UNKNOWN"
 }

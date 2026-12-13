@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T17:51:27Z",
+  "requirement_id": "MJ-REQ-200",
+  "issue": 201,
+  "result": "PASS",
+  "source_pr": 1372,
+  "tested": {
+    "revision": "ed0ecd64b3e8939277f028d1e6a5b401c530c814",
+    "protected_revision": "dd7e97dff416ed97baff47b05075360b97d85c78",
+    "tree": "0f0db8495320c64bacf24063f2848b12f3da079a",
+    "runs": [
+      {
+        "kind": "combined local backend API and mounted Chromium",
+        "tests": 13,
+        "subtests": 4,
+        "junit_sha256": "1A23377CB542017C0E859F95C06B885781AE2BBF7DCF5AE0B96EE745CEF7F6D8",
+        "revision": "19e945c46a40da635fa3624eee68aa8d02c699f1",
+        "member": "tests.browser.test_dashboard_metrics.DashboardMetricsBrowserTests",
+        "selectors": [
+          "tests/unit/test_analytics_report.py",
+          "tests/integration/test_dashboard_metrics_api.py",
+          "tests/browser/test_dashboard_metrics.py::DashboardMetricsBrowserTests::test_all_dashboard_metrics_are_mounted_and_profile_scoped",
+          "tests/browser/test_analytics.py::AnalyticsBrowserTests::test_profile_analytics_is_mounted_scoped_and_keeps_unknowns_unknown"
+        ],
+        "equivalence_paths": [
+          "tests/browser/test_job_actions_193.py"
+        ]
+      },
+      {
+        "kind": "combined local offline React component checks",
+        "tests": 12,
+        "subtests": 0,
+        "junit_sha256": "CB596CD9CEB5D3ED9B274D69443D4C3901ECB0FC497195320FA67885BED52B2B",
+        "revision": "8d233f982a7214dadc3eecf8ec8197029f36c1df",
+        "member": "src/dashboard-metrics.test.tsx",
+        "selectors": [
+          "src/analytics.test.tsx",
+          "src/dashboard-metrics.test.tsx"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "services/analytics/dashboard_metrics.py": "DB9695F53C644961FC89A733CE353C187C4E16615667D8A48DCEC0CDEB35B311",
+      "apps/web/src/dashboard-metrics.tsx": "7BC642C8A1DDB675DD263EC0CC0F92AC05D3D1AB96C4377598BBAF3413D5D96C",
+      "apps/web/src/dashboard-metrics.test.tsx": "A0CA003A5E2FE205629BF1F56A78DD92998EE832D7E7DD4F887A423E17B63C66",
+      "apps/web/src/main.tsx": "4C97A3191410F6D8DFDD496F416FCE4AECC7E912A14E41274A5344ED84373066",
+      "tests/integration/test_dashboard_metrics_api.py": "62147082C0543FD559C40CAE52D8EE4420A52F54CEDD96AB2715810C742B4EE8",
+      "tests/browser/test_dashboard_metrics.py": "A6F2470D47F479DB3C9A180F2D720264DCE85639D04CB820DBF1CA82FA50E59A"
+    },
+    "protected_tree": "0f0db8495320c64bacf24063f2848b12f3da079a"
+  },
+  "criteria": {
+    "workspace_metrics": "Verified UTC-day discovered jobs, unique jobs, duplicate postings merged, newly discovered companies, and direct watched sources.",
+    "profile_metrics": "Verified current-version strong matches, prepared and user-reported submitted applications, manual reviews, interviews, and offers for each of two profiles.",
+    "truthful_scope": "Workspace totals stay stable on profile switch. Selected-profile counts change with their persisted values. Local mock confirmation remains separate from reported submission."
+  },
+  "review": "Independent exact-source, test and receipt review verified the named metrics, profile restrictions and mounted behavior.",
+  "scope": "Local SQLite-backed synthetic API, offline React and mounted Chromium. Hosted services and deployment were outside scope.",
+  "additional_verification": {
+    "web_tree": "0d3de4a24e38113eb842f6e5c943cbd044031934",
+    "node_version": "24.24.0",
+    "typecheck": "PASS",
+    "build": "PASS",
+    "dist_manifest_sha256": "6D334A71CDC1BE63246D12064A81344478A8657CAB1AC53119962518A03CAF7F"
+  }
+}

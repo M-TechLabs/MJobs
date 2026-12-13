@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T17:31:30Z",
+  "timestamp": "2026-12-13T17:51:28Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2622,20 +2622,23 @@
     },
     {
       "requirement_id": "MJ-REQ-200",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-200-dashboard-metrics.json"
+      ],
+      "note": "All eleven named metrics are mounted and verified through durable synthetic records across workspace totals and selected-profile outcomes.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-201",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-12-06-mj-req-201-analytics.json"
+        "docs/evidence/2026-12-06-mj-req-201-analytics.json",
+        "docs/evidence/2026-12-13-mj-req-201-mounted-analytics.json"
       ],
-      "note": "Analytics API and connected dashboard are locally verified at f46b34df1a936df13602d5431ead42167afa9a53. Focused backend and full web checks pass. A preliminary broad Python run exposed unrelated Windows/POSIX process and protected-filesystem failures; browser smoke, hosted PR checks, and independent review remain pending, so the whole requirement is not marked PASS.",
+      "note": "Local mounted Analytics verifies both timelines, both effectiveness tables, the mean match, four rates and salary distribution using durable profile-scoped data.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
