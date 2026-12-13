@@ -640,19 +640,16 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                             media_type = (feed_response.headers.get('content-type') or '').split(';', 1)[0].strip().casefold()
                             final_url = str(feed_response.url)
                             response_bytes = feed_response.content
-                            feed_source_pairs = {
-                                ('rss', 'RSS', 'rss', 'RSS'),
-                                ('rss', 'RSS', 'json_feed', 'PUBLIC_JSON'),
-                                ('json_feed', 'PUBLIC_JSON', 'rss', 'RSS'),
-                                ('json_feed', 'PUBLIC_JSON', 'json_feed', 'PUBLIC_JSON'),
-                                ('structured_html', 'PUBLIC_HTML', 'json_feed', 'PUBLIC_JSON'),
-                            }
+                            from services.company_discovery.monitoring import (
+                                _json_migration_transition_allowed, source_version,
+                            )
                             same_verified_source = (
                                 previous['company_id'] == resolved['company_id']
                                 and previous['tenant'] == previous['company_id']
                                 and source_tenant == resolved['company_id']
-                                and (previous['provider'], previous['collection_strategy'],
-                                     source_provider, feed['strategy']) in feed_source_pairs
+                                and _json_migration_transition_allowed(
+                                    previous['provider'], previous['collection_strategy'],
+                                    source_provider, feed['strategy'])
                                 and _same_origin(previous['career_url'], normalized_careers_url)
                                 and _same_origin(previous['career_url'], previous['endpoint'])
                                 and _same_origin(normalized_careers_url, normalized_endpoint)
@@ -664,7 +661,6 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                                 and identity_authorization == 'VERIFIED_DOMAIN_MATCH'
                             )
                             if same_verified_source:
-                                from services.company_discovery.monitoring import source_version
                                 review_payload.update(
                                     consent_ready=True,
                                     proposal_version=1,
