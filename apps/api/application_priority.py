@@ -115,21 +115,32 @@ def _bounded_posting_dates(attributes: Mapping[str, Any]) -> dict[str, str | Non
         if parsed.tzinfo is None or parsed.utcoffset() is None:
             result[output] = None
             continue
-        result[output] = parsed.astimezone(timezone.utc).isoformat()
+        try:
+            result[output] = parsed.astimezone(timezone.utc).isoformat()
+        except (OverflowError, ValueError):
+            # Legal ISO offsets at datetime's year boundaries can fall outside
+            # Python's representable UTC range. Keep malformed/out-of-domain
+            # persisted values unknown instead of failing the mounted response.
+            result[output] = None
     return result
 
 
 def _signals(job: Mapping[str, Any], match: Mapping[str, Any],
              posting_times: list[Any], job_id: str,
              applied_preferences: list[Mapping[str, Any]] | None = None,
-             company_preferences: Mapping[str, str] | None = None) -> dict[str, Any]:
+             company_preferences: Mapping[str, str] | None = None,
+             posting_dates: Mapping[str, str | None] | None = None) -> dict[str, Any]:
     signals: dict[str, Any] = {"match_score": match.get("score")}
     attributes = job.get("attributes")
     if not isinstance(attributes, Mapping):
         attributes = {}
 
     if "reported_posted_at" in attributes:
-        signals["posted_at"] = attributes["reported_posted_at"]
+        # Keep malformed and unrepresentable values out of the scorer. Its
+        # existing timestamp parser intentionally treats them as unknown, and
+        # very large UTC offsets at year boundaries can otherwise overflow.
+        bounded_dates = posting_dates if posting_dates is not None else _bounded_posting_dates(attributes)
+        signals["posted_at"] = bounded_dates.get("posted_at")
     salary_status = _salary_status(match.get("components"))
     if salary_status is not None:
         signals["salary_status"] = salary_status
@@ -230,7 +241,8 @@ def rank_jobs_by_application_priority(store, profile_id: str, jobs: list[dict[st
     for row in jobs:
         attributes = row.get("attributes")
         attributes = attributes if isinstance(attributes, Mapping) else {}
-        row["posting_dates"] = _bounded_posting_dates(attributes)
+        posting_dates = _bounded_posting_dates(attributes)
+        row["posting_dates"] = posting_dates
         lifecycle = attributes.get("lifecycle")
         lifecycle = lifecycle if isinstance(lifecycle, Mapping) else {}
         lifecycle_status = str(attributes.get("status", "UNKNOWN")).upper()
@@ -251,7 +263,7 @@ def rank_jobs_by_application_priority(store, profile_id: str, jobs: list[dict[st
         match = {"score": row.get("match_score"), "components": row.get("match_components")}
         result = explain_application_priority(
             _signals(row, match, posting_times[row["id"]], row["id"], applied,
-                     company_preferences),
+                     company_preferences, posting_dates),
             now=observed_now,
             applied_preferences=applied,
         )
@@ -365,21 +377,22 @@ def create_application_priority_router(
                 item["company_id"]: item["status"]
                 for item in list_company_preferences(store, profile_id)
             }
+            attributes = job.get("attributes")
+            if not isinstance(attributes, Mapping):
+                attributes = {}
+            posting_dates = _bounded_posting_dates(attributes)
             signals = _signals(job, match, posting_times, job_id, reviewed,
-                               company_preferences)
+                               company_preferences, posting_dates)
             priority = _normalize_result(run_explainer(
                 signals, now=clock(), applied_preferences=reviewed,
             ))
         except (TypeError, ValueError):
             _error(502, "APPLICATION_PRIORITY_RESULT_INVALID")
-        attributes = job.get("attributes")
-        if not isinstance(attributes, Mapping):
-            attributes = {}
         return {
             "profile_id": profile_id,
             "job_id": job_id,
             "match_score": float(match_score),
-            "posting_dates": _bounded_posting_dates(attributes),
+            "posting_dates": posting_dates,
             **priority,
         }
 

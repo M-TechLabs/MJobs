@@ -44,6 +44,8 @@ class JobFreshnessRanking467Tests(unittest.TestCase):
              self.now - timedelta(days=1), None, self.now - timedelta(days=30)),
             ("date-unknown", "ACTIVE", "DIRECT_EMPLOYER", 70.0,
              None, None, None),
+            ("future-date", "ACTIVE", "DIRECT_EMPLOYER", 60.0,
+             self.now + timedelta(days=1), None, None),
         )
         with self.store.engine.begin() as connection:
             for job_id, status, authority, score, posted_at, updated_at, first_seen in cases:
@@ -55,6 +57,13 @@ class JobFreshnessRanking467Tests(unittest.TestCase):
                     "updated_at": updated_at.isoformat() if updated_at else None,
                     "first_seen_at": first_seen.isoformat() if first_seen else None,
                 }
+                if job_id == "date-unknown":
+                    # Syntactically valid ISO at the datetime year boundary,
+                    # but its offset cannot be converted into representable UTC.
+                    attributes["reported_posted_at"] = "0001-01-01T00:00:00+23:59"
+                    attributes["updated_at"] = "2026-12-13T00:00:00"
+                elif job_id == "employer-open":
+                    attributes["updated_at"] = "2026-12-12T12:00:00-05:00"
                 if job_id == "employer-closed":
                     attributes["aggregator_observation"] = {
                         "status": "POSSIBLY_ACTIVE",
@@ -114,6 +123,8 @@ class JobFreshnessRanking467Tests(unittest.TestCase):
             "first_seen_at": (self.now - timedelta(days=1)).isoformat(),
         })
         self.assertEqual(closed["reported_posted_at"], closed["posting_dates"]["posted_at"])
+        self.assertEqual(rows["employer-open"]["posting_dates"]["updated_at"],
+                         "2026-12-12T17:00:00+00:00")
         self.assertEqual(set(closed["posting_sources"]), {"VERIFIED_EMPLOYER", "SYNTHETIC_AGGREGATOR"})
         self.assertLess(
             [row["id"] for row in response.json()["jobs"]].index("employer-open"),
@@ -146,6 +157,16 @@ class JobFreshnessRanking467Tests(unittest.TestCase):
         self.assertEqual(unknown_factors["posting_age"]["status"], "UNKNOWN")
         self.assertEqual(unknown_factors["source_freshness"]["status"], "UNKNOWN")
         self.assertEqual(unknown_factors["posting_age"]["contribution"], None)
+
+        future = self.client.get(
+            "/profiles/freshness-profile/jobs/future-date/application-priority",
+        )
+        self.assertEqual(future.status_code, 200, future.text)
+        self.assertEqual(future.json()["posting_dates"]["posted_at"],
+                         (self.now + timedelta(days=1)).isoformat())
+        future_factors = {factor["key"]: factor for factor in future.json()["factors"]}
+        # A factual future source date remains visible but cannot score as age.
+        self.assertEqual(future_factors["posting_age"]["status"], "UNKNOWN")
 
         # A first-party lifecycle re-open must be persisted and reflected by the
         # next mounted ranking request, without deleting aggregator provenance.
