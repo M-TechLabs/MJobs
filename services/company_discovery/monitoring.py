@@ -289,7 +289,7 @@ def approve_source_migration(store, proposal_id, proposal_digest, *, expected_so
                         .with_for_update()).mappings().one_or_none()
         if (op is None or op['attempt_count'] != operation_attempt
                 or op['kind'] != 'COMPANY_DISCOVER'
-                or op['entity_id'] != expected_source_id
+                or op['entity_id'] != old['company_id']
                 or op['params'].get('monitoring_source_id') != expected_source_id
                 or op['params'].get('monitoring_revision') != monitoring_revision
                 or op['state'] != 'BLOCKED'

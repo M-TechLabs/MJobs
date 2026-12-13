@@ -68,7 +68,7 @@ class MonitoredSourceApprovalTests(unittest.TestCase):
         self.proposal_id = uuid4().hex
         with self.store.engine.begin() as c:
             c.execute(m.operations.insert().values(
-                id=self.operation_id, kind='COMPANY_DISCOVER', entity_id=self.source['id'],
+                id=self.operation_id, kind='COMPANY_DISCOVER', entity_id=self.company,
                 params={'monitoring_source_id': self.source['id'], 'monitoring_revision': 1},
                 state='BLOCKED', error='COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED',
                 attempt_count=1, updated_at=now()))
@@ -140,6 +140,33 @@ class MonitoredSourceApprovalTests(unittest.TestCase):
                 m.company_sources.c.id == self.source['id'])).scalar_one(), True)
             self.assertEqual(c.execute(select(m.company_source_monitoring.c.enabled).where(
                 m.company_source_monitoring.c.source_id == self.source['id'])).scalar_one(), True)
+
+    def test_wrong_company_entity_or_monitoring_source_binding_is_rejected(self):
+        from sqlalchemy import update
+
+        with self.store.engine.begin() as c:
+            c.execute(update(m.operations).where(m.operations.c.id == self.operation_id)
+                      .values(entity_id='foreign-company'))
+        with self.assertRaisesRegex(ValueError, 'OPERATION_STALE'):
+            approve_source_migration(self.store, self.proposal_id, self.digest,
+                expected_source_id=self.source['id'],
+                expected_source_version=source_version(self.source),
+                monitoring_revision=1, operation_id=self.operation_id,
+                operation_attempt=1, approved=True)
+        with self.store.engine.begin() as c:
+            c.execute(update(m.operations).where(m.operations.c.id == self.operation_id)
+                      .values(entity_id=self.company,
+                              params={'monitoring_source_id': 'foreign-source',
+                                      'monitoring_revision': 1}))
+        with self.assertRaisesRegex(ValueError, 'OPERATION_STALE'):
+            approve_source_migration(self.store, self.proposal_id, self.digest,
+                expected_source_id=self.source['id'],
+                expected_source_version=source_version(self.source),
+                monitoring_revision=1, operation_id=self.operation_id,
+                operation_attempt=1, approved=True)
+        with self.store.engine.connect() as c:
+            self.assertTrue(c.execute(select(m.company_sources.c.enabled).where(
+                m.company_sources.c.id == self.source['id'])).scalar_one())
 
     def test_two_independent_approvals_serialize_and_preserve_history_and_sibling(self):
         sibling = upsert_company_job_source(self.store, company_id=self.company,
