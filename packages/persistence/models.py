@@ -574,7 +574,35 @@ job_sources = table("job_sources", Column("provider", String(32), nullable=False
                     Column("last_attempt", String(64)), Column("last_success", String(64)), Column("backoff_until", String(64)),
                     Column("consecutive_failures", Integer, nullable=False, server_default="0"),
                     Column("health_status", String(64), nullable=False), Column("last_error", String(200)),
-                    Column("jobs_seen", Integer, nullable=False, server_default="0"))
+                    Column("jobs_seen", Integer, nullable=False, server_default="0"),
+                    Column("last_collection_at", String(64)),
+                    Column("last_collection_new_postings", Integer),
+                    Column("last_collection_duplicates", Integer),
+                    Column("last_collection_rejected", Integer),
+                    Column("last_collection_operation_id", String(128)),
+                    Column("last_collection_attempt", Integer),
+                    constraints=(
+                        CheckConstraint(
+                            "(last_collection_at IS NULL AND last_collection_new_postings IS NULL AND "
+                            "last_collection_duplicates IS NULL AND last_collection_rejected IS NULL AND "
+                            "last_collection_operation_id IS NULL AND last_collection_attempt IS NULL) OR "
+                            "(last_collection_at IS NOT NULL AND last_collection_new_postings IS NOT NULL AND "
+                            "last_collection_duplicates IS NOT NULL AND last_collection_rejected IS NOT NULL AND "
+                            "last_collection_new_postings >= 0 AND last_collection_duplicates >= 0 AND "
+                            "last_collection_rejected >= 0)",
+                            name="ck_job_source_collection_snapshot_complete"),
+                        CheckConstraint("last_collection_new_postings IS NULL OR last_collection_new_postings >= 0",
+                                        name="ck_job_source_collection_new_nonnegative"),
+                        CheckConstraint("last_collection_duplicates IS NULL OR last_collection_duplicates >= 0",
+                                        name="ck_job_source_collection_dupes_nonnegative"),
+                        CheckConstraint("last_collection_rejected IS NULL OR last_collection_rejected >= 0",
+                                        name="ck_job_source_collection_rejected_nonnegative"),
+                        CheckConstraint("(last_collection_operation_id IS NULL AND last_collection_attempt IS NULL) OR "
+                                        "(last_collection_operation_id IS NOT NULL AND last_collection_operation_id <> '' "
+                                        "AND last_collection_attempt IS NOT NULL "
+                                        "AND last_collection_attempt > 0)",
+                                        name="ck_job_source_collection_attempt_pair"),
+                    ))
 search_profiles = table("search_profiles", Column("profile_id", ForeignKey("career_profiles.id"), nullable=False),
                         Column("name", String(200), nullable=False), Column("enabled", Boolean, nullable=False),
                         Column("criteria", JSON, nullable=False), Column("source_ids", JSON, nullable=False),

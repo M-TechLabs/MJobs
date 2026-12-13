@@ -67,6 +67,30 @@ describe('source health dashboard', () => {
     expect(html).not.toContain('2026-11-18');
   });
 
+  it('renders measured zeroes separately from unknown and labels partial observed batches', () => {
+    const html = render([
+      {...globalSource, collection_snapshot: {
+        captured_at: '2026-12-12T10:00:00+00:00', new_postings: 0,
+        duplicates: 0, rejected: 0, partial: false, scope: 'OBSERVED_BATCH',
+      }},
+      {...globalSource, id: 'partial', collection_snapshot: {
+        captured_at: '2026-12-12T11:00:00+00:00', new_postings: 2,
+        duplicates: 1, rejected: 3, partial: true, scope: 'OBSERVED_BATCH',
+      }},
+      {...globalSource, id: 'legacy', collection_snapshot: null},
+    ], []);
+    const table = html.match(/<table aria-label="Global Sources health table">([\s\S]*?)<\/table>/)?.[1];
+    expect(table).toBeDefined();
+    expect(table).toContain('<th scope="col">Count Snapshot</th>');
+    expect(table).toContain('>0</td>');
+    expect(table).toContain('>2 (partial observed batch; 3 rejected)</td>');
+    expect(table).toContain('>1 (partial observed batch; 3 rejected)</td>');
+    expect(table).toContain('2026-12-12 10:00 UTC');
+    expect(table).toContain('2026-12-12 11:00 UTC');
+    expect(table).toContain('Not recorded');
+    expect(html).toContain('not profile match totals or full-feed totals');
+  });
+
   it('handles empty source groups without implying successful collection', () => {
     const html = render([], []);
     expect(html).toContain('No global sources configured.');

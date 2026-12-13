@@ -1,4 +1,5 @@
 """Real UI/API source enrollment; no provider network calls or personal data."""
+from copy import deepcopy
 from pathlib import Path
 import tempfile
 import threading
@@ -6,12 +7,15 @@ import time
 import unittest
 from urllib.parse import urlsplit
 
+import httpx
 from playwright.sync_api import expect, sync_playwright
 import uvicorn
 
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
 from packages.persistence.store import Store
+from services.discovery.sources.collect import collect_source
+from tests.integration.test_remotive import RAW_REMOTIVE_PAYLOAD
 from tests.integration.test_spine import PROFILE
 
 
@@ -34,6 +38,7 @@ class SourceEnrollmentBrowserTests(unittest.TestCase):
             server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
             thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
             external = []
+            browser = context = None
             try:
                 thread.start()
                 deadline = time.monotonic() + 10
@@ -64,8 +69,38 @@ class SourceEnrollmentBrowserTests(unittest.TestCase):
                     self.assertEqual(saved.value.status, 200)
                     rows = page.request.get(origin + "/sources").json()["sources"]
                     self.assertEqual([(r["provider"], r["tenant"]) for r in rows], [("remotive", "default")])
+                    source_id = rows[0]["id"]
+                    self.assertIsNone(rows[0]["collection_snapshot"])
                     page.reload(wait_until="domcontentloaded")
                     page.get_by_role("button", name="Sources", exact=True).click()
+                    table = page.get_by_role("table", name="Global Sources health table")
+                    global_row = table.get_by_role("row").filter(has_text=rows[0]["name"])
+                    expect(global_row.get_by_role("cell").nth(7)).to_have_text("Not recorded")
+                    expect(global_row.get_by_role("cell").nth(8)).to_have_text("Not recorded")
+
+                    # Run the normal collector against an exact local transport;
+                    # the URL remains Remotive's documented endpoint but no
+                    # provider connection is made.
+                    raw = deepcopy(RAW_REMOTIVE_PAYLOAD["jobs"][0])
+                    def fake_remotive(request):
+                        self.assertEqual(request.method, "GET")
+                        self.assertEqual(str(request.url), "https://remotive.com/api/remote-jobs")
+                        return httpx.Response(200, json={"jobs": [raw, deepcopy(raw)]})
+
+                    collect_source(
+                        store, source_id, "fixture",
+                        transport=httpx.MockTransport(fake_remotive),
+                    )
+                    measured = next(row for row in page.request.get(
+                        origin + "/sources").json()["sources"] if row["id"] == source_id)
+                    self.assertEqual((measured["collection_snapshot"]["new_postings"],
+                                      measured["collection_snapshot"]["duplicates"]), (1, 1))
+                    page.reload(wait_until="domcontentloaded")
+                    page.get_by_role("button", name="Sources", exact=True).click()
+                    table = page.get_by_role("table", name="Global Sources health table")
+                    global_row = table.get_by_role("row").filter(has_text=rows[0]["name"])
+                    expect(global_row.get_by_role("cell").nth(7)).to_have_text("1")
+                    expect(global_row.get_by_role("cell").nth(8)).to_have_text("1")
                     panel = page.locator("section.panel").filter(has=page.get_by_role("heading", name=rows[0]["name"], exact=True))
                     with page.expect_response(lambda r: urlsplit(r.url).path == "/sources" and r.request.method == "PUT"):
                         panel.get_by_role("button", name="Disable", exact=True).click()
