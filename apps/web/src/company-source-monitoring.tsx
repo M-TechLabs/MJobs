@@ -11,6 +11,10 @@ export type Monitoring = {
   last_error: string | null;
   operation_id: string | null;
   rediscovery_operation_id: string | null;
+  operation_state?: string | null;
+  rediscovery_operation_state?: string | null;
+  operation_active?: boolean;
+  rediscovery_active?: boolean;
   authorization: string | null;
   schedule_learning?: {
     mode: 'BASELINE' | 'PRODUCTIVE' | 'UNPRODUCTIVE';
@@ -94,7 +98,7 @@ export function CompanySourceMonitoring({sourceId, sourceVersion, sourceEnabled,
       <strong>Learned schedule</strong> · After a successful check, the estimated interval is {displayInterval(monitoring.schedule_learning.effective_seconds)} before jitter.
       {' '}Your configured interval is {displayInterval(monitoring.schedule_learning.baseline_seconds)}. {monitoring.schedule_learning.reason}
     </p>}
-    {monitoring?.status === 'FAILED' && monitoring.rediscovery_operation_id && <p role="status">Repeated failures queued an employer-source rediscovery. The existing failed source and its settings remain unchanged until you review any findings.</p>}
+    {monitoring?.rediscovery_active && <p role="status">{monitoring.rediscovery_operation_state === 'RUNNING' ? 'Employer-source rediscovery is running.' : 'Employer-source rediscovery is queued.'} The saved source and its settings remain unchanged until you review any findings.</p>}
     {monitoring?.last_error && <p className="error-text">{monitoring.last_error}</p>}
     {canReview && <form onSubmit={submit}><label>Check interval (minutes)<input id={`company-source-monitoring-interval-${sourceId}`} type="number" min={5} max={10080} required value={intervalMinutes} disabled={busy} onChange={event => setIntervalDraft({authority: intervalAuthority, minutes: Number(event.target.value)})} /></label>
       <button type="submit" disabled={busy || !sourceEnabled}>{initialReview ? 'Monitor this reviewed source' : 'Update monitoring'}</button>

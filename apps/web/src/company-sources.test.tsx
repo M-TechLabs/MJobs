@@ -67,6 +67,23 @@ describe('Companies/Sources view', () => {
     expect(html).toContain('Pinned · Enabled · Watched');
     expect(html).toContain('data-source-id="source-1"');
   });
+  it('offers Rediscover only for an enabled authorized monitored source in the selected owner view', async () => {
+    const { CompanySources } = await modules['./company-sources.tsx']();
+    const eligible = {...source, source_version:'a'.repeat(64), monitoring_supported:true, monitoring:{
+      enabled:true, revision:3, status:'REDISCOVERY_REQUIRED', operation_id:'terminal-refresh',
+      rediscovery_operation_id:'terminal-rediscovery', operation_state:'COMPLETED',
+      rediscovery_operation_state:'BLOCKED', operation_active:false, rediscovery_active:false,
+      authorization:'USER_REVIEWED',
+    }};
+    const renderEligible = (row: any, selected=true) => renderToStaticMarkup(<CompanySources
+      rows={[row]} busy={false} profileSelected={selected} onSet={async()=>{}}
+      onRediscover={async()=>true} />);
+    expect(await renderEligible(eligible)).toContain('>Rediscover</button>');
+    expect(await renderEligible({...eligible, monitoring:{...eligible.monitoring, rediscovery_operation_state:'QUEUED', rediscovery_active:true}}))
+      .toContain('Rediscovery queued');
+    expect(await renderEligible({...eligible, enabled:false})).toContain('Rediscover — unavailable');
+    expect(await renderEligible(eligible, false)).toContain('Rediscover — unavailable');
+  });
   it('escapes external names and refuses unsafe career links', async () => {
     const html=await render([{...source, company_name:'<script>unsafe()</script>', career_url:'javascript:alert(1)'}]);
     expect(html).not.toContain('<script>');

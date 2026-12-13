@@ -869,6 +869,15 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
         from services.company_discovery.public_client import PublicFetchError
         monitors = {row['source_id']: dict(row) for row in c.execute(select(m.company_source_monitoring).where(
             m.company_source_monitoring.c.source_id.in_(ids))).mappings()}
+        operation_ids = {monitor[key] for monitor in monitors.values()
+                         for key in ('operation_id', 'rediscovery_operation_id') if monitor.get(key)}
+        operation_states = dict(c.execute(select(m.operations.c.id, m.operations.c.state).where(
+            m.operations.c.id.in_(operation_ids))).all()) if operation_ids else {}
+        for monitor in monitors.values():
+            monitor['operation_state'] = operation_states.get(monitor.get('operation_id'))
+            monitor['rediscovery_operation_state'] = operation_states.get(monitor.get('rediscovery_operation_id'))
+            monitor['operation_active'] = monitor['operation_state'] in {'QUEUED', 'RUNNING'}
+            monitor['rediscovery_active'] = monitor['rediscovery_operation_state'] in {'QUEUED', 'RUNNING'}
         from services.company_discovery.source_learning import source_schedule_learning
         scheduled_profiles = _profiles(c)
         # Shared scheduling may incorporate more than one career profile.
@@ -912,8 +921,7 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
                 except (ValueError, PublicFetchError) as failure:
                     monitor.update(status='BLOCKED', last_error=str(failure), next_due=None)
                 if monitor['status'] == 'SCHEDULED' and monitor['operation_id']:
-                    monitor['status'] = c.execute(select(m.operations.c.state).where(
-                        m.operations.c.id == monitor['operation_id'])).scalar_one()
+                    monitor['status'] = monitor['operation_state'] or monitor['status']
                 if not scheduled_profiles or monitor['status'] in {'BLOCKED','REDISCOVERY_REQUIRED','QUEUED','RUNNING'}:
                     monitor['next_due'] = None
                 elif source['id'] in learning:
@@ -951,7 +959,9 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
             "source_version": source_version(row), "monitoring_supported": supported_source(row),
             "monitoring": {key: value for key, value in monitors.get(row['id'], {}).items()
                 if key in {'request_timeout','rate_limit','concurrency','jitter_seconds','revision','enabled','poll_interval','status','failure_count','last_attempt','next_due','last_error',
-                           'operation_id','rediscovery_operation_id','authorization','schedule_learning','duration_ms','new_postings','duplicates'}} or None,
+                           'operation_id','rediscovery_operation_id','operation_state','rediscovery_operation_state',
+                           'operation_active','rediscovery_active','authorization','schedule_learning','duration_ms',
+                           'new_postings','duplicates'}} or None,
             "quality": quality,
             "provenance": {
                 "domain_method": domain["verification_method"] if domain else None,

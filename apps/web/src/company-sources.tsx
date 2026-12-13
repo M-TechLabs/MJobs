@@ -77,6 +77,7 @@ type Props = {
   onSet: (row: CompanySourceView, control: SourceControl, value: boolean) => Promise<void>;
   onMonitor?: (row: CompanySourceView, interval: number) => Promise<void>;
   onRun?: (row: CompanySourceView) => Promise<void>;
+  onRediscover?: (row: CompanySourceView, requestId: string) => Promise<boolean>;
 };
 
 const sourceCapabilityLabels = {
@@ -253,7 +254,8 @@ function CompanyContextPanel({row}: {row: CompanySourceView}) {
   </section>;
 }
 
-export function CompanySources({rows, busy, profileSelected, onSet, onMonitor, onRun}: Props) {
+export function CompanySources({rows, busy, profileSelected, onSet, onMonitor, onRun, onRediscover}: Props) {
+  const rediscoveryRequests = useRef(new Map<string, string>());
   return <section className="panel company-sources" aria-labelledby="company-sources-heading">
     <div className="toolbar">
       <div><h2 id="company-sources-heading">Companies / Sources</h2>
@@ -277,6 +279,11 @@ export function CompanySources({rows, busy, profileSelected, onSet, onMonitor, o
         ? `${Math.round(row.confidence * 100)}%` : 'Unknown';
       const canEditMonitoring = !!row.monitoring_supported && !!onMonitor && !!onRun
         && row.enabled && !!row.monitoring && editableMonitoringStatuses.has(row.monitoring.status) && !busy;
+      const canRediscover = !!onRediscover && profileSelected && row.profile_company_associated === true
+        && row.monitoring_supported === true && row.enabled && !!row.source_version && !!row.monitoring
+        && row.monitoring.enabled === true && !!row.monitoring.revision
+        && !!row.monitoring.authorization && ['VERIFIED_DOMAIN', 'USER_REVIEWED'].includes(row.monitoring.authorization)
+        && row.monitoring.operation_active !== true && row.monitoring.rediscovery_active !== true && !busy;
       return <article className="company-source-card" key={`${row.profile_id || ''}:${row.company_id}:${row.id}`} data-source-id={row.id} aria-label={`${row.company_name} source`}>
         <h3>{row.company_name}</h3>
         <dl className="company-source-facts">
@@ -342,6 +349,17 @@ export function CompanySources({rows, busy, profileSelected, onSet, onMonitor, o
           {(row.monitoring_supported && onRun ? ['Rediscover', 'Verify', 'Edit'] : ['Run Now', 'Rediscover', 'Verify', 'Edit']).map(label =>
             label === 'Edit' && canEditMonitoring
               ? <button key={label} type="button" onClick={() => focusMonitoringInterval(row.id)}>Edit</button>
+              : label === 'Rediscover' && canRediscover
+                ? <button key={label} type="button" disabled={busy} onClick={() => {
+                    const key = `${row.profile_id}:${row.id}:${row.source_version}:${row.monitoring?.revision}`;
+                    const requestId = rediscoveryRequests.current.get(key) || crypto.randomUUID();
+                    rediscoveryRequests.current.set(key, requestId);
+                    void onRediscover(row, requestId).then(accepted => {
+                      if (accepted) rediscoveryRequests.current.delete(key);
+                    });
+                  }}>Rediscover</button>
+                : label === 'Rediscover' && row.monitoring?.rediscovery_active === true
+                  ? <span key={label} role="status">{row.monitoring.rediscovery_operation_state === 'RUNNING' ? 'Rediscovery running' : 'Rediscovery queued'}</span>
               : <button key={label} type="button" disabled title="Not implemented for this company-source view">{label} &#8212; unavailable</button>)}
         </div>
       </article>;

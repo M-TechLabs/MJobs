@@ -794,6 +794,14 @@ class CompanyRefreshInput(BaseModel):
     profile_id: str = Field(min_length=1, max_length=128)
 
 
+class CompanyRediscoveryInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    profile_id: str = Field(min_length=1, max_length=128)
+    source_version: str = Field(pattern=r"^[0-9a-f]{64}$")
+    monitoring_revision: int = Field(ge=1)
+    request_id: str = Field(min_length=1, max_length=128)
+
+
 class CompanySourceEnabledInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     enabled: bool
@@ -1804,14 +1812,16 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             raise HTTPException(404, 'Company discovery requests not found')
         return {'requests': list_discovery_requests(store, profile_id=selected_profile_id), 'limit': 100}
 
-    def review_request_action(function, request_id, **values):
+    def review_request_action(function, request_id, /, **values):
         if operation_mode != 'PERSONAL':
             raise HTTPException(409, 'Company website review requires a personal workspace')
         try:
             return function(store, request_id, **values)
         except (ValueError, PublicFetchError) as exc:
             code = str(exc)
-            raise HTTPException(404 if code == 'DISCOVERY_REQUEST_NOT_FOUND' else 409, code) from exc
+            not_found = {'DISCOVERY_REQUEST_NOT_FOUND', 'COMPANY_SOURCE_NOT_FOUND',
+                         'MONITOR_REDISCOVERY_SOURCE_OUT_OF_SCOPE'}
+            raise HTTPException(404 if code in not_found else 409, code) from exc
 
     @app.post('/company-discovery/requests/{request_id}/review', status_code=202)
     def review_discovery_request(request_id: str, value: DiscoveryRequestReviewInput):
@@ -1854,6 +1864,13 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     def company_source_refresh(source_id: str, value: CompanyRefreshInput):
         from services.company_discovery.monitoring import queue_refresh
         return review_request_action(queue_refresh, source_id, profile_id=value.profile_id)
+
+    @app.post('/company-sources/{source_id}/rediscover', status_code=202)
+    def company_source_rediscover(source_id: str, value: CompanyRediscoveryInput):
+        from services.company_discovery.monitoring import queue_rediscovery
+        return review_request_action(queue_rediscovery, source_id, profile_id=value.profile_id,
+            expected_source_version=value.source_version, monitoring_revision=value.monitoring_revision,
+            request_id=value.request_id)
 
     @app.put("/company-sources/{source_id}/watch")
     def company_source_watch(source_id: str, value: CompanySourceWatchInput):
