@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T20:21:54Z",
+  "timestamp": "2026-12-13T20:39:03Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1503,13 +1503,14 @@
     },
     {
       "requirement_id": "MJ-REQ-111",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-06-ai-structured-output.json",
         "docs/evidence/2026-10-13-ai-source-quotes.json",
-        "docs/evidence/2026-12-13-protected-local-continuation.json"
+        "docs/evidence/2026-12-13-protected-local-continuation.json",
+        "docs/evidence/2026-12-13-mj-req-111-typed-ai-output.json"
       ],
-      "note": "At the initial checkpoint, strict schema and structured-capability-aware task router passed local synthetic tests. Production task consumption and real-provider behavior were outside that initial proof. Bounded typed posting quotations now receive exact supplied-text validation, durable checkpoint/restart and owner-scoped UI readback; missing evidence remains UNKNOWN and rationale stays advisory. SQLite/PostgreSQL/browser evidence PASS; full requirement remains PARTIAL.\n\n2026-12-13. Protected PR #1391 verified a bounded scope. Rejected non-finite JSON numeric overflow at every nesting depth while preserving finite inputs and fixed sanitized parser errors. The receipt covers numeric decoding within the existing structured schemas. Other output consumers and provider paths retain their current acceptance scope.",
+      "note": "Structured-capability admission, closed JSON Schema and strict Pydantic results are verified for queued evaluation, resume tailoring and skill-gap planning. Exact local regressions cover invalid raw output, durable safe outcomes and mounted readback.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"
