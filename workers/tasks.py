@@ -10,7 +10,7 @@ from packages.domain.operation_errors import ai_operation_error_category, operat
 from packages.domain.operation_mode import operation_mode_from_env
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now
-from services.applications.mock_adapter import apply_mock
+from services.applications.mock_adapter import FixtureMockBrowserSession, apply_mock
 from services.applications.browser_profiles import BrowserProfileUnsafe
 from services.applications.errors import ApplicationValidationError, application_failure_category
 from services.applications.upload_integrity import UploadIntegrityError
@@ -231,7 +231,8 @@ def _saved_search_candidate_job_ids(store, source_id, search_profile, *, capture
 
 def execute_operation(operation_id, *, registry_module=None,
                       source_registry: SourceAdapterRegistry = DEFAULT_SOURCE_ADAPTER_REGISTRY,
-                      application_registry: ApplicationAdapterRegistry = DEFAULT_APPLICATION_ADAPTER_REGISTRY):
+                      application_registry: ApplicationAdapterRegistry = DEFAULT_APPLICATION_ADAPTER_REGISTRY,
+                      fixture_browser_session=None):
     if source_registry is DEFAULT_SOURCE_ADAPTER_REGISTRY:
         source_registry = configured_source_registry(registry_module)
     if application_registry is DEFAULT_APPLICATION_ADAPTER_REGISTRY:
@@ -241,6 +242,16 @@ def execute_operation(operation_id, *, registry_module=None,
     local_cancellation = None
     try:
         store.assert_workspace_mode(operation_mode)
+        if fixture_browser_session is not None:
+            if type(fixture_browser_session) is not FixtureMockBrowserSession:
+                raise ValueError("FIXTURE_MOCK_SESSION_INVALID")
+            if operation_mode != "FIXTURE":
+                raise ValueError("FIXTURE_MOCK_SESSION_REQUIRES_FIXTURE_MODE")
+            with store.engine.connect() as connection:
+                requested_kind = connection.execute(select(m.operations.c.kind).where(
+                    m.operations.c.id == operation_id)).scalar_one_or_none()
+            if requested_kind != "APPLY_MOCK":
+                raise ValueError("FIXTURE_MOCK_SESSION_APPLY_MOCK_ONLY")
         operation = claim(store, operation_id, _return_diagnostic_refusal=True)
         if operation is None:
             return {"status": "ALREADY_CLAIMED_OR_CAPACITY"}
@@ -605,11 +616,14 @@ def execute_operation(operation_id, *, registry_module=None,
             elif operation["kind"] == "APPLY_MOCK":
                 validate_run_operation(store, operation)
                 validate_resume_binding(store, operation)
+                fixture_session_options = ({"fixture_browser_session": fixture_browser_session}
+                                           if fixture_browser_session is not None else {})
                 application = apply_mock(store, operation["entity_id"], origin, Path(os.environ["MJOBS_OUTPUT_DIR"]),
                            submit=operation["params"].get("submit", False), check=check,
                            debug_capture=os.environ.get("MJOBS_BROWSER_DEBUG_CAPTURE", "0") == "1",
                            request_id=operation_id,
-                           expected_fingerprint=operation["params"].get("input_fingerprint"))
+                           expected_fingerprint=operation["params"].get("input_fingerprint"),
+                           **fixture_session_options)
                 if application["state"] not in ("CONFIRMED", "DRY_RUN_COMPLETE"):
                     state, error = "BLOCKED", application["state"]
                     canonical_error_category = application_failure_category(store, application)
