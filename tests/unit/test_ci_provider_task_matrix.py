@@ -37,8 +37,8 @@ class ProviderTaskMatrixTests(unittest.TestCase):
         self.assertEqual(receipt["status"], "PASS")
         self.assertEqual(receipt["provider_count"], 6)
         self.assertEqual(receipt["task_count"], len(AI_TASKS))
-        self.assertEqual(receipt["combination_count"], 42)
-        self.assertEqual(receipt["structured_combinations"], 24)
+        self.assertEqual(receipt["combination_count"], 48)
+        self.assertEqual(receipt["structured_combinations"], 30)
         self.assertEqual(receipt["text_combinations"], 18)
         self.assertEqual(receipt["live_model_calls"], 0)
         self.assertEqual(receipt["caller_fixture_only_tasks"],
@@ -89,6 +89,8 @@ class ProviderTaskMatrixTests(unittest.TestCase):
              "TASK_PROMPT_FIXTURE_INVALID"),
             (6, lambda row: row["prompt_data"].update(extra="untrusted"),
              "TASK_PROMPT_ORIGIN_INVALID"),
+            (7, lambda row: row["prompt_data"].update(extra="untrusted"),
+             "TASK_PROMPT_ORIGIN_INVALID"),
             (1, lambda row: row["prompt_data"].update(deterministic_score=True),
              "TASK_PROMPT_FIXTURE_INVALID"),
         )
@@ -112,12 +114,38 @@ class ProviderTaskMatrixTests(unittest.TestCase):
             (5, lambda row: row.update(result=""), "TASK_RESULT_FIXTURE_INVALID"),
             (6, lambda row: row.update(result={"unrecognized":"schema"}),
              "TASK_RESULT_FIXTURE_INVALID"),
+            (7, lambda row: row["result"]["themes"][0]["skill_ids"].append("FAKE"),
+             "TASK_RESULT_FIXTURE_INVALID"),
+            (7, lambda row: row["result"]["themes"][0].update(
+                description="Claims an absent skill"), "TASK_RESULT_FIXTURE_INVALID"),
         )
         for index, mutate, code in cases:
             with self.subTest(index=index, code=code):
                 value = deepcopy(self.original)
                 mutate(value["tasks"][index])
                 self.assert_invalid(value, code)
+
+    def test_learning_plan_matrix_prompt_uses_only_projected_aggregates(self):
+        from services.ai.prompt_versioning import PromptRegistry
+        from tools.ci.provider_task_matrix import _prompt_for
+
+        entry = deepcopy(next(row for row in self.original["tasks"]
+                              if row["task"] == "skill_gap_learning_plan"))
+        heatmap = entry["prompt_data"]["heatmap"]
+        heatmap["profile_id"] = "PRIVATE_PROFILE_ID"
+        heatmap["skills"][0]["skill"] = "PRIVATE_LABEL"
+        heatmap["skills"][0]["evidence_jobs"] = [{
+            "title": "PRIVATE JOB TITLE", "company": "PRIVATE COMPANY",
+        }]
+
+        prompt = _prompt_for(entry, PromptRegistry())
+
+        self.assertIn("PYTHON", prompt)
+        self.assertIn('"job_count":3', prompt)
+        self.assertNotIn("PRIVATE_PROFILE_ID", prompt)
+        self.assertNotIn("PRIVATE_LABEL", prompt)
+        self.assertNotIn("PRIVATE JOB TITLE", prompt)
+        self.assertNotIn("PRIVATE COMPANY", prompt)
 
     def test_policy_version_and_undeclared_fields_fail_closed(self):
         value = deepcopy(self.original)
@@ -191,7 +219,7 @@ class ProviderTaskMatrixTests(unittest.TestCase):
                                    "--output", str(success)]), 0)
             receipt = json.loads(success.read_text(encoding="utf-8"))
             self.assertEqual(receipt["status"], "PASS")
-            self.assertEqual(receipt["combination_count"], 42)
+            self.assertEqual(receipt["combination_count"], 48)
             corrupted.write_text("PRIVATE_FIXTURE is not JSON", encoding="utf-8")
             self.assertEqual(main(["--matrix", str(corrupted),
                                    "--output", str(failure)]), 2)
