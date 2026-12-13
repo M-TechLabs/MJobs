@@ -18,7 +18,7 @@ import threading
 import time
 import re
 from uuid import uuid4
-from typing import Generator, Literal, Mapping, TypedDict
+from typing import Generator, Iterable, Literal, Mapping, TypedDict
 
 from services.ai.shared_admission import (
     AdmissionLimitScope, SharedAdmissionAuthority, SharedAdmissionLease,
@@ -697,6 +697,101 @@ class LLMTelemetryEngine:
 
     def _warning_for(self, spend: float, ceiling: float | None) -> bool:
         return ceiling is not None and spend >= ceiling * self.budget_warning_threshold
+
+    def _project_budget_gate_entries(
+        self,
+        *,
+        key_name: Literal["task", "provider"],
+        allowed_names: Iterable[str],
+        ceilings: Mapping[str, float],
+        threshold: float,
+    ) -> list[dict[str, object]]:
+        entries: list[dict[str, object]] = []
+        seen: set[str] = set()
+        for raw_name in allowed_names:
+            if raw_name in seen:
+                continue
+            seen.add(raw_name)
+            ceiling = ceilings.get(raw_name)
+            if isinstance(ceiling, bool) or not isinstance(ceiling, (int, float)):
+                continue
+            if not isfinite(ceiling) or ceiling <= 0:
+                continue
+            ceiling_usd = float(ceiling)
+            warning_gate = round(ceiling_usd * threshold, 6)
+            if warning_gate <= 0:
+                warning_gate = ceiling_usd * threshold
+            entries.append({
+                key_name: raw_name,
+                "ceiling_usd": ceiling_usd,
+                "warning_gate_usd": warning_gate,
+            })
+        return entries
+
+    def get_budget_gates(
+        self,
+        *,
+        allowed_tasks: Iterable[str] | None = None,
+        allowed_providers: Iterable[str] | None = None,
+    ) -> dict[str, object]:
+        """Project fixed canonical task/provider ceilings and warning gates without live spend or warning bits."""
+        if allowed_tasks is None:
+            from services.ai.tasks import AI_TASKS
+            allowed_tasks = AI_TASKS
+        if allowed_providers is None:
+            from services.ai.providers import SUPPORTED_PROVIDER_NAMES
+            allowed_providers = tuple(
+                name for name in SUPPORTED_PROVIDER_NAMES if name not in {"disabled", "azure"}
+            )
+
+        shared_enabled = bool(self.shared_admission is not None or self.shared_admission_required)
+        raw_threshold = self.budget_warning_threshold
+        if (
+            isinstance(raw_threshold, bool)
+            or not isinstance(raw_threshold, (int, float))
+            or not isfinite(raw_threshold)
+            or not (0 < float(raw_threshold) < 1)
+        ):
+            return {
+                "status": "UNAVAILABLE",
+                "warning_threshold_ratio": None,
+                "enforcement_scope": "UNAVAILABLE",
+                "shared_admission_enabled": shared_enabled,
+                "task_ceilings": [],
+                "provider_ceilings": [],
+            }
+
+        threshold = float(raw_threshold)
+        has_local_budgets = bool(
+            self.budget_ceiling_usd is not None
+            or self.task_budget_ceilings_usd
+            or self.provider_budget_ceilings_usd
+        )
+        if shared_enabled and has_local_budgets:
+            enforcement_scope = "SHARED_ADMISSION_BLOCKS_LOCAL_BUDGETS"
+        elif shared_enabled:
+            enforcement_scope = "SHARED_CONCURRENCY_AND_RATE_ONLY"
+        else:
+            enforcement_scope = "PROCESS_LOCAL_ONLY"
+
+        return {
+            "status": "AVAILABLE",
+            "warning_threshold_ratio": round(threshold, 6),
+            "enforcement_scope": enforcement_scope,
+            "shared_admission_enabled": shared_enabled,
+            "task_ceilings": self._project_budget_gate_entries(
+                key_name="task",
+                allowed_names=allowed_tasks,
+                ceilings=self.task_budget_ceilings_usd,
+                threshold=threshold,
+            ),
+            "provider_ceilings": self._project_budget_gate_entries(
+                key_name="provider",
+                allowed_names=allowed_providers,
+                ceilings=self.provider_budget_ceilings_usd,
+                threshold=threshold,
+            ),
+        }
 
 
 # Global default telemetry engine instance

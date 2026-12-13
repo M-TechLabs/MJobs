@@ -1,7 +1,9 @@
 """Real mounted search selection, frozen advisory work, reload and stale preview."""
+import os
 import threading
 import time
 from urllib.parse import urlsplit
+from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 from sqlalchemy import select, update
@@ -31,13 +33,22 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
         self.router = ZeroUsageRouter
         self.store.save_ai_cost_policy('fixture', {
             **self.store.ai_cost_policy('fixture'), 'max_document_candidates': 1})
+        budget_environment = patch.dict(os.environ, {
+            'MJOBS_AI_TASK_BUDGETS_USD': '{"job_scoring": 4.0}',
+            'MJOBS_AI_PROVIDER_BUDGETS_USD': '{"openai-compatible": 8.0}',
+            'MJOBS_AI_BUDGET_WARNING_THRESHOLD': '0.6',
+            'MJOBS_AI_SHARED_ADMISSION_REQUIRED': 'false',
+        }, clear=False)
+        telemetry_engine = patch('services.ai.telemetry._DEFAULT_ENGINE', None)
         sock = bound_browser_socket()
         origin = f'http://127.0.0.1:{sock.getsockname()[1]}'
         server = uvicorn.Server(uvicorn.Config(create_app(self.store, 'http://127.0.0.1:1',
             self.root, 'redis://127.0.0.1:1/0', operation_mode='PERSONAL'), log_level='error'))
         thread = threading.Thread(target=server.run, kwargs={'sockets':[sock]}, daemon=True)
-        thread.start()
         try:
+            budget_environment.start()
+            telemetry_engine.start()
+            thread.start()
             deadline = time.monotonic() + 10
             while not server.started:
                 if not thread.is_alive() or time.monotonic() > deadline:
@@ -118,6 +129,17 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                         'Attempts: 1 · Sent attempts: 1 · Fallback attempts: 0 · Prompt tokens: 0 · Completion tokens: 0')
                     expect(aggregate.get_by_label('Profile AI usage totals', exact=True)).to_contain_text(
                         'Estimated cost: $0.00')
+                    budget_gates = aggregate.get_by_role(
+                        'region', name='Configured AI budget warning gates', exact=True)
+                    expect(budget_gates).to_contain_text(
+                        'Enforcement scope: Process-local only')
+                    expect(budget_gates).to_contain_text(
+                        'job_scoring: ceiling $4.00 · warning gate (60%) $2.40')
+                    expect(budget_gates).to_contain_text(
+                        'openai-compatible: ceiling $8.00 · warning gate (60%) $4.80')
+                    expect(budget_gates).to_contain_text('not a shared cross-worker ledger')
+                    expect(budget_gates).to_contain_text(
+                        "other profiles' spend, or live worker spend totals")
                     expect(history).not_to_contain_text('Changed after admission')
                     history.get_by_text('Why this candidate was selected',exact=True).click()
                     expect(history).to_contain_text('ai_intensity: 95')
@@ -156,6 +178,14 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                     expect(aggregate.get_by_label('Profile AI usage totals', exact=True)).to_contain_text(
                         'Attempts: 0 · Sent attempts: 0 · Fallback attempts: 0')
                     expect(aggregate).not_to_contain_text('Providers in this sample:')
+                    expect(budget_gates).to_contain_text(
+                        'job_scoring: ceiling $4.00 · warning gate (60%) $2.40')
+                    expect(budget_gates).to_contain_text(
+                        'openai-compatible: ceiling $8.00 · warning gate (60%) $4.80')
+                    expect(budget_gates).to_contain_text('Enforcement scope: Process-local only')
+                    expect(budget_gates).to_contain_text('not a shared cross-worker ledger')
+                    expect(budget_gates).to_contain_text(
+                        "other profiles' spend, or live worker spend totals")
                     self.assertEqual(len(self.calls), 1)
                     page.locator('#active-profile').select_option('fixture')
                     panel.get_by_label('AI candidate search',exact=True).select_option('')
@@ -182,5 +212,9 @@ class SelectedSearchAIBrowserTests(fixture.SelectedSearchAIHarness):
                 finally:
                     browser.close()
         finally:
-            server.should_exit=True;thread.join(timeout=10);sock.close()
-            self.assertFalse(thread.is_alive(),'Synthetic API must stop')
+            try:
+                server.should_exit=True;thread.join(timeout=10);sock.close()
+                self.assertFalse(thread.is_alive(),'Synthetic API must stop')
+            finally:
+                telemetry_engine.stop()
+                budget_environment.stop()

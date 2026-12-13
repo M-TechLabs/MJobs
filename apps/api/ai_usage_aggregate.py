@@ -5,7 +5,38 @@ from sqlalchemy import select
 from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import models as m
+from services.ai import telemetry as ai_telemetry
+from services.ai.providers import SUPPORTED_PROVIDER_NAMES
+from services.ai.tasks import AI_TASKS
 from services.ai.usage_receipt import project_usage_receipts
+
+
+_KNOWN_AI_PROVIDERS = tuple(
+    name for name in SUPPORTED_PROVIDER_NAMES if name not in {"disabled", "azure"}
+)
+
+
+def _unavailable_budget_gates() -> dict:
+    return {
+        "status": "UNAVAILABLE",
+        "warning_threshold_ratio": None,
+        "enforcement_scope": "UNAVAILABLE",
+        "shared_admission_enabled": False,
+        "task_ceilings": [],
+        "provider_ceilings": [],
+    }
+
+
+def _project_budget_gates() -> dict:
+    """Read nonsecret configured task/provider warning gates without exposing cross-profile spend."""
+    try:
+        engine = ai_telemetry.get_default_telemetry_engine()
+    except ValueError:
+        return _unavailable_budget_gates()
+    return engine.get_budget_gates(
+        allowed_tasks=AI_TASKS,
+        allowed_providers=_KNOWN_AI_PROVIDERS,
+    )
 
 
 def aggregate_completed_usage(store, profile_id: str, limit: int = 100) -> dict:
@@ -52,6 +83,7 @@ def aggregate_completed_usage(store, profile_id: str, limit: int = 100) -> dict:
         "cost_provenance": "COMPLETE" if cost_complete else "NOT_SENT" if not sent else "INCOMPLETE",
         "providers": sorted({value for row in projected for value in row["providers"]})[:8],
         "models": sorted({value for row in projected for value in row["models"]})[:8],
+        "budget_gates": _project_budget_gates(),
     }
 
 
