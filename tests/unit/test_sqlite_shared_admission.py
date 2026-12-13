@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
 
 from services.ai.shared_admission import AdmissionLimitScope, SharedAdmissionRejected, SharedAdmissionUnavailableError
 from services.ai.shared_admission_store import (
@@ -239,6 +239,72 @@ class SQLiteSharedAdmissionTests(unittest.TestCase):
         self.assertEqual(current_workspace["dispatched"], 2)
         with self.assertRaises(SharedAdmissionUnavailableError):
             stale.release()  # A committed refusal cannot be finalized twice.
+
+    def test_authority_clock_is_sampled_after_scope_fence(self):
+        statements = []
+
+        def record_statement(_connection, _cursor, statement, _parameters, _context, _many):
+            statements.append(statement.casefold())
+
+        original_clock = admission_store._database_time
+
+        def assert_fenced_clock(connection):
+            self.assertTrue(any("from ai_admission_scope_locks" in statement
+                                for statement in statements))
+            return original_clock(connection)
+
+        event.listen(self.engine, "before_cursor_execute", record_statement)
+        try:
+            with patch.object(admission_store, "_database_time", side_effect=assert_fenced_clock):
+                lease = self.acquire("clock-fence-owner")
+                statements.clear()
+                lease.mark_dispatched()
+        finally:
+            event.remove(self.engine, "before_cursor_execute", record_statement)
+
+    def test_finalization_lock_wait_is_bounded_and_retryable(self):
+        other_engine = create_engine(
+            "sqlite:///" + str(Path(self.directory.name) / "admission.sqlite3"),
+            connect_args={"timeout": 5},
+        )
+        lease = self.acquire("bounded-finalization-owner")
+        blocker = other_engine.connect()
+        blocker.exec_driver_sql("BEGIN IMMEDIATE")
+        try:
+            started = time.monotonic()
+            with self.assertRaises(SharedAdmissionUnavailableError):
+                lease.mark_dispatched()
+            self.assertLess(time.monotonic() - started, 0.75)
+            with self.engine.connect() as connection:
+                self.assertEqual(connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one(), 5000)
+            with self.engine.connect() as connection:
+                self.assertEqual(connection.execute(select(_leases.c.state).where(
+                    _leases.c.owner_token == "bounded-finalization-owner")).scalar_one(), "active")
+        finally:
+            blocker.rollback()
+            blocker.close()
+
+        # A timed-out dispatch leaves its active reservation intact and can be
+        # retried; a timed-out release preserves dispatched fail-closed state
+        # until the exact owner retries completion.
+        lease.mark_dispatched()
+        blocker = other_engine.connect()
+        blocker.exec_driver_sql("BEGIN IMMEDIATE")
+        try:
+            with self.assertRaises(SharedAdmissionUnavailableError):
+                lease.release()
+            with self.engine.connect() as connection:
+                self.assertEqual(connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one(), 5000)
+                self.assertEqual(connection.execute(select(_leases.c.state).where(
+                    _leases.c.owner_token == "bounded-finalization-owner")).scalar_one(), "dispatched")
+        finally:
+            blocker.rollback()
+            blocker.close()
+        lease.release()
+        with other_engine.connect() as connection:
+            self.assertEqual(connection.execute(select(_leases.c.state).where(
+                _leases.c.owner_token == "bounded-finalization-owner")).scalar_one(), "released")
+        other_engine.dispose()
 
     def test_owner_tokens_are_never_reusable(self):
         lease = self.acquire("unique-owner")
