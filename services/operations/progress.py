@@ -1,7 +1,7 @@
 """Validated durable progress updates and a content-minimizing operation read model."""
 import re
 
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from packages.persistence import models as m
 from packages.persistence.store import now
@@ -220,4 +220,61 @@ def record_operation_progress(store, operation_id, *, current_step, progress, st
     return _read_model(updated)
 
 
-__all__ = ["get_operation_progress", "operation_progress_read_model", "record_operation_progress"]
+def record_running_operation_progress(store, operation_id, *, attempt_count, current_step, progress):
+    """Persist a worker step only while its exact running lease still owns the row.
+
+    Unlike the compatibility helper above, this worker boundary cannot change
+    lifecycle state or lease. The attempt, cancellation, state, lease deadline,
+    and monotonic progress are all part of the conditional write itself.
+    """
+    if not isinstance(operation_id, str) or not operation_id or len(operation_id) > 128:
+        raise ValueError("OPERATION_ID_INVALID")
+    if type(attempt_count) is not int or attempt_count < 1:
+        raise ValueError("ATTEMPT_COUNT_INVALID")
+    if current_step is not None and (not isinstance(current_step, str)
+                                     or not _STEP_CODE.fullmatch(current_step)):
+        raise ValueError("CURRENT_STEP_INVALID")
+    if type(progress) is not int or not 0 <= progress <= 100:
+        raise ValueError("PROGRESS_INVALID")
+
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        elif connection.dialect.name == "postgresql":
+            connection.execute(text(
+                "SELECT set_config('lock_timeout', "
+                "CAST(LEAST(NULLIF(setting, '0')::integer, :budget) AS text), true) "
+                "FROM pg_settings WHERE name = 'lock_timeout'"
+            ), {"budget": 100})
+        locked_row = connection.execute(select(m.operations.c.id).where(
+            m.operations.c.id == operation_id).with_for_update()).scalar_one_or_none()
+        if locked_row is None:
+            return False
+        # Sample only after any database serialization or row-lock wait, so a
+        # lease that expired while this transaction waited cannot authorize a
+        # progress write.
+        timestamp = now()
+        changed = connection.execute(update(m.operations).where(
+            m.operations.c.id == operation_id,
+            m.operations.c.attempt_count == attempt_count,
+            m.operations.c.state == "RUNNING",
+            m.operations.c.cancel_requested.is_(False),
+            m.operations.c.lease_expires_at.is_not(None),
+            m.operations.c.lease_expires_at > timestamp,
+            m.operations.c.progress <= progress,
+        ).values(current_step=current_step, progress=progress, updated_at=timestamp))
+        if changed.rowcount != 1:
+            return False
+        updated = connection.execute(select(m.operations).where(
+            m.operations.c.id == operation_id)).mappings().one()
+        store._audit(connection, operation_id, "OPERATION_PROGRESS_UPDATED", {
+            "state": "RUNNING",
+            "current_step": current_step,
+            "progress": progress,
+            "retry_count": updated["retry_count"],
+        })
+    return True
+
+
+__all__ = ["get_operation_progress", "operation_progress_read_model", "record_operation_progress",
+           "record_running_operation_progress"]
