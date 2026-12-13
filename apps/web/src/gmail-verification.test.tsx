@@ -74,6 +74,10 @@ describe('read-only Gmail verification panel', () => {
       expect(service.load).toHaveBeenCalledExactlyOnceWith('profile');
       expect(service.scan).not.toHaveBeenCalled();
       expect(copy).not.toHaveBeenCalled();
+      expect(view.body.textContent).toContain('When you start a scan, MJobs requests headers from up to 10 recent messages through Google’s Gmail service.');
+      expect(view.body.textContent).toContain('MJobs may fetch those message bodies');
+      expect(view.body.textContent).toContain('Results appear here for your review.');
+      expect(view.body.textContent).toContain('The scan leaves your mailbox messages unchanged');
       await click(view.body, 'Scan recent verification messages');
       expect(service.scan).toHaveBeenCalledExactlyOnceWith('profile', 'application');
       expect(getByRole(view.body, 'list', { name: 'Verification candidates' }).textContent)
