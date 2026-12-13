@@ -1,5 +1,5 @@
 """Queued DISCOVER proof for the opt-in, read-only JSON-LD browser source."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import json
 import os
@@ -31,6 +31,31 @@ from workers.tasks import execute_operation
 
 
 ORIGIN = "http://127.0.0.1:18765"
+
+
+def _stop_loopback_fixture(server, thread):
+    if thread.ident is not None:
+        if thread.is_alive():
+            server.shutdown()
+        thread.join(timeout=3)
+        if thread.is_alive():
+            raise AssertionError("loopback fixture server thread did not stop")
+
+
+def _start_loopback_fixture(cleanup, handler, *, server_factory=None, thread_factory=None):
+    server_factory = server_factory or ThreadingHTTPServer
+    thread_factory = thread_factory or Thread
+    server = server_factory(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    cleanup.callback(server.server_close)
+    thread = thread_factory(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True,
+    )
+    cleanup.callback(_stop_loopback_fixture, server, thread)
+    thread.start()
+    return server, thread, f"http://127.0.0.1:{server.server_address[1]}"
+
+
 def _posting(identifier, title):
     return json.dumps({
         "@context": "https://schema.org",
@@ -42,6 +67,84 @@ def _posting(identifier, title):
         "jobLocation": {"address": {"addressLocality": "Fixture City"}},
         "url": f"{ORIGIN}/jobs/{identifier}",
     })
+
+
+class LoopbackFixtureLifecycleTests(unittest.TestCase):
+    class _Server:
+        server_address = ("127.0.0.1", 12345)
+
+        def __init__(self):
+            self.shutdown_count = 0
+            self.close_count = 0
+
+        def serve_forever(self, **_kwargs):
+            pass
+
+        def shutdown(self):
+            self.shutdown_count += 1
+
+        def server_close(self):
+            self.close_count += 1
+
+    class _Thread:
+        def __init__(self, *, fail_start=False, **_kwargs):
+            self.fail_start = fail_start
+            self.started = False
+            self.join_timeout = None
+
+        @property
+        def ident(self):
+            return 1 if self.started else None
+
+        def start(self):
+            if self.fail_start:
+                raise RuntimeError("synthetic thread startup failure")
+            self.started = True
+
+        def is_alive(self):
+            return self.started
+
+        def join(self, *, timeout):
+            self.join_timeout = timeout
+            self.started = False
+
+    def test_second_server_and_thread_start_failures_release_registered_servers(self):
+        first = self._Server()
+        first_thread = self._Thread()
+        calls = 0
+
+        def fail_second_server(*_args):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("synthetic second server startup failure")
+            return first
+
+        with self.assertRaisesRegex(OSError, "second server startup"):
+            with ExitStack() as cleanup:
+                _start_loopback_fixture(
+                    cleanup, object(), server_factory=fail_second_server,
+                    thread_factory=lambda **_kwargs: first_thread,
+                )
+                _start_loopback_fixture(
+                    cleanup, object(), server_factory=fail_second_server,
+                    thread_factory=lambda **_kwargs: self._Thread(),
+                )
+
+        self.assertEqual(first.shutdown_count, 1)
+        self.assertEqual(first.close_count, 1)
+        self.assertEqual(first_thread.join_timeout, 3)
+
+        second = self._Server()
+        failed_thread = self._Thread(fail_start=True)
+        with self.assertRaisesRegex(RuntimeError, "thread startup"):
+            with ExitStack() as cleanup:
+                _start_loopback_fixture(
+                    cleanup, object(), server_factory=lambda *_args: second,
+                    thread_factory=lambda **_kwargs: failed_thread,
+                )
+        self.assertEqual(second.close_count, 1)
+        self.assertEqual(second.shutdown_count, 0)
 
 
 class _Route:
@@ -574,9 +677,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         "set MJOBS_BROWSER_BUDGET_403_LIVE=1 only in a coordinated Chromium slot",
     )
     def test_opt_in_real_playwright_default_registry_loopback_discovery(self):
-        servers = []
-
-        def start_fixture_server():
+        def start_fixture_server(cleanup):
             state = {"requests": {}, "root": b"", "next": b"", "redirect": None}
 
             class _Handler(BaseHTTPRequestHandler):
@@ -603,12 +704,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
                 def log_message(self, _format, *_args):
                     pass
 
-            server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-            server.daemon_threads = True
-            origin = f"http://127.0.0.1:{server.server_address[1]}"
-            thread = Thread(target=server.serve_forever, daemon=True)
-            thread.start()
-            servers.append((server, thread))
+            _server, _thread, origin = _start_loopback_fixture(cleanup, _Handler)
             return state, origin
 
         def posting_html(identifier, origin, *, next_href=None, include_pixel=False,
@@ -629,14 +725,6 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
                 html.append(f"<a rel='next' href='{next_href}'>Next</a>")
             html.append("</body></html>")
             return "".join(html).encode("utf-8")
-
-        primary, primary_origin = start_fixture_server()
-        redirect_target, redirect_target_origin = start_fixture_server()
-        primary["root"] = posting_html(
-            "fixture-live-success", primary_origin, include_pixel=True,
-            mutate_json_ld=True,
-        )
-        primary["next"] = posting_html("fixture-live-next", primary_origin)
 
         def run_default_registry_case(tenant, origin, *, expected_count,
                                       expected_tail, max_pages=1):
@@ -670,7 +758,16 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
                 result = execute_operation(operation_id)
             return operation_id, result
 
+        cleanup = ExitStack()
         try:
+            primary, primary_origin = start_fixture_server(cleanup)
+            redirect_target, redirect_target_origin = start_fixture_server(cleanup)
+            primary["root"] = posting_html(
+                "fixture-live-success", primary_origin, include_pixel=True,
+                mutate_json_ld=True,
+            )
+            primary["next"] = posting_html("fixture-live-next", primary_origin)
+
             operation_id, result = run_default_registry_case(
                 "fixture-success", primary_origin,
                 expected_count=1, expected_tail="fixture-live-success",
@@ -748,11 +845,7 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
             self.assertEqual(primary["requests"].get("/"), 1)
             self.assertEqual(redirect_target["requests"], {})
         finally:
-            for server, thread in reversed(servers):
-                server.shutdown()
-                server.server_close()
-                thread.join(timeout=3)
-                self.assertFalse(thread.is_alive(), "loopback fixture server did not stop")
+            cleanup.close()
 
 
 if __name__ == "__main__":
