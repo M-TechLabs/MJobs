@@ -286,10 +286,8 @@ def _read_registered_worker_health(redis_connection, Worker, default_worker_ttl)
         if not isinstance(key, str) or not key.startswith(prefix) or key == prefix:
             raise ValueError("Invalid worker registry key")
         raw = redis_connection.hgetall(key)
-        if not raw:
-            # Registrations can outlive their worker hash; leave cleanup to RQ.
-            continue
-        data = decode_redis_hash(raw, decode_values=True)
+        # A stale registry member can outlive its worker hash; keep it visible.
+        data = decode_redis_hash(raw, decode_values=True) if raw else {}
         yield {
             "name": key[len(prefix):],
             "queues": data.get("queues", "").split(","),

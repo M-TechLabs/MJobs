@@ -76,11 +76,14 @@ class WorkerHealthReadOnlyTests(unittest.TestCase):
         with self.subTest("bounded endpoint socket timeout"):
             self.assertEqual(connection.connection_pool.connection_kwargs["socket_timeout"], 2.0)
         self.assertEqual(result["workers"], [
+            {"name": "expired", "queues": [], "state": "unknown",
+             "heartbeat": None, "stale": True},
             {"name": "present", "queues": ["mjobs-ai"], "state": "idle",
              "heartbeat": "2026-12-06T12:00:00+00:00", "stale": False},
         ])
         queues = {row["name"]: row for row in result["queues"]}
         self.assertEqual(queues["mjobs-ai"]["active_workers"], 1)
+        self.assertEqual(queues["mjobs-ai"]["stale_workers"], 0)
         self.assertEqual(queues["mjobs-ai"]["queue_depth"], 0)
 
 
