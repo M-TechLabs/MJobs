@@ -352,7 +352,7 @@
       "title": "AI Provider Implementations",
       "summary": "Provider implementations live behind the provider-neutral contract in `services/ai/providers/__init__.py`.",
       "requirements": [],
-      "sha256": "f4b107214d3ff68865cb24038dc5997c70fa3eec83acb41983ebfa0916d015fe"
+      "sha256": "832dffbb20c65bccae69dcfa0fbb7ecfe3ec8760dacf93e4dc0bd42e5aaec52d"
     },
     {
       "path": "services/analytics/AREA.md",
@@ -402,7 +402,7 @@
         "MJ-REQ-077",
         "MJ-REQ-083"
       ],
-      "sha256": "7ae02c57d821fc08e0bcf093e144518b9829e151df211a3fc9fdb3d5c7deb65d"
+      "sha256": "46f4bd23eaf39fe3b4d96b449e804f1ed6a50e2f788190420c1f8b6cb03f414e"
     },
     {
       "path": "services/dedupe/AREA.md",
