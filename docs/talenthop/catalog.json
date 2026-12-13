@@ -186,7 +186,28 @@
       "note": "REPRESENTATIVE_MOBILE_AND_LOADING_SMOKE_ONLY_NO_FULL_ACCESSIBILITY_OR_PERFORMANCE_AUDIT"
     }
   ],
-  "delivery_evidence": [],
+  "delivery_evidence": [
+    {
+      "id": "MJ-TH-015-PR",
+      "kind": "PULL_REQUEST",
+      "reference": "https://github.com/MulattoTech/MJobs/pull/930"
+    },
+    {
+      "id": "MJ-TH-015-MERGE",
+      "kind": "MERGE_COMMIT",
+      "reference": "https://github.com/MulattoTech/MJobs/commit/6be9decb5520c9a4827bcee5aad5b89d97c80f38"
+    },
+    {
+      "id": "MJ-TH-015-LOCAL",
+      "kind": "TEST_RUN",
+      "reference": "docs/evidence/2026-12-13-mj-th-015-protected-delivery.md"
+    },
+    {
+      "id": "MJ-TH-015-REHEARSAL",
+      "kind": "TEST_RUN",
+      "reference": "https://github.com/MulattoTech/MJobs/pull/930#issuecomment-6648921319"
+    }
+  ],
   "routes": [
     {
       "pattern": "/",
@@ -905,16 +926,21 @@
       "id": "MJ-TH-015",
       "title": "Recently viewed jobs",
       "discovery_state": "OBSERVED",
-      "implementation_state": "MISSING",
+      "implementation_state": "MERGED",
       "priority": "P2",
       "issues": [
-        919,
-        237
+        919
       ],
       "requirements": [],
       "source_paths": [
-        "services/tracking/jobs.py",
-        "services/discovery/search_history.py"
+        "apps/api/recently_viewed.py",
+        "services/tracking/recently_viewed.py",
+        "apps/web/src/recently-viewed-panel.tsx",
+        "apps/web/src/recently-viewed-client.ts",
+        "tests/integration/test_recently_viewed.py",
+        "tests/integration/test_recently_viewed_migration.py",
+        "tests/integration/test_recently_viewed_postgres.py",
+        "tests/browser/test_recently_viewed.py"
       ],
       "dependencies": [
         "MJ-TH-001",
@@ -929,11 +955,16 @@
         "scope": "Recent-view list and its disabled saved filter observed. Existing MJobs search history is an adjacent different event; dedicated job-view history was not found in inspected modules."
       },
       "verification": {
-        "status": "NOT_RUN",
-        "pr": null,
-        "merge_sha": null,
+        "status": "PASS",
+        "pr": 930,
+        "merge_sha": "6be9decb5520c9a4827bcee5aad5b89d97c80f38",
         "deployed_sha": null,
-        "acceptance_evidence": []
+        "acceptance_evidence": [
+          "MJ-TH-015-PR",
+          "MJ-TH-015-MERGE",
+          "MJ-TH-015-LOCAL",
+          "MJ-TH-015-REHEARSAL"
+        ]
       }
     },
     {
