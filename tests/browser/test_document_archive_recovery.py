@@ -257,6 +257,104 @@ class DocumentArchiveRecoveryBrowserTests(unittest.TestCase):
                     restored_bytes = download_revision(archived_revision['revision_id'])
                     self.assertEqual(restored_bytes, original_bytes)
                     self.assertEqual(hashlib.sha256(restored_bytes).hexdigest(), before_digest)
+
+                    uploaded_rows = context.request.get(
+                        f'{origin}/profiles/fixture/document-library',
+                    ).json()['uploaded']
+                    base_resume_revisions = sorted(
+                        (row for row in uploaded_rows if row['series_id']==base_resume['series_id']),
+                        key=lambda row:row['version'],
+                    )
+                    self.assertEqual([row['version'] for row in base_resume_revisions], [1, 2])
+                    self.assertEqual(base_resume_revisions[0]['revision_id'], base_resume['revision_id'])
+                    self.assertNotEqual(
+                        base_resume_revisions[1]['revision_id'],
+                        base_resume_revisions[0]['revision_id'],
+                    )
+                    self.assertEqual(base_resume_revisions[0]['sha256'], base_resume_digest)
+                    self.assertEqual(base_resume_revisions[1]['sha256'], edited_base_resume_digest)
+
+                    resume_v1_name = 'resume: Archive recovery base resume · version 1'
+                    resume_v2_name = 'resume: Archive recovery base resume · version 2'
+                    resume_v1 = archive.get_by_role('article', name=resume_v1_name, exact=True)
+                    resume_v2 = archive.get_by_role('article', name=resume_v2_name, exact=True)
+                    expect(resume_v1.get_by_text('Active', exact=True)).to_be_visible()
+                    expect(resume_v2.get_by_text('Active', exact=True)).to_be_visible()
+
+                    resume_v2_digest = base_resume_revisions[1]['sha256']
+                    with page.expect_response(
+                        lambda response: response.request.method == 'POST'
+                        and response.url.endswith(
+                            f"/document-library/{base_resume_revisions[1]['revision_id']}/archive"
+                        ),
+                    ) as resume_archive_response:
+                        resume_v2.get_by_role(
+                            'button',
+                            name='Archive resume Archive recovery base resume · version 2 for profile fixture',
+                            exact=True,
+                        ).click()
+                    self.assertEqual(
+                        resume_archive_response.value.status,
+                        200,
+                        resume_archive_response.value.text(),
+                    )
+                    expect(resume_v2.get_by_text('Archived', exact=True)).to_be_visible()
+
+                    page.reload(wait_until='domcontentloaded')
+                    page.get_by_role('button', name='Documents', exact=True).click()
+                    archive = page.get_by_role('region', name='Document archive', exact=True)
+                    resume_v1 = archive.get_by_role('article', name=resume_v1_name, exact=True)
+                    resume_v2 = archive.get_by_role('article', name=resume_v2_name, exact=True)
+                    expect(resume_v2.get_by_text('Archived', exact=True)).to_be_visible()
+                    expect(resume_v1.get_by_text('Active', exact=True)).to_be_visible()
+                    active_rows = context.request.get(
+                        f'{origin}/profiles/fixture/document-library',
+                    ).json()['uploaded']
+                    active_ids = {row['revision_id'] for row in active_rows}
+                    self.assertIn(base_resume_revisions[0]['revision_id'], active_ids)
+                    self.assertNotIn(base_resume_revisions[1]['revision_id'], active_ids)
+                    archived_resume_bytes = download_revision(
+                        base_resume_revisions[1]['revision_id'],
+                    )
+                    self.assertEqual(archived_resume_bytes, edited_base_resume_bytes)
+                    self.assertEqual(
+                        hashlib.sha256(archived_resume_bytes).hexdigest(),
+                        resume_v2_digest,
+                    )
+
+                    with page.expect_response(
+                        lambda response: response.request.method == 'POST'
+                        and response.url.endswith(
+                            f"/document-library/{base_resume_revisions[1]['revision_id']}/restore"
+                        ),
+                    ) as resume_restore_response:
+                        resume_v2.get_by_role(
+                            'button',
+                            name='Restore resume Archive recovery base resume · version 2 for profile fixture',
+                            exact=True,
+                        ).click()
+                    self.assertEqual(
+                        resume_restore_response.value.status,
+                        200,
+                        resume_restore_response.value.text(),
+                    )
+                    expect(resume_v2.get_by_text('Active', exact=True)).to_be_visible()
+                    page.reload(wait_until='domcontentloaded')
+                    page.get_by_role('button', name='Documents', exact=True).click()
+                    archive = page.get_by_role('region', name='Document archive', exact=True)
+                    resume_v1 = archive.get_by_role('article', name=resume_v1_name, exact=True)
+                    resume_v2 = archive.get_by_role('article', name=resume_v2_name, exact=True)
+                    expect(resume_v2.get_by_text('Active', exact=True)).to_be_visible()
+                    expect(resume_v1.get_by_text('Active', exact=True)).to_be_visible()
+                    restored_resume_bytes = download_revision(
+                        base_resume_revisions[1]['revision_id'],
+                    )
+                    self.assertEqual(restored_resume_bytes, edited_base_resume_bytes)
+                    self.assertEqual(
+                        hashlib.sha256(restored_resume_bytes).hexdigest(),
+                        resume_v2_digest,
+                    )
+
                     library = page.get_by_role('region', name='Document library', exact=True)
                     base_resume_group = library.get_by_role(
                         'region', name='Archive recovery base resume collection', exact=True,
