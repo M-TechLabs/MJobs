@@ -2,12 +2,12 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 245,
+    "pass": 246,
     "partial": 67,
-    "not_run": 54,
+    "not_run": 53,
     "total": 366,
-    "accepted_percent": 66.9,
-    "as_of": "2026-12-13T14:36:44Z"
+    "accepted_percent": 67.2,
+    "as_of": "2026-12-13T15:02:39Z"
   },
   "reference": {
     "pass": 25,
@@ -17,6 +17,6 @@
     "accepted_percent": 42.4,
     "as_of": "2026-12-13T10:13:10Z"
   },
-  "milestone": "Protected source count snapshot and sequential transport evidence",
+  "milestone": "Verified the Company Health dashboard with recognized ATS identity and qualified profile-relevant jobs",
   "release_readiness": "UNKNOWN"
 }
