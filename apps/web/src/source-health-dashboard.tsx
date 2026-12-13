@@ -30,7 +30,7 @@ export type GlobalSourceHealth = {
 };
 
 export type CompanySourceHealth = Pick<CompanySourceView,
-  'id' | 'company_name' | 'provider' | 'collection_strategy' | 'enabled' |
+  'id' | 'company_name' | 'provider' | 'ats_provider' | 'collection_strategy' | 'enabled' |
   'status' | 'jobs_found' | 'relevant_jobs' | 'priority' | 'profile_id' |
   'last_checked' | 'last_success' | 'next_check' | 'monitoring'>;
 
@@ -135,7 +135,7 @@ function companyHealthRows(sources: CompanySourceHealth[]): CompanyHealthRow[] {
   return sources.map(source => ({
     id: source.id,
     company: source.company_name || unrecorded,
-    ats: source.provider || unrecorded,
+    ats: source.ats_provider || unrecorded,
     priority: source.priority || unrecorded,
     jobs: count(source.jobs_found),
     // Relevance is tied to an evaluated applicant profile; do not display
@@ -194,8 +194,8 @@ function CompanyHealthTable({sources}: {sources: CompanySourceHealth[]}) {
               <td key={key}>{row[key]}</td>)}</tr>)}</tbody>
         </table>
       </div>}
-    <p className="muted">Jobs are currently discovered postings. Relevant Jobs require an
-      applicant profile; Last Validation records source validation, Last Collection records
+    <p className="muted">Jobs are currently discovered postings. Relevant Jobs count distinct current-profile
+      matches rated Possible Match or stronger (score 60+); Last Validation records source validation, Last Collection records
       the last successful collection. Consecutive Failures reflect configured monitoring,
       not an estimate from unrelated operations.</p>
   </section>;

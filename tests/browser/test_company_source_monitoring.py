@@ -23,6 +23,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
 from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.search_profiles import save_search_profile
+from services.matching.engine import CATEGORY_THRESHOLDS
 from services.discovery.scheduler import schedule_due_sources
 from services.company_discovery.public_client import PublicCompanyClient
 from tests.integration.test_spine import PROFILE
@@ -59,7 +60,7 @@ class CompanySourceMonitoringBrowserTests(unittest.TestCase):
                 "/": '<html>Example Public Employer<a rel="careers" href="/careers">Careers</a></html>',
                 "/careers": '<html>Example Public Employer<link rel="alternate" type="application/feed+json" href="/jobs.json"></html>',
                 "/jobs/1": '<script type="application/ld+json">{"@context":"https://schema.org","@type":"JobPosting","identifier":{"@type":"PropertyValue","value":"role-1"},"title":"Python Engineer","url":"https://employer.example/jobs/1"}</script>',
-                "/jobs/2": '<script type="application/ld+json">{"@context":"https://schema.org","@type":"JobPosting","identifier":{"@type":"PropertyValue","value":"role-2"},"title":"Platform Engineer","url":"https://employer.example/jobs/2"}</script>',
+                "/jobs/2": '<script type="application/ld+json">{"@context":"https://schema.org","@type":"JobPosting","identifier":{"@type":"PropertyValue","value":"role-2"},"title":"Customer Success Manager","url":"https://employer.example/jobs/2"}</script>',
             }
             seen = []
 
@@ -132,8 +133,8 @@ class CompanySourceMonitoringBrowserTests(unittest.TestCase):
                         self.assertFalse(worker.is_alive(), "Initial monitoring worker did not finish")
                         self.assertEqual(worker_result.get("value", {}).get("status"), "COMPLETED", worker_result)
 
-                        feed_items.append({"id": "role-2", "url": "https://employer.example/jobs/2", "title": "Platform Engineer",
-                                           "content_text": "Platform work.", "location": "Remote - United States"})
+                        feed_items.append({"id": "role-2", "url": "https://employer.example/jobs/2", "title": "Customer Success Manager",
+                                           "content_text": "Customer support operations.", "location": "Remote - United States"})
                         due = datetime.now(timezone.utc) - timedelta(minutes=5)
                         with store.engine.begin() as connection:
                             connection.execute(update(m.company_source_monitoring).where(m.company_source_monitoring.c.id == source["id"])
@@ -143,14 +144,65 @@ class CompanySourceMonitoringBrowserTests(unittest.TestCase):
                         scheduled_operation = scheduled["company_sources"]["scheduled"][0]["operation_id"]
                         second_result = execute_operation(scheduled_operation)
                         self.assertEqual(second_result["status"], "COMPLETED", second_result)
+                        possible_floor = next(score for score, category, _label in CATEGORY_THRESHOLDS
+                                              if category == "POSSIBLE")
+                        profile_version = store.profile("fixture")["version"]
+                        with store.engine.connect() as connection:
+                            score_rows = connection.execute(select(m.jobs.c.title, m.matches.c.score)
+                                .select_from(m.jobs.join(m.postings, m.postings.c.job_id == m.jobs.c.id)
+                                    .join(m.matches, m.matches.c.job_id == m.jobs.c.id))
+                                .where(m.postings.c.source == "company-feed:" + source["id"],
+                                       m.matches.c.profile_id == "fixture",
+                                       m.matches.c.profile_version == profile_version)).all()
+                        persisted_scores = dict(score_rows)
+                        self.assertEqual(set(persisted_scores), {"Python Engineer", "Customer Success Manager"})
+                        self.assertGreaterEqual(persisted_scores["Python Engineer"], possible_floor)
+                        self.assertLess(persisted_scores["Customer Success Manager"], possible_floor)
                         page.reload(wait_until="domcontentloaded")
-                        page.locator("#active-profile").select_option("fixture")
+                        with page.expect_response(lambda response:
+                                response.request.method == "GET"
+                                and "/company-sources/view" in response.url) as company_view_response:
+                            page.locator("#active-profile").select_option("fixture")
                         page.get_by_role("button", name="Sources", exact=True).click()
+                        company_rows = company_view_response.value.json()["company_sources"]
+                        persisted_source = next(row for row in company_rows if row["id"] == source["id"])
+                        self.assertEqual(persisted_source["profile_id"], "fixture")
+                        self.assertEqual(persisted_source["provider"], "json_feed")
+                        self.assertIsNone(persisted_source["ats_provider"])
+                        self.assertEqual(persisted_source["jobs_found"], 2)
+                        self.assertEqual(persisted_source["relevant_jobs"], 1)
+                        self.assertEqual(persisted_source["monitoring"]["status"], "HEALTHY")
+                        self.assertEqual(persisted_source["monitoring"]["failure_count"], 0)
+                        self.assertIsNotNone(persisted_source["last_checked"])
+                        self.assertIsNotNone(persisted_source["last_success"])
+
+                        def display_time(value):
+                            return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(
+                                timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+                        health_table = page.get_by_role("table", name="Company health dashboard table")
+                        self.assertEqual([header.inner_text() for header in health_table.locator("thead th").all()], [
+                            "Company", "ATS", "Priority", "Jobs", "Relevant Jobs",
+                            "Last Validation", "Last Collection", "Consecutive Failures",
+                        ])
+                        health_row = health_table.locator("tbody tr").filter(
+                            has_text=persisted_source["company_name"])
+                        expect(health_row).to_have_count(1)
+                        self.assertEqual([cell.inner_text() for cell in health_row.locator("td").all()], [
+                            persisted_source["company_name"],
+                            "Not recorded",
+                            persisted_source["priority"],
+                            "2",
+                            "1",
+                            display_time(persisted_source["last_checked"]),
+                            display_time(persisted_source["last_success"]),
+                            "0",
+                        ])
                         source_card = page.locator(".company-source-card").first
                         expect(source_card).to_contain_text("Jobs Found")
                         expect(source_card).to_contain_text("2")
                         page.get_by_role("button", name=re.compile(r"^Jobs")).click()
-                        expect(page.locator(".job-card").filter(has_text="Platform Engineer")).to_be_visible()
+                        expect(page.locator(".job-card").filter(has_text="Customer Success Manager")).to_be_visible()
                         self.assertEqual(errors, [])
                         self.assertEqual(external, [])
                         context.close()
