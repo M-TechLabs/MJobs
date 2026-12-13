@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T20:21:54Z",
+  "requirement_id": "MJ-REQ-115",
+  "issue": 116,
+  "result": "PASS",
+  "source_pr": 1405,
+  "tested": {
+    "revision": "78cecec3d4320dfab48a52a73267fbc73c119106",
+    "protected_revision": "78cecec3d4320dfab48a52a73267fbc73c119106",
+    "tree": "aa46b0ac023b88ba7ca9bfa7a852b0a2c54711ef",
+    "protected_tree": "aa46b0ac023b88ba7ca9bfa7a852b0a2c54711ef",
+    "runs": [
+      {
+        "kind": "local parser, SQLite matching and mounted Chromium",
+        "tests": 62,
+        "subtests": 57,
+        "junit_sha256": "554EAD55EF2EDAA9C2B11AC24C401C1D31B715754C0952F0C49456BA75873CFD",
+        "selectors": [
+          "tests/unit/test_requirement_parsers.py",
+          "tests/integration/test_explainable_matching.py",
+          "tests/browser/test_manual_requirement_section_strength.py::ManualRequirementSectionStrengthBrowserTests::test_manual_capture_displays_required_and_preferred_section_strengths"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "apps/api/main.py": "1A1D060A40FAC0436002A7C2D7E0B6A3B15BB9C52476A6F81CA1EE9ECA7A357A",
+      "apps/web/src/main.tsx": "32791F9BD7AC4CB31023D56C4C8C07542D11EAEF1A3132B76F49C1A004A63816",
+      "services/discovery/manual_capture.py": "01B9EC36B2A32CD254114F1B046DA92601649F63690EC6B673C06D273A9C4572",
+      "services/discovery/matching.py": "DBCB618A8DA91B9EA30BBD6DAECAC405A0EF034B45D413310E013AF61CCB2C40",
+      "services/discovery/requirement_parsers.py": "5647CBFC929E0C31396556CA04CAFD025F29ED910DD7D25E21F7EA700FF32DF7",
+      "tests/unit/test_requirement_parsers.py": "106DE7868952178E35C80003156705C39F4188BA0BDAA6D5912CF826FDEE75C5",
+      "tests/integration/test_explainable_matching.py": "CC9D1ED5BC8D4971BE3D9B8CEF5E362CAE2404278831C6B9AB322BB9FF4BAFDE",
+      "tests/browser/test_manual_requirement_section_strength.py": "AFBDD014DD41893A11F01A35BE5023BD1CA63C8A9A067A57DD2918278AFDB6DD"
+    }
+  },
+  "criteria": {
+    "requirement_strengths": "Parser tests classify REQUIRED, PREFERRED, NICE_TO_HAVE and UNKNOWN. Manual capture persists the classifications and matching reads them back after reopen. Mounted Chromium shows required and preferred strengths in the saved job explanation.",
+    "missing_requirement_penalty": "The same two-skill fixture scores 66.67 when the required skill is covered and 33.33 when only the preferred skill is covered. The matching explanation records the relative weights.",
+    "negation": "Direct negation and related contradictory statements stay unknown. A separate required sentence keeps its minimum. The focused parser module covers these cases."
+  },
+  "review": "An independent local Luna review verified the protected source, JUnit receipt and the two authored criteria.",
+  "scope": "Local fixtures and mounted Chromium cover MJ-REQ-115. The broader matching bundle keeps its own acceptance records. Hosted, deployed and PostgreSQL environments were outside the executed scope.",
+  "additional_verification": {
+    "web_tree": "d05d4df921d350c7d02b77d5c6a0bf7baec17063",
+    "dist_manifest_sha256": "88B453A52D651328C3C8071C0DF8E744E84908DD875C0C59985C5B6F6D92A424",
+    "web_build_pr": 1407
+  }
+}

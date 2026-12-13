@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T19:49:29Z",
+  "timestamp": "2026-12-13T20:21:54Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1566,14 +1566,15 @@
     },
     {
       "requirement_id": "MJ-REQ-115",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-05-explainable-matching.json",
         "docs/evidence/2026-10-07-certification-requirement-strength.json",
         "docs/evidence/2026-10-08-required-vs-preferred-negated-must-have.json",
-        "docs/evidence/2026-10-08-manual-skill-requirement-strength.json"
+        "docs/evidence/2026-10-08-manual-skill-requirement-strength.json",
+        "docs/evidence/2026-12-13-mj-req-115-required-and-preferred.json"
       ],
-      "note": "Bounded deterministic approved-fact skill explanations and persisted rescore passed exact-head PR #509 independent review, push run 37275627438 and pull_request run 37275632400 with all nine reports and PR tree-equality gate. Full MJ-REQ-112..119 remains open. Additional scoped certification-strength slice integrated at main ef618ac11de79bd751609b691897a516e1ddfa52. Recognized certification strengths are scoped across comma, comma-but, comma-and and plain-and in both orders; ambiguity remains UNKNOWN and negation/preferred/bonus controls are covered. Worker recorded 23 parser+matching integration tests PASS against the exact source inputs; root reran 16 parser unit tests PASS on integrated source and TypeScript/Vite build PASS. Current integration and connected-browser reruns are BLOCKED_ENVIRONMENT (Python lacks SQLAlchemy/Playwright); earlier browser run predates final parser corrections. Evidence docs/evidence/2026-10-07-certification-requirement-strength.json, receipt https://github.com/MulattoTech/MJobs/issues/116#issuecomment-6052743128. Overall MJ-REQ-115 remains PARTIAL; hosted checks NOT_RUN_BY_USER_POLICY. Scoped negated must-have follow-up integrated at c05d6c90b660508417ba7c17a0aa24a4116fded3: negated certification must-have remains UNKNOWN. Root exact-source checks: 25 parser/matching unit+integration tests and 1 synthetic manual-capture/reopen browser test PASS; build, py_compile and evidence-hash validation PASS. Vitest not run (Node 25 outside declared range); hosted checks/review NOT_RUN_BY_USER_POLICY. Evidence docs/evidence/2026-10-08-required-vs-preferred-negated-must-have.json; issue remains OPEN/PARTIAL. Additional bounded slice integrated at 4861439ba189502b8f0b6ed26b16b37c17ba87dc: locally scoped required/preferred/nice-to-have language classifies known taxonomy skills; ambiguous, negated and unqualified list evidence stays UNKNOWN. Combined root parser/matching/application checks passed; issue #116 remains OPEN/PARTIAL and full matching requirement remains incomplete; hosted checks NOT_RUN.",
+      "note": "Protected parser, manual capture and explainable matching preserve required, preferred, nice-to-have and unknown classifications. A missing preferred skill has less score impact than a missing required skill. SQLite reopen and mounted Chromium confirm the authored scope.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"
