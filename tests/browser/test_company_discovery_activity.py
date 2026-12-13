@@ -149,7 +149,9 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                     {"id": "browser-activity-remoteok-source-created",
                      "entity_id": request_row["company_id"],
                      "action": "COMPANY_SOURCE_DISCOVERED", "timestamp": remoteok_finished,
-                     "payload": {"provider": "remoteok", "debug_payload": "SYNTHETIC_ORIGIN_DEBUG_SECRET"}},
+                     "payload": {"provider": "remoteok", "debug_payload": "SYNTHETIC_ORIGIN_DEBUG_SECRET",
+                                 "discovery_request_id": "another-request",
+                                 "discovery_operation_id": remoteok_operation_id}},
                     {"id": "browser-activity-feed-import", "entity_id": request_row["company_id"],
                      "action": "COMPANY_FEED_IMPORT_COMPLETE", "timestamp": remoteok_finished,
                      "payload": {"profile_id": "fixture", "jobs_enumerated": 50,
@@ -186,6 +188,9 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
             server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
             thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
             thread.start()
+            browser = None
+            context = None
+            held_responses = []
             try:
                 deadline = time.monotonic() + 10
                 while not server.started:
@@ -195,154 +200,175 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(headless=True)
                     context = browser.new_context()
-                    external = []
+                    try:
+                        external = []
 
-                    def local_only(route):
-                        if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
-                            external.append(route.request.url)
-                            route.abort()
-                        else:
-                            route.continue_()
-
-                    context.route("**/*", local_only)
-                    page = context.new_page()
-                    errors = []
-                    page.on("pageerror", lambda error: errors.append(str(error)))
-                    page.goto(origin, wait_until="domcontentloaded")
-                    page.locator("#active-profile").select_option("fixture")
-                    navigate_to_tab(page, "Activity")
-                    activity = page.get_by_role("list", name="Company discovery activity")
-                    expect(activity).to_contain_text("Discovered Acme Systems")
-                    expect(activity).to_contain_text("Discovered Example Public Employer from Remote OK")
-                    expect(activity).to_contain_text("Resolved official domain")
-                    expect(activity).to_contain_text("Detected Greenhouse")
-                    expect(activity).to_contain_text("Imported 47 active openings")
-                    expect(activity).to_contain_text("6 openings match this profile")
-                    expect(activity).not_to_contain_text("SYNTHETIC_ORIGIN_RAW_SECRET")
-                    expect(activity).not_to_contain_text("SYNTHETIC_ORIGIN_DEBUG_SECRET")
-                    expect(activity).not_to_contain_text("SYNTHETIC_FEED_RAW_SECRET")
-                    expect(activity).to_contain_text("Added direct employer source")
-                    expect(activity).not_to_contain_text("SYNTHETIC_BROWSER_RAW_SECRET")
-                    expect(activity).not_to_contain_text("synthetic-private-source-id")
-                    expect(activity).not_to_contain_text("unknown")
-                    expect(activity).to_contain_text("Company discovery attempt needs review.")
-                    activity.get_by_role("listitem").filter(
-                        has_text="Company discovery attempt needs review."
-                    ).get_by_text("Discovery details for Example Public Employer", exact=True).click()
-                    expect(activity).to_contain_text("Previously unseen company")
-                    expect(activity).to_contain_text("High-match job")
-                    expect(activity).to_contain_text("DEAD_LETTERED")
-                    expect(activity).to_contain_text("94% confidence (ATS detection)")
-                    expect(activity).to_contain_text("No official employer website could be verified.")
-                    expect(activity).not_to_contain_text("private.invalid")
-                    expect(activity).not_to_contain_text("PUBLIC_API_BOARD")
-
-                    with page.expect_response(lambda response: response.request.method == "GET"
-                                               and urlsplit(response.url).path.endswith("/company-discovery/activity")):
-                        page.get_by_role("button", name="Refresh activity", exact=True).click()
-                    expect(activity).to_contain_text("Discovered Acme Systems")
-                    page.reload(wait_until="domcontentloaded")
-                    navigate_to_tab(page, "Activity")
-                    reloaded = page.get_by_role("list", name="Company discovery activity")
-                    expect(reloaded).to_contain_text("Discovered Acme Systems")
-                    expect(reloaded).to_contain_text("Added direct employer source")
-                    expect(reloaded).not_to_contain_text("OTHER_PROFILE_BROWSER_SECRET")
-                    navigate_to_tab(page, "Profile")
-                    page.get_by_label("Active profile", exact=True).select_option("other")
-                    navigate_to_tab(page, "Activity")
-                    other_activity = page.get_by_role("list", name="Company discovery activity")
-                    expect(other_activity).to_contain_text("Discovered Acme Systems")
-                    expect(other_activity).not_to_contain_text("Company discovery attempt needs review.")
-                    expect(other_activity).not_to_contain_text("Discovery details for Example Public Employer")
-                    expect(other_activity).not_to_contain_text("Added direct employer source")
-                    expect(other_activity).not_to_contain_text("Imported 47 active openings")
-                    expect(other_activity).not_to_contain_text("6 openings match this profile")
-                    expect(other_activity).not_to_contain_text("SYNTHETIC_BROWSER_RAW_SECRET")
-
-                    # Exercise a real profile switch while each destination stays
-                    # open, then deliver an older profile's HTTP response late.
-                    with store.engine.begin() as connection:
-                        connection.execute(update(m.operations).where(
-                            m.operations.c.id == "browser-company-history-attempt"
-                        ).values(error="COMPANY_ATS_REVIEW_REQUIRED"))
-
-                    for destination in ("Activity", "Diagnostics"):
-                        with self.subTest(destination=destination):
-                            navigate_to_tab(page, "Profile")
-                            page.get_by_label("Active profile", exact=True).select_option("other")
-                            page.get_by_role("button", name=destination, exact=True).click()
-                            with page.expect_response(lambda response:
-                                    response.request.method == "GET"
-                                    and urlsplit(response.url).path ==
-                                    "/profiles/fixture/company-discovery/activity"):
-                                page.get_by_label("Active profile", exact=True).select_option("fixture")
-                            panel = (
-                                page.get_by_role("list", name="Company discovery activity")
-                                if destination == "Activity"
-                                else page.get_by_role("region", name="ATS detection failures")
-                            )
-                            expected_failure = (
-                                "Company discovery attempt needs review."
-                                if destination == "Activity"
-                                else "The careers system needs a manual review."
-                            )
-                            expect(panel).to_contain_text(expected_failure)
-
-                            navigate_to_tab(page, "Profile")
-                            held = []
-                            activity_url = f"{origin}/profiles/fixture/company-discovery/activity?*"
-
-                            def hold_fixture_response(route):
-                                held.append((route, route.fetch()))
-
-                            context.route(activity_url, hold_fixture_response)
-                            with page.expect_request(lambda request:
-                                    request.method == "GET"
-                                    and urlsplit(request.url).path ==
-                                    "/profiles/fixture/company-discovery/activity"):
-                                page.get_by_role("button", name=destination, exact=True).click()
-                            hold_deadline = time.monotonic() + 5
-                            while not held and time.monotonic() < hold_deadline:
-                                page.wait_for_timeout(10)
-                            self.assertEqual(len(held), 1, "Old profile response was not held")
-
-                            with page.expect_response(lambda response:
-                                    response.request.method == "GET"
-                                    and urlsplit(response.url).path ==
-                                    "/profiles/other/company-discovery/activity"):
-                                page.get_by_label("Active profile", exact=True).select_option("other")
-                            if destination == "Activity":
-                                expect(panel).to_contain_text("Discovered Acme Systems")
+                        def local_only(route):
+                            if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
+                                external.append(route.request.url)
+                                route.abort()
                             else:
-                                expect(panel).to_contain_text(
-                                    "The current API does not retain standalone ATS detection failures.")
-                            expect(panel).not_to_contain_text(expected_failure)
+                                route.continue_()
 
-                            with page.expect_response(lambda response:
-                                    response.request.method == "GET"
-                                    and urlsplit(response.url).path ==
-                                    "/profiles/fixture/company-discovery/activity"):
-                                held_response = held[0][1]
-                                try:
-                                    held[0][0].fulfill(response=held_response)
-                                finally:
-                                    # Release route.fetch's upstream API connection so
-                                    # the mounted Uvicorn server can drain on shutdown.
-                                    held_response.dispose()
-                            # Wait for browser fetch continuations and React paint,
-                            # rather than accepting an immediate pre-response check.
-                            page.evaluate("() => new Promise(resolve => requestAnimationFrame("
-                                          "() => requestAnimationFrame(resolve)))")
-                            expect(page.get_by_label("Active profile", exact=True)).to_have_value("other")
-                            expect(panel).not_to_contain_text(expected_failure)
-                            if destination == "Activity":
-                                expect(panel).to_contain_text("Discovered Acme Systems")
-                            context.unroute(activity_url, hold_fixture_response)
+                        context.route("**/*", local_only)
+                        page = context.new_page()
+                        errors = []
+                        page.on("pageerror", lambda error: errors.append(str(error)))
+                        page.goto(origin, wait_until="domcontentloaded")
+                        page.locator("#active-profile").select_option("fixture")
+                        navigate_to_tab(page, "Activity")
+                        activity = page.get_by_role("list", name="Company discovery activity")
+                        expect(activity).to_contain_text("Discovered Acme Systems")
+                        expect(activity).to_contain_text("Discovered Example Public Employer")
+                        expect(activity).not_to_contain_text("Discovered Example Public Employer from Remote OK")
+                        expect(activity).to_contain_text("Resolved official domain")
+                        expect(activity).to_contain_text("Detected Greenhouse")
+                        expect(activity).to_contain_text("Imported 47 active openings")
+                        expect(activity).to_contain_text("6 openings match this profile")
+                        expect(activity).not_to_contain_text("SYNTHETIC_ORIGIN_RAW_SECRET")
+                        expect(activity).not_to_contain_text("SYNTHETIC_ORIGIN_DEBUG_SECRET")
+                        expect(activity).not_to_contain_text("SYNTHETIC_FEED_RAW_SECRET")
+                        expect(activity).to_contain_text("Added direct employer source")
+                        expect(activity).not_to_contain_text("SYNTHETIC_BROWSER_RAW_SECRET")
+                        expect(activity).not_to_contain_text("synthetic-private-source-id")
+                        expect(activity).not_to_contain_text("unknown")
+                        expect(activity).to_contain_text("Company discovery attempt needs review.")
+                        activity.get_by_role("listitem").filter(
+                            has_text="Company discovery attempt needs review."
+                        ).get_by_text("Discovery details for Example Public Employer", exact=True).click()
+                        expect(activity).to_contain_text("Previously unseen company")
+                        expect(activity).to_contain_text("High-match job")
+                        expect(activity).to_contain_text("DEAD_LETTERED")
+                        expect(activity).to_contain_text("94% confidence (ATS detection)")
+                        expect(activity).to_contain_text("No official employer website could be verified.")
+                        expect(activity).not_to_contain_text("private.invalid")
+                        expect(activity).not_to_contain_text("PUBLIC_API_BOARD")
 
-                    self.assertEqual(errors, [])
-                    self.assertEqual(external, [])
-                    context.close()
-                    browser.close()
+                        with store.engine.begin() as connection:
+                            connection.execute(update(m.audit).where(
+                                m.audit.c.id == "browser-activity-remoteok-source-created"
+                            ).values(payload={
+                                "provider": "remoteok", "debug_payload": "SYNTHETIC_ORIGIN_DEBUG_SECRET",
+                                "discovery_request_id": remoteok_request_id,
+                                "discovery_operation_id": remoteok_operation_id,
+                            }))
+                        with page.expect_response(lambda response: response.request.method == "GET"
+                                                   and urlsplit(response.url).path.endswith("/company-discovery/activity")):
+                            page.get_by_role("button", name="Refresh activity", exact=True).click()
+                        expect(activity).to_contain_text("Discovered Example Public Employer from Remote OK")
+                        page.reload(wait_until="domcontentloaded")
+                        navigate_to_tab(page, "Activity")
+                        reloaded = page.get_by_role("list", name="Company discovery activity")
+                        expect(reloaded).to_contain_text("Discovered Acme Systems")
+                        expect(reloaded).to_contain_text("Added direct employer source")
+                        expect(reloaded).not_to_contain_text("OTHER_PROFILE_BROWSER_SECRET")
+                        navigate_to_tab(page, "Profile")
+                        page.get_by_label("Active profile", exact=True).select_option("other")
+                        navigate_to_tab(page, "Activity")
+                        other_activity = page.get_by_role("list", name="Company discovery activity")
+                        expect(other_activity).to_contain_text("Discovered Acme Systems")
+                        expect(other_activity).not_to_contain_text("Company discovery attempt needs review.")
+                        expect(other_activity).not_to_contain_text("Discovery details for Example Public Employer")
+                        expect(other_activity).not_to_contain_text("Added direct employer source")
+                        expect(other_activity).not_to_contain_text("Imported 47 active openings")
+                        expect(other_activity).not_to_contain_text("6 openings match this profile")
+                        expect(other_activity).not_to_contain_text("SYNTHETIC_BROWSER_RAW_SECRET")
+
+                        # Exercise a real profile switch while each destination stays
+                        # open, then deliver an older profile's HTTP response late.
+                        with store.engine.begin() as connection:
+                            connection.execute(update(m.operations).where(
+                                m.operations.c.id == "browser-company-history-attempt"
+                            ).values(error="COMPANY_ATS_REVIEW_REQUIRED"))
+
+                        for destination in ("Activity", "Diagnostics"):
+                            with self.subTest(destination=destination):
+                                navigate_to_tab(page, "Profile")
+                                page.get_by_label("Active profile", exact=True).select_option("other")
+                                page.get_by_role("button", name=destination, exact=True).click()
+                                with page.expect_response(lambda response:
+                                        response.request.method == "GET"
+                                        and urlsplit(response.url).path ==
+                                        "/profiles/fixture/company-discovery/activity"):
+                                    page.get_by_label("Active profile", exact=True).select_option("fixture")
+                                panel = (
+                                    page.get_by_role("list", name="Company discovery activity")
+                                    if destination == "Activity"
+                                    else page.get_by_role("region", name="ATS detection failures")
+                                )
+                                expected_failure = (
+                                    "Company discovery attempt needs review."
+                                    if destination == "Activity"
+                                    else "The careers system needs a manual review."
+                                )
+                                expect(panel).to_contain_text(expected_failure)
+
+                                navigate_to_tab(page, "Profile")
+                                held = []
+                                activity_url = f"{origin}/profiles/fixture/company-discovery/activity?*"
+
+                                def hold_fixture_response(route):
+                                    response = route.fetch()
+                                    held_responses.append(response)
+                                    held.append((route, response))
+
+                                context.route(activity_url, hold_fixture_response)
+                                with page.expect_request(lambda request:
+                                        request.method == "GET"
+                                        and urlsplit(request.url).path ==
+                                        "/profiles/fixture/company-discovery/activity"):
+                                    page.get_by_role("button", name=destination, exact=True).click()
+                                hold_deadline = time.monotonic() + 5
+                                while not held and time.monotonic() < hold_deadline:
+                                    page.wait_for_timeout(10)
+                                self.assertEqual(len(held), 1, "Old profile response was not held")
+
+                                with page.expect_response(lambda response:
+                                        response.request.method == "GET"
+                                        and urlsplit(response.url).path ==
+                                        "/profiles/other/company-discovery/activity"):
+                                    page.get_by_label("Active profile", exact=True).select_option("other")
+                                if destination == "Activity":
+                                    expect(panel).to_contain_text("Discovered Acme Systems")
+                                else:
+                                    expect(panel).to_contain_text(
+                                        "The current API does not retain standalone ATS detection failures.")
+                                expect(panel).not_to_contain_text(expected_failure)
+
+                                with page.expect_response(lambda response:
+                                        response.request.method == "GET"
+                                        and urlsplit(response.url).path ==
+                                        "/profiles/fixture/company-discovery/activity"):
+                                    held_response = held[0][1]
+                                    try:
+                                        held[0][0].fulfill(response=held_response)
+                                    finally:
+                                        # Release route.fetch's upstream API connection so
+                                        # the mounted Uvicorn server can drain on shutdown.
+                                        held_response.dispose()
+                                        held_responses.remove(held_response)
+                                # Wait for browser fetch continuations and React paint,
+                                # rather than accepting an immediate pre-response check.
+                                page.evaluate("() => new Promise(resolve => requestAnimationFrame("
+                                              "() => requestAnimationFrame(resolve)))")
+                                expect(page.get_by_label("Active profile", exact=True)).to_have_value("other")
+                                expect(panel).not_to_contain_text(expected_failure)
+                                if destination == "Activity":
+                                    expect(panel).to_contain_text("Discovered Acme Systems")
+                                context.unroute(activity_url, hold_fixture_response)
+
+                        self.assertEqual(errors, [])
+                        self.assertEqual(external, [])
+                    finally:
+                        try:
+                            for response in held_responses:
+                                response.dispose()
+                            held_responses.clear()
+                        finally:
+                            try:
+                                context.close()
+                            finally:
+                                browser.close()
             finally:
                 server.should_exit = True
                 thread.join(timeout=5)

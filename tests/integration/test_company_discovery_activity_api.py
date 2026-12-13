@@ -230,10 +230,18 @@ class CompanyDiscoveryActivityApiTests(unittest.TestCase):
                     "payload": {"company_id": company_id},
                 },
                 {
+                    "id": "activity-origin-source-created-wrong-binding", "entity_id": company_id,
+                    "action": "COMPANY_SOURCE_DISCOVERED", "timestamp": "2026-10-08T12:10:45+02:00",
+                    "payload": {"discovery_request_id": "another-request",
+                                "discovery_operation_id": operation_id},
+                },
+                {
                     "id": "activity-origin-source-created", "entity_id": company_id,
                     "action": "COMPANY_SOURCE_DISCOVERED", "timestamp": "2026-10-08T12:10:45+02:00",
                     "payload": {"provider": "greenhouse",
-                                "endpoint": "https://first-party.example/private-feed"},
+                                "endpoint": "https://first-party.example/private-feed",
+                                "discovery_request_id": request_id,
+                                "discovery_operation_id": operation_id},
                 },
             ])
 
@@ -246,6 +254,20 @@ class CompanyDiscoveryActivityApiTests(unittest.TestCase):
         self.assertEqual(event["origin"], "Remote OK")
         self.assertNotIn("first-party.example", response.text)
         self.assertNotIn("SYNTHETIC_ORIGIN_RAW", response.text)
+
+        # A same-company, same-window receipt for a different request cannot bind.
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == "activity-origin-source-created"
+            ).values(payload={"discovery_request_id": "another-request",
+                              "discovery_operation_id": operation_id}))
+        wrong_receipt = self.client.get("/profiles/fixture/company-discovery/activity")
+        self.assertIsNone(origin_of(wrong_receipt))
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == "activity-origin-source-created"
+            ).values(payload={"discovery_request_id": request_id,
+                              "discovery_operation_id": operation_id}))
 
         with self.store.engine.begin() as connection:
             connection.execute(update(m.operations).where(

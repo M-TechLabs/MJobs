@@ -119,17 +119,22 @@ def _request_origin(request, operation, source, candidate, profile_id: str) -> s
     return _DISCOVERY_ORIGIN_LABELS.get(provider.casefold())
 
 
-def _source_created_in_window(connection, company_id, started, finished):
-    if started is None or finished is None or started > finished:
+def _source_created_in_window(connection, company_id, started, finished,
+                              request_id, operation_id):
+    if (started is None or finished is None or started > finished
+            or not request_id or not operation_id):
         return None
     rows = connection.execute(select(
-        m.audit.c.id, m.audit.c.timestamp,
+        m.audit.c.id, m.audit.c.timestamp, m.audit.c.payload,
     ).where(m.audit.c.entity_id == company_id,
             m.audit.c.action.in_(_SOURCE_CREATED_ACTIONS))).mappings()
     matches = []
     for row in rows:
         observed = _instant(row["timestamp"])
-        if observed is not None and started <= observed <= finished:
+        payload = row["payload"] if isinstance(row["payload"], dict) else {}
+        if (observed is not None and started <= observed <= finished
+                and payload.get("discovery_request_id") == request_id
+                and payload.get("discovery_operation_id") == operation_id):
             matches.append((observed, row))
     return max(matches, key=lambda pair: pair[0])[1] if matches else None
 
@@ -223,7 +228,9 @@ def list_company_discovery_activity(store, profile_id: str, *, limit: int = 100)
             origin = _request_origin(request, operation, source, candidate, profile_id)
             started = _instant(operation["last_attempt_at"] or request["created_at"])
             finished = _instant(operation["updated_at"] or request["created_at"])
-            if _source_created_in_window(connection, request["company_id"], started, finished) is None:
+            if _source_created_in_window(
+                    connection, request["company_id"], started, finished,
+                    request["id"], operation["id"]) is None:
                 continue
             for event in profile_activity:
                 payload = event["payload"] if isinstance(event["payload"], dict) else {}
