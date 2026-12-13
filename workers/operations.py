@@ -19,6 +19,7 @@ from workers.operation_log_context import resolve_operation_log_context
 from workers.structured_logging import log_operation_finished
 
 QUEUES = {"DISCOVER": "mjobs-discovery", "COMPANY_DISCOVER": "mjobs-company-discovery",
+          "BROWSER_COLLECTION_DIAGNOSTIC": "mjobs-discovery",
           "AI_EVALUATE_QUEUED": "mjobs-ai",
           "COMPANY_SOURCE_REFRESH": "mjobs-company-discovery", "PREPARE": "mjobs-document",
           "RESUME_EXTRACT_QUEUED": "mjobs-document", "UPLOADED_RESUME_COMPARE_QUEUED": "mjobs-document",
@@ -26,6 +27,7 @@ QUEUES = {"DISCOVER": "mjobs-discovery", "COMPANY_DISCOVER": "mjobs-company-disc
           "APPLICATION_DRY_RUN": "mjobs-application"}
 OPERATION_CATEGORIES = {
     "DISCOVER": "source_collection",
+    "BROWSER_COLLECTION_DIAGNOSTIC": "source_collection",
     "COMPANY_DISCOVER": "company_discovery",
     "COMPANY_SOURCE_REFRESH": "company_discovery",
     "AI_EVALUATE": "ai",
@@ -55,6 +57,7 @@ CATEGORY_KINDS = {
 CATEGORIES = tuple(CATEGORY_LIMITS)
 MAX_ATTEMPTS = 3
 INLINE_KINDS = ("AI_EVALUATE", "RESUME_EXTRACT", "UPLOADED_RESUME_COMPARE", "MANUAL_AUTH")
+NON_RETRYABLE_KINDS = frozenset({"BROWSER_COLLECTION_DIAGNOSTIC"})
 
 
 class _CancellationCommit:
@@ -260,7 +263,7 @@ def is_inert_lever_operation(connection, row):
     ).limit(1)).first() is not None
 
 
-def claim(store, operation_id):
+def claim(store, operation_id, *, _return_diagnostic_refusal=False):
     with store.engine.begin() as connection:
         initial = connection.execute(select(m.operations).where(
             m.operations.c.id == operation_id)).mappings().one()
@@ -275,6 +278,35 @@ def claim(store, operation_id):
         if (row["state"] != "QUEUED" or row["cancel_requested"]
                 or (row["next_attempt_at"] and row["next_attempt_at"] > now())):
             return None
+        if kind in NON_RETRYABLE_KINDS and (row["attempt_count"] != 0 or row["retry_count"] != 0):
+            return None
+        if kind == "BROWSER_COLLECTION_DIAGNOSTIC":
+            from services.discovery.browser_diagnostic import validate_diagnostic_child_claim
+            refusal_code = validate_diagnostic_child_claim(connection, row)
+            if refusal_code is not None:
+                timestamp = now()
+                connection.execute(update(m.operations).where(
+                    m.operations.c.id == operation_id,
+                    m.operations.c.state == "QUEUED",
+                ).values(
+                    state="BLOCKED",
+                    error=refusal_code,
+                    lease_expires_at=None,
+                    next_attempt_at=None,
+                    updated_at=timestamp,
+                    completed_at=timestamp,
+                    current_step="FINALIZING",
+                    recovery_metadata={"action": "MANUAL_REVIEW"},
+                ))
+                store._audit(connection, operation_id, "BROWSER_COLLECTION_DIAGNOSTIC_REFUSED", {
+                    "schema_version": 1,
+                    "diagnostic_operation_id": operation_id,
+                    "reason": refusal_code,
+                    "stage": "CLAIM",
+                })
+                if _return_diagnostic_refusal:
+                    return {"_claim_refused": True, "id": operation_id, "error": refusal_code}
+                return None
         from workers.browser_quiet_hours import should_defer_browser_discovery
         if should_defer_browser_discovery(connection, row):
             # A task may already have reached RQ before quiet hours began.
@@ -700,7 +732,7 @@ def request_cancel(store, operation_id):
             connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(**values))
             if not queued_cancel and row["kind"] in {
                     "AI_EVALUATE_QUEUED", "DISCOVER", "COMPANY_DISCOVER",
-                    "COMPANY_SOURCE_REFRESH"}:
+                    "COMPANY_SOURCE_REFRESH", "BROWSER_COLLECTION_DIAGNOSTIC"}:
                 # Pause request-watchdog reads while this transaction resolves,
                 # including source watchers that could delay the SQLite commit.
                 # Request-owned I/O remains live until commit succeeds.
@@ -734,7 +766,7 @@ def retry_dead_letter(store, operation_id):
             raise OperationActionError("OPERATION_NOT_FOUND")
         if initial["state"] != "DEAD_LETTERED":
             raise OperationActionError("OPERATION_NOT_DEAD_LETTERED")
-        if initial["kind"] not in QUEUES:
+        if initial["kind"] not in QUEUES or initial["kind"] in NON_RETRYABLE_KINDS:
             raise OperationActionError("OPERATION_NOT_RETRYABLE")
         fence_saved_search_admission(
             connection, initial["kind"], initial["entity_id"], initial["params"])
@@ -746,7 +778,7 @@ def retry_dead_letter(store, operation_id):
             raise OperationActionError("OPERATION_NOT_RETRYABLE")
         if row["state"] != "DEAD_LETTERED":
             raise OperationActionError("OPERATION_NOT_DEAD_LETTERED")
-        if row["kind"] not in QUEUES:
+        if row["kind"] not in QUEUES or row["kind"] in NON_RETRYABLE_KINDS:
             raise OperationActionError("OPERATION_NOT_RETRYABLE")
         if row["kind"] == "APPLY_MOCK":
             from services.applications.run_requests import application_retry_blocker
@@ -837,6 +869,8 @@ def recover_expired(store):
                 continue
             if row["kind"] in INLINE_KINDS:
                 state, error = "FAILED", "LEASE_EXPIRED"
+            elif row["kind"] in NON_RETRYABLE_KINDS:
+                state, error = "DEAD_LETTERED", "LEASE_EXPIRED"
             else:
                 state, error = ("QUEUED", "LEASE_EXPIRED") if row["attempt_count"] < MAX_ATTEMPTS else ("DEAD_LETTERED", "RETRY_LIMIT")
             if row["cancel_requested"]:

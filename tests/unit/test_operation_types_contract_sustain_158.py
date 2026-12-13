@@ -4,6 +4,8 @@ import ast
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import inspect
+import json
+import os
 from pathlib import Path
 import tempfile
 import textwrap
@@ -14,12 +16,15 @@ from rq.exceptions import NoSuchJobError
 from sqlalchemy import func, select, update
 
 from packages.persistence import models as m
-from packages.persistence.store import Store, now
+from packages.persistence.store import Store, identity, now
+from services.discovery.browser_diagnostic import bind_browser_collection_admission
+from services.discovery.sources.collect import configure_source
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import dispatch_pending, enqueue_operation
 from workers.operations import (
     MAX_ATTEMPTS,
     OPERATION_CATEGORIES,
+    OperationActionError,
     QUEUES,
     claim,
     recover_expired,
@@ -37,6 +42,10 @@ PUBLIC_QUEUED_WORKFLOWS = {
     "DISCOVER": {
         "queue": "mjobs-discovery",
         "equivalents": ("SEARCH_SOURCE", "PARSE_JOB", "DEDUPE_JOB", "SCORE_JOB"),
+    },
+    "BROWSER_COLLECTION_DIAGNOSTIC": {
+        "queue": "mjobs-discovery",
+        "equivalents": ("DIAGNOSE_BROWSER_COLLECTION",),
     },
     "COMPANY_DISCOVER": {
         "queue": "mjobs-company-discovery",
@@ -88,6 +97,11 @@ class OperationTypesContractSustainTests(unittest.TestCase):
         self.store.bind_workspace_mode("FIXTURE")
         self.store.save_profile(deepcopy(PROFILE))
         self.addCleanup(self.store.engine.dispose)
+        env_patch = patch.dict(os.environ, {
+            "MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({"diag-contract": "https://synthetic.invalid"}),
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
         self._seed_application()
 
     def _seed_application(self):
@@ -116,16 +130,77 @@ class OperationTypesContractSustainTests(unittest.TestCase):
 
     def _enqueue_every_kind(self, store=None, *, suffix="initial"):
         store = store or self.store
-        return {
-            kind: enqueue_operation(
+        source_id = configure_source(store, "diag-contract", provider="browser")
+        with store.engine.connect() as connection:
+            source = dict(connection.execute(select(m.job_sources).where(
+                m.job_sources.c.id == source_id)).mappings().one())
+        profile = store.profile("fixture")
+        contract = {
+            "expected_count": 1,
+            "tail_key": "id",
+            "expected_tail": "job-1",
+            "required_item_fields": ["id", "position", "company"],
+        }
+        binding = bind_browser_collection_admission(
+            profile=profile,
+            source=source,
+            max_pages=1,
+            collection_contract=contract,
+            search_profile=None,
+            source_registry=__import__(
+                "services.discovery.sources.registry", fromlist=["DEFAULT_SOURCE_ADAPTER_REGISTRY"]
+            ).DEFAULT_SOURCE_ADAPTER_REGISTRY,
+        )
+        parent_id = identity("diag-parent", suffix)
+        with store.engine.begin() as connection:
+            connection.execute(m.operations.insert().values(
+                id=parent_id,
+                kind="DISCOVER",
+                entity_id="fixture",
+                params={
+                    "profile_version": profile["version"],
+                    "source_id": source_id,
+                    "max_pages": 1,
+                    "collection_contract": contract,
+                    "browser_admission_binding": binding,
+                    "request_id": f"parent-{suffix}",
+                },
+                state="COMPLETED",
+                error=None,
+                updated_at=now(),
+                attempt_count=1,
+                current_step="COMPLETED",
+                progress=100,
+                started_at=now(),
+                completed_at=now(),
+            ))
+        result = {}
+        for kind in PUBLIC_QUEUED_WORKFLOWS:
+            params = {"request_id": f"request-{suffix}-{kind.casefold()}"}
+            if kind == "BROWSER_COLLECTION_DIAGNOSTIC":
+                params.update({
+                    "parent_operation_id": parent_id,
+                    "parent_attempt_count": 1,
+                    "source_id": source_id,
+                    "profile_version": profile["version"],
+                    "max_pages": 1,
+                    "parent_max_pages": 1,
+                    "collection_contract": contract,
+                    "admission_digest": binding["digest"],
+                    "db_scope_digest": binding["db_scope_digest"],
+                })
+            result[kind] = enqueue_operation(
                 store,
                 kind,
                 self._entity_for(kind),
-                {"request_id": f"request-{suffix}-{kind.casefold()}"},
-                task_key=f"task-{suffix}-{kind.casefold()}",
+                params,
+                task_key=(
+                    identity("browser-diagnostic-v1", "fixture", parent_id)
+                    if kind == "BROWSER_COLLECTION_DIAGNOSTIC"
+                    else f"task-{suffix}-{kind.casefold()}"
+                ),
             )
-            for kind in PUBLIC_QUEUED_WORKFLOWS
-        }
+        return result
 
     def _read(self, store, operation_id):
         with store.engine.connect() as connection:
@@ -251,6 +326,14 @@ class OperationTypesContractSustainTests(unittest.TestCase):
                     completed_at=now(), current_step="FINALIZING",
                     recovery_metadata={"action": "MANUAL_REVIEW"},
                 ))
+            if kind == "BROWSER_COLLECTION_DIAGNOSTIC":
+                with self.assertRaises(OperationActionError) as blocked:
+                    retry_dead_letter(self.store, operation_id)
+                self.assertEqual(blocked.exception.code, "OPERATION_NOT_RETRYABLE")
+                unchanged = self._read(self.store, operation_id)
+                self.assertEqual(unchanged["state"], "DEAD_LETTERED")
+                self.assertEqual(unchanged["retry_count"], 0)
+                continue
             result = retry_dead_letter(self.store, operation_id)
             self.assertEqual(result, {"operation_id": operation_id, "state": "QUEUED"})
             retried = self._read(self.store, operation_id)
