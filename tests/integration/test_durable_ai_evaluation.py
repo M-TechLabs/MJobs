@@ -502,9 +502,10 @@ class DurableAIEvaluationTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
 
     def test_provider_errors_are_durable_sanitized_and_never_publish_history(self):
-        from services.ai.providers import AIProviderError
+        from services.ai.providers import AIProviderError, AIProviderNotSentError
         from services.ai.structured_output import StructuredOutputError
         for error in (AIProviderError('AI_PROVIDER_TIMEOUT'),
+                      AIProviderNotSentError('AI_PROVIDER_CONCURRENCY_LIMIT'),
                       StructuredOutputError('AI_STRUCTURED_PROVIDER_FAILED')):
             with self.subTest(code=error.code):
                 response = self.client.post('/profiles/fixture/ai-cost-plan/evaluate/queued',
@@ -519,6 +520,26 @@ class DurableAIEvaluationTests(unittest.TestCase):
                 self.assertEqual(result['status'], 'BLOCKED')
                 self.assertEqual(result['error_category'], 'AI_ERROR')
                 self.assertEqual(self.store.ai_evaluation_history('fixture'), [])
+                if isinstance(error, AIProviderNotSentError):
+                    with self.store.engine.connect() as connection:
+                        state = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                            m.ai_evaluation_batches.c.id == response.json()['operation_id'])).scalar_one()
+                    self.assertEqual(next(iter(state.values()))['state'], 'CALL_STARTED')
+
+    def test_provider_admission_rejection_carries_typed_not_sent_proof(self):
+        from services.ai.providers import AIProviderNotSentError, OllamaProvider
+        from services.ai.telemetry import LLMTelemetryEngine
+
+        engine = LLMTelemetryEngine(global_concurrency_limit=1, budget_ceiling_usd=None)
+        provider = OllamaProvider(client_factory=lambda **_kwargs: self.fail(
+            'transport client must not be created before admission'))
+        with patch('services.ai.providers.ollama.get_default_telemetry_engine', return_value=engine):
+            with engine.acquire_slot('ollama'):
+                with self.assertRaises(AIProviderNotSentError) as proof:
+                    provider.generate(task='scoring', model='synthetic', prompt='synthetic',
+                                      timeout_seconds=0.01)
+        self.assertFalse(proof.exception.request_sent)
+        self.assertEqual(proof.exception.code, 'AI_PROVIDER_CONCURRENCY_LIMIT')
 
     def test_batch_deadline_discards_late_response_without_partial_publication(self):
         response = self.queue()

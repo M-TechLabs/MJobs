@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from services.ai.providers import AIProviderError, ProviderCapabilities, _check_provider_cancellation
+from services.ai.providers import AIProviderError, AIProviderNotSentError, ProviderCapabilities, _check_provider_cancellation
 from services.ai.telemetry import (
     AIAdmissionCancelledError, AIBudgetExceededError, AIConcurrencyLimitError,
     AIRequestRateLimitError, get_default_telemetry_engine,
@@ -248,6 +248,8 @@ class OllamaProvider:
             else:
                 code, status = "AI_PROVIDER_UNAVAILABLE", "FAILED"
             record_attempt(status, code)
+            if not request_sent:
+                raise AIProviderNotSentError(code) from None
             raise AIProviderError(code) from None
 
 
