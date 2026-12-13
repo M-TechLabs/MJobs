@@ -1,0 +1,160 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T11:32:06Z",
+  "protected_base": "4991dc3a7bb8e0697e0c5146653967185bea7d85",
+  "scoped_receipts": [
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-171",
+          "issue": 172
+        }
+      ],
+      "source_pr": 1306,
+      "revision": "1e2e50f57fa5c480a39c71d50fd6c073e7fe7f2e",
+      "protected_revision": "e4f10fb39dfb8aba106aa09bd605cb1738130ace",
+      "tree": "eb15d9a6a986a393c0bd4dbfbfa8c74a2cb7d8df",
+      "source_sha256": {
+        "docs/security/application_answer_exports.md": "55DD07DC7C5A0E51955618CB757FDC8FBF3F61DCD8A4C7BBE30C769CC1BB326A",
+        "docs/security/resume_upload_storage.md": "61829B20106575593FBE8B5991992DE2B859D26EBDD6A28B0C079CDB1AA3DCFE",
+        "services/documents/answers.py": "8E5FCE8E5C8EB66C62C937DC1853BD39838543E4FFF3B0B72F2EF476D6001319",
+        "services/documents/uploads.py": "059FB9CA4FE38FFF4B5F490C6B5B9855763BA3F47E65DE142CEF787397B3C66B",
+        "services/documents/private_storage.py": "03C90B2D480A6186582809BC66FAB241EA929EC2CD52C267088001A166AB245A",
+        "tests/integration/private_storage_fixture.py": "4CEAC73E6C8E32B30B9C612E6832DEF9C74A66724F94C5FD1137EBE7B1C8F753",
+        "tests/integration/test_answer_export_privacy.py": "E7EED0152C7B10A1E91F35D71FFC3CE6C84B0936F4CE182F2B0135E13365EA7D",
+        "tests/integration/test_resume_upload_privacy.py": "0BE34380155CD26160ACBC6A54425F4BDFD5A79CDBD8AD77DF3FA6712C74498B",
+        "tests/unit/test_private_document_storage_acl.py": "EF0A3ACF6B88040E170B44D4418CDDA8B4B1B1FDB0933830E27EA6FE7D884EAF"
+      },
+      "runs": [
+        {
+          "sha256": "68E720D46D807AC0F9FF791A6065A9F90AE395CEE15CEC1A0262242AEA1AE66B",
+          "passed": 24,
+          "subtests": 24,
+          "skipped": 16,
+          "command": "python -m pytest -q tests/unit/test_private_document_storage_acl.py tests/integration/test_resume_upload_privacy.py tests/integration/test_answer_export_privacy.py"
+        }
+      ],
+      "scope": "Windows disposable resume and answer-export storage. Private new leaves and existing broad-grant refusal were exercised.",
+      "remaining": "Other PII surfaces and production remain unverified. The 16 skips are POSIX-specific on the Windows runner.",
+      "review": "Local independent review validated the scoped source. Protected merge readback matches the exact tested tree."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-224",
+          "issue": 225
+        }
+      ],
+      "source_pr": 1307,
+      "revision": "55c862708693a822f6e657a5e6b36ca3e97576bf",
+      "protected_revision": "3cc797039eb63ed5e03c689ae36cfa09e6ece379",
+      "tree": "8aa35196bd713126f9983c55fac1387021f64faf",
+      "source_sha256": {
+        "tests/integration/test_owned_ats_execution.py": "391B039A42FD127CBACB06EFAEB3BE20658F9DE5345482F3F3C63DD910A7FBEE"
+      },
+      "runs": [
+        {
+          "sha256": "68CE05428FA4DC61BC64BC3DA34616FC1197FE2200FD7AA7D8EF59B612E955E6",
+          "passed": 2,
+          "subtests": 0,
+          "skipped": 0,
+          "command": "python -m pytest -q -s tests/integration/test_owned_ats_execution.py::test_mounted_native_dry_run_reopens_exact_saved_route_receipt_without_submit"
+        }
+      ],
+      "scope": "Mounted submit-disabled fixture, two native adapters, recovered local history after reopen, exact route digest and no fixture submission.",
+      "remaining": "Live ATS and full adapter capability matrix remain unverified.",
+      "review": "Local independent review validated the scoped source. Protected merge readback matches the exact tested tree."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-079",
+          "issue": 80
+        }
+      ],
+      "source_pr": 1308,
+      "revision": "c2afadf34286bc8070eac6b9f020f0347b39c592",
+      "protected_revision": "acf5842ea048e553371662c5203013a23ff161be",
+      "tree": "7d29b96987a508e2ef9fe9201cae8fed4444c296",
+      "source_sha256": {
+        "apps/web/src/company-sources.test.tsx": "7AD2F8709BB53D3BB5DE8B253E21792037BFCC93FF7CADB4382EB62D04FF802F",
+        "apps/web/src/company-sources.tsx": "0DD989423ABF51689370D946623435FE6B32975C6A3BD619E28098DC6E7A1A51",
+        "services/company_discovery/sources.py": "EE7DBD26A526677035C41BF4D6598FA5FEBB7664E6FF7323136315E85F43CAB3",
+        "tests/browser/test_company_source_view.py": "1D3CC7D99D37ADBC4C8D8C458BE92B25393C6BED0FD5864C35A85C261F7EC3B0",
+        "tests/integration/test_employer_discovery_provenance.py": "29FEEB7E11BCA3B2AB782F7CD1FAD06C7B7A043A7DD80F877D9C93C3BE4984C8"
+      },
+      "runs": [
+        {
+          "sha256": "70777F6708AD0209507BE53A76AD6618D6EBE1FCB13DB2759F8756C0D231B8C8",
+          "passed": 4,
+          "subtests": 0,
+          "skipped": 0,
+          "command": "python -m pytest -q tests/integration/test_employer_discovery_provenance.py::EmployerDiscoveryProvenanceTests::test_enrolled_greenhouse_source_persists_origin_and_evidence_across_restart tests/integration/test_employer_discovery_provenance.py::EmployerDiscoveryProvenanceTests::test_aggregator_origin_is_profile_bound_and_fails_closed_on_lineage_mismatch tests/integration/test_employer_discovery_provenance.py::EmployerDiscoveryProvenanceTests::test_origin_lineage_sql_is_batched_below_sqlite_limits tests/integration/test_employer_discovery_provenance.py::EmployerDiscoveryProvenanceTests::test_malformed_boolean_revision_cannot_hide_behind_valid_sibling"
+        },
+        {
+          "sha256": "59940A311359D10B99674539555629E4A0F24A57599FF7083EF6F44A68168503",
+          "passed": 1,
+          "subtests": 0,
+          "skipped": 0,
+          "command": "python -m pytest -q tests/browser/test_company_source_view.py::CompanySourceBrowserTests::test_personal_source_controls_persist_and_feedback_layout_remains_usable"
+        }
+      ],
+      "scope": "Exact profile-bound persisted origin plus negative and SQL batch controls, mounted local Chromium and SQLite.",
+      "remaining": "Other provider origins, unresolved historical evidence and hosted checks remain unverified.",
+      "review": "Local independent review validated the scoped source. Protected merge readback matches the exact tested tree.",
+      "frontend_verification": {
+        "web_tree": "73e2c0e1b2f28f977b94990d9291ff7a633de9ee",
+        "vitest_source": "c9e6fadd9d87f92d9a00aedb2f03b8b071941107",
+        "test": {
+          "sha256": "19DB61268507FD95B01B745794D615329054B91E0ABB2EB68C0989557C25277F",
+          "passed": 11,
+          "subtests": 0,
+          "skipped": 0,
+          "command": "Vitest apps/web/src/company-sources.test.tsx"
+        },
+        "asset_manifest_sha256": "D3901E33689495EFEEE78CA3866EBD71CCAA2F2825A1A4E05717294D0C1026FA",
+        "typecheck": "PASS",
+        "build": "PASS"
+      }
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-076",
+          "issue": 77
+        },
+        {
+          "requirement_id": "MJ-REQ-296",
+          "issue": 297
+        }
+      ],
+      "source_pr": 1310,
+      "revision": "58f02beab6540f73179e699b47296bfdf08cc0e5",
+      "protected_revision": "4991dc3a7bb8e0697e0c5146653967185bea7d85",
+      "tree": "c037c9d53fa8c118abe3e6ebc61cdbe10c4fe405",
+      "source_sha256": {
+        "cli/company_source_migration.py": "32B233D93B4E8150EC943C3BB0CCA9EC3D4EFD4F1FFDBC04DC0759C896E0D9D8",
+        "services/company_discovery/monitoring.py": "6D23BA7694357E279EECE3794250427E77E6969A26D1389EA07CDCCB64AB103E",
+        "tests/integration/test_monitored_source_replacement_297.py": "DC8283F91F39655F983CCE51B7F21B5F786FAB7586314FC00FC1B81119928D90",
+        "tests/integration/test_monitored_source_approval_297.py": "DA0846D7543CC0DF74507B375B3F7DF10C39BDA261BAB68BE5D8D84C67F10544",
+        "tests/integration/test_company_source_migration_cli.py": "D6864226B7C9D7ACF9584E6F523EFB81273331600547308471ACA7CDF2D68B01"
+      },
+      "runs": [
+        {
+          "sha256": "08E4D67023204E2A8AE8802B570C51A2A63BAD7413D94A34E70668857D2E58D3",
+          "passed": 21,
+          "subtests": 0,
+          "skipped": 0,
+          "command": "python -m pytest -q tests/integration/test_monitored_source_replacement_297.py tests/integration/test_monitored_source_approval_297.py tests/integration/test_company_source_migration_cli.py"
+        }
+      ],
+      "scope": "Fixture-backed scheduled RSS failure, actual rediscovery and receipt, local list/inspect/typed approval, durable replacement and historical readback.",
+      "remaining": "Broader provider and ATS investigations remain unverified. No production or hosted gates were executed.",
+      "review": "Local independent review validated the scoped source. Protected merge readback matches the exact tested tree."
+    }
+  ]
+}

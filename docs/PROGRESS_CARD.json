@@ -7,7 +7,7 @@
     "not_run": 60,
     "total": 366,
     "accepted_percent": 63.7,
-    "as_of": "2026-12-13T11:02:40Z"
+    "as_of": "2026-12-13T11:32:06Z"
   },
   "reference": {
     "pass": 25,
@@ -17,6 +17,6 @@
     "accepted_percent": 42.4,
     "as_of": "2026-12-13T10:13:10Z"
   },
-  "milestone": "Verify automatic employer source enrollment and immediate bounded enumeration on protected main",
+  "milestone": "Record protected Windows privacy, adapter dry runs, discovery origin and reviewed source migration evidence",
   "release_readiness": "UNKNOWN"
 }
