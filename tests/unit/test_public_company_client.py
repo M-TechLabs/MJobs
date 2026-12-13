@@ -8,7 +8,7 @@ from unittest.mock import patch
 import httpx
 
 from services.company_discovery.public_client import (
-    MAX_RESPONSE_BYTES, HTTPStatusError, PublicCompanyClient, PublicFetchError,
+    MAX_RESPONSE_BYTES, HTTPStatusError, PublicCompanyClient, PublicFetchError, _parse_url,
 )
 from services.company_discovery.monitoring_policy import MonitoringPolicy
 from tests.fixtures.company_dns import owned_resolvers
@@ -101,6 +101,24 @@ class PublicCompanyClientTests(unittest.TestCase):
                     client._resolve("example.test", 443)
         finally:
             client.close()
+
+    def test_loopback_and_link_local_dns_answers_are_rejected_before_http_socket(self):
+        for address in ("127.0.0.1", "169.254.1.1"):
+            with self.subTest(address_class=address):
+                client = PublicCompanyClient("https://example.test/jobs")
+                answer = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443))]
+                try:
+                    with owned_resolvers(answers=answer), patch.object(client, "_request_once") as request:
+                        with self.assertRaisesRegex(PublicFetchError, "DNS_PRIVATE"):
+                            client._resolve("example.test", 443)
+                        request.assert_not_called()
+                finally:
+                    client.close()
+
+    def test_file_scheme_is_rejected_by_parser_without_socket(self):
+        with patch("services.company_discovery.public_client.socket.socket") as socket_factory:
+            self.assertIsNone(_parse_url("file:///etc/passwd"))
+        socket_factory.assert_not_called()
 
     def test_dns_resolution_observes_operation_cancellation_while_lookup_is_pending(self):
         client = PublicCompanyClient("https://example.test/jobs")
