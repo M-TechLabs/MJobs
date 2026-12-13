@@ -28,6 +28,21 @@ class DurableEvaluationError(ValueError):
         super().__init__(code)
 
 
+class DurableEvaluationNotSentRetry(DurableEvaluationError):
+    """One bounded scheduler signal backed by a fenced typed NOT_SENT row."""
+
+    def __init__(self, candidate_id, attempt, provider_code):
+        self.candidate_id = candidate_id
+        self.attempt = attempt
+        self.provider_code = provider_code
+        super().__init__('AI_PROVIDER_NOT_SENT_RETRYABLE')
+
+
+_RETRYABLE_NOT_SENT_CODES = {
+    'AI_PROVIDER_CONCURRENCY_LIMIT', 'AI_PROVIDER_RATE_LIMIT', 'AI_PROVIDER_TIMEOUT',
+}
+
+
 def status(row):
     return {key: row[key] for key in ('state', 'current_step', 'progress', 'error',
             'updated_at', 'completed_at', 'attempt_count', 'retry_count', 'cancel_requested')} | {
@@ -195,7 +210,19 @@ def evaluate_for_operation(store, operation, check):
             if checkpoint['state'] == 'CALL_STARTED':
                 raise DurableEvaluationError('AI_PROVIDER_OUTCOME_UNKNOWN')
             if checkpoint['state'] == 'NOT_SENT':
-                raise DurableEvaluationError('AI_PROVIDER_NOT_SENT')
+                if (checkpoint.get('error_code') in _RETRYABLE_NOT_SENT_CODES
+                        and checkpoint.get('attempt') == operation['attempt_count'] - 1
+                        and operation.get('retry_count') == 1
+                        and operation['attempt_count'] == 2):
+                    states[candidate.job_id] = {'state': 'CALL_STARTED',
+                                                'attempt': operation['attempt_count']}
+                    connection.execute(update(m.ai_evaluation_batches).where(
+                        m.ai_evaluation_batches.c.id == operation['id'],
+                        m.ai_evaluation_batches.c.profile_id == operation['entity_id']).values(
+                            candidate_states=states))
+                    checkpoint = states[candidate.job_id]
+                else:
+                    raise DurableEvaluationError('AI_PROVIDER_NOT_SENT')
             if checkpoint['state'] == 'PENDING':
                 states[candidate.job_id] = {'state': 'CALL_STARTED'}
                 connection.execute(update(m.ai_evaluation_batches).where(
@@ -238,6 +265,12 @@ def evaluate_for_operation(store, operation, check):
                             m.ai_evaluation_batches.c.id == operation['id'],
                             m.ai_evaluation_batches.c.profile_id == operation['entity_id']).values(
                                 candidate_states=states))
+                    if (error.code in _RETRYABLE_NOT_SENT_CODES
+                            and operation['attempt_count'] == 1
+                            and operation.get('retry_count') == 0):
+                        raise DurableEvaluationNotSentRetry(
+                            candidate.job_id, operation['attempt_count'], error.code,
+                        ) from None
                     raise DurableEvaluationError('AI_PROVIDER_NOT_SENT') from None
                 if error.code == 'AI_PROVIDER_CANCELLED':
                     # Distinguish the persisted user cancellation from an

@@ -56,7 +56,7 @@ from workers.operations import (
     OperationCancelled, OperationControlUnavailable, OperationTimedOut, timeout,
 )
 from workers.structured_logging import log_operation_finished
-from workers.retries import discovery_retry_plan
+from workers.retries import ai_not_sent_retry_plan, discovery_retry_plan
 from workers.application_form_review import FormReviewError, handle_form_review
 from services.applications.provider_registry import (
     ApplicationAdapterRegistry,
@@ -595,6 +595,9 @@ def execute_operation(operation_id, *, registry_module=None,
             state, error = "BLOCKED", failure.code
         except (DurableEvaluationError, AIProviderError, AIProviderDisabled, StructuredOutputError) as failure:
             state, error = 'BLOCKED', ai_operation_error_category(getattr(failure, 'code', None))
+            from services.ai.durable_evaluation import DurableEvaluationNotSentRetry
+            if isinstance(failure, DurableEvaluationNotSentRetry):
+                retry_failure = failure
         except ComparisonUnavailable:
             state, error = "BLOCKED", "COMPARISON_INPUT_UNAVAILABLE"
         except PublicFetchError as failure:
@@ -670,7 +673,11 @@ def execute_operation(operation_id, *, registry_module=None,
             # policy, create next_attempt_at, or revive this pending grant.
             if v2_bootstrap and state == 'FAILED':
                 state = 'BLOCKED'
-            retry = None if v2_bootstrap else discovery_retry_plan(connection, operation, retry_failure, finished_at)
+            retry = None
+            if not v2_bootstrap:
+                retry = ai_not_sent_retry_plan(connection, operation, retry_failure, finished_at)
+                if retry is None:
+                    retry = discovery_retry_plan(connection, operation, retry_failure, finished_at)
             if retry is not None and deadline is not None and time.monotonic() >= deadline:
                 # The fenced operation and any committed receipt now have
                 # precedence. Recheck the monotonic deadline only for a failure

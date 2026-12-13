@@ -437,7 +437,7 @@ class DurableAIEvaluationTests(unittest.TestCase):
         self.assertEqual(status['error'], 'AI_PROVIDER_OUTCOME_UNKNOWN')
         self.assertEqual(self.calls, [])
 
-    def test_expired_persisted_not_sent_proof_stays_terminal(self):
+    def test_expired_persisted_eligible_not_sent_proof_schedules_once(self):
         response = self.queue()
         operation_id = response.json()['operation_id']
         claim(self.store, operation_id)
@@ -455,7 +455,7 @@ class DurableAIEvaluationTests(unittest.TestCase):
                 lease_expires_at='2000-01-01T00:00:00+00:00'))
         recover_expired(self.store)
         status = self.client.get('/profiles/fixture/ai-cost-plan/operations/' + operation_id).json()
-        self.assertEqual((status['state'], status['error']), ('BLOCKED', 'AI_PROVIDER_NOT_SENT'))
+        self.assertEqual((status['state'], status['retry_count']), ('QUEUED', 1))
         self.assertEqual(self.calls, [])
 
     def test_result_publication_failure_rolls_back_completion_and_reuses_staged_response(self):
@@ -526,7 +526,6 @@ class DurableAIEvaluationTests(unittest.TestCase):
         from services.ai.providers import AIProviderError, AIProviderNotSentError
         from services.ai.structured_output import StructuredOutputError
         for error in (AIProviderError('AI_PROVIDER_TIMEOUT'),
-                      AIProviderNotSentError('AI_PROVIDER_CONCURRENCY_LIMIT'),
                       StructuredOutputError('AI_STRUCTURED_PROVIDER_FAILED')):
             with self.subTest(code=error.code):
                 response = self.client.post('/profiles/fixture/ai-cost-plan/evaluate/queued',
@@ -541,21 +540,90 @@ class DurableAIEvaluationTests(unittest.TestCase):
                 self.assertEqual(result['status'], 'BLOCKED')
                 self.assertEqual(result['error_category'], 'AI_ERROR')
                 self.assertEqual(self.store.ai_evaluation_history('fixture'), [])
-                if isinstance(error, AIProviderNotSentError):
-                    with self.store.engine.connect() as connection:
-                        state = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
-                            m.ai_evaluation_batches.c.id == response.json()['operation_id'])).scalar_one()
-                    checkpoint = next(iter(state.values()))
-                    self.assertEqual(checkpoint, {
-                        'state': 'NOT_SENT', 'attempt': 1,
-                        'error_code': 'AI_PROVIDER_CONCURRENCY_LIMIT',
-                    })
-                    reopened = Store(self.url)
-                    with reopened.engine.connect() as connection:
-                        persisted = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
-                            m.ai_evaluation_batches.c.id == response.json()['operation_id'])).scalar_one()
-                    self.assertEqual(persisted, state)
-                    reopened.engine.dispose()
+
+    def test_known_unsent_retries_once_after_reopen_and_preserves_completed_peer(self):
+        """Only attempt-1 typed concurrency proof is eligible, for the exact run/candidate."""
+        from services.ai.providers import AIProviderNotSentError
+
+        response = self.queue()
+        operation_id = response.json()['operation_id']
+        with self.store.engine.begin() as connection:
+            batch = connection.execute(select(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id)).mappings().one()
+            states = dict(batch['candidate_states'])
+            first = next(iter(states))
+            peer = 'completed-peer-synthetic'
+            states[peer] = {'state': 'COMPLETED', 'result': AIJobEvaluation(
+                category='STRONG', rationale='Previously completed synthetic peer.').model_dump(),
+                'usage_receipt': []}
+            connection.execute(update(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id).values(candidate_states=states))
+
+        attempts = []
+        class RetryRouter(self.router):
+            def generate_structured(self, **kwargs):
+                attempts.append(kwargs)
+                if len(attempts) == 1:
+                    raise AIProviderNotSentError('AI_PROVIDER_CONCURRENCY_LIMIT')
+                return AIJobEvaluation(category='REVIEW', rationale='Synthetic retry result.')
+
+        with patch.dict(os.environ, {'MJOBS_DATABASE_URL': self.url, 'MJOBS_OPERATION_MODE': 'PERSONAL'}), \
+                patch('services.ai.durable_evaluation.AITaskRouter', RetryRouter):
+            first_result = execute_operation(operation_id)
+        self.assertEqual(first_result['status'], 'QUEUED')
+        with self.store.engine.begin() as connection:
+            row = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+            self.assertEqual((row['retry_count'], row['attempt_count']), (1, 1))
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(
+                next_attempt_at='2000-01-01T00:00:00+00:00'))
+        reopened = Store(self.url)
+        reopened.engine.dispose()
+        with patch.dict(os.environ, {'MJOBS_DATABASE_URL': self.url, 'MJOBS_OPERATION_MODE': 'PERSONAL'}), \
+                patch('services.ai.durable_evaluation.AITaskRouter', RetryRouter):
+            second_result = execute_operation(operation_id)
+        self.assertEqual(second_result['status'], 'COMPLETED')
+        self.assertEqual(len(attempts), 2)
+        with self.store.engine.connect() as connection:
+            final_states = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                m.ai_evaluation_batches.c.id == operation_id)).scalar_one()
+        self.assertEqual(final_states[first]['state'], 'COMPLETED')
+        self.assertEqual(final_states[peer]['state'], 'COMPLETED')
+
+    def test_second_typed_admission_denial_is_terminal(self):
+        """The replacement denial is terminal even with another typed unsent proof."""
+        from services.ai.providers import AIProviderNotSentError
+
+        response = self.queue()
+        operation_id = response.json()['operation_id']
+        calls = []
+        class AlwaysDeniedRouter(self.router):
+            def generate_structured(self, **kwargs):
+                calls.append(kwargs)
+                raise AIProviderNotSentError('AI_PROVIDER_CONCURRENCY_LIMIT')
+
+        with patch.dict(os.environ, {'MJOBS_DATABASE_URL': self.url, 'MJOBS_OPERATION_MODE': 'PERSONAL'}), \
+                patch('services.ai.durable_evaluation.AITaskRouter', AlwaysDeniedRouter):
+            result = execute_operation(operation_id)
+        self.assertEqual(result['status'], 'QUEUED')
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(
+                next_attempt_at='2000-01-01T00:00:00+00:00'))
+        with patch.dict(os.environ, {'MJOBS_DATABASE_URL': self.url, 'MJOBS_OPERATION_MODE': 'PERSONAL'}), \
+                patch('services.ai.durable_evaluation.AITaskRouter', AlwaysDeniedRouter):
+            result = execute_operation(operation_id)
+        self.assertEqual(result['status'], 'BLOCKED')
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.store.ai_evaluation_history('fixture'), [])
+        with self.store.engine.connect() as connection:
+            states = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                m.ai_evaluation_batches.c.id == operation_id)).scalar_one()
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+        denial = next(value for value in states.values() if value.get('state') == 'NOT_SENT')
+        self.assertEqual((denial['attempt'], denial['error_code']),
+                         (2, 'AI_PROVIDER_CONCURRENCY_LIMIT'))
+        self.assertEqual((operation['state'], operation['retry_count']), ('BLOCKED', 1))
 
     def test_task_router_preserves_typed_pre_send_proof(self):
         from services.ai.providers import AIProviderNotSentError, ProviderCapabilities
