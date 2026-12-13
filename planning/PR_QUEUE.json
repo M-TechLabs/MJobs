@@ -6677,11 +6677,13 @@
       ],
       "target_area": "apps/web / tests",
       "depends_on": [],
-      "status": "VERIFIED_PENDING_FINAL_GATES",
+      "status": "MERGED",
       "branch": "orchestrator/mjobs-46/root/error-management-ui",
       "draft_until_verified": false,
-      "notes": "Started from origin/main 6b12b477. Local verification 2026-12-06: frontend 167 files/1301 tests, production build, frontend lint (318 files), 13 focused dead-letter/company-discovery/activity API tests, catalogue/progress/dashboard/agent-skills/diff checks PASS. Full Windows unit suite had 21 unrelated failures and 49 skips; one POSIX fcntl test file was not collectible. Hosted checks and independent review pending. Tested source commit de6412a099eeaf16d55f7af74b60925d050e4d40. Published as https://github.com/MulattoTech/MJobs/pull/1130 at PR head 4160db0985040caea97adec23230d910257d3d73; hosted checks and native review pending. Live preflight allowed this one-PR scope with WARNING at 60 open development PRs versus 32 default and unknown mergeability for the listed backlog.",
-      "pr_number": 1130
+      "notes": "Earlier checkpoint: Started from origin/main 6b12b477. Local verification 2026-12-06: frontend 167 files/1301 tests, production build, frontend lint (318 files), 13 focused dead-letter/company-discovery/activity API tests, catalogue/progress/dashboard/agent-skills/diff checks PASS. Full Windows unit suite had 21 unrelated failures and 49 skips; one POSIX fcntl test file was not collectible. Hosted checks and independent review pending. Tested source commit de6412a099eeaf16d55f7af74b60925d050e4d40. Published as https://github.com/MulattoTech/MJobs/pull/1130 at PR head 4160db0985040caea97adec23230d910257d3d73; hosted checks and native review pending. Live preflight allowed this one-PR scope with WARNING at 60 open development PRs versus 32 default and unknown mergeability for the listed backlog.\n\n2026-12-13: Seven authored Diagnostics groups and profile-scoped ATS receipts verified on protected PR #1340. Evidence docs/evidence/2026-12-13-mj-req-184-error-management.json.",
+      "pr_number": 1130,
+      "source_revision": "42441f2860121b992544e151ecebd3a25610655b",
+      "evidence": "docs/evidence/2026-12-13-mj-req-184-error-management.json"
     },
     {
       "id": "MJ-PR-WORKER-HEALTH-20261206",
