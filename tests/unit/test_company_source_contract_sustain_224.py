@@ -15,6 +15,7 @@ from services.discovery.sources.errors import SourceError
 COMPANY_ATS_PROVIDERS = frozenset({"greenhouse", "lever"})
 GLOBAL_SOURCE_PROVIDERS = frozenset({"remotive", "wwr", "remoteok", "arbeitnow", "usajobs", "yubhub"})
 PUBLIC_LISTING_PROVIDERS = frozenset({"testedrecruits"})
+BROWSER_SOURCE_PROVIDERS = frozenset({"browser"})
 
 
 def _registered_provider_names() -> frozenset[str]:
@@ -98,11 +99,13 @@ class CompanySourceContractSustain224Tests(unittest.TestCase):
         registered = _registered_provider_names()
         self.assertEqual(
             registered,
-            COMPANY_ATS_PROVIDERS | GLOBAL_SOURCE_PROVIDERS | PUBLIC_LISTING_PROVIDERS,
+            (COMPANY_ATS_PROVIDERS | GLOBAL_SOURCE_PROVIDERS | PUBLIC_LISTING_PROVIDERS
+             | BROWSER_SOURCE_PROVIDERS),
         )
         self.assertEqual(
             {provider for provider in registered
-             if provider not in GLOBAL_SOURCE_PROVIDERS | PUBLIC_LISTING_PROVIDERS},
+             if provider not in (GLOBAL_SOURCE_PROVIDERS | PUBLIC_LISTING_PROVIDERS
+                                 | BROWSER_SOURCE_PROVIDERS)},
             COMPANY_ATS_PROVIDERS,
         )
         self.assertEqual(registered & PUBLIC_LISTING_PROVIDERS, PUBLIC_LISTING_PROVIDERS)

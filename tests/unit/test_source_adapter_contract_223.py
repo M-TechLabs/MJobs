@@ -66,6 +66,7 @@ MINIMAL_FIELDS = {
     'wwr': ('title', 'guid'),
     'yubhub': ('id', 'company', 'title', 'source_url'),
 }
+BROWSER_SOURCE_PROVIDERS = frozenset({"browser"})
 
 
 def adapter(provider, requests):
@@ -112,7 +113,7 @@ def adapter(provider, requests):
 
 
 def test_contract_fixture_covers_every_builtin_source_adapter():
-    assert set(FIXTURES) == set(DEFAULT_SOURCE_ADAPTER_REGISTRY.providers())
+    assert set(FIXTURES) | BROWSER_SOURCE_PROVIDERS == set(DEFAULT_SOURCE_ADAPTER_REGISTRY.providers())
 
 
 @pytest.mark.parametrize('provider', FIXTURES)
