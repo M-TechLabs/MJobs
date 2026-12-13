@@ -24,6 +24,7 @@ _COMMON_SENTENCE_STARTS = {
     'worked', 'assisted', 'coordinated', 'wrote', 'performed', 'monitored', 'ensured',
     'conducted', 'helped', 'improved', 'automated', 'migrated', 'deployed', 'established',
     'reduced', 'increased', 'cut', 'saved', 'achieved', 'owned',
+    'earned', 'certified',
 }
 
 
@@ -78,10 +79,9 @@ def _validate_user_rewrites(facts, selected_fact_ids, rewrites, *, allowed_kinds
                 sorted(value.casefold() for value in _DATE_TOKEN.findall(source['text'])) or
                 sorted(value.casefold() for value in _NUMBER_TOKEN.findall(text)) !=
                 sorted(value.casefold() for value in _NUMBER_TOKEN.findall(source['text'])) or
-                any(not re.search(r'(?<![\w.+/#-])' + re.escape(token) + r'(?![\w.+/#-])', text)
-                    for token in _named_source_tokens(source['text']))):
+                sorted(_named_source_tokens(text)) != sorted(_named_source_tokens(source['text']))):
             raise PreparationError('RESUME_REPHRASE_FACTS_CHANGED',
-                'Rewritten wording must preserve every source date and number exactly; named source tokens are also immutable')
+                'Rewritten wording must preserve source dates, numbers, and named qualification indicators without adding unsupported indicators')
         replacement_text[fact_id] = text
         record = {
             'fact_id': fact_id,
