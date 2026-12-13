@@ -1,10 +1,45 @@
-import React from 'react';
+import React, { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { JSDOM } from 'jsdom';
+import { createRoot, type Root } from 'react-dom/client';
+import { fireEvent, getByLabelText } from '@testing-library/dom';
 import { describe, expect, it, vi } from 'vitest';
 import { CompanySourceMonitoring, type Monitoring } from './company-source-monitoring';
+import { CompanySources, type CompanySourceView } from './company-sources';
 
 const healthy: Monitoring = {revision:2, enabled:true, poll_interval:3600, status:'HEALTHY', failure_count:0, last_attempt:'2026-10-03T12:00:00Z', next_due:'2026-10-03T13:00:00Z', last_error:null, operation_id:null, rediscovery_operation_id:null, authorization:'USER_REVIEW'};
 const props = {sourceId:'source-1', sourceVersion:'v2', sourceEnabled:true, supported:true, busy:false, profileSelected:true, onMonitor:vi.fn(), onRun:vi.fn()};
+const sourceRow: CompanySourceView = {
+  id:'source-1', company_id:'company-1', profile_id:null, company_name:'Example Employer',
+  official_domain:'employer.example', career_url:'https://employer.example/careers', provider:'json_feed',
+  tenant:'company-1', collection_strategy:'PUBLIC_JSON', confidence:0.9, priority:'NORMAL', enabled:true,
+  origin:'DISCOVERED', discovered_automatically:true, status:'ACTIVE', jobs_found:0, relevant_jobs:0,
+  applications:0, last_checked:null, next_check:null, monitoring_supported:true, monitoring:healthy,
+  provenance:{tenant_evidence:[], events:[], source_linked_history_available:false},
+};
+
+async function mount(element: React.ReactNode) {
+  const dom = new JSDOM('<div id="root"></div>');
+  const previousWindow = globalThis.window;
+  const previousDocument = globalThis.document;
+  const previousActEnvironment = (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT;
+  globalThis.window = dom.window as unknown as Window & typeof globalThis;
+  globalThis.document = dom.window.document;
+  (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
+  const root: Root = createRoot(dom.window.document.querySelector('#root')!);
+  await act(async () => root.render(element));
+  return {
+    document: dom.window.document,
+    rerender: async (next: React.ReactNode) => act(async () => root.render(next)),
+    cleanup: async () => {
+      await act(async () => root.unmount());
+      globalThis.window = previousWindow;
+      globalThis.document = previousDocument;
+      (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+      dom.window.close();
+    },
+  };
+}
 
 describe('company source monitoring', () => {
   it('renders durable monitoring state and update controls without identity claims', () => {
@@ -16,6 +51,44 @@ describe('company source monitoring', () => {
     expect(html).toContain('Bounded public read checks');
     expect(html).toContain('does not verify employer identity');
     expect(html).not.toContain('USER_REVIEW');
+    expect(html).toContain('company-source-monitoring-interval-source-1');
+  });
+
+  it('discards an old cadence draft when a refreshed monitoring revision arrives', async () => {
+    const onMonitor = vi.fn(async (_pollInterval: number) => {});
+    const view = await mount(<CompanySourceMonitoring {...props} onMonitor={onMonitor} monitoring={healthy} />);
+    try {
+      const interval = getByLabelText(view.document.body, 'Check interval (minutes)') as HTMLInputElement;
+      await act(async () => { fireEvent.change(interval, {target:{value:'75'}}); });
+      expect(interval.value).toBe('75');
+
+      const refreshed: Monitoring = {...healthy, revision:healthy.revision + 1, poll_interval:7200};
+      await view.rerender(<CompanySourceMonitoring {...props} onMonitor={onMonitor} monitoring={refreshed} />);
+      expect(interval.value).toBe('120');
+      await act(async () => { fireEvent.submit(interval.closest('form')!); });
+      expect(onMonitor).toHaveBeenCalledTimes(1);
+      expect(onMonitor).toHaveBeenLastCalledWith(7200);
+    } finally {
+      await view.cleanup();
+    }
+  });
+
+  it('enables Edit only for an enabled, reviewable monitored source', () => {
+    const render = (row: CompanySourceView, busy = false) => renderToStaticMarkup(<CompanySources
+      rows={[row]} busy={busy} profileSelected={false} onSet={vi.fn()} onMonitor={vi.fn()} onRun={vi.fn()}/>);
+    const eligible = render(sourceRow);
+    expect(eligible).toMatch(/<button type="button">Edit<\/button>/);
+    expect(eligible).toContain('company-source-monitoring-interval-source-1');
+
+    const queued = render({...sourceRow, monitoring:{...healthy, status:'QUEUED'}});
+    expect(queued).not.toMatch(/<button type="button">Edit<\/button>/);
+    expect(queued).toContain('Not implemented for this company-source view');
+    const disabled = render({...sourceRow, enabled:false});
+    expect(disabled).not.toMatch(/<button type="button">Edit<\/button>/);
+    const unavailable = render({...sourceRow, monitoring_supported:false});
+    expect(unavailable).not.toMatch(/<button type="button">Edit<\/button>/);
+    const busy = render(sourceRow, true);
+    expect(busy).not.toMatch(/<button type="button">Edit<\/button>/);
   });
 
   it('offers initial review monitoring and preserves HTTPS-independent interval bounds', () => {

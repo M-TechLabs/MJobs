@@ -1,5 +1,6 @@
 """Real browser proof for reviewed public-source monitoring and refresh scheduling."""
 import copy
+from contextlib import ExitStack
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -26,6 +27,7 @@ from services.discovery.search_profiles import save_search_profile
 from services.matching.engine import CATEGORY_THRESHOLDS
 from services.discovery.scheduler import schedule_due_sources
 from services.company_discovery.public_client import PublicCompanyClient
+from services.company_discovery.monitoring import configure_monitoring, source_version
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
@@ -34,6 +36,130 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(), "Build apps/web before browser acceptance")
 class CompanySourceMonitoringBrowserTests(unittest.TestCase):
+    def test_edit_existing_monitoring_interval_is_revision_gated_and_persists_without_provider_requests(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as setup_cleanup:
+            root = Path(directory)
+            database_url = f"sqlite:///{(root / 'monitoring-edit.db').as_posix()}"
+            store = Store(database_url)
+            setup_cleanup.callback(store.engine.dispose)
+            store.migrate()
+            store.bind_workspace_mode("PERSONAL")
+            store.save_profile(copy.deepcopy(PROFILE))
+            company_id = identity("public-company-origin", "https://employer.example")
+            with store.engine.begin() as connection:
+                upsert(connection, m.companies, {"id": company_id, "name": "Example Public Employer", "domain": ""})
+            source = upsert_company_job_source(
+                store, company_id=company_id, provider="json_feed", tenant_identifier=company_id,
+                career_url="https://employer.example/careers", feed_url="https://employer.example/jobs.json",
+                collection_strategy="PUBLIC_JSON", confidence=0.45, enabled=True,
+                discovered_automatically=True,
+            )
+            source_version_value = source_version(source)
+            initial_monitoring = configure_monitoring(store, source["id"], source_version_value, 0, 3600)
+            identity_fields = (
+                "id", "company_id", "provider", "tenant", "endpoint", "career_url", "search_url",
+                "feed_url", "public_api_url", "collection_strategy", "collector_source_id",
+            )
+            initial_identity = {key: source[key] for key in identity_fields}
+
+            env = {"MJOBS_DATABASE_URL": database_url, "MJOBS_OPERATION_MODE": "PERSONAL",
+                   "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0", "MJOBS_OUTPUT_DIR": str(root / "outputs")}
+            app = create_app(store, "http://127.0.0.1:1", root / "outputs",
+                             redis_url="redis://127.0.0.1:1/0", operation_mode="PERSONAL")
+            sock = bound_browser_socket()
+            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+            server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+            thread_started = False
+            external, errors = [], []
+            try:
+                with patch.dict(os.environ, env):
+                    thread.start()
+                    thread_started = True
+                    deadline = time.monotonic() + 10
+                    while not server.started:
+                        if not thread.is_alive() or time.monotonic() > deadline:
+                            self.fail("Isolated browser API did not start")
+                        time.sleep(0.02)
+                    with sync_playwright() as playwright, ExitStack() as resources:
+                        browser = playwright.chromium.launch(headless=True)
+                        resources.callback(browser.close)
+                        context = browser.new_context(viewport={"width": 1365, "height": 1000})
+                        resources.callback(context.close)
+
+                        def local_only(route):
+                            if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
+                                external.append(route.request.url)
+                                route.abort()
+                            else:
+                                route.continue_()
+
+                        context.route("**/*", local_only)
+                        page = context.new_page()
+                        page.on("pageerror", lambda error: errors.append(str(error)))
+                        page.goto(origin, wait_until="domcontentloaded")
+                        page.locator("#active-profile").select_option("fixture")
+                        page.get_by_role("button", name="Sources", exact=True).click()
+                        card = page.locator(f'.company-source-card[data-source-id="{source["id"]}"]')
+                        expect(card).to_contain_text("Idle")
+                        interval = card.get_by_role("spinbutton", name="Check interval (minutes)")
+                        expect(interval).to_have_value("60")
+                        card.get_by_role("button", name="Edit", exact=True).click()
+                        expect(interval).to_be_focused()
+                        interval.fill("90")
+                        with page.expect_response(lambda response:
+                                response.request.method == "PUT"
+                                and response.url.endswith(f'/company-sources/{source["id"]}/monitoring')) as edit_response:
+                            card.get_by_role("button", name="Update monitoring", exact=True).click()
+                        response = edit_response.value
+                        self.assertEqual(response.status, 200, response.text())
+                        self.assertEqual(response.request.post_data_json, {
+                            "source_version": source_version_value,
+                            "revision": initial_monitoring["revision"],
+                            "poll_interval": 5400,
+                        })
+                        updated_monitoring = response.json()
+                        self.assertEqual(updated_monitoring["revision"], initial_monitoring["revision"] + 1)
+                        self.assertEqual(updated_monitoring["poll_interval"], 5400)
+
+                        reopened_store = Store(database_url)
+                        try:
+                            with reopened_store.engine.connect() as connection:
+                                persisted_source = connection.execute(select(m.company_sources).where(
+                                    m.company_sources.c.id == source["id"])).mappings().one()
+                                persisted_monitoring = connection.execute(select(m.company_source_monitoring).where(
+                                    m.company_source_monitoring.c.source_id == source["id"])).mappings().one()
+                            self.assertEqual({key: persisted_source[key] for key in identity_fields}, initial_identity)
+                            self.assertEqual(persisted_monitoring["source_id"], source["id"])
+                            self.assertEqual(persisted_monitoring["poll_interval"], 5400)
+                            self.assertEqual(persisted_monitoring["revision"], initial_monitoring["revision"] + 1)
+                        finally:
+                            reopened_store.engine.dispose()
+
+                        page.reload(wait_until="domcontentloaded")
+                        with page.expect_response(lambda item:
+                                item.request.method == "GET" and "/company-sources/view" in item.url) as view_response:
+                            page.locator("#active-profile").select_option("fixture")
+                        persisted_view = next(row for row in view_response.value.json()["company_sources"]
+                                              if row["id"] == source["id"])
+                        self.assertEqual(persisted_view["id"], source["id"])
+                        self.assertEqual(persisted_view["monitoring"]["poll_interval"], 5400)
+                        self.assertEqual(persisted_view["monitoring"]["revision"], initial_monitoring["revision"] + 1)
+                        page.get_by_role("button", name="Sources", exact=True).click()
+                        card = page.locator(f'.company-source-card[data-source-id="{source["id"]}"]')
+                        expect(card.get_by_role("spinbutton", name="Check interval (minutes)")).to_have_value("90")
+                        self.assertEqual(errors, [])
+                        self.assertEqual(external, [], "Cadence editing must not contact a provider")
+            finally:
+                server.should_exit = True
+                if thread_started:
+                    thread.join(timeout=10)
+                sock.close()
+                try:
+                    store.engine.dispose()
+                finally:
+                    self.assertFalse(thread.is_alive(), "Isolated test API must stop")
+
     def test_review_run_and_due_scheduler_refresh_real_source(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

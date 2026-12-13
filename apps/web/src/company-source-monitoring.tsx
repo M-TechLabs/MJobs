@@ -68,7 +68,11 @@ function displayInterval(seconds: number): string {
 }
 
 export function CompanySourceMonitoring({sourceId, sourceVersion, sourceEnabled, supported, monitoring, busy, profileSelected, onMonitor, onRun}: Props) {
-  const [intervalMinutes, setIntervalMinutes] = useState(() => monitoring?.poll_interval ? Math.max(5, Math.round(monitoring.poll_interval / 60)) : 60);
+  const intervalAuthority = JSON.stringify([sourceId, sourceVersion, monitoring?.revision ?? null, monitoring?.poll_interval ?? null]);
+  const defaultIntervalMinutes = monitoring?.poll_interval ? Math.max(5, Math.round(monitoring.poll_interval / 60)) : 60;
+  const [intervalDraft, setIntervalDraft] = useState(() => ({authority: intervalAuthority, minutes: defaultIntervalMinutes}));
+  const intervalMinutes = intervalDraft.authority === intervalAuthority
+    ? intervalDraft.minutes : defaultIntervalMinutes;
   const canReview = !monitoring || updateStatuses.has(monitoring.status) || reviewStatuses.has(monitoring.status);
   const initialReview = !monitoring || reviewStatuses.has(monitoring.status);
   const canRun = !!monitoring?.enabled && ['IDLE', 'HEALTHY', 'FAILED'].includes(monitoring.status)
@@ -77,7 +81,6 @@ export function CompanySourceMonitoring({sourceId, sourceVersion, sourceEnabled,
     event.preventDefault();
     void onMonitor(intervalMinutes * 60);
   };
-  void sourceId;
   void sourceVersion;
   if (!supported) return <section className="panel source-monitoring" aria-label="Source monitoring">
     <h4>Source monitoring</h4><p className="muted">Monitoring is not supported for this source.</p>
@@ -93,7 +96,7 @@ export function CompanySourceMonitoring({sourceId, sourceVersion, sourceEnabled,
     </p>}
     {monitoring?.status === 'FAILED' && monitoring.rediscovery_operation_id && <p role="status">Repeated failures queued an employer-source rediscovery. The existing failed source and its settings remain unchanged until you review any findings.</p>}
     {monitoring?.last_error && <p className="error-text">{monitoring.last_error}</p>}
-    {canReview && <form onSubmit={submit}><label>Check interval (minutes)<input type="number" min={5} max={10080} required value={intervalMinutes} disabled={busy} onChange={event => setIntervalMinutes(Number(event.target.value))} /></label>
+    {canReview && <form onSubmit={submit}><label>Check interval (minutes)<input id={`company-source-monitoring-interval-${sourceId}`} type="number" min={5} max={10080} required value={intervalMinutes} disabled={busy} onChange={event => setIntervalDraft({authority: intervalAuthority, minutes: Number(event.target.value)})} /></label>
       <button type="submit" disabled={busy || !sourceEnabled}>{initialReview ? 'Monitor this reviewed source' : 'Update monitoring'}</button>
       <p className="muted">The existing source must be enabled. Monitoring reads public pages within their access rules; it does not authorize submission.</p>
     </form>}
