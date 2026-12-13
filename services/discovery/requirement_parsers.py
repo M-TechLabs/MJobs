@@ -67,9 +67,32 @@ def parse_experience_requirements(text):
             if any(match.start() < end and match.end() > start for start, end in occupied):
                 continue
             clause = _sentence(value, match.start(), match.end())
+            # Qualification words after a contrast can refer to a different
+            # credential (for example, a degree), so scope them away from years.
+            sentence_start = max(
+                value.rfind(delimiter, 0, match.start())
+                for delimiter in (".", "\n", ";")
+            ) + 1
+            local_start = match.start() - sentence_start
+            local_end = match.end() - sentence_start
+            for boundary in re.finditer(r",\s*but\s+|\s+but\s+", clause, re.I):
+                if boundary.end() <= local_start:
+                    clause = clause[boundary.end():]
+                    local_start -= boundary.end()
+                    local_end -= boundary.end()
+                elif boundary.start() >= local_end:
+                    clause = clause[:boundary.start()]
+                    break
             folded = clause.casefold()
             preferred = bool(re.search(r"\b(preferred|ideally|desired|nice\s+to\s+have)\b", folded))
             required = bool(re.search(r"\b(required|minimum|must|need(?:ed)?|requires?)\b", folded))
+            negated_requirement = bool(re.search(
+                r"\b(?:not|never|no longer|isn't|aren't|wasn't|weren't)\s+"
+                r"(?:(?:strictly|necessarily|a|an)\s+)*(?:required|mandatory|needed)\b",
+                folded,
+            ))
+            if negated_requirement:
+                required = False
             low = _number(match.group("low"))
             high = _number(match.group("high")) if "high" in match.groupdict() and match.group("high") else None
             plus = "+" in match.group(0)
@@ -78,11 +101,24 @@ def parse_experience_requirements(text):
                 "maximum_years": None if plus else high,
                 "preferred_years": low if preferred else None,
                 "requirement_strength": "PREFERRED" if preferred else ("REQUIRED" if required else "UNKNOWN"),
+                "_negated_requirement": negated_requirement,
+                "_scope_group": sentence_start,
                 "raw": _clean(match.group(0)),
                 "clause": clause,
             }
             results.append(result)
             occupied.append((match.start(), match.end()))
+    scope_groups = {row["_scope_group"] for row in results}
+    for scope_group in scope_groups:
+        scoped_rows = [row for row in results if row["_scope_group"] == scope_group]
+        if (any(row["_negated_requirement"] for row in scoped_rows)
+                and any(row["requirement_strength"] == "REQUIRED" for row in scoped_rows)):
+            for row in scoped_rows:
+                if row["requirement_strength"] == "REQUIRED":
+                    row["requirement_strength"] = "UNKNOWN"
+    for row in results:
+        row.pop("_negated_requirement")
+        row.pop("_scope_group")
     results.sort(key=lambda row: value.find(row["raw"]))
     return results
 
