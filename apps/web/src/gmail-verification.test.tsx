@@ -162,6 +162,21 @@ describe('read-only Gmail verification panel', () => {
     } finally { await view.cleanup(); }
   });
 
+  it('copies the exact synthetic link only after an explicit click without changing the application', async () => {
+    const service = client();
+    const copy = vi.fn(async () => {});
+    const view = await mount(<GmailVerificationPanel profileId="profile"
+      applicationId="application" client={service} copyText={copy} />);
+    try {
+      expect(copy).not.toHaveBeenCalled();
+      await click(view.body, 'Scan recent verification messages');
+      expect(copy).not.toHaveBeenCalled();
+      await click(view.body, 'Copy link 1');
+      expect(copy).toHaveBeenCalledExactlyOnceWith(candidate.link);
+      expect(service.scan).toHaveBeenCalledExactlyOnceWith('profile', 'application');
+    } finally { await view.cleanup(); }
+  });
+
   it('clears candidates after disconnect and reports unconfirmed provider revocation', async () => {
     const service = client();
     const view = await mount(<GmailVerificationPanel profileId="profile"
