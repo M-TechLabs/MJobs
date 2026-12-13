@@ -26,6 +26,27 @@ def verify_webhook(payload: bytes, signature: str | None, secret: bytes) -> bool
     return hmac.compare_digest(expected, signature)
 
 
+def _validated_default_branch(value: Any) -> str:
+    """Admit only bounded Git branch names before using remote metadata."""
+    if not isinstance(value, str) or not value:
+        raise ValueError("Invalid remote default branch")
+    try:
+        if len(value.encode("utf-8")) > 255:
+            raise ValueError("Invalid remote default branch")
+    except UnicodeError:
+        raise ValueError("Invalid remote default branch") from None
+    try:
+        result = subprocess.run(
+            ["git", "check-ref-format", f"refs/heads/{value}"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=False,
+        )
+    except (OSError, subprocess.SubprocessError, ValueError, UnicodeError):
+        raise ValueError("Invalid remote default branch") from None
+    if result.returncode != 0:
+        raise ValueError("Invalid remote default branch")
+    return value
+
+
 def rollout_preview(repositories: list[dict[str, Any]], *, pilot: str = "MulattoTech/MJobs") -> dict[str, Any]:
     eligible = sorted({row["repository"] for row in repositories
                        if REPO_NAME.fullmatch(row["repository"]) and not row.get("archived", False)})
@@ -65,7 +86,7 @@ def rollout_repo(repo: str, *, source: Path, branch_suffix: str = "v1") -> dict[
         raise ValueError("Archived repository; rollout not permitted")
     if not metadata.get("permissions",{}).get("push"):
         raise ValueError("Repository write permission unavailable")
-    default_branch = metadata["default_branch"]
+    default_branch = _validated_default_branch(metadata.get("default_branch"))
     # Explicitly fail rather than overwriting an existing template.
     probe = subprocess.run(["gh","api",f"repos/{repo}/contents/{path}"],
                            capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=20)
@@ -86,7 +107,7 @@ def rollout_repo(repo: str, *, source: Path, branch_suffix: str = "v1") -> dict[
                  "commit","-m","chore: propose Feature Studio guided intake"])
         command(["git","-C",root,"push","-u","origin",branch],timeout=60)
         url=command(["gh","pr","create","--repo",repo,"--head",branch,
-                     "--base",default_branch,"--draft",
+                     f"--base={default_branch}","--draft",
                      "--title","chore: install Feature Studio guided intake",
                      "--body","Installs the non-executing Feature Studio native GitHub issue form. No GitHub App permissions, workflows, agents or branch protections change. Review before merge."],timeout=30).strip()
     return {"repository":repo,"branch":branch,"draft_pr":url,"merged":False}
