@@ -61,12 +61,126 @@ describe('CompanySave', () => {
     });
   });
 
+  it('preserves leading and trailing spaces in profile and company route identifiers', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      ...empty, profile_id: ' fixture ', company_id: ' company ',
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await createCompanySaveClient().get(' fixture ', ' company ');
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      '/profiles/%20fixture%20/companies/%20company%20/saved',
+      expect.objectContaining({ headers: expect.objectContaining({ 'Content-Type': 'application/json' }) }),
+    );
+  });
+
   it('does not offer an action for stale or foreign read envelopes', async () => {
     const foreign = { ...empty, company_id: 'other-company' };
     const client: CompanySaveClient = { get: vi.fn(async () => foreign), set: vi.fn() };
     const node = await mount(client);
     expect(node.querySelector('button')?.disabled).toBe(true);
     expect(client.set).not.toHaveBeenCalled();
+  });
+
+  it('keeps the action disabled until every current profile and source binding is available', async () => {
+    const client: CompanySaveClient = { get: vi.fn(async () => empty), set: vi.fn() };
+    const node = await mount(client, { ...binding, postingId: '', candidateId: '' });
+    expect(client.get).not.toHaveBeenCalled();
+    expect(node.querySelector('button')?.disabled).toBe(true);
+    expect(node.textContent).toContain('current profile version and selected source are required');
+  });
+
+  it('allows a new explicit transition using the current job binding when saved GET provenance is historical', async () => {
+    const current = { ...binding, jobId: 'job-current', postingId: 'posting-current', candidateId: 'candidate-current' };
+    const historical = { ...saved, profile_version: 'b'.repeat(64), job_id: 'job-previous',
+      posting_id: 'posting-previous', candidate_id: 'candidate-previous' };
+    const writeReadback: CompanySaveReadback = { ...empty, saved: false,
+      profile_version: current.profileVersion, job_id: current.jobId, posting_id: current.postingId,
+      candidate_id: current.candidateId, updated_at: '2026-12-14T12:00:00Z' };
+    const client: CompanySaveClient = {
+      get: vi.fn().mockResolvedValueOnce(historical).mockResolvedValueOnce(writeReadback),
+      set: vi.fn().mockResolvedValue({ ...writeReadback, replayed: false }),
+    };
+    const node = await mount(client, current);
+    expect(node.textContent).toContain('Company is saved for this profile');
+    const button = node.querySelector('button')!;
+    expect(button.textContent).toBe('Unsave company');
+    expect(button.disabled).toBe(false);
+    await act(async () => button.click());
+    expect(client.set).toHaveBeenCalledExactlyOnceWith(current.profileId, current.companyId, {
+      profile_version: current.profileVersion, job_id: current.jobId, posting_id: current.postingId,
+      candidate_id: current.candidateId, request_id: expect.any(String), saved: false,
+    });
+    expect(node.textContent).toContain('Company is not saved for this profile');
+    expect(node.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('allows a new explicit transition at the current profile revision when saved GET has an older revision', async () => {
+    const current = { ...binding, profileVersion: 'c'.repeat(64) };
+    const historical = { ...saved, profile_version: binding.profileVersion };
+    const writeReadback: CompanySaveReadback = { ...empty, saved: false,
+      profile_version: current.profileVersion, job_id: current.jobId, posting_id: current.postingId,
+      candidate_id: current.candidateId, updated_at: '2026-12-14T12:01:00Z' };
+    const client: CompanySaveClient = {
+      get: vi.fn().mockResolvedValueOnce(historical).mockResolvedValueOnce(writeReadback),
+      set: vi.fn().mockResolvedValue({ ...writeReadback, replayed: false }),
+    };
+    const node = await mount(client, current);
+    expect(node.querySelector('button')?.disabled).toBe(false);
+    await act(async () => { node.querySelector('button')?.click(); });
+    expect((client.set as ReturnType<typeof vi.fn>).mock.calls[0][2]).toMatchObject({
+      profile_version: current.profileVersion, job_id: current.jobId,
+      posting_id: current.postingId, candidate_id: current.candidateId, saved: false,
+    });
+    expect(node.textContent).toContain('Company is not saved for this profile');
+  });
+
+  it('does not accept a write receipt whose transition context differs from the current request', async () => {
+    const historical = { ...saved, job_id: 'job-previous', posting_id: 'posting-previous',
+      candidate_id: 'candidate-previous' };
+    const mismatchedReceipt = { ...saved, saved: false, job_id: 'job-other', replayed: false };
+    const client: CompanySaveClient = {
+      get: vi.fn(async () => historical), set: vi.fn(async () => mismatchedReceipt),
+    };
+    const node = await mount(client);
+    await act(async () => { node.querySelector('button')?.click(); });
+    expect(client.set).toHaveBeenCalledExactlyOnceWith(binding.profileId, binding.companyId,
+      expect.objectContaining({ job_id: binding.jobId, posting_id: binding.postingId,
+        candidate_id: binding.candidateId, profile_version: binding.profileVersion, saved: false }));
+    expect(client.get).toHaveBeenCalledExactlyOnceWith(binding.profileId, binding.companyId);
+    expect(node.textContent).toContain('Company is saved for this profile');
+    expect(node.textContent).toContain('last confirmed state remains shown');
+    expect(node.querySelector('[role="alert"]')?.textContent).toBe(
+      'Company save could not be confirmed. The last confirmed state remains shown.',
+    );
+  });
+
+  it('continues to reject GET envelopes for a foreign profile or company', async () => {
+    for (const foreign of [
+      { ...empty, profile_id: 'profile-other' },
+      { ...empty, company_id: 'company-other' },
+    ]) {
+      const client: CompanySaveClient = { get: vi.fn(async () => foreign), set: vi.fn() };
+      const node = await mount(client);
+      expect(node.querySelector('button')?.disabled).toBe(true);
+      expect(client.set).not.toHaveBeenCalled();
+      await act(async () => root?.unmount());
+      root = undefined; host?.remove(); host = undefined;
+    }
+  });
+
+  it('keeps the action disabled for an unknown or internally inconsistent discovery envelope', async () => {
+    for (const invalid of [
+      { ...empty, discovery: { request_id: null, status: 'UNKNOWN', reason: null } },
+      { ...empty, discovery: { request_id: 'request-1', status: 'NOT_QUEUED', reason: null } },
+      { ...empty, discovery: { request_id: 'request-1', status: 'NEEDS_ORIGIN_REVIEW', reason: null } },
+    ]) {
+      const client: CompanySaveClient = { get: vi.fn(async () => invalid), set: vi.fn() };
+      const node = await mount(client);
+      expect(node.querySelector('button')?.disabled).toBe(true);
+      expect(client.set).not.toHaveBeenCalled();
+      await act(async () => root?.unmount());
+      root = undefined; host?.remove(); host = undefined;
+    }
   });
 
   it('discards a late read when profile, company, job, or source binding changes', async () => {
