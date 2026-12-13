@@ -7,7 +7,7 @@ import unittest
 from pydantic import BaseModel, ConfigDict
 
 from packages.persistence.store import Store
-from services.agents.acceptance import CollectionContract
+from services.agents.acceptance import CollectionContract, validate_collection_output
 from services.agents.registry import AgentTool, AgentToolError, ToolClass, ToolRegistry
 from services.agents.runtime import AgentRuntime, read_agent_trace
 from tests.integration.test_spine import PROFILE
@@ -144,6 +144,33 @@ class AgentBrowserOutputContractTests(unittest.TestCase):
                 self.assertEqual(trace["terminal"]["pages_consumed"], 0)
                 self.assertNotIn("sensitive-one", json.dumps(trace))
                 self.assertNotIn("sensitive-two", json.dumps(trace))
+
+    def test_tail_marker_requires_the_same_supported_type(self):
+        contract = CollectionContract(items_key="items", tail_key="id", expected_tail=1)
+        for observed in (True, 1.0, "1", None):
+            with self.subTest(observed_type=type(observed).__name__):
+                result = validate_collection_output({"items": [{"id": observed}]}, contract)
+                self.assertEqual((result.code, result.tail_matches), ("TAIL_MISMATCH", False))
+
+        self.assertEqual(
+            validate_collection_output({"items": [{"id": 1}]}, contract).code,
+            "OUTPUT_VALID",
+        )
+        string_contract = CollectionContract(items_key="items", tail_key="id", expected_tail="1")
+        self.assertEqual(
+            validate_collection_output({"items": [{"id": "1"}]}, string_contract).code,
+            "OUTPUT_VALID",
+        )
+        self.assertEqual(
+            validate_collection_output({"items": [{"id": 1}]}, string_contract).code,
+            "TAIL_MISMATCH",
+        )
+
+    def test_tail_marker_contract_rejects_unsupported_expected_types(self):
+        for expected in (True, 1.0, [], {}):
+            with self.subTest(expected_type=type(expected).__name__):
+                with self.assertRaises(ValueError):
+                    CollectionContract(items_key="items", tail_key="id", expected_tail=expected)
 
     def test_page_exhaustion_stops_before_unpermitted_collection_work(self):
         started_pages = []
