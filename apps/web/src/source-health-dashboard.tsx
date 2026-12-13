@@ -237,7 +237,7 @@ export function SourceHealthDashboard({globalSources, companySources}: Props) {
     <h2>Source health dashboard</h2>
     <p className="muted">Read-only snapshot from configured sources. Unmeasured fields are not zero.
       For global sources, Next Run shows policy eligibility or current collection activity.
-      Eligible sources can run on a later scheduler tick.</p>
+      For company sources, it shows the recorded next check. Dispatch can occur on a later scheduler tick.</p>
     <HealthTable label="Global Sources" rows={globalRows(globalSources)}
       empty="No global sources configured."/>
     <HealthTable label="Company Sources" rows={companyRows(companySources)}

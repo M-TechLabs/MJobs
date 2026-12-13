@@ -95,6 +95,7 @@ describe('source health dashboard', () => {
     expect(html).toContain('No eligible search profile');
     expect(html).toContain('Eligible now');
     expect(html).toContain('Schedule not exposed');
+    expect(html).toContain('For company sources, it shows the recorded next check.');
     expect(html).not.toContain('2026-12-14');
     expect(html).not.toContain('2025-12-13');
   });
