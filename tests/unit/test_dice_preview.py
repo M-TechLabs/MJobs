@@ -90,7 +90,7 @@ def test_search_dice_jobs_sse_happy_path_and_request_shape() -> None:
                                     {
                                         "title": "Backend Engineer",
                                         "companyName": "Beta Inc",
-                                        "detailsPageUrl": "https://www.dice.com/job-detail/synthetic-2",
+                                        "detailsPageUrl": "https://www.dice.com:443/job-detail/synthetic-2/",
                                     },
                                     {
                                         "title": "Platform Engineer",
@@ -116,6 +116,7 @@ def test_search_dice_jobs_sse_happy_path_and_request_shape() -> None:
         "notifications/initialized",
         "tools/call",
     ]
+    assert all(h.get("accept-encoding") == "identity" for _, h, _ in recorded)
     call_body = recorded[2][2]
     assert call_body["params"] == {
         "name": "search_jobs",
@@ -129,12 +130,12 @@ def test_search_dice_jobs_sse_happy_path_and_request_shape() -> None:
         {
             "title": "Senior Python Dev",
             "company": "Acme Labs",
-            "url": "https://dice.com/job-detail/synthetic-1?ref=1",
+            "url": "https://www.dice.com/job-detail/synthetic-1",
         },
         {
             "title": "Backend Engineer",
             "company": "Beta Inc",
-            "url": "https://www.dice.com/job-detail/synthetic-2",
+            "url": "https://www.dice.com/job-detail/synthetic-2/",
         },
         {
             "title": "Platform Engineer",
@@ -157,7 +158,7 @@ def test_search_dice_jobs_json_response_and_omitted_location() -> None:
                 json={"jsonrpc": "2.0", "id": body["id"], "result": {"protocolVersion": MCP_PROTOCOL_VERSION}},
             )
         if body["method"] == "notifications/initialized":
-            return httpx.Response(204)
+            return httpx.Response(202)
         captured_args.update(body["params"]["arguments"])
         return httpx.Response(
             200,
@@ -285,6 +286,14 @@ def test_invalid_inputs_rejected(keyword: Any, location: Any, timeout: Any) -> N
         "https://jobs.dice.com/job-detail/1",
         "https://user:secret@www.dice.com/job-detail/1",
         "https://www.dice.com:8443/job-detail/1",
+        "https://www.dice.com:abc/job-detail/1",
+        "https://www.dice.com:/job-detail/1",
+        "https://www.dice.com/jobs/1",
+        "https://www.dice.com/job-detail/",
+        "https://www.dice.com/job-detail/a/b",
+        "https://www.dice.com/job-detail/slug//",
+        "https://www.dice.com/job-detail/..",
+        "https://www.dice.com/job-detail/bad%20slug",
         "/job-detail/1",
         "javascript:alert(1)",
         "",
@@ -414,3 +423,42 @@ def test_total_deadline_enforced_across_stream_chunks() -> None:
     with pytest.raises(DicePreviewError) as exc_info:
         search_dice_jobs("python", transport=httpx.MockTransport(handler), timeout=0.05)
     assert exc_info.value.code == "DICE_TIMEOUT"
+
+
+@pytest.mark.parametrize(
+    ("status_code", "body_bytes", "expected_code"),
+    [
+        (200, b"", "DICE_HTTP_ERROR"),
+        (204, b"", "DICE_HTTP_ERROR"),
+        (202, b"{}", "DICE_PROTOCOL_ERROR"),
+    ],
+)
+def test_notification_requires_202_with_no_body(
+    status_code: int, body_bytes: bytes, expected_code: str
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if body["method"] == "initialize":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "application/json"},
+                json={"jsonrpc": "2.0", "id": body["id"], "result": {"protocolVersion": MCP_PROTOCOL_VERSION}},
+            )
+        return httpx.Response(status_code, content=body_bytes)
+
+    with pytest.raises(DicePreviewError) as exc_info:
+        search_dice_jobs("python", transport=httpx.MockTransport(handler))
+    assert exc_info.value.code == expected_code
+
+
+def test_non_identity_content_encoding_rejected() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "application/json", "Content-Encoding": "gzip"},
+            content=b"\x1f\x8b\x08\x00",
+        )
+
+    with pytest.raises(DicePreviewError) as exc_info:
+        search_dice_jobs("python", transport=httpx.MockTransport(handler))
+    assert exc_info.value.code == "DICE_PROTOCOL_ERROR"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import codecs
 import json
 import math
+import re
 import time
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -23,6 +24,8 @@ MAX_FIELD_LENGTH = 300
 MAX_URL_LENGTH = 1024
 MAX_SESSION_ID_LENGTH = 256
 ALLOWED_DICE_HOSTS = frozenset({"dice.com", "www.dice.com"})
+_JOB_DETAIL_PREFIX = "/job-detail/"
+_JOB_DETAIL_SLUG_RE = re.compile(r"^[A-Za-z0-9._~-]+$")
 
 
 class DicePreviewError(RuntimeError):
@@ -96,6 +99,8 @@ def _validate_dice_url(value: Any) -> str:
         raise DicePreviewError("DICE_INVALID_LINK", "Job URL contains invalid characters")
     try:
         parsed = urlsplit(candidate)
+        port = parsed.port
+        hostname = (parsed.hostname or "").lower()
     except ValueError as exc:
         raise DicePreviewError("DICE_INVALID_LINK", "Malformed job URL") from exc
 
@@ -103,15 +108,25 @@ def _validate_dice_url(value: Any) -> str:
         raise DicePreviewError("DICE_INVALID_LINK", "Job URL must use HTTPS")
     if parsed.username is not None or parsed.password is not None:
         raise DicePreviewError("DICE_INVALID_LINK", "Job URL must not contain credentials")
-    if parsed.port is not None:
-        raise DicePreviewError("DICE_INVALID_LINK", "Job URL must not specify a port")
+    if port is not None and port != 443:
+        raise DicePreviewError("DICE_INVALID_LINK", "Job URL must not specify an unusual port")
+    if port is None and ":" in parsed.netloc:
+        raise DicePreviewError("DICE_INVALID_LINK", "Malformed job URL port")
 
-    hostname = (parsed.hostname or "").lower()
     if hostname not in ALLOWED_DICE_HOSTS:
         raise DicePreviewError("DICE_INVALID_LINK", "Job URL host is not an approved Dice host")
 
-    path = parsed.path or "/"
-    return urlunsplit(("https", hostname, path, parsed.query, ""))
+    path = parsed.path
+    if not path.startswith(_JOB_DETAIL_PREFIX):
+        raise DicePreviewError("DICE_INVALID_LINK", "Job URL path must start with /job-detail/")
+    slug_part = path[len(_JOB_DETAIL_PREFIX) :]
+    if slug_part.endswith("/"):
+        slug_part = slug_part[:-1]
+    if not slug_part or slug_part in {".", ".."} or not _JOB_DETAIL_SLUG_RE.fullmatch(slug_part):
+        raise DicePreviewError("DICE_INVALID_LINK", "Job URL must have a valid single job-detail slug")
+
+    canonical_host = "www.dice.com" if hostname == "dice.com" else hostname
+    return urlunsplit(("https", canonical_host, path, "", ""))
 
 
 def _validate_session_id(value: str | None) -> str | None:
@@ -281,15 +296,17 @@ def _post_rpc(
         if response.is_redirect or 300 <= response.status_code < 400:
             raise DicePreviewError("DICE_REDIRECT_BLOCKED", "Redirects are blocked")
 
+        content_encoding = response.headers.get("content-encoding", "").strip().casefold()
+        if content_encoding and content_encoding != "identity":
+            raise DicePreviewError("DICE_PROTOCOL_ERROR", "Unsupported content encoding")
+
         if expected_id is None:
-            if response.status_code not in (200, 202, 204):
+            if response.status_code != 202:
                 raise DicePreviewError("DICE_HTTP_ERROR", "Unexpected HTTP status on notification")
-            total_bytes = 0
             for chunk in response.iter_bytes(chunk_size=None):
                 _remaining_budget(deadline)
-                total_bytes += len(chunk)
-                if total_bytes > MAX_RESPONSE_BYTES:
-                    raise DicePreviewError("DICE_PAYLOAD_LIMIT", "Notification response exceeded 64 KiB limit")
+                if chunk:
+                    raise DicePreviewError("DICE_PROTOCOL_ERROR", "Notification response must have no body")
             return None, response.headers
 
         if response.status_code != 200:
@@ -365,6 +382,7 @@ def search_dice_jobs(
     deadline = time.monotonic() + float(timeout)
     base_headers = {
         "Accept": "application/json, text/event-stream",
+        "Accept-Encoding": "identity",
         "Content-Type": "application/json",
         "User-Agent": "MJobs-Discovery/1.0",
     }
