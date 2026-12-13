@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T16:57:58Z",
+  "requirement_id": "MJ-REQ-198",
+  "issue": 199,
+  "result": "PASS",
+  "source_pr": 1360,
+  "tested": {
+    "revision": "8bda10f2e6b3a02c493ceab9886ef8c1a18ae603",
+    "protected_revision": "2b021e9a84f69985ce662211fbda7afdaad68efd",
+    "tree": "c6f50fa99f7ceb6bf1ad2c210c80905315157920",
+    "runs": [
+      {
+        "kind": "local API and mounted Chromium",
+        "revision": "003276228576a75530fb92b0756982fedf3a195b",
+        "protected_revision": "32f9a9b632e45c85093e2ac5d5ab3f22cbdb1b4e",
+        "tests": 13,
+        "subtests": 0,
+        "junit_sha256": "D4576727B3DFAD33639A8434C01A00491D2E19FA3C2DB226417081BAC4D625E1",
+        "selectors": [
+          "tests/integration/test_application_reprepare.py",
+          "tests/browser/test_document_history.py",
+          "tests/browser/test_document_archive_recovery.py::DocumentArchiveRecoveryBrowserTests::test_specific_uploaded_revision_archives_restores_and_preserves_bytes",
+          "tests/browser/test_uploaded_resume_comparison.py::UploadedResumeComparisonBrowserTests::test_v5_selected_target_bullets_compare_uploaded_base_after_store_reopen"
+        ]
+      },
+      {
+        "kind": "offline React component verification",
+        "revision": "003276228576a75530fb92b0756982fedf3a195b",
+        "protected_revision": "32f9a9b632e45c85093e2ac5d5ab3f22cbdb1b4e",
+        "tests": 72,
+        "subtests": 0,
+        "junit_sha256": "3508C23C6CF6B15909847B223CE7B41CD39C03356D7C0F4530ACA208572BA51B",
+        "selectors": [
+          "src/document-archive.test.tsx",
+          "src/document-history.test.tsx",
+          "src/document-library.test.tsx"
+        ]
+      },
+      {
+        "kind": "mounted Chromium archive supplement",
+        "revision": "8bda10f2e6b3a02c493ceab9886ef8c1a18ae603",
+        "protected_revision": "2b021e9a84f69985ce662211fbda7afdaad68efd",
+        "tests": 1,
+        "subtests": 0,
+        "junit_sha256": "99F78CA25374A7A026FE27F83FA449A68E65FBCF1C69F65A6FBA76831AD82165",
+        "selectors": [
+          "tests/browser/test_document_archive_recovery.py::DocumentArchiveRecoveryBrowserTests::test_specific_uploaded_revision_archives_restores_and_preserves_bytes"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "apps/web/src/main.tsx": "4C97A3191410F6D8DFDD496F416FCE4AECC7E912A14E41274A5344ED84373066",
+      "apps/web/src/document-library.tsx": "EF835730907CCDE7220644652300A8DAD3D5AA7ADDFBF53334F79B553E55D759",
+      "apps/web/src/document-library.test.tsx": "BF0EFA75BE7467E2C77E0ACE168D567C37B1B53C36CFDF3D67FE204E3A0234E6",
+      "tests/browser/test_document_history.py": "DA2786F5F85C11192580CAAC27B09871F04DF93CAA0DE981E70AB06FC58C4FDC",
+      "tests/browser/test_document_archive_recovery.py": "86F43C9FC0D890532282BFD655B7F9D45231AEF14E731BDA6DC86ADE2615ABD4",
+      "tests/browser/test_uploaded_resume_comparison.py": "A5A64F2C0EE5EDC2ED81BAE303C63A9746014F06EF468AEEF8FB565E2D0F7147",
+      "tests/integration/test_application_reprepare.py": "C60AA8C47228DC3396FA9A542D674413B3955BB94862F468A3772C0EA26AC905"
+    },
+    "protected_tree": "c6f50fa99f7ceb6bf1ad2c210c80905315157920"
+  },
+  "criteria": {
+    "view": "Profile-owned saved resume and cover-letter histories and selected revisions remain available after reload.",
+    "download": "Verified original and later bytes for resume and cover-letter revisions through their mounted download actions.",
+    "compare": "Compared uploaded base and tailored resumes, and older and current integrity-validated cover letters, in the ordinary Documents UI.",
+    "edit": "Uploaded revised resume and cover-letter bytes into the original series with independent immutable versions.",
+    "regenerate": "Opened the original saved application from Documents, explicitly prepared the current profile revision, and read back original and new versions of both document kinds. No application submission occurred.",
+    "archive": "Archived and restored both uploaded revision types through mounted controls, checked active versus archived state after reload, kept the siblings active, and verified downloads while archived and after restore."
+  },
+  "review": "Independent local source, scoped Git equivalence, named JUnit results, and preserved frontend asset review passed.",
+  "scope": "Local synthetic SQLite, React and mounted Chromium acceptance for the Documents screen. Deployment and external environments were not exercised.",
+  "additional_verification": {
+    "supplemental_pr": 1361,
+    "web_tree": "bada89403f25fc16372e2e993173d0f1bc143ce4",
+    "node_version": "24.24.0",
+    "typecheck": "PASS",
+    "build": "PASS",
+    "dist_manifest_sha256": "47FC956CADC3447A701E2FAADFF8C5BF0BC2FC7A1667E8EB9093BF6658B9C3DD"
+  }
+}
