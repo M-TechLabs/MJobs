@@ -92,6 +92,20 @@ def _parse_finite_float(value: str) -> float:
     return number
 
 
+def _reject_isolated_surrogates(value: object) -> None:
+    """Reject strings that cannot be encoded as valid Unicode scalar values."""
+    if isinstance(value, str):
+        if any(0xD800 <= ord(character) <= 0xDFFF for character in value):
+            raise ValueError("isolated Unicode surrogate")
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            _reject_isolated_surrogates(key)
+            _reject_isolated_surrogates(child)
+    elif isinstance(value, list):
+        for child in value:
+            _reject_isolated_surrogates(child)
+
+
 def parse_structured_output(raw: object, result_model: object) -> ResultT:
     """Parse one bounded JSON object into a strict typed result, failing closed."""
 
@@ -105,6 +119,7 @@ def parse_structured_output(raw: object, result_model: object) -> ResultT:
         value = json.loads(raw, object_pairs_hook=_unique_object,
                            parse_constant=_reject_constant,
                            parse_float=_parse_finite_float)
+        _reject_isolated_surrogates(value)
         if not isinstance(value, dict):
             raise ValueError("expected JSON object")
         return model.model_validate(value, strict=True)
