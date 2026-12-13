@@ -2574,7 +2574,7 @@ function App() {
       />}
       {contentTab==='Sources'&&<>
         <div id="sources"><SourceRelationshipGraph profileId={profileId||null}/><SourceHealthDashboard globalSources={sources} companySources={companySources}/></div>
-        <div id="companies"><CompanySources rows={companySources} busy={!!busy} profileSelected={!!profileId}
+        <div id="companies"><CompanySources rows={companySources} busy={!!busy} profileSelected={!!profileId} selectedProfileId={profileId || null}
           onMonitor={(row,interval)=>action('Saving source monitoring',async()=>{
             await api('/company-sources/'+encodeURIComponent(row.id)+'/monitoring',{method:'PUT',body:JSON.stringify({source_version:row.source_version,revision:row.monitoring?.revision||0,poll_interval:interval})});
             setNotice('Monitoring saved. Automatic checks use enabled search profiles covering all sources.');
