@@ -1,0 +1,117 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { getByRole, queryByRole } from '@testing-library/dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProfileAIEvaluationUsage, type ProfileAIUsage } from './profile-ai-usage';
+
+const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
+vi.mock('./api', () => ({ api: apiMock }));
+
+const emptyUsage = (profileId: string, overrides: Partial<ProfileAIUsage> = {}): ProfileAIUsage => ({
+  profile_id: profileId, coverage: 'LATEST_COMPLETED_EVALUATION_RUNS', run_limit: 100,
+  run_count: 0, has_more_runs: false, uncertain_calls_included: false,
+  attempt_count: 0, sent_attempt_count: 0, fallback_attempt_count: 0,
+  prompt_tokens: null, completion_tokens: null, token_provenance: 'NOT_SENT',
+  estimated_cost_usd: null, cost_provenance: 'NOT_SENT', providers: [], models: [], ...overrides,
+});
+
+let container: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  apiMock.mockReset();
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+async function render(profileId: string, refreshToken = 0) {
+  await act(async () => root.render(<ProfileAIEvaluationUsage profileId={profileId} refreshToken={refreshToken}/>));
+}
+
+describe('profile AI usage aggregate', () => {
+  it('shows bounded coverage and distinguishes measured zero from unknown totals', async () => {
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a', {
+      run_count: 100, has_more_runs: true, attempt_count: 4, sent_attempt_count: 2,
+      fallback_attempt_count: 1, prompt_tokens: null, completion_tokens: null,
+      token_provenance: 'INCOMPLETE', estimated_cost_usd: null, cost_provenance: 'INCOMPLETE',
+      providers: ['openai'], models: ['model-a'],
+    }));
+    await render('profile-a');
+    const section = getByRole(container, 'region', { name: 'Profile AI evaluation usage' });
+    expect(section.textContent).toContain('latest 100 (more runs exist)');
+    expect(section.textContent).toContain('Attempts: 4 · Sent attempts: 2 · Fallback attempts: 1');
+    expect(section.textContent).toContain('Prompt tokens: unavailable');
+    expect(section.textContent).toContain('Estimated cost: unavailable');
+    expect(section.textContent).toContain('Providers in this sample: openai');
+
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a', {
+      token_provenance: 'COMPLETE', prompt_tokens: 0, completion_tokens: 0,
+      cost_provenance: 'COMPLETE', estimated_cost_usd: 0,
+    }));
+    await render('profile-a', 1);
+    expect(getByRole(container, 'region', { name: 'Profile AI evaluation usage' }).textContent)
+      .toContain('Prompt tokens: 0 · Completion tokens: 0 · Estimated cost: $0.00');
+  });
+
+  it('clears old-profile data and ignores a late response for that profile', async () => {
+    let resolveOld!: (value: ProfileAIUsage) => void;
+    apiMock.mockReturnValueOnce(new Promise<ProfileAIUsage>(resolve => { resolveOld = resolve; }));
+    await render('profile-old');
+    const oldSignal = apiMock.mock.calls[0][1].signal as AbortSignal;
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-new', { run_count: 3 }));
+    await render('profile-new');
+    expect(oldSignal.aborted).toBe(true);
+    expect(getByRole(container, 'region', { name: 'Profile AI evaluation usage' }).textContent).toContain('Completed evaluation runs: 3');
+    await act(async () => resolveOld(emptyUsage('profile-old', { run_count: 99 })));
+    expect(getByRole(container, 'region', { name: 'Profile AI evaluation usage' }).textContent).toContain('Completed evaluation runs: 3');
+    expect(queryByRole(container, 'alert')).toBeNull();
+  });
+
+  it('aborts a replaced same-profile request and ignores its out-of-order result', async () => {
+    let resolveOld!: (value: ProfileAIUsage) => void;
+    apiMock.mockReturnValueOnce(new Promise<ProfileAIUsage>(resolve => { resolveOld = resolve; }));
+    await render('profile-a');
+    const oldSignal = apiMock.mock.calls[0][1].signal as AbortSignal;
+
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a', { run_count: 4 }));
+    await render('profile-a', 1);
+    expect(oldSignal.aborted).toBe(true);
+    const section = getByRole(container, 'region', { name: 'Profile AI evaluation usage' });
+    expect(section.textContent).toContain('Completed evaluation runs: 4');
+
+    await act(async () => resolveOld(emptyUsage('profile-a', { run_count: 99 })));
+    expect(section.textContent).toContain('Completed evaluation runs: 4');
+    expect(section.textContent).not.toContain('Completed evaluation runs: 99');
+    expect(queryByRole(container, 'alert')).toBeNull();
+  });
+
+  it('aborts the active profile request on unmount', async () => {
+    apiMock.mockReturnValueOnce(new Promise<ProfileAIUsage>(() => {}));
+    await render('profile-a');
+    const signal = apiMock.mock.calls[0][1].signal as AbortSignal;
+
+    await act(async () => root.render(null));
+
+    expect(signal.aborted).toBe(true);
+  });
+
+  it('hides failed or mismatched profile results instead of retaining prior totals', async () => {
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a', { run_count: 8 }));
+    await render('profile-a');
+    apiMock.mockRejectedValueOnce(new Error('private transport detail'));
+    await render('profile-b');
+    expect(getByRole(container, 'alert').textContent).toContain('Profile AI usage is unavailable');
+    expect(container.textContent).not.toContain('Completed evaluation runs: 8');
+
+    apiMock.mockResolvedValueOnce(emptyUsage('different-profile', { run_count: 500 }));
+    await render('profile-b', 1);
+    expect(getByRole(container, 'alert').textContent).toContain('Profile AI usage is unavailable');
+    expect(container.textContent).not.toContain('Completed evaluation runs: 500');
+  });
+});
