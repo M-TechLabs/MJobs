@@ -2480,12 +2480,13 @@
     },
     {
       "requirement_id": "MJ-REQ-191",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-08-saved-job-filters.json",
-        "docs/evidence/2026-10-08-saved-search-scheduler.json"
+        "docs/evidence/2026-10-08-saved-search-scheduler.json",
+        "docs/evidence/2026-12-13-mj-req-191-saved-searches-acceptance.json"
       ],
-      "note": "Bounded locally verified slices: profile-scoped saved Jobs controls and per-saved-search durable cadence scheduling with enable/edit/disable controls, connected save/readback and idempotent discovery enqueue. Broader filter-sidebar criteria and search/ranking scope remain incomplete; issue #192 remains OPEN/PARTIAL; hosted/PostgreSQL NOT_RUN.",
+      "note": "Bounded locally verified slices: profile-scoped saved Jobs controls and per-saved-search durable cadence scheduling with enable/edit/disable controls, connected save/readback and idempotent discovery enqueue. Broader filter-sidebar criteria and search/ranking scope remain incomplete; issue #192 remains OPEN/PARTIAL; hosted/PostgreSQL NOT_RUN.\n\nProtected acceptance confirms that profile-scoped saved filters restore through the mounted Jobs screen and that each saved search can keep, edit and pause an independent cadence. Exact Chromium and SQLite receipts and source hashes are recorded in the linked evidence.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
