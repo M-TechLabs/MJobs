@@ -3,7 +3,7 @@ import copy
 import json
 from pathlib import Path
 
-from tools.feature_studio.validate import STUDIO, check_against_schema, validate_config, validate_spec
+from tools.feature_studio.validate import MAX_ERRORS, MAX_SPEC_BYTES, STUDIO, check_against_schema, read_json_limited, validate_config, validate_spec
 
 SCHEMA = json.loads((STUDIO / "schema.v1.json").read_text(encoding="utf-8"))
 RECORD = json.loads((STUDIO / "specs" / "FS-TEST-001.json").read_text(encoding="utf-8"))
@@ -79,3 +79,30 @@ def test_org_rollout_cannot_be_enabled_by_json_change():
 
 def test_schema_rejects_wrong_type():
     assert check_against_schema("yes", {"type": "boolean"}) == ["$: expected boolean"]
+
+
+def test_schema_bounds_strings_collections_properties_and_error_count():
+    assert check_against_schema("x" * 201, {"type": "string", "maxLength": 200}) == ["$: too long"]
+    assert check_against_schema([""], {"type": "array", "maxItems": 0}) == ["$: too many items"]
+    assert check_against_schema({"a": 1}, {"type": "object", "maxProperties": 0}) == ["$: too many properties"]
+    invalid = {"type": "object", "properties": {str(i): {"type": "boolean"} for i in range(100)}}
+    assert len(check_against_schema({str(i): "bad" for i in range(100)}, invalid)) == MAX_ERRORS
+
+
+def test_limited_json_reader_accepts_exact_limit_and_empty_document(tmp_path, monkeypatch):
+    import tools.feature_studio.validate as validate
+    monkeypatch.setattr(validate, "MAX_SPEC_BYTES", 8)
+    exact = tmp_path / "exact.json"
+    exact.write_bytes(b'""    \n')
+    assert read_json_limited(exact) == ""
+    empty = tmp_path / "empty.json"
+    empty.write_bytes(b'null')
+    assert read_json_limited(empty) is None
+    too_large = tmp_path / "large.json"
+    too_large.write_bytes(b'"1234567"')
+    try:
+        read_json_limited(too_large)
+    except ValueError as exc:
+        assert "exceeds" in str(exc)
+    else:
+        raise AssertionError("oversized JSON input was accepted")
