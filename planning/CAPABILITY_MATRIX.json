@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-06T23:38:43Z",
+  "timestamp": "2026-12-13T01:42:25Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -3764,9 +3764,11 @@
     },
     {
       "requirement_id": "MJ-REQ-296",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json"
+      ],
+      "note": "PR #1233 verified local continuity after a malformed configured feed with and without a usable fallback. The full source and ATS investigation sequence remains open.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"

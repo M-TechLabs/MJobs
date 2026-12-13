@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T01:42:25Z",
+  "protected_main": "2d947b05b5e4d8434d2efb79762326f80d3ea80b",
+  "entries": [
+    {
+      "id": "MJ-REQ-296",
+      "issue": 297,
+      "result": "PARTIAL",
+      "pull_request": "https://github.com/MulattoTech/MJobs/pull/1233",
+      "tested_candidate": "2beba80538e9e649f04e90ebbdf2d694292f890b",
+      "merge_commit": "50c48e6602af56c5e6be12b29aa56dd08f868df1",
+      "verified": "The scoped SQLite fixtures preserve a failed configured source and its review-required state after reopening while an independent feed still imports. One case covers malformed JSON falling back to a usable feed, and another covers a source with no viable fallback.",
+      "test": "python -B -m unittest discover -s tests/integration -p test_source_ats_failure_continuity.py -v",
+      "tests_passed": 4,
+      "test_blob": "34a6f41fab215d9ffa123ed56c09ea2bff8bb413",
+      "remaining": "The full investigation sequence across source and ATS methods and compatibility with real providers remain unverified."
+    },
+    {
+      "id": "MJ-REF-015",
+      "issue": 385,
+      "result": "PARTIAL",
+      "pull_requests": [
+        "https://github.com/MulattoTech/MJobs/pull/1234",
+        "https://github.com/MulattoTech/MJobs/pull/1239"
+      ],
+      "tested_candidate": "ecdcf9e804581a97eff332d36e5295833dfe8448",
+      "merge_commit": "f529602145cfa127f1b2100acc64992021e723c1",
+      "verified": "Mocked Ollama requests obey telemetry admission and release capacity after cancellation. A connected loopback evaluation persists a synthetic receipt, displays explicit zero tokens and cost after reload, and hides the prior receipt when the user changes profile.",
+      "test": "tests/browser/test_selected_search_ai.py::SelectedSearchAIBrowserTests::test_selection_stale_preview_worker_and_history_reload",
+      "junit_sha256": "e0bb07076b04de5ba10f334aa8593277d0892c26ba96580301d531a5b1d36d8b",
+      "frontend_tests_passed": 13,
+      "frontend_junit_sha256": "b1fdd88662edb0c4ea0b06bf120005bef55ecfda21d14cfd097e1fa249e9c4f3",
+      "remaining": "Cross-run aggregation, a mounted telemetry dashboard, cross-process concurrency evidence and real-provider validation remain outstanding."
+    },
+    {
+      "id": "MJ-REF-033",
+      "issue": 403,
+      "result": "PARTIAL",
+      "pull_request": "https://github.com/MulattoTech/MJobs/pull/1238",
+      "tested_candidate": "fcc506b3cc96d7281d6d38183a45237eb748a2f6",
+      "merge_commit": "48aafba91da4272dc34e70fa0b507e49571996ce",
+      "verified": "The configured default-registry browser source imports the verified loopback inventory through the queued operation and records terminal evidence. Fixtures also reject page-budget, expected-count and tail mismatches and block denied resources and the redirect destination.",
+      "test": "tests/browser/test_agent_browser_run_budget_403.py::BrowserBudgetQueuedOperationTests::test_opt_in_real_playwright_default_registry_loopback_discovery",
+      "junit_sha256": "cd406e5b5b37cb62407d06a554b4475c5a975ce5efac22cf4ae1438d40027083",
+      "synthetic_tests_passed": 19,
+      "synthetic_subtests_passed": 3,
+      "remaining": "Coverage across other long-running agent/browser operations and live source compatibility remain open."
+    }
+  ],
+  "scope": "Local synthetic fixtures. External application submissions stayed disabled. No deployment, hosted CI or release acceptance was performed."
+}
