@@ -212,6 +212,66 @@ class GmailVerificationApiTests(unittest.TestCase):
         self.assertFalse(self.client.get(self.base).json()["configured"])
         self.assertEqual(self.requests, [])
 
+    def test_api_scan_enforces_exact_scope_ten_message_cap_and_link_guard(self):
+        self._save()
+        self.granted_scope = (
+            "https://www.googleapis.com/auth/gmail.readonly "
+            "https://www.googleapis.com/auth/gmail.send"
+        )
+        superset = self._scan()
+        self.assertEqual(superset.status_code, 403, superset.text)
+        self.assertEqual([request.url.host for request in self.requests], ["oauth2.googleapis.com"])
+        self.assertEqual(self._scan_audits(), [])
+
+        self.granted_scope = "https://www.googleapis.com/auth/gmail.readonly"
+        self.requests.clear()
+        metadata_ids, full_ids = [], []
+
+        def capped_handler(request):
+            self.requests.append(request)
+            if request.url.host == "oauth2.googleapis.com":
+                return httpx.Response(200, json={
+                    "access_token": "PRIVATE_ACCESS_TOKEN", "token_type": "Bearer", "scope": self.granted_scope,
+                })
+            if request.url.path.endswith("/messages"):
+                return httpx.Response(200, json={
+                    "messages": [{"id": f"msg-{i}"} for i in range(12)], "nextPageToken": "PAGE_2",
+                })
+            message_id = request.url.path.rsplit("/", 1)[-1]
+            if request.url.params.get("format") == "metadata":
+                metadata_ids.append(message_id)
+                hdrs = (
+                    [{"name": "From", "value": "Hiring Team <jobs@greenhouse.io>"},
+                     {"name": "Subject", "value": "Your application verification"},
+                     {"name": "Date", "value": "Mon, 01 Jan 2001 00:00:00 +0000"}]
+                    if message_id in {"msg-0", "msg-1", "msg-10", "msg-11"} else
+                    [{"name": "From", "value": "store@example.net"}, {"name": "Subject", "value": "Receipt"}]
+                )
+                return httpx.Response(200, json={"id": message_id, "internalDate": "1796128200000", "payload": {"headers": hdrs}})
+            full_ids.append(message_id)
+            body = (
+                '<html><body><a href="https://boards.greenhouse.io/help?next=verify">Help</a>'
+                f'<a href="{_LINK}">Verify email</a></body></html>'
+                if message_id == "msg-0" else
+                '<html><body><p>Your application verification update.</p>'
+                '<footer><a href="https://boards.greenhouse.io/privacy">Privacy</a></footer></body></html>'
+            )
+            return httpx.Response(200, json={"id": message_id, "payload": {"mimeType": "text/html", "body": {"data": _encoded(body)}}})
+
+        self.handler = capped_handler
+        response = self._scan()
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["headers_scanned"], 10)
+        self.assertEqual(len(payload["candidates"]), 1)
+        self.assertEqual(payload["candidates"][0]["link"], _LINK)
+        self.assertEqual(payload["candidates"][0]["received_at"], "2026-12-01T12:30:00+00:00")
+        self.assertEqual(metadata_ids, [f"msg-{i}" for i in range(10)])
+        self.assertEqual(full_ids, ["msg-0", "msg-1"])
+        self.assertEqual(self._scan_audits()[0]["payload"], {
+            "provider": "gmail", "headers_scanned": 10, "candidates_found": 1,
+        })
+
     def _scan_audits(self):
         with self.store.engine.connect() as connection:
             return [dict(row) for row in connection.execute(select(m.audit).where(

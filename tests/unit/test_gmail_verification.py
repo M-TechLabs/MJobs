@@ -185,3 +185,102 @@ def test_gmail_receipt_timestamp_precedes_untrusted_date_header():
     result = extract_verification_candidate(headers, _payload("Use verification code 738214."),
                                             internal_date="1796128200000")
     assert result["received_at"] == "2026-12-01T12:30:00+00:00"
+
+
+def test_html_skips_preceding_same_ats_unrelated_anchors_for_verification_anchor():
+    headers = {"from": "Hiring Team <no-reply@greenhouse.io>",
+               "subject": "Your application verification",
+               "date": "Tue, 01 Dec 2026 12:30:00 +0000"}
+    payload = _payload(
+        '<html><body>'
+        '<a href="https://boards.greenhouse.io/help?next=verify">Help</a>'
+        '<a href="https://boards.greenhouse.io/privacy">Privacy</a>'
+        '<a href="https://boards.greenhouse.io/verify?token=opaque-token">Verify email</a>'
+        '</body></html>',
+        "text/html",
+    )
+    result = extract_verification_candidate(headers, payload)
+    assert result is not None
+    assert result["link"] == "https://boards.greenhouse.io/verify?token=opaque-token"
+
+
+def test_footer_only_and_neighbor_url_context_do_not_publish_unrelated_same_host_links():
+    headers = {"from": "Hiring Team <no-reply@greenhouse.io>",
+               "subject": "Your application verification",
+               "date": "Tue, 01 Dec 2026 12:30:00 +0000"}
+    footer_only = _payload(
+        '<html><body><p>Your application verification update.</p>'
+        '<footer><a href="https://boards.greenhouse.io/help?next=verify">Help</a>'
+        '<a href="https://boards.greenhouse.io/privacy">Privacy</a></footer></body></html>',
+        "text/html",
+    )
+    assert extract_verification_candidate(headers, footer_only) is None
+
+    neighbor = _payload(
+        "Visit https://boards.greenhouse.io/about?next=verify before you verify at "
+        "https://boards.greenhouse.io/verify?token=opaque-token"
+    )
+    result = extract_verification_candidate(headers, neighbor)
+    assert result is not None
+    assert result["link"] == "https://boards.greenhouse.io/verify?token=opaque-token"
+
+
+@pytest.mark.parametrize("scope_value", [
+    f"{GMAIL_READONLY_SCOPE} https://www.googleapis.com/auth/gmail.send",
+    "",
+])
+def test_mailbox_refuses_non_exact_oauth_scope_before_gmail_access(scope_value):
+    requests: list[str] = []
+
+    def response(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.host or "")
+        return httpx.Response(200, json={
+            "access_token": "ACCESS_TOKEN_PRIVATE", "scope": scope_value, "token_type": "Bearer",
+        })
+
+    factory = lambda **kwargs: httpx.Client(transport=httpx.MockTransport(response), **kwargs)
+    mailbox = GmailReadonlyMailbox(
+        client_id="CLIENT_ID", client_secret="CLIENT_SECRET",
+        refresh_token="REFRESH_TOKEN_PRIVATE", client_factory=factory,
+    )
+    with pytest.raises(GmailMailboxError, match="GMAIL_SCOPE_NOT_READ_ONLY"):
+        mailbox.scan()
+    assert requests == ["oauth2.googleapis.com"]
+
+
+def test_mailbox_enforces_ten_message_cap_and_minimal_metadata_headers():
+    metadata_ids, full_ids = [], []
+
+    def response(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "oauth2.googleapis.com":
+            return httpx.Response(200, json={
+                "access_token": "ACCESS_TOKEN_PRIVATE", "scope": GMAIL_READONLY_SCOPE, "token_type": "Bearer",
+            })
+        assert request.method == "GET"
+        if request.url.path.endswith("/messages"):
+            assert "pageToken" not in request.url.params
+            assert request.url.params["maxResults"] == "10"
+            return httpx.Response(200, json={
+                "messages": [{"id": f"m-{i}"} for i in range(12)],
+                "nextPageToken": "PAGE_2",
+            })
+        message_id = request.url.path.rsplit("/", 1)[-1]
+        if request.url.params.get("format") == "metadata":
+            assert request.url.params.get_list("metadataHeaders") == ["From", "Subject", "Date"]
+            metadata_ids.append(message_id)
+            hdrs = ([{"name": "From", "value": "jobs@greenhouse.io"}, {"name": "Subject", "value": "Verification"}]
+                    if message_id in {"m-0", "m-10", "m-11"} else
+                    [{"name": "From", "value": "other@example.net"}, {"name": "Subject", "value": "Receipt"}])
+            return httpx.Response(200, json={"id": message_id, "internalDate": "1796128200000", "payload": {"headers": hdrs}})
+        full_ids.append(message_id)
+        return httpx.Response(200, json={"id": message_id, "payload": _payload("Use verification code 738214.")})
+
+    factory = lambda **kwargs: httpx.Client(transport=httpx.MockTransport(response), **kwargs)
+    result = GmailReadonlyMailbox(
+        client_id="CLIENT_ID", client_secret="CLIENT_SECRET",
+        refresh_token="REFRESH_TOKEN_PRIVATE", client_factory=factory,
+    ).scan()
+    assert metadata_ids == [f"m-{i}" for i in range(10)]
+    assert full_ids == ["m-0"]
+    assert result["headers_scanned"] == 10
+    assert [item["code"] for item in result["candidates"]] == ["738214"]

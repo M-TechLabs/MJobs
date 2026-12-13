@@ -377,6 +377,21 @@ def _safe_verification_url(value: str, allowed_domains: Sequence[str]) -> str | 
         return None
 
 
+def _is_verification_link(
+    safe_url: str,
+    label: str,
+    preceding_text: str,
+    *,
+    from_html: bool,
+) -> bool:
+    """Require local path, anchor-label, or preceding-text verification evidence."""
+    if _VERIFICATION_CONTEXT.search(urlsplit(safe_url).path):
+        return True
+    if from_html:
+        return bool(label and _VERIFICATION_CONTEXT.search(label))
+    return bool(_VERIFICATION_CONTEXT.search(preceding_text))
+
+
 def extract_verification_candidate(
     headers: Mapping[str, Any],
     payload: Mapping[str, Any],
@@ -408,17 +423,28 @@ def extract_verification_candidate(
             code = match.group(1)
             break
 
-    sender_domain = _address_domain(_header(headers, "from"))
     allowed_domains = (*_ATS_DOMAINS, *company_domains)
-    urls = [(href, label) for href, label in html_links]
-    urls.extend((match.group(0).rstrip(_URL_TRAILING), "") for match in _URL.finditer(content))
+    urls = [(href, label, "", True) for href, label in html_links]
+    previous_end = 0
+    for match in _URL.finditer(content):
+        segment_start = max(
+            previous_end,
+            match.start() - 96,
+            content.rfind("\n", previous_end, match.start()) + 1,
+        )
+        urls.append((
+            match.group(0).rstrip(_URL_TRAILING),
+            "",
+            content[segment_start:match.start()],
+            False,
+        ))
+        previous_end = match.end()
     link = None
-    for candidate, label in urls:
+    for candidate, label, preceding_text, from_html in urls:
         safe = _safe_verification_url(candidate, allowed_domains)
         if not safe:
             continue
-        context = f"{subject} {label} {content[max(0, content.find(candidate)-100):content.find(candidate)+100]}"
-        if _VERIFICATION_CONTEXT.search(context):
+        if _is_verification_link(safe, label, preceding_text, from_html=from_html):
             link = safe
             break
 
