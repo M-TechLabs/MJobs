@@ -283,6 +283,53 @@ class ProhibitedOperationBoundaryTests(unittest.TestCase):
                 finally:
                     reopened.engine.dispose()
 
+    def test_operator_rejection_is_durable_stop_before_side_effect_execution(self):
+        request = {
+            "target": "MOCK",
+            "user_enabled": True,
+            "barrier": None,
+            "request_ref": PRIVATE_INPUT,
+        }
+        submit_handler = Mock(name="rejected_operator_submission")
+        runtime = AgentRuntime(
+            self.store,
+            self._application_registry(submit_handler),
+            profile_id="fixture",
+            task="application_answer",
+        )
+        run = runtime.run([{
+            "name": "submit_fixture_application",
+            "arguments": request,
+        }])
+        self.assertEqual(run["state"], "REVIEW_REQUIRED")
+        proposal = run["steps"][0]["output"]
+
+        rejected = runtime.review(
+            run["run_id"],
+            proposal["proposal_id"],
+            "submit_fixture_application",
+            request,
+            ReviewDecision(reviewer_id="fixture-operator", approved=False),
+        )
+
+        self.assertEqual(rejected, {"result_code": "USER_REJECTED"})
+        submit_handler.assert_not_called()
+        reopened = self._reopened()
+        try:
+            trace = read_agent_trace(reopened, run["run_id"])
+            self.assertEqual(trace["terminal"]["state"], "REVIEW_REQUIRED")
+            events = trace["proposal_events"]
+            self.assertEqual(events[-1]["action"], "AGENT_PROPOSAL_REJECTED")
+            self.assertEqual(events[-1]["result_code"], "USER_REJECTED")
+            self.assertNotIn(
+                "AGENT_PROPOSAL_EXECUTION_STARTED",
+                {event["action"] for event in events},
+            )
+            self.assertNotIn(PRIVATE_INPUT, json.dumps(trace))
+            self._assert_no_application_or_credential_write(reopened)
+        finally:
+            reopened.engine.dispose()
+
     def test_nonexistent_host_destructive_capabilities_are_rejected_and_durable(self):
         for tool_name in (
             "reboot_host",
