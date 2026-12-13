@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T12:45:21Z",
+  "timestamp": "2026-12-13T12:53:15Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1939,9 +1939,11 @@
     },
     {
       "requirement_id": "MJ-REQ-151",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-151-configurable-application-limits.json"
+      ],
+      "note": "Protected PR #1324 verifies all five authored local caps and conservative defaults with 94 unit cases and 18 SQLite integration cases plus 13 subtests. PostgreSQL, Docker Compose runtime and deployment remain unverified.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
