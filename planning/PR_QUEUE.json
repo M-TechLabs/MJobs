@@ -594,7 +594,7 @@
       "status": "MERGED",
       "branch": "codex/mj-pr-022-company-ats-discovery",
       "draft_until_verified": true,
-      "notes": "Source-specific projection, strict user controls and bounded evidence are integrated and browser-tested. REQ-078..081 remain PARTIAL; local Docker verification BLOCKED_ENVIRONMENT; remote CI pending publication.\n\n2026-12-13: MJ-REQ-080 authored scope verified in protected PR #1290. Evidence docs/evidence/2026-12-13-mj-req-080-company-discovery-boundary.json. Other queue requirements retain their own status.",
+      "notes": "Source-specific projection, strict user controls and bounded evidence are integrated and browser-tested. The earlier slice left REQ-078 through REQ-081 PARTIAL and local Docker verification BLOCKED_ENVIRONMENT. The later MJ-REQ-080 evidence is recorded below.\n\n2026-12-13: MJ-REQ-080 authored scope verified in protected PR #1290. Evidence docs/evidence/2026-12-13-mj-req-080-company-discovery-boundary.json. Other queue requirements retain their own status.",
       "validation_result": "PASS_WITH_PARTIAL_REQUIREMENT_COVERAGE",
       "worktree": "C:\\Tools\\Dev\\MJobs-pr-022",
       "base": "c4c7da448cf973970f15701bdfee64de66556190",
