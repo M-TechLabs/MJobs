@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T15:56:06Z",
+  "requirement_id": "MJ-REQ-187",
+  "issue": 188,
+  "result": "PASS",
+  "source_pr": 1161,
+  "tested": {
+    "revision": "a93d6c61b96a57060f1ee0e96c20d19f2ac9e4a3",
+    "protected_revision": "a8553320482d3225e8000ee7dbba9a22ba27394c",
+    "tree": "bef45805439a8e34fbbf51b83ef2fcb50ffa3971",
+    "runs": [
+      {
+        "command": "Node 24.24.0 with matching offline project dependencies: npm --prefix apps/web test -- --run src/job-card.test.tsx src/document-library.test.tsx src/document-history.test.tsx src/document-archive.test.tsx --reporter=junit --outputFile=<private>",
+        "tests": 78,
+        "subtests": 0,
+        "matching_cases": 6,
+        "junit_sha256": "EACB2D4A5AFF5CAE4071103FB3F4A9908F1E97205E5496B27C025AF84CCA5F9B",
+        "scoped_selectors": [
+          "src/job-card.test.tsx::Jobs result card > shows every required field and only evidence-backed badges",
+          "src/job-card.test.tsx::Jobs result card > keeps missing posting, salary, route, score, and application data explicitly unknown",
+          "src/job-card.test.tsx::Jobs result card > does not mark a posting new once its source-reported age exceeds 24 hours",
+          "src/job-card.test.tsx::Jobs result card > counts distinct sources case-insensitively instead of counting repeated postings",
+          "src/job-card.test.tsx::JobCard bulk selection composition > retains metadata and forwards selection with disabled=false",
+          "src/job-card.test.tsx::JobCard bulk selection composition > retains metadata and forwards selection with disabled=true"
+        ]
+      },
+      {
+        "command": "py -3.12 -m pytest -q with six named local Chromium job-card and document selectors and --junitxml=<private>; the two Job Card selectors are listed below",
+        "tests": 6,
+        "subtests": 0,
+        "matching_cases": 2,
+        "junit_sha256": "5DDFFF173FEC1C69BCDEB0BCC761B3DA59C446536DB8D5BCEE84DC7E3BF3436C",
+        "scoped_selectors": [
+          "tests.browser.test_application_priority_467.ApplicationPriority467BrowserTests::test_authoritative_closed_job_stays_below_open_job_despite_newer_aggregator",
+          "tests.browser.test_job_source_ats_separation.JobSourceAtsSeparationBrowserTests::test_source_and_route_provider_stay_distinct_after_reload"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "apps/api/main.py": "4F3376B4C74B84F35E859E7EEDD51B37881632EB4B2DFF4CC5BCE65582274ECD",
+      "apps/api/application_priority.py": "5987EC4F3AD19827A0B2F6D0B66BDE6F912C8F4A9FEC3A9F7020CF29C0CDA89D",
+      "apps/web/src/job-card.tsx": "E14495510F6972FE3DA9A44C7AA4B27F0C4695BE5282D5831DF5D945DE011F1F",
+      "apps/web/src/job-card.test.tsx": "DB98224234C5249B9B3BB200B1739D9910D1C5DB7E02B4988D4878A121003EF3",
+      "apps/web/src/main.tsx": "3ECF8B920E3C8577DDC31A730292E1EC580E8C2A89E54A8FD36E49C9F5CF9DF3",
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "tests/browser/test_application_priority_467.py": "1B62006FDA656BD3B10C0E82DB3F83E8DE41CE2B0C7EA0EC4DB6396527918311",
+      "tests/browser/test_job_source_ats_separation.py": "4F2D0F83438732528E430B70F8EEE9B1B7F1CDB7A21306AFE1B28F6CBE7FDA45"
+    },
+    "protected_tree": "12f9a9a43003426c57a5b82731867e193a4ff0f6",
+    "verified_non_executable_differences": [
+      "docs/PROGRESS_CARD.json",
+      "docs/PROGRESS_CARD.svg",
+      "docs/PROGRESS_DASHBOARD.md",
+      "docs/evidence/2026-12-13-mj-req-199-automation-screen.json",
+      "planning/CAPABILITY_MATRIX.json",
+      "planning/IMPLEMENTATION_STATE.json",
+      "planning/PR_QUEUE.json",
+      "planning/REQUIREMENT_INDEX.json"
+    ]
+  },
+  "criteria": [
+    "The card displays Title, Company, Location, Remote, Salary, Posted Age, Match Score, Source Count, ATS, Application Capability, and Application Status.",
+    "The optional badges reflect available evidence, including typed direct-employer, score, distinct-source, review and applied signals. AUTO-APPLY remains absent without eligible automation evidence. Missing salary, date, score, capability, and application data stay unknown.",
+    "The mounted Jobs fixture keeps the collection provider distinct from the application ATS after reload, and real-source closure evidence keeps a closed job below an open job despite a newer aggregator observation."
+  ],
+  "review": "Independent local review matched literal issue fields and both mounted selectors to the protected revision. The same run also contains document tests. This record uses only the six card tests and the two Job Card browser tests as acceptance evidence.",
+  "scope": "PASS for the literal Job Card display in the local synthetic web flow. Real provider traffic, hosted checks and production remain untested. Documents issue #199 is independent and remains open.",
+  "additional_verification": {
+    "web_tree": "e64e52bcf7793bbc346c861954b77a41afc67a0a",
+    "dist_manifest_sha256": "B32D22DB82BEDF667CAEFF686B090BBB8D0490CD2077463A9184440CB11862AA",
+    "receipt_sha256": "FE67886F27B017F342DCF0BB9CD866B5009AAAD7027A1F8D05F17A0B0872FE57",
+    "node": "24.24.0",
+    "python": "3.12.10",
+    "playwright": "1.65.2",
+    "chromium_revision": "1255"
+  }
+}
