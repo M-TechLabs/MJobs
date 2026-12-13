@@ -26,7 +26,11 @@ class CatalogueTests(unittest.TestCase):
             matrix = root / "tools/ci/provider_task_matrix.json"
             matrix.parent.mkdir(parents=True)
             payload = json.loads((ROOT / "tools/ci/provider_task_matrix.json").read_text())
-            payload["combinations"].pop()
+            missing_pair = {"provider": "azure", "task": "company_summarization"}
+            self.assertEqual(payload["combinations"].count(missing_pair), 1)
+            payload["combinations"] = [
+                pair for pair in payload["combinations"] if pair != missing_pair
+            ]
             matrix.write_text(json.dumps(payload), encoding="utf-8")
             errors = validate_provider_task_matrix(root)
             self.assertIn("MATRIX_PAIR_COVERAGE_INCOMPLETE", errors[0])
