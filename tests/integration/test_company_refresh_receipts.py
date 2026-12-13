@@ -156,7 +156,10 @@ class CompanyRefreshReceiptTests(unittest.TestCase):
         cancellations = []
         def replace_pointer_then_cancel():
             with self.store.engine.begin() as connection:
-                connection.execute(update(m.company_source_monitoring).values(completed_operation_id=None))
+                connection.execute(update(m.company_source_monitoring).where(
+                    m.company_source_monitoring.c.source_id == self.fixture.source['id']).values(
+                        completed_operation_id=None, last_collection_duration_ms=None,
+                        last_collection_new_postings=None, last_collection_duplicates=None))
             cancellations.append(request_cancel(self.store, self.operation_id))
         result = self.execute_after_import(replace_pointer_then_cancel)
         self.assertEqual(cancellations[0].get('reason'), 'REFRESH_ALREADY_SAVED')
