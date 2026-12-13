@@ -85,6 +85,15 @@ const sourceCapabilityLabels = {
   direct_application: 'Direct application', application_status: 'Application status updates',
 } as const;
 
+const editableMonitoringStatuses = new Set(['IDLE', 'HEALTHY', 'FAILED', 'BLOCKED', 'REDISCOVERY_REQUIRED']);
+
+function focusMonitoringInterval(sourceId: string) {
+  const field = document.getElementById(`company-source-monitoring-interval-${sourceId}`);
+  if (!(field instanceof HTMLInputElement) || field.disabled) return;
+  field.scrollIntoView({block: 'center'});
+  field.focus();
+}
+
 function SourceCapabilities({row}: {row: CompanySourceView}) {
   const declaration = row.capabilities;
   const labels = (supported: boolean) => Object.entries(sourceCapabilityLabels)
@@ -266,6 +275,8 @@ export function CompanySources({rows, busy, profileSelected, onSet, onMonitor, o
       const activity = discoveryActivity(row.provenance.events);
       const confidence = row.confidence !== null && Number.isFinite(row.confidence)
         ? `${Math.round(row.confidence * 100)}%` : 'Unknown';
+      const canEditMonitoring = !!row.monitoring_supported && !!onMonitor && !!onRun
+        && row.enabled && !!row.monitoring && editableMonitoringStatuses.has(row.monitoring.status) && !busy;
       return <article className="company-source-card" key={`${row.profile_id || ''}:${row.company_id}:${row.id}`} data-source-id={row.id} aria-label={`${row.company_name} source`}>
         <h3>{row.company_name}</h3>
         <dl className="company-source-facts">
@@ -327,9 +338,11 @@ export function CompanySources({rows, busy, profileSelected, onSet, onMonitor, o
           {!row.provenance.source_linked_history_available && <p>No source-linked discovery history is available for this record. Historical evidence has not been inferred.</p>}
           <pre>{JSON.stringify(row.provenance, null, 2)}</pre>
         </details>
-        <div className="company-source-controls" aria-label="Unavailable company source actions">
+        <div className="company-source-controls" aria-label="Company source actions">
           {(row.monitoring_supported && onRun ? ['Rediscover', 'Verify', 'Edit'] : ['Run Now', 'Rediscover', 'Verify', 'Edit']).map(label =>
-            <button key={label} type="button" disabled title="Not implemented for this company-source view">{label} &#8212; unavailable</button>)}
+            label === 'Edit' && canEditMonitoring
+              ? <button key={label} type="button" onClick={() => focusMonitoringInterval(row.id)}>Edit</button>
+              : <button key={label} type="button" disabled title="Not implemented for this company-source view">{label} &#8212; unavailable</button>)}
         </div>
       </article>;
     })}
