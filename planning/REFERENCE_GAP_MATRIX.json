@@ -258,7 +258,8 @@
       "evidence": [
         "docs/evidence/2026-10-07-agent-run-budget-output-validation.json",
         "docs/evidence/2026-10-07-agent-page-budget.json",
-        "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json"
+        "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
+        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json"
       ]
     },
     "MJ-REF-034": {

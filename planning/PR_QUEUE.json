@@ -123,7 +123,7 @@
       "status": "MERGED",
       "branch": "codex/mj-pr-005-core-search-model",
       "draft_until_verified": true,
-      "notes": "Merged as 602fc26e411953d5adec48fc8642ec1a406ec147 after exact-head required checks. MJ-REQ-016 source adapter interface PASS; MJ-REQ-018 strategy PARTIAL with Greenhouse the sole production adapter. Attributed multi-company persistence and duplicate-requisition provenance verified. MJ-REQ-015 PARTIAL; MJ-REQ-017 NOT_RUN. Live GitHub reconciliation: PR #429 merged at 602fc26e411953d5adec48fc8642ec1a406ec147. Verified 2026-10-15 campaign record: MJ-REQ-018; bounded evidence update only; original PARTIAL unchanged. See docs/evidence/2026-10-15-verified-delivery-closeout.json. Current final-source e17 hosted Integration/Connected proof is separate from author Windows and reviewer NOT_RUN evidence; protected recording integration/Project readback remain primary-owned. Historical item status and queue policy unchanged.\n\n2026-11-03T04:40:51.175294+00:00 PR #899 source 9a8d138f adds scoped aggregator company-label conflict refusal with 141 tests/25 subtests PASS and 2 live-probe skips. Parent017 remains PARTIAL. Historical package merge identity/status preserved. See docs/evidence/2026-11-03-webpro-23e5-company-identity/acceptance-candidate.json.\n\n2026-12-13: MJ-REQ-018 bounded scope verified in protected PR #1332. Requirement stays PARTIAL. Evidence docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json.",
+      "notes": "Merged as 602fc26e411953d5adec48fc8642ec1a406ec147 after exact-head required checks. MJ-REQ-016 source adapter interface PASS; MJ-REQ-018 strategy PARTIAL with Greenhouse the sole production adapter. Attributed multi-company persistence and duplicate-requisition provenance verified. MJ-REQ-015 PARTIAL; MJ-REQ-017 NOT_RUN. Live GitHub reconciliation: PR #429 merged at 602fc26e411953d5adec48fc8642ec1a406ec147. Verified 2026-10-15 campaign record: MJ-REQ-018; bounded evidence update only; original PARTIAL unchanged. See docs/evidence/2026-10-15-verified-delivery-closeout.json. Current final-source e17 hosted Integration/Connected proof is separate from author Windows and reviewer NOT_RUN evidence; protected recording integration/Project readback remain primary-owned. Historical item status and queue policy unchanged.\n\n2026-11-03T04:40:51.175294+00:00 PR #899 source 9a8d138f adds scoped aggregator company-label conflict refusal with 141 tests/25 subtests PASS and 2 live-probe skips. Parent017 remains PARTIAL. Historical package merge identity/status preserved. See docs/evidence/2026-11-03-webpro-23e5-company-identity/acceptance-candidate.json.\n\n2026-12-13: MJ-REQ-018 bounded scope verified in protected PR #1332. Requirement stays PARTIAL. Evidence docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json.\n\n2026-12-13: MJ-REQ-018 bounded scope verified in protected PR #1367. Broader acceptance remains PARTIAL. Evidence docs/evidence/2026-12-13-protected-source-and-operation-verification.json.",
       "pr_number": 429,
       "merge_commit": "602fc26e411953d5adec48fc8642ec1a406ec147",
       "merged_at": "2026-10-01T00:49:46Z"
@@ -1794,7 +1794,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-042-application-automation",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting."
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-154 bounded scope verified in protected PR #1368. Broader acceptance remains PARTIAL. Evidence docs/evidence/2026-12-13-protected-source-and-operation-verification.json."
     },
     {
       "id": "MJ-PR-043",
@@ -4370,7 +4370,7 @@
       "status": "MERGED",
       "branch": "codex/mj-pr-111-mj-req-063-d16-ats-detection-adapter-adp-recruiting",
       "draft_until_verified": true,
-      "notes": "Source landed at 12350c4ba56a6457f6fdf387996d36215b4c1a4d. Detection-only declaration and deterministic fixtures verified on protected PR #1267. The bounded public read returned HTTP 403 and produced no live detector result. Acceptance remains PARTIAL.",
+      "notes": "Source landed at 12350c4ba56a6457f6fdf387996d36215b4c1a4d. Detection-only declaration and deterministic fixtures verified on protected PR #1267. The bounded public read returned HTTP 403 and produced no live detector result. Acceptance remains PARTIAL.\n\n2026-12-13: MJ-REQ-063.D16 bounded scope verified in protected PR #1369. Broader acceptance remains PARTIAL. Evidence docs/evidence/2026-12-13-protected-source-and-operation-verification.json.",
       "pr": 1267,
       "evidence": "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
     },
@@ -4980,7 +4980,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-146-delivery-control",
       "draft_until_verified": true,
-      "notes": "Restores catalogued requirements omitted from the original queue; full acceptance remains required. webpro-20261103T031738Z-642e4b: MJ-REQ-295 complete 14-section report independently verified at 8ee14e8256596b39ffa3d0b25972856205680b0c; proposed PASS only for 295. Technical inventory 1350f398386d0be8c9555aa8ec565daf186b2b84; 2,874 files / 59 links. Other 294/296/297 requirements remain unaccepted, so umbrella stays QUEUED. Publication branch work/webpro-20261103T031738Z-642e4b-295.\n\n2026-12-13: MJ-REQ-296 scoped partial verification in protected PR #1310. Evidence docs/evidence/2026-12-13-protected-partial-workflow-slices.json.\n\n2026-12-13: MJ-REQ-297 bounded synthetic guards verified on protected snapshot from PR #1347. Evidence docs/evidence/2026-12-13-mj-req-297-autonomy-guards.json. Governance remains PARTIAL and the issue remains open."
+      "notes": "Restores catalogued requirements omitted from the original queue; full acceptance remains required. webpro-20261103T031738Z-642e4b: MJ-REQ-295 complete 14-section report independently verified at 8ee14e8256596b39ffa3d0b25972856205680b0c; proposed PASS only for 295. Technical inventory 1350f398386d0be8c9555aa8ec565daf186b2b84; 2,874 files / 59 links. Other 294/296/297 requirements remain unaccepted, so umbrella stays QUEUED. Publication branch work/webpro-20261103T031738Z-642e4b-295.\n\n2026-12-13: MJ-REQ-296 scoped partial verification in protected PR #1310. Evidence docs/evidence/2026-12-13-protected-partial-workflow-slices.json.\n\n2026-12-13: MJ-REQ-297 bounded synthetic guards verified on protected snapshot from PR #1347. Evidence docs/evidence/2026-12-13-mj-req-297-autonomy-guards.json. Governance remains PARTIAL and the issue remains open.\n\n2026-12-13: MJ-REQ-296 bounded scope verified in protected PR #1362. Broader acceptance remains PARTIAL. Evidence docs/evidence/2026-12-13-protected-source-and-operation-verification.json."
     },
     {
       "id": "MJ-PR-147",
