@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import quote
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -78,6 +79,46 @@ class CompanySaves57Tests(unittest.TestCase):
             "saved": True,
             **changes,
         }
+
+    def saved_url(self, profile_id, company_id):
+        return (f"/profiles/{quote(profile_id, safe='')}/companies/"
+                f"{quote(company_id, safe='')}/saved")
+
+    def test_boundary_whitespace_scope_ids_remain_exact_and_unknown_scopes_do_not_write(self):
+        padded_profile_id = " fixture "
+        self.store.save_profile({**deepcopy(PROFILE), "id": padded_profile_id,
+                                 "email": "padded@example.test"})
+        padded_version = self.store.profile(padded_profile_id)["version"]
+        padded_url = self.saved_url(padded_profile_id, self.company_id)
+        save = self.client.put(padded_url, json=self.payload(
+            "padded-profile-save", profile_version=padded_version))
+        self.assertEqual(save.status_code, 200, save.text)
+        self.assertEqual(save.json()["profile_id"], padded_profile_id)
+        self.assertFalse(save.json()["replayed"])
+        self.assertTrue(self.client.get(padded_url).json()["saved"])
+        self.assertFalse(self.client.get(self.url).json()["saved"])
+
+        unknown_profile = self.saved_url("  fixture  ", self.company_id)
+        missing_profile = self.client.put(unknown_profile, json=self.payload(
+            "unknown-padded-profile", profile_version=self.profile["version"]))
+        self.assertEqual(missing_profile.status_code, 404, missing_profile.text)
+        unknown_company = self.saved_url("fixture", " synthetic-company ")
+        missing_company = self.client.put(unknown_company, json=self.payload(
+            "unknown-padded-company", profile_version=self.profile["version"]))
+        self.assertEqual(missing_company.status_code, 404, missing_company.text)
+        self.assertTrue(self.client.get(padded_url).json()["saved"])
+        self.assertFalse(self.client.get(self.url).json()["saved"])
+
+        with self.store.engine.connect() as connection:
+            save_events = connection.execute(select(m.audit.c.entity_id).where(
+                m.audit.c.action == "COMPANY_SAVED_STATE")).scalars().all()
+            requests = connection.execute(select(
+                m.company_discovery_requests.c.profile_id,
+            )).scalars().all()
+            operations = connection.execute(select(m.operations.c.id)).scalars().all()
+        self.assertEqual(save_events, [padded_profile_id])
+        self.assertEqual(requests, [padded_profile_id])
+        self.assertEqual(operations, [])
 
     def test_saved_company_api_is_profile_scoped_and_replay_conflicts_are_rejected(self):
         initial = self.client.get(self.url)

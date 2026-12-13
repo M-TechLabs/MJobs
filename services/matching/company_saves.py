@@ -25,6 +25,13 @@ def _required(value, name):
     return value.strip()
 
 
+def _scope_id(value, name):
+    """Validate a path identity without changing its significant whitespace."""
+    if not isinstance(value, str) or not value.strip() or len(value) > _MAX_ID:
+        raise ValueError(f"{name} is required")
+    return value
+
+
 def _scope(connection, profile_id, company_id):
     if connection.execute(select(m.profiles.c.id).where(
             m.profiles.c.id == profile_id)).scalar_one_or_none() is None:
@@ -141,8 +148,8 @@ def _view(profile_id, company_id, event=None, *, replayed=None, discovery_overri
 
 def get_company_save(store, profile_id, company_id):
     """Return current saved state and live discovery status, unlike replay receipts."""
-    profile_id = _required(profile_id, "profile_id")
-    company_id = _required(company_id, "company_id")
+    profile_id = _scope_id(profile_id, "profile_id")
+    company_id = _scope_id(company_id, "company_id")
     with store.engine.connect() as connection:
         _scope(connection, profile_id, company_id)
         events = _events(connection, profile_id, company_id)
@@ -173,8 +180,8 @@ def get_company_save(store, profile_id, company_id):
 def set_company_save(store, profile_id, company_id, *, profile_version, job_id,
                      posting_id, candidate_id, request_id, saved):
     """Write one transition; a replay returns its original receipt, not live GET state."""
-    profile_id = _required(profile_id, "profile_id")
-    company_id = _required(company_id, "company_id")
+    profile_id = _scope_id(profile_id, "profile_id")
+    company_id = _scope_id(company_id, "company_id")
     profile_version = _required(profile_version, "profile_version")
     job_id = _required(job_id, "job_id")
     posting_id = _required(posting_id, "posting_id")
