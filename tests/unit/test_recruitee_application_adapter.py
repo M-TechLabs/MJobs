@@ -1,7 +1,9 @@
+import json
 import unittest
 from unittest.mock import patch
 
 from services.applications.adapters.recruitee import RecruiteeApplicationAdapter
+from services.applications.form_review_providers import analyze_application_form
 from workers.operations import (
     OperationCancelled, OperationControlUnavailable, OperationTimedOut,
 )
@@ -87,6 +89,62 @@ class RecruiteeApplicationAdapterTests(unittest.TestCase):
         ):
             with self.subTest(analysis=analysis):
                 self.assertTrue(self.adapter.requires_human_review(analysis))
+
+    def test_normal_review_function_projects_recruitee_html_without_authorizing_actions(self):
+        route = "https://example.recruitee.com/o/software-engineer"
+        contact_html = """<form>
+          <label for="first_name">First Name</label>
+          <input id="first_name" name="first_name" value="SYNTHETIC_RECRUITEE_NAME">
+          <label for="email">Email address</label>
+          <input id="email" name="email" type="email" value="synthetic@example.invalid">
+        </form>"""
+        custom_html = """<form>
+          <label for="question_1">What should we know about you?</label>
+          <textarea id="question_1" name="question_1">SYNTHETIC_RECRUITEE_ANSWER</textarea>
+        </form>"""
+        challenged_html = """<form>
+          <div class="cf-turnstile">SYNTHETIC_RECRUITEE_CHALLENGE</div>
+          <label for="email">Email address</label>
+          <input id="email" name="email" type="email">
+        </form>"""
+
+        # The public review entry point normalizes routes and analyzes supplied
+        # markup locally; these guards make any accidental network use fail.
+        with patch("socket.create_connection", side_effect=AssertionError("network forbidden")), \
+                patch("socket.socket", side_effect=AssertionError("network forbidden")):
+            contact = analyze_application_form("recruitee", contact_html, route_url=route)
+            wrong_provider = analyze_application_form("lever", contact_html, route_url=route)
+            blocked_route = analyze_application_form(
+                "recruitee", contact_html, route_url=route.replace("https://", "http://", 1),
+            )
+            custom = analyze_application_form("recruitee", custom_html, route_url=route)
+            challenged = analyze_application_form("recruitee", challenged_html, route_url=route)
+
+        self.assertEqual(contact["status"], "ANALYZED")
+        self.assertIsNone(contact["reason"])
+        self.assertEqual(
+            [field["name"] for field in contact["fields"]], ["first_name", "email"],
+        )
+        self.assertTrue(all(field["review_reason"] is None for field in contact["fields"]))
+        self.assertEqual(wrong_provider, {
+            "status": "REVIEW_REQUIRED", "reason": "ROUTE_UNSUPPORTED", "fields": [],
+        })
+        self.assertEqual(blocked_route, {
+            "status": "REVIEW_REQUIRED", "reason": "ROUTE_UNSUPPORTED", "fields": [],
+        })
+        self.assertEqual(custom["status"], "REVIEW_REQUIRED")
+        self.assertEqual(custom["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(custom["fields"][0]["review_reason"], "UNKNOWN_QUESTION")
+        self.assertEqual(challenged, {
+            "status": "REVIEW_REQUIRED", "reason": "CHALLENGE_PROTECTED", "fields": [],
+        })
+        serialized = json.dumps([contact, custom, challenged])
+        for private_value in (
+                "SYNTHETIC_RECRUITEE_NAME", "synthetic@example.invalid",
+                "SYNTHETIC_RECRUITEE_ANSWER", "SYNTHETIC_RECRUITEE_CHALLENGE"):
+            self.assertNotIn(private_value, serialized)
+        self.assertNotIn("submission", contact)
+        self.assertNotIn("confirmation", contact)
 
     @patch("services.applications.adapters.greenhouse.analyze_form_page")
     def test_page_analysis_uses_shared_value_free_analyzer(self, analyzer):
