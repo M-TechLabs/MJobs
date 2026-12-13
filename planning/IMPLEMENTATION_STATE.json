@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "Jobs paging, source controls, and worker receipts verified locally",
+  "current_milestone": "20261213-deliverables-and-start-execution-local-proof",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3509,12 +3509,54 @@
         "git_commit": "b69c44fbdbd5ff38f92592cdd2df1a283826dc79",
         "evidence_path": "docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json"
       }
+    },
+    {
+      "milestone_id": "20261213-deliverables-and-start-execution-local-proof",
+      "current_phase": "MJobs protected delivery and issue acceptance",
+      "completed_steps": [
+        "Recorded the workspace inspection and the 70 required deliverables.",
+        "Verified current protected implementation for employer context and the explicit Activity diagnostic.",
+        "Ran the owned local mock journey and confirmed the Windows profile readmission blocker."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json",
+        "docs/evidence/2026-12-13-mj-req-294-deliverable-crosswalk.json",
+        "docs/evidence/2026-12-13-mj-req-300-start-execution-evidence.json"
+      ],
+      "files_modified": [
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/PR_QUEUE.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md"
+      ],
+      "tests_completed": [
+        "Five companion integration tests passed on 6bf46c44. The sixth mounted test reached the validated dry run and then failed on browser profile readmission."
+      ],
+      "tests_remaining": [
+        "Mounted confirmation and recovery in this Windows workflow, Docker Compose deployment validation, and hosted end-to-end CI."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [
+        "The next owned mock operation stopped before browser steps with BROWSER_PROFILE_UNSAFE on 6bf46c44."
+      ],
+      "known_limitations": [
+        "MJ-REQ-294 and MJ-REQ-300 remain PARTIAL. This checkpoint is locally executed synthetic evidence."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "416cf082700149acd316fe9d7866635a0c0e3a89",
+        "evidence_path": "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json"
+      },
+      "timestamp": "2026-12-13T23:19:42Z"
     }
   ],
   "current_phase": "MJobs protected delivery and issue acceptance",
   "last_safe_checkpoint": {
-    "git_commit": "b69c44fbdbd5ff38f92592cdd2df1a283826dc79",
-    "evidence_path": "docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json"
+    "git_commit": "416cf082700149acd316fe9d7866635a0c0e3a89",
+    "evidence_path": "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",

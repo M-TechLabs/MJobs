@@ -1,0 +1,95 @@
+{
+  "requirement_id": "MJ-REQ-300",
+  "issue": 301,
+  "title": "Start Execution",
+  "result": "PARTIAL",
+  "recorded_at": "2026-12-13T21:51:28Z",
+  "scope": "Historical execution evidence and current workspace inspection only; no product code, canonical acceptance, queue, or journal edits.",
+  "inspection": {
+    "workspace": {
+      "result": "PASS",
+      "finding": "The assigned checkout is an existing MJobs Git repository with application, tests, planning, and evidence directories.",
+      "evidence": ["AGENTS.md", "docs/REPO_MAP.md", "apps", "tests", "planning"]
+    },
+    "architecture": {
+      "result": "PASS",
+      "finding": "React/TypeScript web app and FastAPI API share domain and SQLAlchemy persistence packages; discovery, company discovery, ATS detection, matching, applications, workers, and migrations are separate areas.",
+      "evidence": ["docs/REPO_MAP.md", "README.md", "apps/api/AREA.md", "packages/persistence", "services/discovery", "services/company_discovery", "services/ats_detection", "services/applications", "workers", "migrations"]
+    },
+    "git_change_state": {
+      "result": "PASS",
+      "finding": "The assigned worktree is clean and checked out at its exact authorized base; no staged, unstaged, or untracked changes were present before this evidence file.",
+      "base_sha": "35563ea3b456fc6bdcc7dff5f25a230b3892467d",
+      "head_before_evidence": "35563ea3b456fc6bdcc7dff5f25a230b3892467d",
+      "branch": "MulattoTech/mjobs-301-start-evidence-35563-fleet20",
+      "evidence": ["git status --short --branch", "git rev-parse HEAD", "python -m tools.agent_context bootstrap --task MJ-REQ-300"]
+    },
+    "persistence": {
+      "result": "PASS",
+      "finding": "Durable application state uses PostgreSQL through SQLAlchemy/Alembic; Redis backs queued work. The UI is not the durable workflow authority.",
+      "evidence": ["docs/REPO_MAP.md", "docs/ARCHITECTURE.md", "packages/persistence", "migrations", "compose.yml"]
+    },
+    "frontend_backend_technology": {
+      "result": "PASS",
+      "finding": "The frontend is React with TypeScript/Vite; the API is FastAPI with Pydantic on Python 3.12+.",
+      "evidence": ["apps/web/package.json", "apps/web", "apps/api", "pyproject.toml", "README.md"]
+    },
+    "tests": {
+      "result": "PASS",
+      "finding": "Current test suites include unit, integration, browser, fixture, and CI coverage; 1,433 files are present under tests in this checkout.",
+      "execution": "NOT_RUN",
+      "evidence": ["tests/unit", "tests/integration", "tests/browser", "tests/fixtures", "tests/ci"]
+    },
+    "deployment": {
+      "result": "PASS",
+      "finding": "The documented local startup is Start-MJobs.ps1; compose.yml defines the service topology and infra/docker/Dockerfile builds the runtime image.",
+      "execution": "NOT_RUN",
+      "evidence": ["README.md", "docs/USER_TESTING.md", "Start-MJobs.ps1", "compose.yml", "infra/docker/Dockerfile"]
+    },
+    "useful_partial_source_application_code": {
+      "result": "PASS",
+      "finding": "Substantial source adapters, employer-source discovery, ATS detection, and application adapters already exist; this task did not reimplement them.",
+      "evidence": ["services/discovery/sources", "services/company_discovery", "services/ats_detection", "services/applications/adapters", "services/applications/mock_adapter.py"]
+    }
+  },
+  "journal": {
+    "result": "PARTIAL",
+    "finding": "The repository already has machine-readable planning/IMPLEMENTATION_STATE.json and planning/SESSION_HANDOFF.md, and historical milestone records exist. No issue-specific MJ-REQ-300 execution entry was found in the implementation state or handoff. The assigned ownership excludes both shared files, so this worker records evidence here only.",
+    "evidence": ["planning/IMPLEMENTATION_STATE.json", "planning/SESSION_HANDOFF.md", "docs/evidence/2026-09-30-implementation-progress-entry.json"]
+  },
+  "first_independently_verified_coherent_implementation": {
+    "result": "PASS",
+    "scope": "First independently verified connected local user-testing workflow located in the historical repository record; not a claim that the complete original product specification was satisfied.",
+    "pull_request": "https://github.com/MulattoTech/MJobs/pull/370",
+    "merged_at": "2026-09-30T19:59:03Z",
+    "merge_sha": "8ee6b0a7578ab4c8a46f1bac2c707a88048473ab",
+    "independent_verification": "docs/evidence/2026-09-30-mvp-independent-verification.json records a PASS for live localhost identity/readiness/document/source verification, a mock application/operation readback, four documents, and 20 Greenhouse jobs.",
+    "protected_execution": "docs/evidence/2026-09-30-ci-370.json records 67 Python tests, catalogue validation, frontend checks, Compose startup, connected Chromium, mock workflow, and outage/restart recovery on the PR candidate. Local Docker was blocked at that time; hosted execution covered those CI checks.",
+    "limitations": ["The evidence is historical and refers to the 2026-09-30 candidate, not the current HEAD.", "The PR explicitly records full-spec and release readiness as PARTIAL; real external application submission remained disabled."]
+  },
+  "current_execution_checkpoint": {
+    "milestone_id": "20261213-deliverables-and-start-execution-local-proof",
+    "evidence": "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json",
+    "finding": "The current journal connects protected implementation to the local mock journey results and its exact remaining blocker. Full deployment and runtime acceptance remain partial."
+  },
+  "worker_scope_contract_gaps": [
+    "The requirement index remains NOT_RUN for MJ-REQ-300; this evidence does not change canonical acceptance.",
+    "No issue-specific journal entry exists. Creating one requires the shared journal owner; this worker is restricted from editing it.",
+    "This read-only inspection did not select and execute a new product vertical slice, run the application, validate Docker, or run the full local mock end-to-end workflow; those checks are NOT_RUN in this task.",
+    "The broad original issue includes real-provider, career-site discovery, ATS, matching, document, application, persistence, and recovery ambitions beyond the historical MVP; this record does not claim those as complete under MJ-REQ-300."
+  ],
+  "ownership_reconciliation": {
+    "open_issue": "https://github.com/MulattoTech/MJobs/issues/301",
+    "matching_open_pull_requests": [],
+    "matching_open_issues": [301],
+    "canonical_queue_overlap": "planning/PR_QUEUE.json lists MJ-PR-147 (QUEUED; branch codex/mj-pr-147-delivery-control), whose requirement set includes MJ-REQ-300. The branch has no registered worktree and no matching open PR was found. Preserve that umbrella queue entry; coordinate before any shared queue/journal or broader delivery-control changes.",
+    "edit_boundary": "Only this uniquely named evidence file is added."
+  },
+  "verification": {
+    "synthetic_evidence_shape": "PASS",
+    "synthetic_negative_controls": "PASS",
+    "commands": ["Inline Python validation of required inspection keys, historical SHA/PR evidence, and PARTIAL status; mutated evidence missing an inspection key and with a false PASS were rejected."],
+    "product_tests": "NOT_RUN",
+    "hosted_checks": "NOT_RUN_BY_WORKER_SCOPE"
+  }
+}

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T20:53:22Z",
+  "timestamp": "2026-12-13T23:19:42Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -3828,9 +3828,12 @@
     },
     {
       "requirement_id": "MJ-REQ-294",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-294-deliverable-crosswalk.json",
+        "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json"
+      ],
+      "note": "The 70-deliverable crosswalk is recorded. The local mounted workflow reached a validated dry run and then stopped on Windows browser-profile readmission. Complete end-to-end Compose and CI evidence remains open.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
@@ -3899,9 +3902,12 @@
     },
     {
       "requirement_id": "MJ-REQ-300",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-300-start-execution-evidence.json",
+        "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json"
+      ],
+      "note": "Workspace inspection, protected implementation and local verification are linked in the implementation journal. Full deployment, live-provider execution and the mounted confirmation remainder stay open.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
