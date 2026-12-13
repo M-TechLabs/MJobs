@@ -124,6 +124,99 @@ class AIUsageAggregateTests(unittest.TestCase):
         self.assertEqual(result["prompt_tokens"], expected_prompt_tokens)
         self.assertEqual(result["token_provenance"], "COMPLETE")
 
+    def test_budget_gates_expose_only_canonical_ceilings_without_cross_profile_signal(self):
+        import services.ai.telemetry as ai_telemetry
+
+        with patch.dict(os.environ, {
+            "MJOBS_AI_TASK_BUDGETS_USD": '{"job_scoring": 1.0, "private-unknown": 9.0}',
+            "MJOBS_AI_PROVIDER_BUDGETS_USD": (
+                '{"openai-compatible": 0.5, "azure": 2.5, "azure-openai": 1.5, "hidden-vendor": 4.0}'
+            ),
+            "MJOBS_AI_BUDGET_WARNING_THRESHOLD": "0.5",
+        }, clear=False), patch.object(ai_telemetry, "_DEFAULT_ENGINE", None):
+            before_other = self.h.client.get("/profiles/other/ai-cost-plan/usage").json()
+            self._complete_run()
+            engine = ai_telemetry.get_default_telemetry_engine()
+            engine.record_attempt(
+                task="job_scoring",
+                provider="openai-compatible",
+                model="gpt-4o",
+                latency_ms=5,
+                status="SUCCESS",
+                prompt_tokens=200_000,
+                completion_tokens=0,
+            )
+            fixture_usage = self.h.client.get("/profiles/fixture/ai-cost-plan/usage").json()
+            other_usage = self.h.client.get("/profiles/other/ai-cost-plan/usage").json()
+
+        self.assertEqual(before_other["budget_gates"], other_usage["budget_gates"])
+        self.assertEqual(fixture_usage["budget_gates"], other_usage["budget_gates"])
+        for payload in (fixture_usage, other_usage):
+            gates = payload["budget_gates"]
+            self.assertEqual(gates["status"], "AVAILABLE")
+            self.assertEqual(gates["warning_threshold_ratio"], 0.5)
+            self.assertEqual(gates["enforcement_scope"], "PROCESS_LOCAL_ONLY")
+            self.assertFalse(gates["shared_admission_enabled"])
+            self.assertEqual(gates["task_ceilings"], [{
+                "task": "job_scoring",
+                "ceiling_usd": 1.0,
+                "warning_gate_usd": 0.5,
+            }])
+            self.assertEqual(gates["provider_ceilings"], [
+                {
+                    "provider": "openai-compatible",
+                    "ceiling_usd": 0.5,
+                    "warning_gate_usd": 0.25,
+                },
+                {
+                    "provider": "azure-openai",
+                    "ceiling_usd": 1.5,
+                    "warning_gate_usd": 0.75,
+                },
+            ])
+            dumped = json.dumps(gates)
+            self.assertNotIn("private-unknown", dumped)
+            self.assertNotIn("hidden-vendor", dumped)
+            self.assertNotIn('"azure"', dumped)
+            self.assertNotIn("warning_triggered", dumped)
+            self.assertNotIn("budget_spend_usd", dumped)
+            self.assertNotIn("total_cost_usd", dumped)
+        self.assertEqual(fixture_usage["run_count"], 1)
+        self.assertEqual(other_usage["run_count"], 0)
+        self.assertEqual(other_usage["attempt_count"], 0)
+        self.assertEqual(other_usage["sent_attempt_count"], 0)
+        self.assertIsNone(other_usage["estimated_cost_usd"])
+        self.assertEqual(other_usage["providers"], [])
+
+    def test_alias_only_provider_ceiling_is_omitted_without_implying_enforcement(self):
+        import services.ai.telemetry as ai_telemetry
+
+        with patch.dict(os.environ, {
+            "MJOBS_AI_PROVIDER_BUDGETS_USD": '{"azure": 2.5}',
+        }, clear=False), patch.object(ai_telemetry, "_DEFAULT_ENGINE", None):
+            payload = self.h.client.get("/profiles/fixture/ai-cost-plan/usage").json()
+
+        gates = payload["budget_gates"]
+        self.assertEqual(gates["status"], "AVAILABLE")
+        self.assertEqual(gates["provider_ceilings"], [])
+        self.assertNotIn("azure", json.dumps(gates))
+
+    def test_invalid_telemetry_budget_config_degrades_gates_safely(self):
+        import services.ai.telemetry as ai_telemetry
+
+        with patch.dict(os.environ, {
+            "MJOBS_AI_TASK_BUDGETS_USD": "not-json-secret-sentinel",
+        }, clear=False), patch.object(ai_telemetry, "_DEFAULT_ENGINE", None):
+            response = self.h.client.get("/profiles/fixture/ai-cost-plan/usage")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["budget_gates"]["status"], "UNAVAILABLE")
+        self.assertEqual(payload["budget_gates"]["enforcement_scope"], "UNAVAILABLE")
+        self.assertEqual(payload["budget_gates"]["task_ceilings"], [])
+        self.assertEqual(payload["budget_gates"]["provider_ceilings"], [])
+        self.assertNotIn("not-json-secret-sentinel", json.dumps(payload))
+
 
 if __name__ == "__main__":
     unittest.main()
