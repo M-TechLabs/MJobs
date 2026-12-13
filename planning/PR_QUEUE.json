@@ -1776,7 +1776,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-041-application-automation",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting."
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-151 authored scope verified in protected PR #1324. Evidence docs/evidence/2026-12-13-mj-req-151-configurable-application-limits.json. Other queue requirements retain their own status."
     },
     {
       "id": "MJ-PR-042",

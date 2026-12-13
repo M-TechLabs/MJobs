@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T12:53:15Z",
+  "requirement_id": "MJ-REQ-151",
+  "issue": 152,
+  "result": "PASS",
+  "source_pr": 1324,
+  "tested": {
+    "revision": "20a115f1901c38afd66ead2480ae5fd8517fcfe4",
+    "protected_revision": "39bb3dc111c4f4987870964162ce498bc067a3b7",
+    "tree": "01529b881c15ee31e6190dfc7e84946096a84570",
+    "runs": [
+      {
+        "command": "python -m pytest -q tests/unit/test_submission_limit_configuration.py -k 'not test_compose_forwards_same_caps_to_api_and_all_workers'",
+        "tests": 94,
+        "subtests": 0,
+        "junit_sha256": "798D0F3E20DD11CDDE1A7CE75F084886777F2F3D2A526EF9E512C73A9EFCCFA4"
+      },
+      {
+        "command": "python -m pytest -q tests/integration/test_configured_submission_limits.py::ConfiguredSubmissionLimitTests",
+        "tests": 18,
+        "subtests": 13,
+        "junit_sha256": "5C5C3A6B275ADE78C2C3C8C01F428488F2A8F556E6BCEF7FD53468BDBF8ED811"
+      }
+    ],
+    "source_sha256": {
+      "apps/api/runtime_routes.py": "8106C95D109902C538C4DF20EF843F74B9F6572CEB3927678BF489664ACF6174",
+      "compose.yml": "AE235148648C66C911D616EF2B472A86844ABF27A25DFCD84F3F03779A5C054E",
+      "packages/domain/safety.py": "DE573D2F9A394B54CC93304A44165E78A92D8856DE605379F0108E5EC159481C",
+      "services/applications/configuration.py": "F6A12FFCB78689BE035F61AE7309E5262FECCC906BA6C2589EA7054824B0FB4E",
+      "services/applications/submission_admission.py": "C55AD1E48ACC76B11D9A59E5595075CA7CA2552CF31ADEACAB9A74F7A1045C14",
+      "tests/integration/test_configured_submission_limits.py": "052C5414F667ED008B0233185DABE41C2C7DA3662B62801898B5F48275ECF2B0",
+      "tests/unit/test_submission_limit_configuration.py": "530CC6B4E15D6002449542E3AACD102EEB372D143396AA877127140D3C40BC28"
+    },
+    "protected_tree": "a087614dd5800b7ad5d3ad0a9b0c661f0ded979e",
+    "verified_non_executable_differences": [
+      "docs/PROGRESS_CARD.json",
+      "docs/PROGRESS_CARD.svg",
+      "docs/PROGRESS_DASHBOARD.md",
+      "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json",
+      "planning/CAPABILITY_MATRIX.json",
+      "planning/IMPLEMENTATION_STATE.json",
+      "planning/PR_QUEUE.json"
+    ]
+  },
+  "criteria": [
+    "All five thresholds can be configured with conservative defaults: 3 per hour, 10 per day, 1 per company per day, 2 routes per canonical job, and minimum match score 80.",
+    "Distinct route reservations are counted across profiles on the same canonical job. Aliases count once, dry runs are excluded, and simultaneous attempts at cap one create one durable reservation.",
+    "The existing rolling hour/day/company limits and saved match-score guard still block guarded mock admission where configured, while external submission stays off."
+  ],
+  "review": "Independent local source review verified the admission lock order, receipt scope, canonical-job concurrency, and conservative legacy handling. The final test-only corrections supply consistent synthetic profile and route evidence.",
+  "scope": "Configured local policy and guarded fictional admission verified on SQLite. Static YAML verified setup propagation. Four Docker Compose CLI cases were deselected. PostgreSQL, hosted CI, live submissions and production deployment were untested.",
+  "additional_verification": {
+    "static_compose": "Parsed the YAML and shared env anchor without Docker. The route cap forwards with a default of two to API, worker, scheduler, source worker, company-discovery worker, AI worker and document worker.",
+    "excluded_unit_cases": 4,
+    "environment": "Windows, Python 3.12.10, temporary SQLite and fake-transport fixture.",
+    "retained_first_failure_sha256": "18917DF78EACFBBE16A917FAF1E2A3DD970E0A2448A6C2C4EADDE27296D23898",
+    "retained_intermediate_failure_sha256": "4ADB26423F2496A1192CEA04338EF1BAEF3167E3BEAC69C508C916F4D9E5DD78"
+  }
+}
