@@ -69,6 +69,66 @@ def _posting(identifier, title):
     })
 
 
+def start_loopback_collection_fixture(cleanup):
+    """Serve bounded synthetic loopback JSON-LD pages and track exact GET counts."""
+    state = {"requests": {}, "root": b"", "next": b"", "redirect": None}
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            state["requests"][self.path] = state["requests"].get(self.path, 0) + 1
+            if self.path == "/" and state["redirect"]:
+                status, body, content_type = 302, b"", "text/html"
+            elif self.path == "/":
+                status, body, content_type = 200, state["root"], "text/html; charset=utf-8"
+            elif self.path == "/next":
+                status, body, content_type = 200, state["next"], "text/html; charset=utf-8"
+            elif self.path == "/pixel":
+                status, body, content_type = 200, b"fixture pixel", "image/png"
+            else:
+                status, body, content_type = 404, b"not found", "text/plain"
+            self.send_response(status)
+            if self.path == "/" and state["redirect"]:
+                self.send_header("Location", state["redirect"])
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, _format, *_args):
+            pass
+
+    _server, _thread, origin = _start_loopback_fixture(cleanup, _Handler)
+    return state, origin
+
+
+def build_jsonld_posting_html(
+    identifier,
+    origin,
+    *,
+    title="Synthetic Systems Administrator",
+    next_href=None,
+    include_pixel=False,
+    mutate_json_ld=False,
+):
+    """Build synthetic JobPosting HTML bound to the given loopback origin."""
+    posting = json.loads(_posting(identifier, title))
+    posting["url"] = f"{origin}/jobs/{identifier}"
+    html = [
+        "<html><body>",
+        f"<script type='application/ld+json'>{json.dumps(posting)}</script>",
+    ]
+    if mutate_json_ld:
+        html.append(
+            "<script>document.querySelector('script[type=\"application/ld+json\"]').textContent='[]';</script>"
+        )
+    if include_pixel:
+        html.append("<img src='/pixel' alt='fixture'>")
+    if next_href is not None:
+        html.append(f"<a rel='next' href='{next_href}'>Next</a>")
+    html.append("</body></html>")
+    return "".join(html).encode("utf-8")
+
+
 class LoopbackFixtureLifecycleTests(unittest.TestCase):
     class _Server:
         server_address = ("127.0.0.1", 12345)
@@ -788,54 +848,8 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         "set MJOBS_BROWSER_BUDGET_403_LIVE=1 only in a coordinated Chromium slot",
     )
     def test_opt_in_real_playwright_default_registry_loopback_discovery(self):
-        def start_fixture_server(cleanup):
-            state = {"requests": {}, "root": b"", "next": b"", "redirect": None}
-
-            class _Handler(BaseHTTPRequestHandler):
-                def do_GET(self):
-                    state["requests"][self.path] = state["requests"].get(self.path, 0) + 1
-                    if self.path == "/" and state["redirect"]:
-                        status, body, content_type = 302, b"", "text/html"
-                    elif self.path == "/":
-                        status, body, content_type = 200, state["root"], "text/html; charset=utf-8"
-                    elif self.path == "/next":
-                        status, body, content_type = 200, state["next"], "text/html; charset=utf-8"
-                    elif self.path == "/pixel":
-                        status, body, content_type = 200, b"fixture pixel", "image/png"
-                    else:
-                        status, body, content_type = 404, b"not found", "text/plain"
-                    self.send_response(status)
-                    if self.path == "/" and state["redirect"]:
-                        self.send_header("Location", state["redirect"])
-                    self.send_header("Content-Type", content_type)
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
-
-                def log_message(self, _format, *_args):
-                    pass
-
-            _server, _thread, origin = _start_loopback_fixture(cleanup, _Handler)
-            return state, origin
-
-        def posting_html(identifier, origin, *, next_href=None, include_pixel=False,
-                         mutate_json_ld=False):
-            posting = json.loads(_posting(
-                identifier, "Synthetic Systems Administrator",
-            ))
-            posting["url"] = f"{origin}/jobs/{identifier}"
-            html = ["<html><body>",
-                    f"<script type='application/ld+json'>{json.dumps(posting)}</script>"]
-            if mutate_json_ld:
-                html.append(
-                    "<script>document.querySelector('script[type=\"application/ld+json\"]').textContent='[]';</script>"
-                )
-            if include_pixel:
-                html.append("<img src='/pixel' alt='fixture'>")
-            if next_href is not None:
-                html.append(f"<a rel='next' href='{next_href}'>Next</a>")
-            html.append("</body></html>")
-            return "".join(html).encode("utf-8")
+        start_fixture_server = start_loopback_collection_fixture
+        posting_html = build_jsonld_posting_html
 
         def run_default_registry_case(tenant, origin, *, expected_count,
                                       expected_tail, max_pages=1):
