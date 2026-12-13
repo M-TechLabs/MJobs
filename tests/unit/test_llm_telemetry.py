@@ -307,6 +307,96 @@ class LLMTelemetryUnitTests(unittest.TestCase):
             with engine.acquire_slot("openai", "resume_tailoring"):
                 pass
 
+    def test_budget_gates_project_only_canonical_names_without_spend_or_warning_bits(self):
+        engine = LLMTelemetryEngine(
+            budget_ceiling_usd=None,
+            budget_warning_threshold=0.5,
+            task_budget_ceilings_usd={"job_scoring": 1.0, "custom-secret-task": 2.0},
+            provider_budget_ceilings_usd={
+                "openai-compatible": 0.5,
+                "azure": 4.0,
+                "azure-openai": 1.5,
+                "custom-vendor": 3.0,
+            },
+        )
+        engine.record_attempt(
+            task="job_scoring",
+            provider="openai-compatible",
+            model="gpt-4o",
+            latency_ms=10,
+            status="SUCCESS",
+            prompt_tokens=200_000,
+            completion_tokens=0,
+        )
+
+        gates = engine.get_budget_gates()
+        self.assertEqual(gates["status"], "AVAILABLE")
+        self.assertEqual(gates["warning_threshold_ratio"], 0.5)
+        self.assertEqual(gates["enforcement_scope"], "PROCESS_LOCAL_ONLY")
+        self.assertFalse(gates["shared_admission_enabled"])
+        self.assertEqual(gates["task_ceilings"], [{
+            "task": "job_scoring",
+            "ceiling_usd": 1.0,
+            "warning_gate_usd": 0.5,
+        }])
+        self.assertEqual(gates["provider_ceilings"], [
+            {
+                "provider": "openai-compatible",
+                "ceiling_usd": 0.5,
+                "warning_gate_usd": 0.25,
+            },
+            {
+                "provider": "azure-openai",
+                "ceiling_usd": 1.5,
+                "warning_gate_usd": 0.75,
+            },
+        ])
+        serialized = repr(gates)
+        self.assertNotIn("custom-secret-task", serialized)
+        self.assertNotIn("custom-vendor", serialized)
+        self.assertNotIn("'provider': 'azure'", serialized)
+        self.assertNotIn("process_local_warning_triggered", serialized)
+        self.assertNotIn("warning_triggered", serialized)
+        self.assertNotIn("budget_spend_usd", serialized)
+        self.assertNotIn("total_cost_usd", serialized)
+
+        alias_only = LLMTelemetryEngine(
+            budget_ceiling_usd=None,
+            provider_budget_ceilings_usd={"azure": 2.5},
+        )
+        self.assertEqual(alias_only.get_budget_gates()["provider_ceilings"], [])
+
+    def test_budget_gates_distinguish_shared_admission_and_invalid_threshold(self):
+        shared_only = LLMTelemetryEngine(
+            budget_ceiling_usd=None,
+            shared_admission_required=True,
+        )
+        self.assertEqual(
+            shared_only.get_budget_gates()["enforcement_scope"],
+            "SHARED_CONCURRENCY_AND_RATE_ONLY",
+        )
+
+        shared_with_local_cap = LLMTelemetryEngine(
+            budget_ceiling_usd=None,
+            task_budget_ceilings_usd={"job_scoring": 1.0},
+            shared_admission_required=True,
+        )
+        self.assertEqual(
+            shared_with_local_cap.get_budget_gates()["enforcement_scope"],
+            "SHARED_ADMISSION_BLOCKS_LOCAL_BUDGETS",
+        )
+
+        invalid_threshold = LLMTelemetryEngine(
+            budget_ceiling_usd=None,
+            budget_warning_threshold=float("nan"),
+            task_budget_ceilings_usd={"job_scoring": 1.0},
+        )
+        gates = invalid_threshold.get_budget_gates()
+        self.assertEqual(gates["status"], "UNAVAILABLE")
+        self.assertEqual(gates["enforcement_scope"], "UNAVAILABLE")
+        self.assertEqual(gates["task_ceilings"], [])
+        self.assertEqual(gates["provider_ceilings"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

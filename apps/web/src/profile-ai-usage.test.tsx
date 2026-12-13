@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { getByRole, queryByRole } from '@testing-library/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ProfileAIEvaluationUsage, type ProfileAIUsage } from './profile-ai-usage';
+import { ProfileAIEvaluationUsage, type AIBudgetGates, type ProfileAIUsage } from './profile-ai-usage';
 
 const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
 vi.mock('./api', () => ({ api: apiMock }));
@@ -113,5 +113,83 @@ describe('profile AI usage aggregate', () => {
     await render('profile-b', 1);
     expect(getByRole(container, 'alert').textContent).toContain('Profile AI usage is unavailable');
     expect(container.textContent).not.toContain('Completed evaluation runs: 500');
+  });
+
+  it('renders canonical task/provider ceilings and warning gates with honest scope labels', async () => {
+    const budgetGates: AIBudgetGates = {
+      status: 'AVAILABLE',
+      warning_threshold_ratio: 0.8,
+      enforcement_scope: 'PROCESS_LOCAL_ONLY',
+      shared_admission_enabled: false,
+      task_ceilings: [{
+        task: 'job_scoring',
+        ceiling_usd: 1.25,
+        warning_gate_usd: 1.0,
+      }],
+      provider_ceilings: [{
+        provider: 'openai-compatible',
+        ceiling_usd: 0.75,
+        warning_gate_usd: 0.6,
+      }],
+    };
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a', { budget_gates: budgetGates }));
+    await render('profile-a');
+
+    const gatesSection = getByRole(container, 'region', { name: 'Configured AI budget warning gates' });
+    expect(gatesSection.textContent).toContain('Process-local only');
+    expect(gatesSection.textContent).toContain('not a shared cross-worker ledger');
+    expect(gatesSection.textContent).toContain('job_scoring: ceiling $1.25 · warning gate (80%) $1.00');
+    expect(gatesSection.textContent).toContain('openai-compatible: ceiling $0.75 · warning gate (80%) $0.60');
+    expect(gatesSection.textContent).not.toContain('warning reached');
+    expect(gatesSection.textContent).not.toContain('warning not triggered');
+    expect(gatesSection.textContent).toContain("other profiles' spend");
+
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a', {
+      budget_gates: {
+        status: 'AVAILABLE',
+        warning_threshold_ratio: 0.8,
+        enforcement_scope: 'SHARED_ADMISSION_BLOCKS_LOCAL_BUDGETS',
+        shared_admission_enabled: true,
+        task_ceilings: [],
+        provider_ceilings: [],
+      },
+    }));
+    await render('profile-a', 1);
+    expect(getByRole(container, 'region', { name: 'Configured AI budget warning gates' }).textContent)
+      .toContain('local monetary ceilings block admission fail-closed');
+  });
+
+  it('omits alias-only, unknown, and malformed gate rows and treats missing gates as unavailable', async () => {
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a', {
+      budget_gates: {
+        status: 'AVAILABLE',
+        warning_threshold_ratio: 0.75,
+        enforcement_scope: 'SHARED_CONCURRENCY_AND_RATE_ONLY',
+        shared_admission_enabled: true,
+        task_ceilings: [
+          { task: 'unknown_secret_task', ceiling_usd: 5, warning_gate_usd: 3.75 },
+          { task: 'job_scoring', ceiling_usd: Number.NaN, warning_gate_usd: 1 },
+        ],
+        provider_ceilings: [
+          { provider: 'azure', ceiling_usd: 4, warning_gate_usd: 3.0 },
+          { provider: 'private-vendor', ceiling_usd: 10, warning_gate_usd: 7.5 },
+          { provider: 'azure-openai', ceiling_usd: 2, warning_gate_usd: 1.5 },
+        ],
+      },
+    }));
+    await render('profile-a');
+
+    const gatesSection = getByRole(container, 'region', { name: 'Configured AI budget warning gates' });
+    expect(gatesSection.textContent).toContain('Shared admission enforces concurrency and rate across workers only');
+    expect(gatesSection.textContent).not.toContain('unknown_secret_task');
+    expect(gatesSection.textContent).not.toContain('private-vendor');
+    expect(gatesSection.textContent).not.toContain('job_scoring');
+    expect(gatesSection.textContent).not.toContain('azure: ceiling');
+    expect(gatesSection.textContent).toContain('azure-openai: ceiling $2.00 · warning gate (75%) $1.50');
+
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a'));
+    await render('profile-a', 1);
+    expect(getByRole(container, 'region', { name: 'Configured AI budget warning gates' }).textContent)
+      .toContain('Budget warning gates: unavailable.');
   });
 });
