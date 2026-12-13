@@ -1,5 +1,6 @@
 """Documented public GET adapter. No credentials or application submission."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from html import unescape
 import math
 import re
@@ -72,6 +73,8 @@ class Greenhouse:
         self._status_lock = threading.Lock()
         self._request_failed = False
         self.status = "NOT_CHECKED"
+        self._request_client_scope_active = False
+        self._scoped_request_client = None
 
     def set_authoritative_tenant_binding(self, authoritative):
         if type(authoritative) is not bool:
@@ -111,15 +114,49 @@ class Greenhouse:
     def _request_url(self, suffix):
         return HOST + "/v1/boards/" + self.tenant + suffix
 
+    def _new_request_client(self, timeout):
+        return httpx.Client(
+            timeout=timeout,
+            follow_redirects=False,
+            trust_env=False,
+            transport=(self.transport if self.transport is not None
+                       else SourceTransport(self.check)),
+            headers={"User-Agent": "MJobs/0.1 public-read-only", "Accept": "application/json"},
+        )
+
+    @contextmanager
+    def _request_client(self, timeout):
+        """Reuse a scoped inventory client or own a one-request client."""
+        if self._request_client_scope_active:
+            if self._scoped_request_client is None:
+                self._scoped_request_client = self._new_request_client(timeout)
+            yield self._scoped_request_client
+        else:
+            with self._new_request_client(timeout) as client:
+                yield client
+
+    @contextmanager
+    def _request_client_scope(self):
+        """Keep one connection pool for a sequential multi-request operation."""
+        if self._request_client_scope_active:
+            raise RuntimeError("SOURCE_REQUEST_CLIENT_ALREADY_SCOPED")
+        self._request_client_scope_active = True
+        try:
+            yield
+        finally:
+            client = self._scoped_request_client
+            self._scoped_request_client = None
+            self._request_client_scope_active = False
+            if client is not None:
+                client.close()
+
     def _request(self, suffix, params=None):
         self.check()
         remaining_budget = getattr(self.check, "remaining_seconds", None)
         request_timeout = self.request_timeout
         if callable(remaining_budget):
             request_timeout = min(request_timeout, remaining_budget())
-        with httpx.Client(timeout=request_timeout, follow_redirects=False, trust_env=False,
-                          transport=self.transport if self.transport is not None else SourceTransport(self.check),
-                          headers={"User-Agent": "MJobs/0.1 public-read-only", "Accept": "application/json"}) as client:
+        with self._request_client(request_timeout) as client:
             stop_watcher = threading.Event()
             cancellation_errors = []
             active_response = []
