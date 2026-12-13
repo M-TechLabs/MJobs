@@ -36,6 +36,7 @@ const preview: ResumeRewriteReviewPreviewResponse = {
         {type: 'NAMED_CREDENTIAL', value: 'CCNA'},
       ],
       missing: [],
+      added: [],
     },
   }],
 };
@@ -110,7 +111,7 @@ describe('resume rewrite review preview', () => {
     expect(html).not.toMatch(/type="checkbox"[^>]*checked/);
   });
 
-  it('groups DATE, NUMBER, and NAMED_CREDENTIAL audits and only permits acknowledgement when missing is empty', () => {
+  it('groups DATE, NUMBER, and NAMED_CREDENTIAL audits and blocks missing or added indicators', () => {
     const groups = protectedTokenAuditGroups({
       required: [
         {type: 'DATE', value: '2022 through 2025'}, {type: 'NUMBER', value: '250+'},
@@ -118,14 +119,31 @@ describe('resume rewrite review preview', () => {
       ],
       retained: [{type: 'DATE', value: '2022–2025'}, {type: 'NUMBER', value: '250+'}],
       missing: [{type: 'NAMED_CREDENTIAL', value: 'CCNA'}],
+      added: [{type: 'NAMED_CREDENTIAL', value: 'AWS'}],
     });
-    expect(groups.map(group => [group.type, group.missing])).toEqual([
-      ['DATE', []], ['NUMBER', []], ['NAMED_CREDENTIAL', ['CCNA']],
+    expect(groups.map(group => [group.type, group.missing, group.added])).toEqual([
+      ['DATE', [], []], ['NUMBER', [], []], ['NAMED_CREDENTIAL', ['CCNA'], ['AWS']],
     ]);
     expect(isResumeRewriteAcknowledgementAllowed(preview.rewrites[0])).toBe(true);
     expect(isResumeRewriteAcknowledgementAllowed({...preview.rewrites[0], protected_token_audit: {
       ...preview.rewrites[0].protected_token_audit, missing: [{type: 'DATE', value: '2022 through 2025'}],
     }})).toBe(false);
+    expect(isResumeRewriteAcknowledgementAllowed({...preview.rewrites[0], protected_token_audit: {
+      ...preview.rewrites[0].protected_token_audit, added: [{type: 'NAMED_CREDENTIAL', value: 'AWS'}],
+    }})).toBe(false);
+  });
+
+  it('shows added qualification indicators and disables review acknowledgement', () => {
+    const row = {...preview.rewrites[0], protected_token_audit: {
+      ...preview.rewrites[0].protected_token_audit,
+      added: [{type: 'NAMED_CREDENTIAL' as const, value: 'AWS'}],
+    }};
+    const html = renderToStaticMarkup(<ResumeRewritePreviewRows
+      rows={[row]} facts={[fact]} reviews={{'fact-17': false}} disabled={false} onReviewChange={() => undefined}/>
+    );
+    expect(html).toContain('Added NAMED CREDENTIAL tokens: AWS');
+    expect(html).toContain('The proposal adds a date, number, or named credential indicator');
+    expect(html).toMatch(/type="checkbox"[^>]*disabled/);
   });
 
   it('invalidates scope signatures when source/proposed wording changes and maps stale failures clearly', () => {

@@ -71,6 +71,21 @@ class ResumeTailoringFactTests(unittest.TestCase):
                 else:
                     self.fail("reviewed wording dropped a named credential or issuer")
 
+    def test_reviewed_rewrite_cannot_add_an_unverified_qualification(self):
+        fact = {
+            "fact_id": "experience", "kind": "experience",
+            "text": "Maintained Linux servers for 4 teams in 2022; held AWS Solutions Architect certification.",
+            "verified": True, "user_approved": True, "confidence": 95,
+            "source": "Synthetic verified employment record",
+        }
+        with self.assertRaises(PreparationError) as raised:
+            validate_user_rewrites([fact], ["experience"], [{
+                "fact_id": "experience",
+                "text": "Maintained Linux servers for 4 teams in 2022; held AWS Solutions Architect certification; earned Cisco CCNA.",
+                "reviewed": True,
+            }])
+        self.assertEqual(raised.exception.code, "RESUME_REPHRASE_FACTS_CHANGED")
+
 
 if __name__ == "__main__":
     unittest.main()

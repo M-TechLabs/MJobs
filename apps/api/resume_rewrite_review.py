@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import NoResultFound
 
 from services.documents.errors import PreparationError
-from services.documents.rewrite_review import build_rewrite_review
+from services.documents.rewrite_review import _protected_token_audit, build_rewrite_review
 from services.documents.tailor import target_fingerprint
 
 
@@ -54,7 +54,8 @@ _REWRITE_FIELDS = {
     "proposed_text",
     "protected_token_audit",
 }
-_AUDIT_FIELDS = {"required", "retained", "missing"}
+_AUDIT_FIELDS = {"required", "retained", "missing", "added"}
+_AUDIT_TOKEN_TYPES = {"DATE", "NUMBER", "NAMED_CREDENTIAL"}
 _PUBLIC_ERROR_STATUSES = {
     "RESUME_REWRITE_PROFILE_STALE": 409,
     "RESUME_REWRITE_JOB_STALE": 409,
@@ -131,9 +132,15 @@ def _validate_response(preview: dict, *, profile_id: str, profile_version: str,
             raise HTTPException(500, {"code": "RESUME_REWRITE_PREVIEW_INVALID"})
         for key in _AUDIT_FIELDS:
             if any(type(token) is not dict or set(token) != {"type", "value"}
-                   or type(token["type"]) is not str or type(token["value"]) is not str
+                   or type(token["type"]) is not str or token["type"] not in _AUDIT_TOKEN_TYPES
+                   or type(token["value"]) is not str or not token["value"]
+                   or len(token["value"]) > 256 or token["value"] != token["value"].strip()
+                   or not token["value"].isprintable()
                    for token in row["protected_token_audit"][key]):
                 raise HTTPException(500, {"code": "RESUME_REWRITE_PREVIEW_INVALID"})
+        if row["protected_token_audit"] != _protected_token_audit(
+                row["source_text"], row["proposed_text"]):
+            raise HTTPException(500, {"code": "RESUME_REWRITE_PREVIEW_INVALID"})
     return {field: preview[field] for field in _RESPONSE_FIELDS}
 
 

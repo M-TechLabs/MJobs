@@ -6,6 +6,7 @@ export type ProtectedResumeTokenAudit = {
   required: ProtectedResumeToken[];
   retained: ProtectedResumeToken[];
   missing: ProtectedResumeToken[];
+  added: ProtectedResumeToken[];
 };
 export type ResumeRewriteReviewFact = {
   fact_id: string;
@@ -43,6 +44,7 @@ export type ProtectedResumeTokenGroup = {
   required: string[];
   retained: string[];
   missing: string[];
+  added: string[];
 };
 
 const tokenOrder: ProtectedResumeTokenType[] = ['DATE', 'NUMBER', 'NAMED_CREDENTIAL'];
@@ -60,11 +62,12 @@ export function protectedTokenAuditGroups(audit: ProtectedResumeTokenAudit): Pro
     required: audit.required.filter(token => token.type === type).map(token => token.value),
     retained: audit.retained.filter(token => token.type === type).map(token => token.value),
     missing: audit.missing.filter(token => token.type === type).map(token => token.value),
+    added: audit.added.filter(token => token.type === type).map(token => token.value),
   }));
 }
 
 export function isResumeRewriteAcknowledgementAllowed(row: ResumeRewritePreviewRow): boolean {
-  return row.protected_token_audit.missing.length === 0;
+  return row.protected_token_audit.missing.length === 0 && row.protected_token_audit.added.length === 0;
 }
 
 function eligibleFact(fact: ResumeRewriteReviewFact | undefined): fact is ResumeRewriteReviewFact {
@@ -81,10 +84,11 @@ function isProtectedToken(value: unknown): value is ProtectedResumeToken {
 
 function validateAudit(audit: unknown): audit is ProtectedResumeTokenAudit {
   if (!audit || typeof audit !== 'object') return false;
-  const value = audit as {required?: unknown; retained?: unknown; missing?: unknown};
+  const value = audit as {required?: unknown; retained?: unknown; missing?: unknown; added?: unknown};
   return Array.isArray(value.required) && value.required.every(isProtectedToken)
     && Array.isArray(value.retained) && value.retained.every(isProtectedToken)
-    && Array.isArray(value.missing) && value.missing.every(isProtectedToken);
+    && Array.isArray(value.missing) && value.missing.every(isProtectedToken)
+    && Array.isArray(value.added) && value.added.every(isProtectedToken);
 }
 
 export type ResumeRewritePreviewInput = {
@@ -248,16 +252,18 @@ export function ResumeRewritePreviewRows({rows, facts, reviews, disabled, onRevi
             <p>Required {tokenLabels[group.type]} tokens: {group.required.length ? group.required.join('; ') : 'None'}</p>
             <p>Retained {tokenLabels[group.type]} tokens: {group.retained.length ? group.retained.join('; ') : 'None'}</p>
             <p>Missing {tokenLabels[group.type]} tokens: {group.missing.length ? group.missing.join('; ') : 'None'}</p>
+            <p>Added {tokenLabels[group.type]} tokens: {group.added.length ? group.added.join('; ') : 'None'}</p>
           </section>)}
           {missing && <p role="alert">A protected token is missing. Edit the proposal and preview it again before accepting this rewrite.</p>}
+          {row.protected_token_audit.added.length > 0 && <p role="alert">The proposal adds a date, number, or named credential indicator that is absent from the approved source. Remove unsupported claims and preview again.</p>}
         </section>
         <label>
           <input id={id} type="checkbox" aria-label={`I reviewed the proposed wording for fact ${row.fact_id}`}
-            checked={reviews[row.fact_id] === true} disabled={disabled || missing}
+            checked={reviews[row.fact_id] === true} disabled={disabled || !isResumeRewriteAcknowledgementAllowed(row)}
             onChange={event => onReviewChange(row.fact_id, event.target.checked)}/>
           I reviewed this proposed wording and its source.
         </label>
-        {missing && <p id={`${id}-missing`} role="status">Review acknowledgement is blocked until every required protected token is retained.</p>}
+        {(missing || row.protected_token_audit.added.length > 0) && <p id={`${id}-missing`} role="status">Review acknowledgement is blocked until the proposal preserves source indicators and adds no unsupported ones.</p>}
       </article>;
     })}
   </>;
@@ -340,7 +346,7 @@ export function ResumeRewriteReviewPreview({
     {currentReview && <>
       <ResumeRewritePreviewRows rows={currentReview.response.rewrites} facts={facts}
         reviews={currentReview.reviews} disabled={disabled || loading} onReviewChange={acknowledge}/>
-      <p role="status">{allReviewed ? 'Every rewrite was explicitly reviewed.' : 'Every rewrite needs explicit user review; missing-token rewrites cannot be accepted.'}</p>
+      <p role="status">{allReviewed ? 'Every rewrite was explicitly reviewed.' : 'Every rewrite needs explicit user review; missing or added protected indicators block acceptance.'}</p>
     </>}
   </section>;
 }

@@ -3,12 +3,14 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 
 from apps.api.main import create_app
+from apps.api import resume_rewrite_review as rewrite_api
 from apps.api.resume_rewrite_review import create_resume_rewrite_review_router
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
@@ -151,9 +153,11 @@ class ResumeRewriteReviewApiTests(unittest.TestCase):
             self.SOURCE.encode("utf-8")).hexdigest())
         self.assertEqual(preview["proposed_text"], self.request()["rewrites"][0]["text"])
         audit = preview["protected_token_audit"]
+        self.assertEqual(set(audit), {"required", "retained", "missing", "added"})
         self.assertTrue(audit["required"])
         self.assertTrue(audit["retained"])
         self.assertEqual(audit["missing"], [])
+        self.assertEqual(audit["added"], [])
         self.assertTrue(any(item["type"] == "DATE" for item in audit["required"]))
         self.assertTrue(any(item["type"] == "NUMBER" for item in audit["required"]))
         self.assertTrue(any(item["type"] == "NAMED_CREDENTIAL" for item in audit["required"]))
@@ -170,6 +174,44 @@ class ResumeRewriteReviewApiTests(unittest.TestCase):
         audit = response.json()["rewrites"][0]["protected_token_audit"]
         self.assertTrue(audit["missing"])
         self.assertFalse(audit["retained"])
+        self.assertEqual(self.counts(), before)
+
+    def test_added_qualification_audit_is_typed_and_read_only(self):
+        before = self.counts()
+        before_facts = self.store.profile("fixture")["facts"]
+        response = self.client.post(self.url(), json=self.request(rewrites=[{
+            "fact_id": "experience",
+            "text": "Supported 40 clinics in 2020-2022 and earned Cisco CCNA certification; earned AWS Solutions Architect certification.",
+        }]))
+        self.assertEqual(response.status_code, 200, response.text)
+        audit = response.json()["rewrites"][0]["protected_token_audit"]
+        self.assertEqual(audit["missing"], [])
+        self.assertTrue(audit["added"])
+        self.assertTrue(all(item["type"] in {"DATE", "NUMBER", "NAMED_CREDENTIAL"}
+                            and item["value"] and item["value"].isprintable()
+                            for item in audit["added"]))
+        self.assertIn({"type": "NAMED_CREDENTIAL", "value": "AWS"}, audit["added"])
+        self.assertEqual(self.counts(), before)
+        self.assertEqual(self.store.profile("fixture")["facts"], before_facts)
+
+    def test_malformed_added_audit_is_rejected_without_exposing_builder_data(self):
+        before = self.counts()
+        original = rewrite_api.build_rewrite_review
+        cases = (
+            [{"type": "PRIVATE_TYPE", "value": "private synthetic detail"}],
+            [{"type": "NAMED_CREDENTIAL", "value": "private\nsynthetic detail"}],
+        )
+        for audit in cases:
+            def invalid_builder(*args, **kwargs):
+                preview = original(*args, **kwargs)
+                preview["rewrites"][0]["protected_token_audit"]["added"] = audit
+                return preview
+            with self.subTest(audit=audit), patch.object(
+                    rewrite_api, "build_rewrite_review", side_effect=invalid_builder):
+                response = self.client.post(self.url(), json=self.request())
+            self.assertEqual(response.status_code, 500, response.text)
+            self.assertEqual(response.json(), {"detail": {"code": "RESUME_REWRITE_PREVIEW_INVALID"}})
+            self.assertNotIn("private synthetic detail", response.text)
         self.assertEqual(self.counts(), before)
 
     def test_profile_job_and_source_snapshot_mismatches_fail_without_writes(self):

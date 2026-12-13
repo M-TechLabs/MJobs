@@ -111,6 +111,7 @@ def _protected_token_audit(source_text: str, proposed_text: str) -> dict:
 
     retained = []
     missing = []
+    added = []
     for token in required:
         key = (token["type"], token["value"].casefold()
                if token["type"] in {"DATE", "NUMBER"} else token["value"])
@@ -119,16 +120,21 @@ def _protected_token_audit(source_text: str, proposed_text: str) -> dict:
             retained.append(dict(token))
         else:
             missing.append(dict(token))
-    return {"required": required, "retained": retained, "missing": missing}
+    added.extend(
+        {"type": token_type, "value": value}
+        for (token_type, value), count in available.items()
+        for _ in range(count)
+    )
+    return {"required": required, "retained": retained, "missing": missing, "added": added}
 
 
 def build_rewrite_review(profile, job, selected_fact_ids, rewrites,
                          expected_profile_version, expected_job_fingerprint) -> dict:
     """Preview explicit resume rewrite proposals without saving or preparing output.
 
-    This checks only exact protected-token retention. It makes no semantic
-    equivalence claim; the user must review every proposal and correct any
-    missing dates, numbers, or credential-bearing names before preparation.
+    This checks exact protected-token retention and flags additions. It makes no
+    semantic equivalence claim; the user must review every proposal and correct
+    missing or added dates, numbers, or credential-bearing names before preparation.
     """
     if not isinstance(profile, dict) or type(profile.get("id")) is not str or not profile["id"]:
         _fail("RESUME_REWRITE_PROFILE_STALE", "A current profile snapshot is required")

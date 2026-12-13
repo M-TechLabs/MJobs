@@ -97,6 +97,7 @@ class ResumeRewriteReviewTests(unittest.TestCase):
         audit = row["protected_token_audit"]
         self.assertTrue(audit["required"])
         self.assertEqual(audit["missing"], [])
+        self.assertEqual(audit["added"], [])
         self.assertEqual(audit["retained"], audit["required"])
         self.assertEqual({token["type"] for token in audit["required"]},
                          {"DATE", "NUMBER", "NAMED_CREDENTIAL"})
@@ -123,6 +124,16 @@ class ResumeRewriteReviewTests(unittest.TestCase):
         self.assertEqual(result["semantic_equivalence"], "USER_REVIEW_REQUIRED")
         self.assertEqual(self.profile, original_profile)
         self.assertEqual(self.job, original_job)
+
+    def test_preview_reports_added_unverified_qualification_indicators(self):
+        result = self._build(rewrites=[{
+            "fact_id": "credential-work",
+            "text": "Maintained Cisco CCNA systems for 12 years since January 2021; held AWS Solutions Architect certification.",
+        }])
+        audit = result["rewrites"][0]["protected_token_audit"]
+        self.assertEqual(audit["missing"], [])
+        self.assertIn({"type": "NAMED_CREDENTIAL", "value": "AWS"}, audit["added"])
+        self.assertIn({"type": "NAMED_CREDENTIAL", "value": "Solutions"}, audit["added"])
 
     def test_preview_is_deterministic_and_does_not_mutate_inputs(self):
         original_profile = copy.deepcopy(self.profile)
