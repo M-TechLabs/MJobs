@@ -29,6 +29,18 @@ def _factory(module_name, type_name, *, default_tenant=False, default_rate_limit
     return create
 
 
+def _browser_factory(source, *, transport=None, check=None):
+    # Browser origins are selected only by trusted worker configuration, never
+    # by operation parameters. BrowserCollection rejects an absent configuration.
+    if transport is not None:
+        raise SourceError("SOURCE_TRANSPORT_UNSUPPORTED")
+    from services.discovery.sources.browser import BrowserCollection
+    return BrowserCollection(
+        source.get("tenant"), check=check,
+        request_timeout=source.get("request_timeout", 10),
+    )
+
+
 _BUILTINS = (
     ("lever", _factory("services.discovery.sources.lever", "Lever")),
     ("greenhouse", _factory("services.discovery.sources.greenhouse", "Greenhouse")),
@@ -39,6 +51,7 @@ _BUILTINS = (
     ("remoteok", _factory("services.discovery.sources.remoteok", "RemoteOK", default_tenant=True)),
     ("arbeitnow", _factory("services.discovery.sources.arbeitnow", "Arbeitnow", default_tenant=True)),
     ("usajobs", _factory("services.discovery.sources.usajobs", "USAJobs", default_tenant=True)),
+    ("browser", _browser_factory),
 )
 
 

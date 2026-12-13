@@ -1,0 +1,497 @@
+"""Opt-in, read-only JSON-LD collection through an isolated browser context.
+
+The source tenant is an opaque server-configured key. Its origin must be present
+in ``MJOBS_BROWSER_COLLECTION_ORIGINS``; callers never provide a URL or selector.
+"""
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import re
+import time
+from urllib.parse import urlsplit
+
+from bs4 import BeautifulSoup
+import httpx
+
+from services.discovery.sources.contract import (
+    CollectionStrategy, SearchBatch, SourceCapabilities, SourceCapability,
+    SourceCompany, SourceItem,
+)
+from services.discovery.sources.errors import SourceError
+from services.discovery.sources.http_transport import SourceTransport
+from services.discovery.sources.structured_text import structured_text
+
+
+_TENANT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z", re.ASCII)
+_MAX_CONFIG_BYTES = 8192
+_MAX_PAGES = 100
+MAX_DOCUMENT_BYTES = 2_000_000
+_MAX_JSON_LD_CHARS = 512_000
+_MAX_ITEMS_PER_PAGE = 100
+_MAX_TOTAL_ITEMS = 10_000
+MAX_ROUTED_REQUESTS = 128
+_STREAM_CHUNK_BYTES = 64 * 1024
+
+
+def _origin(value: object) -> str:
+    if not isinstance(value, str) or len(value) > 2048:
+        raise SourceError("BROWSER_ORIGIN_INVALID")
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        raise SourceError("BROWSER_ORIGIN_INVALID") from None
+    if (parsed.scheme not in {"http", "https"} or not host
+            or parsed.username is not None or parsed.password is not None
+            or parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
+        raise SourceError("BROWSER_ORIGIN_INVALID")
+    host = host.rstrip(".").lower()
+    if parsed.scheme == "http":
+        try:
+            loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            loopback = host == "localhost"
+        if not loopback:
+            raise SourceError("BROWSER_ORIGIN_INVALID")
+    authority = f"[{host}]" if ":" in host else host
+    if port is not None and not (
+            (parsed.scheme == "http" and port == 80)
+            or (parsed.scheme == "https" and port == 443)):
+        authority += f":{port}"
+    return f"{parsed.scheme}://{authority}"
+
+
+def _configured_origin(tenant: str) -> str:
+    raw = os.environ.get("MJOBS_BROWSER_COLLECTION_ORIGINS", "")
+    if not raw:
+        raise SourceError("BROWSER_COLLECTION_DISABLED")
+    if len(raw.encode("utf-8", errors="replace")) > _MAX_CONFIG_BYTES:
+        raise SourceError("BROWSER_CONFIGURATION_INVALID")
+    try:
+        configured = json.loads(raw)
+    except (TypeError, ValueError):
+        raise SourceError("BROWSER_CONFIGURATION_INVALID") from None
+    if (not isinstance(configured, dict) or len(configured) > 20
+            or any(not isinstance(key, str) or not _TENANT.fullmatch(key)
+                   for key in configured)):
+        raise SourceError("BROWSER_CONFIGURATION_INVALID")
+    if tenant not in configured:
+        raise SourceError("BROWSER_COLLECTION_DISABLED")
+    return _origin(configured[tenant])
+
+
+def _plain(value: object, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return BeautifulSoup(value[:limit * 4], "html.parser").get_text(" ", strip=True)[:limit]
+
+
+def _job_postings(value: object, *, depth: int = 0):
+    if depth > 8:
+        return
+    if isinstance(value, list):
+        for entry in value:
+            yield from _job_postings(entry, depth=depth + 1)
+    elif isinstance(value, dict):
+        types = value.get("@type", ())
+        if isinstance(types, str):
+            types = (types,)
+        if isinstance(types, (list, tuple)) and "JobPosting" in types:
+            yield value
+        graph = value.get("@graph")
+        if graph is not None:
+            yield from _job_postings(graph, depth=depth + 1)
+
+
+def _field_text(value: object, *keys: str) -> str:
+    if isinstance(value, str):
+        return value[:4096]
+    if isinstance(value, dict):
+        for key in keys:
+            child = value.get(key)
+            if isinstance(child, str):
+                return child[:4096]
+        if isinstance(value.get("address"), dict):
+            return _field_text(value["address"], *keys)
+    if isinstance(value, list):
+        for child in value:
+            result = _field_text(child, *keys)
+            if result:
+                return result
+    return ""
+
+
+class BrowserCollection:
+    """Configured JSON-LD browser source; no caller-controlled browser surface."""
+
+    def __init__(self, tenant: str, *, check=None, trusted_origin: str | None = None,
+                 request_timeout: int = 10):
+        if not isinstance(tenant, str) or not _TENANT.fullmatch(tenant):
+            raise SourceError("SOURCE_INVALID_TENANT")
+        if type(request_timeout) is not int or not 2 <= request_timeout <= 60:
+            raise SourceError("SOURCE_INVALID_REQUEST_TIMEOUT")
+        self.tenant = tenant.casefold()
+        self.check = check or (lambda: None)
+        self.request_timeout = request_timeout
+        self.origin = _origin(trusted_origin) if trusted_origin is not None else _configured_origin(tenant)
+        self.status = "NOT_CHECKED"
+
+    def capabilities(self):
+        return SourceCapabilities(CollectionStrategy.BROWSER,
+                                  frozenset({SourceCapability.DISCOVERY}))
+
+    def health(self):
+        return self.status
+
+    def _fetch_document(self, url: str) -> tuple[bytes, str]:
+        """Read one already-origin-checked document with byte and time ceilings."""
+        if _origin_from_url(url) != self.origin:
+            raise SourceError("SOURCE_REDIRECT_BLOCKED")
+        remaining = getattr(self.check, "remaining_seconds")
+        timeout = min(float(self.request_timeout), remaining())
+        deadline = time.monotonic() + timeout
+
+        def bounded_check():
+            self.check()
+            if time.monotonic() >= deadline:
+                raise SourceError("SOURCE_TIME_LIMIT")
+
+        bounded_check()
+        transport = SourceTransport(bounded_check)
+        content = bytearray()
+        try:
+            with httpx.Client(
+                    transport=transport, timeout=timeout, follow_redirects=False,
+                    trust_env=False,
+                    headers={"Accept": "text/html,application/xhtml+xml",
+                             "User-Agent": "MJobs-Discovery/1.0 read-only"}) as client:
+                bounded_check()
+                with client.stream("GET", url) as response:
+                    bounded_check()
+                    if response.is_redirect:
+                        raise SourceError("SOURCE_REDIRECT_BLOCKED")
+                    if response.status_code >= 500:
+                        raise SourceError("SOURCE_SERVER_ERROR")
+                    if response.status_code != 200:
+                        raise SourceError("SOURCE_UNAVAILABLE")
+                    media_type = response.headers.get(
+                        "content-type", "").partition(";")[0].strip().casefold()
+                    if media_type not in {"text/html", "application/xhtml+xml"}:
+                        raise SourceError("SOURCE_PAYLOAD_INVALID")
+                    encoding = response.headers.get("content-encoding", "identity").strip().casefold()
+                    if encoding not in {"", "identity"}:
+                        raise SourceError("SOURCE_PAYLOAD_INVALID")
+                    lengths = response.headers.get_list("content-length")
+                    if lengths:
+                        if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
+                            raise SourceError("SOURCE_PAYLOAD_INVALID")
+                        if len(lengths[0]) > 12 or int(lengths[0]) > MAX_DOCUMENT_BYTES:
+                            raise SourceError("SOURCE_PAYLOAD_LIMIT")
+                    for chunk in response.iter_raw(chunk_size=_STREAM_CHUNK_BYTES):
+                        bounded_check()
+                        if len(content) + len(chunk) > MAX_DOCUMENT_BYTES:
+                            raise SourceError("SOURCE_PAYLOAD_LIMIT")
+                        content.extend(chunk)
+                    bounded_check()
+                    return bytes(content), media_type
+        except SourceError:
+            raise
+        except httpx.TimeoutException:
+            self.check()
+            raise SourceError("SOURCE_TIMEOUT") from None
+        except httpx.HTTPError:
+            self.check()
+            raise SourceError("SOURCE_NETWORK_ERROR") from None
+
+    def search(self) -> SearchBatch:
+        if not callable(getattr(self.check, "consume_page", None)):
+            raise SourceError("PAGE_BUDGET_REQUIRED")
+        remaining = getattr(self.check, "remaining_seconds", None)
+        if not callable(remaining):
+            raise SourceError("TIME_BUDGET_REQUIRED")
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.status = "BROWSER_RUNTIME_UNAVAILABLE"
+            raise SourceError(self.status) from None
+
+        items: list[SourceItem] = []
+        page_url = self.origin + "/"
+        seen_urls: set[str] = set()
+        routed_request_count = 0
+        first_route_failure: SourceError | None = None
+        fetch_permit_url: str | None = None
+        first_company: SourceCompany | None = None
+        complete_inventory = False
+        try:
+            with sync_playwright() as playwright:
+                launch_timeout = max(1, min(
+                    self.request_timeout * 1000, int(remaining() * 1000),
+                ))
+                browser = playwright.chromium.launch(headless=True,
+                                                     timeout=launch_timeout)
+                try:
+                    context = browser.new_context(
+                        service_workers="block", java_script_enabled=False,
+                    )
+
+                    def record_route_failure(failure: SourceError):
+                        nonlocal first_route_failure
+                        if first_route_failure is None:
+                            first_route_failure = failure
+
+                    def route_guard(route):
+                        nonlocal routed_request_count, fetch_permit_url
+                        request = route.request
+                        request_url = request.url
+                        routed_request_count += 1
+                        if routed_request_count > MAX_ROUTED_REQUESTS:
+                            record_route_failure(SourceError("SOURCE_BLOCKED"))
+                            route.abort()
+                            return
+                        method = getattr(request, "method", "GET")
+                        if _origin_from_url(request_url) != self.origin:
+                            record_route_failure(SourceError("SOURCE_REDIRECT_BLOCKED"))
+                            route.abort()
+                            return
+                        if method != "GET":
+                            record_route_failure(SourceError("SOURCE_BLOCKED"))
+                            route.abort()
+                            return
+                        if getattr(request, "resource_type", "document") != "document":
+                            route.abort()
+                            return
+                        is_navigation = getattr(request, "is_navigation_request", None)
+                        frame = getattr(request, "frame", None)
+                        if (not callable(is_navigation) or not is_navigation()
+                                or frame is None or getattr(frame, "parent_frame", None) is not None
+                                or request_url != page_url
+                                or fetch_permit_url != request_url):
+                            record_route_failure(SourceError("SOURCE_BLOCKED"))
+                            route.abort()
+                            return
+                        # The page permit is one-use and is consumed before source I/O.
+                        fetch_permit_url = None
+                        try:
+                            body, media_type = self._fetch_document(request_url)
+                            route.fulfill(
+                                status=200,
+                                headers={"content-type": media_type,
+                                         "content-length": str(len(body)),
+                                         "cache-control": "no-store"},
+                                body=body,
+                            )
+                        except SourceError as failure:
+                            record_route_failure(failure)
+                            route.abort()
+                        except Exception as failure:
+                            from services.agents.registry import AgentToolError
+                            from workers.operations import (
+                                OperationCancelled, OperationControlUnavailable,
+                                OperationTimedOut,
+                            )
+                            if isinstance(failure, (AgentToolError, OperationCancelled,
+                                                    OperationControlUnavailable, OperationTimedOut)):
+                                route.abort()
+                                raise
+                            record_route_failure(SourceError("SOURCE_NETWORK_ERROR"))
+                            route.abort()
+
+                    context.route("**/*", route_guard)
+                    route_web_socket = getattr(context, "route_web_socket", None)
+                    if not callable(route_web_socket):
+                        raise SourceError("BROWSER_RUNTIME_UNAVAILABLE")
+
+                    def block_web_socket(web_socket):
+                        nonlocal routed_request_count
+                        routed_request_count += 1
+                        record_route_failure(SourceError("SOURCE_BLOCKED"))
+                        web_socket.close(code=1008, reason="read-only collection")
+
+                    route_web_socket("**/*", block_web_socket)
+                    page = context.new_page()
+                    try:
+                        for _ in range(_MAX_PAGES):
+                            self.check()
+                            self.check.consume_page()
+                            fetch_permit_url = page_url
+                            timeout_ms = max(1, min(
+                                self.request_timeout * 1000,
+                                int(remaining() * 1000),
+                            ))
+                            page.set_default_timeout(timeout_ms)
+                            page.set_default_navigation_timeout(timeout_ms)
+                            try:
+                                response = page.goto(page_url, wait_until="domcontentloaded",
+                                                     timeout=timeout_ms)
+                            finally:
+                                fetch_permit_url = None
+                            self.check()
+                            if first_route_failure is not None:
+                                raise first_route_failure
+                            if response is None or response.status >= 400:
+                                raise SourceError("BROWSER_PAGE_UNAVAILABLE")
+                            timeout_ms = max(1, min(
+                                self.request_timeout * 1000,
+                                int(remaining() * 1000),
+                            ))
+                            page.set_default_timeout(timeout_ms)
+                            page.set_default_navigation_timeout(timeout_ms)
+                            content = page.content()
+                            if (not isinstance(content, str)
+                                    or len(content.encode("utf-8")) > MAX_DOCUMENT_BYTES):
+                                raise SourceError("BROWSER_PAGE_TOO_LARGE")
+                            script_values = page.locator(
+                                'script[type="application/ld+json"]'
+                            ).all_text_contents()
+                            page_postings = []
+                            total_json_chars = 0
+                            for script in script_values[:64]:
+                                if not isinstance(script, str):
+                                    continue
+                                total_json_chars += len(script)
+                                if total_json_chars > _MAX_JSON_LD_CHARS:
+                                    raise SourceError("BROWSER_ARTIFACT_TOO_LARGE")
+                                try:
+                                    page_postings.extend(_job_postings(json.loads(script)))
+                                except (TypeError, ValueError):
+                                    continue
+                            if len(page_postings) > _MAX_ITEMS_PER_PAGE:
+                                raise SourceError("BROWSER_ITEM_LIMIT")
+                            for posting in page_postings:
+                                company = _plain(_field_text(
+                                    posting.get("hiringOrganization"), "name"), 200)
+                                title = _plain(posting.get("title"), 500)
+                                description = posting.get("description")
+                                location = _plain(_field_text(
+                                    posting.get("jobLocation"), "name", "addressLocality"), 1000)
+                                identifier = posting.get("identifier")
+                                if isinstance(identifier, dict):
+                                    identifier = identifier.get("value")
+                                job_url = posting.get("url")
+                                if not isinstance(job_url, str) or _origin_from_url(job_url) != self.origin:
+                                    job_url = page_url
+                                if not isinstance(identifier, (str, int)) or not str(identifier).strip():
+                                    identifier = job_url
+                                if not company or not title or not isinstance(description, str):
+                                    continue
+                                company_record = SourceCompany(
+                                    identity_parts=(self.tenant, re.sub(
+                                        r"[^a-z0-9]+", "-", company.casefold()).strip("-")[:80]),
+                                    name=company, domain=self.origin,
+                                )
+                                first_company = first_company or company_record
+                                raw = {
+                                    "id": str(identifier)[:256], "position": title,
+                                    "company": company, "description": description[:50_000],
+                                    "location": location or "Unknown",
+                                    "url": job_url,
+                                    "date": posting.get("datePosted"),
+                                }
+                                items.append(SourceItem(raw, company_record))
+                                if len(items) > _MAX_TOTAL_ITEMS:
+                                    raise SourceError("BROWSER_ITEM_LIMIT")
+                            next_link = page.locator('a[rel="next"]')
+                            next_count = next_link.count()
+                            if next_count == 0:
+                                complete_inventory = True
+                                break
+                            if next_count != 1:
+                                raise SourceError("SOURCE_CHANGED")
+                            next_href = next_link.get_attribute("href", timeout=timeout_ms)
+                            if not isinstance(next_href, str) or not next_href.strip():
+                                raise SourceError("SOURCE_CHANGED")
+                            next_url = _join_url(page.url, next_href)
+                            if _origin_from_url(next_url) != self.origin or next_url in seen_urls:
+                                raise SourceError("SOURCE_CHANGED")
+                            seen_urls.add(next_url)
+                            page_url = next_url
+                        else:
+                            raise SourceError("PAGE_BUDGET_EXHAUSTED")
+                    finally:
+                        context.close()
+                finally:
+                    browser.close()
+            if first_route_failure is not None:
+                raise first_route_failure
+            self.status = "HEALTHY"
+            return SearchBatch(endpoint=self.origin + "/", items=tuple(items),
+                               source_company=first_company,
+                               complete_inventory=complete_inventory)
+        except SourceError as failure:
+            self.status = failure.code
+            raise
+        except Exception as failure:
+            if first_route_failure is not None:
+                self.status = first_route_failure.code
+                raise first_route_failure from None
+            from services.agents.registry import AgentToolError
+            from workers.operations import OperationCancelled, OperationControlUnavailable, OperationTimedOut
+            if isinstance(failure, AgentToolError):
+                self.status = failure.code
+                raise
+            if isinstance(failure, (OperationCancelled, OperationControlUnavailable, OperationTimedOut)):
+                self.status = getattr(failure, "code", "OPERATION_INTERRUPTED")
+                raise
+            self.status = "BROWSER_COLLECTION_FAILED"
+            raise SourceError(self.status) from None
+
+    def normalize(self, raw: dict) -> dict:
+        title = _plain(raw.get("position"), 500)
+        company = _plain(raw.get("company"), 200)
+        description = structured_text(raw.get("description"))[:50_000]
+        location = _plain(raw.get("location"), 1000) or "Unknown"
+        source_id = raw.get("id")
+        if not title or not company or not description or not isinstance(source_id, str):
+            raise SourceError("SOURCE_INVALID_JOB")
+        candidate_url = raw.get("url")
+        if not isinstance(candidate_url, str) or _origin_from_url(candidate_url) != self.origin:
+            candidate_url = self.origin + "/"
+        from services.discovery.search_semantics import normalize_title
+        title_info = normalize_title(title)
+        return {
+            "requisition": source_id,
+            "title": title,
+            "description": description,
+            "skills": [],
+            "location": location,
+            "remote_type": "UNKNOWN",
+            "application_url": candidate_url,
+            "attributes": {
+                "provider": "browser",
+                "tenant": self.tenant,
+                "company_name": company,
+                "native_posting_id": source_id,
+                "native_job_id": source_id,
+                "lifecycle_claim": "ACTIVE",
+                "normalized_title": title_info["normalized_title"],
+                "title_family": title_info["title_family"],
+            },
+        }
+
+
+def _origin_from_url(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = urlsplit(value)
+        if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+            return None
+        port = parsed.port
+        host = parsed.hostname.rstrip(".").lower()
+    except ValueError:
+        return None
+    authority = f"[{host}]" if ":" in host else host
+    if port is not None and not (
+            (parsed.scheme == "http" and port == 80)
+            or (parsed.scheme == "https" and port == 443)):
+        authority += f":{port}"
+    return f"{parsed.scheme}://{authority}" if parsed.scheme in {"http", "https"} else None
+
+
+def _join_url(current: str, href: str) -> str:
+    from urllib.parse import urljoin
+    return urljoin(current, href)
