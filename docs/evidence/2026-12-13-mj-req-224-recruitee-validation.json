@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T18:50:07Z",
+  "requirement_id": "MJ-REQ-224",
+  "issue": 225,
+  "result": "PARTIAL",
+  "source_pr": 1383,
+  "tested": {
+    "revision": "800a933988bde791d561f8c4d80109f0f1cf1196",
+    "protected_revision": "fe8bde64041d5cff61a35a542c51de9313322ab5",
+    "tree": "2ff3221c9a07cb0c47e9fca183ea36b216427878",
+    "runs": [
+      {
+        "kind": "coded adapter and synthetic Chromium DOM",
+        "tests": 37,
+        "subtests": 21,
+        "junit_sha256": "F8B232BF0C5999EF5B669901AEE0F21FFD72B044B97DD99460B0D5BF0AAC5F66",
+        "selectors": [
+          "tests/browser/test_recruitee_application_adapter.py::RecruiteeApplicationAdapterBrowserTests::test_controlled_dom_validation_and_challenge_fail_closed",
+          "tests/unit/test_recruitee_application_adapter.py",
+          "tests/unit/test_application_adapter_registry_parity_225.py"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "tests/browser/test_recruitee_application_adapter.py": "384AF7BBEC588F453045EDBCEE50A7AAF08E6BAE42222F5D98A9DBB34E39CFF6",
+      "services/applications/adapters/recruitee.py": "73FD74C06BB376A20A1156181CBDC4D7C55E68DECE305731011FD9E5CBA92B88",
+      "services/applications/adapters/greenhouse.py": "385E6E900BB916E85945DA0128FC6DCDCBE819AD35AF5EF041293FA9DFDE7607",
+      "tests/unit/test_recruitee_application_adapter.py": "E59353DD0589DD5272ABC208510248574BB960D85362DE7721DDFB0247335B7A",
+      "tests/unit/test_application_adapter_registry_parity_225.py": "2E667044E66FDC8F973DC27E54691505F583FB484B8A130D1DDD0DCC87F1202D"
+    },
+    "protected_tree": "2ff3221c9a07cb0c47e9fca183ea36b216427878"
+  },
+  "criteria": {
+    "verified": "Recruitee read-only analysis and validation operate on real browser DOM. Valid and malformed native controls and a challenge widget produce the expected result. Applicant values are excluded and no network requests occur.",
+    "remaining": "Upload, completion and real provider acceptance are outside this review-only adapter slice."
+  },
+  "review": "Independent exact-source and receipt review approved the bounded result.",
+  "scope": "Local deterministic fixtures only. Hosted and deployed verification were outside this scope."
+}

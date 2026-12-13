@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-13T10:13:10Z",
+  "generated_at": "2026-12-13T18:50:08Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -166,7 +166,8 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
-        "docs/evidence/2026-12-13-mj-ref-015-shared-admission.json"
+        "docs/evidence/2026-12-13-mj-ref-015-shared-admission.json",
+        "docs/evidence/2026-12-13-mj-ref-015-budget-settings-visibility.json"
       ]
     },
     "MJ-REF-016": {

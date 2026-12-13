@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T18:50:08Z",
+  "requirement_id": "MJ-REF-015",
+  "issue": 385,
+  "result": "PARTIAL",
+  "source_pr": 1381,
+  "tested": {
+    "revision": "0a30d6de3e57938421846d5e7ae14be65b4ec657",
+    "protected_revision": "9b5af024c96ad6d8f8e6222cd9d4ecab236213bf",
+    "tree": "ee6eb7bba748d670affd9cc7240949c5dd2824ee",
+    "runs": [
+      {
+        "kind": "local Python unit, profile-scoped SQLite and mounted Chromium",
+        "tests": 20,
+        "subtests": 2,
+        "junit_sha256": "23EEBF163B25AD90CB022256D9CB8F4ABEA0D4C945ABBCE46C5590EB8865CBB3",
+        "selectors": [
+          "tests/unit/test_llm_telemetry.py",
+          "tests/integration/test_ai_usage_aggregate_385.py",
+          "tests/browser/test_selected_search_ai.py::SelectedSearchAIBrowserTests::test_selection_stale_preview_worker_and_history_reload"
+        ]
+      },
+      {
+        "kind": "offline React Settings component",
+        "tests": 7,
+        "subtests": 0,
+        "junit_sha256": "77ACAACB9407948A2F8B7E9C014E6B8F237F818F954A490D7BC4BD73CF175754",
+        "selectors": [
+          "src/profile-ai-usage.test.tsx"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "apps/api/ai_usage_aggregate.py": "AFA78AEAC4106F576BEA1C5F2F127B6C7EA0AC190F8EAECDF925ABD2100DF1E0",
+      "apps/web/src/profile-ai-usage.test.tsx": "0A46D2A2156B09B70D3911AE46F748CEC43783A9A2D8846E5D20B1EF48A2A21F",
+      "apps/web/src/profile-ai-usage.tsx": "0875497E282FAB6567D2C8C5730964B7BDD1008A90607ACCBC6312060B4E0294",
+      "services/ai/telemetry.py": "4E17E1DFB870595062654C6B315E1CAA889CE2A97A1BD8FA8F022C42D5CB0859",
+      "tests/browser/test_selected_search_ai.py": "1172146069805B3E7CA5C430EE65B288F24056D07DC49462264B36CF57E5E491",
+      "tests/integration/test_ai_usage_aggregate_385.py": "D8926482696D0B5BC00C36B9FAD8D8EDE176AED791639D9B1DAA44F6F731715F",
+      "tests/unit/test_llm_telemetry.py": "7AD3BEC421386D23B4BF4F23B717BEF3D5D8AE0041D8AEC0F773ABDF768BC74B"
+    },
+    "protected_tree": "ee6eb7bba748d670affd9cc7240949c5dd2824ee"
+  },
+  "criteria": {
+    "verified": "Settings shows configured canonical task and provider ceilings, warning thresholds and actual enforcement scope alongside profile-local usage. The mounted test switches between two profiles to show the correct usage, and configured settings remain visible.",
+    "remaining": "Shared monetary warning/stop enforcement, crash recovery reconciliation and deployed provider execution remain open."
+  },
+  "review": "Independent exact-source and receipt review approved the bounded result.",
+  "scope": "Local deterministic fixtures only. Hosted and deployed verification were outside this scope.",
+  "additional_verification": {
+    "web_tree": "50ceebe0cc31f803dc4e714cdf56d235b4c0aaec",
+    "dist_manifest_sha256": "5C4C4D2F5477D31000D4172937EA001224D03633DF4AAB86D7C5FEAB810204FA",
+    "node_version": "24.24.0",
+    "typecheck": "PASS",
+    "build": "PASS"
+  }
+}
