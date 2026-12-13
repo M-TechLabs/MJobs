@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T18:09:40Z",
+  "requirement_id": "MJ-REQ-117",
+  "issue": 118,
+  "result": "PASS",
+  "source_pr": 1376,
+  "tested": {
+    "revision": "44f5937430058d034d338903679fdb4d86d14921",
+    "protected_revision": "2ef8847e1ed80a2588042c5a5b161ef9d1b5db43",
+    "tree": "2dae52018994cf6fc48e998f174b51445fa8f5f9",
+    "runs": [
+      {
+        "kind": "local Python unit, SQLite integration and mounted Chromium",
+        "tests": 15,
+        "subtests": 15,
+        "junit_sha256": "1E34A1497619F328E7B77091A5FDD5BE37020405A587FB81032A8396B7F19FA4",
+        "selectors": [
+          "tests/unit/test_matching_weight_configuration.py",
+          "tests/integration/test_match_weight_readback.py",
+          "tests/integration/test_role_scoring_search_flow.py",
+          "tests/browser/test_role_scoring_profile_editor.py::RoleScoringProfileEditorBrowserTests::test_selected_search_profile_edit_readback_and_isolation"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "apps/api/scoring_profiles.py": "6C56EED7A604F1CA81169E5448DA45A519FC0D7066653B07C878CA1C040D8C15",
+      "apps/web/src/main.tsx": "4C97A3191410F6D8DFDD496F416FCE4AECC7E912A14E41274A5344ED84373066",
+      "apps/web/src/role-scoring-profile-editor.tsx": "C4CFBF9EB0A771BE7DB1C675F9B7DCD1AC187D372F4116874312008796314CF6",
+      "services/matching/weight_configuration.py": "EA480134F716A12051AA521C029CEC3C25877DC196214E0907A4544D704FF0C7",
+      "tests/unit/test_matching_weight_configuration.py": "8B1F0EB9065D3A1D8BF84039A16FE883CA7BE82EFD8C5F4BD69B0331A3FFD673",
+      "tests/integration/test_match_weight_readback.py": "D86AE2D971AAD605B4F877CFD12CDD8EE3710833E72A4B62F9C5FEAEC0D84F75",
+      "tests/integration/test_role_scoring_search_flow.py": "5640AD05A4AF5C83530B37AB42971DA505EB6F10311287BFBFBA20E14E656927",
+      "tests/browser/test_role_scoring_profile_editor.py": "F2CC9FD0CAC4CF2068B2101B2BBE36AC67A8BDB127AB08109157EF1467FCB729"
+    },
+    "protected_tree": "2dae52018994cf6fc48e998f174b51445fa8f5f9"
+  },
+  "criteria": {
+    "configurable": "The mounted Role-specific scoring profile editor offers independently adjustable weights for saved searches. The test saves changed weights and thresholds through PUT and obtains durable GET readback, with separate weights for the other saved search.",
+    "scoring": "Two saved weight configurations change real preview contributions and rank. Existing hard eligibility criteria are preserved, while submission and external requests remain absent.",
+    "normalization": "Deterministic hundredth-percent allocation totals 100, preserves zero values and rejects unknown dimensions. The example in the authored requirement is illustrative."
+  },
+  "review": "Independent read-only review reconciled both retained fixes and checked the executed mounted editor evidence against the literal requirement.",
+  "scope": "Local unit, SQLite transaction and reopen, and synthetic mounted Chromium. No hosted or deployed validation performed.",
+  "additional_verification": {
+    "web_tree": "b0a44f51368160c7a1ba43f456dc9dd75af281f6",
+    "dist_manifest_sha256": "AF0875F0C9577D94653CCAD90625C630807D1508611770047DCCCC1728E7B8C3"
+  }
+}

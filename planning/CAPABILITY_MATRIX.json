@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T17:51:28Z",
+  "timestamp": "2026-12-13T18:09:40Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1583,13 +1583,14 @@
     },
     {
       "requirement_id": "MJ-REQ-117",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-09-experience-weighted-matching.json",
         "docs/evidence/2026-10-09-role-scoring-profile-reload.json",
-        "docs/evidence/2026-10-10-matching-sprint-integration.json"
+        "docs/evidence/2026-10-10-matching-sprint-integration.json",
+        "docs/evidence/2026-12-13-mj-req-117-match-weight-configuration.json"
       ],
-      "note": "Issue #118 bounded verified-experience weighting is integrated locally at a34cc0ce1b3453700d3eb02a5d21ab6539c1dc06 (source c9ed0540469593a1f8fcb8a99b60b4f03373999a, tree 5642fe155f7e01fb0d3ee67f8c00adca4130cebd); approved/source-backed profile facts only, normalized skill overlap, UNKNOWN-neutral behavior, durable selected-search recalculation and connected explanation readback are verified. Focused Python/integration/Chromium 31 tests plus 2 subtests, web 540 tests, build, py_compile, lane and diff validation PASS. Broader configurable-weight acceptance remains PARTIAL; full Python/PostgreSQL/hosted checks NOT_RUN_BY_USER_POLICY; external submission OFF. Root integrated local candidate e90ac3edb32b55d1e1b956109355642e5e7a6321 (tree ceb103970f9d1ccfc3c8def08a123ba97aa6ba28): deterministic profile-grounded preference weights and read-only draft ranking preview are connected through existing APIs and UI. Selected unit/integration/browser checks: 1056 passed, 553 subtests passed, 1 skipped; two browser cases passed after building the fresh worktree frontend. Web 583/583, build and validators passed. Evidence docs/evidence/2026-10-10-matching-sprint-integration.json. MJ-REQ-117 remains PARTIAL; hosted/PostgreSQL NOT_RUN.",
+      "note": "Protected mounted editor and durable scoring proof verify flexible per-saved-search configuration, ranking effects, deterministic normalization and invalid-dimension rejection.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"
