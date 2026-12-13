@@ -27,6 +27,35 @@ describe('manual mock authentication',()=>{
     expect(props.onRerun).not.toHaveBeenCalled();
   });
 
+  it('notifies a stopped MOCK challenge and keeps Resume separate from opening the window',()=>{
+    const challenge={
+      ...props,
+      applicationId:'app-challenge-required',
+      applicationState:'USER_INTERVENTION_REQUIRED' as const,
+      onStartSignIn:vi.fn(),
+      onRerun:vi.fn(),
+    };
+    const html=renderToStaticMarkup(<ManualMockAuthentication {...challenge}/>);
+
+    expect(html).toContain('Manual MOCK challenge');
+    expect(html).toContain('Manual challenge completion is required');
+    expect(html).toContain('USER_INTERVENTION_REQUIRED');
+    expect(html).toContain('Open fictional challenge');
+    expect(html).toContain('Resume with a fresh dry run');
+    expect(html).not.toMatch(/<input|<form|<button[^>]*>Submit/i);
+    expect(challenge.onStartSignIn).not.toHaveBeenCalled();
+    expect(challenge.onRerun).not.toHaveBeenCalled();
+
+    const section=ManualMockAuthentication(challenge);
+    const parts=section.props.children as React.ReactElement[];
+    const actions=parts[3] as React.ReactElement<{children:React.ReactElement<{onClick:()=>void}>[]}>;
+    actions.props.children[0].props.onClick();
+    expect(challenge.onStartSignIn).toHaveBeenCalledExactlyOnceWith('app-challenge-required');
+    expect(challenge.onRerun).not.toHaveBeenCalled();
+    actions.props.children[1].props.onClick();
+    expect(challenge.onRerun).toHaveBeenCalledExactlyOnceWith('app-challenge-required');
+  });
+
   it('routes each deliberate button action through its own callback with the application id',()=>{
     const element=ManualMockAuthentication(props);
     const sections=element.props.children as React.ReactElement[];
