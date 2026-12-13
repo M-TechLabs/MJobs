@@ -41,6 +41,20 @@ def _browser_factory(source, *, transport=None, check=None):
     )
 
 
+def _remote_rocketship_factory(source, *, transport=None, check=None):
+    # The only permitted mode is an explicit no-key sandbox preview. Live access
+    # is paid/authenticated and is intentionally not implemented here.
+    from services.discovery.sources.remoterocketship import RemoteRocketshipSandbox
+    return RemoteRocketshipSandbox(
+        source.get("tenant", "default"), transport=transport, check=check,
+        request_timeout=source.get("request_timeout", 10),
+        rate_limit=source.get("rate_limit", 60),
+        concurrency=source.get("concurrency", 1),
+        sandbox_preview=source.get("sandbox_preview", False),
+        api_key=source.get("api_key"),
+    )
+
+
 _BUILTINS = (
     ("lever", _factory("services.discovery.sources.lever", "Lever")),
     ("greenhouse", _factory("services.discovery.sources.greenhouse", "Greenhouse")),
@@ -51,6 +65,7 @@ _BUILTINS = (
     ("remoteok", _factory("services.discovery.sources.remoteok", "RemoteOK", default_tenant=True)),
     ("arbeitnow", _factory("services.discovery.sources.arbeitnow", "Arbeitnow", default_tenant=True)),
     ("usajobs", _factory("services.discovery.sources.usajobs", "USAJobs", default_tenant=True)),
+    ("remoterocketship", _remote_rocketship_factory),
     ("browser", _browser_factory),
 )
 
