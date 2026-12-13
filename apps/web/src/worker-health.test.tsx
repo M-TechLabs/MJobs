@@ -8,6 +8,7 @@ const snapshot: WorkerHealthSnapshot = {
   workers: [
     {name: 'worker-a', queues: ['mjobs-ai'], state: 'busy', heartbeat: '2026-12-06T11:59:30Z', stale: false},
     {name: 'worker-b', queues: ['mjobs-document'], state: 'idle', heartbeat: '2026-12-06T11:50:00Z', stale: true},
+    {name: 'worker-c', queues: [], state: 'unknown', heartbeat: null, stale: true},
   ],
   queues: [
     {name: 'mjobs-ai', worker_heartbeat: '2026-12-06T11:59:30Z', active_workers: 1, stale_workers: 0,
@@ -28,6 +29,7 @@ describe('worker health', () => {
       'Worker heartbeat', 'Running tasks', 'Queue depth', 'Failed tasks', 'Average duration',
       'mjobs-ai', 'worker-a', '6s', '7', '3', 'worker-b', 'Stale',
       'This worker heartbeat is stale.', 'mjobs-document', 'No completed tasks',
+      'worker-c', 'unknown · No configured queue · Worker heartbeat: Not recorded',
     ]) expect(html).toContain(value);
     expect(html).not.toContain('worker-a</strong><p class="error-text">');
   });
