@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T07:58:56Z",
+  "timestamp": "2026-12-13T08:28:40Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -4216,45 +4216,55 @@
     },
     {
       "requirement_id": "MJ-REQ-108.A01",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json"
+      ],
+      "note": "OpenAI-compatible declaration and controlled fixture contract verified on protected main. Live inference NOT_RUN; parent acceptance unchanged.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-108.A02",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json"
+      ],
+      "note": "OpenAI declaration and controlled fixture contract verified on protected main. Live inference NOT_RUN; parent acceptance unchanged.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-108.A03",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json"
+      ],
+      "note": "Azure OpenAI declaration and controlled fixture contract verified on protected main. Live inference NOT_RUN; parent acceptance unchanged.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-108.A04",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json"
+      ],
+      "note": "Ollama declaration and controlled fixture contract verified on protected main. Live inference NOT_RUN; parent acceptance unchanged.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-108.A05",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json"
+      ],
+      "note": "Local endpoint declaration and controlled fixture contract verified on protected main. Live inference NOT_RUN; parent acceptance unchanged.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"

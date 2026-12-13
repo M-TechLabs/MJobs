@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261213-mj-ref-012-036-protected-acceptance",
+  "current_milestone": "20261213-mj-req-108-provider-child-acceptance",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3474,12 +3474,48 @@
         "git_commit": "9e1b90a0c8536142215e57385a893202c298f8ac",
         "evidence_path": "docs/evidence/2026-12-13-mj-ref-012-reviewed-baseline-acceptance.json"
       }
+    },
+    {
+      "milestone_id": "20261213-mj-req-108-provider-child-acceptance",
+      "timestamp": "2026-12-13T08:28:40Z",
+      "current_phase": "MJobs protected delivery and issue acceptance",
+      "completed_steps": [
+        "Verified five original provider child contracts with separate capability and local fixture evidence."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json"
+      ],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/PR_QUEUE.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md"
+      ],
+      "tests_completed": [
+        "Protected exact candidate and merged tree each passed 27 tests and 95 subtests."
+      ],
+      "tests_remaining": [
+        "Live model inference, deployment and hosted validation remain NOT_RUN."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Scoped provider contract acceptance. Parent MJ-REQ-108 remains PARTIAL."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "b69c44fbdbd5ff38f92592cdd2df1a283826dc79",
+        "evidence_path": "docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json"
+      }
     }
   ],
   "current_phase": "MJobs protected delivery and issue acceptance",
   "last_safe_checkpoint": {
-    "git_commit": "9e1b90a0c8536142215e57385a893202c298f8ac",
-    "evidence_path": "docs/evidence/2026-12-13-mj-ref-012-reviewed-baseline-acceptance.json"
+    "git_commit": "b69c44fbdbd5ff38f92592cdd2df1a283826dc79",
+    "evidence_path": "docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",

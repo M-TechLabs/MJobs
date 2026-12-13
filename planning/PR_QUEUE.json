@@ -4497,7 +4497,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-118-mj-req-108-a01-ai-provider-implementation-openai-compatible",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Independent provider PR. Declare only capabilities actually verified. Issue #340 literal provider child PASS with protected local evidence docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json. Live inference NOT_RUN; parent queue dependency and status are unchanged."
     },
     {
       "id": "MJ-PR-119",
@@ -4513,7 +4513,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-119-mj-req-108-a02-ai-provider-implementation-openai",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Independent provider PR. Declare only capabilities actually verified. Issue #341 literal provider child PASS with protected local evidence docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json. Live inference NOT_RUN; parent queue dependency and status are unchanged."
     },
     {
       "id": "MJ-PR-120",
@@ -4529,7 +4529,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-120-mj-req-108-a03-ai-provider-implementation-azure-openai",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Independent provider PR. Declare only capabilities actually verified. Issue #342 literal provider child PASS with protected local evidence docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json. Live inference NOT_RUN; parent queue dependency and status are unchanged."
     },
     {
       "id": "MJ-PR-121",
@@ -4545,7 +4545,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-121-mj-req-108-a04-ai-provider-implementation-ollama",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Independent provider PR. Declare only capabilities actually verified. Issue #343 literal provider child PASS with protected local evidence docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json. Live inference NOT_RUN; parent queue dependency and status are unchanged."
     },
     {
       "id": "MJ-PR-122",
@@ -4561,7 +4561,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-122-mj-req-108-a05-ai-provider-implementation-local-endpoint",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Independent provider PR. Declare only capabilities actually verified. Issue #344 literal provider child PASS with protected local evidence docs/evidence/2026-12-13-mj-req-108-provider-child-acceptance.json. Live inference NOT_RUN; parent queue dependency and status are unchanged."
     },
     {
       "id": "MJ-PR-123",
