@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from './api';
-import { safeCandidateUrl } from './application-route-discovery';
 
 type DiceJob = { title: string; company: string; url: string };
 type PreviewState = {
@@ -12,12 +11,31 @@ type SearchQuery = { profileId: string; keyword: string; location: string };
 
 function diceJobDetailUrl(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const safeUrl = safeCandidateUrl(value);
-  if (!safeUrl) return null;
-  const url = new URL(safeUrl);
-  if (url.hostname !== 'www.dice.com' || url.port ||
-    !/^\/job-detail\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/?$/.test(url.pathname)) return null;
-  return safeUrl;
+  const candidate = value.trim();
+  if (!candidate || [...candidate].some(character => {
+    const code = character.charCodeAt(0);
+    return code <= 32 || code === 127;
+  })) return null;
+  const match = candidate.match(/^https:\/\/([^/?#]*)(\/[^?#]*)?/i);
+  if (!match) return null;
+
+  try {
+    const url = new URL(candidate);
+    const authority = match[1];
+    if (url.protocol !== 'https:' || url.username || url.password ||
+      !['dice.com', 'www.dice.com'].includes(url.hostname) ||
+      (url.port && url.port !== '443') || authority.endsWith(':')) return null;
+
+    const path = match[2] || '';
+    if (!path.startsWith('/job-detail/')) return null;
+    let slug = path.slice('/job-detail/'.length);
+    if (slug.endsWith('/')) slug = slug.slice(0, -1);
+    if (!slug || slug === '.' || slug === '..' || !/^[A-Za-z0-9._~-]+$/.test(slug)) return null;
+
+    return `https://www.dice.com${path}`;
+  } catch {
+    return null;
+  }
 }
 
 function readDiceJobs(value: unknown): DiceJob[] {

@@ -84,6 +84,20 @@ describe('Dice job preview', () => {
     expect(container.textContent).toContain('Example Co');
   });
 
+  it.each([
+    ['dot', 'https://www.dice.com/job-detail/role.v2', 'https://www.dice.com/job-detail/role.v2'],
+    ['tilde', 'https://dice.com/job-detail/role~v2?ref=preview#listing', 'https://www.dice.com/job-detail/role~v2'],
+    ['explicit default port', 'https://www.dice.com:443/job-detail/role_2/', 'https://www.dice.com/job-detail/role_2/'],
+  ])('accepts and canonicalizes a valid %s slug', async (_label, url, expectedUrl) => {
+    vi.mocked(api).mockResolvedValue({
+      provider: 'dice', jobs: [{ title: 'Engineer', company: 'Example Co', url }],
+    });
+    await render();
+    await submit('engineer', '');
+
+    expect(getByRole(container, 'link', { name: 'Engineer' }).getAttribute('href')).toBe(expectedUrl);
+  });
+
   it('aborts and ignores a stale failure after switching profiles', async () => {
     const pending = deferred<unknown>();
     vi.mocked(api).mockReturnValue(pending.promise);
@@ -132,6 +146,10 @@ describe('Dice job preview', () => {
     ['Dice apex host', 'https://dice.com/job-detail/123'],
     ['unapproved Dice subdomain', 'https://jobs.dice.com/job-detail/123'],
     ['noncanonical route', 'https://www.dice.com/jobs/123'],
+    ['nested job-detail path', 'https://www.dice.com/job-detail/team/123'],
+    ['dot-segment path', 'https://www.dice.com/job-detail/../123'],
+    ['dot-only slug', 'https://www.dice.com/job-detail/.'],
+    ['double-dot slug', 'https://www.dice.com/job-detail/..'],
     ['non-HTTPS scheme', 'http://www.dice.com/job-detail/123'],
     ['nondefault port', 'https://www.dice.com:8443/job-detail/123'],
     ['URL credentials', 'https://user:secret@www.dice.com/job-detail/123'],
