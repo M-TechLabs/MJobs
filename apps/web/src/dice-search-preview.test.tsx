@@ -88,6 +88,9 @@ describe('Dice job preview', () => {
     ['dot', 'https://www.dice.com/job-detail/role.v2', 'https://www.dice.com/job-detail/role.v2'],
     ['tilde', 'https://dice.com/job-detail/role~v2?ref=preview#listing', 'https://www.dice.com/job-detail/role~v2'],
     ['explicit default port', 'https://www.dice.com:443/job-detail/role_2/', 'https://www.dice.com/job-detail/role_2/'],
+    ['apex host', 'https://dice.com/job-detail/123', 'https://www.dice.com/job-detail/123'],
+    ['query string', 'https://www.dice.com/job-detail/123?tracking=1', 'https://www.dice.com/job-detail/123'],
+    ['fragment', 'https://www.dice.com/job-detail/123#private', 'https://www.dice.com/job-detail/123'],
   ])('accepts and canonicalizes a valid %s slug', async (_label, url, expectedUrl) => {
     vi.mocked(api).mockResolvedValue({
       provider: 'dice', jobs: [{ title: 'Engineer', company: 'Example Co', url }],
@@ -143,7 +146,6 @@ describe('Dice job preview', () => {
 
   it.each([
     ['foreign host', 'https://jobs.example.test/job-detail/123'],
-    ['Dice apex host', 'https://dice.com/job-detail/123'],
     ['unapproved Dice subdomain', 'https://jobs.dice.com/job-detail/123'],
     ['noncanonical route', 'https://www.dice.com/jobs/123'],
     ['nested job-detail path', 'https://www.dice.com/job-detail/team/123'],
@@ -154,8 +156,6 @@ describe('Dice job preview', () => {
     ['nondefault port', 'https://www.dice.com:8443/job-detail/123'],
     ['URL credentials', 'https://user:secret@www.dice.com/job-detail/123'],
     ['unsafe scheme', 'javascript:alert(1)'],
-    ['query string', 'https://www.dice.com/job-detail/123?tracking=1'],
-    ['fragment', 'https://www.dice.com/job-detail/123#private'],
   ])('rejects a result URL with %s instead of rendering a link', async (_reason, url) => {
     vi.mocked(api).mockResolvedValue({
       provider: 'dice', jobs: [{ title: 'Unsafe', company: 'Example Co', url }],
