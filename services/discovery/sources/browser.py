@@ -9,6 +9,7 @@ import ipaddress
 import json
 import os
 import re
+import sys
 import time
 from urllib.parse import urlsplit
 
@@ -37,6 +38,32 @@ _STREAM_CHUNK_BYTES = 64 * 1024
 # code. It is already accepted by the bounded read-only worker retry policy; a
 # new uncategorized code would be withheld by the collection boundary.
 BROWSER_PAGE_CRASH_CODE = "SOURCE_NETWORK_ERROR"
+
+
+def _is_control_failure(failure):
+    if failure is None:
+        return False
+    from services.agents.registry import AgentToolError
+    from workers.operations import (
+        OperationCancelled, OperationControlUnavailable, OperationTimedOut,
+    )
+    return isinstance(failure, (AgentToolError, OperationCancelled,
+                                OperationControlUnavailable, OperationTimedOut))
+
+
+def _close_without_masking_control(close):
+    """Let a primary worker control failure survive a cleanup failure.
+
+    Playwright may raise while closing a context or browser that a cancelled or
+    deadline-expired operation is already unwinding. Cleanup errors still
+    surface unchanged when no primary control failure is in flight.
+    """
+    primary = sys.exc_info()[1]
+    try:
+        close()
+    except Exception:
+        if not _is_control_failure(primary):
+            raise
 
 
 def _origin(value: object) -> str:
@@ -440,9 +467,9 @@ class BrowserCollection:
                         else:
                             raise SourceError("PAGE_BUDGET_EXHAUSTED")
                     finally:
-                        context.close()
+                        _close_without_masking_control(context.close)
                 finally:
-                    browser.close()
+                    _close_without_masking_control(browser.close)
             if first_route_failure is not None:
                 raise first_route_failure
             refuse_crashed_page()

@@ -14,10 +14,12 @@ from unittest.mock import Mock, patch
 
 from packages.domain.operation_errors import source_collection_error_category
 from services.discovery.sources.browser import (
-    BROWSER_PAGE_CRASH_CODE, BrowserCollection,
+    BROWSER_PAGE_CRASH_CODE, MAX_DOCUMENT_BYTES, BrowserCollection,
 )
 from services.discovery.sources.errors import SourceError
-from workers.operations import MAX_ATTEMPTS, OperationCancelled
+from workers.operations import (
+    MAX_ATTEMPTS, OperationCancelled, OperationTimedOut,
+)
 from workers.retries import discovery_retry_plan
 
 
@@ -57,10 +59,11 @@ class _Route:
 
 class _Page:
     def __init__(self, *, fire_crash=False, error=None, deny_route=False,
-                 on_supported=True):
+                 on_supported=True, content=None):
         self.fire_crash = fire_crash
         self.error = error
         self.deny_route = deny_route
+        self.content_value = content or "<html>synthetic page</html>"
         self.context = None
         self.events = []
         self.handlers = {}
@@ -78,6 +81,11 @@ class _Page:
         pass
 
     def goto(self, url, **_kwargs):
+        if self.fire_crash:
+            handler = self.handlers.get("crash")
+            if handler is None:
+                raise AssertionError("crash event was not subscribed")
+            handler(self)
         if self.deny_route:
             route = _Route("https://outside.invalid/tracker")
             self.context.route_handler(route)
@@ -86,17 +94,12 @@ class _Page:
             route = _Route(url)
             self.context.route_handler(route)
             self.context.routes.append((route.request.url, route.action))
-        if self.fire_crash:
-            handler = self.handlers.get("crash")
-            if handler is None:
-                raise AssertionError("crash event was not subscribed")
-            handler(self)
         if self.error is not None:
             raise self.error
         return SimpleNamespace(status=200)
 
     def content(self):
-        return "<html>synthetic page</html>"
+        return self.content_value
 
     def locator(self, selector):
         raise AssertionError(f"Unexpected product selector: {selector}")
@@ -112,6 +115,7 @@ class _Context:
         self.fetch_error = None
         self.context_options = None
         self.close_count = 0
+        self.close_error = None
 
     def route(self, _pattern, handler):
         self.route_handler = handler
@@ -124,12 +128,15 @@ class _Context:
 
     def close(self):
         self.close_count += 1
+        if self.close_error is not None:
+            raise self.close_error
 
 
 class _Browser:
     def __init__(self, context):
         self.context = context
         self.close_count = 0
+        self.close_error = None
 
     def new_context(self, **kwargs):
         self.context.context_options = kwargs
@@ -137,6 +144,8 @@ class _Browser:
 
     def close(self):
         self.close_count += 1
+        if self.close_error is not None:
+            raise self.close_error
 
 
 class _Chromium:
@@ -158,10 +167,13 @@ def _fixture_playwright(playwright):
 
 
 class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
-    def run_search(self, page, *, fetch_error=None):
+    def run_search(self, page, *, fetch_error=None, context_close_error=None,
+                   browser_close_error=None):
         context = _Context(page)
         context.fetch_error = fetch_error
+        context.close_error = context_close_error
         browser = _Browser(context)
+        browser.close_error = browser_close_error
         source = BrowserCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
         with patch(
                 "playwright.sync_api.sync_playwright",
@@ -230,6 +242,60 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
                 self.assertEqual(failure.code, "BROWSER_COLLECTION_FAILED")
                 self.assertEqual(source.status, "BROWSER_COLLECTION_FAILED")
                 self.assertIsNone(self.plan(failure))
+
+    def test_cleanup_error_does_not_mask_primary_cancellation(self):
+        source, context, browser, failure = self.run_search(
+            _Page(fire_crash=True), fetch_error=OperationCancelled(),
+            context_close_error=RuntimeError("context cleanup failed"),
+            browser_close_error=RuntimeError("browser cleanup failed"))
+
+        self.assertIsInstance(failure, OperationCancelled)
+        self.assertEqual(source.status, "OPERATION_INTERRUPTED")
+        self.assertEqual((context.close_count, browser.close_count), (1, 1))
+
+    def test_cleanup_error_does_not_mask_primary_deadline(self):
+        source, context, browser, failure = self.run_search(
+            _Page(fire_crash=True),
+            fetch_error=OperationTimedOut("OPERATION_TIMEOUT"),
+            context_close_error=RuntimeError("context cleanup failed"),
+            browser_close_error=RuntimeError("browser cleanup failed"))
+
+        self.assertIsInstance(failure, OperationTimedOut)
+        self.assertNotIsInstance(failure, SourceError)
+        self.assertEqual(source.status, "OPERATION_INTERRUPTED")
+        self.assertEqual((context.close_count, browser.close_count), (1, 1))
+
+    def test_cleanup_error_does_not_convert_route_denial_into_a_crash_retry(self):
+        source, context, _browser, failure = self.run_search(
+            _Page(fire_crash=True, deny_route=True,
+                  error=RuntimeError("page crashed")),
+            context_close_error=RuntimeError("context cleanup failed"),
+            browser_close_error=RuntimeError("browser cleanup failed"))
+
+        self.assertEqual(failure.code, "SOURCE_REDIRECT_BLOCKED")
+        self.assertEqual(source.status, "SOURCE_REDIRECT_BLOCKED")
+        self.assertEqual(context.routes, [("https://outside.invalid/tracker", "abort")])
+        self.assertIsNone(self.plan(failure))
+
+    def test_cleanup_error_keeps_masking_a_non_control_primary_as_before(self):
+        source, _context, _browser, failure = self.run_search(
+            _Page(content="x" * (MAX_DOCUMENT_BYTES + 1)),
+            context_close_error=RuntimeError("context cleanup failed"),
+            browser_close_error=RuntimeError("browser cleanup failed"))
+
+        self.assertEqual(failure.code, "BROWSER_COLLECTION_FAILED")
+        self.assertEqual(source.status, "BROWSER_COLLECTION_FAILED")
+        self.assertIsNone(self.plan(failure))
+
+    def test_crash_with_a_cleanup_error_keeps_its_bounded_retry(self):
+        source, context, _browser, failure = self.run_search(
+            _Page(fire_crash=True),
+            context_close_error=RuntimeError("context cleanup failed"),
+            browser_close_error=RuntimeError("browser cleanup failed"))
+
+        self.assertEqual(failure.code, BROWSER_PAGE_CRASH_CODE)
+        self.assertEqual(source.status, BROWSER_PAGE_CRASH_CODE)
+        self.assertIsNotNone(self.plan(failure))
 
     def test_missing_playwright_runtime_stays_terminal_and_unreplayed(self):
         source = BrowserCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
