@@ -3,7 +3,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import NoResultFound
 
-from services.discovery.dice_preview import DicePreviewError, search_dice_jobs
+from services.discovery.dice_preview import DicePreviewError
+from services.discovery.sources.dice import search_dice_jobs
 
 
 class DicePreviewRequest(BaseModel):
