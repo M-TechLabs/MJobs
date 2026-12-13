@@ -1,4 +1,4 @@
-"""MJ-REQ-109: all seven model selections persist independently per profile.
+"""MJ-REQ-109: seven historical selections and the additive eighth task.
 
 Synthetic model IDs exercise configuration, not model availability or inference.
 """
@@ -30,20 +30,31 @@ TASK_LABELS = (
     ("free_form_answers", "Free-form answers"),
     ("company_summarization", "Company summarization"),
 )
+LEARNING_PLAN_TASK = ("skill_gap_learning_plan", "Skill Gap Learning Plan")
 FIRST_PROFILE = "seven-task-first"
 SECOND_PROFILE = "seven-task-second"
 
 
 def disabled_selections():
-    return {task: {"provider": "disabled", "model": None} for task, _ in TASK_LABELS}
+    return {task: {"provider": "disabled", "model": None}
+            for task, _ in (*TASK_LABELS, LEARNING_PLAN_TASK)}
 
 
 def model_selections(profile, revision=1):
-    return {
+    selections = {
         task: {"provider": "ollama", "model":
                f"synthetic-{profile}/{task.replace('_', '-')}:v{revision}"}
         for task, _ in TASK_LABELS
     }
+    selections[LEARNING_PLAN_TASK[0]] = {"provider": "disabled", "model": None}
+    return selections
+
+
+def historical_model_selections(profile, revision=1):
+    """Represent a pre-learning-plan profile with only its seven old rows."""
+    return {task: {"provider": "ollama", "model":
+                   f"synthetic-{profile}/{task.replace('_', '-')}:v{revision}"}
+            for task, _ in TASK_LABELS}
 
 
 def seed_profiles(store):
@@ -110,8 +121,8 @@ class SevenTaskSettingsAcceptanceTests(unittest.TestCase):
 
     def test_seven_distinct_models_survive_save_and_reopen_for_two_profiles(self):
         first, second = model_selections("alpha"), model_selections("beta")
-        self.assertEqual(len({value["model"] for value in first.values()}), 7)
-        self.assertEqual(len({value["model"] for value in second.values()}), 7)
+        self.assertEqual(sum(value["provider"] != "disabled" for value in first.values()), 7)
+        self.assertEqual(sum(value["provider"] != "disabled" for value in second.values()), 7)
         with forbid_provider_requests() as guards:
             self._read(FIRST_PROFILE, disabled_selections())
             self._read(SECOND_PROFILE, disabled_selections())
@@ -197,7 +208,8 @@ class SevenTaskSettingsAcceptanceTests(unittest.TestCase):
             self.assertNotIn(restored_id, (FIRST_PROFILE, SECOND_PROFILE))
             restored_rows = rows(restored_id)
             restored_ids = {task: row["id"] for task, row in restored_rows.items()}
-            self.assertEqual(set(restored_ids), {task for task, _ in TASK_LABELS})
+            self.assertEqual(set(restored_ids),
+                             {task for task, _ in (*TASK_LABELS, LEARNING_PLAN_TASK)})
             self.assertTrue(all(row_id != identity(restored_id, task)
                                 for task, row_id in restored_ids.items()))
             self._read(restored_id, disabled_selections())
@@ -258,6 +270,17 @@ class SevenTaskSettingsAcceptanceTests(unittest.TestCase):
             self.assertEqual(rows(SECOND_PROFILE), second_rows)
             for guard in guards:
                 guard.assert_not_called()
+
+    def test_legacy_seven_task_profile_reads_eighth_task_as_disabled_without_mutation(self):
+        legacy = historical_model_selections("legacy")
+        self.store.save_ai_task_settings(FIRST_PROFILE, legacy)
+
+        response = self.client.get(f"/profiles/{FIRST_PROFILE}/ai-task-settings")
+
+        expected = {**legacy, LEARNING_PLAN_TASK[0]: {"provider": "disabled", "model": None}}
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["tasks"], expected)
+        self.assertEqual(self.store.ai_task_settings(FIRST_PROFILE), legacy)
 
 
 if __name__ == "__main__":
