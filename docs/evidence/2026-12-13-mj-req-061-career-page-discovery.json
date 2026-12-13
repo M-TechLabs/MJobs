@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T18:39:41Z",
+  "requirement_id": "MJ-REQ-061",
+  "issue": 62,
+  "result": "PASS",
+  "source_pr": 1385,
+  "tested": {
+    "revision": "c9a7be71f1fb98e0057bf07e685522100dd50cc3",
+    "protected_revision": "0bbb47023bcc6f788c20ea10c138ce74f593b5ea",
+    "tree": "70f7ebbedd402800399c9062935269af073087c5",
+    "runs": [
+      {
+        "kind": "local SQLite and mounted Chromium",
+        "tests": 43,
+        "subtests": 0,
+        "junit_sha256": "870E56992A881AC316BE1DE0B1BD2913FE8D1D3EFEDFE47A662021132F7C2D61",
+        "selectors": [
+          "tests/integration/test_company_discovery_sitemaps.py",
+          "tests/integration/test_company_career_candidates.py",
+          "tests/browser/test_company_discovery_sitemap.py::CompanyDiscoverySitemapBrowserTests::test_user_discovers_sitemap_feed_and_reads_job_back_through_ui"
+        ]
+      },
+      {
+        "kind": "exact local navigation-link integration",
+        "tests": 1,
+        "subtests": 0,
+        "junit_sha256": "67E81A33D47181D1EAA450A7E041C5138AD07CC7F2E61D61C9903E471AC515C6",
+        "selectors": [
+          "tests/integration/test_company_discovery.py::CompanyDiscoveryTests::test_career_discovery_finds_navigation_link_without_rel_careers_marker"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "services/company_discovery/career_pages.py": "796036F59EF1B90D6A260ED3796F2EFABDBF1D9A367B710BC25667C9D90CCB20",
+      "services/company_discovery/flywheel.py": "DC3FB73401D6901CEABE4374A96C4E6D0E5B408F98CA746C57C4ECCCB9B3C609",
+      "services/company_discovery/public_client.py": "D65DB6DB717A7CCBD942537DF4EF971D4F6BF16CB09DC5DB164F208E9888E14A",
+      "tests/integration/test_company_discovery_sitemaps.py": "3ADE042AFFF6D6636D46B189566BC29EF897326E8664B147410B7AC3552EB421",
+      "tests/integration/test_company_career_candidates.py": "FEF9AD185EAE58F9C94D6591F3F1BA2A6EB86FDDA8B9E95FF2DE6E8226D20455",
+      "tests/integration/test_company_discovery.py": "7A7097257D59FB6822D1443D1CE318C542895C102084296D332111B3F63295B4",
+      "tests/browser/test_company_discovery_sitemap.py": "8A0533E17221287D21CEFB405DB9EF60DB26BF78B9413566BC63508C439EBB98"
+    },
+    "protected_tree": "70f7ebbedd402800399c9062935269af073087c5"
+  },
+  "criteria": {
+    "explicit_discovery": "The shared document-wide HTML link scan handles navigation, footer and internal anchors. Executed cases prove a navigation link, home-page structured metadata, and sitemap entries. An explicit career hint wins before conventional guessing.",
+    "fallback": "Common career paths remain available as a bounded fallback when the sitemap has no career entry.",
+    "source_safety": "Same-origin candidate and public transport limits remain in effect. The fetched page must independently corroborate a career source. Off-origin and uncorroborated cases never enroll."
+  },
+  "review": "Independent MCo-worker review verified the two committed source hashes and exact passing receipt, with footer/internal anchors sharing the tested document-wide parser.",
+  "scope": "Local fixtures and mounted Chromium. Real provider, hosted, deployed and PostgreSQL environments are outside the executed scope.",
+  "additional_verification": {
+    "web_tree": "50ceebe0cc31f803dc4e714cdf56d235b4c0aaec",
+    "dist_manifest_sha256": "5C4C4D2F5477D31000D4172937EA001224D03633DF4AAB86D7C5FEAB810204FA"
+  }
+}

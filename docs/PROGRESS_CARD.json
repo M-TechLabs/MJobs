@@ -2,12 +2,12 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 254,
-    "partial": 66,
+    "pass": 255,
+    "partial": 65,
     "not_run": 46,
     "total": 366,
-    "accepted_percent": 69.4,
-    "as_of": "2026-12-13T18:30:41Z"
+    "accepted_percent": 69.7,
+    "as_of": "2026-12-13T18:39:41Z"
   },
   "reference": {
     "pass": 25,
@@ -17,6 +17,6 @@
     "accepted_percent": 42.4,
     "as_of": "2026-12-13T10:13:10Z"
   },
-  "milestone": "Source-watch retention accepted and four mounted workflow checks recorded",
+  "milestone": "Career-page discovery accepted through explicit hints and safe fallback",
   "release_readiness": "UNKNOWN"
 }
