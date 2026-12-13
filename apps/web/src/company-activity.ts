@@ -13,7 +13,7 @@ export type DiscoveryAttemptDetails = {
   error: string | null;
 };
 export type DiscoveryActivity = {
-  id: string; message: string; timestamp: string | null; details?: DiscoveryAttemptDetails;
+  id: string; message: string; timestamp: string | null; origin?: string; details?: DiscoveryAttemptDetails;
 };
 
 type ActivityKind =
@@ -53,6 +53,9 @@ const DISCOVERY_PROVIDERS = new Set([
   'iCIMS', 'Jobvite', 'JazzHR', 'Lever', 'the configured test ATS', 'Oracle Taleo',
   'Recruitee', 'SmartRecruiters', 'SAP SuccessFactors', 'Teamtailor', 'Workable', 'Workday',
 ]);
+const DISCOVERY_ORIGINS = new Set([
+  'Arbeitnow', 'Remote OK', 'Remotive', 'USAJOBS', 'We Work Remotely', 'YubHub',
+]);
 const DISCOVERY_ERRORS = new Set([
   'An official employer website could not be identified.',
   'No official employer website could be verified.',
@@ -86,8 +89,8 @@ function summaryFor(kind: unknown, summary: unknown): string | null {
   if (FIXED_SUMMARIES[kind as ActivityKind]?.has(summary)) return summary;
 
   if (kind === 'COMPANY_DISCOVERED') {
-    const match = /^Discovered (.+?)(?: from (.+))?$/.exec(summary);
-    return match && safeName(match[1]) && (match[2] === undefined || safeName(match[2])) ? summary : null;
+    const match = /^Discovered (.+)$/.exec(summary);
+    return match && safeName(match[1]) ? summary : null;
   }
   if (kind === 'COMPANY_SOURCE_ENROLLED') {
     const match = /^Added direct employer source for (.+)$/.exec(summary);
@@ -170,6 +173,8 @@ export function discoveryActivity(events: unknown, maxRows = 20): DiscoveryActiv
     if (!message) continue;
     output.push({
       id: row.id, message, timestamp: timestamp(row.timestamp),
+      ...(row.event_type === 'COMPANY_DISCOVERED' && typeof row.origin === 'string'
+        && DISCOVERY_ORIGINS.has(row.origin) ? {origin: row.origin} : {}),
       ...(row.event_type === 'COMPANY_DISCOVERY_ATTEMPT'
         ? {details: attemptDetails(row.details)} : {}),
     });

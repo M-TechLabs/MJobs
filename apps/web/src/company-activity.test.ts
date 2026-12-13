@@ -42,6 +42,22 @@ describe('source-linked discovery activity', () => {
     expect(JSON.stringify(rows)).not.toContain('99');
   });
 
+  it('keeps origin attribution structured and preserves legacy company names containing from', () => {
+    const origins = ['Arbeitnow', 'Remote OK', 'Remotive', 'USAJOBS', 'We Work Remotely', 'YubHub'];
+    const rows = discoveryActivity([
+      ...origins.map((origin, index) => ({
+        id: `origin-${index}`, event_type: 'COMPANY_DISCOVERED',
+        summary: `Discovered Employer ${index}`, origin,
+      })),
+      {id: 'legacy-name', event_type: 'COMPANY_DISCOVERED', summary: 'Discovered Research from Home'},
+      {id: 'untrusted-origin', event_type: 'COMPANY_DISCOVERED', summary: 'Discovered Acme', origin: 'Remote Rocketship'},
+    ]);
+    expect(rows.slice(0, origins.length).map(row => row.origin)).toEqual(origins);
+    expect(rows[origins.length]).toMatchObject({message: 'Discovered Research from Home'});
+    expect(rows[origins.length]).not.toHaveProperty('origin');
+    expect(rows[origins.length + 1]).not.toHaveProperty('origin');
+  });
+
   it('omits events with unknown types or unsafe summaries', () => {
     expect(discoveryActivity([
       {id: 'unknown', event_type: 'SECRET_DUMP', summary: 'PRIVATE details', timestamp: '2026-10-08T12:00:00Z'},

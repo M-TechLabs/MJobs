@@ -127,6 +127,24 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
 
                     context.route("**/*", local_only)
                     page = context.new_page()
+                    # Extend the live, profile-scoped API response with structured
+                    # canonical labels to cover each literal renderer surface.
+                    origins = ("Arbeitnow", "Remote OK", "Remotive", "USAJOBS",
+                               "We Work Remotely", "YubHub")
+
+                    def add_origin_surfaces(route):
+                        response = route.fetch()
+                        body = response.json()
+                        body["events"].extend({
+                            "event_type": "COMPANY_DISCOVERED",
+                            "summary": f"Discovered Origin Surface {index}",
+                            "origin": origin,
+                            "timestamp": "2026-10-08T09:00:00+00:00",
+                            "debug_payload": "SYNTHETIC_ORIGIN_DEBUG_SECRET",
+                        } for index, origin in enumerate(origins))
+                        route.fulfill(response=response, json=body)
+
+                    page.route("**/profiles/fixture/company-discovery/activity*", add_origin_surfaces)
                     errors = []
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.goto(origin, wait_until="domcontentloaded")
@@ -134,6 +152,9 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                     navigate_to_tab(page, "Activity")
                     activity = page.get_by_role("list", name="Company discovery activity")
                     expect(activity).to_contain_text("Discovered Acme Systems")
+                    for origin_label in origins:
+                        expect(activity).to_contain_text(f"from {origin_label}")
+                    expect(activity).not_to_contain_text("SYNTHETIC_ORIGIN_DEBUG_SECRET")
                     expect(activity).to_contain_text("Added direct employer source")
                     expect(activity).not_to_contain_text("SYNTHETIC_BROWSER_RAW_SECRET")
                     expect(activity).not_to_contain_text("synthetic-private-source-id")
@@ -158,6 +179,7 @@ class CompanyDiscoveryActivityBrowserTests(unittest.TestCase):
                     expect(reloaded).to_contain_text("Discovered Acme Systems")
                     expect(reloaded).to_contain_text("Added direct employer source")
                     expect(reloaded).not_to_contain_text("OTHER_PROFILE_BROWSER_SECRET")
+                    page.unroute("**/profiles/fixture/company-discovery/activity*", add_origin_surfaces)
 
                     navigate_to_tab(page, "Profile")
                     page.get_by_label("Active profile", exact=True).select_option("other")

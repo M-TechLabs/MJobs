@@ -36,7 +36,8 @@ export function CompanyDiscoveryActivity({rows, loading, error, onRetry}: Props)
         const date = activityDate(row.timestamp);
         return <li key={row.id}>
           {date ? <time dateTime={date.dateTime}>{date.label}</time> : <span className="muted">Date unavailable</span>}
-          {' · '}{row.message}
+          {' · '}{row.message}{row.origin && !row.message.endsWith(` from ${row.origin}`)
+            ? ` from ${row.origin}` : ''}
           {row.details && <details>
             <summary>Discovery details for {row.details.company || 'this company'}</summary>
             <dl>

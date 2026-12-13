@@ -34,6 +34,18 @@ describe('CompanyDiscoveryActivity', () => {
     expect(html.indexOf('Discovered Acme')).toBeLessThan(html.indexOf('Resolved official domain'));
   });
 
+  it('renders canonical structured origins and leaves legacy text unattributed', () => {
+    const rows = discoveryActivity([
+      {id: 'remote-ok', event_type: 'COMPANY_DISCOVERED', summary: 'Discovered Acme Systems', origin: 'Remote OK'},
+      {id: 'legacy-attributed', event_type: 'COMPANY_DISCOVERED', summary: 'Discovered Acme Systems from Remote OK', origin: 'Remote OK'},
+      {id: 'legacy', event_type: 'COMPANY_DISCOVERED', summary: 'Discovered Research from Home'},
+    ]);
+    const html = renderToStaticMarkup(<CompanyDiscoveryActivity rows={rows} loading={false} error={false}/>);
+    expect(html).toContain('Discovered Acme Systems from Remote OK');
+    expect(html).not.toContain('Discovered Acme Systems from Remote OK from Remote OK');
+    expect(html).toContain('Discovered Research from Home');
+  });
+
   it('shows an expandable, sanitized explanation for a discovery attempt', () => {
     const rows = discoveryActivity([{
       id: 'attempt', event_type: 'COMPANY_DISCOVERY_ATTEMPT',
