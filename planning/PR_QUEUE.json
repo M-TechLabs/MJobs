@@ -4980,7 +4980,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-146-delivery-control",
       "draft_until_verified": true,
-      "notes": "Restores catalogued requirements omitted from the original queue; full acceptance remains required. webpro-20261103T031738Z-642e4b: MJ-REQ-295 complete 14-section report independently verified at 8ee14e8256596b39ffa3d0b25972856205680b0c; proposed PASS only for 295. Technical inventory 1350f398386d0be8c9555aa8ec565daf186b2b84; 2,874 files / 59 links. Other 294/296/297 requirements remain unaccepted, so umbrella stays QUEUED. Publication branch work/webpro-20261103T031738Z-642e4b-295.\n\n2026-12-13: MJ-REQ-296 scoped partial verification in protected PR #1310. Evidence docs/evidence/2026-12-13-protected-partial-workflow-slices.json."
+      "notes": "Restores catalogued requirements omitted from the original queue; full acceptance remains required. webpro-20261103T031738Z-642e4b: MJ-REQ-295 complete 14-section report independently verified at 8ee14e8256596b39ffa3d0b25972856205680b0c; proposed PASS only for 295. Technical inventory 1350f398386d0be8c9555aa8ec565daf186b2b84; 2,874 files / 59 links. Other 294/296/297 requirements remain unaccepted, so umbrella stays QUEUED. Publication branch work/webpro-20261103T031738Z-642e4b-295.\n\n2026-12-13: MJ-REQ-296 scoped partial verification in protected PR #1310. Evidence docs/evidence/2026-12-13-protected-partial-workflow-slices.json.\n\n2026-12-13: MJ-REQ-297 bounded synthetic guards verified on protected snapshot from PR #1347. Evidence docs/evidence/2026-12-13-mj-req-297-autonomy-guards.json. Governance remains PARTIAL and the issue remains open."
     },
     {
       "id": "MJ-PR-147",
