@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select, update
 
 from packages.persistence import models as m
-from packages.persistence.store import now, upsert
+from packages.persistence.store import identity, now, upsert
 from services.company_discovery.monitoring_policy import MonitoringPolicy, next_due
 from services.company_discovery.source_learning import source_schedule_learning
 from services.company_discovery.domains import VERIFIED_METHODS
@@ -158,6 +158,213 @@ def configure_monitoring(store, source_id, expected_source_version, revision, po
             source_version=expected_source_version, authorization=authorization, poll_interval=poll_interval,
             monitoring_policy=policy.as_dict()))
         return _monitor(c, source_id)
+
+
+def _proposal_digest(payload):
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False,
+        separators=(',', ':')).encode('utf-8')).hexdigest()
+
+
+def _monitor_origin(value):
+    try:
+        parsed = urlsplit(str(value or ''))
+        if parsed.scheme.casefold() not in {'http', 'https'} or not parsed.hostname:
+            return None
+        scheme = parsed.scheme.casefold()
+        port = parsed.port or (443 if scheme == 'https' else 80)
+        return scheme, parsed.hostname.casefold().rstrip('.'), port
+    except ValueError:
+        return None
+
+
+def _insert_replacement_source(connection, proposal):
+    """Insert the reviewed replacement identity without updating a colliding row."""
+    company_id = proposal.get('proposed_company_id')
+    provider = proposal.get('provider')
+    tenant = proposal.get('tenant')
+    career_url = proposal.get('careers_url')
+    endpoint = proposal.get('validated_feed_final_url')
+    if (not all(isinstance(value, str) and value for value in
+                (company_id, provider, tenant, career_url, endpoint))
+            or provider != 'json_feed' or tenant != company_id
+            or proposal.get('proposed_collection_strategy') != 'PUBLIC_JSON'
+            or proposal.get('validated_feed_content_type') not in
+                {'application/feed+json', 'application/json'}
+            or not isinstance(proposal.get('validated_feed_sha256'), str)
+            or len(proposal['validated_feed_sha256']) != 64
+            or any(ch not in '0123456789abcdef' for ch in proposal['validated_feed_sha256'].casefold())):
+        raise ValueError('MONITOR_REPLACEMENT_EVIDENCE_INVALID')
+    try:
+        career_url, endpoint = _url(career_url, 'CAREER_URL'), _url(endpoint, 'ENDPOINT')
+    except (TypeError, ValueError):
+        raise ValueError('MONITOR_REPLACEMENT_EVIDENCE_INVALID') from None
+    expected_origin = _monitor_origin(proposal.get('verified_origin'))
+    if (_monitor_origin(career_url) != _monitor_origin(endpoint)
+            or _monitor_origin(career_url) != expected_origin):
+        raise ValueError('MONITOR_REPLACEMENT_ORIGIN_INVALID')
+    source_id = identity(company_id, provider, tenant, career_url)
+    existing = connection.execute(select(m.company_sources).where(
+        (m.company_sources.c.id == source_id) | (
+            (m.company_sources.c.company_id == company_id)
+            & (m.company_sources.c.provider == provider)
+            & (m.company_sources.c.tenant == tenant)
+            & (m.company_sources.c.career_url == career_url)
+        ))).mappings().one_or_none()
+    if existing is not None:
+        raise ValueError('MONITOR_REPLACEMENT_SOURCE_CONFLICT')
+    # INSERT only: unlike the ordinary discovery upsert this cannot rewrite a
+    # watch, confidence, enabled flag, validation time, or existing source history.
+    connection.execute(m.company_sources.insert().values(
+        id=source_id, company_id=company_id, provider=provider, tenant=tenant,
+        endpoint=endpoint, discovered_automatically=True, origin='AUTO_DISCOVERED',
+        ats_tenant_id=None, career_url=career_url, search_url=None, feed_url=None,
+        public_api_url=endpoint, collection_strategy='PUBLIC_JSON', confidence=0.88,
+        enabled=False, priority='NORMAL', last_validation=None, last_success=None,
+        collector_source_id=None,
+    ))
+    return dict(connection.execute(select(m.company_sources).where(
+        m.company_sources.c.id == source_id).with_for_update()).mappings().one())
+
+
+def approve_source_migration(store, proposal_id, proposal_digest, *, expected_source_id,
+                             expected_source_version, monitoring_revision,
+                             operation_id, operation_attempt, approved, profile_id=None,
+                             profile_version=None):
+    """Apply one explicit local approval of a verified same-origin feed change.
+
+    This is an internal operator action, not an HTTP authorization primitive.
+    It performs no fetch; the only admissible feed URL and proof come from the
+    immutable rediscovery audit receipt created after bounded validation.
+    """
+    if approved is not True:
+        raise ValueError('MONITOR_REPLACEMENT_APPROVAL_REQUIRED')
+    if (type(monitoring_revision) is not int or type(operation_attempt) is not int
+            or not isinstance(proposal_id, str) or not isinstance(proposal_digest, str)):
+        raise ValueError('MONITOR_REPLACEMENT_RECEIPT_INVALID')
+    with store.engine.begin() as c:
+        _begin(c)
+        _personal(c)
+        receipt = c.execute(select(m.audit).where(
+            m.audit.c.id == proposal_id,
+            m.audit.c.action == 'COMPANY_SOURCE_MIGRATION_REVIEW'
+        )).mappings().one_or_none()
+        if (receipt is None or receipt['entity_id'] != expected_source_id
+                or _proposal_digest(receipt['payload']) != proposal_digest):
+            raise ValueError('MONITOR_REPLACEMENT_RECEIPT_INVALID')
+        proposal = dict(receipt['payload'])
+        if (proposal.get('proposal_version') != 1 or proposal.get('proposal_state') != 'PENDING'
+                or proposal.get('consent_ready') is not True
+                or proposal.get('company_source_id') != expected_source_id
+                or proposal.get('monitoring_operation_id') != operation_id
+                or proposal.get('monitoring_revision') != monitoring_revision
+                or proposal.get('monitoring_operation_attempt') != operation_attempt):
+            raise ValueError('MONITOR_REPLACEMENT_PROPOSAL_STALE')
+        old_host = urlsplit(str(proposal.get('verified_origin') or '')).hostname
+        if not old_host:
+            raise ValueError('MONITOR_REPLACEMENT_ORIGIN_INVALID')
+        from services.company_discovery.domains import lock_domain_evidence
+        lock_domain_evidence(c, old_host)
+        replacement_id = identity(proposal['proposed_company_id'], proposal['provider'],
+                                  proposal['tenant'], proposal['careers_url'])
+        locked_sources = {row['id']: dict(row) for row in c.execute(
+            select(m.company_sources).where(
+                (m.company_sources.c.id.in_(sorted({expected_source_id, replacement_id})))
+                | ((m.company_sources.c.company_id == proposal['proposed_company_id'])
+                   & (m.company_sources.c.provider == proposal['provider'])
+                   & (m.company_sources.c.tenant == proposal['tenant'])
+                   & (m.company_sources.c.career_url == proposal['careers_url']))
+            )
+            .order_by(m.company_sources.c.id).with_for_update()).mappings()}
+        old = locked_sources.get(expected_source_id)
+        if old is None:
+            raise ValueError('COMPANY_SOURCE_NOT_FOUND')
+        replacement_conflict = any(source_id != expected_source_id
+                                   for source_id in locked_sources)
+        locked_monitors = {row['source_id']: dict(row) for row in c.execute(
+            select(m.company_source_monitoring).where(m.company_source_monitoring.c.source_id.in_(
+                sorted({expected_source_id, replacement_id})))
+            .order_by(m.company_source_monitoring.c.source_id).with_for_update()).mappings()}
+        old_monitor = locked_monitors.get(expected_source_id)
+        op = c.execute(select(m.operations).where(m.operations.c.id == operation_id)
+                        .with_for_update()).mappings().one_or_none()
+        if (op is None or op['attempt_count'] != operation_attempt
+                or op['kind'] != 'COMPANY_DISCOVER'
+                or op['entity_id'] != expected_source_id
+                or op['params'].get('monitoring_source_id') != expected_source_id
+                or op['params'].get('monitoring_revision') != monitoring_revision
+                or op['state'] != 'BLOCKED'
+                or op.get('error') != 'COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED'):
+            raise ValueError('MONITOR_REPLACEMENT_OPERATION_STALE')
+        if c.execute(select(m.audit.c.id).where(
+                m.audit.c.action == 'COMPANY_SOURCE_MIGRATION_APPROVED',
+                m.audit.c.payload['proposal_id'].as_string() == proposal_id)).first():
+            raise ValueError('MONITOR_REPLACEMENT_ALREADY_APPLIED')
+        if replacement_conflict:
+            raise ValueError('MONITOR_REPLACEMENT_SOURCE_CONFLICT')
+        if (old_monitor is None or old_monitor['revision'] != monitoring_revision
+                or old_monitor['rediscovery_operation_id'] != operation_id
+                or old_monitor['enabled'] is not True
+                or source_version(old) != expected_source_version
+                or proposal.get('source_version') != expected_source_version):
+            raise ValueError('MONITOR_REPLACEMENT_SOURCE_STALE')
+        if (old['collection_strategy'] != 'RSS' or old['provider'] != 'rss'
+                or proposal.get('previous_collection_strategy') != 'RSS'
+                or proposal.get('previous_provider') != 'rss'
+                or proposal.get('previous_company_id') != old['company_id']
+                or proposal.get('previous_tenant') != old['tenant']
+                or proposal.get('previous_endpoint') != old['endpoint']
+                or proposal.get('verified_company_id') != old['company_id']
+                or proposal.get('verified_tenant') != old['tenant']
+                or proposal.get('proposed_company_id') != old['company_id']
+                or proposal.get('tenant') != old['tenant']
+                or proposal.get('verified_domain_match') is not True
+                or proposal.get('identity_authorization') != 'VERIFIED_DOMAIN_MATCH'
+                or proposal.get('resolution_evidence') != ['VERIFIED_DOMAIN_MATCH']
+                or proposal.get('careers_url') != old['career_url']):
+            raise ValueError('MONITOR_REPLACEMENT_IDENTITY_INVALID')
+        if profile_id is not None:
+            profile = c.execute(select(m.profiles).where(m.profiles.c.id == profile_id)
+                                 .with_for_update()).mappings().one_or_none()
+            if profile is None or profile['version'] != profile_version:
+                raise ValueError('MONITOR_REPLACEMENT_PROFILE_STALE')
+        proof = _authority(c, old, old_monitor['authorization'], old_monitor['domain_evidence'])
+        if not proof:
+            raise ValueError('MONITOR_REPLACEMENT_DOMAIN_UNVERIFIED')
+        replacement = _insert_replacement_source(c, proposal)
+        if source_version(replacement) == source_version(old):
+            raise ValueError('MONITOR_REPLACEMENT_IDENTITY_NOT_DISTINCT')
+        stamp = now()
+        policy = {key: old_monitor[key] for key in (
+            'authorization', 'domain_evidence', 'poll_interval', 'request_timeout',
+            'rate_limit', 'concurrency', 'jitter_seconds', 'request_not_before')}
+        replacement_monitor = dict(
+            id=replacement['id'], source_id=replacement['id'], source_snapshot=_snapshot(replacement),
+            authorization=policy['authorization'], domain_evidence=policy['domain_evidence'],
+            revision=1, enabled=True, poll_interval=policy['poll_interval'],
+            request_timeout=policy['request_timeout'], rate_limit=policy['rate_limit'],
+            concurrency=policy['concurrency'], jitter_seconds=policy['jitter_seconds'],
+            request_not_before=policy['request_not_before'], status='IDLE', last_attempt=None,
+            next_due=now(), last_error=None, failure_count=0, operation_id=None,
+            rediscovery_operation_id=None, completed_operation_id=None,
+            created_at=stamp, updated_at=stamp)
+        upsert(c, m.company_source_monitoring, replacement_monitor)
+        c.execute(update(m.company_sources).where(m.company_sources.c.id == replacement['id'])
+                  .values(enabled=True, last_validation=stamp))
+        c.execute(update(m.company_source_monitoring).where(
+            m.company_source_monitoring.c.id == old_monitor['id']).values(
+                enabled=False, revision=old_monitor['revision'] + 1, status='BLOCKED',
+                last_error='MONITOR_SOURCE_REPLACED', updated_at=stamp))
+        c.execute(update(m.company_sources).where(m.company_sources.c.id == old['id'])
+                  .values(enabled=False))
+        store._audit(c, old['id'], 'COMPANY_SOURCE_MIGRATION_APPROVED', {
+            'proposal_id': proposal_id, 'proposal_digest': proposal_digest,
+            'company_source_id': old['id'], 'replacement_source_id': replacement['id'],
+            'operation_id': operation_id, 'operation_attempt': operation_attempt,
+            'profile_id': profile_id, 'profile_version': profile_version,
+            'monitoring_revision': monitoring_revision, 'approved_at': stamp,
+        })
+        return dict(company_source_id=old['id'], replacement_source_id=replacement['id'],
+                    monitoring_revision=1, approved=True)
 
 
 def _validate(connection, source, monitor):

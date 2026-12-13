@@ -1,5 +1,6 @@
 """Bound migration-review evidence and no-effect retention for broken monitored sources."""
 import copy
+import hashlib
 import os
 import tempfile
 import unittest
@@ -171,7 +172,9 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
                 )
             else:
                 self.fail(f"unexpected fetch during rediscovery: {url}")
-            return httpx.Response(200, text=text, request=request)
+            headers = ({"content-type": "application/feed+json"}
+                       if request.url.path == "/jobs-v2.json" else {})
+            return httpx.Response(200, text=text, headers=headers, request=request)
         return rediscovery_fetch
 
     def _assert_no_effect_after_reopen(self, expected_primary_status="REDISCOVERY_REQUIRED",
@@ -232,6 +235,25 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         self.assertEqual(payload["identity_authorization"], "VERIFIED_DOMAIN_MATCH")
         self.assertEqual(payload["monitoring_operation_id"], rediscovery_id)
         self.assertEqual(payload["monitoring_revision"], 1)
+        self.assertIs(payload["consent_ready"], True)
+        self.assertEqual(payload["proposal_version"], 1)
+        self.assertEqual(payload["proposal_state"], "PENDING")
+        self.assertEqual(payload["source_version"], source_version(
+            self._source(self.store, self.primary_source["id"])))
+        self.assertEqual(payload["monitoring_operation_attempt"], 1)
+        self.assertEqual(payload["verified_company_id"], self.primary_company)
+        self.assertEqual(payload["verified_tenant"], self.primary_company)
+        self.assertEqual(payload["verified_origin"], self.primary_origin)
+        self.assertEqual(payload["validated_feed_final_url"], self.primary_origin + "/jobs-v2.json")
+        self.assertEqual(payload["validated_feed_content_type"], "application/feed+json")
+        feed_bytes = (
+            b'{"version":"https://jsonfeed.org/version/1.1","items":['
+            b'{"id":"v2-role","title":"Replacement Engineer",'
+            b'"url":"https://monitored.example/jobs/v2-role",'
+            b'"content_text":"Python services"}]}'
+        )
+        self.assertEqual(payload["validated_feed_sha256"], hashlib.sha256(feed_bytes).hexdigest())
+        self.assertNotIn("response_body", payload)
 
         self._assert_no_effect_after_reopen()
 
@@ -251,6 +273,7 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         self.assertEqual(payload["resolution_evidence"], ["CANDIDATE_DOMAIN_UNVERIFIED"])
         self.assertIs(payload["verified_domain_match"], False)
         self.assertIsNone(payload["identity_authorization"])
+        self.assertNotIn("consent_ready", payload)
 
         self._assert_no_effect_after_reopen()
 
@@ -347,4 +370,32 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         self.assertEqual(op["error"], "MONITOR_OPERATION_SUPERSEDED")
         self.assertEqual(self._migration_audits(self.store, self.primary_source["id"]), [])
 
+        self._assert_no_effect_after_reopen()
+
+    def test_rediscovery_bound_to_foreign_source_cannot_propose_migration(self):
+        record_company_domain(
+            self.store,
+            self.primary_company,
+            "monitored.example",
+            "VERIFIED_EXISTING_DOMAIN",
+            ["verified-official-domain"],
+        )
+        careers_html = (
+            '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
+            '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+        )
+        rediscovery_id = self._break_primary_and_run_sibling(careers_html)
+        operation = self._operation(self.store, rediscovery_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == rediscovery_id
+            ).values(params={**operation["params"], "monitoring_source_id": self.sibling_source["id"]}))
+
+        result = self._run_with_fetch(
+            rediscovery_id, self._v2_rediscovery_fetch(careers_html))
+        self.assertEqual(result["status"], "BLOCKED", result)
+        self.assertEqual(self._operation(self.store, rediscovery_id)["error"],
+                         "MONITOR_OPERATION_SUPERSEDED")
+        self.assertEqual(self._migration_audits(self.store, self.primary_source["id"]), [])
+        self.assertEqual(self._migration_audits(self.store, self.sibling_source["id"]), [])
         self._assert_no_effect_after_reopen()

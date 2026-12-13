@@ -1,10 +1,12 @@
 """Bounded company-career discovery and immediate first-party enrollment."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from contextlib import nullcontext
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
 import httpx
@@ -34,6 +36,10 @@ _MAX_SITEMAP_FETCHES = 5
 _MAX_CHILD_SITEMAPS = 3
 _MAX_SITEMAP_CAREER_PAGES = 10
 _MAX_LINKED_CAREER_PAGES = 5
+_MONITORED_FEED_TYPES = {
+    "RSS": {"application/rss+xml", "application/atom+xml"},
+    "PUBLIC_JSON": {"application/feed+json", "application/json"},
+}
 
 
 @dataclass(frozen=True)
@@ -59,6 +65,24 @@ def _same_origin(left, right):
         return origin(left) is not None and origin(left) == origin(right)
     except ValueError:
         return False
+
+
+def _origin(value):
+    """Return a canonical HTTP(S) origin, omitting default ports."""
+    try:
+        parsed = urlsplit(str(value or ""))
+        if (parsed.scheme.casefold() not in {"http", "https"} or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None):
+            return None
+        scheme = parsed.scheme.casefold()
+        host = parsed.hostname.casefold().rstrip(".")
+        if ":" in host:
+            host = f"[{host}]"
+        port = parsed.port
+        netloc = host if port in (None, 80 if scheme == "http" else 443) else f"{host}:{port}"
+        return urlunsplit((scheme, netloc, "", "", ""))
+    except ValueError:
+        return None
 
 
 def _sitemap_career_candidates(homepage, client, check):
@@ -486,6 +510,46 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                         if verified_monitored_op is not None:
                             review_payload['monitoring_operation_id'] = verified_monitored_op.operation_id
                             review_payload['monitoring_revision'] = verified_monitored_op.monitoring_revision
+                            # The audit remains a proposal only. Bind consent-ready
+                            # alternatives to the exact monitored source and validated
+                            # response without retaining response contents.
+                            media_type = (feed_response.headers.get('content-type') or '').split(';', 1)[0].strip().casefold()
+                            final_url = str(feed_response.url)
+                            response_bytes = feed_response.content
+                            provider_strategy = {
+                                ('rss', 'RSS'), ('json_feed', 'PUBLIC_JSON')
+                            }
+                            same_verified_source = (
+                                previous['company_id'] == resolved['company_id']
+                                and previous['tenant'] == previous['company_id']
+                                and source_tenant == resolved['company_id']
+                                and (previous['provider'], previous['collection_strategy']) in provider_strategy
+                                and (source_provider, feed['strategy']) in provider_strategy
+                                and _same_origin(previous['career_url'], normalized_careers_url)
+                                and _same_origin(previous['career_url'], previous['endpoint'])
+                                and _same_origin(normalized_careers_url, normalized_endpoint)
+                                and _same_origin(normalized_endpoint, final_url)
+                                and _url(final_url, 'ENDPOINT') == normalized_endpoint
+                                and media_type in _MONITORED_FEED_TYPES.get(feed['strategy'], set())
+                                and isinstance(response_bytes, bytes)
+                                and verified_domain_match
+                                and identity_authorization == 'VERIFIED_DOMAIN_MATCH'
+                            )
+                            if same_verified_source:
+                                from services.company_discovery.monitoring import source_version
+                                review_payload.update(
+                                    consent_ready=True,
+                                    proposal_version=1,
+                                    proposal_state='PENDING',
+                                    source_version=source_version(dict(previous)),
+                                    monitoring_operation_attempt=op_row['attempt_count'],
+                                    verified_company_id=resolved['company_id'],
+                                    verified_tenant=source_tenant,
+                                    verified_origin=_origin(normalized_careers_url),
+                                    validated_feed_final_url=_url(final_url, 'ENDPOINT'),
+                                    validated_feed_content_type=media_type,
+                                    validated_feed_sha256=hashlib.sha256(response_bytes).hexdigest(),
+                                )
                         if identity_confirmation and identity_confirmation.get('request_id'):
                             review_payload['discovery_request_id'] = identity_confirmation['request_id']
                         store._audit(connection, previous['id'], 'COMPANY_SOURCE_MIGRATION_REVIEW', review_payload)
