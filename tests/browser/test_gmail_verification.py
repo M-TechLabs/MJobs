@@ -75,6 +75,12 @@ class GmailVerificationBrowserTests(unittest.TestCase):
                     "button", name=fixture.store.job(before["job_id"])["title"], exact=False).click()
                 panel = page.get_by_role("region", name="Read-only mailbox verification")
                 expect(panel).to_be_visible()
+                expect(panel).to_contain_text(
+                    "When you start a scan, MJobs requests headers from up to 10 recent messages through Google’s Gmail service.")
+                expect(panel).to_contain_text(
+                    "MJobs may fetch those message bodies to look for a code or link.")
+                expect(panel).to_contain_text("Results appear here for your review.")
+                expect(panel).to_contain_text("The scan leaves your mailbox messages unchanged.")
                 expect(panel.get_by_role("button", name="Scan recent verification messages",
                                          exact=True)).to_be_disabled()
                 self.assertEqual(fixture.requests, [])

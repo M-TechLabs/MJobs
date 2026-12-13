@@ -151,8 +151,10 @@ function ScopedGmailVerification({
   const blocked = disabled || !!pending;
   return <section className="panel" aria-label="Read-only mailbox verification">
     <h3>Find a recent verification code</h3>
-    <p>Scan up to 10 recent Gmail messages after checking their headers. Mail is never marked, moved or deleted.
-      Results stay in this view; choose what to copy and complete the verification yourself.</p>
+    <p>When you start a scan, MJobs requests headers from up to 10 recent messages through Google’s Gmail service. If headers match
+      verification patterns, MJobs may fetch those message bodies to look for a code or link.
+      Results appear here for your review. The scan leaves your mailbox messages unchanged.
+      Choose what to copy and complete the verification yourself.</p>
     {pending && <p role="status">{pending}</p>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
