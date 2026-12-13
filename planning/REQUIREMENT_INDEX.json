@@ -1410,7 +1410,7 @@
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-074",
@@ -2906,7 +2906,7 @@
       "priority": "P2",
       "area": "performance_learning_history",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-234",
@@ -3446,9 +3446,9 @@
     }
   ],
   "summary": {
-    "PARTIAL": 81,
-    "PASS": 254,
-    "NOT_RUN": 90
+    "PARTIAL": 80,
+    "PASS": 256,
+    "NOT_RUN": 89
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

@@ -506,7 +506,7 @@
       "status": "MERGED",
       "branch": "codex/mj-pr-020-company-ats-discovery",
       "draft_until_verified": true,
-      "notes": "Merged after both required Verification workflows passed on exact final head 5a2599026f8fb68def60e3deec2aeacd73d80ea3; REQ-070..073 remain PARTIAL for vendor-specific source precedence/scheduling and complete aggregator-trigger coverage.",
+      "notes": "Merged after both required Verification workflows passed on exact final head 5a2599026f8fb68def60e3deec2aeacd73d80ea3; The earlier slice left REQ-070 through REQ-073 PARTIAL for vendor-specific source precedence, scheduling and aggregator-trigger coverage. The later MJ-REQ-073 evidence is recorded below.\n\n2026-12-13: MJ-REQ-073 authored scope verified in protected PR #1301. Evidence docs/evidence/2026-12-13-mj-req-073-employer-only-discovery.json. Other queue requirements retain their own status.",
       "worktree": "C:\\Tools\\Dev\\MJobs-pr-020",
       "base": "b096b868b4feb6df6afbe1581ff7a6a80a891c16",
       "stacked_on": "codex/mj-pr-019-company-ats-discovery",
@@ -3209,7 +3209,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-063-performance-learning-history",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting."
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-233 authored scope verified in protected PR #1302. Evidence docs/evidence/2026-12-13-mj-req-233-source-rate-bounds.json. Other queue requirements retain their own status."
     },
     {
       "id": "MJ-PR-064",

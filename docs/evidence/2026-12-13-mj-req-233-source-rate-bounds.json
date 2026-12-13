@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T10:44:25Z",
+  "requirement_id": "MJ-REQ-233",
+  "issue": 234,
+  "result": "PASS",
+  "source_pr": 1302,
+  "tested": {
+    "revision": "3dcc8bd1682a4badc3613af488f57b09b138a228",
+    "protected_revision": "edd87019e81023792992dfd65f427bc7e7984fdb",
+    "tree": "c48c9c092ae88a49ae59e889a4cf9942c15e9703",
+    "runs": [
+      {
+        "command": "python -B -m pytest -p no:cacheprovider -q tests/unit/test_browser_discovery_page_crash_retry.py tests/integration/test_browser_discovery_crash_recovery_161.py tests/unit/test_source_cooldown_handoff_234.py tests/integration/test_source_retry_after.py tests/unit/test_greenhouse_rate_admission.py tests/unit/test_public_company_client.py::PublicCompanyClientTests::test_rate_spacing_caps_only_effective_probe_concurrency tests/unit/test_usajobs_source.py::test_real_request_path_reserves_both_starts_on_one_rate_schedule tests/unit/test_usajobs_source.py::test_rate_wait_is_cancellable_without_wall_clock_delay tests/unit/test_arbeitnow_source.py::test_rate_wait_respects_schedule_and_cancellation_without_wall_clock_sleep tests/unit/test_yubhub_source.py::test_builtin_registry_exposes_yubhub_with_published_rate_limit tests/unit/test_yubhub_source.py::test_api_source_input_defaults_yubhub_rate_to_provider_limit_and_rejects_higher tests/unit/test_source_adapter_contract_sustain_223.py tests/unit/test_remoterocketship_sandbox.py tests/unit/test_dice_preview.py",
+        "tests": 95,
+        "subtests": 129,
+        "junit_sha256": "94E58974E443D5538F2C7F08FCD0EC82CD8C1F8923DDC22FB295D3DAB5C2D876"
+      }
+    ],
+    "source_sha256": {
+      "services/discovery/sources/browser.py": "ED4165B89EA6EF616E7FCE85772C9436403B38C19A0BA6B22EA3B3D9DFAB68A2",
+      "services/discovery/sources/registry.py": "3AB243BAE5CB8C30596345B8AD96375ED4616F9B3289BA3659C7630F2048A529",
+      "tests/unit/test_browser_discovery_page_crash_retry.py": "A1F3C9194B7440EB9DBD3611EBBBB6B3F3825913FD190E27BA4704FDAC9BFF38",
+      "services/discovery/sources/collect.py": "7F0F24D46E3BFAF69F0337B42F8D9E4C6D6DE0F3A43575FA9EDB4AEFB47629E1",
+      "services/company_discovery/public_client.py": "A122430273EFF8DBC9F37C12886E019AE7CA330805B463A5D3BE5DD8ED59564F",
+      "workers/retries.py": "6C038FF782806DDB66F19D5A531D0FAD23BCEBDA5A5C5EADA1FA31671B36D133",
+      "services/discovery/dice_preview.py": "5E49024FC7336C998CFA81DCE8CC69C3F508DB6AE5FDEB2BCE64C539F0E62522",
+      "services/discovery/sources/greenhouse.py": "2EBB04469275D92D704D9CAF45853D1F0C95060DA353CC18D28FEA1B8EC503C3",
+      "services/discovery/sources/lever.py": "F1AFDC99DCE87F8CB742011F15EE6231F6A92AD57AC9B7914DC748E7C586187A",
+      "services/discovery/sources/testedrecruits.py": "88664DE72054C3FA745410780120ACCAA4A379AE8FE42BF6AFE4A828DF4B23AF",
+      "services/discovery/sources/remotive.py": "2FA6359D96D3646D14356047030AFFF52E2E8BDD2A7765DE43AD6F40AA07A0E6",
+      "services/discovery/sources/wwr.py": "CA97690DAF42E3C81E362D6DB81E1A5C295E73983762BFAA4AFBA711B135B111",
+      "services/discovery/sources/yubhub.py": "8B28991C726A07951275CE06B511C313419CFDD70EC02E9140646095F52C5AE5",
+      "services/discovery/sources/remoteok.py": "5ACF44F9E51AAE4DCF672E1AC7DF10430ED5FA6D86AE654A42C584CB10C9E1F5",
+      "services/discovery/sources/arbeitnow.py": "D3C28DB8114D27F5D91D6E05027A9F12D2BA8DE743BD4432FF03F9B4500FCFD1",
+      "services/discovery/sources/usajobs.py": "86908A4FBE45154548E75564CB8B4E48060316D05143A111A3D4FC2A066E887D",
+      "services/discovery/sources/remoterocketship.py": "1E8C6AA6AE65FD0D1211F21738971E8EFDF4BEBF38B56ECA1C00E8EA7E406F5D",
+      "tests/integration/test_browser_discovery_crash_recovery_161.py": "B6587934D529D6638F60C670E7B1CFDB48EB2395C3C9F0FB2B87AADAAEE0D553",
+      "tests/unit/test_source_cooldown_handoff_234.py": "D92087D053335959ECA096ECC8992CFC6C0CB4BD7657DC52EC195AD9FEEE3BEE",
+      "tests/integration/test_source_retry_after.py": "E2D3A7D0FF0069E2608D27A4C4FD95E89692318C8552CD18792EEDE846C56093",
+      "tests/unit/test_greenhouse_rate_admission.py": "06A5B66FF9AF93030742842588DF94AA29DD9B495D4489A645E9DC980DECAC0B",
+      "tests/unit/test_public_company_client.py": "4D8F17C1E5CA44F4667287DCBCF74136EEE8F1C55723F57C421A1B5779784C38",
+      "tests/unit/test_usajobs_source.py": "6C3E9395AF2F7AE92D263A71195014338C67A228C688C3AFB7631DD5E559AF48",
+      "tests/unit/test_arbeitnow_source.py": "B9593BC46D03F200D152BAD048FC1C08D5C7FD83FE94DB57AE02D6A3C308C4FD",
+      "tests/unit/test_yubhub_source.py": "E129848F78FC8D868C9672676E154BB3F4033A68A7F6DCD63607C194381FF1DC",
+      "tests/unit/test_source_adapter_contract_sustain_223.py": "8491C3F109575DE7638E0EB6F5DA8FA8D15B05E7F5ACF95E0D90C8EAB3EA6E0D",
+      "tests/unit/test_remoterocketship_sandbox.py": "0C5BFD70A201D7B0ECF450198E91915A3DCA55FBB97DB824CDB4F9A8B7A15E69",
+      "tests/unit/test_dice_preview.py": "A61F9383F8E210A3507AF48F5CAEFD1FD3652E8B5AC0C1EB3A435AFB5F8CACFF"
+    }
+  },
+  "criteria": [
+    {
+      "criterion": "Bound request behavior for configured external source collection",
+      "result": "PASS",
+      "observation": "Built-in HTTP collectors consume persisted request pacing or the bounded public-company transport. Browser collection now applies its persisted rate at each admitted document request. Synthetic route tests verify that two allowed pages are spaced and that a foreign-origin request reaches neither admission nor fetch. A finite operation deadline and existing page and request budgets still apply."
+    },
+    {
+      "criterion": "Avoid accidental request storms across repeat operations",
+      "result": "PASS",
+      "observation": "The ordinary collector checks the source row’s last attempt and cooldown under its operation admission fence. Typed provider 429 and Retry-After cases persist a cooldown before recovery and prevent premature recollection. Browser crash recovery retains the normal durable operation path."
+    },
+    {
+      "criterion": "Keep explicitly triggered external previews bounded",
+      "result": "PASS",
+      "observation": "The fictional Remote Rocketship sandbox runs one request with deadline and bounded response. The Dice preview uses an explicit user action and a bounded three-request protocol under its command deadline. Synthetic tests cover completion and bounded failure without provider traffic."
+    }
+  ],
+  "review": "Independent scoped local review traced built-in registry admission and the final route/pacing invariants, confirmed the exact candidate, and reviewed test receipt and bounded preview scope.",
+  "scope": "Local deterministic provider transport, fake browser routing and SQLite. The evidence covers registered built-in collection and supported explicit previews. Provider-wide quota coordination, live sources, hosted execution and production were not tested.",
+  "additional_verification": {
+    "executed_replay": "d860bb3bedae5f486003f69e37462b50a5394eec",
+    "final_source_difference": [
+      "tests/integration/test_aggregator_bootstrap_worker.py"
+    ],
+    "test_input_equivalence": "The final replay adds the already merged sibling employer-only test file outside the 95-test selection. Production code and the selected tests are identical."
+  }
+}
