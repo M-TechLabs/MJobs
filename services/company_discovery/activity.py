@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from contextlib import nullcontext
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 
@@ -48,6 +49,14 @@ _TRIGGER_LABELS = {
     "PREVIOUSLY_UNSEEN_COMPANY": "Previously unseen company",
     "HIGH_MATCH_JOB": "High-match job",
 }
+_DISCOVERY_ORIGIN_LABELS = {
+    "arbeitnow": "Arbeitnow",
+    "remoteok": "Remote OK",
+    "remotive": "Remotive",
+    "usajobs": "USAJOBS",
+    "wwr": "We Work Remotely",
+    "yubhub": "YubHub",
+}
 
 
 def _plain_name(value: object) -> str:
@@ -72,12 +81,72 @@ def _count(value: object) -> int | None:
     return value
 
 
+def _instant(value: object):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed.astimezone(timezone.utc) if parsed.tzinfo and parsed.utcoffset() is not None else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def _request_origin(request, operation, source, candidate, profile_id: str) -> str | None:
+    params = operation.get("params")
+    if (operation.get("entity_id") != request["company_id"] or not isinstance(params, dict)
+            or params.get("discovery_request_id") != request["id"]
+            or params.get("profile_id") != profile_id
+            or params.get("discovery_request_revision") != request["revision"]):
+        return None
+    snapshot = request.get("source_snapshot")
+    if (not isinstance(snapshot, dict) or source is None or candidate is None
+            or source["company_id"] != request["company_id"]
+            or candidate["company_source_id"] != request["company_source_id"]):
+        return None
+    if any(snapshot.get(key) != source[key] for key in (
+            "company_id", "provider", "tenant", "endpoint", "collector_source_id")):
+        return None
+    normalized = candidate["normalized"]
+    attributes = normalized.get("attributes") if isinstance(normalized, dict) else None
+    if (not isinstance(attributes, dict) or attributes.get("provider") != source["provider"]
+            or attributes.get("tenant") != source["tenant"]
+            or attributes.get("source_endpoint") != source["endpoint"]
+            or attributes.get("source_id") not in {source["id"], source["collector_source_id"]}):
+        return None
+    provider = snapshot.get("provider")
+    if not isinstance(provider, str) or len(provider) > 32:
+        return None
+    return _DISCOVERY_ORIGIN_LABELS.get(provider.casefold())
+
+
+def _source_created_in_window(connection, company_id, started, finished,
+                              request_id, operation_id):
+    if (started is None or finished is None or started > finished
+            or not request_id or not operation_id):
+        return None
+    rows = connection.execute(select(
+        m.audit.c.id, m.audit.c.timestamp, m.audit.c.payload,
+    ).where(m.audit.c.entity_id == company_id,
+            m.audit.c.action.in_(_SOURCE_CREATED_ACTIONS))).mappings()
+    matches = []
+    for row in rows:
+        observed = _instant(row["timestamp"])
+        payload = row["payload"] if isinstance(row["payload"], dict) else {}
+        if (observed is not None and started <= observed <= finished
+                and payload.get("discovery_request_id") == request_id
+                and payload.get("discovery_operation_id") == operation_id):
+            matches.append((observed, row))
+    return max(matches, key=lambda pair: pair[0])[1] if matches else None
+
+
 def _event(event_id: str, timestamp: object, event_type: str, summary: str,
-           details: dict | None = None) -> dict:
+           details: dict | None = None, origin: str | None = None) -> dict:
     event = {"id": event_id, "timestamp": timestamp,
              "event_type": event_type, "summary": summary}
     if details is not None:
         event["details"] = details
+    if origin is not None:
+        event["origin"] = origin
     return event
 
 
@@ -110,9 +179,13 @@ def list_company_discovery_activity(store, profile_id: str, *, limit: int = 100)
         requests = list(connection.execute(select(
             m.company_discovery_requests.c.id,
             m.company_discovery_requests.c.company_id,
+            m.company_discovery_requests.c.company_source_id,
+            m.company_discovery_requests.c.candidate_id,
             m.company_discovery_requests.c.created_at,
             m.company_discovery_requests.c.reasons,
             m.company_discovery_requests.c.operation_id,
+            m.company_discovery_requests.c.revision,
+            m.company_discovery_requests.c.source_snapshot,
         ).where(m.company_discovery_requests.c.profile_id == profile_id)
           .order_by(m.company_discovery_requests.c.created_at.desc(),
                     m.company_discovery_requests.c.id.desc()).limit(limit)).mappings())
@@ -125,8 +198,8 @@ def list_company_discovery_activity(store, profile_id: str, *, limit: int = 100)
         operations = {}
         if operation_ids:
             operations = {row["id"]: row for row in connection.execute(select(
-                m.operations.c.id, m.operations.c.state, m.operations.c.error,
-                m.operations.c.attempt_count, m.operations.c.updated_at,
+                m.operations.c.id, m.operations.c.entity_id, m.operations.c.state, m.operations.c.error,
+                m.operations.c.params, m.operations.c.attempt_count, m.operations.c.updated_at,
                 m.operations.c.last_attempt_at,
             ).where(m.operations.c.id.in_(operation_ids),
                     m.operations.c.kind == "COMPANY_DISCOVER")).mappings()}
@@ -141,6 +214,33 @@ def list_company_discovery_activity(store, profile_id: str, *, limit: int = 100)
             }
 
         result = []
+        event_origins = {}
+        for request in requests:
+            operation = operations.get(request["operation_id"])
+            if not operation or operation["state"] not in {"SUCCEEDED", "COMPLETED"}:
+                continue
+            source = connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == request["company_source_id"])).mappings().one_or_none()
+            candidate = connection.execute(select(
+                m.posting_value_candidates.c.company_source_id,
+                m.posting_value_candidates.c.normalized,
+            ).where(m.posting_value_candidates.c.id == request["candidate_id"])).mappings().one_or_none()
+            origin = _request_origin(request, operation, source, candidate, profile_id)
+            started = _instant(operation["last_attempt_at"] or request["created_at"])
+            finished = _instant(operation["updated_at"] or request["created_at"])
+            if _source_created_in_window(
+                    connection, request["company_id"], started, finished,
+                    request["id"], operation["id"]) is None:
+                continue
+            for event in profile_activity:
+                payload = event["payload"] if isinstance(event["payload"], dict) else {}
+                observed = _instant(event["timestamp"])
+                if (origin and event["action"] == "COMPANY_DISCOVERED"
+                        and payload.get("company_id") == request["company_id"]
+                        and observed is not None and started <= observed <= finished):
+                    event_origins.setdefault(event["id"], set()).add(origin)
+        attributed_origins = {event_id: next(iter(origins)) for event_id, origins in event_origins.items()
+                              if len(origins) == 1}
         for row in profile_activity:
             payload = row["payload"] if isinstance(row["payload"], dict) else {}
             company = company_names.get(payload.get("company_id")) or "the company"
@@ -148,7 +248,8 @@ def list_company_discovery_activity(store, profile_id: str, *, limit: int = 100)
                 event_type, summary = "COMPANY_DISCOVERED", f"Discovered {company}"
             else:
                 event_type, summary = "COMPANY_SOURCE_ENROLLED", f"Added direct employer source for {company}"
-            result.append(_event(row["id"], row["timestamp"], event_type, summary))
+            result.append(_event(row["id"], row["timestamp"], event_type, summary,
+                                 origin=attributed_origins.get(row["id"])))
 
         for request in requests:
             company = company_names.get(request["company_id"]) or "the company"
