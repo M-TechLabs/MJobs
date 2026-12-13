@@ -108,3 +108,14 @@ def test_quiet_delivery_stays_durable_and_is_claimed_after_restart(tmp_path, mon
         "enabled": True, "queued": 0, "attempted": 1, "outcome": "NOTIFICATION_TEST_SENT",
     }
     assert provider.sent == [event]
+
+
+def test_repeated_fall_back_hour_remains_quiet_in_iana_zone():
+    policy = QuietHoursPolicy.from_mapping({
+        "enabled": True, "time_zone": "America/Los_Angeles",
+        "start_local": "01:15", "end_local": "01:45",
+    })
+
+    # The first instant is in DST, the second is in standard time.
+    assert policy.is_quiet(datetime(2025, 11, 2, 8, 30, tzinfo=timezone.utc))
+    assert policy.is_quiet(datetime(2025, 11, 2, 9, 30, tzinfo=timezone.utc))
