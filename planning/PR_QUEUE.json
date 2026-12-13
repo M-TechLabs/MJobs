@@ -4113,10 +4113,14 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
-      "branch": "codex/mj-pr-098-mj-req-063-d03-ats-detection-adapter-ashby",
+      "status": "MERGED",
+      "branch": "codex/mjobs-ats-320-328-70e09c02",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Existing protected PR #1265 merged at b8d2eaf40ea9648617c2058d43cf1cf902f103fc. MJ-REQ-063.D03 Ashby detection-only acceptance: exact reviewed candidate 182df77de21aca9a8ae3072b692bb8538b6b0d8a has the same tree as protected main; 47 tests and 170 subtests passed on both candidate and protected post-merge main. Bounded public detection evidence and sanitized receipt hashes are recorded in docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json; application support and broader parent/sibling scope are not claimed.",
+      "evidence": "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json",
+      "pr_number": 1265,
+      "merge_commit": "b8d2eaf40ea9648617c2058d43cf1cf902f103fc",
+      "merged_at": "2026-12-13T00:25:11-06:00"
     },
     {
       "id": "MJ-PR-099",
@@ -4129,10 +4133,14 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
-      "branch": "codex/mj-pr-099-mj-req-063-d04-ats-detection-adapter-smartrecruiters",
+      "status": "MERGED",
+      "branch": "codex/mjobs-ats-320-328-70e09c02",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Existing protected PR #1265 merged at b8d2eaf40ea9648617c2058d43cf1cf902f103fc. MJ-REQ-063.D04 SmartRecruiters detection-only acceptance: exact reviewed candidate 182df77de21aca9a8ae3072b692bb8538b6b0d8a has the same tree as protected main; 47 tests and 170 subtests passed on both candidate and protected post-merge main. Bounded public detection evidence and sanitized receipt hashes are recorded in docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json; application support and broader parent/sibling scope are not claimed.",
+      "evidence": "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json",
+      "pr_number": 1265,
+      "merge_commit": "b8d2eaf40ea9648617c2058d43cf1cf902f103fc",
+      "merged_at": "2026-12-13T00:25:11-06:00"
     },
     {
       "id": "MJ-PR-100",
@@ -4145,10 +4153,14 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
-      "branch": "codex/mj-pr-100-mj-req-063-d05-ats-detection-adapter-workable",
+      "status": "MERGED",
+      "branch": "codex/mjobs-ats-320-328-70e09c02",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Existing protected PR #1265 merged at b8d2eaf40ea9648617c2058d43cf1cf902f103fc. MJ-REQ-063.D05 Workable detection-only acceptance: exact reviewed candidate 182df77de21aca9a8ae3072b692bb8538b6b0d8a has the same tree as protected main; 47 tests and 170 subtests passed on both candidate and protected post-merge main. Bounded public detection evidence and sanitized receipt hashes are recorded in docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json; application support and broader parent/sibling scope are not claimed.",
+      "evidence": "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json",
+      "pr_number": 1265,
+      "merge_commit": "b8d2eaf40ea9648617c2058d43cf1cf902f103fc",
+      "merged_at": "2026-12-13T00:25:11-06:00"
     },
     {
       "id": "MJ-PR-101",
@@ -4161,10 +4173,14 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
-      "branch": "codex/mj-pr-101-mj-req-063-d06-ats-detection-adapter-workday",
+      "status": "MERGED",
+      "branch": "codex/mjobs-ats-320-328-70e09c02",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Existing protected PR #1265 merged at b8d2eaf40ea9648617c2058d43cf1cf902f103fc. MJ-REQ-063.D06 Workday detection-only acceptance: exact reviewed candidate 182df77de21aca9a8ae3072b692bb8538b6b0d8a has the same tree as protected main; 47 tests and 170 subtests passed on both candidate and protected post-merge main. Bounded public detection evidence and sanitized receipt hashes are recorded in docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json; application support and broader parent/sibling scope are not claimed.",
+      "evidence": "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json",
+      "pr_number": 1265,
+      "merge_commit": "b8d2eaf40ea9648617c2058d43cf1cf902f103fc",
+      "merged_at": "2026-12-13T00:25:11-06:00"
     },
     {
       "id": "MJ-PR-102",
@@ -4177,10 +4193,14 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
-      "branch": "codex/mj-pr-102-mj-req-063-d07-ats-detection-adapter-jobvite",
+      "status": "MERGED",
+      "branch": "codex/mjobs-ats-320-328-70e09c02",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Existing protected PR #1265 merged at b8d2eaf40ea9648617c2058d43cf1cf902f103fc. MJ-REQ-063.D07 Jobvite detection-only acceptance: exact reviewed candidate 182df77de21aca9a8ae3072b692bb8538b6b0d8a has the same tree as protected main; 47 tests and 170 subtests passed on both candidate and protected post-merge main. Bounded public detection evidence and sanitized receipt hashes are recorded in docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json; application support and broader parent/sibling scope are not claimed.",
+      "evidence": "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json",
+      "pr_number": 1265,
+      "merge_commit": "b8d2eaf40ea9648617c2058d43cf1cf902f103fc",
+      "merged_at": "2026-12-13T00:25:11-06:00"
     },
     {
       "id": "MJ-PR-103",
@@ -4193,10 +4213,14 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
-      "branch": "codex/mj-pr-103-mj-req-063-d08-ats-detection-adapter-bamboohr",
+      "status": "MERGED",
+      "branch": "codex/mjobs-ats-320-328-70e09c02",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Existing protected PR #1265 merged at b8d2eaf40ea9648617c2058d43cf1cf902f103fc. MJ-REQ-063.D08 BambooHR detection-only acceptance: exact reviewed candidate 182df77de21aca9a8ae3072b692bb8538b6b0d8a has the same tree as protected main; 47 tests and 170 subtests passed on both candidate and protected post-merge main. Bounded public detection evidence and sanitized receipt hashes are recorded in docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json; application support and broader parent/sibling scope are not claimed.",
+      "evidence": "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json",
+      "pr_number": 1265,
+      "merge_commit": "b8d2eaf40ea9648617c2058d43cf1cf902f103fc",
+      "merged_at": "2026-12-13T00:25:11-06:00"
     },
     {
       "id": "MJ-PR-104",
@@ -4209,10 +4233,14 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
-      "branch": "codex/mj-pr-104-mj-req-063-d09-ats-detection-adapter-recruitee",
+      "status": "MERGED",
+      "branch": "codex/mjobs-ats-320-328-70e09c02",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Existing protected PR #1265 merged at b8d2eaf40ea9648617c2058d43cf1cf902f103fc. MJ-REQ-063.D09 Recruitee detection-only acceptance: exact reviewed candidate 182df77de21aca9a8ae3072b692bb8538b6b0d8a has the same tree as protected main; 47 tests and 170 subtests passed on both candidate and protected post-merge main. Bounded public detection evidence and sanitized receipt hashes are recorded in docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json; application support and broader parent/sibling scope are not claimed.",
+      "evidence": "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json",
+      "pr_number": 1265,
+      "merge_commit": "b8d2eaf40ea9648617c2058d43cf1cf902f103fc",
+      "merged_at": "2026-12-13T00:25:11-06:00"
     },
     {
       "id": "MJ-PR-105",
@@ -4225,10 +4253,14 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
-      "branch": "codex/mj-pr-105-mj-req-063-d10-ats-detection-adapter-teamtailor",
+      "status": "MERGED",
+      "branch": "codex/mjobs-ats-320-328-70e09c02",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Existing protected PR #1265 merged at b8d2eaf40ea9648617c2058d43cf1cf902f103fc. MJ-REQ-063.D10 Teamtailor detection-only acceptance: exact reviewed candidate 182df77de21aca9a8ae3072b692bb8538b6b0d8a has the same tree as protected main; 47 tests and 170 subtests passed on both candidate and protected post-merge main. Bounded public detection evidence and sanitized receipt hashes are recorded in docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json; application support and broader parent/sibling scope are not claimed.",
+      "evidence": "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json",
+      "pr_number": 1265,
+      "merge_commit": "b8d2eaf40ea9648617c2058d43cf1cf902f103fc",
+      "merged_at": "2026-12-13T00:25:11-06:00"
     },
     {
       "id": "MJ-PR-106",
@@ -4241,10 +4273,14 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
-      "branch": "codex/mj-pr-106-mj-req-063-d11-ats-detection-adapter-breezy",
+      "status": "MERGED",
+      "branch": "codex/mjobs-ats-320-328-70e09c02",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Existing protected PR #1265 merged at b8d2eaf40ea9648617c2058d43cf1cf902f103fc. MJ-REQ-063.D11 Breezy detection-only acceptance: exact reviewed candidate 182df77de21aca9a8ae3072b692bb8538b6b0d8a has the same tree as protected main; 47 tests and 170 subtests passed on both candidate and protected post-merge main. Bounded public detection evidence and sanitized receipt hashes are recorded in docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json; application support and broader parent/sibling scope are not claimed.",
+      "evidence": "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json",
+      "pr_number": 1265,
+      "merge_commit": "b8d2eaf40ea9648617c2058d43cf1cf902f103fc",
+      "merged_at": "2026-12-13T00:25:11-06:00"
     },
     {
       "id": "MJ-PR-107",
@@ -6675,5 +6711,5 @@
       "notes": "Issue #193 / MJ-REQ-192. Focused source checks: JobApplicationActions 3/3; connected job-tracking browser 1/1 including ALL_DISTINCT request and no external request; web typecheck/build PASS; catalogue, progress, dashboard freshness and diff checks PASS. Full Python suite is not clean on this Windows host: the unfiltered run cannot collect test_host_release_deploy.py (fcntl unavailable); excluding it reproduced test_acceptance_integrity.py::test_git_command_deadline_reaps_owned_child_and_allows_follow_on, where child cleanup passed but the next isolated Python health check exceeded the fixture's 0.2s deadline while three other full suites were active. 323 passed, 3 skipped, 161 subtests before fail-fast. Keep MJ-REQ-192 PARTIAL; external submission OFF. Candidate preflight, protected publication and independent review remain pending."
     }
   ],
-  "generated_at": "2026-12-13T05:43:09Z"
+  "generated_at": "2026-12-13T06:30:33Z"
 }

@@ -1,0 +1,286 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T06:30:33Z",
+  "scope": "Literal detection-only child requirements MJ-REQ-063.D03 through MJ-REQ-063.D11 (#320-#328) only.",
+  "parent_requirement_id": "MJ-REQ-063",
+  "parent_requirement_status_unchanged": "PASS",
+  "existing_siblings_unchanged": [
+    "MJ-REQ-063.D01",
+    "MJ-REQ-063.D02",
+    "MJ-REQ-063.D12 and later"
+  ],
+  "result": "PASS",
+  "implementation": {
+    "pull_request": "https://github.com/MulattoTech/MJobs/pull/1265",
+    "status": "MERGED",
+    "tested_head": "182df77de21aca9a8ae3072b692bb8538b6b0d8a",
+    "tested_tree": "d9f9a25b8421ad99c233fcd06393d7ebb2688ca4",
+    "accepted_main": "b8d2eaf40ea9648617c2058d43cf1cf902f103fc",
+    "accepted_tree": "d9f9a25b8421ad99c233fcd06393d7ebb2688ca4",
+    "tree_matches": true,
+    "merge_commit_timestamp": "2026-12-13T00:25:11-06:00",
+    "branch": "codex/mjobs-ats-320-328-70e09c02",
+    "independent_non_author_review": {
+      "result": "GO",
+      "context": "ctx_b0c9e068352d"
+    }
+  },
+  "children": [
+    {
+      "requirement_id": "MJ-REQ-063.D03",
+      "issue": 320,
+      "provider": "Ashby",
+      "result": "PASS",
+      "scope": "Detection-only ATS identification; application support is not claimed."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D04",
+      "issue": 321,
+      "provider": "SmartRecruiters",
+      "result": "PASS",
+      "scope": "Detection-only ATS identification; application support is not claimed."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D05",
+      "issue": 322,
+      "provider": "Workable",
+      "result": "PASS",
+      "scope": "Detection-only ATS identification; application support is not claimed."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D06",
+      "issue": 323,
+      "provider": "Workday",
+      "result": "PASS",
+      "scope": "Detection-only ATS identification; application support is not claimed."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D07",
+      "issue": 324,
+      "provider": "Jobvite",
+      "result": "PASS",
+      "scope": "Detection-only ATS identification; application support is not claimed."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D08",
+      "issue": 325,
+      "provider": "BambooHR",
+      "result": "PASS",
+      "scope": "Detection-only ATS identification; application support is not claimed."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D09",
+      "issue": 326,
+      "provider": "Recruitee",
+      "result": "PASS",
+      "scope": "Detection-only ATS identification; application support is not claimed."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D10",
+      "issue": 327,
+      "provider": "Teamtailor",
+      "result": "PASS",
+      "scope": "Detection-only ATS identification; application support is not claimed."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D11",
+      "issue": 328,
+      "provider": "Breezy",
+      "result": "PASS",
+      "scope": "Detection-only ATS identification; application support is not claimed."
+    }
+  ],
+  "verification": {
+    "focused_tests": {
+      "command": "python -m pytest -q tests/unit/test_ats_detection.py tests/unit/test_ats_detection_sustain_218.py tests/unit/test_neogov_detection_adapter.py tests/unit/test_greenhouse_lever_detection_declarations.py tests/unit/test_ats_detection_provider_declarations_d03_d05.py tests/unit/test_ats_detection_provider_declarations_d06_d11.py --junitxml=<private unique JUnit>",
+      "candidate": {
+        "revision": "182df77de21aca9a8ae3072b692bb8538b6b0d8a",
+        "result": "PASS",
+        "tests": 47,
+        "subtests": 170,
+        "junit_sha256": "CD1DB49FEC91436568271FC524670CCC22E880DCBA8877C174A0898CBA2DB1F8"
+      },
+      "protected_postmerge": {
+        "revision": "b8d2eaf40ea9648617c2058d43cf1cf902f103fc",
+        "result": "PASS",
+        "tests": 47,
+        "subtests": 170,
+        "junit_sha256": "AE8D8C526F86238E8A7B31DA17538C552E40A4C62369460660B6CF15DFA02CA2"
+      },
+      "test_input_sha256": {
+        "tests/unit/test_ats_detection.py": "E0C535DFF25EB551369D46C2F5C88CF41DB51A6CE76D1DE95A588309935F3196",
+        "tests/unit/test_ats_detection_sustain_218.py": "53FD0371993AD4691E9700055D94673C284FA60162B7757169FC229B77353521",
+        "tests/unit/test_neogov_detection_adapter.py": "7BA2CD4C293B3CD4AC0C1EBE052D7A7CEB36307ACC1365C65E674AD004C047F9",
+        "tests/unit/test_greenhouse_lever_detection_declarations.py": "58585E61265D6729B762348F89362540E6E9C00C4A735E3AF998C560D85DB3F3",
+        "tests/unit/test_ats_detection_provider_declarations_d03_d05.py": "C2F3669BB3122650B9A46AF57119045F95546B2F1D9EF5A5B3E1DCFFC6D86133",
+        "tests/unit/test_ats_detection_provider_declarations_d06_d11.py": "222E91A81AB5622FEB2C37BFB2C8C8104A187877376EFE0A3593B2217DC75FED"
+      }
+    },
+    "bounded_public_reads": {
+      "policy": {
+        "method": "GET",
+        "requests_per_url": 1,
+        "timeout_seconds": 8,
+        "maximum_response_bytes": 16384,
+        "redirects_followed": 0,
+        "credentials_used": false,
+        "raw_data_retained": false
+      },
+      "initial_eight_matches_and_recruitee_redirect": {
+        "sanitized_receipt_file": "mjobs-ats-d03-d11-reads-5eada66e3b9f4bf0a63e590ea3e5098a.json",
+        "sanitized_receipt_sha256": "3595B16A9746924DAB03F35FD4EC8DC6A352EDFE2293A12BDD39BC294ACDE000",
+        "receipt_revision": "182df77de21aca9a8ae3072b692bb8538b6b0d8a",
+        "receipt_tree": "d9f9a25b8421ad99c233fcd06393d7ebb2688ca4",
+        "read_count": 9,
+        "http_200_detection_matches": 8,
+        "observations": [
+          {
+            "provider": "ashby",
+            "url": "https://jobs.ashbyhq.com/Ashby",
+            "http_status": 200,
+            "media": "text/html",
+            "detector_status": "MATCH",
+            "evidence": [
+              "HOSTNAME"
+            ],
+            "application_supported": false,
+            "prefix_bytes": 16384,
+            "prefix_sha256": "06013a923a35be0712b100bdd78326ccfa1893b52d6bcb44227499844d717b41"
+          },
+          {
+            "provider": "smartrecruiters",
+            "url": "https://careers.smartrecruiters.com/AECOM2",
+            "http_status": 200,
+            "media": "text/html",
+            "detector_status": "MATCH",
+            "evidence": [
+              "HOSTNAME",
+              "SCRIPT_URL"
+            ],
+            "application_supported": false,
+            "prefix_bytes": 16384,
+            "prefix_sha256": "8585217cd7b28349cdb5e29974ad4e4ef49b8e680c8be9cfd9261bac23810586"
+          },
+          {
+            "provider": "workable",
+            "url": "https://apply.workable.com/",
+            "http_status": 200,
+            "media": "text/html",
+            "detector_status": "MATCH",
+            "evidence": [
+              "HOSTNAME"
+            ],
+            "application_supported": false,
+            "prefix_bytes": 6305,
+            "prefix_sha256": "a8addf9e3f4a354a4cb8c442203026f2ae27e5f497e690e375ebabe48dd12cfb"
+          },
+          {
+            "provider": "workday",
+            "url": "https://cityofgainesville.wd5.myworkdayjobs.com/Careers",
+            "http_status": 200,
+            "media": "text/html",
+            "detector_status": "MATCH",
+            "evidence": [
+              "HOSTNAME"
+            ],
+            "application_supported": false,
+            "prefix_bytes": 7636,
+            "prefix_sha256": "96e517d1f3eee0515531418febf784597b9498b2a1aa65afab22fac011b88dde"
+          },
+          {
+            "provider": "jobvite",
+            "url": "https://jobs.jobvite.com/weisiger/jobs/type",
+            "http_status": 200,
+            "media": "text/html",
+            "detector_status": "MATCH",
+            "evidence": [
+              "HOSTNAME"
+            ],
+            "application_supported": false,
+            "prefix_bytes": 16384,
+            "prefix_sha256": "bd9816f08a8bbdf54b8aa499548f71752ea58553adb202c337fc80bad5976d0a"
+          },
+          {
+            "provider": "bamboohr",
+            "url": "https://www.bamboohr.com/careers/",
+            "http_status": 200,
+            "media": "text/html",
+            "detector_status": "MATCH",
+            "evidence": [
+              "HOSTNAME"
+            ],
+            "application_supported": false,
+            "prefix_bytes": 16384,
+            "prefix_sha256": "a969ee89360c7a190b86b7a201f7fd30e87e0740070b04bc880587a806251374"
+          },
+          {
+            "provider": "recruitee",
+            "url": "https://careers.recruitee.com/",
+            "http_status": 301,
+            "media": "text/html",
+            "redirects_followed": 0,
+            "detector_result": "NOT_RECORDED"
+          },
+          {
+            "provider": "teamtailor",
+            "url": "https://career.teamtailor.com/",
+            "http_status": 200,
+            "media": "text/html",
+            "detector_status": "MATCH",
+            "evidence": [
+              "HOSTNAME"
+            ],
+            "application_supported": false,
+            "prefix_bytes": 16384,
+            "prefix_sha256": "ca1c746d0b9d5f6a1e82e199087fac6e525f519f510ad1a9b304494c461ed8a7"
+          },
+          {
+            "provider": "breezy",
+            "url": "https://jobs.breezy.hr/",
+            "http_status": 200,
+            "media": "text/html",
+            "detector_status": "MATCH",
+            "evidence": [
+              "HOSTNAME",
+              "SCRIPT_URL"
+            ],
+            "application_supported": false,
+            "prefix_bytes": 13494,
+            "prefix_sha256": "b152bb16f799699911a795e9ce76d176c87b992f85d6014b778281edffba5bd0"
+          }
+        ]
+      },
+      "recruitee_public_board_sample": {
+        "sanitized_receipt_file": "mjobs-recruitee-public-read-872954e8d1b245e0895ac9f4d4abfa07.json",
+        "sanitized_receipt_sha256": "9705B2348EF42A544ABFD5FD8DA29741A512253F3CFEA1C5FBE0428758829AED",
+        "receipt_revision": "182df77de21aca9a8ae3072b692bb8538b6b0d8a",
+        "receipt_tree": "d9f9a25b8421ad99c233fcd06393d7ebb2688ca4",
+        "observation": {
+          "provider": "recruitee",
+          "url": "https://recruitee3.recruitee.com/l/en",
+          "http_status": 200,
+          "media": "text/html",
+          "method": "GET",
+          "requests": 1,
+          "redirects_followed": 0,
+          "status": "MATCH",
+          "evidence": [
+            "HOSTNAME"
+          ],
+          "application_supported": false,
+          "prefix_bytes": 16384,
+          "prefix_sha256": "d8c0038830fc3d91f6651619bdcb64b788a8fa2b3fea4b9fd224369f5105de01",
+          "started": "2026-12-13T06:24:39.116194+00:00",
+          "finished": "2026-12-13T06:24:39.934292+00:00"
+        }
+      }
+    }
+  },
+  "limitations": [
+    "The nine child results accept detection-only scope; they do not establish application support, tenant enumeration, comprehensive job inventory, authentication, or application submission.",
+    "The initial Recruitee career URL returned HTTP 301 and was not followed; Recruitee was separately matched on the one-request public board sample recorded above.",
+    "The sanitized reads were bounded to one GET per URL, an eight-second timeout, at most 16 KiB per response, no credentials, no redirects, and no raw response retention.",
+    "Hosted validation, deployment, production behavior, issue closure, external submission, and release readiness are not claimed."
+  ],
+  "submissions": "OFF"
+}
