@@ -4,6 +4,8 @@ import { api } from './api';
 type Source = {
   id: string;
   profile_id?: string | null;
+  profile_company_associated?: boolean;
+  enabled?: boolean;
   company_name: string;
   source_version?: string;
   monitoring_supported?: boolean;
@@ -17,6 +19,11 @@ type Readback = {
   verification_status: 'ENDPOINT_AVAILABLE' | 'ENDPOINT_CHANGED' | 'ENDPOINT_UNAVAILABLE' | null;
   error_category: 'SOURCE_CHANGED' | 'ENDPOINT_UNAVAILABLE' | null;
 };
+
+const generatedRequestId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function routeSegment(value: string): boolean {
+  return value.length > 0 && value !== '.' && value !== '..' && !value.includes('/') && !value.includes('\\');
+}
 
 const resultLabels: Record<NonNullable<Readback['verification_status']>, string> = {
   ENDPOINT_AVAILABLE: 'The saved endpoint is available.',
@@ -44,9 +51,10 @@ function validReadback(value: unknown, profileId: string, sourceId: string, requ
         : result.verification_status === 'ENDPOINT_UNAVAILABLE' && result.error_category === 'ENDPOINT_UNAVAILABLE';
   return result.profile_id === profileId && result.source_id === sourceId && result.request_id === requestId
     && typeof result.operation_id === 'string' && result.operation_id.length > 0
-    && operationStates.has(String(result.operation_status))
-    && (result.verification_status === null || verifyResults.has(String(result.verification_status)))
-    && (result.error_category === null || verifyErrors.has(String(result.error_category))) && outcomeMatchesError;
+    && typeof result.operation_status === 'string' && operationStates.has(result.operation_status)
+    && (result.verification_status === null || (typeof result.verification_status === 'string' && verifyResults.has(result.verification_status)))
+    && (result.error_category === null || (typeof result.error_category === 'string' && verifyErrors.has(result.error_category)))
+    && outcomeMatchesError;
 }
 
 export function CompanySourceVerify({source, selectedProfileId, busy = false}: {
@@ -56,7 +64,9 @@ export function CompanySourceVerify({source, selectedProfileId, busy = false}: {
   const sourceId = source.id;
   const sourceVersion = source.source_version || '';
   const revision = source.monitoring?.revision;
-  const eligible = !!profileId && profileId === source.profile_id && source.monitoring_supported === true
+  const eligible = !!profileId && routeSegment(profileId) && routeSegment(sourceId)
+    && profileId === source.profile_id && source.profile_company_associated === true && source.enabled === true
+    && source.monitoring_supported === true
     && source.monitoring?.enabled === true && Number.isSafeInteger(revision) && (revision || 0) > 0
     && /^[0-9a-f]{64}$/.test(sourceVersion);
   const storageKey = useMemo(() => eligible
@@ -90,7 +100,10 @@ export function CompanySourceVerify({source, selectedProfileId, busy = false}: {
     if (!eligible || !storageKey) return;
     let saved = '';
     try { saved = localStorage.getItem(storageKey) || ''; } catch { /* Browser storage can be unavailable. */ }
-    if (!saved || saved.length > 128) return;
+    if (!generatedRequestId.test(saved)) {
+      if (saved) { try { localStorage.removeItem(storageKey); } catch { /* Ignore unavailable browser storage. */ } }
+      return;
+    }
     setRequestId(saved);
     void refresh(saved, expectedSequence);
     return () => { sequence.current++; };
@@ -100,6 +113,10 @@ export function CompanySourceVerify({source, selectedProfileId, busy = false}: {
     if (!eligible || !storageKey || busy || pending) return;
     const terminal = !!readback && ['COMPLETED', 'CANCELLED', 'FAILED', 'BLOCKED', 'DEAD_LETTERED'].includes(readback.operation_status);
     const id = requestId && !terminal ? requestId : crypto.randomUUID();
+    if (!generatedRequestId.test(id)) {
+      setMessage('Verification could not be confirmed. Try again after checking the saved status.');
+      return;
+    }
     const expectedSequence = ++sequence.current;
     setRequestId(id); setReadback(null); setPending(true); setMessage('');
     try {
@@ -129,7 +146,9 @@ export function CompanySourceVerify({source, selectedProfileId, busy = false}: {
   }
 
   return <div className="company-source-verify" aria-label={`Verify ${source.company_name} source`}>
-    <button type="button" disabled={!eligible || busy || pending} onClick={() => void verify()}>Verify</button>
+    <button type="button" disabled={!eligible || busy || pending} onClick={() => void verify()}>
+      {eligible ? 'Verify' : 'Verify — unavailable'}
+    </button>
     {requestId && <button type="button" disabled={busy || pending} onClick={() => void refreshStatus()}>Refresh verification status</button>}
     {message && <p role="status">{message}</p>}
     {readback?.operation_status === 'COMPLETED' && !readback.verification_status

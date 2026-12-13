@@ -10,12 +10,12 @@ import {CompanySourceVerify} from './company-source-verify';
 const apiMock = vi.mocked(api);
 const version = 'a'.repeat(64);
 const source = {id:'source-1', profile_id:'profile-1', company_name:'Example', source_version:version,
-  monitoring_supported:true, monitoring:{enabled:true, revision:4}};
+  profile_company_associated:true, enabled:true, monitoring_supported:true, monitoring:{enabled:true, revision:4}};
 let container: HTMLDivElement;
 let root: Root;
 
-function render(selectedProfileId: string | null = 'profile-1', busy = false) {
-  act(() => root.render(<CompanySourceVerify source={source} selectedProfileId={selectedProfileId} busy={busy}/>));
+function render(selectedProfileId: string | null = 'profile-1', busy = false, row = source) {
+  act(() => root.render(<CompanySourceVerify source={row} selectedProfileId={selectedProfileId} busy={busy}/>));
 }
 function button(label: string) {
   const value = Array.from(container.querySelectorAll('button')).find(item => item.textContent === label);
@@ -33,8 +33,9 @@ function status(requestId: string, profileId = 'profile-1', operationStatus = 'Q
 beforeEach(() => {
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   localStorage.clear(); apiMock.mockReset();
+  vi.spyOn(crypto, 'randomUUID').mockReturnValue('a8098c1a-f86e-41da-bd1a-00112444be1e');
 });
-afterEach(() => {act(() => root.unmount()); container.remove();});
+afterEach(() => {act(() => root.unmount()); container.remove(); vi.restoreAllMocks();});
 
 describe('Company source verification', () => {
   it('queues only after an explicit click and reads the exact scoped request', async () => {
@@ -108,5 +109,66 @@ describe('Company source verification', () => {
     expect(container.textContent).toContain('The saved endpoint is available.');
     expect(container.textContent).not.toContain('employer identity');
     expect(container.textContent).not.toContain('source is verified');
+  });
+
+  it('shows foreign unassociated rows as unavailable without making an API request', () => {
+    render('profile-1', false, {...source, profile_company_associated:false});
+    expect(button('Verify — unavailable').disabled).toBe(true);
+    expect(apiMock).not.toHaveBeenCalled();
+  });
+
+  it('preserves significant profile boundary spaces in the readback route', async () => {
+    const spaced = {...source, profile_id:'  profile-1  '};
+    apiMock.mockImplementation(async (path, init) => init?.method === 'POST'
+      ? queue(JSON.parse(String(init.body)).request_id, spaced.profile_id) as never
+      : status(decodeURIComponent(String(path).split('/').pop()!), spaced.profile_id) as never);
+    render(spaced.profile_id, false, spaced);
+    await act(async () => button('Verify').click());
+    expect(apiMock.mock.calls[1][0]).toContain('/profiles/%20%20profile-1%20%20/');
+    expect(JSON.parse(String(apiMock.mock.calls[0][1]?.body)).profile_id).toBe('  profile-1  ');
+  });
+
+  it('refuses unrouteable profile segments before any write', () => {
+    const unrouteable = {...source, profile_id:'../profile-1'};
+    render(unrouteable.profile_id, false, unrouteable);
+    expect(button('Verify — unavailable').disabled).toBe(true);
+    expect(apiMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects coerced enum values and changed operation identity without showing success', async () => {
+    apiMock.mockImplementationOnce(async (_path, init) => queue(JSON.parse(String(init?.body)).request_id) as never);
+    apiMock.mockImplementationOnce(async path => ({...status(decodeURIComponent(String(path).split('/').pop()!), 'profile-1', 'COMPLETED', 'ENDPOINT_AVAILABLE'),
+      operation_status:{toString:()=>'COMPLETED'}, verification_status:{toString:()=>'ENDPOINT_AVAILABLE'}} as never));
+    render();
+    await act(async () => button('Verify').click());
+    expect(container.textContent).toContain('Verification status could not be confirmed.');
+    expect(container.textContent).not.toContain('The saved endpoint is available.');
+
+    apiMock.mockReset();
+    apiMock.mockImplementationOnce(async (_path, init) => queue(JSON.parse(String(init?.body)).request_id) as never);
+    apiMock.mockImplementationOnce(async path => ({...status(decodeURIComponent(String(path).split('/').pop()!), 'profile-1', 'COMPLETED', 'ENDPOINT_AVAILABLE'),
+      operation_id:'different-operation'} as never));
+    render();
+    await act(async () => button('Verify').click());
+    expect(container.textContent).toContain('Verification status could not be confirmed.');
+    expect(container.textContent).not.toContain('The saved endpoint is available.');
+  });
+
+  it('rejects malformed queue receipts and keeps only bland status copy', async () => {
+    apiMock.mockResolvedValueOnce({profile_id:'profile-1', source_id:source.id, request_id:'different-id',
+      operation_id:'operation-1', status:'QUEUED'} as never);
+    render();
+    await act(async () => button('Verify').click());
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('Verification could not be confirmed.');
+    expect(container.textContent).not.toContain('different-id');
+  });
+
+  it('does not restore a non-generated request identifier from storage', () => {
+    const key = `mjobs:company-source-verify:v1:profile-1:source-1:${version}:4`;
+    localStorage.setItem(key, 'not-a-generated-uuid');
+    render();
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(apiMock).not.toHaveBeenCalled();
   });
 });
