@@ -42,6 +42,14 @@ _VERIFICATION_CONTEXT = re.compile(
     r"\b(?:verify|verification|confirm|confirmation|security|one[- ]time|"
     r"sign[- ]in|login|passcode|authentication)\b", re.I,
 )
+_PLAIN_LINK_CUE = re.compile(
+    r"(?:"
+    r"\b(?:verify|confirm|authenticate|sign[- ]in|log[- ]in)\b[^.!?;,\n:]{0,40}"
+    r"|\b(?:verification|confirmation|security|one[- ]time|sign[- ]in|login|authentication)"
+    r"\s+(?:link|url)\b[^.!?;,\n:]{0,20}"
+    r")(?::\s*|-\s*|\s+)$",
+    re.I,
+)
 _CODE_PATTERNS = (
     re.compile(
         r"\b(?:verification|security|one[- ]time|sign[- ]in|login|authentication)"
@@ -384,12 +392,12 @@ def _is_verification_link(
     *,
     from_html: bool,
 ) -> bool:
-    """Require local path, anchor-label, or preceding-text verification evidence."""
+    """Require local path, anchor-label, or immediate link-cue verification evidence."""
     if _VERIFICATION_CONTEXT.search(urlsplit(safe_url).path):
         return True
     if from_html:
         return bool(label and _VERIFICATION_CONTEXT.search(label))
-    return bool(_VERIFICATION_CONTEXT.search(preceding_text))
+    return bool(_PLAIN_LINK_CUE.search(preceding_text))
 
 
 def extract_verification_candidate(

@@ -225,6 +225,23 @@ def test_footer_only_and_neighbor_url_context_do_not_publish_unrelated_same_host
     assert result["link"] == "https://boards.greenhouse.io/verify?token=opaque-token"
 
 
+def test_plain_text_requires_immediately_associated_link_cue_for_opaque_urls():
+    headers = {"from": "Hiring Team <no-reply@greenhouse.io>",
+               "subject": "Your application verification",
+               "date": "Tue, 01 Dec 2026 12:30:00 +0000"}
+    assert extract_verification_candidate(
+        headers,
+        _payload("Application verification received. Help: https://boards.greenhouse.io/help"),
+    ) is None
+
+    explicit = extract_verification_candidate(
+        headers,
+        _payload("Verify here: https://boards.greenhouse.io/t/opaque-token"),
+    )
+    assert explicit is not None
+    assert explicit["link"] == "https://boards.greenhouse.io/t/opaque-token"
+
+
 @pytest.mark.parametrize("scope_value", [
     f"{GMAIL_READONLY_SCOPE} https://www.googleapis.com/auth/gmail.send",
     "",
