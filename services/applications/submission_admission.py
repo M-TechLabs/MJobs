@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import re
 import time
 from urllib.parse import urlsplit
 
@@ -22,11 +23,14 @@ from services.company_discovery.public_client import _parse_url
 from services.dedupe.route_redirects import (
     ROUTE_CHECK_TIMEOUT_SECONDS, _domain, qualified_ats_tenant, resolve_aggregator_redirect,
 )
-from services.dedupe.routes import qualify_route_authority
+from services.dedupe.routes import qualify_route_authority, route_underlying_key
 
 
 GRANTED = "LIVE_SUBMISSION_INTENT_GRANTED"
 CONSUMED = "LIVE_SUBMISSION_INTENT_CONSUMED"
+_ROUTE_LIMIT_RECEIPT_SCHEMA = 1
+_ROUTE_LIMIT_HISTORY_BOUND = 1000
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _utc_now() -> datetime:
@@ -169,6 +173,232 @@ def _latest_audit(connection, application_id: str, action: str) -> dict | None:
     ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)
         .with_for_update()).mappings().one_or_none()
     return dict(row) if row is not None else None
+
+
+def _aware_timestamp(value):
+    if not isinstance(value, str) or not value or len(value) > 64:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def _route_digest(route):
+    if not isinstance(route.get("url"), str) or len(route["url"]) > 2000:
+        return None
+    try:
+        key = route_underlying_key(route)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(key, str) or not key or len(key) > 2200:
+        return None
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def _route_limit_history(connection, application, job):
+    """Return actual guarded submission route identities, or fail closed.
+
+    Preparation choices and dry-run attempts are deliberately excluded. New
+    SUBMITTING receipts bind a route digest to the immutable application scope;
+    legacy receipts are bound to their immutable attempt STARTED snapshot when
+    possible. An unmatched old reservation never silently frees a route slot.
+    """
+    from services.applications.attempt_history import STARTED, _event_id, input_fingerprint
+
+    routes = list(connection.execute(select(m.routes).where(
+        m.routes.c.job_id == job["id"],
+        m.routes.c.company_id == job["company_id"],
+    ).order_by(m.routes.c.id).limit(_ROUTE_LIMIT_HISTORY_BOUND + 1)).mappings())
+    if len(routes) > _ROUTE_LIMIT_HISTORY_BOUND:
+        return None, None
+    routes_by_id = {row["id"]: dict(row) for row in routes}
+    digests = {}
+    for route_id, route in routes_by_id.items():
+        digest = _route_digest(route)
+        if digest is not None:
+            digests[route_id] = digest
+    current_digest = digests.get(application["route_id"])
+    if current_digest is None:
+        return None, None
+
+    # The canonical-job row is already locked by the caller. Every writer takes
+    # that lock before recording SUBMITTING, so these ordinary reads observe
+    # prior reservations without locking another profile/application and
+    # creating an application/profile/job lock-order cycle.
+    application_rows = list(connection.execute(select(
+        m.applications.c.id, m.applications.c.profile_id,
+        m.applications.c.job_id, m.applications.c.route_id, m.applications.c.state,
+    ).where(m.applications.c.job_id == job["id"])
+        .order_by(m.applications.c.id)
+        .limit(_ROUTE_LIMIT_HISTORY_BOUND + 1)).mappings())
+    if len(application_rows) > _ROUTE_LIMIT_HISTORY_BOUND:
+        return None, None
+    applications = {row["id"]: dict(row) for row in application_rows}
+    if (application["id"] not in applications
+            or applications[application["id"]]["profile_id"] != application["profile_id"]
+            or applications[application["id"]]["route_id"] != application["route_id"]):
+        return None, None
+    profile_rows = connection.execute(select(m.profiles.c.id).select_from(
+        m.profiles.join(m.applications,
+                        m.applications.c.profile_id == m.profiles.c.id)
+    ).where(m.applications.c.job_id == job["id"])).scalars()
+    if {row["profile_id"] for row in applications.values()} != set(profile_rows):
+        return None, None
+    application_ids = set(applications)
+    if not application_ids:
+        return None, None
+
+    reservations = list(connection.execute(select(m.audit).select_from(
+        m.audit.join(m.applications, m.audit.c.entity_id == m.applications.c.id)
+    ).where(m.applications.c.job_id == job["id"],
+        m.audit.c.action == "SUBMITTING",
+    ).order_by(m.audit.c.timestamp, m.audit.c.id)
+        .limit(_ROUTE_LIMIT_HISTORY_BOUND + 1)).mappings())
+    if len(reservations) > _ROUTE_LIMIT_HISTORY_BOUND:
+        return None, None
+
+    attempt_rows = list(connection.execute(select(
+        m.attempts.c.id, m.attempts.c.application_id,
+        m.attempts.c.state, m.attempts.c.started_at,
+    ).select_from(m.attempts.join(
+        m.applications, m.attempts.c.application_id == m.applications.c.id
+    )).where(m.applications.c.job_id == job["id"])
+        .order_by(m.attempts.c.started_at, m.attempts.c.id)
+        .limit(_ROUTE_LIMIT_HISTORY_BOUND + 1)).mappings())
+    if len(attempt_rows) > _ROUTE_LIMIT_HISTORY_BOUND:
+        return None, None
+    event_ids = [_event_id(STARTED, row["id"]) for row in attempt_rows]
+    events = {}
+    for offset in range(0, len(event_ids), 500):
+        batch = event_ids[offset:offset + 500]
+        events.update({row["id"]: dict(row) for row in connection.execute(
+            select(m.audit).where(m.audit.c.id.in_(batch)).limit(
+                _ROUTE_LIMIT_HISTORY_BOUND + 1)).mappings()})
+    if len(events) > _ROUTE_LIMIT_HISTORY_BOUND:
+        return None, None
+
+    attempts_by_application = {identifier: [] for identifier in applications}
+    for attempt in attempt_rows:
+        owner = applications.get(attempt["application_id"])
+        if owner is None:
+            return None, None
+        event = events.get(_event_id(STARTED, attempt["id"]))
+        if event is None:
+            if attempt["state"] == "DRY_RUN_COMPLETE":
+                # Older finalized dry runs may predate immutable STARTED
+                # snapshots. Their terminal state proves no submit click ran.
+                continue
+            return None, None
+        payload = event.get("payload")
+        snapshot = payload.get("snapshot") if isinstance(payload, dict) else None
+        snapshot_route_id = snapshot.get("route_id") if isinstance(snapshot, dict) else None
+        if (event.get("entity_id") != owner["id"] or event.get("action") != STARTED
+                or not isinstance(payload, dict) or payload.get("schema_version") != 1
+                or payload.get("attempt_id") != attempt["id"]
+                or not isinstance(snapshot, dict)
+                or payload.get("input_fingerprint") != input_fingerprint(snapshot)
+                or snapshot.get("profile_id") != owner["profile_id"]
+                or not isinstance(snapshot_route_id, str)
+                or snapshot_route_id not in routes_by_id
+                or not isinstance(snapshot.get("mode"), str)
+                or snapshot.get("mode") not in {"DRY_RUN", "MOCK_SUBMISSION"}):
+            return None, None
+        route = routes_by_id[snapshot_route_id]
+        if (snapshot.get("provider") != route["provider"]
+                or snapshot.get("tenant") != route["tenant"]
+                or snapshot.get("requisition") != route["requisition"]
+                or snapshot_route_id not in digests
+                or not isinstance(route.get("url"), str)
+                or snapshot.get("route_url_sha256") != hashlib.sha256(
+                    route["url"].encode("utf-8")).hexdigest()):
+            return None, None
+        started_at = _aware_timestamp(event.get("timestamp"))
+        if started_at is None:
+            return None, None
+        if snapshot["mode"] == "MOCK_SUBMISSION":
+            attempts_by_application[owner["id"]].append(
+                (started_at, digests[snapshot_route_id]))
+
+    reserved = set()
+    timeline_by_application = {identifier: [] for identifier in applications}
+    for row in reservations:
+        owner = applications.get(row.get("entity_id"))
+        if owner is None:
+            return None, None
+        payload = row.get("payload")
+        if not isinstance(payload, dict):
+            return None, None
+        timestamp = _aware_timestamp(row.get("timestamp"))
+        if timestamp is None:
+            return None, None
+        if "route_key_sha256" in payload:
+            route_id = payload.get("route_id")
+            digest = payload.get("route_key_sha256")
+            if (set(payload) != {"provider", "schema_version", "profile_id", "job_id",
+                                 "route_id", "route_key_sha256"}
+                    or payload.get("provider") not in ("mock-ats", "live-admission")
+                    or payload.get("schema_version") != _ROUTE_LIMIT_RECEIPT_SCHEMA
+                    or payload.get("profile_id") != owner["profile_id"]
+                    or payload.get("job_id") != job["id"]
+                    or not isinstance(route_id, str) or route_id not in digests
+                    or not isinstance(digest, str) or not _SHA256_HEX.fullmatch(digest)
+                    or digest != digests[route_id]):
+                return None, None
+            reserved.add(digest)
+            timeline_by_application[owner["id"]].append(
+                (timestamp, row["id"], False, digest))
+        elif set(payload) == {"provider"} and payload.get("provider") in (
+                "mock-ats", "live-admission"):
+            timeline_by_application[owner["id"]].append(
+                (timestamp, row["id"], True, None))
+        else:
+            return None, None
+
+    for owner_id, timeline in timeline_by_application.items():
+        timeline.sort(key=lambda item: (item[0], item[1]))
+        if any(timeline[index][0] == timeline[index + 1][0]
+               for index in range(len(timeline) - 1)):
+            return None, None
+        attempts = attempts_by_application[owner_id]
+        used_attempts = set()
+        for index, (timestamp, _event_id_value, is_legacy, receipt_digest) in enumerate(timeline):
+            next_timestamp = timeline[index + 1][0] if index + 1 < len(timeline) else None
+            candidates = [
+                position for position, (started_at, _digest) in enumerate(attempts)
+                if position not in used_attempts and started_at >= timestamp
+                and (next_timestamp is None or started_at < next_timestamp)
+            ]
+            if len(candidates) > 1:
+                return None, None
+            if len(candidates) == 1:
+                position = candidates[0]
+                if not is_legacy and attempts[position][1] != receipt_digest:
+                    return None, None
+                used_attempts.add(position)
+                if is_legacy:
+                    reserved.add(attempts[position][1])
+                continue
+            if not is_legacy:
+                continue
+            # A legacy reservation with no attempt is inferable only for one
+            # latest still-active application claim whose route is persisted.
+            if (index == len(timeline) - 1
+                    and applications[owner_id]["state"] in {
+                        "SUBMITTING", "SUBMISSION_UNCONFIRMED"}
+                    and applications[owner_id]["route_id"] in digests):
+                reserved.add(digests[applications[owner_id]["route_id"]])
+                continue
+            return None, None
+
+        # Every submission-mode attempt must be fenced by a persisted receipt.
+        # An orphan attempt is ambiguous, not a free slot.
+        if len(used_attempts) != len(attempts):
+            return None, None
+    return reserved, current_digest
 
 
 def _validated_materials(connection, application: dict) -> tuple[bool, bool, bool]:
@@ -504,6 +734,15 @@ def _authorize_transaction(
             decision = Decision(False, (*decision.reasons, intent_error))
         if not decision.allowed:
             return decision
+        route_reservations, route_digest = _route_limit_history(
+            connection, application, job)
+        if route_reservations is None or route_digest is None:
+            return Decision(False, ("APPLICATION_ROUTE_LIMIT_HISTORY_UNAVAILABLE",))
+        route_limit = policy.max_application_routes_per_canonical_job
+        if (route_limit == 0
+                or (route_digest not in route_reservations
+                    and len(route_reservations) >= route_limit)):
+            return Decision(False, ("APPLICATION_ROUTE_LIMIT_REACHED",))
         if application["target"] == "REAL":
             current = _route_check_snapshot(connection, application, job, profile, intent)
             if isinstance(current, Decision):
@@ -547,5 +786,10 @@ def _authorize_transaction(
         store._audit(connection, application_id, "SUBMITTING", {
             "provider": "mock-ats" if application["target"] == "MOCK"
             else "live-admission",
+            "schema_version": _ROUTE_LIMIT_RECEIPT_SCHEMA,
+            "profile_id": application["profile_id"],
+            "job_id": job["id"],
+            "route_id": application["route_id"],
+            "route_key_sha256": route_digest,
         })
         return decision

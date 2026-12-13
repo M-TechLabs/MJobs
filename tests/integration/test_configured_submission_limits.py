@@ -16,10 +16,14 @@ from sqlalchemy import func, select, update
 from fixtures.mock_server import create_mock_app
 from packages.domain.safety import Policy
 from packages.persistence import models as m
-from packages.persistence.store import Store, upsert
+from packages.persistence.store import Store, now, upsert
 from services.applications.mock_adapter import _authorize
 from services.applications import submission_admission
 from services.applications.submission_admission import ROUTE_CHECKED, authorize_submission
+from services.applications.attempt_history import (
+    STARTED, _event_id, input_fingerprint, input_snapshot,
+)
+from services.dedupe.routes import route_underlying_key
 from services.discovery import pipeline
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
@@ -28,6 +32,7 @@ from tests.integration.test_spine import PROFILE
 KEYS = ("MJOBS_SUBMISSION_HOURLY_LIMIT", "MJOBS_SUBMISSION_DAILY_LIMIT",
         "MJOBS_SUBMISSION_COMPANY_LIMIT")
 SCORE_KEY = "MJOBS_SUBMISSION_MINIMUM_MATCH_SCORE"
+ROUTE_LIMIT_KEY = "MJOBS_SUBMISSION_MAX_APPLICATION_ROUTES_PER_CANONICAL_JOB"
 
 
 class ConfiguredSubmissionLimitTests(unittest.TestCase):
@@ -36,17 +41,7 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         store.migrate()
         return store
 
-    def setUp(self):
-        score_environment = patch.dict(os.environ, {SCORE_KEY: "80"})
-        score_environment.start()
-        self.addCleanup(score_environment.stop)
-        self.temp = tempfile.TemporaryDirectory(prefix="mjobs-submission-caps-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.store = self._new_store()
-        self.addCleanup(self.store.engine.dispose)
-        self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(dict(PROFILE))
+    def _discover_fixture(self, profile_id="fixture"):
         origin = "http://127.0.0.1:18741"
         with TestClient(create_mock_app(), base_url=origin) as fixture:
             def fixture_get(request):
@@ -57,7 +52,20 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
                                       content=response.content)
 
             with patch.object(pipeline, "SourceTransport", return_value=httpx.MockTransport(fixture_get)):
-                pipeline.discover(self.store, origin, "fixture")
+                pipeline.discover(self.store, origin, profile_id)
+
+    def setUp(self):
+        score_environment = patch.dict(os.environ, {SCORE_KEY: "80", ROUTE_LIMIT_KEY: "2"})
+        score_environment.start()
+        self.addCleanup(score_environment.stop)
+        self.temp = tempfile.TemporaryDirectory(prefix="mjobs-submission-caps-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.store = self._new_store()
+        self.addCleanup(self.store.engine.dispose)
+        self.store.bind_workspace_mode("FIXTURE")
+        self.store.save_profile(dict(PROFILE))
+        self._discover_fixture()
         self.applications = []
         for job in self.store.jobs("fixture")[:2]:
             identifier = prepare(self.store, job["id"], "fixture", self.root)
@@ -154,6 +162,308 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
             self.assertEqual(connection.execute(select(func.count()).select_from(m.audit).where(
                 m.audit.c.action == "SUBMITTING")).scalar_one(), 0)
 
+    def test_zero_canonical_job_route_cap_blocks_before_reservation(self):
+        application_id = self.applications[0]
+        with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"),
+                                     ROUTE_LIMIT_KEY: "0"}, clear=True):
+            decision = authorize_submission(self.store, application_id, 100)
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.reasons, ("APPLICATION_ROUTE_LIMIT_REACHED",))
+        self.assertEqual(self.store.application(application_id)["state"], "READY_TO_SUBMIT")
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(func.count()).select_from(m.audit).where(
+                m.audit.c.entity_id == application_id,
+                m.audit.c.action == "SUBMITTING")).scalar_one(), 0)
+
+    def _insert_route(self, identifier, application_id, *, provider, tenant, requisition):
+        application = self.store.application(application_id)
+        with self.store.engine.connect() as connection:
+            company_id = connection.execute(select(m.jobs.c.company_id).where(
+                m.jobs.c.id == application["job_id"])).scalar_one()
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.routes, {
+                "id": identifier, "job_id": application["job_id"],
+                "company_id": company_id, "provider": provider, "tenant": tenant,
+                "requisition": requisition,
+                "url": f"https://{tenant}.fixture.invalid/jobs/{requisition}",
+            })
+        return identifier
+
+    def _reopen_for_route(self, application_id, route_id):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == application_id).values(
+                    state="READY_TO_SUBMIT", route_id=route_id, submitted_at=None))
+
+    def test_canonical_job_route_cap_counts_guarded_distinct_reservations_across_reopen(self):
+        application_id = self.applications[0]
+        first = self.store.application(application_id)
+        first_route = first["route_id"]
+        with self.store.engine.connect() as connection:
+            first_route_row = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == first_route)).mappings().one())
+        alias = self._insert_route(
+            "route-limit-alias", application_id, provider="fixture-alias",
+            tenant="alias-tenant", requisition=first_route_row["requisition"])
+        second = self._insert_route(
+            "route-limit-second", application_id, provider="fixture-ats",
+            tenant="fixture-tenant", requisition="distinct-second")
+        third = self._insert_route(
+            "route-limit-third", application_id, provider="fixture-ats",
+            tenant="fixture-tenant", requisition="distinct-third")
+        with self.store.engine.connect() as connection:
+            third_route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == third)).mappings().one())
+            application = self.store.application(application_id)
+            documents = [dict(row) for row in connection.execute(select(m.documents).where(
+                m.documents.c.application_id == application_id,
+                m.documents.c.version == application["document_version"],
+            )).mappings()]
+        dry_run_id = "route-limit-dry-run"
+        dry_run_time = now()
+        dry_run_snapshot = input_snapshot(
+            {**application, "route_id": third}, third_route, documents, submit=False)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.attempts.insert().values(
+                id=dry_run_id, application_id=application_id,
+                state="DRY_RUN_COMPLETE", steps=[], started_at=dry_run_time))
+            connection.execute(m.audit.insert().values(
+                id=_event_id(STARTED, dry_run_id), entity_id=application_id,
+                action=STARTED, timestamp=dry_run_time,
+                payload={"schema_version": 1, "attempt_id": dry_run_id,
+                         "input_fingerprint": input_fingerprint(dry_run_snapshot),
+                         "snapshot": dry_run_snapshot}))
+        with self.store.engine.begin() as connection:
+            for route_id in (second, third):
+                route_row = dict(connection.execute(select(m.routes).where(
+                    m.routes.c.id == route_id)).mappings().one())
+                connection.execute(m.application_route_choices.insert().values(
+                    id=f"planned-{route_id}", application_id=application_id,
+                    route_id=route_id,
+                    underlying_key=route_underlying_key(route_row),
+                    requested_mode="ALL_DISTINCT", state="PLANNED", created_at=now()))
+        limits = {**dict.fromkeys(KEYS, "10000"), ROUTE_LIMIT_KEY: "2"}
+
+        with patch.dict(os.environ, limits, clear=True):
+            first_decision = authorize_submission(self.store, application_id, 100)
+            self.assertTrue(first_decision.allowed, first_decision.reasons)
+            self._reopen_for_route(application_id, alias)
+            alias_decision = authorize_submission(self.store, application_id, 100)
+            self.assertTrue(alias_decision.allowed, alias_decision.reasons)
+
+            self._reopen_for_route(application_id, second)
+            reopened = Store(self.store.url)
+            try:
+                second_decision = authorize_submission(reopened, application_id, 100)
+                self.assertTrue(second_decision.allowed, second_decision.reasons)
+            finally:
+                reopened.engine.dispose()
+
+            self._reopen_for_route(application_id, third)
+            reopened = Store(self.store.url)
+            try:
+                blocked = authorize_submission(reopened, application_id, 100)
+                self.assertFalse(blocked.allowed)
+                self.assertEqual(blocked.reasons, ("APPLICATION_ROUTE_LIMIT_REACHED",))
+                self.assertEqual(reopened.application(application_id)["state"], "READY_TO_SUBMIT")
+                with reopened.engine.connect() as connection:
+                    receipts = connection.execute(select(m.audit.c.payload).where(
+                        m.audit.c.entity_id == application_id,
+                        m.audit.c.action == "SUBMITTING").order_by(
+                            m.audit.c.timestamp, m.audit.c.id)).scalars().all()
+                self.assertEqual(len(receipts), 3)
+                digests = [row["route_key_sha256"] for row in receipts]
+                self.assertEqual(digests[0], digests[1])
+                self.assertNotEqual(digests[0], digests[2])
+                self.assertTrue(all("underlying_key" not in row for row in receipts))
+            finally:
+                reopened.engine.dispose()
+
+    def test_legacy_submission_reservation_falls_back_to_bound_attempt_snapshot(self):
+        application_id = self.applications[0]
+        application = self.store.application(application_id)
+        first_route_id = application["route_id"]
+        with self.store.engine.connect() as connection:
+            route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == first_route_id)).mappings().one())
+            documents = [dict(row) for row in connection.execute(select(m.documents).where(
+                m.documents.c.application_id == application_id,
+                m.documents.c.version == application["document_version"],
+            )).mappings()]
+        legacy_time = now()
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.insert().values(
+                id="legacy-submitting-route-receipt", entity_id=application_id,
+                action="SUBMITTING", timestamp=legacy_time,
+                payload={"provider": "mock-ats"}))
+        attempt_id = "legacy-submission-attempt"
+        attempt_time = now()
+        snapshot = input_snapshot(application, route, documents, submit=True)
+        fingerprint = input_fingerprint(snapshot)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.attempts.insert().values(
+                id=attempt_id, application_id=application_id, state="CONFIRMED",
+                steps=[], started_at=attempt_time))
+            connection.execute(m.audit.insert().values(
+                id=_event_id(STARTED, attempt_id), entity_id=application_id,
+                action=STARTED, timestamp=attempt_time,
+                payload={"schema_version": 1, "attempt_id": attempt_id,
+                         "input_fingerprint": fingerprint, "snapshot": snapshot}))
+        alias = self._insert_route(
+            "legacy-route-limit-alias", application_id, provider="fixture-alias",
+            tenant="legacy-alias-tenant", requisition=route["requisition"])
+        distinct = self._insert_route(
+            "legacy-route-limit-distinct", application_id, provider="fixture-ats",
+            tenant="fixture-tenant", requisition="legacy-distinct")
+
+        with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"), ROUTE_LIMIT_KEY: "1"},
+                        clear=True):
+            self._reopen_for_route(application_id, alias)
+            alias_decision = authorize_submission(self.store, application_id, 100)
+            self.assertTrue(alias_decision.allowed, alias_decision.reasons)
+
+            self._reopen_for_route(application_id, distinct)
+            blocked = authorize_submission(self.store, application_id, 100)
+        self.assertFalse(blocked.allowed)
+        self.assertEqual(blocked.reasons, ("APPLICATION_ROUTE_LIMIT_REACHED",))
+        self.assertEqual(self.store.application(application_id)["state"], "READY_TO_SUBMIT")
+
+    def test_legacy_finalized_dry_run_without_start_receipt_does_not_consume_route_cap(self):
+        application_id = self.applications[0]
+        with self.store.engine.begin() as connection:
+            connection.execute(m.attempts.insert().values(
+                id="legacy-dry-run-without-start-receipt",
+                application_id=application_id, state="DRY_RUN_COMPLETE",
+                steps=[], started_at=now()))
+
+        with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"), ROUTE_LIMIT_KEY: "1"},
+                        clear=True):
+            decision = authorize_submission(self.store, application_id, 100)
+        self.assertTrue(decision.allowed, decision.reasons)
+        self.assertEqual(self.store.application(application_id)["state"], "SUBMITTING")
+        with self.store.engine.connect() as connection:
+            receipts = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == application_id,
+                m.audit.c.action == "SUBMITTING")).scalars().all()
+        self.assertEqual(len(receipts), 1)
+        self.assertIn("route_key_sha256", receipts[0])
+
+    def test_unbound_legacy_submission_receipt_blocks_instead_of_freeing_capacity(self):
+        application_id = self.applications[0]
+        distinct = self._insert_route(
+            "unknown-legacy-route-limit-distinct", application_id, provider="fixture-ats",
+            tenant="fixture-tenant", requisition="unknown-legacy-distinct")
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.insert().values(
+                id="unbound-legacy-submitting-route-receipt", entity_id=application_id,
+                action="SUBMITTING", timestamp=now(), payload={"provider": "mock-ats"}))
+        self._reopen_for_route(application_id, distinct)
+
+        with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"), ROUTE_LIMIT_KEY: "2"},
+                        clear=True):
+            blocked = authorize_submission(self.store, application_id, 100)
+        self.assertFalse(blocked.allowed)
+        self.assertEqual(blocked.reasons,
+                         ("APPLICATION_ROUTE_LIMIT_HISTORY_UNAVAILABLE",))
+        self.assertEqual(self.store.application(application_id)["state"], "READY_TO_SUBMIT")
+
+    def test_concurrent_admissions_share_one_transactional_route_receipt(self):
+        application_id = self.applications[0]
+        limits = {**dict.fromkeys(KEYS, "10000"), ROUTE_LIMIT_KEY: "1"}
+        start = Barrier(2, timeout=5)
+
+        def contend():
+            start.wait()
+            return authorize_submission(self.store, application_id, 100)
+
+        with patch.dict(os.environ, limits, clear=True):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = [future.result(timeout=30) for future in (
+                    pool.submit(contend), pool.submit(contend))]
+        self.assertEqual(sum(result.allowed for result in results), 1)
+        self.assertEqual(
+            sorted(reason for result in results if not result.allowed
+                   for reason in result.reasons),
+            ["INVALID_SUBMISSION_STATE"],
+        )
+        reopened = Store(self.store.url)
+        try:
+            self.assertEqual(reopened.application(application_id)["state"], "SUBMITTING")
+            with reopened.engine.connect() as connection:
+                receipts = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == "SUBMITTING")).scalars().all()
+            self.assertEqual(len(receipts), 1)
+            self.assertEqual(receipts[0]["profile_id"], "fixture")
+            self.assertEqual(receipts[0]["job_id"],
+                             reopened.application(application_id)["job_id"])
+        finally:
+            reopened.engine.dispose()
+
+    def test_canonical_job_route_cap_serializes_distinct_profiles(self):
+        first_id = self.applications[0]
+        first = self.store.application(first_id)
+        second_profile = {**PROFILE, "id": "fixture-route-cap-second",
+                          "email": "route-cap-second@example.test"}
+        self.store.save_profile(second_profile)
+        second_id = prepare(self.store, first["job_id"], second_profile["id"], self.root)
+        self.store.transition(second_id, ["PREPARED"], "READY_TO_SUBMIT")
+        self._discover_fixture(second_profile["id"])
+        first = self.store.application(first_id)
+        second = self.store.application(second_id)
+        self.assertEqual(first["job_id"], second["job_id"])
+        self.assertNotEqual(first["profile_id"], second["profile_id"])
+        self.assertEqual({first["target"], second["target"]}, {"MOCK"})
+        second_route = self._insert_route(
+            "route-limit-second-profile-distinct", second_id,
+            provider="fixture-ats", tenant="fixture-tenant",
+            requisition="second-profile-distinct")
+        self._reopen_for_route(second_id, second_route)
+        self._set_match_score(first_id, 90)
+        self._set_match_score(second_id, 90)
+
+        start = Barrier(2, timeout=5)
+
+        def contend(identifier):
+            start.wait()
+            return authorize_submission(self.store, identifier, 100)
+
+        with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"),
+                                     ROUTE_LIMIT_KEY: "1"}, clear=True):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = {identifier: pool.submit(contend, identifier)
+                           for identifier in (first_id, second_id)}
+                decisions = {identifier: future.result(timeout=30)
+                             for identifier, future in futures.items()}
+
+        self.assertEqual(sum(decision.allowed for decision in decisions.values()), 1)
+        loser = next(identifier for identifier, decision in decisions.items()
+                     if not decision.allowed)
+        self.assertEqual(decisions[loser].reasons,
+                         ("APPLICATION_ROUTE_LIMIT_REACHED",))
+        reopened = Store(self.store.url)
+        try:
+            with reopened.engine.connect() as connection:
+                rows = connection.execute(select(
+                    m.applications.c.id, m.applications.c.state,
+                    m.applications.c.profile_id,
+                ).where(m.applications.c.job_id == first["job_id"])
+                    .order_by(m.applications.c.id)).all()
+                receipts = connection.execute(select(
+                    m.audit.c.entity_id, m.audit.c.payload,
+                ).where(m.audit.c.entity_id.in_((first_id, second_id)),
+                        m.audit.c.action == "SUBMITTING")).all()
+            self.assertEqual(len(rows), 2)
+            self.assertEqual({row[1] for row in rows}, {"READY_TO_SUBMIT", "SUBMITTING"})
+            self.assertEqual(len({row[2] for row in rows}), 2)
+            self.assertEqual(len(receipts), 1)
+            self.assertIn(receipts[0][0], {first_id, second_id})
+            self.assertEqual(receipts[0][1]["job_id"], first["job_id"])
+            self.assertEqual(receipts[0][1]["profile_id"],
+                             self.store.application(receipts[0][0])["profile_id"])
+        finally:
+            reopened.engine.dispose()
+
     def test_configured_hourly_cap_serializes_two_distinct_application_admissions(self):
         self._assert_concurrent_admissions(KEYS[0], "HOURLY_LIMIT_REACHED")
 
@@ -179,6 +489,9 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
                 })
                 connection.execute(update(m.jobs).where(
                     m.jobs.c.id == applications[1]["job_id"]
+                ).values(company_id="second-fixture-company"))
+                connection.execute(update(m.routes).where(
+                    m.routes.c.job_id == applications[1]["job_id"]
                 ).values(company_id="second-fixture-company"))
             company_ids = set(connection.execute(select(m.jobs.c.company_id).where(
                 m.jobs.c.id.in_(job_ids))).scalars())
