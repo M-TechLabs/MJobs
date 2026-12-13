@@ -132,3 +132,25 @@ def test_dashboard_bounds_streamed_draft_bytes_and_accepts_exact_limit(tmp_path,
         too_large=client.post("/api/feature-studio/specs",content=exact+b" ",headers=headers)
         assert too_large.status_code==413
         assert "request size limit" in too_large.json()["detail"]
+
+
+def test_draft_body_limit_stops_on_synthetic_disconnect():
+    import asyncio
+    from tools.agent_dashboard.server import FeatureStudioBodyLimit
+
+    calls=[]
+    messages=iter([
+        {"type":"http.request","body":b'{"spec":{"title":"partial',"more_body":True},
+        {"type":"http.disconnect"},
+    ])
+    async def receive():
+        calls.append("receive")
+        return next(messages)
+    async def send(message):
+        calls.append(("send",message))
+    async def app(scope, receive, send):
+        calls.append("app")
+
+    scope={"type":"http","method":"POST","path":"/api/feature-studio/specs","headers":[]}
+    asyncio.run(FeatureStudioBodyLimit(app)(scope,receive,send))
+    assert calls==["receive","receive"]

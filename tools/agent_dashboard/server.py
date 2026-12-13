@@ -76,6 +76,10 @@ class FeatureStudioBodyLimit:
         # retaining any more request bytes.
         while True:
             message = await receive()
+            if message["type"] == "http.disconnect":
+                # The body is incomplete; do not invoke FastAPI or persist a
+                # partially received draft after the client has gone away.
+                return
             if message["type"] == "http.request":
                 chunk = message.get("body", b"")
                 if len(body) + len(chunk) > self.limit:
