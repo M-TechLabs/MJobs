@@ -112,7 +112,7 @@ describe('AICostFunnelView Component', () => {
 describe('AIEvaluationUsageSummary', () => {
   it('distinguishes provider-reported complete zero usage from unknown usage', () => {
     const zero = renderToStaticMarkup(<AIEvaluationUsageSummary usage={{
-      coverage: 'COMPLETED_EVALUATION_ATTEMPTS_ONLY', attempt_count: 0,
+      coverage: 'COMPLETED_EVALUATION_ATTEMPTS_ONLY', attempt_count: 1, sent_attempt_count: 1,
       fallback_attempt_count: 0, prompt_tokens: 0, completion_tokens: 0,
       token_provenance: 'COMPLETE', estimated_cost_usd: 0, cost_provenance: 'COMPLETE',
     }} />);
@@ -121,7 +121,7 @@ describe('AIEvaluationUsageSummary', () => {
     expect(zero).toContain('Estimated cost: $0.00');
 
     const unknown = renderToStaticMarkup(<AIEvaluationUsageSummary usage={{
-      coverage: 'COMPLETED_EVALUATION_ATTEMPTS_ONLY', attempt_count: 0,
+      coverage: 'COMPLETED_EVALUATION_ATTEMPTS_ONLY', attempt_count: 1, sent_attempt_count: 1,
       fallback_attempt_count: 0, prompt_tokens: null, completion_tokens: null,
       token_provenance: 'INCOMPLETE', estimated_cost_usd: null, cost_provenance: 'INCOMPLETE',
     }} />);
@@ -146,7 +146,7 @@ describe('AIEvaluationUsageSummary', () => {
 
   it('keeps incomplete measurements and legacy runs explicit', () => {
     const incomplete = renderToStaticMarkup(<AIEvaluationUsageSummary usage={{
-      coverage: 'COMPLETED_EVALUATION_ATTEMPTS_ONLY', attempt_count: 2,
+      coverage: 'COMPLETED_EVALUATION_ATTEMPTS_ONLY', attempt_count: 2, sent_attempt_count: 1,
       fallback_attempt_count: 0, prompt_tokens: null, completion_tokens: null,
       token_provenance: 'INCOMPLETE', estimated_cost_usd: null, cost_provenance: 'INCOMPLETE',
     }} />);
