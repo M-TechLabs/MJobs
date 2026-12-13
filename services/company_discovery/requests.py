@@ -794,7 +794,8 @@ def _queue(connection, request, website, authorization, evidence, *, audit_detai
             and resolved['company_id'] != request['company_id']):
         raise ValueError('DISCOVERY_COMPANY_IDENTITY_CONFLICT')
     revision = request['revision'] + 1
-    trigger_reason = ('USER_PREFERRED_COMPANY' if 'USER_PREFERRED_COMPANY' in request['reasons'] else
+    trigger_reason = ('USER_SAVED_COMPANY' if 'USER_SAVED_COMPANY' in request['reasons'] else
+                      'USER_PREFERRED_COMPANY' if 'USER_PREFERRED_COMPANY' in request['reasons'] else
                       'HIGH_MATCH_JOB' if 'HIGH_MATCH_JOB' in request['reasons'] else
                       'MATCH_ELIGIBLE_JOB' if 'MATCH_ELIGIBLE_JOB' in request['reasons'] else
                       'PREVIOUSLY_UNSEEN_COMPANY')
@@ -898,7 +899,7 @@ def record_discovery_request(connection, job_id, profile=None, *, is_new_company
                              aggregator_bootstrap_candidate=None, parent_operation_id=None,
                              parent_operation_attempt=None):
     """No network or separate transaction: callers commit jobs, matches and intent together."""
-    if explicit_reason not in {None, 'USER_PREFERRED_COMPANY'}:
+    if explicit_reason not in {None, 'USER_PREFERRED_COMPANY', 'USER_SAVED_COMPANY'}:
         raise ValueError('DISCOVERY_TRIGGER_INVALID')
     fixture = _fixture(connection)
     if not _personal(connection) and not fixture:

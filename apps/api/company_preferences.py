@@ -120,4 +120,65 @@ def create_company_preferences_router(store) -> APIRouter:
             _error(503, "COMPANY_PREFERENCE_SERVICE_UNAVAILABLE")
         return _preference(value, profile_id, company_id, write=True)
 
+    def saved_company(value, profile_id: str, company_id: str, *, write=False) -> dict:
+        expected = {"profile_id", "company_id", "saved", "profile_version", "job_id",
+                    "posting_id", "candidate_id", "updated_at", "discovery"}
+        if write:
+            expected.add("replayed")
+        discovery = value.get("discovery") if isinstance(value, Mapping) else None
+        if (not isinstance(discovery, Mapping)
+                or set(discovery) != {"request_id", "status", "reason"}
+                or not _text(discovery.get("request_id"), optional=True)
+                or not _text(discovery.get("reason"), optional=True)
+                or discovery.get("status") not in {"NOT_QUEUED", "NEEDS_ORIGIN_REVIEW",
+                    "QUEUED", "RUNNING", "COMPLETED", "FAILED", "DEAD_LETTERED",
+                    "DISCARDED", "BLOCKED", "CANCELLED", "DISMISSED"}):
+            _error(503, "COMPANY_SAVE_SERVICE_UNAVAILABLE")
+        if (not isinstance(value, Mapping) or set(value) != expected
+                or value.get("profile_id") != profile_id or value.get("company_id") != company_id
+                or type(value.get("saved")) is not bool
+                or not _text(value.get("profile_version"), optional=True)
+                or not _text(value.get("job_id"), optional=True)
+                or not _text(value.get("posting_id"), optional=True)
+                or not _text(value.get("candidate_id"), optional=True)
+                or not _text(value.get("updated_at"), optional=True)
+                or (write and type(value.get("replayed")) is not bool)):
+            _error(503, "COMPANY_SAVE_SERVICE_UNAVAILABLE")
+        return dict(value)
+
+    @router.get("/profiles/{profile_id}/companies/{company_id}/saved")
+    def read_saved_company(profile_id: str, company_id: str):
+        if not _text(profile_id) or not _text(company_id):
+            _error(404, "COMPANY_SAVE_SCOPE_NOT_FOUND")
+        from services.matching.company_saves import get_company_save
+        try:
+            value = get_company_save(store, profile_id, company_id)
+        except LookupError:
+            _error(404, "COMPANY_SAVE_SCOPE_NOT_FOUND")
+        except Exception:
+            _error(503, "COMPANY_SAVE_SERVICE_UNAVAILABLE")
+        return saved_company(value, profile_id, company_id)
+
+    @router.put("/profiles/{profile_id}/companies/{company_id}/saved")
+    def write_saved_company(profile_id: str, company_id: str, payload: object = Body(...)):
+        fields = {"profile_version", "job_id", "posting_id", "candidate_id", "request_id", "saved"}
+        if (not _text(profile_id) or not _text(company_id) or not isinstance(payload, dict)
+                or set(payload) != fields
+                or any(not _text(payload.get(key)) or payload[key] != payload[key].strip()
+                       for key in ("profile_version", "job_id", "posting_id", "candidate_id", "request_id"))
+                or type(payload.get("saved")) is not bool):
+            _error(422, "COMPANY_SAVE_INVALID_REQUEST")
+        from services.matching.company_saves import CompanySaveConflict, set_company_save
+        try:
+            value = set_company_save(store, profile_id, company_id, **payload)
+        except CompanySaveConflict:
+            _error(409, "COMPANY_SAVE_REQUEST_CONFLICT")
+        except LookupError:
+            _error(404, "COMPANY_SAVE_SCOPE_NOT_FOUND")
+        except ValueError:
+            _error(422, "COMPANY_SAVE_INVALID_REQUEST")
+        except Exception:
+            _error(503, "COMPANY_SAVE_SERVICE_UNAVAILABLE")
+        return saved_company(value, profile_id, company_id, write=True)
+
     return router
