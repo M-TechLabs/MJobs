@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T20:39:03Z",
+  "requirement_id": "MJ-REQ-111",
+  "issue": 112,
+  "result": "PASS",
+  "source_pr": 1411,
+  "tested": {
+    "revision": "dbbe016f56641107c5716bf26521eab23bbfc838",
+    "protected_revision": "7c00028eb53c5eced9bed5d2c621ac3c2544cd72",
+    "tree": "427fbaffbe9cdc9aaa40fbd176bc9fe7f76a2cb5",
+    "protected_tree": "427fbaffbe9cdc9aaa40fbd176bc9fe7f76a2cb5",
+    "runs": [
+      {
+        "kind": "local unit, SQLite and mounted Chromium",
+        "tests": 170,
+        "subtests": 64,
+        "junit_sha256": "BDC73944D68B31FCB904B15DF24ABAFB995F07050E93EA0B80EE941388A0FD58",
+        "selectors": [
+          "tests/unit/test_ai_structured_output.py",
+          "tests/unit/test_ai_task_configuration.py",
+          "tests/unit/test_disabled_ai_provider.py",
+          "tests/unit/test_ai_providers.py",
+          "tests/integration/test_profile_ai_credentials.py",
+          "tests/integration/test_durable_ai_evaluation.py",
+          "tests/integration/test_ai_source_quotes.py",
+          "tests/integration/test_selected_search_ai.py",
+          "tests/integration/test_ai_resume_fact_trace.py",
+          "tests/integration/test_ai_resume_avoid_context.py",
+          "tests/unit/test_skill_gap_learning_plan.py",
+          "tests/integration/test_skill_gap_learning_plan_api.py",
+          "tests/browser/test_selected_search_ai.py::SelectedSearchAIBrowserTests::test_selection_stale_preview_worker_and_history_reload",
+          "tests/browser/test_ai_resume_fact_trace.py::AIResumeFactTraceBrowserTests::test_reviewed_ai_wording_download_and_historical_sources",
+          "tests/browser/test_skill_gap_learning_plan_connected.py::SkillGapLearningPlanConnectedBrowserTests::test_profile_bound_plan_success_abort_and_fallbacks"
+        ]
+      },
+      {
+        "kind": "Vitest",
+        "tests": 27,
+        "subtests": 0,
+        "junit_sha256": "A01D88049658B2B6166873CB54173168A989DD34609174F75248844B50F2C54B",
+        "selectors": [
+          "apps/web/src/durable-ai-evaluation.test.tsx",
+          "apps/web/src/ai-job-evidence.test.tsx",
+          "apps/web/src/resume-rewrite-review.test.tsx",
+          "apps/web/src/skill-gap-heatmap.test.tsx"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "services/ai/structured_output.py": "ABA7953552798625B834D2D5B4020C1424B5BE9E30174794BA42C3E234133544",
+      "services/ai/tasks.py": "A55BBC90A82F8AB09A8DC0DA7514ABD3BAB0E7195C9149D8346F8AF141D6ED9E",
+      "services/ai/consumer.py": "07DF2D58630502A909F334A0EE3E18E81AE19B06A114E156B38A0A6BD24F7F27",
+      "services/ai/durable_evaluation.py": "D21BA937E207B91B1631908504FA283295F460A56D3C08955D888ED03DF63D55",
+      "services/ai/providers/ollama.py": "3AF9761E3E5DC807A5987DA0A0F7E13A7F9DF8DB277DAC4B235A53E3C7CC0CE3",
+      "services/documents/ai_resume.py": "81DE72F0D0C7A323E0603B4761824F54275EE075F773FB3D890E7E483D5F11C2",
+      "services/learning/skill_gap_learning_plan.py": "66F4DC1E5695494E9D467737F80040D6C2E392E5D6CF070CFACED8E1945DF472",
+      "workers/tasks.py": "555E8F46B98DA07A0BFA9121AB587C336E4185AF7D16967A269266683828F8A6",
+      "tests/unit/test_ai_structured_output.py": "BFDA976E2681D437BA3E37D59BCD71DBF86B2A5E7EEB42E1D45045B755045F58",
+      "tests/unit/test_ai_task_configuration.py": "52245B7A97C33D69CC53D7290146DF4C49DFD490059861B74251DCA49DBC5054",
+      "tests/unit/test_disabled_ai_provider.py": "825784ED4263382D33A480A41ADB902D4E8C8530ADC45131268234E9A2813EFA",
+      "tests/unit/test_ai_providers.py": "601C43F7652DA961EEB05267D109089EF99A5B87F3B9368B764DA1C950C32CC4",
+      "tests/integration/test_profile_ai_credentials.py": "80ADEE2AED78F832B5F1CF69C155EE3423E27E82ECFE270CDE35C77348931D96",
+      "tests/integration/test_durable_ai_evaluation.py": "40967068C7FDC10D9B6AD732FA1A15712EB9FA007EC26D501AFCEEF180022CAE",
+      "tests/integration/test_ai_source_quotes.py": "2AECC9D5544ADBA21019ED9271B65DF6FBFA4A761626BD79500675A93891DFAE",
+      "tests/integration/test_selected_search_ai.py": "5726600D198C0D2E88A9A8F298D61D3AE74307962B50177FDCE324A86C218FB0",
+      "tests/integration/test_ai_resume_fact_trace.py": "78EA46553AA4B6B533D9B08D16B70A08B7EDCA4B0AADB86E6109D1413CDE103B",
+      "tests/integration/test_ai_resume_avoid_context.py": "CCE73AD10B765BE0888387D542F42878B60F6D1ACB7D416B51B02F937672BD10",
+      "tests/unit/test_skill_gap_learning_plan.py": "505CCC711B4EB1DF6D40074589B31E274152F8A8E745A2322CDAD452F494C4BF",
+      "tests/integration/test_skill_gap_learning_plan_api.py": "CB8B83FB24910372D2D1A49BCC4C111FD35CBD0C454F0FFFA3139411181E9773",
+      "tests/browser/test_selected_search_ai.py": "1172146069805B3E7CA5C430EE65B288F24056D07DC49462264B36CF57E5E491",
+      "tests/browser/test_ai_resume_fact_trace.py": "CEDDDD527C04126499475EC455CAB78373C8CA2A6FF02982A867A33557EB19EE",
+      "tests/browser/test_skill_gap_learning_plan_connected.py": "5FDDA3EFB6A177C6F56BB009527A614DA0919106832AB4E91FC1C809500014CE",
+      "apps/web/src/durable-ai-evaluation.test.tsx": "636D3742D6B8941A2B63440F04E9429875870BE6B2BC0D15E041745691B722CE",
+      "apps/web/src/ai-job-evidence.test.tsx": "15038645A677825039E9C7511B2E672F5F8902BEFF614DD6E43323BB32F688D9",
+      "apps/web/src/resume-rewrite-review.test.tsx": "339BCF1BB6634A1EA74AC3B31A6404D432F5AEDB5DA70BFABBC4B2BEE7EB27D7",
+      "apps/web/src/skill-gap-heatmap.test.tsx": "116A630525E055F722F81C7FBF1BE99C4E33FEBD656DFB867B68A1F66E237537"
+    }
+  },
+  "criteria": {
+    "closed_schema": "Capability-aware routing supplies a closed JSON Schema, including nested evidence objects, to a synthetic provider through the normal worker path.",
+    "typed_outputs": "Evaluation, resume tailoring and skill-gap planning produce strict Pydantic result objects, with persisted or mounted readback suited to each workflow.",
+    "untrusted_output": "Parser and consumer controls reject malformed, duplicate-key, nonfinite, incompatible and unpaired-surrogate output with safe failure receipts. Malformed queued evaluation produces no new history, deterministic score change or document."
+  },
+  "review": "Independent local review verified the current production consumers, exact committed source and executed receipts.",
+  "scope": "Synthetic provider fixtures and mounted Chromium. The authored typed-output contract is accepted. Live inference, hosted execution and deployment checks have separate acceptance scopes.",
+  "additional_verification": {
+    "web_tree": "d05d4df921d350c7d02b77d5c6a0bf7baec17063",
+    "dist_manifest_sha256": "88B453A52D651328C3C8071C0DF8E744E84908DD875C0C59985C5B6F6D92A424",
+    "typecheck_and_offline_build": "PASS"
+  }
+}

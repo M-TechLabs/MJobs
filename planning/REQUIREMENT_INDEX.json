@@ -1762,7 +1762,7 @@
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-112",
@@ -3446,8 +3446,8 @@
     }
   ],
   "summary": {
-    "PARTIAL": 70,
-    "PASS": 281,
+    "PARTIAL": 69,
+    "PASS": 282,
     "NOT_RUN": 74
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
