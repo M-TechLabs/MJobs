@@ -121,9 +121,6 @@ class OllamaProvider:
         if len(encoded_request) > MAX_REQUEST_BYTES:
             raise AIProviderError("AI_PROVIDER_REQUEST_INVALID")
 
-        if cancellation_event is not None and cancellation_event.is_set():
-            raise AIProviderError("AI_PROVIDER_CANCELLED")
-
         start_time = time.monotonic()
         deadline = start_time + float(timeout_seconds)
         engine = get_default_telemetry_engine()

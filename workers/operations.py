@@ -839,6 +839,8 @@ def recover_expired(store):
                     m.ai_evaluation_batches.c.id == row['id'])).scalar_one()
                 if any(value.get('state') == 'CALL_STARTED' for value in states.values()):
                     state, error = 'BLOCKED', 'AI_PROVIDER_OUTCOME_UNKNOWN'
+                elif any(value.get('state') == 'NOT_SENT' for value in states.values()):
+                    state, error = 'BLOCKED', 'AI_PROVIDER_NOT_SENT'
             if row["kind"] == "APPLY_MOCK":
                 application = connection.execute(select(m.applications).where(m.applications.c.id == row["entity_id"]).with_for_update()).mappings().one()
                 if application["state"] == "CONFIRMED":

@@ -437,6 +437,27 @@ class DurableAIEvaluationTests(unittest.TestCase):
         self.assertEqual(status['error'], 'AI_PROVIDER_OUTCOME_UNKNOWN')
         self.assertEqual(self.calls, [])
 
+    def test_expired_persisted_not_sent_proof_stays_terminal(self):
+        response = self.queue()
+        operation_id = response.json()['operation_id']
+        claim(self.store, operation_id)
+        with self.store.engine.begin() as connection:
+            batch = connection.execute(select(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id)).mappings().one()
+            states = dict(batch['candidate_states'])
+            states[next(iter(states))] = {
+                'state': 'NOT_SENT', 'attempt': 1,
+                'error_code': 'AI_PROVIDER_CONCURRENCY_LIMIT',
+            }
+            connection.execute(update(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id).values(candidate_states=states))
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(
+                lease_expires_at='2000-01-01T00:00:00+00:00'))
+        recover_expired(self.store)
+        status = self.client.get('/profiles/fixture/ai-cost-plan/operations/' + operation_id).json()
+        self.assertEqual((status['state'], status['error']), ('BLOCKED', 'AI_PROVIDER_NOT_SENT'))
+        self.assertEqual(self.calls, [])
+
     def test_result_publication_failure_rolls_back_completion_and_reuses_staged_response(self):
         response = self.queue()
         self.assertEqual(response.status_code, 202, response.text)
@@ -524,7 +545,33 @@ class DurableAIEvaluationTests(unittest.TestCase):
                     with self.store.engine.connect() as connection:
                         state = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
                             m.ai_evaluation_batches.c.id == response.json()['operation_id'])).scalar_one()
-                    self.assertEqual(next(iter(state.values()))['state'], 'CALL_STARTED')
+                    checkpoint = next(iter(state.values()))
+                    self.assertEqual(checkpoint, {
+                        'state': 'NOT_SENT', 'attempt': 1,
+                        'error_code': 'AI_PROVIDER_CONCURRENCY_LIMIT',
+                    })
+                    reopened = Store(self.url)
+                    with reopened.engine.connect() as connection:
+                        persisted = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                            m.ai_evaluation_batches.c.id == response.json()['operation_id'])).scalar_one()
+                    self.assertEqual(persisted, state)
+                    reopened.engine.dispose()
+
+    def test_task_router_preserves_typed_pre_send_proof(self):
+        from services.ai.providers import AIProviderNotSentError, ProviderCapabilities
+        from services.ai.tasks import AITaskConfiguration, AITaskRouter
+
+        class RejectedProvider:
+            capabilities = ProviderCapabilities(structured_output=True)
+            def generate(self, **_kwargs):
+                raise AIProviderNotSentError('AI_PROVIDER_CONCURRENCY_LIMIT')
+
+        router = AITaskRouter(AITaskConfiguration.from_mapping({
+            'job_scoring': {'provider': 'ollama', 'model': 'synthetic'},
+        }), provider_factory=lambda _provider: RejectedProvider())
+        with self.assertRaises(AIProviderNotSentError):
+            router.generate_structured(task='job_scoring', prompt='synthetic',
+                timeout_seconds=1, result_model=AIJobEvaluation)
 
     def test_provider_admission_rejection_carries_typed_not_sent_proof(self):
         from services.ai.providers import AIProviderNotSentError, OllamaProvider

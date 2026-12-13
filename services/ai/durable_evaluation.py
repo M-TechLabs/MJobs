@@ -190,10 +190,12 @@ def evaluate_for_operation(store, operation, check):
             states = dict(connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
                 m.ai_evaluation_batches.c.id == operation['id'])).scalar_one())
             checkpoint = states[candidate.job_id]
-            if checkpoint['state'] not in ('PENDING', 'CALL_STARTED', 'COMPLETED'):
+            if checkpoint['state'] not in ('PENDING', 'CALL_STARTED', 'NOT_SENT', 'COMPLETED'):
                 raise DurableEvaluationError('AI_EVALUATION_CHECKPOINT_INVALID')
             if checkpoint['state'] == 'CALL_STARTED':
                 raise DurableEvaluationError('AI_PROVIDER_OUTCOME_UNKNOWN')
+            if checkpoint['state'] == 'NOT_SENT':
+                raise DurableEvaluationError('AI_PROVIDER_NOT_SENT')
             if checkpoint['state'] == 'PENDING':
                 states[candidate.job_id] = {'state': 'CALL_STARTED'}
                 connection.execute(update(m.ai_evaluation_batches).where(
@@ -206,7 +208,7 @@ def evaluate_for_operation(store, operation, check):
         else:
             # Once CALL_STARTED is durable, a lost response is uncertain. A
             # later attempt never guesses whether the provider charged for it.
-            from services.ai.providers import AIProviderError
+            from services.ai.providers import AIProviderError, AIProviderNotSentError
             cancellation = Cancellation()
             try:
                 from services.ai.usage_receipt import capture_usage_receipt
@@ -217,6 +219,26 @@ def evaluate_for_operation(store, operation, check):
             except AIProviderError as error:
                 if cancellation.failure is not None:
                     raise cancellation.failure
+                if isinstance(error, AIProviderNotSentError):
+                    with store.engine.begin() as connection:
+                        if connection.dialect.name == 'sqlite':
+                            connection.exec_driver_sql('BEGIN IMMEDIATE')
+                        _fence(connection, operation)
+                        states = dict(connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                            m.ai_evaluation_batches.c.id == operation['id'],
+                            m.ai_evaluation_batches.c.profile_id == operation['entity_id'])).scalar_one())
+                        current = states.get(candidate.job_id)
+                        if not isinstance(current, dict) or current.get('state') != 'CALL_STARTED':
+                            raise DurableEvaluationError('AI_EVALUATION_CHECKPOINT_INVALID')
+                        states[candidate.job_id] = {
+                            'state': 'NOT_SENT', 'attempt': operation['attempt_count'],
+                            'error_code': error.code,
+                        }
+                        connection.execute(update(m.ai_evaluation_batches).where(
+                            m.ai_evaluation_batches.c.id == operation['id'],
+                            m.ai_evaluation_batches.c.profile_id == operation['entity_id']).values(
+                                candidate_states=states))
+                    raise DurableEvaluationError('AI_PROVIDER_NOT_SENT') from None
                 if error.code == 'AI_PROVIDER_CANCELLED':
                     # Distinguish the persisted user cancellation from an
                     # expired operation/batch budget before classifying it.

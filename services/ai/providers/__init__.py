@@ -127,6 +127,7 @@ __all__ = [
     "AIProvider",
     "AIProviderDisabled",
     "AIProviderError",
+    "AIProviderNotSentError",
     "AzureOpenAIProvider",
     "DisabledAIProvider",
     "LocalEndpointProvider",
