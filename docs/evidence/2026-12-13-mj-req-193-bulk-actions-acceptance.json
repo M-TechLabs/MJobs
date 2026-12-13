@@ -1,0 +1,78 @@
+{
+  "requirement": "MJ-REQ-193",
+  "status": "PARTIAL",
+  "scope": "Exact owned loopback browser fixture. The five available bulk actions remain profile-scoped. Preparation and manually reported status have no external submission effect.",
+  "source": {
+    "revision": "b9cf685df9ce33705891142d1209a39f19402e32",
+    "tree": "40eb03c3a5af90453473a24b2516b83414e8b6bc",
+    "files": [
+      "tests/browser/test_bulk_actions.py",
+      "apps/web/src/bulk-actions.tsx",
+      "docs/spec/areas/web_api_analytics.md"
+    ],
+    "sha256": {
+      "tests/browser/test_bulk_actions.py": "CA33A46F2071AB8F4CFBA7FF1EFFE972AE5981E7001F5FAA68E4F84AC46BBBC5",
+      "apps/web/src/bulk-actions.tsx": "4315938869930BDB493EEC5436CDBE33BB5D087C012A3F2B9D32F563735EDBA6",
+      "docs/spec/areas/web_api_analytics.md": "D8BA4356B69A1FA96134CE87DE1CFC950B689309342C7D438D7900EDC149F850"
+    }
+  },
+  "receipt": {
+    "kind": "private sanitized browser run summary",
+    "tests_xml_sha256": "F6F5066F4BEC02E2E3D91D80B96A8E2DA504B1E10FB2F12148D225E07C4DE8DC",
+    "asset_manifest_sha256": "3092BE8F7FFD7B1AA7F4F2479DA58CCAD30C2595CBD8ADD0554F35B8A5C0CBDD",
+    "asset_revision": "b9cf685df9ce33705891142d1209a39f19402e32",
+    "asset_tree": "40eb03c3a5af90453473a24b2516b83414e8b6bc",
+    "reported_tests": 6,
+    "listed_testcases": 4,
+    "suite_failures": 0,
+    "suite_errors": 0,
+    "suite_skipped": 0,
+    "bulk_selector": "tests.browser.test_bulk_actions.BulkActionsBrowserTests::test_selected_actions_preserve_other_items_and_partial_failure_is_retryable",
+    "command": "python -B -m pytest -p no:cacheprovider -q tests/browser/test_bulk_actions.py tests/browser/test_application_review_queue.py tests/browser/test_application_review_answers.py::ApplicationReviewAnswersBrowserTests"
+  },
+  "proven": [
+    {
+      "action": "Save selected jobs",
+      "ui_selector": "page.get_by_role('button', name='Save selected jobs', exact=True)",
+      "durable_readback": "GET /jobs?profile_id=fixture&include_dismissed=true reports SAVED for the two selected jobs and ACTIVE for the unselected job."
+    },
+    {
+      "action": "Hide selected jobs",
+      "ui_selector": "page.get_by_role('button', name='Hide selected jobs', exact=True)",
+      "durable_readback": "Hidden selected rows disappear from the default list while an unselected row remains selectable."
+    },
+    {
+      "action": "Queue applications for selected jobs",
+      "ui_selector": "page.get_by_role('button', name='Queue applications for selected jobs', exact=True)",
+      "durable_readback": "Only selected fixture jobs produce applications and preparation requests for profile fixture; the other profile remains empty."
+    },
+    {
+      "action": "Generate documents for selected applications",
+      "ui_selector": "page.get_by_role('button', name='Generate documents for selected applications', exact=True)",
+      "durable_readback": "Selected application document versions increment, remain PREPARED with no confirmation, and the unselected application's version and prior document bytes remain unchanged."
+    },
+    {
+      "action": "Change status for selected applications",
+      "ui_selector": "page.get_by_role('button', name='Change status for selected applications', exact=True)",
+      "durable_readback": "Selected applications read back READY with USER_REPORTED attribution; the unselected application's tracking status remains null."
+    },
+    {
+      "action": "Selection isolation and retry after partial failure",
+      "ui_selector": "page.get_by_role('checkbox', name='Select Bulk Employer 4 Bulk Role 4 for bulk actions', exact=True) and page.get_by_role('checkbox', name='Select Bulk Employer 5 Bulk Role 5 for bulk actions', exact=True)",
+      "durable_readback": "The job without an application route remains selected and creates no application; the valid selected job completes and is deselected."
+    }
+  ],
+  "policy_gate": {
+    "specification": "docs/spec/areas/web_api_analytics.md, section 193: 'Bulk auto-submit must require explicit user policy.'",
+    "finding": "This run proves external submission is OFF in FIXTURE mode and that queueing prepares drafts; it does not exercise an implemented bulk auto-submit feature, explicit policy state, or enforcement of that policy gate.",
+    "status": "NOT_PROVEN"
+  },
+  "limitations": [
+    "The receipt summary's XML reports tests=6 and zero failures/errors/skips but lists four testcase elements; preserve both literal counts without interpreting the two-count difference.",
+    "No real submission or external provider was used.",
+    "The run used synthetic fixture data and does not prove the explicit user policy gate for bulk auto-submit.",
+    "No tests were run during this evidence review."
+  ],
+  "recorded_at_utc": "2026-12-13T07:58:56Z",
+  "issue": 194
+}

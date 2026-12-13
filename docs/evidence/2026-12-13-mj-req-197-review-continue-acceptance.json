@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-197-REVIEW-CONTINUE-ACCEPTANCE-20261213",
+  "recorded_at_utc": "2026-12-13T07:58:56Z",
+  "result": "PASS",
+  "issue": 198,
+  "requirement_id": "MJ-REQ-197",
+  "authority": {
+    "repository": "MulattoTech/MJobs",
+    "issue_url": "https://github.com/MulattoTech/MJobs/issues/198",
+    "issue_state": "OPEN",
+    "issue_title": "[MJ-REQ-197] Application Review Ux",
+    "literal_requirement": "Example presents employer/job, reason, question, suggested answer, confidence, and Edit, Save to Answer Bank, Continue actions. The issue adds no separately named standalone-Continue acceptance criterion."
+  },
+  "acceptance": {
+    "review_content_and_answer_bank_consent": "PASS for covered synthetic connected workflow: review queue test checks unresolved reason and suggestion provenance; editing/review and Answer Bank save require explicit consent and confidence, with profile-version conflict protection and sensitive-answer restriction.",
+    "explicit_continue_and_fresh_validation": "PASS for covered synthetic connected workflow: the answer review browser test clicks the explicit Continue control, verifies it is disabled until a fresh PASS preflight for the selected current revision, then observes resume admission (202), durable worker completion, and exact selected application revision readback.",
+    "submission_safety": "PASS within this fixture: external submission remains OFF; the workflow is mock/local validation and does not establish a real employer ATS submission.",
+    "whole_requirement": "PASS for the literal review UX. The selected application shows its context, review reason, question, eligible suggested answer and confidence. Edit and explicit Answer Bank consent are bound to the current profile revision. Continue uses the guarded current-revision local validation workflow."
+  },
+  "protected_browser_run": {
+    "tested_head": "b9cf685df9ce33705891142d1209a39f19402e32",
+    "test": "tests/browser/test_application_review_answers.py::ApplicationReviewAnswersBrowserTests::test_reviewed_answer_requires_persisted_save_and_isolated_readback",
+    "paired_test": "tests/browser/test_application_review_queue.py",
+    "cases": 4,
+    "subtests": 2,
+    "junit_sha256": "F6F5066F4BEC02E2E3D91D80B96A8E2DA504B1E10FB2F12148D225E07C4DE8DC",
+    "manifest_sha256": "3092BE8F7FFD7B1AA7F4F2479DA58CCAD30C2595CBD8ADD0554F35B8A5C0CBDD",
+    "provenance_note": "The named fixture tests and aggregate suite counts were read from the retained JUnit. The JUnit and asset manifest digests and exact source inputs were verified.",
+    "tree": "40eb03c3a5af90453473a24b2516b83414e8b6bc",
+    "command": "python -B -m pytest -p no:cacheprovider -q tests/browser/test_bulk_actions.py tests/browser/test_application_review_queue.py tests/browser/test_application_review_answers.py::ApplicationReviewAnswersBrowserTests",
+    "selected_tests": [
+      "tests.browser.test_application_review_queue.ApplicationReviewQueueBrowserTests::test_saved_blocker_guidance_matches_target_and_workspace_mode",
+      "tests.browser.test_application_review_queue.ApplicationReviewQueueBrowserTests::test_unresolved_question_routes_to_review_and_saves_only_with_explicit_consent",
+      "tests.browser.test_application_review_answers.ApplicationReviewAnswersBrowserTests::test_reviewed_answer_requires_persisted_save_and_isolated_readback"
+    ]
+  },
+  "selected_input_sha256_raw": {
+    "tests/browser/test_application_review_answers.py": "DC06B62BEA490C1054C9C8DFED5913B14975B08D51A78CEB33998A2E026B6180",
+    "tests/browser/test_application_review_queue.py": "EC557D194EEEE022FAF058A5ABDE374AD95C7BFCFDB218771673DA3B19D2F73D",
+    "apps/web/src/main.tsx": "3DF197E999F403A1A0ECD8D93C3E9803779C2015A162166FD197E2A068FD1205",
+    "docs/evidence/2026-10-08-application-review-ux.json": "73569738ACF3528007BF1BDA81F4525EA6BABCD7292D2C1B24120ADE4882B2D1",
+    "docs/evidence/2026-10-08-application-review-queue.json": "C3C15CFFF97B97A31CE84B6BEEF0993A5C41AD0FC7BAAE5BAEBFFFDF53DBED7A"
+  },
+  "limitations": [
+    "The mock path demonstrates same-application local validation after a fresh preflight. External submission remains OFF.",
+    "Hosted checks, deployment and live employer ATS behavior are NOT_RUN."
+  ]
+}

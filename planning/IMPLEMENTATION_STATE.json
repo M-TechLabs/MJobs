@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261213-mj-req-191-saved-search-acceptance",
+  "current_milestone": "20261213-protected-source-quality-review-ux",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3393,12 +3393,55 @@
         "evidence_path": "docs/evidence/2026-12-13-mj-req-191-saved-searches-acceptance.json",
         "git_commit": "d3d4ddb1a37881daba48d1490dd7cce3e3210141"
       }
+    },
+    {
+      "milestone_id": "20261213-protected-source-quality-review-ux",
+      "timestamp": "2026-12-13T07:58:56Z",
+      "current_phase": "MJobs protected delivery and issue acceptance",
+      "completed_steps": [
+        "Verified source quality and duplicate choice plus the application review UX including Continue.",
+        "Recorded bounded partial evidence for safe bulk actions, metadata and shared AI admission."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-13-mj-req-083-observed-quality-acceptance.json",
+        "docs/evidence/2026-12-13-mj-req-193-bulk-actions-acceptance.json",
+        "docs/evidence/2026-12-13-mj-req-197-review-continue-acceptance.json",
+        "docs/evidence/2026-12-13-mj-ref-015-shared-admission.json",
+        "docs/evidence/2026-12-13-mj-ref-036-source-metadata-protected.json"
+      ],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/REFERENCE_GAP_MATRIX.json",
+        "planning/PR_QUEUE.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md"
+      ],
+      "tests_completed": [
+        "Protected source quality: 20 tests and 15 subtests. Protected browser batch: four tests and two subtests.",
+        "Protected source metadata: 31 tests and 51 subtests. Shared admission: 32 tests and five subtests, plus seven disposable PostgreSQL and two Redis cases."
+      ],
+      "tests_remaining": [
+        "Broader release, deployment, hosted and live provider gates were NOT_RUN."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "No shared monetary consumption ceiling, reviewed unknown metadata export expansion, or bulk real submission claim."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "623a41dbd665906ae69f2f3cdde30521ee8ba19d",
+        "evidence_path": "docs/evidence/2026-12-13-mj-req-083-observed-quality-acceptance.json"
+      }
     }
   ],
   "current_phase": "MJobs protected delivery and issue acceptance",
   "last_safe_checkpoint": {
-    "evidence_path": "docs/evidence/2026-12-13-mj-req-191-saved-searches-acceptance.json",
-    "git_commit": "d3d4ddb1a37881daba48d1490dd7cce3e3210141"
+    "git_commit": "623a41dbd665906ae69f2f3cdde30521ee8ba19d",
+    "evidence_path": "docs/evidence/2026-12-13-mj-req-083-observed-quality-acceptance.json"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",

@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T07:58:56Z",
+  "requirement_id": "MJ-REQ-083",
+  "issue": 84,
+  "result": "PASS",
+  "source_pr": 1278,
+  "tested": {
+    "revision": "623a41dbd665906ae69f2f3cdde30521ee8ba19d",
+    "tree": "ae8f53769cfa762b0504b6dc09185fb05d87c5d4",
+    "command": "python -B -m pytest -p no:cacheprovider -q tests/integration/test_observed_link_quality_duplicate_choice_083.py tests/integration/test_application_link_evidence.py tests/integration/test_company_feed_quality.py tests/unit/test_source_quality_score.py",
+    "tests": 20,
+    "subtests": 15,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "junit_sha256": "EF6C7726CE19D891EE8CFA244D602AB5D6D282CDD815991C748DAD68638F9A0C",
+    "source_sha256": {
+      "tests/integration/test_observed_link_quality_duplicate_choice_083.py": "7B9D5809DCFDC0D4723BEEF2E096F55E31696F62C260647710AA934ABE5CCB8B",
+      "tests/integration/test_application_link_evidence.py": "9A327D41FBA54201B1754B924F4979DC274D94FA46FC4E28D27BB3326E1DAACC",
+      "tests/integration/test_company_feed_quality.py": "3C6965CB15F66799972B6AB40DED6B803BCB9AD90DB5C7D316C272E2E1D21D26",
+      "tests/unit/test_source_quality_score.py": "71BEE9C6399F00E87126BFDC195C69E4B1ECD9E478E16E9F661F33C32C4EF454",
+      "services/company_discovery/quality_score.py": "F50B70489F9F9170CF045855D97613E4EA6191F1CD59E0FA6C1F88DBB35C5CD8",
+      "services/company_discovery/quality.py": "B2DF3DF4A5A1AFD72414200A7C7DA3A0658DFE9CED3F45E1BFAC4ED829D3222D",
+      "services/discovery/company_feed.py": "07EA9143B045C3E3CC08CCB16C647B42747BFE3F9B1E8D0C15FFA0C0483852AA",
+      "services/dedupe/source_values.py": "DB7A8F94EFFE0849B4CD491B64387EE36A54CEAF2C8C12653609DA66497B8649"
+    }
+  },
+  "criteria": [
+    {
+      "criterion": "Calculate source quality using freshness, completeness, availability, parser reliability, salary completeness, application-link accuracy and historical uptime.",
+      "result": "PASS",
+      "observation": "The seven measures use bounded observations. The feed fixture durably binds declared job-link observations to the exact selected candidate, source, URL and snapshot; inconclusive observations keep link accuracy unknown."
+    },
+    {
+      "criterion": "Use source quality when choosing authoritative values among duplicate postings.",
+      "result": "PASS",
+      "observation": "With equal source authority, identical observation times, equal coverage and equal other six measures, the browser-free feed fixture selects the candidate with the accurate declared-link sample over the missing-link sample. Independent verified employer authority still outranks quality."
+    }
+  ],
+  "review": "A non-author scoped source review confirmed both literal clauses and the seven-signal causal control. The protected tree equals the tested candidate tree.",
+  "scope": "Controlled SQLite source imports and duplicate resolution. Sampled link accuracy describes the declared job identity under the observed fixture response. Live application usability and real-provider checks are NOT_RUN."
+}

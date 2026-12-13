@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-13T05:05:15Z",
+  "generated_at": "2026-12-13T07:58:56Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -163,7 +163,8 @@
     "MJ-REF-015": {
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json"
+        "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
+        "docs/evidence/2026-12-13-mj-ref-015-shared-admission.json"
       ]
     },
     "MJ-REF-016": {
@@ -269,8 +270,10 @@
       ]
     },
     "MJ-REF-036": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-ref-036-source-metadata-protected.json"
+      ]
     },
     "MJ-REF-037": {
       "result": "PASS",
