@@ -60,6 +60,50 @@ class BrowserProfilePrivacyTests(unittest.TestCase):
                     self.assertEqual(cookie.read_bytes(), b"synthetic-session-fixture")
                     self.assertFalse((root / "browser-profile-selection.json").exists())
 
+    @unittest.skipUnless(os.name == "nt", "Windows ACL admission required")
+    def test_windows_new_profile_and_named_leaf_are_private_under_broad_parent(self):
+        from services.documents.private_storage import require_private_directory
+        from tests.integration.private_storage_fixture import PrivateTemporaryDirectory
+
+        for label in ("default", "review"):
+            with self.subTest(label=label):
+                temporary = PrivateTemporaryDirectory(
+                    prefix="mjobs-browser-profile-broad-parent-", broad_users_read=True)
+                try:
+                    root = Path(temporary.name)
+                    with patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": label}):
+                        profile = browser_profile_path(root, initialize=True)
+                    profile_root = root / "browser-profile"
+                    expected = profile_root if label == "default" else profile_root / label
+                    self.assertEqual(profile, expected)
+                    require_private_directory(profile_root)
+                    require_private_directory(profile)
+                    self.assertEqual(browser_profile_path(root), expected)
+                finally:
+                    temporary.cleanup()
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACL admission required")
+    def test_windows_existing_broad_profile_is_refused_without_mutation_or_selection(self):
+        from tests.integration.private_storage_fixture import PrivateTemporaryDirectory
+
+        temporary = PrivateTemporaryDirectory(
+            prefix="mjobs-browser-profile-existing-broad-", broad_users_read=True)
+        try:
+            root = Path(temporary.name)
+            profile = root / "browser-profile"
+            profile.mkdir()
+            fixture_marker = profile / "synthetic-session-marker"
+            fixture_marker.write_bytes(b"synthetic-private-session-fixture")
+            for initialize in (False, True):
+                with self.subTest(initialize=initialize):
+                    with self.assertRaisesRegex(ValueError, "^BROWSER_PROFILE_UNSAFE$"):
+                        browser_profile_path(root, initialize=initialize)
+                    self.assertEqual(fixture_marker.read_bytes(),
+                                     b"synthetic-private-session-fixture")
+                    self.assertFalse((root / "browser-profile-selection.json").exists())
+        finally:
+            temporary.cleanup()
+
     @unittest.skipUnless(os.name == "posix", "POSIX directory-mode admission")
     def test_pinned_session_checks_parent_and_selected_directory_without_repair(self):
         for public_component in ("parent", "selected"):
@@ -83,9 +127,11 @@ class BrowserProfilePrivacyTests(unittest.TestCase):
                     self.assertEqual(selection.read_bytes(), pinned)
 
     def test_private_legacy_session_remains_pinned_after_environment_change(self):
+        from services.documents.private_storage import create_private_directory
+
         root = self.application()
         profile = root / "browser-profile"
-        profile.mkdir(mode=0o700)
+        create_private_directory(profile)
         cookie = profile / "Cookies"
         cookie.write_bytes(b"synthetic-session-fixture")
         with patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": "another"}):
@@ -101,7 +147,9 @@ class BrowserProfilePrivacyTests(unittest.TestCase):
                     root = self.application(f"file-{named}-{initialize}")
                     parent = root / "browser-profile"
                     if named:
-                        parent.mkdir(mode=0o700)
+                        from services.documents.private_storage import create_private_directory
+
+                        create_private_directory(parent)
                         self.pin(root, "review")
                     target = parent / "review" if named else parent
                     target.write_bytes(b"synthetic-nondirectory")
@@ -128,14 +176,28 @@ class BrowserProfilePrivacyTests(unittest.TestCase):
     def test_creation_failure_is_sanitized(self):
         root = self.application()
         profile = root / "browser-profile"
-        original = Path.mkdir
+        if os.name == "nt":
+            from services.applications import browser_profiles
+            from services.documents.private_storage import PrivateStorageCreationError
 
-        def fail_profile(path, *args, **kwargs):
-            if path == profile:
-                raise PermissionError("synthetic-private-location")
-            return original(path, *args, **kwargs)
+            original = browser_profiles.create_private_directory
 
-        with patch.object(Path, "mkdir", fail_profile):
+            def fail_profile(path, *args, **kwargs):
+                if Path(path) == profile:
+                    raise PrivateStorageCreationError("DOCUMENT_STORAGE_NOT_PRIVATE")
+                return original(path, *args, **kwargs)
+
+            patcher = patch.object(browser_profiles, "create_private_directory", fail_profile)
+        else:
+            original = Path.mkdir
+
+            def fail_profile(path, *args, **kwargs):
+                if path == profile:
+                    raise PermissionError("synthetic-private-location")
+                return original(path, *args, **kwargs)
+
+            patcher = patch.object(Path, "mkdir", fail_profile)
+        with patcher:
             with self.assertRaisesRegex(ValueError, "^BROWSER_PROFILE_UNSAFE$"):
                 browser_profile_path(root, initialize=True)
         self.assertFalse(profile.exists())
@@ -157,16 +219,31 @@ class BrowserProfilePrivacyTests(unittest.TestCase):
     def test_replaced_directory_is_rejected_after_creation(self):
         root = self.application()
         profile = root / "browser-profile"
-        original = Path.mkdir
+        if os.name == "nt":
+            from services.applications import browser_profiles
 
-        def replace_profile(path, *args, **kwargs):
-            result = original(path, *args, **kwargs)
-            if path == profile:
-                path.rmdir()
-                path.write_bytes(b"synthetic-replacement")
-            return result
+            original = browser_profiles.create_private_directory
 
-        with patch.object(Path, "mkdir", replace_profile):
+            def replace_profile(path, *args, **kwargs):
+                result = original(path, *args, **kwargs)
+                if Path(path) == profile:
+                    path.rmdir()
+                    path.write_bytes(b"synthetic-replacement")
+                return result
+
+            patcher = patch.object(browser_profiles, "create_private_directory", replace_profile)
+        else:
+            original = Path.mkdir
+
+            def replace_profile(path, *args, **kwargs):
+                result = original(path, *args, **kwargs)
+                if path == profile:
+                    path.rmdir()
+                    path.write_bytes(b"synthetic-replacement")
+                return result
+
+            patcher = patch.object(Path, "mkdir", replace_profile)
+        with patcher:
             with self.assertRaisesRegex(ValueError, "^BROWSER_PROFILE_UNSAFE$"):
                 browser_profile_path(root, initialize=True)
         self.assertEqual(profile.read_bytes(), b"synthetic-replacement")

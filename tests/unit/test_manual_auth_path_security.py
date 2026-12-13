@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from services.applications import manual_auth
 from services.applications.browser_profiles import browser_profile_path
+from services.documents.private_storage import create_private_directory
 
 
 APPLICATION_ID = "a" * 64
@@ -127,7 +128,7 @@ class ManualAuthPathSecurityTests(unittest.TestCase):
         self.assertFalse((self.application_root / "browser-profile-selection.json").exists())
 
     def test_direct_profile_preserves_fixture_manual_auth_flow(self):
-        self.profile.mkdir(mode=0o700)
+        create_private_directory(self.profile)
 
         with patch.object(
             manual_auth, "run_browser", return_value=manual_auth.MANUAL_AUTH_WINDOW_CLOSED,
@@ -142,7 +143,7 @@ class ManualAuthPathSecurityTests(unittest.TestCase):
             self.application_root / "debug-captures")
 
     def test_diagnostic_root_is_recontained_after_attempt_resolution(self):
-        self.profile.mkdir(mode=0o700)
+        create_private_directory(self.profile)
         resolve_attempt = manual_auth._resolve_auth_attempt
         realpath = os.path.realpath
         for destination in (
@@ -205,7 +206,7 @@ class ManualAuthPathSecurityTests(unittest.TestCase):
         for application_id in ("0" * 64, "0f" * 32, "f" * 64):
             with self.subTest(application_id=application_id):
                 profile = self.root / application_id / "browser-profile"
-                profile.mkdir(mode=0o700, parents=True)
+                create_private_directory(profile, create_parents=True)
                 with patch.object(
                     manual_auth, "run_browser",
                     return_value=manual_auth.MANUAL_AUTH_WINDOW_CLOSED,
@@ -215,7 +216,7 @@ class ManualAuthPathSecurityTests(unittest.TestCase):
                 self.assertEqual(run_browser.call_args.args[0], profile)
 
     def test_persisted_path_shaped_application_id_fails_closed(self):
-        self.profile.mkdir(mode=0o700)
+        create_private_directory(self.profile)
         (self.root / "nested" / APPLICATION_ID / "browser-profile").mkdir(parents=True)
         for application_id in (
             "nested/" + APPLICATION_ID, "../" + APPLICATION_ID, str(self.application_root),
