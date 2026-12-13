@@ -515,6 +515,28 @@ class SourceCandidateIntegrationEvidencePostgreSQLMigrationTests(unittest.TestCa
                             capabilities_limits_note="Unknown", expected_value_maintenance_note="Unknown",
                             integration_issue=77, reviewed_at="2026-12-01T00:00:00Z"))
                     command.upgrade(config, "head")
+                    expected_indexes = {
+                        "source_candidates": "ix_source_candidates_integration_observation_id",
+                        "source_candidate_reviews": "ix_source_candidate_reviews_integration_observation_id",
+                    }
+                    expected_constraints = {
+                        "source_candidates": "fk_source_candidate_integration_observation",
+                        "source_candidate_reviews": "fk_source_candidate_review_integration_observation",
+                    }
+                    for table, index_name in expected_indexes.items():
+                        indexes = {index["name"]: index["column_names"]
+                                   for index in inspect(engine).get_indexes(table)}
+                        self.assertEqual(indexes.get(index_name), ["integration_observation_id"])
+                    for table, constraint_name in expected_constraints.items():
+                        foreign_keys = {foreign_key["name"]: foreign_key
+                                        for foreign_key in inspect(engine).get_foreign_keys(table)}
+                        foreign_key = foreign_keys.get(constraint_name)
+                        self.assertIsNotNone(foreign_key)
+                        self.assertEqual(foreign_key["constrained_columns"],
+                                         ["integration_observation_id"])
+                        self.assertEqual(foreign_key["referred_table"],
+                                         "source_quality_observations")
+                        self.assertEqual(foreign_key["referred_columns"], ["id"])
                     with engine.connect() as connection:
                         candidate = connection.execute(select(m.source_candidates).where(
                             m.source_candidates.c.id == "legacy-candidate",
@@ -527,6 +549,83 @@ class SourceCandidateIntegrationEvidencePostgreSQLMigrationTests(unittest.TestCa
                         self.assertIsNone(candidate["integration_observation_id"])
                         self.assertIsNone(review["integration_observation_id"])
                         self.assertFalse(candidate["collection_enabled"])
+
+                    with engine.begin() as connection:
+                        connection.execute(m.companies.insert().values(
+                            id="evidence-company", name="Evidence company",
+                            domain="feeds.example.invalid"))
+                        connection.execute(m.company_sources.insert().values(
+                            id="evidence-source", company_id="evidence-company", provider="rss",
+                            tenant="board-one", endpoint="https://feeds.example.invalid/board-one/jobs.json",
+                            discovered_automatically=False, collection_strategy="PUBLIC_JSON"))
+                        connection.execute(m.source_quality_observations.insert().values(
+                            id="durable-evidence", company_source_id="evidence-source",
+                            source_endpoint="https://feeds.example.invalid/board-one/jobs.json",
+                            observed_at="2026-12-02T00:00:00+00:00", succeeded=True, available=True))
+                        connection.execute(m.source_candidates.update().where(
+                            m.source_candidates.c.id == "legacy-candidate",
+                        ).values(integration_observation_id="durable-evidence"))
+                        connection.execute(m.source_candidate_reviews.update().where(
+                            m.source_candidate_reviews.c.id == "legacy-review",
+                        ).values(integration_observation_id="durable-evidence"))
+
+                    with self.assertRaisesRegex(
+                            RuntimeError, "Refusing to discard source-candidate integration evidence links"):
+                        command.downgrade(config, "20261210ss01")
+                    with engine.connect() as connection:
+                        self.assertEqual(connection.execute(text(
+                            "SELECT version_num FROM alembic_version",
+                        )).scalar_one(), "20261212sc01")
+                        candidate = connection.execute(text(
+                            "SELECT integration_issue, integration_observation_id, collection_enabled "
+                            "FROM source_candidates WHERE id = 'legacy-candidate'",
+                        )).mappings().one()
+                        review = connection.execute(text(
+                            "SELECT integration_issue, integration_observation_id "
+                            "FROM source_candidate_reviews WHERE id = 'legacy-review'",
+                        )).mappings().one()
+                        self.assertEqual(candidate["integration_issue"], 77)
+                        self.assertEqual(candidate["integration_observation_id"], "durable-evidence")
+                        self.assertFalse(candidate["collection_enabled"])
+                        self.assertEqual(review["integration_issue"], 77)
+                        self.assertEqual(review["integration_observation_id"], "durable-evidence")
+                        self.assertEqual(connection.execute(select(
+                            m.source_quality_observations.c.id,
+                        ).where(
+                            m.source_quality_observations.c.id == "durable-evidence",
+                        )).scalar_one(), "durable-evidence")
+
+                    with engine.begin() as connection:
+                        connection.execute(m.source_candidates.update().where(
+                            m.source_candidates.c.id == "legacy-candidate",
+                        ).values(integration_observation_id=None))
+                        connection.execute(m.source_candidate_reviews.update().where(
+                            m.source_candidate_reviews.c.id == "legacy-review",
+                        ).values(integration_observation_id=None))
+                    command.downgrade(config, "20261210ss01")
+                    with engine.connect() as connection:
+                        self.assertEqual(connection.execute(text(
+                            "SELECT version_num FROM alembic_version",
+                        )).scalar_one(), "20261210ss01")
+                        candidate = connection.execute(text(
+                            "SELECT integration_issue, collection_enabled "
+                            "FROM source_candidates WHERE id = 'legacy-candidate'",
+                        )).mappings().one()
+                        review = connection.execute(text(
+                            "SELECT integration_issue FROM source_candidate_reviews "
+                            "WHERE id = 'legacy-review'",
+                        )).mappings().one()
+                        self.assertEqual(candidate["integration_issue"], 77)
+                        self.assertFalse(candidate["collection_enabled"])
+                        self.assertEqual(review["integration_issue"], 77)
+                    for table in ("source_candidates", "source_candidate_reviews"):
+                        columns = {column["name"] for column in inspect(engine).get_columns(table)}
+                        self.assertNotIn("integration_observation_id", columns)
+                        index_names = {index["name"] for index in inspect(engine).get_indexes(table)}
+                        self.assertNotIn(expected_indexes[table], index_names)
+                        foreign_key_names = {foreign_key["name"]
+                                              for foreign_key in inspect(engine).get_foreign_keys(table)}
+                        self.assertNotIn(expected_constraints[table], foreign_key_names)
                 finally:
                     engine.dispose()
         finally:
