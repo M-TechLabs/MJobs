@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T11:02:39Z",
+  "requirement_id": "MJ-REQ-071",
+  "issue": 72,
+  "result": "PASS",
+  "source_pr": 1304,
+  "tested": {
+    "revision": "6457fc1cb50013c9d28e11c47727d07246f62ff3",
+    "protected_revision": "4000d1e3717e3e77e934bf18c880320bb5b697e1",
+    "tree": "9426f90d55b085cb968f2c983bb9ca2155244409",
+    "runs": [
+      {
+        "command": "python -m pytest -q tests/integration/test_public_company_discovery.py::PublicCompanyDiscoveryTests::test_verified_feed_discovery_auto_monitors_and_refresh_survives_reopen",
+        "tests": 1,
+        "subtests": 0,
+        "junit_sha256": "EBDA43E75A5747761E4E20E7CFDCE31F326EE5EC91C2C430C76681449873D5B6"
+      }
+    ],
+    "source_sha256": {
+      "apps/api/main.py": "2F098A181B5A43456EA6FE28CE836F9B07A092FE0D98F63718F028034096F213",
+      "packages/persistence/models.py": "8C31B9B5902E2781E134EF7E7FD21A1AC8AAEF5F88DF412C9D77EF3F44A0AD20",
+      "packages/persistence/store.py": "949CF9D7CE5C8065D14C9D9EB583231CA921456C206C4AB662963D40175D53E8",
+      "services/company_discovery/ats_enrollment.py": "233B3939FCC287BD2B2F68302571B039ABB77F9CBAAAE989A00C0EFB406B9DBB",
+      "services/company_discovery/endpoints.py": "C711D883AD50539813410DFE0B8963AABD08B6EDDB4AD8B32EC7CC07EF52D85C",
+      "services/company_discovery/flywheel.py": "1CF54D64536EFF1A385B9E61052368D714FB4C8099DA3BC2CB615FAFF699E2FE",
+      "services/company_discovery/monitoring.py": "F9E5F91E4F66964EA9BCDE84C93E90BC29D12D1BC64468A7BDD6B05C54F9C686",
+      "services/company_discovery/requests.py": "714C29CA1C462C4335AA38DB91575A1CD6828AE0ADB348355245FD4B6A979015",
+      "services/company_discovery/sources.py": "8B05251A31F5F8BC584015F0018620EDD52C0DC3450352850FF6BFCBB4905E67",
+      "services/discovery/scheduler.py": "E6870D7CA8EA4876C1DFE3BB84ABA5151E11BA1AD3F21144FB51EDA372C37C35",
+      "workers/tasks.py": "D233FAA4702B0899D7D00A88BEA0565D97DE498DF722079739C19A3DE9DD8BDE",
+      "tests/integration/test_public_company_discovery.py": "B12FF090D0502CA185A1BFAD220D57D0FC8931F377EE7E241E55200784DC8412"
+    }
+  },
+  "criteria": [
+    "The ordinary PERSONAL discovery action and worker validate a same-origin feed for the verified employer and persist an enabled automatically discovered source when no source or monitor was present.",
+    "After SQLite reopen, the regular scheduler automatically creates a VERIFIED_DOMAIN monitor and schedules an owned refresh without manual enrollment or monitoring configuration.",
+    "Mounted profile-scoped jobs show the initial role before refresh and both roles after refresh and another reopen. HEALTHY state, a future due time and exact operation audit binding persist."
+  ],
+  "review": "Independent local review verified the exact ordinary discovery, schedule, refresh, scoped API readback, and named JUnit receipt.",
+  "scope": {
+    "verified": "Verified employer JSON Feed, bounded synthetic transport, SQLite and mounted product API/worker.",
+    "not_run": [
+      "Live provider validation",
+      "Hosted CI",
+      "Production deployment",
+      "Unimplemented provider breadth"
+    ]
+  }
+}

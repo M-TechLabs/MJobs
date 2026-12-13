@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T11:02:40Z",
+  "requirement_id": "MJ-REQ-072",
+  "issue": 73,
+  "result": "PASS",
+  "source_pr": 1301,
+  "tested": {
+    "revision": "1a3be86e25d631ea87208823c2bd838eadbe5cbb",
+    "protected_revision": "1a3be86e25d631ea87208823c2bd838eadbe5cbb",
+    "tree": "ad5a52a442f792f70b0ed65ae05153ff7f03beaa",
+    "runs": [
+      {
+        "command": "python -m pytest -q tests/integration/test_company_discovery.py::CompanyDiscoveryTests::test_first_party_feed_jobs_enter_the_canonical_job_and_match_pipeline tests/integration/test_greenhouse_autodiscovery.py::GreenhouseAutodiscoveryTests::test_verified_ats_enrollment_import_reload_and_recurring_collection tests/integration/test_lever_autodiscovery.py::LeverAutodiscoveryTests::test_verified_employer_import_reload_and_recurrence tests/integration/test_aggregator_bootstrap_worker.py::AggregatorBootstrapWorkerTests::test_aggregator_trigger_immediately_imports_employer_only_jobs_through_api_after_reopen",
+        "tests": 4,
+        "subtests": 4,
+        "junit_sha256": "B259FAF0DDE1209EFA2453197CC0CDBCB7EBF8254A88F35C395D8E50074699A3"
+      }
+    ],
+    "source_sha256": {
+      "apps/api/main.py": "2F098A181B5A43456EA6FE28CE836F9B07A092FE0D98F63718F028034096F213",
+      "packages/persistence/models.py": "8C31B9B5902E2781E134EF7E7FD21A1AC8AAEF5F88DF412C9D77EF3F44A0AD20",
+      "packages/persistence/store.py": "949CF9D7CE5C8065D14C9D9EB583231CA921456C206C4AB662963D40175D53E8",
+      "services/company_discovery/aggregator_workflow.py": "89F66C72122FD017E1C81D3732DFEA20205E722FCA9A35F97137ABC87F26F90E",
+      "services/company_discovery/ats_enrollment.py": "233B3939FCC287BD2B2F68302571B039ABB77F9CBAAAE989A00C0EFB406B9DBB",
+      "services/company_discovery/endpoints.py": "C711D883AD50539813410DFE0B8963AABD08B6EDDB4AD8B32EC7CC07EF52D85C",
+      "services/company_discovery/flywheel.py": "1CF54D64536EFF1A385B9E61052368D714FB4C8099DA3BC2CB615FAFF699E2FE",
+      "services/discovery/sources/greenhouse.py": "2EBB04469275D92D704D9CAF45853D1F0C95060DA353CC18D28FEA1B8EC503C3",
+      "services/discovery/sources/lever.py": "F1AFDC99DCE87F8CB742011F15EE6231F6A92AD57AC9B7914DC748E7C586187A",
+      "services/discovery/sources/collect.py": "7F0F24D46E3BFAF69F0337B42F8D9E4C6D6DE0F3A43575FA9EDB4AEFB47629E1",
+      "workers/tasks.py": "D233FAA4702B0899D7D00A88BEA0565D97DE498DF722079739C19A3DE9DD8BDE",
+      "tests/integration/test_company_discovery.py": "6CD72CE2EFDFD18CED256A63CA3FDF5EAC1ACED1A1D377FC79DDE1B8E3A32AB7",
+      "tests/integration/test_greenhouse_autodiscovery.py": "6290C900048ED7BA5DD9C98DACAD39B48978FA5DFDBE0DEB1DF9D0FCCB9703AB",
+      "tests/integration/test_lever_autodiscovery.py": "5AF5EAFB104ABD7E2F8F77DDB72C864A021886C51E83AA90838A7945A9245957",
+      "tests/integration/test_aggregator_bootstrap_worker.py": "56CA6D076434436DBB367CCEC7C3EA94151F9C0F251C0BA5CF0FD6835676F071"
+    }
+  },
+  "criteria": [
+    "A supported verified first-party employer feed is enumerated in the discovery operation, and relevant jobs pass through canonical jobs, routes, posting snapshots and matching persistence.",
+    "Verified employer Greenhouse and Lever enrollment immediately imports the current bounded inventory and supports durable recurring collection.",
+    "An aggregator-triggered Greenhouse enrollment finds employer-only jobs in the initial worker operation, and profile-scoped mounted /jobs readback retains those jobs, posting evidence and matching evidence after storage reopens."
+  ],
+  "review": "Protected PR #1301 supplies the aggregator-triggered selector. The four named selectors were executed together on the exact protected revision recorded above. The literal requirement and existing immediate-enumeration paths were reviewed locally.",
+  "scope": {
+    "verified": "Supported verified feed, Greenhouse and Lever paths exercised with deterministic bounded synthetic transports and SQLite.",
+    "not_run": [
+      "Live providers",
+      "Hosted CI",
+      "Production deployment",
+      "Unimplemented provider breadth"
+    ]
+  },
+  "additional_verification": {
+    "exact_protected_execution": "1a3be86e25d631ea87208823c2bd838eadbe5cbb",
+    "verified_at_acceptance_base": "4000d1e3717e3e77e934bf18c880320bb5b697e1",
+    "intervening_change": "Protected PR #1304 added one test module scenario outside the selected paths. Recorded effective source inputs and selected test files are byte-identical.",
+    "relevant_integration_prs": [
+      447,
+      475,
+      1301
+    ]
+  }
+}

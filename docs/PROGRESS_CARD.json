@@ -2,12 +2,12 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 231,
-    "partial": 75,
+    "pass": 233,
+    "partial": 73,
     "not_run": 60,
     "total": 366,
-    "accepted_percent": 63.1,
-    "as_of": "2026-12-13T10:44:25Z"
+    "accepted_percent": 63.7,
+    "as_of": "2026-12-13T11:02:40Z"
   },
   "reference": {
     "pass": 25,
@@ -17,6 +17,6 @@
     "accepted_percent": 42.4,
     "as_of": "2026-12-13T10:13:10Z"
   },
-  "milestone": "Protected #1301 verifies employer-only discovery after automatic enrollment. Protected #1302 closes the browser source pacing gap and verifies bounded built-in collection and manual previews.",
+  "milestone": "Verify automatic employer source enrollment and immediate bounded enumeration on protected main",
   "release_readiness": "UNKNOWN"
 }
