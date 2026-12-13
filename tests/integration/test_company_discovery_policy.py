@@ -15,7 +15,7 @@ from sqlalchemy import delete, event, select, text, update
 
 from packages.domain.profile import JobPreferences
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from services.company_discovery.requests import (
     approve_discovery_request,
     record_discovery_request,
@@ -557,6 +557,77 @@ class CompanyDiscoveryPolicyTests(unittest.TestCase):
                 m.company_discovery_requests.c.id == manual_request_id)).mappings().one())
         self.assertIn("USER_PREFERRED_COMPANY", manual_request["reasons"])
         self.assertEqual(manual_request["company_source_id"], request["company_source_id"])
+
+    def test_preferred_company_service_coalesces_current_posting_request(self):
+        self.collect()
+        from services.matching.company_preferences import set_company_preference
+
+        with self.store.engine.connect() as connection:
+            original = dict(connection.execute(select(m.company_discovery_requests)).mappings().one())
+            job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == original["trigger_job_id"])).mappings().one())
+            selected_candidate_id = (job["attributes"].get("source_resolution") or {}).get(
+                "selected_candidate_id")
+            self.assertTrue(selected_candidate_id)
+            candidate = dict(connection.execute(select(m.posting_value_candidates).where(
+                m.posting_value_candidates.c.id == selected_candidate_id)).mappings().one())
+            source = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == candidate["company_source_id"])).mappings().one())
+            self.assertEqual(job["company_id"], original["company_id"])
+            self.assertEqual(selected_candidate_id, original["candidate_id"])
+            self.assertEqual(source["id"], original["company_source_id"])
+
+        first = set_company_preference(
+            self.store, "fixture", job["company_id"], "PREFERRED",
+            "preferred-trigger-first", job_id=job["id"],
+        )
+        second = set_company_preference(
+            self.store, "fixture", job["company_id"], "PREFERRED",
+            "preferred-trigger-replay", job_id=job["id"],
+        )
+        self.assertEqual(first["discovery"]["request_id"], original["id"])
+        self.assertEqual(second["discovery"]["request_id"], original["id"])
+
+        with self.store.engine.connect() as connection:
+            current = dict(connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == original["id"])).mappings().one())
+            same_source_requests = connection.execute(select(m.company_discovery_requests.c.id).where(
+                m.company_discovery_requests.c.company_id == job["company_id"],
+                m.company_discovery_requests.c.company_source_id == source["id"],
+                m.company_discovery_requests.c.profile_id == "fixture",
+            )).scalars().all()
+        self.assertEqual(current["trigger_job_id"], job["id"])
+        self.assertEqual(current["profile_id"], "fixture")
+        self.assertEqual(current["profile_version"], self.store.profile("fixture")["version"])
+        self.assertEqual(current["candidate_id"], selected_candidate_id)
+        self.assertEqual(current["company_source_id"], source["id"])
+        self.assertIn("USER_PREFERRED_COMPANY", current["reasons"])
+        self.assertEqual(current["source_snapshot"], {
+            key: source[key] for key in (
+                "company_id", "provider", "tenant", "endpoint", "collector_source_id",
+            )
+        })
+        self.assertEqual(same_source_requests, [original["id"]])
+
+        other_company_id = "policy-preference-other-company"
+        with self.store.engine.begin() as connection:
+            connection.execute(m.companies.insert().values(
+                id=other_company_id, name="Other Synthetic Employer", domain=""))
+        wrong_company_request = "preferred-trigger-wrong-company"
+        with self.assertRaisesRegex(ValueError, "Company preference job context is invalid"):
+            set_company_preference(
+                self.store, "fixture", other_company_id, "PREFERRED",
+                wrong_company_request, job_id=job["id"],
+            )
+        with self.store.engine.connect() as connection:
+            self.assertIsNone(connection.execute(select(m.audit.c.id).where(
+                m.audit.c.id == identity(
+                    "company-preference", 1, "fixture", wrong_company_request,
+                )
+            )).scalar_one_or_none())
+            retained = dict(connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == original["id"])).mappings().one())
+        self.assertEqual(retained, current)
 
     def test_shared_ats_and_foreign_company_sources_do_not_suppress_priority_discovery(self):
         self.save_profile(minimum_match_for_discovery=70, priority_match_for_discovery=90)
