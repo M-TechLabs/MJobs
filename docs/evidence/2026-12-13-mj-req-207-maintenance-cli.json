@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T12:31:54Z",
+  "requirement_id": "MJ-REQ-207",
+  "issue": 208,
+  "result": "PASS",
+  "source_pr": 1048,
+  "tested": {
+    "revision": "e290751945cea8e239321c90e56f06da37db1c4c",
+    "protected_revision": "e290751945cea8e239321c90e56f06da37db1c4c",
+    "tree": "6828d4360d2c77181619f32980743fc013d31241",
+    "runs": [
+      {
+        "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_cli_main.py::test_health_get_only_and_redacted_output tests/unit/test_cli_main.py::test_source_list_whitelists_fields_without_credentials_or_urls tests/unit/test_cli_main.py::test_refuses_redirect_without_following_external_location",
+        "tests": 3,
+        "subtests": 0,
+        "junit_sha256": "BE8857BC5DBA2C81BA32135C2057279C0224D070A77E275CB36CF0CA31885F09"
+      },
+      {
+        "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_local_backup.py::LocalBackupTests::test_verify_accepts_complete_untampered_archive tests/unit/test_local_backup.py::LocalBackupTests::test_verify_rejects_tampered_document",
+        "tests": 2,
+        "subtests": 0,
+        "junit_sha256": "484E60786A215CB1B2FB37B5068C31A7F08B509FB88435400BB20B79E19659F7"
+      },
+      {
+        "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_company_source_migration_cli.py::CompanySourceMigrationCLITests::test_list_surfaces_only_current_same_source_unapplied_receipts tests/integration/test_company_source_migration_cli.py::CompanySourceMigrationCLITests::test_inspect_confirmation_approve_and_replay",
+        "tests": 2,
+        "subtests": 0,
+        "junit_sha256": "DA12F9C9E5B1AD39923245F02EE57B06EE7411D9242815C609B82D0886258A53"
+      }
+    ],
+    "source_sha256": {
+      "cli/__main__.py": "5B8ACB9AC68714D0665C483766832720555F2441F6921B0B526BB0B543BE7D77",
+      "cli/company_source_migration.py": "32B233D93B4E8150EC943C3BB0CCA9EC3D4EFD4F1FFDBC04DC0759C896E0D9D8",
+      "cli/local_backup.py": "4E81CDEE286502A2267F5E0B46724AE42BF7FFD7E2954DFEF5CAE807CAAF2826",
+      "compose.yml": "CA708C1E6EFFC17E6ED61C0382B605FB449AF5249C3AE0E58E38B752A6923532",
+      "services/company_discovery/monitoring.py": "C5DEEFFDB35D006B2E16E92DDB1B4FE83F96676312BE9D9BCAB59AA3E0F2DD27",
+      "tests/unit/test_cli_main.py": "08F83E645D3B764FCBBDF46AAD20C13B64D9C4C88D15BBC22AC30B3FC160FCFB",
+      "tests/unit/test_local_backup.py": "84463DB96FADE8B1B67A2110F6CEA9CEF5ACEE0111C5EA2C999DBA2D9AF04490",
+      "tests/integration/test_company_source_migration_cli.py": "D6864226B7C9D7ACF9584E6F523EFB81273331600547308471ACA7CDF2D68B01",
+      "tests/integration/test_monitored_source_approval_297.py": "DA0846D7543CC0DF74507B375B3F7DF10C39BDA261BAB68BE5D8D84C67F10544"
+    }
+  },
+  "criteria": [
+    "Health and source list use bounded loopback GET and emit fixed fields. An external redirect is refused.",
+    "Backup verification accepts a complete synthetic archive and rejects a changed document.",
+    "Local migration lists current proposals, requires exact inspected identity and confirmation, and refuses replay."
+  ],
+  "review": "Local Luna review mapped the literal issue and executable evidence. The integrator verified protected source pins and private JUnit hashes and counts.",
+  "scope": "Fixture-backed local maintenance commands. Live services, production archives, PostgreSQL, Docker, hosted CI and deployment were untested.",
+  "additional_verification": {
+    "source_lineage": [
+      1048,
+      1196,
+      1287,
+      1310
+    ],
+    "environment": "Windows Python 3.12.10, CPU mean 14.4%, 22.65 GiB free memory. HTTP fake transport, synthetic archive and temporary SQLite."
+  }
+}
