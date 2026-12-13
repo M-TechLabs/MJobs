@@ -200,9 +200,11 @@ def _receipt(client, application, requisition, *, observed_url=None,
     return receipt
 
 
-def _authorize(store, application_id, confidence, policy=None, check=None):
+def _authorize(store, application_id, confidence, policy=None, check=None,
+               active_attempt_id=None):
     return authorize_submission(
-        store, application_id, confidence, policy, check=check)
+        store, application_id, confidence, policy, check=check,
+        active_attempt_id=active_attempt_id)
 
 
 def _read_questionnaire(client, route):
@@ -928,7 +930,10 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     if not submit:
                         store.transition(application_id, ["READY_TO_SUBMIT"], "DRY_RUN_COMPLETE", "STOP_BEFORE_SUBMIT")
                         return store.application(application_id)
-                    decision = _authorize(store, application_id, min(fact.confidence for fact in (*facts, *answers)), check=check)
+                    decision = _authorize(
+                        store, application_id,
+                        min(fact.confidence for fact in (*facts, *answers)),
+                        check=check, active_attempt_id=attempt_id)
                     if not decision.allowed:
                         store.transition(application_id, ["READY_TO_SUBMIT"], "REVIEW_REQUIRED", "POLICY_GATE")
                         if "JOB_CLOSED" in decision.reasons:

@@ -415,7 +415,9 @@ def execute_native(*, store, application, route, client, root, profile, document
                 }, {once: true})""", {"application_id": application["id"], "request_id": request_id,
                                       "contract_sha256": questionnaire["contract_sha256"],
                                       "review_sha256": payload["review_sha256"]}, timeout=_timeout(facade))
-                decision = _authorize(store, application["id"], confidence, check=facade)
+                decision = _authorize(
+                    store, application["id"], confidence, check=facade,
+                    active_attempt_id=attempt_id)
                 if not decision.allowed:
                     store.transition(application["id"], ["READY_TO_SUBMIT"], "REVIEW_REQUIRED", "POLICY_GATE")
                     return store.application(application["id"])
