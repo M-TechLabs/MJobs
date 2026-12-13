@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T11:40:45Z",
+  "timestamp": "2026-12-13T11:43:45Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2635,9 +2635,11 @@
     },
     {
       "requirement_id": "MJ-REQ-204",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-204-in-app-notifications.json"
+      ],
+      "note": "Verified opt-in in-app notifications with durable profile-scoped polling, local dismissal and reload, safe copy, mute and incomplete-readback handling. The shared notification contract describes email, ntfy, Discord and Slack, with a separate desktop interface checked through mocked platform APIs. Optional provider delivery and real OS notifications remain outside this evidence.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"

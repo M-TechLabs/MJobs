@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T11:43:45Z",
+  "requirement_id": "MJ-REQ-204",
+  "issue": 205,
+  "result": "PASS",
+  "source_pr": 916,
+  "tested": {
+    "revision": "617764105a3a1adb75dadf08c541e74fbf98970e",
+    "protected_revision": "617764105a3a1adb75dadf08c541e74fbf98970e",
+    "tree": "75d6b5403aa7ecb142e95495e1d9b4ae3126b3c1",
+    "runs": [
+      {
+        "command": "python -m pytest -q tests/browser/test_operation_notifications.py::test_notification_configuration_polling_dismissal_and_profile_isolation tests/unit/test_notification_configuration.py::test_capabilities_distinguish_server_delivery_and_unsupported_guarantees tests/unit/test_notification_provider_dispatch.py::test_capabilities_use_actual_classes_without_constructing_or_reading_credentials",
+        "tests": 4,
+        "subtests": 0,
+        "junit_sha256": "B9BD0F087683AA06A0131BDB1D61A11EDF8015E9385DC828315D342ADFF47DFE"
+      },
+      {
+        "command": "npm --prefix apps/web run test -- --run src/operation-notifications.test.tsx",
+        "tests": 9,
+        "subtests": 0,
+        "junit_sha256": "39E4BAA7999892E0B5D050C7EC1F98B16CB15E441884B2F20E3BE4C18BA51C60"
+      },
+      {
+        "command": "npm --prefix apps/web run test -- --run src/desktop-notification-provider.test.ts",
+        "tests": 8,
+        "subtests": 0,
+        "junit_sha256": "FEF94C79F891533D01AB920B5C57ED0CCACC222BBB7E4326E2C00A10876AA06F"
+      }
+    ],
+    "source_sha256": {
+      "apps/api/main.py": "2F098A181B5A43456EA6FE28CE836F9B07A092FE0D98F63718F028034096F213",
+      "apps/api/runtime_routes.py": "C0990F4801473B8AC9AFF11F7AC0EC2F6F0462D21B67D8F8F7FCA971CF13C2CF",
+      "apps/web/src/main.tsx": "E7C94C825DA5C03A44774CFFF15849D2CF718C4BD1F06A1587C5098F5A78A8B4",
+      "apps/web/src/operation-notifications.tsx": "C52444AA063E38D973EABF4A28656525C3048B922632744252DFC6200E84ACB5",
+      "apps/web/src/operation-notifications.test.tsx": "488453A41CE9F894378571D077DF8D7152D52DBAA2CE50E713C92198F92231E7",
+      "apps/web/src/desktop-notification-provider.ts": "E616AF990A6D876EFCAA8B1B72C1FC17BEF307ACC0ACA1F2703655968CD16C90",
+      "apps/web/src/desktop-notification-provider.test.ts": "CECF4153732F5D7AABA7C18DCBFCD02A312B91061B65926DF48E440D673FAC6E",
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "services/notifications/contract.py": "D23A1CCC479A78BA099095AED2E3DADBC509C360960445581EB648817E3F4DC9",
+      "services/notifications/configuration.py": "C643FBF8BCB9558CDCE0359FCAC043DF0C4C2BF8491582DA74B9D6B5056C2398",
+      "services/notifications/providers/__init__.py": "AE6E48CAA42338F01E24CFE3D24E2E652A6471CF62D38D7CA683E0EC037A738D",
+      "tests/browser/test_operation_notifications.py": "C853CC9F6FA8A1B67E14064A328004F7129E3E30DC303310BD0C02AB44FAB297",
+      "tests/unit/test_notification_configuration.py": "80BD16D33DB574990A121C790A5A957E693EC0558A6B2511F0FE9B9C0A1E9BF2",
+      "tests/unit/test_notification_provider_dispatch.py": "3F06062878212D8B56AA53DFF294C8496E19F1E15F3C0E6B3E76EE18903B03DB"
+    }
+  },
+  "criteria": [
+    "The in-app surface is opt-in and reads profile-scoped durable operation notifications. On the mounted UI, polling shows a terminal outcome without refresh, dismissal survives reload, and switching profiles isolates their outcomes.",
+    "The in-app component uses bounded safe copy, profile-local dismissals, a visit-local mute control and explicit incomplete-readback handling. Mounted fixtures generated no notification writes or outbound requests.",
+    "The shared notification interface and descriptor registry cover future email, ntfy, Discord and Slack transports without constructing clients or reading credentials. The mocked desktop provider exercises capability detection and explicit permission behavior separately."
+  ],
+  "review": "Local exact protected verification at 61776410 exercised both opt-in states and the mocked desktop contract. Protected PR #916 provides profile-local dismissal lineage. Scoped user-visible inputs match later protected main.",
+  "scope": {
+    "verified": "In-app notifications on mounted local Windows Chromium, deterministic component behavior, and local provider capability abstractions.",
+    "not_run": [
+      "Live external notification transport",
+      "Actual operating-system notification permission and delivery",
+      "Hosted runtime or production",
+      "Individual optional provider rollout and potential event breadth"
+    ]
+  },
+  "additional_verification": {
+    "web_tree": "73e2c0e1b2f28f977b94990d9291ff7a633de9ee",
+    "asset_manifest_sha256": "D3901E33689495EFEEE78CA3866EBD71CCAA2F2825A1A4E05717294D0C1026FA",
+    "node": "24.24.0",
+    "node_sha256": "48D1892809AC34D21AED7B21B3FBF6D6A4273B34A6637215E02F2D8FCEFCB38E",
+    "npm": "11.21.3",
+    "browser": "Windows Playwright 1.65.2, Chromium revision 1255",
+    "desktop_scope": "The approved jsdom contract substitute ran with mocked platform APIs. The test that grants browser permission and invokes native Notification was excluded from this run."
+  }
+}
