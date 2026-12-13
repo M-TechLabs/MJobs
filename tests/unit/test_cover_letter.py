@@ -36,6 +36,33 @@ class CoverLetterTests(unittest.TestCase):
         self.assertEqual(context["fact_ids"], ["python", "sql"])
         self.assertEqual(context["skills"], ["Python", "SQL"])
 
+    def test_relevant_verified_accomplishment_is_grounded_and_unverified_claim_is_omitted(self):
+        accomplishment = {
+            "fact_id": "synthetic-accomplishment",
+            "kind": "accomplishment",
+            "text": "Built Python reporting services",
+            "source": "synthetic verified record",
+            "verified": True,
+            "user_approved": True,
+            "confidence": 100,
+        }
+        unverified = {
+            "fact_id": "synthetic-unverified-claim",
+            "kind": "accomplishment",
+            "text": "Built Python services and led a 40-person migration",
+            "source": "synthetic import",
+            "verified": False,
+            "user_approved": False,
+            "confidence": 10,
+        }
+
+        paragraphs, context = build_cover_letter(PROFILE, JOB, [accomplishment, unverified])
+
+        rendered = "\n".join(paragraphs)
+        self.assertIn("Built Python reporting services", rendered)
+        self.assertNotIn("40-person migration", rendered)
+        self.assertEqual(context["fact_ids"], ["synthetic-accomplishment"])
+
     def test_style_and_length_are_explicit_and_deterministic(self):
         outputs = {
             (style, length): build_cover_letter(PROFILE, JOB, FACTS, style, length)[0]
