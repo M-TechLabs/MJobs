@@ -18,6 +18,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
 from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.company_feed import import_company_feed_jobs
+from tests.integration.test_employer_discovery_provenance import persist_aggregator_origin_fixture
 from tests.integration.test_spine import PROFILE
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,6 +33,9 @@ class CompanySourceBrowserTests(unittest.TestCase):
             store.migrate()
             store.bind_workspace_mode('PERSONAL')
             store.save_profile(copy.deepcopy(PROFILE))
+            other_profile = copy.deepcopy(PROFILE)
+            other_profile['id'] = 'other-fixture'
+            store.save_profile(other_profile)
             with store.engine.begin() as c:
                 upsert(c, m.companies, {'id':'browser-fixture', 'name':'Browser Fixture Employer', 'domain':''})
             source = upsert_company_job_source(store, company_id='browser-fixture', provider='rss',
@@ -43,6 +47,7 @@ class CompanySourceBrowserTests(unittest.TestCase):
                 items=[{'guid':'one','title':'Python Engineer','description':'Python','link':'/careers/one'},
                        {'guid':'two','title':'SQL Analyst','description':'SQL','link':'/careers/two'}], profile_id='fixture')
             self.assertEqual(imported, 2)
+            origin_fixture = persist_aggregator_origin_fixture(store)
             app = create_app(store, 'http://127.0.0.1:1', root, 'redis://127.0.0.1:1/0', operation_mode='PERSONAL')
             sock = bound_browser_socket()
             origin = f'http://127.0.0.1:{sock.getsockname()[1]}'
@@ -106,6 +111,22 @@ class CompanySourceBrowserTests(unittest.TestCase):
                     card.get_by_text('View Evidence', exact=True).click()
                     expect(card.locator('pre')).to_be_visible()
                     expect(card.locator('pre')).to_contain_text('COMPANY_FEED_IMPORT_COMPLETE')
+                    origin_card = page.locator(f'[data-source-id="{origin_fixture["learned"]["id"]}"]')
+                    expect(origin_card).to_be_visible()
+                    origin_card.get_by_text('View Evidence', exact=True).click()
+                    expect(origin_card.locator('pre')).to_contain_text('Remotive')
+                    expect(origin_card.locator('pre')).to_contain_text(origin_fixture['origin_job_id'])
+                    self.assertNotIn('discovery_request_id', origin_card.locator('pre').inner_text())
+                    self.assertNotIn('discovery_operation_id', origin_card.locator('pre').inner_text())
+                    self.assertNotIn('https://remotive.com/api/remote-jobs', origin_card.locator('pre').inner_text())
+                    page.locator('#active-profile').select_option('other-fixture')
+                    page.get_by_role('button', name='Sources', exact=True).click()
+                    other_origin_card = page.locator(f'[data-source-id="{origin_fixture["learned"]["id"]}"]')
+                    expect(other_origin_card).to_be_visible()
+                    other_origin_card.get_by_text('View Evidence', exact=True).click()
+                    self.assertNotIn(origin_fixture['origin_job_id'], other_origin_card.locator('pre').inner_text())
+                    page.locator('#active-profile').select_option('fixture')
+                    page.get_by_role('button', name='Sources', exact=True).click()
                     for label in ['Unpin','Enable','Unwatch']:
                         card.get_by_role('button', name=f'{label} Browser Fixture Employer source', exact=True).click()
                         expect(page.get_by_role('status').filter(has_text='Company source preference saved.')).to_be_visible()
