@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T10:44:23Z",
+  "requirement_id": "MJ-REQ-073",
+  "issue": 74,
+  "result": "PASS",
+  "source_pr": 1301,
+  "tested": {
+    "revision": "263056a5ea7c1906c6ac82e7cd617eff06080c4d",
+    "protected_revision": "5ea476bf445577f5db6bd5b2dbd57f30a678b75c",
+    "tree": "508c26897163064f44ce77d02b21c956ecf32fca",
+    "runs": [
+      {
+        "command": "python -B -m pytest -p no:cacheprovider -q tests/integration/test_aggregator_bootstrap_worker.py::AggregatorBootstrapWorkerTests::test_aggregator_trigger_immediately_imports_employer_only_jobs_through_api_after_reopen tests/integration/test_aggregator_bootstrap_worker.py::AggregatorBootstrapWorkerTests::test_worker_revalidates_resolves_persists_domain_then_enrolls_source",
+        "tests": 2,
+        "subtests": 4,
+        "junit_sha256": "039D2842370E957AFA1EEE903E952B9B5DB58CAF9F51B9D237EC16BECCDC47AA"
+      }
+    ],
+    "source_sha256": {
+      "services/company_discovery/aggregator_bootstrap.py": "0AB22CB1ACE722EEEA0599861F52E0D85917F9FF1E54207081FCD5D8953182F1",
+      "services/company_discovery/ats_enrollment.py": "233B3939FCC287BD2B2F68302571B039ABB77F9CBAAAE989A00C0EFB406B9DBB",
+      "services/company_discovery/requests.py": "714C29CA1C462C4335AA38DB91575A1CD6828AE0ADB348355245FD4B6A979015",
+      "services/company_discovery/flywheel.py": "1CF54D64536EFF1A385B9E61052368D714FB4C8099DA3BC2CB615FAFF699E2FE",
+      "services/discovery/sources/collect.py": "7F0F24D46E3BFAF69F0337B42F8D9E4C6D6DE0F3A43575FA9EDB4AEFB47629E1",
+      "services/discovery/sources/greenhouse.py": "2EBB04469275D92D704D9CAF45853D1F0C95060DA353CC18D28FEA1B8EC503C3",
+      "workers/tasks.py": "D233FAA4702B0899D7D00A88BEA0565D97DE498DF722079739C19A3DE9DD8BDE",
+      "apps/api/main.py": "2F098A181B5A43456EA6FE28CE836F9B07A092FE0D98F63718F028034096F213",
+      "tests/integration/test_aggregator_bootstrap_worker.py": "56CA6D076434436DBB367CCEC7C3EA94151F9C0F251C0BA5CF0FD6835676F071"
+    }
+  },
+  "criteria": [
+    {
+      "criterion": "Start from the aggregator’s Job A and discover a first-party company source",
+      "result": "PASS",
+      "observation": "The test verifies the aggregator posting exists and employer-only B/C do not. The normal durable worker revalidates the authorized company discovery request and enrolls an enabled first-party Greenhouse source."
+    },
+    {
+      "criterion": "Make employer-only B and C discoverable when the source also contains A",
+      "result": "PASS",
+      "observation": "The fixture inventory contains A, B and C. The same workhorse operation immediately ingests those source postings. On reopening SQLite, the profile-scoped mounted jobs API returns B and C with first-party provenance and matching information."
+    }
+  ],
+  "review": "Independent local review traced normal controlled worker admission, absence of B/C before capture, enrollment, same-operation inventory ingestion and reopened readback. No B/C rows were seeded outside the provider-response fixture.",
+  "scope": "Synthetic Greenhouse inventory and authorized durable aggregator-triggered company discovery through a mounted SQLite API. Live employer traffic, broader provider coverage, hosted checks and production were untested."
+}

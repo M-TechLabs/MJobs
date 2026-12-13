@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T10:30:32Z",
+  "timestamp": "2026-12-13T10:44:25Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -970,12 +970,13 @@
     },
     {
       "requirement_id": "MJ-REQ-073",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-02-company-machine-readable-feeds.json",
-        "docs/evidence/2026-10-03-public-company-discovery.json"
+        "docs/evidence/2026-10-03-public-company-discovery.json",
+        "docs/evidence/2026-12-13-mj-req-073-employer-only-discovery.json"
       ],
-      "note": "Synthetic employer feed entries become canonical jobs without aggregator records, but a complete aggregator-trigger-to-feed-only-job acceptance flow and live source behavior remain unproven. PERSONAL-mode bounded public HTTPS and explicit company discovery are now connected; controlled employer-feed acceptance and live transport proof are separate. Full provider breadth and automatic intake wiring remain incomplete.",
+      "note": "Protected #1301 verifies the literal aggregator-to-employer-only discovery case. A durable automatic source enrollment immediately imports B and C and the scoped API returns them after SQLite reopen. Live providers and broader enrollment remain outside this evidence.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -2991,9 +2992,11 @@
     },
     {
       "requirement_id": "MJ-REQ-233",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-233-source-rate-bounds.json"
+      ],
+      "note": "Protected tests verify request pacing for configured built-in collection, including admitted browser pages, persisted repeat-operation cooldown and bounded explicit previews. Live providers and provider-wide quota coordination remain unverified.",
       "priority": "P2",
       "area": "performance_learning_history",
       "category": "major-feature"
