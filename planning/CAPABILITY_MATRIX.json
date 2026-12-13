@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T01:42:25Z",
+  "timestamp": "2026-12-13T05:30:21Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -4157,9 +4157,11 @@
     },
     {
       "requirement_id": "MJ-REQ-063.D22",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-12-neogov-detection-acceptance.json"
+      ],
+      "note": "Detection-only child acceptance for NEOGOV / GovernmentJobs; exact unchanged adapter and detector inputs, historical protected evidence, 29 tests and 89 subtests, and a bounded loopback-free public hostname HTTP 200 typed MATCH are recorded in docs/evidence/2026-12-12-neogov-detection-acceptance.json. Application, tenant, enumeration, authentication, submission, hosted checks, and release are not supported or verified.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"

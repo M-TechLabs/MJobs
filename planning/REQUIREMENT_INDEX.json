@@ -1330,7 +1330,7 @@
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-064",
@@ -3447,8 +3447,8 @@
   ],
   "summary": {
     "PARTIAL": 87,
-    "PASS": 215,
-    "NOT_RUN": 123
+    "PASS": 216,
+    "NOT_RUN": 122
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

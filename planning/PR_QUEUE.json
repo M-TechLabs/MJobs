@@ -4409,10 +4409,13 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
+      "status": "MERGED",
       "branch": "codex/mj-pr-117-mj-req-063-d22-ats-detection-adapter-neogov-governmentjobs",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Protected source recovery integrated at a70812b8598bc9b03cc3629eb02c933b05bb6906. Implements NEOGOV / GovernmentJobs typed detection-only evidence (hostname, redirect hostname, URL structure, script URL, form action, embedded configuration, and structured metadata); application capabilities remain empty and application_supported=false. Exact source revision 4633be807c8c3a324b1ff6ff91af2eff5aec87d9: 29 tests and 89 subtests PASS; five protected source/test input hashes match. Bounded loopback-free GET https://www.governmentjobs.com/ returned HTTP 200 and typed MATCH with a 64 KiB response cap; raw body was not retained. Exact scoped evidence: docs/evidence/2026-12-12-neogov-detection-acceptance.json (SHA256 7CC3E4F0269F3893EC6669EF7789AE33F7667D5D72BB47CA57A297A2F25FB5DF). Does not establish tenant enumeration, application support, authentication, external submission, hosted acceptance, or release readiness.",
+      "evidence": "docs/evidence/2026-12-12-neogov-detection-acceptance.json",
+      "merge_commit": "a70812b8598bc9b03cc3629eb02c933b05bb6906",
+      "merged_at": "2026-12-07T16:30:43Z"
     },
     {
       "id": "MJ-PR-118",

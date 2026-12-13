@@ -1,0 +1,94 @@
+{
+  "requirement_id": "MJ-REQ-063.D22",
+  "issue": 339,
+  "parent_requirement_id": "MJ-REQ-063",
+  "provider": "NEOGOV / GovernmentJobs",
+  "verified_source_revision": "4633be807c8c3a324b1ff6ff91af2eff5aec87d9",
+  "protected_recovery_integration_commit": "a70812b8",
+  "acceptance_assessment": "LITERAL_CHILD_DETECTION_ONLY_CRITERIA_SUPPORTED",
+  "capabilities": {
+    "detection_evidence": [
+      "HOSTNAME",
+      "REDIRECT_HOSTNAME",
+      "URL_STRUCTURE",
+      "SCRIPT_URL",
+      "FORM_ACTION",
+      "EMBEDDED_CONFIGURATION",
+      "STRUCTURED_METADATA"
+    ],
+    "application_capabilities": [],
+    "application_supported": false
+  },
+  "unchanged_adapter_artifacts": {
+    "services/ats_detection/providers/neogov.py": {
+      "sha256": "B125ECE46F8462CF8193E99457A7436FC331101BB7981142DB07ADD5BEE3AD73"
+    },
+    "services/ats_detection/providers/__init__.py": {
+      "sha256": "A53DC1B0E036067C23D709404C01EA96AE3B2E9492E2611D318550DA567D93F2"
+    },
+    "tests/unit/test_neogov_detection_adapter.py": {
+      "sha256": "7BA2CD4C293B3CD4AC0C1EBE052D7A7CEB36307ACC1365C65E674AD004C047F9"
+    },
+    "services/ats_detection/detector.py": {
+      "sha256": "7158040382F7880E6969AD6A472D35CA1C9E72C440AE3F9F023FCA965F696EA9"
+    },
+    "tests/unit/test_ats_detection.py": {
+      "sha256": "E0C535DFF25EB551369D46C2F5C88CF41DB51A6CE76D1DE95A588309935F3196"
+    }
+  },
+  "prior_evidence": [
+    {
+      "path": "docs/evidence/2026-12-06-neogov-ats-detection.json",
+      "commit": "aa540132fe29a6ce7f2351b87d04e5f407e00a9f",
+      "sha256": "9DBE307EEDC0AACD928BB3DC0DC75B39B7177046F769559166B1B8794DBE21CA"
+    },
+    {
+      "path": "docs/evidence/2026-12-07-neogov-recovery.json",
+      "commit": "306a423181d4f887ffc8658d6be54603954c00b1",
+      "sha256": "ED884D42700F59D87B8DBF3C9058B64684EA2F56A540E3C589956ED9B1E7C4C5"
+    }
+  ],
+  "exact_head_validation": {
+    "independent_included_agy_review": {
+      "command": "python -B -m pytest -q tests/unit/test_neogov_detection_adapter.py tests/unit/test_ats_detection.py",
+      "result": "PASS",
+      "tests": 29,
+      "subtests": 89,
+      "revision": "4633be807c8c3a324b1ff6ff91af2eff5aec87d9"
+    },
+    "coordinator_rerun": {
+      "result": "PASS",
+      "tests": 29,
+      "subtests": 89,
+      "revision": "4633be807c8c3a324b1ff6ff91af2eff5aec87d9",
+      "junit_sha256": "85DB47C230BE2A80330A205FB526FC40636553E3BDF0F86989660827CEFB80D7"
+    }
+  },
+  "bounded_live_read_only_validation": {
+    "observed_at_utc": "2026-12-13T05:14:15.997835Z",
+    "revision": "4633be807c8c3a324b1ff6ff91af2eff5aec87d9",
+    "requested_url": "https://www.governmentjobs.com/",
+    "redirects": 0,
+    "http_status": 200,
+    "content_type": "text/html",
+    "response_encoding": "identity",
+    "maximum_response_bytes_read": 65536,
+    "response_bytes_read": 65536,
+    "prefix_sha256": "342f289fb96794cb65ea7bcb65c0375b645b0e211957afc6dabce736eca22b0f",
+    "sanitized_observation_sha256": "2E5264F7FB0ECA1ACDCA3E2B51EADBF34CD1BC9774CB31B0056A520C751C76C0",
+    "raw_body_retained": false,
+    "detector_status": "MATCH",
+    "detected_provider": "neogov",
+    "evidence": [
+      "HOSTNAME"
+    ],
+    "application_supported": false
+  },
+  "limitations": [
+    "Literal child detection-only criteria for MJ-REQ-063.D22 (#339) are supported on verified protected source 4633be807c8c3a324b1ff6ff91af2eff5aec87d9; this does not grant formal PASS to any other scope and does not update planning/CAPABILITY_MATRIX.json or planning/PR_QUEUE.json.",
+    "The live site observation validates the public provider hostname (www.governmentjobs.com) only; it does not validate any specific government employer tenant or job listing.",
+    "Hosted checks, release gates, tenant enumeration, authentication, and application submission remain unverified and unsupported.",
+    "The /careerpages/ URL structure pattern is supporting evidence only and does not identify NEOGOV by itself; deceptive host suffixes and ambiguous evidence remain rejected by the shared detector.",
+    "No CAPTCHA, anti-bot, or access-control circumvention is implemented."
+  ]
+}
