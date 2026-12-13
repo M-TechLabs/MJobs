@@ -293,6 +293,14 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
                     select(m.company_source_monitoring)).mappings().one())
             self.assertEqual(monitor_before['status'], 'SCHEDULED')
             self.assertEqual(monitor_before['authorization'], 'VERIFIED_DOMAIN')
+            with patch.dict(os.environ, self.env), TestClient(create_app(
+                    reopened, 'http://127.0.0.1:18799', self.root / 'outputs',
+                    redis_url='redis://127.0.0.1:1/0', operation_mode='PERSONAL')) as client:
+                before_response = client.get('/jobs', params={'profile_id': 'fixture'})
+            self.assertEqual(before_response.status_code, 200, before_response.text)
+            before_jobs = {str(job['requisition']) for job in before_response.json()['jobs']}
+            self.assertIn('role-1', before_jobs)
+            self.assertNotIn('role-2', before_jobs)
 
             with patch.dict(os.environ, self.env), \
                  patch.object(PublicCompanyClient, '_request_once', fetch):
@@ -311,6 +319,10 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
                     refreshed = connection.execute(select(m.audit.c.payload).where(
                         m.audit.c.entity_id == source['id'],
                         m.audit.c.action == 'COMPANY_SOURCE_REFRESHED')).mappings().one()
+                with patch.dict(os.environ, self.env), TestClient(create_app(
+                        verified, 'http://127.0.0.1:18799', self.root / 'outputs',
+                        redis_url='redis://127.0.0.1:1/0', operation_mode='PERSONAL')) as client:
+                    after_response = client.get('/jobs', params={'profile_id': 'fixture'})
                 self.assertEqual(monitor['status'], 'HEALTHY')
                 self.assertEqual(monitor['completed_operation_id'], company_scheduled[0]['operation_id'])
                 self.assertTrue(monitor['next_due'])
@@ -321,6 +333,9 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
                 self.assertEqual(set(jobs), {'role-1', 'role-2'})
                 self.assertEqual(refreshed['payload']['company_source_id'], source['id'])
                 self.assertEqual(refreshed['payload']['operation_id'], company_scheduled[0]['operation_id'])
+                self.assertEqual(after_response.status_code, 200, after_response.text)
+                after_jobs = {str(job['requisition']) for job in after_response.json()['jobs']}
+                self.assertTrue({'role-1', 'role-2'} <= after_jobs)
             finally:
                 verified.engine.dispose()
         finally:
