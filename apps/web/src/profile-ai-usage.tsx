@@ -58,8 +58,11 @@ export function ProfileAIEvaluationUsage({ profileId, refreshToken = 0 }: { prof
       setLoading(false);
       return () => { active = false; };
     }
+    const controller = new AbortController();
     setLoading(true);
-    void api<ProfileAIUsage>(`/profiles/${encodeURIComponent(profileId)}/ai-cost-plan/usage`)
+    void api<ProfileAIUsage>(`/profiles/${encodeURIComponent(profileId)}/ai-cost-plan/usage`, {
+      signal: controller.signal,
+    })
       .then(value => {
         const valid = value.profile_id === profileId
           && value.coverage === 'LATEST_COMPLETED_EVALUATION_RUNS'
@@ -72,12 +75,15 @@ export function ProfileAIEvaluationUsage({ profileId, refreshToken = 0 }: { prof
         else if (active && sequence === requestSequence.current) setError(true);
       })
       .catch(() => {
-        if (active && sequence === requestSequence.current) setError(true);
+        if (active && !controller.signal.aborted && sequence === requestSequence.current) setError(true);
       })
       .finally(() => {
         if (active && sequence === requestSequence.current) setLoading(false);
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [profileId, refreshToken]);
 
   const usage = result?.profile_id === profileId ? result : null;

@@ -63,12 +63,42 @@ describe('profile AI usage aggregate', () => {
     let resolveOld!: (value: ProfileAIUsage) => void;
     apiMock.mockReturnValueOnce(new Promise<ProfileAIUsage>(resolve => { resolveOld = resolve; }));
     await render('profile-old');
+    const oldSignal = apiMock.mock.calls[0][1].signal as AbortSignal;
     apiMock.mockResolvedValueOnce(emptyUsage('profile-new', { run_count: 3 }));
     await render('profile-new');
+    expect(oldSignal.aborted).toBe(true);
     expect(getByRole(container, 'region', { name: 'Profile AI evaluation usage' }).textContent).toContain('Completed evaluation runs: 3');
     await act(async () => resolveOld(emptyUsage('profile-old', { run_count: 99 })));
     expect(getByRole(container, 'region', { name: 'Profile AI evaluation usage' }).textContent).toContain('Completed evaluation runs: 3');
     expect(queryByRole(container, 'alert')).toBeNull();
+  });
+
+  it('aborts a replaced same-profile request and ignores its out-of-order result', async () => {
+    let resolveOld!: (value: ProfileAIUsage) => void;
+    apiMock.mockReturnValueOnce(new Promise<ProfileAIUsage>(resolve => { resolveOld = resolve; }));
+    await render('profile-a');
+    const oldSignal = apiMock.mock.calls[0][1].signal as AbortSignal;
+
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a', { run_count: 4 }));
+    await render('profile-a', 1);
+    expect(oldSignal.aborted).toBe(true);
+    const section = getByRole(container, 'region', { name: 'Profile AI evaluation usage' });
+    expect(section.textContent).toContain('Completed evaluation runs: 4');
+
+    await act(async () => resolveOld(emptyUsage('profile-a', { run_count: 99 })));
+    expect(section.textContent).toContain('Completed evaluation runs: 4');
+    expect(section.textContent).not.toContain('Completed evaluation runs: 99');
+    expect(queryByRole(container, 'alert')).toBeNull();
+  });
+
+  it('aborts the active profile request on unmount', async () => {
+    apiMock.mockReturnValueOnce(new Promise<ProfileAIUsage>(() => {}));
+    await render('profile-a');
+    const signal = apiMock.mock.calls[0][1].signal as AbortSignal;
+
+    await act(async () => root.render(null));
+
+    expect(signal.aborted).toBe(true);
   });
 
   it('hides failed or mismatched profile results instead of retaining prior totals', async () => {
