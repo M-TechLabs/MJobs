@@ -154,6 +154,14 @@ class CompanySourceMonitoringBrowserTests(unittest.TestCase):
                                 .where(m.postings.c.source == "company-feed:" + source["id"],
                                        m.matches.c.profile_id == "fixture",
                                        m.matches.c.profile_version == profile_version)).all()
+                            receipt_rows = connection.execute(select(m.audit.c.payload).where(
+                                m.audit.c.entity_id == source["id"],
+                                m.audit.c.action == "COMPANY_SOURCE_REFRESHED",
+                            )).scalars().all()
+                        scheduled_receipt = next(
+                            payload for payload in receipt_rows
+                            if isinstance(payload, dict) and payload.get("operation_id") == scheduled_operation
+                        )
                         persisted_scores = dict(score_rows)
                         self.assertEqual(set(persisted_scores), {"Python Engineer", "Customer Success Manager"})
                         self.assertGreaterEqual(persisted_scores["Python Engineer"], possible_floor)
@@ -173,6 +181,12 @@ class CompanySourceMonitoringBrowserTests(unittest.TestCase):
                         self.assertEqual(persisted_source["relevant_jobs"], 1)
                         self.assertEqual(persisted_source["monitoring"]["status"], "HEALTHY")
                         self.assertEqual(persisted_source["monitoring"]["failure_count"], 0)
+                        measured_duration = persisted_source["monitoring"]["duration_ms"]
+                        self.assertIs(type(measured_duration), int)
+                        self.assertGreaterEqual(measured_duration, 0)
+                        self.assertEqual(measured_duration, scheduled_receipt["duration_ms"])
+                        self.assertEqual(persisted_source["monitoring"]["new_postings"], 1)
+                        self.assertEqual(persisted_source["monitoring"]["duplicates"], 0)
                         self.assertIsNotNone(persisted_source["last_checked"])
                         self.assertIsNotNone(persisted_source["last_success"])
 
@@ -198,6 +212,13 @@ class CompanySourceMonitoringBrowserTests(unittest.TestCase):
                             display_time(persisted_source["last_success"]),
                             "0",
                         ])
+                        company_sources_table = page.get_by_role("table", name="Company Sources health table")
+                        company_health_row = company_sources_table.locator("tbody tr").filter(
+                            has_text=persisted_source["company_name"])
+                        expect(company_health_row).to_have_count(1)
+                        expect(company_health_row.get_by_role("cell").nth(7)).to_have_text("1")
+                        expect(company_health_row.get_by_role("cell").nth(8)).to_have_text("0")
+                        expect(company_health_row.get_by_role("cell").nth(10)).to_have_text(f"{measured_duration} ms")
                         source_card = page.locator(".company-source-card").first
                         expect(source_card).to_contain_text("Jobs Found")
                         expect(source_card).to_contain_text("2")

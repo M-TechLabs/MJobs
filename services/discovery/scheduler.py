@@ -22,6 +22,9 @@ from workers.dispatch import enqueue_operation
 ACTIVE_STATES = {"QUEUED", "RUNNING"}
 RETENTION_INTERVAL_ENV = "MJOBS_TRANSIENT_RETENTION_INTERVAL_SECONDS"
 DEFAULT_RETENTION_INTERVAL_SECONDS = 86400
+MAX_SOURCE_POLICY_PROFILES = 1000
+MAX_SOURCE_POLICY_ACTIVE_OPERATIONS = 1000
+MAX_SOURCE_POLICY_BOUND_COMPANY_ROWS = 1000
 
 
 def _parse_timestamp(value):
@@ -65,6 +68,16 @@ def _has_saved_search_scheduler(search_profile):
     return isinstance(criteria, dict) and "scheduler" in criteria
 
 
+def _source_profile_ids(source, profiles):
+    """Return profiles admitted to the ordinary source-policy collection lane."""
+    eligible = [
+        row for row in profiles
+        if not row["source_ids"] or source["id"] in row["source_ids"]
+    ]
+    return sorted({row["profile_id"] for row in eligible
+                   if not _has_saved_search_scheduler(row)})
+
+
 def _bound_source_error(store, source):
     from services.company_discovery.ats_enrollment import bound_company_source
     from services.company_discovery.public_client import PublicFetchError
@@ -75,6 +88,170 @@ def _bound_source_error(store, source):
     except (SourceError, PublicFetchError) as failure:
         return str(failure)
     return None
+
+
+def read_source_policy_schedule(store, source_rows, at=None):
+    """Read ordinary global source-policy eligibility without scheduling work.
+
+    ``source_rows`` must be the caller's complete configured-source collection;
+    every supplied row is returned. Profile and active-operation reads are
+    capped; overflow produces UNKNOWN_OTHER_SCHEDULE rather than an estimate.
+    ``eligible_after`` is only a source-policy lower bound, never a dispatch or
+    worker-start prediction.
+    """
+    at = at or datetime.now(timezone.utc)
+    if at.tzinfo is None or at.utcoffset() is None:
+        raise ValueError("Scheduler time must be timezone-aware")
+    at = at.astimezone(timezone.utc)
+    required_source_fields = {
+        "id", "enabled", "poll_interval", "last_attempt", "backoff_until", "jitter_seconds",
+    }
+    sources = []
+    for row in source_rows:
+        try:
+            source = dict(row)
+        except (TypeError, ValueError):
+            source = {}
+        source["_projection_input_valid"] = required_source_fields.issubset(source)
+        sources.append(source)
+    source_ids = [source.get("id") for source in sources]
+    source_ids_valid = all(type(source_id) is str and source_id for source_id in source_ids)
+    if source_ids_valid:
+        source_ids_valid = len(set(source_ids)) == len(source_ids)
+
+    with store.engine.connect() as connection:
+        profiles = [dict(row) for row in connection.execute(
+            select(m.search_profiles.c.profile_id, m.search_profiles.c.source_ids,
+                   m.search_profiles.c.criteria)
+            .where(m.search_profiles.c.enabled.is_(True))
+            .order_by(m.search_profiles.c.id)
+            .limit(MAX_SOURCE_POLICY_PROFILES + 1)).mappings()]
+        profiles_overflow = len(profiles) > MAX_SOURCE_POLICY_PROFILES
+        profiles = profiles[:MAX_SOURCE_POLICY_PROFILES]
+
+        active = []
+        active_overflow = (not source_ids_valid
+                           or len(source_ids) > MAX_SOURCE_POLICY_ACTIVE_OPERATIONS)
+        if source_ids and source_ids_valid and not active_overflow:
+            operation_source_id = m.operations.c.params["source_id"]
+            active = list(connection.execute(
+                select(
+                    m.operations.c.kind,
+                    m.operations.c.state,
+                    operation_source_id.label("source_id"),
+                ).where(
+                    m.operations.c.state.in_(ACTIVE_STATES),
+                ).order_by(m.operations.c.kind, m.operations.c.state)
+                .limit(MAX_SOURCE_POLICY_ACTIVE_OPERATIONS + 1)
+            ).mappings())
+        active_overflow = active_overflow or len(active) > MAX_SOURCE_POLICY_ACTIVE_OPERATIONS
+        active = active[:MAX_SOURCE_POLICY_ACTIVE_OPERATIONS]
+
+        bound_source_ids = set()
+        bound_rows = []
+        bound_overflow = (not source_ids_valid
+                          or len(source_ids) > MAX_SOURCE_POLICY_BOUND_COMPANY_ROWS)
+        if source_ids and source_ids_valid and not bound_overflow:
+            bound_rows = list(connection.execute(
+                select(m.company_sources.c.id, m.company_sources.c.collector_source_id)
+                .where(
+                    m.company_sources.c.collector_source_id.in_(source_ids),
+                    m.company_sources.c.discovered_automatically.is_(True),
+                    m.company_sources.c.career_url.is_not(None),
+                    m.company_sources.c.career_url != "",
+                ).order_by(m.company_sources.c.id)
+                .limit(MAX_SOURCE_POLICY_BOUND_COMPANY_ROWS + 1)
+            ).mappings())
+        bound_overflow = bound_overflow or len(bound_rows) > MAX_SOURCE_POLICY_BOUND_COMPANY_ROWS
+        if not bound_overflow:
+            bound_source_ids = {
+                row["collector_source_id"] for row in bound_rows
+                if isinstance(row["collector_source_id"], str)
+            }
+
+    active_by_source = {}
+    configured_source_ids = set(source_ids) if source_ids_valid else set()
+    for operation in active:
+        source_id = operation["source_id"]
+        if isinstance(source_id, str) and source_id in configured_source_ids:
+            active_by_source.setdefault(source_id, []).append(
+                (operation["kind"], operation["state"]))
+
+    valid_scopes = all(
+        isinstance(row["source_ids"], list)
+        and all(isinstance(source_id, str) and source_id
+                for source_id in row["source_ids"])
+        for row in profiles
+    )
+    projections = []
+    with store.engine.connect() as connection:
+        for source in sources:
+            result = {
+                "source_id": source.get("id"),
+                "state": None,
+                "eligible_after": None,
+                "basis": None,
+            }
+            active_operations = active_by_source.get(source.get("id"), ())
+            discover_states = [state for kind, state in active_operations if kind == "DISCOVER"]
+            if (not source["_projection_input_valid"] or active_overflow or bound_overflow):
+                result.update(state="UNKNOWN_OTHER_SCHEDULE", basis=None)
+            elif source.get("id") in bound_source_ids:
+                result.update(state="UNKNOWN_OTHER_SCHEDULE", basis=None)
+            elif "RUNNING" in discover_states:
+                result.update(state="ACTIVE_RUNNING", basis="ACTIVE_OPERATION")
+            elif "QUEUED" in discover_states:
+                result.update(state="ACTIVE_QUEUED", basis="ACTIVE_OPERATION")
+            elif active_operations:
+                result.update(state="UNKNOWN_OTHER_SCHEDULE", basis=None)
+            elif type(source["enabled"]) is not bool:
+                result.update(state="UNKNOWN_OTHER_SCHEDULE", basis=None)
+            elif not source["enabled"]:
+                result.update(state="PAUSED", basis="SOURCE_POLICY")
+            elif profiles_overflow:
+                result.update(state="UNKNOWN_OTHER_SCHEDULE", basis=None)
+            else:
+                matching_profiles = [
+                    row for row in profiles
+                    if isinstance(row["source_ids"], list)
+                    and (not row["source_ids"] or source.get("id") in row["source_ids"])
+                ]
+                if (not valid_scopes
+                        or any(not isinstance(row["criteria"], dict)
+                               or _has_saved_search_scheduler(row)
+                               for row in matching_profiles)):
+                    result.update(state="UNKNOWN_OTHER_SCHEDULE", basis=None)
+                elif not _source_profile_ids(source, profiles):
+                    result.update(state="NO_ELIGIBLE_PROFILE", basis="SOURCE_POLICY")
+                elif (type(source["poll_interval"]) is not int
+                      or not 300 <= source["poll_interval"] <= 604800
+                      or type(source["jitter_seconds"]) is not int
+                      or not 0 <= source["jitter_seconds"] <= 300
+                      or (source["last_attempt"] is not None
+                          and type(source["last_attempt"]) is not str)
+                      or (source["backoff_until"] is not None
+                          and type(source["backoff_until"]) is not str)):
+                    result.update(state="UNKNOWN_OTHER_SCHEDULE", basis=None)
+                else:
+                    try:
+                        due_at = source_due_at(source)
+                    except (OverflowError, TypeError, ValueError):
+                        result.update(state="UNKNOWN_OTHER_SCHEDULE", basis=None)
+                    else:
+                        if due_at > at:
+                            result.update(
+                                state="ELIGIBLE_AFTER",
+                                eligible_after=due_at.isoformat(),
+                                basis="SOURCE_POLICY_LOWER_BOUND",
+                            )
+                        else:
+                            result.update(
+                                state="ELIGIBLE_NOW",
+                                basis="SOURCE_POLICY_LOWER_BOUND",
+                            )
+            projections.append(result)
+
+    return {"checked_at": at.isoformat(), "sources": projections}
 
 
 def schedule_due_search_profiles(store, at=None):
@@ -223,13 +400,8 @@ def schedule_due_sources(store, at=None):
         if reason := _bound_source_error(store, source):
             skipped.append({'source_id': source['id'], 'reason': reason})
             continue
-        eligible = [
-            row for row in profiles
-            if not row["source_ids"] or source["id"] in row["source_ids"]
-        ]
         # Saved searches with their own cadence are scheduled independently below.
-        profile_ids = sorted({row["profile_id"] for row in eligible
-                              if not _has_saved_search_scheduler(row)})
+        profile_ids = _source_profile_ids(source, profiles)
         if not profile_ids:
             skipped.append({"source_id": source["id"], "reason": "NO_SEARCH_PROFILE"})
             continue

@@ -11,12 +11,16 @@ from unittest.mock import patch
 import httpx
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
-from services.discovery.scheduler import schedule_due_search_profiles, schedule_due_sources
+from services.discovery.scheduler import (
+    read_source_policy_schedule,
+    schedule_due_search_profiles,
+    schedule_due_sources,
+)
 from services.discovery.search_profiles import save_search_profile
 from services.discovery.sources.collect import collect_source, configure_source
 from services.discovery.sources.contract import CollectionStrategy, SourceCapability
@@ -49,6 +53,258 @@ class SourcePolicySchedulerTests(unittest.TestCase):
         }
         self.store.save_profile(profile)
         return profile["id"]
+
+    def add_source_policy_search(self, search_id, source_id, *, enabled=True, scheduler=None):
+        save_search_profile(self.store, {
+            "id": search_id, "profile_id": "fixture", "name": search_id,
+            "enabled": enabled, "include_titles": ["Engineer"], "remote": "ANY",
+            "employment_types": [], "source_ids": [source_id],
+            **({"scheduler": scheduler} if scheduler is not None else {}),
+        })
+
+    def source_schedule(self, source_id, at):
+        with self.store.engine.connect() as connection:
+            sources = [dict(row) for row in connection.execute(select(m.job_sources)).mappings()]
+        return next(row for row in read_source_policy_schedule(
+            self.store, sources, at)["sources"] if row["source_id"] == source_id)
+
+    def test_source_policy_schedule_reports_disabled_sources_as_paused(self):
+        source_id = configure_source(
+            self.store, "schedule-paused", enabled=False, jitter_seconds=0)
+
+        projection = self.source_schedule(source_id, datetime(2026, 10, 1, 12, tzinfo=timezone.utc))
+
+        self.assertEqual(projection, {
+            "source_id": source_id, "state": "PAUSED",
+            "eligible_after": None, "basis": "SOURCE_POLICY",
+        })
+
+    def test_source_policy_schedule_reports_backoff_as_an_eligibility_lower_bound(self):
+        source_id = configure_source(
+            self.store, "schedule-backoff", poll_interval=300, jitter_seconds=0)
+        self.add_source_policy_search("backoff-search", source_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.job_sources).where(
+                m.job_sources.c.id == source_id).values(
+                    last_attempt="2026-10-01T12:00:00+00:00",
+                    backoff_until="2026-10-01T12:15:00+00:00"))
+
+        projection = self.source_schedule(
+            source_id, datetime(2026, 10, 1, 12, 1, tzinfo=timezone.utc))
+
+        self.assertEqual(projection, {
+            "source_id": source_id, "state": "ELIGIBLE_AFTER",
+            "eligible_after": "2026-10-01T12:15:00+00:00",
+            "basis": "SOURCE_POLICY_LOWER_BOUND",
+        })
+
+    def test_source_policy_schedule_reports_current_queued_and_running_work(self):
+        at = datetime(2026, 10, 1, 12, tzinfo=timezone.utc)
+        queued_source = configure_source(self.store, "schedule-queued", jitter_seconds=0)
+        running_source = configure_source(self.store, "schedule-running", jitter_seconds=0)
+        self.add_source_policy_search("queued-search", queued_source)
+        self.add_source_policy_search("running-search", running_source)
+        queued_id = enqueue_operation(self.store, "DISCOVER", "fixture", {
+            "source_id": queued_source, "profile_ids": ["fixture"],
+            "scheduler": "source-policy-v1", "scheduled_for": "initial",
+        })
+        running_id = enqueue_operation(self.store, "DISCOVER", "fixture", {
+            "source_id": running_source, "profile_ids": ["fixture"],
+            "scheduler": "source-policy-v1", "scheduled_for": "initial",
+        })
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == running_id).values(
+                    state="RUNNING", started_at=at.isoformat(), last_attempt_at=at.isoformat()))
+
+        queued = self.source_schedule(queued_source, at)
+        running = self.source_schedule(running_source, at)
+
+        self.assertEqual(queued["state"], "ACTIVE_QUEUED")
+        self.assertIsNone(queued["eligible_after"])
+        self.assertEqual(running["state"], "ACTIVE_RUNNING")
+        self.assertIsNone(running["eligible_after"])
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.operations.c.state).where(
+                m.operations.c.id == queued_id)).scalar_one(), "QUEUED")
+
+    def test_source_policy_schedule_does_not_label_unrelated_active_work_as_collection(self):
+        source_id = configure_source(
+            self.store, "schedule-unrelated-active", jitter_seconds=0)
+        self.add_source_policy_search("unrelated-active-search", source_id)
+        enqueue_operation(self.store, "PREPARE", "fixture", {"source_id": source_id})
+
+        projection = self.source_schedule(
+            source_id, datetime(2026, 10, 1, 12, tzinfo=timezone.utc))
+
+        self.assertEqual(projection, {
+            "source_id": source_id, "state": "UNKNOWN_OTHER_SCHEDULE",
+            "eligible_after": None, "basis": None,
+        })
+
+    def test_source_policy_schedule_uses_unknown_when_profile_read_is_capped(self):
+        source_id = configure_source(
+            self.store, "schedule-profile-overflow", jitter_seconds=0)
+        self.add_source_policy_search("overflow-search", source_id)
+
+        with patch("services.discovery.scheduler.MAX_SOURCE_POLICY_PROFILES", 0):
+            projection = self.source_schedule(
+                source_id, datetime(2026, 10, 1, 12, tzinfo=timezone.utc))
+
+        self.assertEqual(projection, {
+            "source_id": source_id, "state": "UNKNOWN_OTHER_SCHEDULE",
+            "eligible_after": None, "basis": None,
+        })
+
+    def test_source_policy_schedule_uses_unknown_when_active_operation_read_is_capped(self):
+        source_id = configure_source(
+            self.store, "schedule-active-overflow", jitter_seconds=0)
+        self.add_source_policy_search("overflow-active-search", source_id)
+        enqueue_operation(self.store, "DISCOVER", "fixture", {"source_id": source_id})
+        enqueue_operation(self.store, "PREPARE", "fixture", {"source_id": source_id})
+
+        with patch("services.discovery.scheduler.MAX_SOURCE_POLICY_ACTIVE_OPERATIONS", 1):
+            projection = self.source_schedule(
+                source_id, datetime(2026, 10, 1, 12, tzinfo=timezone.utc))
+
+        self.assertEqual(projection, {
+            "source_id": source_id, "state": "UNKNOWN_OTHER_SCHEDULE",
+            "eligible_after": None, "basis": None,
+        })
+
+    def test_source_policy_schedule_uses_unknown_for_malformed_source_rows(self):
+        source_id = configure_source(
+            self.store, "schedule-malformed-source-row", jitter_seconds=0)
+        self.add_source_policy_search("malformed-source-search", source_id)
+        with self.store.engine.connect() as connection:
+            sources = [dict(row) for row in connection.execute(select(m.job_sources)).mappings()]
+        malformed = dict(sources[0])
+        malformed.pop("id")
+
+        projection = read_source_policy_schedule(
+            self.store, [malformed], datetime(2026, 10, 1, 12, tzinfo=timezone.utc))
+
+        self.assertEqual(projection["sources"], [{
+            "source_id": None, "state": "UNKNOWN_OTHER_SCHEDULE",
+            "eligible_after": None, "basis": None,
+        }])
+
+    def test_source_policy_schedule_batch_reads_bound_collectors_once(self):
+        bound_source = configure_source(
+            self.store, "schedule-bound-company", jitter_seconds=0)
+        ordinary_source = configure_source(
+            self.store, "schedule-unbound-company", jitter_seconds=0)
+        self.add_source_policy_search("bound-company-search", bound_source)
+        self.add_source_policy_search("unbound-company-search", ordinary_source)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.companies.insert().values(
+                id="schedule-bound-company-record", name="Bound Employer", domain=""))
+            connection.execute(m.company_sources.insert().values(
+                id="schedule-bound-company-row", company_id="schedule-bound-company-record",
+                provider="greenhouse", tenant="schedule-bound-company",
+                endpoint="https://boards-api.greenhouse.io/v1/boards/schedule-bound-company/jobs",
+                career_url="https://employer.example/careers",
+                discovered_automatically=True, collection_strategy="API",
+                collector_source_id=bound_source,
+            ))
+            connection.execute(m.company_sources.insert().values(
+                id="schedule-not-automatic-row", company_id="schedule-bound-company-record",
+                provider="rss", tenant="schedule-not-automatic",
+                endpoint="https://employer.example/jobs.rss",
+                career_url="https://employer.example/careers",
+                discovered_automatically=False, collection_strategy="RSS",
+                collector_source_id=ordinary_source,
+            ))
+            connection.execute(m.company_sources.insert().values(
+                id="schedule-no-careers-row", company_id="schedule-bound-company-record",
+                provider="json_feed", tenant="schedule-no-careers",
+                endpoint="https://employer.example/jobs.json",
+                career_url="", discovered_automatically=True,
+                collection_strategy="PUBLIC_JSON", collector_source_id=ordinary_source,
+            ))
+        with self.store.engine.connect() as connection:
+            sources = [dict(row) for row in connection.execute(select(m.job_sources)).mappings()]
+
+        company_source_queries = []
+        def capture_company_source_query(_conn, _cursor, statement, _parameters, _context, _executemany):
+            if "company_job_sources" in statement.casefold():
+                company_source_queries.append(statement)
+
+        event.listen(self.store.engine, "before_cursor_execute", capture_company_source_query)
+        try:
+            projections = read_source_policy_schedule(
+                self.store, sources, datetime(2026, 10, 1, 12, tzinfo=timezone.utc))["sources"]
+        finally:
+            event.remove(self.store.engine, "before_cursor_execute", capture_company_source_query)
+
+        by_source = {row["source_id"]: row for row in projections}
+        self.assertEqual(by_source[bound_source]["state"], "UNKNOWN_OTHER_SCHEDULE")
+        self.assertEqual(by_source[ordinary_source]["state"], "ELIGIBLE_NOW")
+        self.assertEqual(len(company_source_queries), 1)
+
+    def test_source_policy_schedule_reports_no_enabled_matching_search_profile(self):
+        source_id = configure_source(
+            self.store, "schedule-no-profile", jitter_seconds=0)
+        self.add_source_policy_search("disabled-search", source_id, enabled=False)
+
+        projection = self.source_schedule(
+            source_id, datetime(2026, 10, 1, 12, tzinfo=timezone.utc))
+
+        self.assertEqual(projection, {
+            "source_id": source_id, "state": "NO_ELIGIBLE_PROFILE",
+            "eligible_after": None, "basis": "SOURCE_POLICY",
+        })
+
+    def test_source_policy_schedule_does_not_claim_a_source_wide_time_for_saved_search_lanes(self):
+        source_id = configure_source(
+            self.store, "schedule-other-lane", jitter_seconds=0)
+        self.add_source_policy_search(
+            "saved-search-lane", source_id,
+            scheduler={"enabled": True, "interval_seconds": 600})
+
+        projection = self.source_schedule(
+            source_id, datetime(2026, 10, 1, 12, tzinfo=timezone.utc))
+
+        self.assertEqual(projection, {
+            "source_id": source_id, "state": "UNKNOWN_OTHER_SCHEDULE",
+            "eligible_after": None, "basis": None,
+        })
+
+    def test_source_policy_schedule_does_not_claim_a_time_for_malformed_saved_search_settings(self):
+        source_id = configure_source(
+            self.store, "schedule-malformed-lane", jitter_seconds=0)
+        self.add_source_policy_search(
+            "malformed-search-lane", source_id,
+            scheduler={"enabled": True, "interval_seconds": 600})
+        with self.store.engine.begin() as connection:
+            criteria = dict(connection.execute(select(m.search_profiles.c.criteria).where(
+                m.search_profiles.c.id == "malformed-search-lane")).scalar_one())
+            criteria["scheduler"] = {"enabled": True, "interval_seconds": 0}
+            connection.execute(update(m.search_profiles).where(
+                m.search_profiles.c.id == "malformed-search-lane").values(criteria=criteria))
+
+        projection = self.source_schedule(
+            source_id, datetime(2026, 10, 1, 12, tzinfo=timezone.utc))
+
+        self.assertEqual(projection, {
+            "source_id": source_id, "state": "UNKNOWN_OTHER_SCHEDULE",
+            "eligible_after": None, "basis": None,
+        })
+
+    def test_source_policy_schedule_reports_due_sources_as_eligible_now_without_mutation(self):
+        at = datetime(2026, 10, 1, 12, tzinfo=timezone.utc)
+        source_id = configure_source(
+            self.store, "schedule-now", poll_interval=300, jitter_seconds=0)
+        self.add_source_policy_search("current-search", source_id)
+        before = self.store.workspace_status()
+
+        projection = self.source_schedule(source_id, at)
+
+        self.assertEqual(projection, {
+            "source_id": source_id, "state": "ELIGIBLE_NOW",
+            "eligible_after": None, "basis": "SOURCE_POLICY_LOWER_BOUND",
+        })
+        self.assertEqual(self.store.workspace_status(), before)
 
     def test_source_declares_typed_capabilities_and_persists_complete_policy(self):
         source_id = configure_source(
@@ -256,7 +512,8 @@ class SourcePolicySchedulerTests(unittest.TestCase):
                 response.raise_for_status()
                 latest, original = response.json()["items"]
                 self.assertEqual(latest["posting_activity"], {"new": 1, "unchanged": 1, "updated": 1})
-                self.assertEqual(latest["duplicates"], 1)
+                # An unchanged posting in a later batch is a re-observation.
+                self.assertEqual(latest["duplicates"], 0)
                 self.assertEqual(original["posting_activity"], {"new": 2, "unchanged": 0, "updated": 0})
                 self.assertEqual(original["duplicates"], 0)
         finally:

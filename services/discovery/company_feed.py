@@ -50,10 +50,13 @@ def _validate_source_identity(store, *, source_id, company_id, provider, tenant,
 def import_company_feed_jobs(store, *, company_id, source_id, provider, tenant,
                              endpoint, strategy, items, profile_id=None, profile_version=None,
                              check=None, fetch_available=None, link_reports=None,
-                             import_guard=None, import_receipt=None, extra_profile_ids=()):
+                             import_guard=None, import_receipt=None, extra_profile_ids=(),
+                             batch_counts=None):
     """Persist bounded public feed rows and optional profile matches idempotently."""
     if fetch_available is not None and type(fetch_available) is not bool:
         raise ValueError("COMPANY_FEED_FETCH_AVAILABILITY_INVALID")
+    if batch_counts is not None and type(batch_counts) is not dict:
+        raise ValueError("COMPANY_FEED_BATCH_COUNTS_INVALID")
     check = check or (lambda: None)
     source = _validate_source_identity(store, source_id=source_id, company_id=company_id,
                                        provider=provider, tenant=tenant, endpoint=endpoint,
@@ -99,6 +102,8 @@ def import_company_feed_jobs(store, *, company_id, source_id, provider, tenant,
                     'company_id', 'provider', 'tenant', 'endpoint', 'collection_strategy')):
                 raise ValueError('COMPANY_FEED_SOURCE_CHANGED')
             check()
+            new_postings = 0
+            duplicates = 0
             # Lock jobs in stable source-key order across overlapping feed refreshes.
             for item in sorted(items, key=lambda row: str(row.get('id') or row.get('guid') or
                     _application_url(row, strategy, endpoint) or '') if isinstance(row, dict) else ''):
@@ -183,9 +188,18 @@ def import_company_feed_jobs(store, *, company_id, source_id, provider, tenant,
                         "provider": provider, "tenant": tenant, "requisition": requisition,
                         "url": application_url})
                 raw_key = json.dumps(item, sort_keys=True, ensure_ascii=False)
-                if posting_id in batch_postings and batch_postings[posting_id] != raw_key:
-                    raise ValueError('SOURCE_DUPLICATE_JOB_ID')
-                batch_postings[posting_id] = raw_key
+                if posting_id in batch_postings:
+                    if batch_postings[posting_id] != raw_key:
+                        raise ValueError('SOURCE_DUPLICATE_JOB_ID')
+                    # Count only exact repeated raw payloads under the same source
+                    # posting identity in this observed batch.
+                    duplicates += 1
+                else:
+                    if not posting_already_persisted:
+                        # Count only first persistence under this source posting
+                        # identity, independently of canonical job aliases.
+                        new_postings += 1
+                    batch_postings[posting_id] = raw_key
                 persist_posting(connection, {"id": posting_id, "job_id": job_id,
                     "source": posting_source, "source_job_id": source_job_id, "source_url": endpoint,
                     "application_url": application_url, "raw": item, "fetched_at": timestamp})
@@ -258,6 +272,12 @@ def import_company_feed_jobs(store, *, company_id, source_id, provider, tenant,
             if not previous_success or datetime.fromisoformat(previous_success.replace('Z', '+00:00')) < datetime.fromisoformat(observation_at):
                 connection.execute(update(m.company_sources).where(m.company_sources.c.id == source_id)
                                    .values(last_success=observation_at))
+            if batch_counts is not None:
+                batch_counts.clear()
+                batch_counts.update({
+                    "new_postings": new_postings,
+                    "duplicates": duplicates,
+                })
             if import_receipt:
                 import_receipt(connection)
     except Exception as failure:

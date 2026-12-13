@@ -36,7 +36,11 @@ export type CompanySourceView = {
   next_check: string | null;
   source_version?: string;
   monitoring_supported?: boolean;
-  monitoring?: Monitoring | null;
+  monitoring?: (Monitoring & {
+    duration_ms?: number | null;
+    new_postings?: number | null;
+    duplicates?: number | null;
+  }) | null;
   collector?: {status: 'ACTIVE' | 'PAUSED' | 'REVIEW_REQUIRED' | 'NO_SCHEDULED_SEARCH'; poll_interval: number;
     identity_basis?: 'USER_CONFIRMED_DOMAIN' | 'VERIFIED_DOMAIN'} | null;
   quality?: SourceQualityValue & {link_verification?: LinkVerification | null};
