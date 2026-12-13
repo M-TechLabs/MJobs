@@ -1,7 +1,11 @@
-import React from 'react';
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { fireEvent, getByRole, queryByRole, queryByText } from '@testing-library/dom';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  JobComparisonWorkspace,
   JobComparisonWorkspaceView,
   loadJobComparison,
   normalizeJobComparisonResponse,
@@ -66,6 +70,16 @@ const response: JobComparisonResponse = {
     { category: 'required_terms', job_ids: ['job-b'], reason: 'REQUIREMENTS_MISSING' },
   ],
 };
+let container:HTMLDivElement;
+let root:Root;
+
+beforeEach(()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  container=document.createElement('div');document.body.append(container);root=createRoot(container);
+});
+afterEach(async()=>{
+  await act(async()=>root.unmount());container.remove();vi.unstubAllGlobals();
+});
 
 function findElement(
   node: React.ReactNode,
@@ -103,6 +117,49 @@ function viewProps(
 }
 
 describe('job comparison workspace', () => {
+  it('retains only explicitly selected comparison choices across cursor pages and clears them on scope change', async () => {
+    const onCompare=vi.fn(async(_request:JobComparisonRequest)=>response);
+    const pageOne=jobs.slice(0,2);
+    const pageTwo=[{job_id:'job-d',title:'Data Engineer',company:'Example Four'}];
+    await act(async()=>root.render(<JobComparisonWorkspace
+      profileId="profile-a" searchProfileId="search-a" availableJobs={pageOne} onCompare={onCompare}/>));
+    await act(async()=>{
+      fireEvent.click(getByRole(container,'checkbox',{name:'Compare Cloud Engineer at Example One'}));
+      fireEvent.click(getByRole(container,'checkbox',{name:'Compare Platform Engineer at Example Two'}));
+    });
+    await act(async()=>root.render(<JobComparisonWorkspace
+      profileId="profile-a" searchProfileId="search-a" availableJobs={pageTwo} onCompare={onCompare}/>));
+    expect((getByRole(container,'checkbox',{name:'Compare Cloud Engineer at Example One'}) as HTMLInputElement).checked).toBe(true);
+    expect((getByRole(container,'checkbox',{name:'Compare Platform Engineer at Example Two'}) as HTMLInputElement).checked).toBe(true);
+    expect(queryByRole(container,'checkbox',{name:'Compare Systems Engineer at Example Three'})).toBeNull();
+    expect(getByRole(container,'checkbox',{name:'Compare Data Engineer at Example Four'})).toBeTruthy();
+    await act(async()=>fireEvent.click(getByRole(container,'button',{name:'Compare selected jobs'})));
+    expect(onCompare).toHaveBeenCalledWith({profile_id:'profile-a',search_profile_id:'search-a',job_ids:['job-a','job-b']});
+
+    await act(async()=>root.render(<JobComparisonWorkspace
+      profileId="profile-b" searchProfileId="search-b" availableJobs={[{job_id:'foreign',title:'Other role',company:'Other Co'}]}
+      onCompare={onCompare}/>));
+    expect(queryByRole(container,'checkbox',{name:'Compare Cloud Engineer at Example One'})).toBeNull();
+    expect(queryByText(container,'2 selected. Choose 2–10 unique jobs.')).toBeNull();
+    expect(container.textContent).toContain('0 selected. Choose 2–10 unique jobs.');
+    const singleScopeChoice=getByRole(container,'checkbox',{name:'Compare Other role at Other Co'}) as HTMLInputElement;
+    expect(singleScopeChoice.checked).toBe(false);
+    const compareButton=getByRole(container,'button',{name:'Compare selected jobs'}) as HTMLButtonElement;
+    expect(compareButton.disabled).toBe(true);
+    await act(async()=>fireEvent.click(singleScopeChoice));
+    expect((getByRole(container,'checkbox',{name:'Compare Other role at Other Co'}) as HTMLInputElement).checked).toBe(true);
+    expect(getByRole(container,'button',{name:'Compare selected jobs'})).toHaveProperty('disabled',true);
+    await act(async()=>root.render(<JobComparisonWorkspace
+      profileId="profile-b" searchProfileId="search-b"
+      availableJobs={[{job_id:'job-e',title:'Security Engineer',company:'Example Five'}]}
+      onCompare={onCompare}/>));
+    expect((getByRole(container,'checkbox',{name:'Compare Other role at Other Co'}) as HTMLInputElement).checked).toBe(true);
+    const secondChoice=getByRole(container,'checkbox',{name:'Compare Security Engineer at Example Five'}) as HTMLInputElement;
+    expect(secondChoice.checked).toBe(false);
+    await act(async()=>fireEvent.click(secondChoice));
+    expect(getByRole(container,'button',{name:'Compare selected jobs'})).toHaveProperty('disabled',false);
+  });
+
   it('renders saved scores and contribution provenance with shared and job-specific observed terms', async () => {
     const onCompare = vi.fn(async (_request: JobComparisonRequest) => response);
     const loaded = await loadJobComparison(onCompare, {
