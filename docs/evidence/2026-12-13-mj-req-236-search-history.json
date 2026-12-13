@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T09:56:14Z",
+  "requirement_id": "MJ-REQ-236",
+  "issue": 237,
+  "result": "PASS",
+  "source_pr": 1294,
+  "tested": {
+    "revision": "8af9a4f7b44f78aae70c2c1c19a606c9662b080c",
+    "protected_revision": "b7621d003437cffdbeff2dd7d31e4834598aa0c5",
+    "tree": "af64f25493381f92b9bc2062cfaa0eb995202e22",
+    "runs": [
+      {
+        "command": "python -B -m pytest -p no:cacheprovider -q tests/integration/test_search_history_repeat_237.py tests/browser/test_search_history_connected.py::test_backend_valid_source_labels_survive_api_history_readback_and_reload",
+        "tests": 3,
+        "subtests": 0,
+        "junit_sha256": "8359AE3EA470420679989F3B763FC4C566E3739F7B87381F3C435EE06AB65C83"
+      }
+    ],
+    "source_sha256": {
+      "apps/web/src/search-history-panel.test.tsx": "B4094302DE43402989A2D2403E6086EDB573EA4E1B78E382E3CACDA343306AC1",
+      "apps/web/src/search-history-panel.tsx": "C191D8738DE23C89927AEBD3189DFB7DEE0CCF17088A8056CE53555AFF5DC07C",
+      "services/discovery/sources/collect.py": "7F0F24D46E3BFAF69F0337B42F8D9E4C6D6DE0F3A43575FA9EDB4AEFB47629E1",
+      "tests/browser/test_search_history_connected.py": "858EA6F84CDF0B52FA4D4A3FA1BA4379CB784858FB10DE69947CD04CD3CE6030",
+      "tests/integration/test_search_history_repeat_237.py": "57E48146326CC0DFF2FF464B92BFFE973DBA6F42C3D5ABE1D95824DE1BAA3EA6",
+      "workers/tasks.py": "D233FAA4702B0899D7D00A88BEA0565D97DE498DF722079739C19A3DE9DD8BDE",
+      "apps/api/search_history.py": "7A9FDBD7CA54BC3441708903173D9D1D5E13A8E7A44E59BC0839BE364C2081D7",
+      "services/discovery/search_history.py": "55118CE48DEC32A24EC031F56920FCDE9C48F6DBFCC090B8AA581A438E322B4D",
+      "apps/web/src/search-history-client.ts": "B444E7A2889C78AE121D3BC21D35115E3A16935F6195E8C4CA6C588450151D86",
+      "apps/web/src/search-history-client.test.ts": "2EFDD0EE617201FFDBD94EB159C33E37B07FCAF7892F6D97D960A6D4F299B1E2",
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980"
+    }
+  },
+  "criteria": [
+    {
+      "criterion": "Store source, query, profile, filters and ordered UTC start and finish",
+      "result": "PASS",
+      "observation": "The normal configured-source run retains its exact source identity, selected query and profile, filter selection and ordered timestamps after SQLite reopen and profile-scoped API readback."
+    },
+    {
+      "criterion": "Store results, new jobs and duplicate totals and show history",
+      "result": "PASS",
+      "observation": "Two results include one new job and one repeated identical source posting. Later re-observation, empty collections and distinct same-title postings verify measured zero. Missing legacy measurements remain unknown. Mounted Chromium shows duplicates with posting activity and preserves history after reload."
+    },
+    {
+      "criterion": "Store bounded errors and preserve completed measurements",
+      "result": "PASS",
+      "observation": "A blocked stage after collection retains two results and one measured repeated posting with a bounded error. The unknown new-job count remains unknown. Profile-scoped readback excludes private error values."
+    }
+  ],
+  "review": "Independent local review verified the collector rules, guarded worker finalization and exact mounted replay. Replayed source and the entire tested frontend tree match the reviewed candidate.",
+  "scope": "SQLite and loopback Chromium with synthetic configured Greenhouse inventory. Counts describe exact repeated source posting payloads within that batch. Collectors without a measurement and legacy records return unknown. Live providers, hosted verification and production were untested.",
+  "additional_verification": {
+    "frontend_tests": 72,
+    "frontend_build": "PASS",
+    "runtime_node": "24.24.0",
+    "frontend_junit_sha256": "61D5ECD4D88228EA0311585E5FF2C433F691361FF7EDAF474FCFBB3758DEC9F4",
+    "apps_web_tree": "b664027f083365b52902e5ceaf40d3b0effa5714",
+    "asset_manifest_sha256": "3FC032A0FA66C972F81B1A7087A64FC225023B06B2020B0A4ACB58DB5EAEB5DA"
+  }
+}
