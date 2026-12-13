@@ -568,6 +568,14 @@ def execute_operation(operation_id, *, registry_module=None,
             if (operation["kind"] != "APPLY_MOCK"
                     or application["state"] not in ("CONFIRMED", "SUBMISSION_UNCONFIRMED")):
                 check()
+            if records_search and history_results is not None:
+                for profile_id in history_profiles:
+                    # Profile matching counts are an independent read and keep
+                    # their existing unknown-on-failure behavior.
+                    history_counts[profile_id] = len(
+                        _profile_job_ids(store, profile_id)
+                        - before_job_ids.get(profile_id, set())
+                    )
         except AttemptConflict as failure:
             state, error = "BLOCKED", failure.code
         except ControlledDryRunError as failure:
@@ -622,15 +630,13 @@ def execute_operation(operation_id, *, registry_module=None,
                 canonical_error_category = "UPLOAD_FAILED"
             if collection_budget is not None:
                 collection_stop_reason = error
-        # A source collection commits before later candidate/scoring work. Keep
-        # its durable result counts even if a subsequent stage fails.
+            history_counts = {}
+        # Duplicate count is a scalar from the completed collector result. Keep
+        # that scalar even when a later step fails, without another DB query.
+        # New-job profile lookup remains inside the guarded execution above.
         if records_search and history_results is not None:
             for profile_id in history_profiles:
-                new_count = len(_profile_job_ids(store, profile_id) - before_job_ids.get(profile_id, set()))
-                # The collector reports only exact repeated source posting
-                # identities from this completed batch; failures before a
-                # measured collection and legacy runs remain unknown.
-                history_counts[profile_id] = (new_count, history_duplicate_count)
+                history_counts.setdefault(profile_id, None)
         with store.engine.begin() as connection:
             if connection.dialect.name == "sqlite":
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
@@ -688,6 +694,7 @@ def execute_operation(operation_id, *, registry_module=None,
                 # applying that retry plan.
                 state, error, retry_failure = "FAILED", "OPERATION_TIMEOUT", None
                 retry = None
+                history_counts = {}
                 if collection_budget is not None:
                     collection_stop_reason = error
             if retry is not None:
@@ -756,9 +763,8 @@ def execute_operation(operation_id, *, registry_module=None,
                          terminal_payload)
             if records_search:
                 for profile_id in history_profiles:
-                    new_count, duplicate_count = history_counts.get(
-                        profile_id, (None, None),
-                    )
+                    new_count = history_counts.get(profile_id)
+                    duplicate_count = history_duplicate_count if history_results is not None else None
                     history_operation = {
                         **operation, "entity_id": profile_id, "state": state,
                         "error": error, "updated_at": finished_at,
