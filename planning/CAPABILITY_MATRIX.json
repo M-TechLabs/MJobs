@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T18:09:40Z",
+  "timestamp": "2026-12-13T18:30:41Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -999,11 +999,12 @@
     },
     {
       "requirement_id": "MJ-REQ-075",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-10-02-company-source-watch-and-priority.json"
+        "docs/evidence/2026-10-02-company-source-watch-and-priority.json",
+        "docs/evidence/2026-12-13-mj-req-075-source-watch-retention.json"
       ],
-      "note": "User watch origin persists at source level, API changes are tested, and automatic refresh preserves watch and priority. Company-level UI/read model remains open; see evidence.",
+      "note": "Mounted and reopened source rows preserve user-watch and pin intent. Explicit unwatch restores automatic reprioritization. A company-wide watch aggregate is outside this source-level acceptance.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1962,9 +1963,11 @@
     },
     {
       "requirement_id": "MJ-REQ-153",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-153-company-source-pause.json"
+      ],
+      "note": "One company-source pause/resume path is mounted and verified. Broader workspace, queue, and application controls remain open.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -2530,9 +2533,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-10-05-job-dispositions-notes.json",
-        "docs/evidence/2026-10-05-core-workflow-trial-combined.json"
+        "docs/evidence/2026-10-05-core-workflow-trial-combined.json",
+        "docs/evidence/2026-12-13-mj-req-192-profile-blacklist.json"
       ],
-      "note": "Existing save/hide/not-interested and note paths plus combined job/application history journey are connected; company blacklist and full requirement remain PARTIAL.",
+      "note": "Profile-owned blacklist is verified through the mounted app. Other job-action acceptance remains partial.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
@@ -2578,9 +2582,10 @@
       "requirement_id": "MJ-REQ-196",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-10-08-application-review-queue.json"
+        "docs/evidence/2026-10-08-application-review-queue.json",
+        "docs/evidence/2026-12-13-mj-req-196-persisted-review-categories.json"
       ],
-      "note": "Connected, profile-scoped Review Queue lists persisted UNKNOWN/FAIL question-preflight blockers, explains saved reason/question/missing mappings, and opens existing review through read-only navigation. Root exact integrated-main frontend 100/100, TypeScript/Vite build, Chromium/API browser 1/1, source blob hashes and diff checks PASS; local delegated review found no material blocker. Other review categories remain unsupported/unlisted; full MJ-REQ-196 remains PARTIAL; hosted/live ATS NOT_RUN and external submission OFF.",
+      "note": "Current sensitive-question and unsupported-ATS review labels and navigation are mounted and verified. Broader typed review coverage remains open.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
@@ -3864,9 +3869,11 @@
     },
     {
       "requirement_id": "MJ-REQ-299",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-299-local-product-journey.json"
+      ],
+      "note": "Mounted onboarding and a durable non-submitting synthetic company workflow pass. Real-provider continuous outcome remains open.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"

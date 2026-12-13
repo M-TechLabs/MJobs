@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T18:30:38Z",
+  "requirement_id": "MJ-REQ-075",
+  "issue": 76,
+  "result": "PASS",
+  "source_pr": null,
+  "tested": {
+    "revision": "72ea3361a40e157d9fe49562dcecec973f5c9465",
+    "protected_revision": "72ea3361a40e157d9fe49562dcecec973f5c9465",
+    "tree": "e7ddc049ecb77f08a0599a37bd9b35654d00cd71",
+    "runs": [
+      {
+        "kind": "local SQLite and mounted Chromium",
+        "tests": 10,
+        "subtests": 2,
+        "junit_sha256": "A0525FB79AFEFFAC7FE2C003D625A2BBE1BFC43F8311AA2B600FA033BFCCB54A",
+        "selectors": [
+          "tests/integration/test_watched_source_retention.py::WatchedSourceRetentionTests::test_user_watched_pinned_source_survives_refresh_and_restart_and_disable_persists",
+          "tests/integration/test_watched_source_retention.py::WatchedSourceRetentionTests::test_explicit_unwatch_restores_auto_discovered_reprioritization_after_restart",
+          "tests/browser/test_company_source_view.py::CompanySourceBrowserTests::test_personal_source_controls_persist_and_feedback_layout_remains_usable",
+          "tests/browser/test_application_review_queue.py",
+          "tests/browser/test_job_actions_193.py::JobActions193BrowserTests::test_blacklist_is_profile_scoped_for_same_persisted_job_after_reload",
+          "tests/browser/test_company_source_pause_resume_154.py::CompanySourcePauseResume154BrowserTests::test_company_source_pause_resume_preserves_identity_monitoring_and_history",
+          "tests/browser/test_first_run_wizard.py::FirstRunWizardBrowserTests::test_wizard_runs_profile_scoped_saved_search_and_reads_back_history",
+          "tests/integration/test_product_outcome_sustain_300.py::test_public_product_flow_is_truthful_durable_and_idempotent"
+        ],
+        "members": [
+          "tests.integration.test_watched_source_retention.WatchedSourceRetentionTests",
+          "tests.browser.test_company_source_view.CompanySourceBrowserTests"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "packages/persistence/models.py": "58AB2CF4FE466365689C7D9847FC481F26ED185824F00A1D176C075F4BCEDCC4",
+      "services/company_discovery/sources.py": "975C9E06F8EA059B70A8B20E2D483B863E2A9FE5D83B945FC835D4E243C7D255",
+      "services/company_discovery/monitoring.py": "26D2701C1A62E61B993D827F8376A34856D708F33576E1D5E287DF52E41B7DE0",
+      "apps/api/main.py": "1A1D060A40FAC0436002A7C2D7E0B6A3B15BB9C52476A6F81CA1EE9ECA7A357A",
+      "apps/web/src/company-sources.tsx": "44EAF66F6C1FACDB55D5AAE0BCB5BB90D97A64F68A174940C14943B897ED69A1",
+      "tests/integration/test_watched_source_retention.py": "92ACB0CDBDE7AE9F38BE7DAE8F9A48A97514E2BF60B3E0CFCDF0A0286FB374DA",
+      "tests/browser/test_company_source_view.py": "1D3CC7D99D37ADBC4C8D8C458BE92B25393C6BED0FD5864C35A85C261F7EC3B0"
+    },
+    "protected_tree": "e7ddc049ecb77f08a0599a37bd9b35654d00cd71"
+  },
+  "criteria": {
+    "stored_origin": "Mounted user actions and durable readback distinguish USER_WATCHED and AUTO_DISCOVERED.",
+    "no_silent_demotion": "Refresh cannot lower watched priority or clear a manual pin. Watch and disabled status persist across reopen.",
+    "automatic_reprioritization": "Explicit unwatch restores automatic reprioritization. The persisted company-source record is the scope of the control."
+  },
+  "review": "Independent MCo-worker source and receipt review and separate local source review found the literal source-watch clauses covered.",
+  "scope": "Local SQLite and loopback synthetic fixtures. No provider execution, hosted checks, or deployment.",
+  "additional_verification": {
+    "web_tree": "50ceebe0cc31f803dc4e714cdf56d235b4c0aaec",
+    "dist_manifest_sha256": "5C4C4D2F5477D31000D4172937EA001224D03633DF4AAB86D7C5FEAB810204FA"
+  }
+}
