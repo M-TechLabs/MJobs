@@ -1,4 +1,4 @@
-"""A malformed monitored feed requires review without blocking sibling imports."""
+"""A changed monitored route requires review without blocking sibling imports."""
 import copy
 import os
 import tempfile
@@ -49,7 +49,7 @@ class MonitoredSourceChangeIsolationTests(unittest.TestCase):
             provider="json_feed",
             tenant_identifier=self.primary_company,
             career_url=primary_origin + "/careers",
-            public_api_url=primary_origin + "/jobs.json",
+            public_api_url=primary_origin + "/jobs-v1.json",
             collection_strategy="PUBLIC_JSON",
             enabled=True,
             discovered_automatically=True,
@@ -81,7 +81,7 @@ class MonitoredSourceChangeIsolationTests(unittest.TestCase):
         self.store.engine.dispose()
         self.temp.cleanup()
 
-    def test_malformed_monitored_feed_requires_rediscovery_while_sibling_imports(self):
+    def test_changed_monitored_route_requires_rediscovery_while_existing_alternate_imports(self):
         scheduled = schedule_company_sources(self.store)["scheduled"]
         self.assertEqual(len(scheduled), 2)
         operation_ids = {row["source_id"]: row["operation_id"] for row in scheduled}
@@ -98,12 +98,9 @@ class MonitoredSourceChangeIsolationTests(unittest.TestCase):
                 text = "User-agent: *\nAllow: /"
             elif request.url.path == "/careers":
                 text = (
-                    '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+                    '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
                     '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
                 )
-            elif request.url.path == "/jobs.json":
-                # Syntactically valid but unsupported JSON Feed structure.
-                text = '{"version":"https://jsonfeed.org/version/1.1","items":"changed"}'
             elif request.url.path == "/jobs.xml":
                 text = (
                     '<rss version="2.0"><channel><item><guid>sibling-role</guid>'
@@ -123,10 +120,10 @@ class MonitoredSourceChangeIsolationTests(unittest.TestCase):
             result = execute_operation(primary_operation_id)
 
         self.assertEqual(result["status"], "BLOCKED", result)
-        self.assertEqual(requests, [primary_origin + "/robots.txt", primary_origin + "/careers",
-                                    primary_origin + "/jobs.json"])
+        self.assertEqual(requests, [primary_origin + "/robots.txt", primary_origin + "/careers"])
         monitor = self._monitor(self.store, self.primary_source["id"])
         self.assertEqual(monitor["status"], "REDISCOVERY_REQUIRED")
+        self.assertEqual(monitor["last_error"], "MONITOR_FEED_CHANGED")
         self.assertIsNotNone(monitor["rediscovery_operation_id"])
         with self.store.engine.connect() as connection:
             primary_after = dict(connection.execute(select(m.company_sources).where(
@@ -136,20 +133,25 @@ class MonitoredSourceChangeIsolationTests(unittest.TestCase):
         self.assertEqual({key: primary_after[key] for key in self.source_snapshot}, self.source_snapshot)
         self.assertEqual(rediscovery["state"], "QUEUED")
         self.assertEqual(rediscovery["params"]["trigger_reason"], "KNOWN_SOURCE_BROKEN")
+        self.assertEqual(primary_after["endpoint"], primary_origin + "/jobs-v1.json")
+        self.assertNotIn(primary_origin + "/jobs-v1.json", requests)
+        self.assertNotIn(primary_origin + "/jobs-v2.json", requests)
         self.assertNotIn(primary_origin + "/jobs.xml", requests)
         self.assertEqual(self.store.count("canonical_jobs"), 0)
 
+        sibling_request_start = len(requests)
         with patch.dict(os.environ, self.env), patch(
                 "services.company_discovery.public_client.PublicCompanyClient._request_once",
                 side_effect=monitored_fetch):
             sibling_result = execute_operation(sibling_operation_id)
         self.assertEqual(sibling_result["status"], "COMPLETED", sibling_result)
-        self.assertEqual(requests[3:], [
-            primary_origin + "/robots.txt",
+        sibling_requests = requests[sibling_request_start:]
+        self.assertEqual([url for url in sibling_requests if not url.endswith("/robots.txt")], [
             primary_origin + "/careers",
             primary_origin + "/jobs.xml",
             primary_origin + "/jobs/sibling-role",
         ])
+        self.assertLessEqual(sibling_requests.count(primary_origin + "/robots.txt"), 1)
         sibling_monitor = self._monitor(self.store, self.sibling_source["id"])
         self.assertEqual(sibling_monitor["status"], "HEALTHY")
         self.assertEqual(self.store.count("canonical_jobs"), 1)
