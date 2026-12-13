@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T05:30:21Z",
+  "timestamp": "2026-12-13T05:43:09Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -3966,20 +3966,22 @@
     },
     {
       "requirement_id": "MJ-REQ-063.D01",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-09-30-user-testing.md"
+        "docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json"
       ],
-      "note": "Scoped local user-testing behavior verified; broader source/UI/document/product clauses remain open",
+      "note": "Literal Greenhouse detection-only child criteria accepted on protected main after PR #1261; 37 focused tests and 111 subtests passed on the exact reviewed candidate and protected tree. A bounded public Greenhouse Job Board API read returned HTTP 200 and hostname detection; application support and broader parent/sibling scope are not claimed. See docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D02",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json"
+      ],
+      "note": "Literal Lever detection-only child criteria accepted on protected main after PR #1261; 37 focused tests and 111 subtests passed on the exact reviewed candidate and protected tree. A bounded public Lever jobs read returned HTTP 200 and hostname detection; application support and broader parent/sibling scope are not claimed. See docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"

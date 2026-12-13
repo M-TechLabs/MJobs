@@ -4073,10 +4073,14 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
-      "branch": "codex/mj-pr-096-mj-req-063-d01-ats-detection-adapter-greenhouse",
+      "status": "MERGED",
+      "branch": "codex/mjobs-318-319-candidate-33e564a8",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Existing protected PR #1261 merged at d26213adc92132b11037af458ca37e48ed2e86a9. MJ-REQ-063.D01 Greenhouse detection-only acceptance: exact reviewed candidate 5874408c48f08fe3b2a3131fac4e788da7431bb7 has the same tree as protected main; 37 tests and 111 subtests passed on candidate and post-merge protected main. Bounded public reads recorded with sanitized receipt hashes in docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json; application support, hosted checks, production, and release are not claimed.",
+      "evidence": "docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json",
+      "pr_number": 1261,
+      "merge_commit": "d26213adc92132b11037af458ca37e48ed2e86a9",
+      "merged_at": "2026-12-12T23:40:12-06:00"
     },
     {
       "id": "MJ-PR-097",
@@ -4089,10 +4093,14 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
-      "branch": "codex/mj-pr-097-mj-req-063-d02-ats-detection-adapter-lever",
+      "status": "MERGED",
+      "branch": "codex/mjobs-318-319-candidate-33e564a8",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Existing protected PR #1261 merged at d26213adc92132b11037af458ca37e48ed2e86a9. MJ-REQ-063.D02 Lever detection-only acceptance: exact reviewed candidate 5874408c48f08fe3b2a3131fac4e788da7431bb7 has the same tree as protected main; 37 tests and 111 subtests passed on candidate and post-merge protected main. Bounded public reads recorded with sanitized receipt hashes in docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json; application support, hosted checks, production, and release are not claimed.",
+      "evidence": "docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json",
+      "pr_number": 1261,
+      "merge_commit": "d26213adc92132b11037af458ca37e48ed2e86a9",
+      "merged_at": "2026-12-12T23:40:12-06:00"
     },
     {
       "id": "MJ-PR-098",
@@ -6667,5 +6675,5 @@
       "notes": "Issue #193 / MJ-REQ-192. Focused source checks: JobApplicationActions 3/3; connected job-tracking browser 1/1 including ALL_DISTINCT request and no external request; web typecheck/build PASS; catalogue, progress, dashboard freshness and diff checks PASS. Full Python suite is not clean on this Windows host: the unfiltered run cannot collect test_host_release_deploy.py (fcntl unavailable); excluding it reproduced test_acceptance_integrity.py::test_git_command_deadline_reaps_owned_child_and_allows_follow_on, where child cleanup passed but the next isolated Python health check exceeded the fixture's 0.2s deadline while three other full suites were active. 323 passed, 3 skipped, 161 subtests before fail-fast. Keep MJ-REQ-192 PARTIAL; external submission OFF. Candidate preflight, protected publication and independent review remain pending."
     }
   ],
-  "generated_at": "2026-12-07T15:31:47.146953+00:00"
+  "generated_at": "2026-12-13T05:43:09Z"
 }

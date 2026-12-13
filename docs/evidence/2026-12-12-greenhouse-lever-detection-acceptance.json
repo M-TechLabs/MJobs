@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T05:43:09Z",
+  "scope": "Literal child requirements MJ-REQ-063.D01 (#318, Greenhouse detection) and MJ-REQ-063.D02 (#319, Lever detection) only.",
+  "parent_requirement_id": "MJ-REQ-063",
+  "parent_requirement_status_unchanged": "PASS",
+  "result": "PASS",
+  "implementation": {
+    "pull_request": "https://github.com/MulattoTech/MJobs/pull/1261",
+    "status": "MERGED",
+    "tested_head": "5874408c48f08fe3b2a3131fac4e788da7431bb7",
+    "tested_tree": "3da3c9f3d93b333c1a288f2f45e0d8c03c22360d",
+    "accepted_main": "d26213adc92132b11037af458ca37e48ed2e86a9",
+    "accepted_tree": "3da3c9f3d93b333c1a288f2f45e0d8c03c22360d",
+    "tree_matches": true,
+    "merge_commit_timestamp": "2026-12-12T23:40:12-06:00",
+    "review": "Exact candidate received non-author AGY review in ctx_cf9710516b19."
+  },
+  "child_requirements": [
+    {
+      "requirement_id": "MJ-REQ-063.D01",
+      "issue": 318,
+      "provider": "Greenhouse",
+      "result": "PASS",
+      "scope": "Greenhouse ATS detection signals and bounded public job-board interface evidence; application support is not claimed."
+    },
+    {
+      "requirement_id": "MJ-REQ-063.D02",
+      "issue": 319,
+      "provider": "Lever",
+      "result": "PASS",
+      "scope": "Lever ATS detection signals and bounded public jobs-page evidence; application support is not claimed."
+    }
+  ],
+  "source_inputs": {
+    "services/ats_detection/providers/greenhouse.py": "389FA55587EBF90A6C0B62D80F45793EEA891839029345B9EBB87B4952AC7A72",
+    "services/ats_detection/providers/lever.py": "81FBC9B913DC4E3D4CA13431835FB9B0EEE3C4978890DCAB5F10E73365E7E1B6",
+    "tests/unit/test_ats_detection.py": "E0C535DFF25EB551369D46C2F5C88CF41DB51A6CE76D1DE95A588309935F3196",
+    "tests/unit/test_ats_detection_sustain_218.py": "53FD0371993AD4691E9700055D94673C284FA60162B7757169FC229B77353521",
+    "tests/unit/test_greenhouse_lever_detection_declarations.py": "58585E61265D6729B762348F89362540E6E9C00C4A735E3AF998C560D85DB3F3"
+  },
+  "verification": {
+    "focused_tests": {
+      "command": "python -m pytest -q tests/unit/test_ats_detection.py tests/unit/test_ats_detection_sustain_218.py tests/unit/test_greenhouse_lever_detection_declarations.py --junitxml=<private unique JUnit>",
+      "candidate_revision": "5874408c48f08fe3b2a3131fac4e788da7431bb7",
+      "candidate_result": "PASS",
+      "candidate_tests": 37,
+      "candidate_subtests": 111,
+      "candidate_junit_sha256": "5E5D112F55C1DC6DC18352257E82AF7B97D281278459F8FE1D2D6D4CAAC8D6FE",
+      "protected_postmerge_revision": "d26213adc92132b11037af458ca37e48ed2e86a9",
+      "protected_postmerge_result": "PASS",
+      "protected_postmerge_tests": 37,
+      "protected_postmerge_subtests": 111,
+      "protected_postmerge_junit_sha256": "64D8857A626EA68D1AC6EEFFE33CB080219C681C24B2AE63DC001DD1C9D45D81"
+    },
+    "bounded_public_reads": {
+      "policy": {
+        "requests_per_endpoint": 1,
+        "method": "GET",
+        "redirects_followed": 0,
+        "maximum_response_bytes": 65536,
+        "wall_timeout_seconds": 8,
+        "credentials_used": false,
+        "raw_job_data_retained": false
+      },
+      "lever": {
+        "observed_at_utc": "2026-12-13T05:38:53Z",
+        "requested_url": "https://jobs.lever.co/lever",
+        "http_status": 200,
+        "content_type": "text/html",
+        "detector_evidence": ["HOSTNAME"],
+        "detected_provider": "lever",
+        "application_supported": false,
+        "response_prefix_bytes": 65536,
+        "prefix_sha256": "9be974fc71c50923823e2c4fe86350879cd19576a641e48fb1499d58a001060a",
+        "sanitized_receipt_sha256": "C4AA6D2F1C647AD3D8BDFA29E2BEAB95579AF82896B017F0BC221B973E9441A2"
+      },
+      "greenhouse_job_board_api": {
+        "observed_at_utc": "2026-12-13T05:39:41Z",
+        "requested_url": "https://boards-api.greenhouse.io/v1/boards/greenhouse/jobs",
+        "documentation": "https://docs.greenhouse.io/job-board.html",
+        "http_status": 200,
+        "content_type": "application/json",
+        "detector_evidence": ["HOSTNAME"],
+        "detected_provider": "greenhouse",
+        "application_supported": false,
+        "response_prefix_bytes": 11233,
+        "prefix_sha256": "c2c38489c515885670282ef39abbb9b8a6ea88c5e49175f1a61cde59774f41a7",
+        "sanitized_receipt_sha256": "2EB69313EBC7FEDB37F349C90B2FC617DF033062729AE1F5FE3C3A5A1F9BF5AD"
+      },
+      "greenhouse_careers_board": {
+        "receipt_sha256": "C4AA6D2F1C647AD3D8BDFA29E2BEAB95579AF82896B017F0BC221B973E9441A2",
+        "http_status": 302,
+        "redirects_followed": 0,
+        "note": "The Greenhouse HTTP 302 was recorded in the shared two-endpoint sanitized receipt that also contains the Lever HTTP 200 observation; no redirect was followed."
+      }
+    }
+  },
+  "limitations": [
+    "These results accept only MJ-REQ-063.D01 and MJ-REQ-063.D02. Parent MJ-REQ-063 and all sibling child requirements remain unchanged.",
+    "Detection and public listing-interface observations do not establish tenant enumeration, complete job inventory, application support, authentication, or application submission.",
+    "Hosted checks, deployment, production behavior, and release readiness were not evaluated by this scoped evidence record.",
+    "Public reads used one bounded GET per endpoint without credentials, redirects, or retained raw job data."
+  ],
+  "submissions": "OFF"
+}
