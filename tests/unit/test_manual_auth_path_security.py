@@ -71,6 +71,69 @@ class _Store:
         return {"route_id": "route1", "target": "MOCK", "state": "AUTH_REQUIRED"}
 
 
+def _create_broad_synthetic_cookie(path):
+    """Create an empty cookie-path fixture with a broad DACL at creation time."""
+    import ctypes
+    from ctypes import wintypes
+
+    from services.documents.private_storage import _token_user_sid
+
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    user_sid = ctypes.create_string_buffer(_token_user_sid(advapi, kernel, wintypes))
+    sid_text = wintypes.LPWSTR()
+    descriptor = wintypes.LPVOID()
+    convert_sid = advapi.ConvertSidToStringSidW
+    convert_sid.argtypes = [wintypes.LPVOID, ctypes.POINTER(wintypes.LPWSTR)]
+    convert_sid.restype = wintypes.BOOL
+    if not convert_sid(user_sid, ctypes.byref(sid_text)) or not sid_text:
+        raise RuntimeError("synthetic ACL fixture creation failed")
+    try:
+        sddl = (f"O:{sid_text.value}G:SYD:P(A;;GA;;;{sid_text.value})"
+                "(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;BU)")
+        convert_sddl = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
+        convert_sddl.argtypes = [wintypes.LPCWSTR, wintypes.DWORD,
+                                 ctypes.POINTER(wintypes.LPVOID),
+                                 ctypes.POINTER(wintypes.DWORD)]
+        convert_sddl.restype = wintypes.BOOL
+        descriptor_size = wintypes.DWORD()
+        if not convert_sddl(sddl, 1, ctypes.byref(descriptor),
+                            ctypes.byref(descriptor_size)):
+            raise RuntimeError("synthetic ACL fixture creation failed")
+
+        class SECURITY_ATTRIBUTES(ctypes.Structure):
+            _fields_ = [("length", wintypes.DWORD),
+                        ("security_descriptor", wintypes.LPVOID),
+                        ("inherit_handle", wintypes.BOOL)]
+
+        attributes = SECURITY_ATTRIBUTES(ctypes.sizeof(SECURITY_ATTRIBUTES),
+                                         descriptor, False)
+        create_file = kernel.CreateFileW
+        create_file.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                ctypes.POINTER(SECURITY_ATTRIBUTES), wintypes.DWORD,
+                                wintypes.DWORD, wintypes.HANDLE]
+        create_file.restype = wintypes.HANDLE
+        handle = create_file(str(path), 0x40000000, 0x7, ctypes.byref(attributes),
+                             1, 0x80, None)  # GENERIC_WRITE, CREATE_NEW
+        invalid = ctypes.c_void_p(-1).value
+        handle_value = getattr(handle, "value", handle)
+        if handle_value is None or handle_value == invalid:
+            raise RuntimeError("synthetic ACL fixture creation failed")
+        close_handle = kernel.CloseHandle
+        close_handle.argtypes = [wintypes.HANDLE]
+        close_handle.restype = wintypes.BOOL
+        if not close_handle(handle):
+            raise RuntimeError("synthetic ACL fixture close failed")
+    finally:
+        local_free = kernel.LocalFree
+        local_free.argtypes = [wintypes.LPVOID]
+        local_free.restype = wintypes.LPVOID
+        if descriptor:
+            local_free(descriptor)
+        if sid_text:
+            local_free(sid_text)
+
+
 class ManualAuthPathSecurityTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="mjobs-manual-auth-path-")
@@ -126,6 +189,41 @@ class ManualAuthPathSecurityTests(unittest.TestCase):
         self.assertEqual(cookie.read_bytes(), b"synthetic-session-fixture")
         self.assertEqual(self.profile.stat().st_mode & 0o777, 0o755)
         self.assertFalse((self.application_root / "browser-profile-selection.json").exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows cookie-file ACL admission")
+    def test_broad_cookie_file_is_refused_before_manual_browser_launch(self):
+        for directory in (self.profile, self.profile / "Default",
+                          self.profile / "Default" / "Network"):
+            create_private_directory(directory)
+        cookie = self.profile / "Default" / "Network" / "Cookies"
+        _create_broad_synthetic_cookie(cookie)
+
+        with patch.object(manual_auth, "run_browser", return_value="BROWSER_STARTED") as run_browser:
+            result = self._open()
+
+        self.assertEqual(result, manual_auth.STALE)
+        run_browser.assert_not_called()
+        self.assertEqual(cookie.stat().st_size, 0)
+
+    @unittest.skipUnless(os.name == "nt", "Windows cookie-path reparse admission")
+    def test_redirected_cookie_parent_is_refused_before_manual_browser_launch(self):
+        import _winapi
+
+        create_private_directory(self.profile)
+        default = self.profile / "Default"
+        create_private_directory(default)
+        outside = self.root / "synthetic-outside-cookie-directory"
+        create_private_directory(outside)
+        (outside / "Cookies").write_bytes(b"")
+        network = default / "Network"
+        _winapi.CreateJunction(str(outside), str(network))
+        self.addCleanup(network.rmdir)
+
+        with patch.object(manual_auth, "run_browser", return_value="BROWSER_STARTED") as run_browser:
+            result = self._open()
+
+        self.assertEqual(result, manual_auth.STALE)
+        run_browser.assert_not_called()
 
     def test_direct_profile_preserves_fixture_manual_auth_flow(self):
         create_private_directory(self.profile)
