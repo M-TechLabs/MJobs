@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T13:48:03Z",
+  "requirement_id": "MJ-REQ-206",
+  "issue": 207,
+  "result": "PASS",
+  "source_pr": 1337,
+  "tested": {
+    "revision": "5e3a0dcaf070d5ca98c849fce9c513f692608e80",
+    "protected_revision": "d7685b8dcd196f7364b932d0665c6be770fe356c",
+    "tree": "f72c55ff938de549537b4f36bbd23f4ba2b95ea7",
+    "runs": [
+      {
+        "command": "python -m pytest -q tests/integration/test_persistent_operation_progress.py",
+        "revision": "cb8e6e26d7c10a4e518d52b873e7b77b3af77169",
+        "tests": 15,
+        "subtests": 0,
+        "junit_sha256": "EC2535E3BF113906BEE1087021B5875E9BCAE0AF7738F1AFAEEE4ED1C183DA58"
+      },
+      {
+        "command": "python -m pytest -q tests/browser/test_operation_progress.py::OperationProgressBrowserTests::test_saved_progress_is_safe_profile_scoped_and_survives_reload",
+        "tests": 1,
+        "subtests": 0,
+        "junit_sha256": "589DAB606DAD24F81D998B239993110A6A27E4B263E2DE8042F3D29F99ADFE0F"
+      }
+    ],
+    "source_sha256": {
+      "services/operations/progress.py": "DD02CE816E995AC85336323EAF3019C1A13BB4121F57D253F495F754ED46DA06",
+      "workers/tasks.py": "CEE3452FE074BE79F1CB244E209E35E4CEF781B2A0C1447A3D570302E3C9A294",
+      "apps/api/operation_progress.py": "C4A2E0F1BBB6DA767E096C0956BBA18417FB36F3493F25A7793B784AF09C1EB7",
+      "apps/web/src/operation-progress-connected.tsx": "604C858F9D596F76ED4BDB04B3FE10C2B2019048D0AE3FF2BC5239BBD862DA27",
+      "apps/web/src/operation-progress.tsx": "9EE57DDC7273F43D78634B02F20FA4210BB4CC563CBDD73D20A4DD920D18136A",
+      "apps/web/src/main.tsx": "E7C94C825DA5C03A44774CFFF15849D2CF718C4BD1F06A1587C5098F5A78A8B4",
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "tests/integration/test_persistent_operation_progress.py": "52D3186E7829337EA260A4C8087396CEE9CCCB63744E3B0BB4530E23833BD448",
+      "tests/browser/test_operation_progress.py": "C5B6D0A9A4A6C3EC343BF52062EA95F951D0A06CB162F39E143FC23B21E390B7"
+    },
+    "protected_tree": "95c94b96a85f833e3f8dde7c9520d0b6b151dfcb",
+    "verified_out_of_scope_differences": [
+      "apps/web/src/worker-health.test.tsx",
+      "docs/PROGRESS_CARD.json",
+      "docs/PROGRESS_CARD.svg",
+      "docs/PROGRESS_DASHBOARD.md",
+      "docs/evidence/2026-12-13-mj-req-183-worker-health.json",
+      "planning/CAPABILITY_MATRIX.json",
+      "planning/IMPLEMENTATION_STATE.json",
+      "planning/PR_QUEUE.json",
+      "planning/REQUIREMENT_INDEX.json",
+      "services/runtime_health.py",
+      "tests/unit/test_worker_health_readonly.py"
+    ]
+  },
+  "criteria": [
+    "Use native server-sent events for durable operation progress in the mounted Activity page.",
+    "Observe the same configured-source worker move from Fetching postings to completed through SSE. The healthy stream delivers both milestones without progress GET fallback.",
+    "Retain terminal state across reload and keep profiles and private operation fields isolated.",
+    "Bound fallback polling for stream failure and guard progress publication by worker ownership, cancellation and lease lifetime."
+  ],
+  "review": "Independent local source and criteria review verified the actual browser producer-to-consumer path, loopback fixture, cleanup, JUnit and the authoritative conditional real-time requirement. The coordinator verified replay scope and pinned backend dependencies.",
+  "scope": "Local Chromium and synthetic SQLite with a controlled collector and same-origin traffic. Counts and other phase examples are displayed only when recorded. Hosted, deployment and external job-source operations are outside this acceptance run.",
+  "additional_verification": {
+    "protected_worker_pr": 1329,
+    "replay_revision": "d12a20848b6d6a336b45213e0df4c9420e1fea94",
+    "web_tree": "f20cf61b70829e997602c76ff8da09c9f384cc9c",
+    "dist_manifest_sha256": "1B4C82941201B146D4370690314A26B326BAB8719AD4F67C3BDE6985B58D48A6",
+    "browser": "Playwright 1.65.2 Chromium 1255",
+    "first_fixture_failure": {
+      "reason": "Browser predicate evaluation blocked by actual Content Security Policy. Test instrumentation corrected without altering application CSP.",
+      "junit_sha256": "D0016C536900FCEFC03C0A5238A6A68A6EF674F3AD6671326122DE9D5C3A176D"
+    },
+    "lineage": "Following the browser test, protected #1335 changed only Worker Health registry-row handling and its dedicated tests. That is distinct from progress handling and the production Activity bundle. Protected #1336 changes only documentation and tracking."
+  }
+}
