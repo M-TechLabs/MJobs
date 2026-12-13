@@ -2,12 +2,12 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 241,
-    "partial": 70,
+    "pass": 242,
+    "partial": 69,
     "not_run": 55,
     "total": 366,
-    "accepted_percent": 65.8,
-    "as_of": "2026-12-13T13:36:46Z"
+    "accepted_percent": 66.1,
+    "as_of": "2026-12-13T13:48:03Z"
   },
   "reference": {
     "pass": 25,
@@ -17,6 +17,6 @@
     "accepted_percent": 42.4,
     "as_of": "2026-12-13T10:13:10Z"
   },
-  "milestone": "Verified worker-health metrics and stale registration reporting",
+  "milestone": "Verified configured-source worker progress through Activity events",
   "release_readiness": "UNKNOWN"
 }

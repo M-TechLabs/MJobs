@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T13:36:46Z",
+  "timestamp": "2026-12-13T13:48:03Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2670,13 +2670,14 @@
     },
     {
       "requirement_id": "MJ-REQ-206",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-09-30-user-testing.md",
         "docs/evidence/2026-12-06-real-time-operation-progress.json",
-        "docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json"
+        "docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json",
+        "docs/evidence/2026-12-13-mj-req-206-worker-activity-events.json"
       ],
-      "note": "Protected #1329 verifies the configured-source worker's first progress marker and safety fences. Broader worker-to-browser progress coverage remains open.",
+      "note": "Activity streams real configured-source worker progress and terminal state. Local connected evidence verifies healthy SSE delivery without progress fallback, durable reload and profile isolation.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"

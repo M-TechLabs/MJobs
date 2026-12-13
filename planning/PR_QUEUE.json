@@ -6715,11 +6715,13 @@
       "depends_on": [
         "MJ-PR-149"
       ],
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "branch": "orchestrator/realtime-ui-updates/mj-req-206",
       "draft_until_verified": true,
       "scope_complete": true,
-      "notes": "Locally verified 2026-12-06: API integration 9 passed; operation progress/lifecycle 12 passed plus 34 subtests; real browser SSE update and safe profile readback 1 passed; web tests 1299 passed; npm build and catalogue/progress/skill validators passed. Filtered full unit run: 6574 passed, 49 skipped, 23 unrelated failures; POSIX-only deploy tests unavailable on Windows. PR #1131 initial integration shard 5 failed tests/integration/test_mock_discovery_request_bounds.py::test_public_fixture_worker_pending_connect_persists_terminal_readback[deadline]: after persisting the terminal timeout, record_search_history opened a second connection for profile validation and exceeded the worker join budget. Fix 8a01f8f7 reuses the supplied transaction; regression, search-history units (17 plus 4 subtests), full affected integration file (19), and the failed parameter (1) pass locally. Hosted rerun and independent review pending. Overall MJ-REQ-206 remains PARTIAL for broader source/UI/document/product clauses.\n\n2026-12-13: MJ-REQ-206 bounded scope verified in protected PR #1329. Requirement stays PARTIAL. Evidence docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json."
+      "notes": "Locally verified 2026-12-06: API integration 9 passed; operation progress/lifecycle 12 passed plus 34 subtests; real browser SSE update and safe profile readback 1 passed; web tests 1299 passed; npm build and catalogue/progress/skill validators passed. Filtered full unit run: 6574 passed, 49 skipped, 23 unrelated failures; POSIX-only deploy tests unavailable on Windows. PR #1131 initial integration shard 5 failed tests/integration/test_mock_discovery_request_bounds.py::test_public_fixture_worker_pending_connect_persists_terminal_readback[deadline]: after persisting the terminal timeout, record_search_history opened a second connection for profile validation and exceeded the worker join budget. Fix 8a01f8f7 reuses the supplied transaction; regression, search-history units (17 plus 4 subtests), full affected integration file (19), and the failed parameter (1) pass locally. Hosted rerun and independent review pending. Overall MJ-REQ-206 remains PARTIAL for broader source/UI/document/product clauses.\n\n2026-12-13: MJ-REQ-206 bounded scope verified in protected PR #1329. Requirement stays PARTIAL. Evidence docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json.\n\n2026-12-13: Actual configured-source worker progress and durable Activity readback verified through protected #1337. Evidence docs/evidence/2026-12-13-mj-req-206-worker-activity-events.json.",
+      "source_revision": "d7685b8dcd196f7364b932d0665c6be770fe356c",
+      "evidence": "docs/evidence/2026-12-13-mj-req-206-worker-activity-events.json"
     },
     {
       "id": "MJ-PR-JOB-ACTIONS-192",
