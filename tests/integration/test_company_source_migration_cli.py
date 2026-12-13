@@ -1,6 +1,8 @@
 """Local source-migration CLI over a temporary synthetic SQLite store only."""
 import io
+import json
 import os
+from uuid import uuid4
 
 from sqlalchemy import select
 
@@ -11,6 +13,42 @@ from tests.integration.test_monitored_source_approval_297 import MonitoredSource
 
 
 class CompanySourceMigrationCLITests(MonitoredSourceApprovalTests):
+    def test_list_surfaces_only_current_same_source_unapplied_receipts(self):
+        old_env = os.environ.get('MJOBS_DATABASE_URL')
+        os.environ['MJOBS_DATABASE_URL'] = self.db_url
+        stale = {**self.proposal, 'source_version': '0' * 64}
+        foreign = dict(self.proposal)
+        ineligible = {**self.proposal, 'proposal_state': 'DISMISSED'}
+        applied_id = uuid4().hex
+        with self.store.engine.begin() as c:
+            for payload, entity_id in ((stale, self.source['id']),
+                                       (foreign, 'another-source'),
+                                       (ineligible, self.source['id'])):
+                c.execute(m.audit.insert().values(id=uuid4().hex, entity_id=entity_id,
+                    action='COMPANY_SOURCE_MIGRATION_REVIEW', payload=payload,
+                    timestamp='2026-12-13T08:00:00+00:00'))
+            c.execute(m.audit.insert().values(id=applied_id, entity_id=self.source['id'],
+                action='COMPANY_SOURCE_MIGRATION_REVIEW', payload=self.proposal,
+                timestamp='2026-12-13T08:01:00+00:00'))
+            c.execute(m.audit.insert().values(id=uuid4().hex, entity_id=self.source['id'],
+                action='COMPANY_SOURCE_MIGRATION_APPROVED',
+                payload={'proposal_id': applied_id}, timestamp='2026-12-13T08:02:00+00:00'))
+        try:
+            output, errors = io.StringIO(), io.StringIO()
+            self.assertEqual(main(['list', '--limit', '10'], output=output, errors=errors), 0)
+            result = json.loads(output.getvalue())
+            self.assertEqual([row['proposal_id'] for row in result['proposals']],
+                             [self.proposal_id])
+            self.assertEqual(result['proposals'][0]['source_id'], self.source['id'])
+            self.assertEqual(main(['list', '--limit', '0'], output=io.StringIO(),
+                                  errors=errors), 2)
+            self.assertIn('MIGRATION_LIST_LIMIT_INVALID', errors.getvalue())
+        finally:
+            if old_env is None:
+                os.environ.pop('MJOBS_DATABASE_URL', None)
+            else:
+                os.environ['MJOBS_DATABASE_URL'] = old_env
+
     def test_inspect_confirmation_approve_and_replay(self):
         old_env = os.environ.get('MJOBS_DATABASE_URL')
         os.environ['MJOBS_DATABASE_URL'] = self.db_url

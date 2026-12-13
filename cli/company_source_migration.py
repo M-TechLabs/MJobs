@@ -10,9 +10,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from services.company_discovery.monitoring import (
-    _personal, _proposal_digest, approve_source_migration, source_version,
+    _monitor_origin, _personal, _proposal_digest, _snapshot, approve_source_migration,
+    source_version,
 )
 
 
@@ -66,9 +67,99 @@ def _summary(proposal_id, payload, digest, source, monitor):
     }
 
 
+def _eligible_pending_proposals(store, limit):
+    """Return a bounded current-only review queue without fetching source URLs."""
+    with store.engine.connect() as connection:
+        _personal(connection)
+        receipts = list(connection.execute(select(m.audit).where(
+            m.audit.c.action == 'COMPANY_SOURCE_MIGRATION_REVIEW'
+        ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id).limit(500)).mappings())
+        eligible = []
+        for receipt in receipts:
+            payload = receipt['payload']
+            source_id = payload.get('company_source_id') if isinstance(payload, dict) else None
+            if (not isinstance(source_id, str) or receipt['entity_id'] != source_id
+                    or payload.get('proposal_state') != 'PENDING'
+                    or payload.get('proposal_version') != 1
+                    or payload.get('consent_ready') is not True):
+                continue
+            source = connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == source_id)).mappings().one_or_none()
+            monitor = connection.execute(select(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == source_id)).mappings().one_or_none()
+            if source is None or monitor is None:
+                continue
+            source = dict(source)
+            monitor = dict(monitor)
+            operation_id = payload.get('monitoring_operation_id')
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one_or_none()
+            if (operation is None or not isinstance(operation['params'], dict)
+                    or operation['state'] != 'BLOCKED'
+                    or operation['error'] != 'COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED'
+                    or operation['kind'] != 'COMPANY_DISCOVER'
+                    or operation['entity_id'] != source_id
+                    or operation['attempt_count'] != payload.get('monitoring_operation_attempt')
+                    or operation['params'].get('monitoring_source_id') != source_id
+                    or operation['params'].get('monitoring_revision') != payload.get('monitoring_revision')
+                    or source_version(source) != payload.get('source_version')
+                    or not source['enabled'] or not monitor['enabled']
+                    or monitor['source_snapshot'] != _snapshot(source)
+                    or monitor['revision'] != payload.get('monitoring_revision')
+                    or monitor['rediscovery_operation_id'] != operation_id
+                    or source['provider'] != 'rss' or source['collection_strategy'] != 'RSS'
+                    or payload.get('previous_provider') != 'rss'
+                    or payload.get('previous_collection_strategy') != 'RSS'
+                    or payload.get('previous_company_id') != source['company_id']
+                    or payload.get('previous_tenant') != source['tenant']
+                    or payload.get('previous_endpoint') != source['endpoint']
+                    or payload.get('previous_career_url') != source['career_url']
+                    or payload.get('careers_url') != source['career_url']
+                    or source['tenant'] != source['company_id']
+                    or payload.get('proposed_company_id') != source['company_id']
+                    or payload.get('tenant') != source['tenant']
+                    or payload.get('provider') != 'json_feed'
+                    or payload.get('proposed_collection_strategy') != 'PUBLIC_JSON'
+                    or payload.get('verified_company_id') != source['company_id']
+                    or payload.get('verified_tenant') != source['tenant']
+                    or payload.get('verified_domain_match') is not True
+                    or payload.get('identity_authorization') != 'VERIFIED_DOMAIN_MATCH'
+                    or payload.get('resolution_evidence') != ['VERIFIED_DOMAIN_MATCH']
+                    or _monitor_origin(payload.get('verified_origin')) != _monitor_origin(source['career_url'])
+                    or _monitor_origin(payload.get('validated_feed_final_url')) != _monitor_origin(source['career_url'])
+                    or payload.get('validated_feed_content_type') not in
+                        {'application/feed+json', 'application/json'}
+                    or not isinstance(payload.get('validated_feed_sha256'), str)
+                    or len(payload['validated_feed_sha256']) != 64):
+                continue
+            replacement_id = identity(payload['proposed_company_id'], payload['provider'],
+                                       payload['tenant'], payload['careers_url'])
+            replacement_conflict = connection.execute(select(m.company_sources.c.id).where(
+                (m.company_sources.c.id == replacement_id) | (
+                    (m.company_sources.c.company_id == payload['proposed_company_id'])
+                    & (m.company_sources.c.provider == payload['provider'])
+                    & (m.company_sources.c.tenant == payload['tenant'])
+                    & (m.company_sources.c.career_url == payload['careers_url'])
+                )).limit(1)).first()
+            if replacement_conflict:
+                continue
+            already_applied = connection.execute(select(m.audit.c.id).where(
+                m.audit.c.action == 'COMPANY_SOURCE_MIGRATION_APPROVED',
+                m.audit.c.payload['proposal_id'].as_string() == receipt['id'])).first()
+            if already_applied:
+                continue
+            digest = _proposal_digest(payload)
+            eligible.append(_summary(receipt['id'], payload, digest, source, monitor))
+            if len(eligible) >= limit:
+                break
+    return eligible
+
+
 def _parser():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest='action', required=True)
+    listing = actions.add_parser('list', help='List current eligible pending migrations')
+    listing.add_argument('--limit', type=int, default=25)
     inspect = actions.add_parser('inspect', help='Inspect one pending source migration receipt')
     inspect.add_argument('--source-id', required=True)
     inspect.add_argument('--proposal-id', required=True)
@@ -99,6 +190,12 @@ def main(argv=None, *, input_fn=input, output=None, errors=None):
     store = None
     try:
         store = Store(database_url)
+        if args.action == 'list':
+            if not 1 <= args.limit <= 100:
+                raise MigrationCLIError('MIGRATION_LIST_LIMIT_INVALID')
+            print(json.dumps({'proposals': _eligible_pending_proposals(store, args.limit)},
+                             sort_keys=True), file=output)
+            return 0
         payload, digest, source, monitor = _read_proposal(store, args.proposal_id, args.source_id)
         summary = _summary(args.proposal_id, payload, digest, source, monitor)
         if args.action == 'inspect':
