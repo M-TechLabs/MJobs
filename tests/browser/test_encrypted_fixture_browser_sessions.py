@@ -166,12 +166,16 @@ class EncryptedFixtureBrowserSessionProof(unittest.TestCase):
                                 route.abort()
 
                         context.route("**/*", route_request)
-                        page = context.new_page()
                         if session == "session-a":
-                            with self.assertRaises(PlaywrightError):
-                                page.goto(wrong_origin + "/intercept-before-egress")
+                            blocked_page = context.new_page()
+                            try:
+                                with self.assertRaises(PlaywrightError):
+                                    blocked_page.goto(wrong_origin + "/intercept-before-egress")
+                            finally:
+                                blocked_page.close()
                             self.assertEqual(wrong_port_attempts,
                                              [wrong_origin + "/intercept-before-egress"])
+                        page = context.new_page()
                         self.assertEqual(page.goto(origin + opposite_readback).status, 401)
                         self.assertEqual(page.goto(origin + own_readback).status, 200)
                         self.assertEqual(page.text_content("body"), "fixture-readback")
