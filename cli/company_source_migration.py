@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
 from services.company_discovery.monitoring import (
+    _JSON_MIGRATION_PREDECESSORS,
     _authority, _monitor_origin, _personal, _proposal_digest, _snapshot, approve_source_migration,
     source_version,
 )
@@ -107,9 +108,9 @@ def _eligible_pending_proposals(store, limit):
                     or monitor['source_snapshot'] != _snapshot(source)
                     or monitor['revision'] != payload.get('monitoring_revision')
                     or monitor['rediscovery_operation_id'] != operation_id
-                    or source['provider'] != 'rss' or source['collection_strategy'] != 'RSS'
-                    or payload.get('previous_provider') != 'rss'
-                    or payload.get('previous_collection_strategy') != 'RSS'
+                    or (source['provider'], source['collection_strategy']) not in _JSON_MIGRATION_PREDECESSORS
+                    or payload.get('previous_provider') != source['provider']
+                    or payload.get('previous_collection_strategy') != source['collection_strategy']
                     or payload.get('previous_company_id') != source['company_id']
                     or payload.get('previous_tenant') != source['tenant']
                     or payload.get('previous_endpoint') != source['endpoint']

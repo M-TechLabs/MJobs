@@ -640,15 +640,19 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                             media_type = (feed_response.headers.get('content-type') or '').split(';', 1)[0].strip().casefold()
                             final_url = str(feed_response.url)
                             response_bytes = feed_response.content
-                            provider_strategy = {
-                                ('rss', 'RSS'), ('json_feed', 'PUBLIC_JSON')
+                            feed_source_pairs = {
+                                ('rss', 'RSS', 'rss', 'RSS'),
+                                ('rss', 'RSS', 'json_feed', 'PUBLIC_JSON'),
+                                ('json_feed', 'PUBLIC_JSON', 'rss', 'RSS'),
+                                ('json_feed', 'PUBLIC_JSON', 'json_feed', 'PUBLIC_JSON'),
+                                ('structured_html', 'PUBLIC_HTML', 'json_feed', 'PUBLIC_JSON'),
                             }
                             same_verified_source = (
                                 previous['company_id'] == resolved['company_id']
                                 and previous['tenant'] == previous['company_id']
                                 and source_tenant == resolved['company_id']
-                                and (previous['provider'], previous['collection_strategy']) in provider_strategy
-                                and (source_provider, feed['strategy']) in provider_strategy
+                                and (previous['provider'], previous['collection_strategy'],
+                                     source_provider, feed['strategy']) in feed_source_pairs
                                 and _same_origin(previous['career_url'], normalized_careers_url)
                                 and _same_origin(previous['career_url'], previous['endpoint'])
                                 and _same_origin(normalized_careers_url, normalized_endpoint)
