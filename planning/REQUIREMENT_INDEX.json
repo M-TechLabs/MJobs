@@ -134,7 +134,7 @@
       "priority": "P3",
       "area": "untriaged",
       "category": "subfeature",
-      "status": "NOT_RUN",
+      "status": "PARTIAL",
       "triage_required": true
     },
     {
@@ -3410,7 +3410,7 @@
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REQ-297",
@@ -3446,9 +3446,9 @@
     }
   ],
   "summary": {
-    "PARTIAL": 87,
+    "PARTIAL": 89,
     "PASS": 213,
-    "NOT_RUN": 125
+    "NOT_RUN": 123
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

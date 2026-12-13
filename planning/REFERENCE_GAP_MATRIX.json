@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-06T21:14:20Z",
+  "generated_at": "2026-12-13T01:42:25Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -160,8 +160,10 @@
       ]
     },
     "MJ-REF-015": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json"
+      ]
     },
     "MJ-REF-016": {
       "result": "PASS",
@@ -252,7 +254,8 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-10-07-agent-run-budget-output-validation.json",
-        "docs/evidence/2026-10-07-agent-page-budget.json"
+        "docs/evidence/2026-10-07-agent-page-budget.json",
+        "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json"
       ]
     },
     "MJ-REF-034": {

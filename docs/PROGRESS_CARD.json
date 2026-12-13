@@ -3,20 +3,20 @@
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
     "pass": 193,
-    "partial": 81,
-    "not_run": 92,
+    "partial": 82,
+    "not_run": 91,
     "total": 366,
     "accepted_percent": 52.7,
-    "as_of": "2026-12-06T23:38:43Z"
+    "as_of": "2026-12-13T01:42:25Z"
   },
   "reference": {
     "pass": 20,
-    "partial": 6,
-    "not_run": 33,
+    "partial": 7,
+    "not_run": 32,
     "total": 59,
     "accepted_percent": 33.9,
-    "as_of": "2026-12-06T21:14:20Z"
+    "as_of": "2026-12-13T01:42:25Z"
   },
-  "milestone": "20261212-mj-req-232-pagination-acceptance",
+  "milestone": "20261212-source-continuity-browser-and-usage",
   "release_readiness": "UNKNOWN"
 }

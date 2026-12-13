@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261212-mj-req-232-pagination-acceptance",
+  "current_milestone": "20261212-source-continuity-browser-and-usage",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3085,12 +3085,51 @@
         "evidence_path": "docs/evidence/2026-12-12-mj-req-232-pagination-acceptance.json",
         "git_commit": "d19760a6ed9a81f8a42bb82fd0846053549994a1"
       }
+    },
+    {
+      "milestone_id": "20261212-source-continuity-browser-and-usage",
+      "timestamp": "2026-12-13T01:42:25Z",
+      "current_phase": "MJobs protected delivery and issue acceptance",
+      "completed_steps": [
+        "Recorded verified partial outcomes for failure continuity and AI evaluation usage.",
+        "Added the exact queued browser source evidence to the existing partial acceptance."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json"
+      ],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/REFERENCE_GAP_MATRIX.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg"
+      ],
+      "tests_completed": [
+        "Source ATS failure continuity fixtures passed 4 cases on 2beba805.",
+        "AI evaluation usage passed 13 Vitest cases and 1 connected Chromium case on ecdcf9e8.",
+        "Browser source passed 19 synthetic cases and 1 connected Chromium case on fcc506b3."
+      ],
+      "tests_remaining": [
+        "Full source and ATS investigation, cross-run telemetry and broad agent/browser acceptance remain open."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Each result covers only the named synthetic product behavior. Hosted, production and real-provider verification were not run."
+      ],
+      "last_safe_checkpoint": {
+        "evidence_path": "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
+        "git_commit": "2d947b05b5e4d8434d2efb79762326f80d3ea80b"
+      }
     }
   ],
   "current_phase": "MJobs protected delivery and issue acceptance",
   "last_safe_checkpoint": {
-    "evidence_path": "docs/evidence/2026-12-12-mj-req-232-pagination-acceptance.json",
-    "git_commit": "d19760a6ed9a81f8a42bb82fd0846053549994a1"
+    "evidence_path": "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
+    "git_commit": "2d947b05b5e4d8434d2efb79762326f80d3ea80b"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",
