@@ -484,23 +484,35 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         feeds = (_career_feed_candidates(careers, homepage.url,
                  require_explicit_job_feed=detected.status == "MATCH")
                  if not supported_api and detected.status != "AMBIGUOUS" else [])
-        # Structured HTML is the last non-browser option: use only the already
-        # fetched, verified employer career page when no supported ATS or
-        # advertised machine-readable endpoint takes precedence.
-        if (not feeds and not fixture and not identity_confirmation and not supported_api
-                and detected.status == "NO_MATCH"
-                and "VERIFIED_DOMAIN_MATCH" in resolved.get("evidence", ())
-                and _html_page_response(careers)
-                and _same_origin(website, str(careers.url))):
+
+        def structured_html_fallback(*, after_advertised_feed=False):
+            # The new gone-feed case is initial-enrollment only; preserve the
+            # existing no-advertised-feed path semantics for source rediscovery.
+            if (fixture or identity_confirmation or supported_api or detected.status != "NO_MATCH"
+                    or (after_advertised_feed and (preserve_source_id or monitored_operation is not None))
+                    or "VERIFIED_DOMAIN_MATCH" not in resolved.get("evidence", ())
+                    or not _html_page_response(careers)
+                    or not _same_origin(website, str(careers.url))):
+                return None
             try:
                 html_jobs = parse_structured_html_jobs(
                     careers.text, str(careers.url), resolved.get("name"))
             except (TypeError, ValueError):
-                html_jobs = None
-            if html_jobs:
-                feeds = [{"url": str(careers.url), "strategy": "PUBLIC_HTML", "_inline": True}]
+                return None
+            if not html_jobs:
+                return None
+            return {"url": str(careers.url), "strategy": "PUBLIC_HTML",
+                    "_inline": True, "_items": html_jobs}
+
+        advertised_feed_count = len(feeds)
+        if not feeds:
+            fallback = structured_html_fallback()
+            if fallback is not None:
+                feeds = [fallback]
         first_feed_result = None
         feed_failures = []
+        gone_feed_count = 0
+        gone_feed_fallback_added = False
         for feed_index, feed in enumerate(feeds, start=1):
             check()
             feed_available = None
@@ -508,7 +520,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 if feed.get("_inline"):
                     feed_response = careers
                     feed_available = True
-                    feed_jobs = html_jobs
+                    feed_jobs = feed["_items"]
                 else:
                     feed_response = bounded_get(client, feed["url"], str(careers.url))
                     feed_available = True
@@ -519,6 +531,13 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                         career_url=str(careers.url), endpoint=feed['url'], strategy=feed['strategy'],
                         available=False, error_code='SOURCE_UNAVAILABLE')
                 status = failure.status_code if isinstance(failure, PublicHTTPStatusError) else None
+                exact_gone_response = False
+                if (not feed.get("_inline") and isinstance(failure, PublicHTTPStatusError)
+                        and status in {404, 410} and failure.final_url
+                        and failure.redirect_count == 0):
+                    exact_gone_response = str(failure.final_url) == str(feed["url"])
+                if exact_gone_response:
+                    gone_feed_count += 1
                 recoverable_after_success = (first_feed_result is not None
                     and (not isinstance(failure, PublicFetchError)
                          or isinstance(failure, PublicHTTPStatusError) and 500 <= status < 600))
@@ -531,6 +550,17 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                                 'SOURCE_UNAVAILABLE')
                 feed_failures.append({"feed_index": feed_index, "strategy": feed['strategy'],
                                       "error_code": failure_code})
+                # Only after every advertised feed endpoint has returned a direct,
+                # same-URL 404/410 may the already-fetched HTML inventory be used.
+                # The list is iterated live so this single bounded fallback follows
+                # those higher-precedence attempts in the existing import path.
+                if (advertised_feed_count > 0 and feed_index == advertised_feed_count
+                        and gone_feed_count == advertised_feed_count and first_feed_result is None
+                        and not gone_feed_fallback_added):
+                    fallback = structured_html_fallback(after_advertised_feed=True)
+                    if fallback is not None:
+                        gone_feed_fallback_added = True
+                        feeds.append(fallback)
                 continue
             company_domain = normalize_domain(str(homepage.url)) or ""
             source_provider = ("rss" if feed["strategy"] == "RSS" else

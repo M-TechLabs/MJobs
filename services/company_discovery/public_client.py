@@ -48,10 +48,11 @@ class PublicFetchError(RuntimeError):
 class HTTPStatusError(PublicFetchError):
     """A bounded remote HTTP status with no response-body disclosure."""
 
-    def __init__(self, status_code: int, *, final_url=None, response_sha256=None):
+    def __init__(self, status_code: int, *, final_url=None, response_sha256=None, redirect_count=None):
         self.final_url = final_url
         self.response_sha256 = response_sha256
         self.status_code = int(status_code)
+        self.redirect_count = (redirect_count if type(redirect_count) is int and redirect_count >= 0 else None)
         code = "HTTP_STATUS_BLOCKED" if self.status_code in {401, 403, 429} else "HTTP_STATUS_ERROR"
         super().__init__(code)
 
@@ -478,12 +479,14 @@ class PublicCompanyClient:
             response = self._request_once(current, deadline)
             if 300 <= response.status_code < 400 and response.status_code not in {301, 302, 303, 307, 308}:
                 raise HTTPStatusError(response.status_code, final_url=str(response.url),
-                                      response_sha256=hashlib.sha256(response.content).hexdigest())
+                                      response_sha256=hashlib.sha256(response.content).hexdigest(),
+                                      redirect_count=len(history))
             if response.status_code not in {301, 302, 303, 307, 308}:
                 response.history = history
                 if response.status_code >= 400:
                     raise HTTPStatusError(response.status_code, final_url=str(response.url),
-                                      response_sha256=hashlib.sha256(response.content).hexdigest())
+                                      response_sha256=hashlib.sha256(response.content).hexdigest(),
+                                      redirect_count=len(history))
                 return response
             location = response.headers.get("location")
             if not location:

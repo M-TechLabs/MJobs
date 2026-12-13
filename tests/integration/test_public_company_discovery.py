@@ -45,6 +45,63 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
         self.store.engine.dispose()
         self.temp.cleanup()
 
+    def _run_structured_html_after_feed_status(self, feed_status, *, same_url_redirect=False):
+        suffix = str(feed_status)
+        domain = f'employer-{suffix}.example'
+        company_name = f'Example Systems {suffix}'
+        candidate = {'company_name': company_name, 'company_website': f'https://{domain}/',
+                     'reason': 'USER_ADDED_COMPANY'}
+        resolved = resolve_public_company(self.store, candidate)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                'id': resolved['company_id'], 'name': company_name, 'domain': '',
+            })
+        record_company_domain(self.store, resolved['company_id'], domain,
+                              'VERIFIED_EXISTING_DOMAIN', ['synthetic independent employer proof'])
+        posting = {
+            '@context': 'https://schema.org', '@type': 'JobPosting',
+            'identifier': {'@type': 'PropertyValue', 'value': f'role-{suffix}'},
+            'title': f'Python Engineer {suffix}',
+            'url': f'https://{domain}/roles/role-{suffix}',
+            'potentialAction': {'@type': 'ApplyAction',
+                                'target': f'https://{domain}/apply/role-{suffix}'},
+            'hiringOrganization': {'@type': 'Organization', 'name': company_name,
+                                   'url': f'https://{domain}/'},
+        }
+        pages = {
+            '/robots.txt': 'User-agent: *\nAllow: /',
+            '/': f'<html>{company_name}<a rel="careers" href="/careers">Careers</a></html>',
+            '/careers': ('<html><title>Careers</title><h1>Open jobs</h1>'
+                         '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+                         '<script type="application/ld+json">' + json.dumps(posting) + '</script></html>'),
+        }
+        seen = []
+        feed_requests = 0
+
+        def fetch(_client, url, _deadline):
+            nonlocal feed_requests
+            seen.append(url)
+            request = httpx.Request('GET', url)
+            if request.url.host != domain:
+                raise AssertionError('fixture request escaped verified employer origin')
+            if request.url.path == '/jobs.json':
+                feed_requests += 1
+                if same_url_redirect and feed_requests == 1:
+                    return httpx.Response(302, headers={'location': f'https://{domain}/jobs.json'},
+                                          request=request)
+                return httpx.Response(feed_status, request=request)
+            body = pages.get(request.url.path)
+            if body is None:
+                return httpx.Response(404, request=request)
+            return httpx.Response(200, text=body,
+                headers={'content-type': 'text/html; charset=utf-8'}, request=request)
+
+        queued = queue_company_discovery(self.store, candidate, 'USER_ADDED_COMPANY',
+                                         profile_id='fixture', public=True)
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', fetch):
+            result = execute_operation(queued['operation_id'])
+        return result, resolved, domain, seen
+
     def test_conflicting_feed_id_preflight_records_failure_without_partial_jobs(self):
         first = {'id': 'repeated', 'title': 'First title', 'url': 'https://employer.example/jobs/1'}
         pages = {
@@ -338,6 +395,53 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
         self.assertTrue(all(urlsplit(url).scheme == 'https' and
                             urlsplit(url).hostname == 'employer.example' for url in seen))
         self.assertFalse(any(urlsplit(url).path in {'/jobs/role-1', '/jobs/role-2'} for url in seen))
+
+    def test_structured_html_fallback_after_advertised_feed_404_or_410(self):
+        for status in (404, 410):
+            with self.subTest(feed_status=status):
+                result, resolved, domain, seen = self._run_structured_html_after_feed_status(status)
+                self.assertEqual(result['status'], 'COMPLETED', result)
+                with self.store.engine.connect() as connection:
+                    source = connection.execute(select(m.company_sources).where(
+                        m.company_sources.c.company_id == resolved['company_id'])).mappings().one()
+                    requisitions = set(connection.execute(select(m.jobs.c.requisition).where(
+                        m.jobs.c.company_id == resolved['company_id'])).scalars())
+                    routes = set(connection.execute(select(m.routes.c.url).where(
+                        m.routes.c.company_id == resolved['company_id'])).scalars())
+                self.assertEqual(source['provider'], 'structured_html')
+                self.assertEqual(source['collection_strategy'], 'PUBLIC_HTML')
+                self.assertEqual(source['endpoint'], source['career_url'])
+                self.assertEqual(requisitions, {f'role-{status}'})
+                self.assertEqual(routes, {f'https://{domain}/apply/role-{status}'})
+                self.assertEqual(seen.count(f'https://{domain}/jobs.json'), 1)
+                self.assertNotIn(f'https://{domain}/roles/role-{status}', seen)
+
+    def test_structured_html_does_not_bypass_forbidden_advertised_feed(self):
+        result, resolved, domain, seen = self._run_structured_html_after_feed_status(403)
+        self.assertNotEqual(result['status'], 'COMPLETED', result)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.company_sources.c.id).where(
+                m.company_sources.c.company_id == resolved['company_id'])).all(), [])
+            self.assertEqual(connection.execute(select(m.jobs.c.id).where(
+                m.jobs.c.company_id == resolved['company_id'])).all(), [])
+            self.assertEqual(connection.execute(select(m.routes.c.id).where(
+                m.routes.c.company_id == resolved['company_id'])).all(), [])
+        self.assertEqual(seen.count(f'https://{domain}/jobs.json'), 1)
+        self.assertNotIn(f'https://{domain}/roles/role-403', seen)
+
+    def test_structured_html_does_not_fallback_after_same_url_redirect_then_404(self):
+        result, resolved, domain, seen = self._run_structured_html_after_feed_status(
+            404, same_url_redirect=True)
+        self.assertNotEqual(result['status'], 'COMPLETED', result)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.company_sources.c.id).where(
+                m.company_sources.c.company_id == resolved['company_id'])).all(), [])
+            self.assertEqual(connection.execute(select(m.jobs.c.id).where(
+                m.jobs.c.company_id == resolved['company_id'])).all(), [])
+            self.assertEqual(connection.execute(select(m.routes.c.id).where(
+                m.routes.c.company_id == resolved['company_id'])).all(), [])
+        self.assertEqual(seen.count(f'https://{domain}/jobs.json'), 2)
+        self.assertNotIn(f'https://{domain}/roles/role-404', seen)
 
     def test_structured_html_rejects_detail_only_posting_without_application_route(self):
         candidate = dict(self.candidate, reason='USER_ADDED_COMPANY')
