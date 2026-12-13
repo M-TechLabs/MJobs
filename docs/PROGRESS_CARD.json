@@ -2,11 +2,11 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 205,
-    "partial": 81,
-    "not_run": 80,
+    "pass": 214,
+    "partial": 82,
+    "not_run": 70,
     "total": 366,
-    "accepted_percent": 56.0,
+    "accepted_percent": 58.5,
     "as_of": "2026-12-13T06:30:33Z"
   },
   "reference": {
@@ -17,6 +17,6 @@
     "accepted_percent": 37.3,
     "as_of": "2026-12-13T05:05:15Z"
   },
-  "milestone": "20261213-mj-req-063-d03-d11-detection-acceptance",
+  "milestone": "20261213-mj-req-063-d12-d21-detection-acceptance",
   "release_readiness": "UNKNOWN"
 }

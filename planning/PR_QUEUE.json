@@ -4293,10 +4293,12 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
+      "status": "MERGED",
       "branch": "codex/mj-pr-107-mj-req-063-d12-ats-detection-adapter-icims",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Source landed at 12350c4ba56a6457f6fdf387996d36215b4c1a4d. Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
+      "pr": 1267,
+      "evidence": "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
     },
     {
       "id": "MJ-PR-108",
@@ -4309,10 +4311,12 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
+      "status": "MERGED",
       "branch": "codex/mj-pr-108-mj-req-063-d13-ats-detection-adapter-oracle-taleo",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Source landed at 12350c4ba56a6457f6fdf387996d36215b4c1a4d. Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
+      "pr": 1267,
+      "evidence": "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
     },
     {
       "id": "MJ-PR-109",
@@ -4325,10 +4329,12 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
+      "status": "MERGED",
       "branch": "codex/mj-pr-109-mj-req-063-d14-ats-detection-adapter-successfactors",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Source landed at 12350c4ba56a6457f6fdf387996d36215b4c1a4d. Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
+      "pr": 1267,
+      "evidence": "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
     },
     {
       "id": "MJ-PR-110",
@@ -4341,10 +4347,12 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
+      "status": "MERGED",
       "branch": "codex/mj-pr-110-mj-req-063-d15-ats-detection-adapter-dayforce",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Source landed at 12350c4ba56a6457f6fdf387996d36215b4c1a4d. Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
+      "pr": 1267,
+      "evidence": "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
     },
     {
       "id": "MJ-PR-111",
@@ -4357,10 +4365,12 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
+      "status": "MERGED",
       "branch": "codex/mj-pr-111-mj-req-063-d16-ats-detection-adapter-adp-recruiting",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Source landed at 12350c4ba56a6457f6fdf387996d36215b4c1a4d. Detection-only declaration and deterministic fixtures verified on protected PR #1267. The bounded public read returned HTTP 403 and produced no live detector result. Acceptance remains PARTIAL.",
+      "pr": 1267,
+      "evidence": "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
     },
     {
       "id": "MJ-PR-112",
@@ -4373,10 +4383,12 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
+      "status": "MERGED",
       "branch": "codex/mj-pr-112-mj-req-063-d17-ats-detection-adapter-jazzhr",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Source landed at 12350c4ba56a6457f6fdf387996d36215b4c1a4d. Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
+      "pr": 1267,
+      "evidence": "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
     },
     {
       "id": "MJ-PR-113",
@@ -4389,10 +4401,12 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
+      "status": "MERGED",
       "branch": "codex/mj-pr-113-mj-req-063-d18-ats-detection-adapter-applicantpro",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Source landed at 12350c4ba56a6457f6fdf387996d36215b4c1a4d. Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
+      "pr": 1267,
+      "evidence": "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
     },
     {
       "id": "MJ-PR-114",
@@ -4405,10 +4419,12 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
+      "status": "MERGED",
       "branch": "codex/mj-pr-114-mj-req-063-d19-ats-detection-adapter-ukg",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Source landed at 12350c4ba56a6457f6fdf387996d36215b4c1a4d. Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
+      "pr": 1267,
+      "evidence": "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
     },
     {
       "id": "MJ-PR-115",
@@ -4421,10 +4437,12 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
+      "status": "MERGED",
       "branch": "codex/mj-pr-115-mj-req-063-d20-ats-detection-adapter-paycom",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Source landed at 12350c4ba56a6457f6fdf387996d36215b4c1a4d. Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
+      "pr": 1267,
+      "evidence": "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
     },
     {
       "id": "MJ-PR-116",
@@ -4437,10 +4455,12 @@
       "depends_on": [
         "MJ-PR-018"
       ],
-      "status": "QUEUED",
+      "status": "MERGED",
       "branch": "codex/mj-pr-116-mj-req-063-d21-ats-detection-adapter-paylocity",
       "draft_until_verified": true,
-      "notes": "Independent provider PR. Declare only capabilities actually verified."
+      "notes": "Source landed at 12350c4ba56a6457f6fdf387996d36215b4c1a4d. Detection-only declaration, deterministic contract and a bounded public hostname match verified. Exact PR #1267 candidate and protected main receipt are in the linked evidence.",
+      "pr": 1267,
+      "evidence": "docs/evidence/2026-12-13-ats-d12-d21-detection-acceptance.json"
     },
     {
       "id": "MJ-PR-117",
