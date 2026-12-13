@@ -390,6 +390,7 @@ source_candidates = table(
     Column("collection_enabled", Boolean, nullable=False, server_default=false()),
     Column("review_reason", String(1000)),
     Column("integration_issue", Integer),
+    Column("integration_observation_id", ForeignKey("source_quality_observations.id")),
     constraints=(
         UniqueConstraint("profile_id", "domain", name="uq_source_candidate_profile_domain"),
         CheckConstraint("site_type IN ('JOB_BOARD', 'EMPLOYER', 'ATS', 'UNKNOWN')",
@@ -400,6 +401,8 @@ source_candidates = table(
 )
 Index("ix_source_candidates_profile_state", source_candidates.c.profile_id,
       source_candidates.c.state, source_candidates.c.last_seen_at)
+Index("ix_source_candidates_integration_observation_id",
+      source_candidates.c.integration_observation_id)
 source_candidate_observations = table(
     "source_candidate_observations",
     Column("candidate_id", ForeignKey("source_candidates.id", ondelete="CASCADE"), nullable=False),
@@ -442,6 +445,7 @@ source_candidate_reviews = table(
     Column("capabilities_limits_note", String(1000), nullable=False),
     Column("expected_value_maintenance_note", String(1000), nullable=False),
     Column("integration_issue", Integer),
+    Column("integration_observation_id", ForeignKey("source_quality_observations.id")),
     Column("reviewed_at", String(64), nullable=False),
     constraints=(CheckConstraint("state IN ('NEEDS_REVIEW', 'INTEGRATION_QUEUED', 'INTEGRATED', 'BLOCKED', 'REJECTED')",
                                  name="ck_source_candidate_review_state"),
@@ -452,6 +456,8 @@ source_candidate_reviews = table(
 )
 Index("ix_source_candidate_reviews_candidate_time", source_candidate_reviews.c.candidate_id,
       source_candidate_reviews.c.reviewed_at)
+Index("ix_source_candidate_reviews_integration_observation_id",
+      source_candidate_reviews.c.integration_observation_id)
 company_discovery_requests = table(
     "company_discovery_requests",
     Column("company_id", ForeignKey("companies.id"), nullable=False),

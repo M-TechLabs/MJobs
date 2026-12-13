@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from contextlib import nullcontext
+from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -33,6 +34,14 @@ _MAX_SITEMAP_FETCHES = 5
 _MAX_CHILD_SITEMAPS = 3
 _MAX_SITEMAP_CAREER_PAGES = 10
 _MAX_LINKED_CAREER_PAGES = 5
+
+
+@dataclass(frozen=True)
+class MonitoredOperationContext:
+    """Explicit worker-supplied context for an authorized monitored rediscovery."""
+
+    operation_id: str
+    monitoring_revision: int
 _JOB_CONTEXT = re.compile(r"\b(?:careers?|jobs?|openings?|vacancies|employment)\b", re.IGNORECASE)
 
 
@@ -167,7 +176,8 @@ def _search_provenance(candidate, provider, selected, rejected, attempted=False)
 
 
 def discover_company_source(store, candidate, client, check=None, search_provider=None,
-                            profile_id=None, profile_version=None, preserve_source_id=None, enrollment_guard=None):
+                            profile_id=None, profile_version=None, preserve_source_id=None, enrollment_guard=None,
+                            monitored_operation: MonitoredOperationContext | None = None):
     """Resolve one employer, prove its careers/ATS source, enroll, and enumerate immediately."""
     check = check or (lambda: None)
     fixture = bool(getattr(client, "fixture_only", False))
@@ -410,16 +420,75 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             source_tenant = resolved["company_id"]
             if preserve_source_id:
                 from services.company_discovery.sources import _url
+                normalized_endpoint = _url(feed['url'], 'ENDPOINT')
+                normalized_careers_url = _url(str(careers.url), 'CAREER_URL')
                 with store.engine.begin() as connection:
+                    if not fixture:
+                        if connection.dialect.name == "sqlite":
+                            connection.exec_driver_sql("BEGIN IMMEDIATE")
+                        if enrollment_guard:
+                            enrollment_guard(connection)
+                        if not identity_confirmation:
+                            fresh = resolve_public_company(store, candidate, connection=connection, lock_verified=True)
+                            if fresh["company_id"] != resolved["company_id"]:
+                                raise PublicFetchError("COMPANY_IDENTITY_CHANGED")
+                            resolved = fresh
+                            source_tenant = resolved["company_id"]
                     previous = connection.execute(select(m.company_sources).where(
                         m.company_sources.c.id == preserve_source_id)).mappings().one()
+                    verified_monitored_op = None
+                    if monitored_operation is not None:
+                        if (not isinstance(monitored_operation, MonitoredOperationContext)
+                                or enrollment_guard is None
+                                or type(monitored_operation.monitoring_revision) is not int):
+                            raise PublicFetchError("MONITOR_OPERATION_SUPERSEDED")
+                        monitor_row = connection.execute(select(m.company_source_monitoring).where(
+                            m.company_source_monitoring.c.source_id == preserve_source_id)).mappings().one_or_none()
+                        op_row = connection.execute(select(m.operations).where(
+                            m.operations.c.id == monitored_operation.operation_id)).mappings().one_or_none()
+                        if (monitor_row is None
+                                or monitor_row["rediscovery_operation_id"] != monitored_operation.operation_id
+                                or monitor_row["revision"] != monitored_operation.monitoring_revision
+                                or op_row is None
+                                or op_row["state"] != "RUNNING"
+                                or op_row["entity_id"] != previous["company_id"]):
+                            raise PublicFetchError("MONITOR_OPERATION_SUPERSEDED")
+                        verified_monitored_op = monitored_operation
                     changed = (previous['company_id'] != resolved['company_id'] or previous['provider'] != source_provider
-                        or previous['tenant'] != source_tenant or previous['endpoint'] != _url(feed['url'], 'ENDPOINT')
-                        or previous['career_url'] != _url(str(careers.url), 'CAREER_URL'))
+                        or previous['tenant'] != source_tenant or previous['endpoint'] != normalized_endpoint
+                        or previous['career_url'] != normalized_careers_url)
                     if changed:
-                        store._audit(connection, previous['id'], 'COMPANY_SOURCE_MIGRATION_REVIEW',
-                            dict(company_source_id=previous['id'], provider=source_provider, tenant=source_tenant,
-                                 endpoint=feed['url'], careers_url=str(careers.url)))
+                        resolution_evidence = list(resolved.get('evidence') or ())
+                        verified_domain_match = 'VERIFIED_DOMAIN_MATCH' in resolution_evidence
+                        identity_authorization = (
+                            identity_confirmation.get('authorization') if identity_confirmation
+                            else 'VERIFIED_DOMAIN_MATCH' if verified_domain_match else None
+                        )
+                        review_payload = dict(
+                            company_source_id=previous['id'],
+                            provider=source_provider,
+                            tenant=source_tenant,
+                            endpoint=normalized_endpoint,
+                            careers_url=normalized_careers_url,
+                            previous_company_id=previous['company_id'],
+                            previous_provider=previous['provider'],
+                            previous_tenant=previous['tenant'],
+                            previous_collection_strategy=previous['collection_strategy'],
+                            previous_career_url=previous['career_url'],
+                            previous_endpoint=previous['endpoint'],
+                            proposed_company_id=resolved['company_id'],
+                            proposed_collection_strategy=feed['strategy'],
+                            resolution_evidence=resolution_evidence,
+                            resolution_domain=resolved.get('domain') or '',
+                            verified_domain_match=verified_domain_match,
+                            identity_authorization=identity_authorization,
+                        )
+                        if verified_monitored_op is not None:
+                            review_payload['monitoring_operation_id'] = verified_monitored_op.operation_id
+                            review_payload['monitoring_revision'] = verified_monitored_op.monitoring_revision
+                        if identity_confirmation and identity_confirmation.get('request_id'):
+                            review_payload['discovery_request_id'] = identity_confirmation['request_id']
+                        store._audit(connection, previous['id'], 'COMPANY_SOURCE_MIGRATION_REVIEW', review_payload)
                 if changed:
                     raise PublicFetchError('COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED')
             timestamp = now()
