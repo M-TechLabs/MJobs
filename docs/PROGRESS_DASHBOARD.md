@@ -7,8 +7,8 @@ Original requirements: **242 PASS / 69 PARTIAL / 55 NOT_RUN** (366 total; 66.1% 
 Additional reference gaps: **25 PASS / 5 PARTIAL / 29 NOT_RUN** (59 total; 42.4% fully accepted).
 Full-spec release readiness: **UNKNOWN** (separate from local slice tests).
 
-Original matrix as of: `2026-12-13T13:48:03Z`. Reference matrix as of: `2026-12-13T10:13:10Z`.
-Latest recorded implementation milestone: `Verified configured-source worker progress through Activity events`.
+Original matrix as of: `2026-12-13T13:52:42Z`. Reference matrix as of: `2026-12-13T10:13:10Z`.
+Latest recorded implementation milestone: `Verified the controlled Lever application adapter flow`.
 
 PASS requires evidence for the whole acceptance contract of that ID. PARTIAL is not a percentage. NOT_RUN does not necessarily mean no code exists. Local PASS is not hosted CI or full release acceptance.
 
