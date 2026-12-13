@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-13T08:13:18Z",
+  "generated_at": "2026-12-13T10:13:10Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -363,8 +363,10 @@
       "evidence": []
     },
     "MJ-REF-056": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-ref-056-application-priority.json"
+      ]
     },
     "MJ-REF-057": {
       "result": "NOT_RUN",

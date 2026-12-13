@@ -10,13 +10,13 @@
     "as_of": "2026-12-13T09:56:14Z"
   },
   "reference": {
-    "pass": 24,
+    "pass": 25,
     "partial": 5,
-    "not_run": 30,
+    "not_run": 29,
     "total": 59,
-    "accepted_percent": 40.7,
-    "as_of": "2026-12-13T08:13:18Z"
+    "accepted_percent": 42.4,
+    "as_of": "2026-12-13T10:13:10Z"
   },
-  "milestone": "Protected #1294 verifies configured-source search history, measured duplicates and mounted Activity readback.",
+  "milestone": "Protected #1297 verifies observed job freshness and application priority, with bounded routes, profile-scoped ranking and local Chromium.",
   "release_readiness": "UNKNOWN"
 }
