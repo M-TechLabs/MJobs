@@ -1,0 +1,88 @@
+{
+  "evidence_type": "protected_local_acceptance",
+  "reference_gap_id": "MJ-REF-036",
+  "issue": "https://github.com/MulattoTech/MJobs/issues/406",
+  "tested_revision": {
+    "protected_merge": "b9cf685df9ce33705891142d1209a39f19402e32",
+    "candidate": "42f5988981dddbfcf2ec2f1fc508b7f0aa0f9250",
+    "tree": "40eb03c3a5af90453473a24b2516b83414e8b6bc",
+    "protected_merge_equals_candidate_tree": true
+  },
+  "acceptance": [
+    {
+      "criterion": "C1: Define a versioned source-metadata extension object alongside raw payload and canonical fields.",
+      "status": "PASS",
+      "evidence": "services/normalization/source_metadata.py defines schema_version=1, source identity, extensions, status and omission envelope. services/normalization/jobs.py exposes it on raw posting views separately from raw_structured_payload; canonical fields remain in canonical_job_view.",
+      "tests": [
+        "tests/unit/test_source_metadata.py::SourceMetadataTests::test_raw_read_view_preserves_original_payload_and_urls",
+        "tests/integration/test_job_source_metadata.py::JobSourceMetadataTests::test_reopen_job_detail_and_export_preserve_unknown_metadata_and_source_identity"
+      ]
+    },
+    {
+      "criterion": "C2: Each promoted canonical field retains source/provenance/confidence.",
+      "status": "PASS",
+      "evidence": "The field provenance record is versioned and bound to selected durable candidate evidence. Assertions cover field-level source, endpoint, provider, source authority UNKNOWN, and confidence null; forged caller provenance is not trusted. UNKNOWN/null are preserved rather than upgraded.",
+      "tests": [
+        "tests/integration/test_canonical_field_provenance.py::CanonicalFieldProvenanceTests::test_import_binds_promoted_fields_to_durable_candidate_and_snapshot",
+        "tests/integration/test_canonical_field_provenance.py::CanonicalFieldProvenanceTests::test_source_claims_are_stripped_at_capture_and_from_legacy_candidates"
+      ]
+    },
+    {
+      "criterion": "C3: UI/API can expose selected metadata without coupling core logic to one source.",
+      "status": "PASS",
+      "evidence": "Literal issue allows UI/API; the mounted API exposes per-posting source_metadata envelope and a profile-scoped JSON export. No rendered UI claim is made. Generic projection accepts unknown source keys without adapter-specific schema changes.",
+      "tests": [
+        "tests/integration/test_job_source_metadata.py::JobSourceMetadataTests::test_reopen_job_detail_and_export_preserve_unknown_metadata_and_source_identity",
+        "tests/unit/test_source_metadata.py::SourceMetadataTests::test_unknown_nested_json_is_detached_and_round_trippable"
+      ]
+    },
+    {
+      "criterion": "C4: Unknown metadata remains round-trippable through storage/export.",
+      "status": "PASS",
+      "evidence": "Structurally valid, privacy-eligible, in-bounds unknown extension JSON is retained through durable storage, reopened job detail and sanitized export. Two source fixtures exercise the provider-neutral contract. Explicit omissions and whole-value rejection protect private-keyed values, unsafe URLs, invalid data and data outside the documented bounds; raw source snapshots retain their separate storage boundary.",
+      "tests": [
+        "tests/unit/test_source_metadata.py::SourceMetadataTests::test_unknown_nested_json_is_detached_and_round_trippable",
+        "tests/unit/test_source_metadata.py::SourceMetadataTests::test_private_nested_keys_and_unsafe_urls_have_explicit_omissions",
+        "tests/unit/test_source_metadata.py::SourceMetadataTests::test_invalid_metadata_is_unavailable_without_a_partial_prefix",
+        "tests/integration/test_job_source_metadata.py::JobSourceMetadataTests::test_reopen_job_detail_and_export_preserve_unknown_metadata_and_source_identity",
+        "tests/integration/test_job_source_metadata.py::JobSourceMetadataTests::test_nested_private_data_and_embedded_capability_links_are_omitted_explicitly"
+      ]
+    },
+    {
+      "criterion": "C5: Tests prove one source can add fields without schema/code changes in unrelated adapters.",
+      "status": "PASS",
+      "evidence": "Feed ingestion test supplies source-specific future_metadata with a new rating and nested future_detail; durable posting/API/export projection handles unknown keys generically. Existing provider adapters are not changed for this metadata extension.",
+      "tests": [
+        "tests/integration/test_canonical_field_provenance.py::CanonicalFieldProvenanceTests::test_import_binds_promoted_fields_to_durable_candidate_and_snapshot",
+        "tests/integration/test_job_source_metadata.py::JobSourceMetadataTests::test_reopen_job_detail_and_export_preserve_unknown_metadata_and_source_identity"
+      ]
+    }
+  ],
+  "execution": {
+    "command": "python -B -m pytest -p no:cacheprovider -q tests/integration/test_canonical_field_provenance.py tests/integration/test_job_source_metadata.py tests/unit/test_source_metadata.py",
+    "result_at_both_heads": "31 tests, 51 subtests, 0 failures, 0 skips",
+    "protected_junit_sha256": "875BA39EB34F886B20B0FFDC7F81CCDCE3EE0D109506E493371E3616B1F6969A",
+    "scope_note": "Protected mounted SQLite and unit execution. Browser UI, provider execution and PostgreSQL were NOT_RUN."
+  },
+  "source_hashes": {
+    "services/normalization/source_metadata.py": "19FBECFF4875FD13FEB7431B934D85651F4AB2F800C450BB4144C406F15D459D",
+    "services/normalization/jobs.py": "4C07877B45BF6FD68F0D67FA90035856C84F97087C1E51C5904CB142B80FA2C0",
+    "tests/integration/test_canonical_field_provenance.py": "632884AED036A68B4CCC2A3B628E525060F80C2BFDADDA32750A2A17F78BAFD9",
+    "tests/integration/test_job_source_metadata.py": "D95E3AA723AA3A067D6FD5318BC5F36509EBE3A60DA7FB8F384DA92BD4D01A4C",
+    "tests/unit/test_source_metadata.py": "5697C5CB2AC459B4492FF7658BFCCC5449B18081B9DFE750C55F97B9C27D6F48"
+  },
+  "limits": {
+    "raw_snapshots": "Raw provider payload remains stored and is exposed as raw/raw_structured_payload on the posting read view; this is not a claim that private raw payload belongs in sanitized export.",
+    "projection": "Limits are bounded by depth, nodes, collection size, key/string bytes and total encoded bytes. Private-key matches and unsafe URLs are omitted with PARTIAL reason/counts; invalid/oversized structure yields UNAVAILABLE without a truncated prefix.",
+    "confidence": "UNKNOWN source authority and null confidence remain unknown; no confidence inference or source-claim verification is established.",
+    "not_run": [
+      "Rendered browser UI",
+      "PostgreSQL/browser/hosted checks",
+      "runtime checks outside the supplied focused test execution"
+    ]
+  },
+  "recorded_at_utc": "2026-12-13T08:13:18Z",
+  "result": "PASS",
+  "prior_evidence": "docs/evidence/2026-12-13-mj-ref-036-source-metadata-protected.json",
+  "literal_review": "A non-author review reconciled this criterion against the authored issue's privacy and least-privilege requirements. Mounted API evidence meets the issue's UI/API clause. The source tests prove unknown eligible metadata without requiring unrelated adapter or schema changes."
+}

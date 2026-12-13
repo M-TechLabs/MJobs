@@ -10,13 +10,13 @@
     "as_of": "2026-12-13T07:58:56Z"
   },
   "reference": {
-    "pass": 22,
-    "partial": 6,
-    "not_run": 31,
+    "pass": 24,
+    "partial": 5,
+    "not_run": 30,
     "total": 59,
-    "accepted_percent": 37.3,
-    "as_of": "2026-12-13T07:58:56Z"
+    "accepted_percent": 40.7,
+    "as_of": "2026-12-13T08:13:18Z"
   },
-  "milestone": "20261213-protected-source-quality-review-ux",
+  "milestone": "20261213-mj-ref-012-036-protected-acceptance",
   "release_readiness": "UNKNOWN"
 }
