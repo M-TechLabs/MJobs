@@ -4,6 +4,7 @@ from pathlib import Path
 import time
 
 from sqlalchemy import and_, or_, select, update
+from sqlalchemy.exc import DBAPIError
 
 from packages.domain.operation_errors import ai_operation_error_category, operation_error_category
 from packages.domain.operation_mode import operation_mode_from_env
@@ -50,6 +51,7 @@ from services.ai.structured_output import StructuredOutputError
 from services.discovery.search_history import record_search_history
 from services.discovery.search_history_events import build_search_history_record
 from services.discovery.search_profiles import FixtureSearchUnavailable
+from services.operations.progress import record_running_operation_progress
 from workers.operations import (
     claim, check_cancelled, check_source_transport_cancelled, company_refresh_saved, dry_run_saved,
     register_operation_cancellation, unregister_operation_cancellation,
@@ -357,6 +359,21 @@ def execute_operation(operation_id, *, registry_module=None,
                             raise FixtureOperationDisabled()
                         collection_options["native_posting_id"] = params["native_posting_id"]
                     collection_started_at = time.monotonic()
+                    try:
+                        progress_recorded = record_running_operation_progress(
+                            store, operation_id,
+                            attempt_count=operation["attempt_count"],
+                            current_step="FETCHING_POSTINGS",
+                            progress=max(1, operation.get("progress") or 0))
+                    except DBAPIError:
+                        # Progress is optional. The transaction has rolled back;
+                        # only the durable authority check can decide whether
+                        # this worker may continue to its collector.
+                        progress_recorded = False
+                    if not progress_recorded:
+                        # This marker is ancillary. A declined monotonic update
+                        # does not revoke a still-current worker's authority.
+                        check_cancelled(store, operation_id, operation["attempt_count"])
                     collection_result = collect_source(
                         store, params["source_id"], primary, check=check,
                         profile_version=params.get("profile_version"),

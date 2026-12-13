@@ -2,15 +2,18 @@
 from copy import deepcopy
 import asyncio
 import json
+from datetime import datetime, timedelta
+import os
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import update
-from sqlalchemy import event
+from sqlalchemy import event, select, update
+from sqlalchemy.exc import DBAPIError
 
 from apps.api.main import create_app
 from apps.api.operation_progress import _read_profile_progress, create_operation_progress_router
@@ -19,10 +22,13 @@ from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
 from packages.persistence import models as m
 from services.discovery.pipeline import discover
+from services.discovery.sources.collect import configure_source
 from services.documents.generate import prepare
-from services.operations.progress import record_operation_progress
+from services.operations.progress import record_operation_progress, record_running_operation_progress
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
+from workers.operations import check_cancelled, claim
+from workers.tasks import execute_operation
 
 
 class PersistentOperationProgressApiTests(unittest.TestCase):
@@ -264,6 +270,174 @@ class PersistentOperationProgressApiTests(unittest.TestCase):
         updated_payload = json.loads(updated.removeprefix("data: ").strip())
         self.assertEqual(updated_payload["operations"][0]["current_step"], "SCORE_MATCHES")
         self.assertEqual(updated_payload["operations"][0]["progress"], 72)
+
+    def test_configured_source_worker_progress_is_visible_before_collection(self):
+        source_id = configure_source(self.store, "progress-fixture", provider="greenhouse")
+        operation_id = enqueue_operation(
+            self.store, "DISCOVER", "fixture",
+            {"source_id": source_id, "profile_ids": ["fixture"]},
+        )
+        collector_entered = threading.Event()
+        release_collector = threading.Event()
+        worker_result = []
+
+        def controlled_collection(*_args, **_kwargs):
+            collector_entered.set()
+            if not release_collector.wait(10):
+                raise AssertionError("fixture collector release timed out")
+            return {}
+
+        environment = {
+            "MJOBS_DATABASE_URL": self.database_url,
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_OUTPUT_DIR": str(self.root / "outputs"),
+        }
+        worker = threading.Thread(
+            target=lambda: worker_result.append(execute_operation(operation_id)),
+            name="mjobs-fixture-discovery-progress",
+            daemon=True,
+        )
+        try:
+            with patch.dict(os.environ, environment), patch(
+                    "workers.tasks.collect_source", side_effect=controlled_collection):
+                worker.start()
+                self.assertTrue(collector_entered.wait(5), "worker did not enter controlled collector")
+                rows = self._read("fixture")
+                progress = next(row for row in rows if row["operation_id"] == operation_id)
+                self.assertEqual(progress["state"], "RUNNING")
+                self.assertEqual(progress["current_step"], "FETCHING_POSTINGS")
+                self.assertEqual(progress["progress"], 1)
+                self.assertNotIn("source_url", progress)
+                self.assertNotIn("params", progress)
+        finally:
+            release_collector.set()
+            worker.join(timeout=10)
+        self.assertFalse(worker.is_alive(), "fixture discovery worker did not finish")
+        self.assertEqual(worker_result[0]["status"], "COMPLETED")
+        terminal = next(row for row in self._read("fixture")
+                        if row["operation_id"] == operation_id)
+        self.assertEqual(terminal["state"], "COMPLETED")
+
+    def test_worker_progress_rejects_stale_attempt_atomically(self):
+        operation_id = self._operation("fixture", "stale-attempt-progress")
+        running = claim(self.store, operation_id)
+        self.assertIsNotNone(running)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation_id,
+            ).values(attempt_count=running["attempt_count"] + 1))
+
+        self.assertFalse(record_running_operation_progress(
+            self.store, operation_id,
+            attempt_count=running["attempt_count"],
+            current_step="FETCHING_POSTINGS", progress=1,
+        ))
+        row = next(item for item in self._read("fixture")
+                   if item["operation_id"] == operation_id)
+        self.assertEqual(row["state"], "RUNNING")
+        self.assertEqual(row["current_step"], "PREPARING")
+        self.assertEqual(row["progress"], 1)
+
+    def test_contended_optional_progress_does_not_dead_letter_discovery(self):
+        source_id = configure_source(self.store, "contended-progress-fixture", provider="greenhouse")
+        operation_id = enqueue_operation(
+            self.store, "DISCOVER", "fixture",
+            {"source_id": source_id, "profile_ids": ["fixture"]},
+        )
+        collector_entered = threading.Event()
+        release_collector = threading.Event()
+        worker_result = []
+
+        def controlled_collection(*_args, **_kwargs):
+            collector_entered.set()
+            if not release_collector.wait(10):
+                raise AssertionError("fixture collector release timed out")
+            return {}
+
+        environment = {
+            "MJOBS_DATABASE_URL": self.database_url,
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_OUTPUT_DIR": str(self.root / "outputs"),
+        }
+        worker = threading.Thread(
+            target=lambda: worker_result.append(execute_operation(operation_id)),
+            name="mjobs-fixture-discovery-contended-progress",
+            daemon=True,
+        )
+        contention = DBAPIError("UPDATE worker_operations", {}, RuntimeError("synthetic lock timeout"))
+        try:
+            with patch.dict(os.environ, environment), patch(
+                    "workers.tasks.collect_source", side_effect=controlled_collection), patch(
+                    "workers.tasks.record_running_operation_progress", side_effect=contention):
+                worker.start()
+                self.assertTrue(collector_entered.wait(5), "worker did not reach controlled collector")
+                progress = next(row for row in self._read("fixture")
+                                if row["operation_id"] == operation_id)
+                self.assertEqual(progress["state"], "RUNNING")
+                self.assertEqual(progress["current_step"], "PREPARING")
+        finally:
+            release_collector.set()
+            worker.join(timeout=10)
+        self.assertFalse(worker.is_alive(), "fixture discovery worker did not finish")
+        self.assertEqual(worker_result[0]["status"], "COMPLETED")
+        terminal = next(row for row in self._read("fixture")
+                        if row["operation_id"] == operation_id)
+        self.assertEqual(terminal["state"], "COMPLETED")
+
+    def test_declined_older_progress_keeps_current_attempt_authorized(self):
+        operation_id = self._operation("fixture", "advanced-progress")
+        running = claim(self.store, operation_id)
+        self.assertIsNotNone(running)
+        self.assertTrue(record_running_operation_progress(
+            self.store, operation_id,
+            attempt_count=running["attempt_count"],
+            current_step="FETCHING_POSTINGS", progress=2,
+        ))
+
+        self.assertFalse(record_running_operation_progress(
+            self.store, operation_id,
+            attempt_count=running["attempt_count"],
+            current_step="FETCHING_POSTINGS", progress=1,
+        ))
+        check_cancelled(self.store, operation_id, running["attempt_count"])
+        row = next(item for item in self._read("fixture")
+                   if item["operation_id"] == operation_id)
+        self.assertEqual(row["current_step"], "FETCHING_POSTINGS")
+        self.assertEqual(row["progress"], 2)
+
+    def test_worker_progress_checks_lease_after_row_serialization(self):
+        operation_id = self._operation("fixture", "expired-transaction-progress")
+        running = claim(self.store, operation_id)
+        self.assertIsNotNone(running)
+        with self.store.engine.connect() as connection:
+            lease = connection.execute(select(m.operations.c.lease_expires_at).where(
+                m.operations.c.id == operation_id)).scalar_one()
+        transaction_time = (datetime.fromisoformat(lease) + timedelta(seconds=1)).isoformat()
+        lock_read_completed = threading.Event()
+
+        def observe_locked_row(_connection, _cursor, statement, _parameters, _context, _many):
+            normalized = statement.lower()
+            if normalized.lstrip().startswith("select") and "from worker_operations" in normalized:
+                lock_read_completed.set()
+
+        def transaction_now():
+            self.assertTrue(lock_read_completed.is_set(), "clock sampled before row lock completed")
+            return transaction_time
+
+        event.listen(self.store.engine, "after_cursor_execute", observe_locked_row)
+        try:
+            with patch("services.operations.progress.now", side_effect=transaction_now):
+                self.assertFalse(record_running_operation_progress(
+                    self.store, operation_id,
+                    attempt_count=running["attempt_count"],
+                    current_step="FETCHING_POSTINGS", progress=1,
+                ))
+        finally:
+            event.remove(self.store.engine, "after_cursor_execute", observe_locked_row)
+        row = next(item for item in self._read("fixture")
+                   if item["operation_id"] == operation_id)
+        self.assertEqual(row["state"], "RUNNING")
+        self.assertEqual(row["current_step"], "PREPARING")
 
     def test_profile_progress_snapshot_reads_operation_rows_in_one_query(self):
         self._operation("fixture", "first")
