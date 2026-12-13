@@ -2,9 +2,14 @@
 from __future__ import annotations
 
 import multiprocessing
+import os
+from pathlib import Path
+import shutil
+import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from services.ai.shared_admission import (
     AdmissionLimitScope, SharedAdmissionRejected, SharedAdmissionUnavailableError,
@@ -13,6 +18,10 @@ from services.ai.telemetry import (
     AIAdmissionCancelledError, AIConcurrencyLimitError, AIRequestRateLimitError,
     AISharedAdmissionUnavailableError, LLMTelemetryEngine,
 )
+import services.ai.telemetry as telemetry
+from services.ai.shared_admission_store import SQLAlchemySharedAdmissionAuthority, _rates
+from packages.persistence.store import Store
+from sqlalchemy import select
 
 
 class FakeSharedAuthority:
@@ -164,6 +173,167 @@ def _contend_shared_slot(authority, entered, results):
 
 
 class SharedAdmissionTests(unittest.TestCase):
+    def setUp(self):
+        self._default_engine = telemetry._DEFAULT_ENGINE
+        self._engines = []
+        telemetry._DEFAULT_ENGINE = None
+        self.addCleanup(self._restore_default)
+
+    def _tempdir(self):
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory)
+        return directory
+
+    def _restore_default(self):
+        telemetry._DEFAULT_ENGINE = self._default_engine
+
+    def _track_engine(self, engine):
+        self._engines.append(engine)
+        if engine.shared_admission is not None:
+            self.addCleanup(engine.shared_admission.engine.dispose)
+        return engine
+
+    def test_default_configuration_stays_process_local_without_database_open(self):
+        with patch.dict(os.environ, {"MJOBS_DATABASE_URL": "not a database URL"}, clear=True):
+            engine = telemetry.get_default_telemetry_engine()
+            self.assertIsNone(engine.shared_admission)
+            self.assertFalse(engine.shared_admission_required)
+            with engine.acquire_slot("openai-compatible"):
+                pass
+
+    def test_shared_admission_validates_only_durable_database_bindings(self):
+        telemetry._validate_shared_admission_database_url("sqlite+pysqlite:///admission.db")
+        telemetry._validate_shared_admission_database_url("postgresql+psycopg://user:secret@db.example/mjobs")
+        for url in ("sqlite:///:memory:", "mysql://db.example/mjobs", "postgresql://db.example/"):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                telemetry._validate_shared_admission_database_url(url)
+
+    def test_explicit_default_engines_share_file_database_concurrency_and_rate(self):
+        directory = self._tempdir()
+        with patch.dict(os.environ, {
+            "MJOBS_AI_SHARED_ADMISSION_REQUIRED": "true",
+            "MJOBS_DATABASE_URL": "sqlite:///unused.db",
+            "MJOBS_AI_RATE_LIMIT_GLOBAL": "2",
+            "MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE": "1",
+            "MJOBS_AI_RATE_WINDOW_SECONDS": "30",
+        }, clear=True):
+            # The schema exists before default engine construction. Each engine
+            # owns a distinct pool while the ledger is common to both.
+            url = "sqlite:///" + str(Path(directory) / "admission.sqlite3")
+            equivalent_url = "sqlite+pysqlite:///" + str(Path(directory) / "admission.sqlite3")
+            os.environ["MJOBS_DATABASE_URL"] = url
+            schema_store = Store(url)
+            SQLAlchemySharedAdmissionAuthority.create_test_schema(schema_store.engine)
+            self.addCleanup(schema_store.engine.dispose)
+            first = self._track_engine(telemetry.get_default_telemetry_engine())
+            telemetry._DEFAULT_ENGINE = None
+            os.environ["MJOBS_DATABASE_URL"] = equivalent_url
+            second = self._track_engine(telemetry.get_default_telemetry_engine())
+            first.global_concurrency_limit = second.global_concurrency_limit = 1
+            self.assertIsNot(first.shared_admission.engine, second.shared_admission.engine)
+            self.assertEqual(first.workspace_id, second.workspace_id)
+            with first.acquire_slot("openai-compatible"):
+                with self.assertRaises(AIConcurrencyLimitError):
+                    with second.acquire_slot("openai-compatible", timeout_seconds=0.1):
+                        self.fail("the independently initialized authority exceeded the shared slot")
+            with first.acquire_slot("openai-compatible"):
+                first.mark_request_sent()
+            with self.assertRaises(AIRequestRateLimitError):
+                with second.acquire_slot("openai-compatible", timeout_seconds=0.1):
+                    second.mark_request_sent()
+                    self.fail("the shared provider rate token must block dispatch")
+            with second.shared_admission.engine.connect() as connection:
+                counts = connection.execute(select(_rates.c.dispatched)).scalars().all()
+            self.assertIn(1, counts)
+
+            # The same fixed workspace namespace is safe in a different
+            # database because the durable ledger tables are physically separate.
+            other_url = "sqlite:///" + str(Path(directory) / "other-admission.sqlite3")
+            other_store = Store(other_url)
+            SQLAlchemySharedAdmissionAuthority.create_test_schema(other_store.engine)
+            self.addCleanup(other_store.engine.dispose)
+            telemetry._DEFAULT_ENGINE = None
+            os.environ["MJOBS_DATABASE_URL"] = other_url
+            other = self._track_engine(telemetry.get_default_telemetry_engine())
+            other.global_concurrency_limit = 1
+            with other.acquire_slot("openai-compatible"):
+                other.mark_request_sent()
+            with other.shared_admission.engine.connect() as connection:
+                other_counts = connection.execute(select(_rates.c.dispatched)).scalars().all()
+            self.assertEqual(other_counts, [1, 1])
+
+    def test_explicit_required_mode_fails_closed_for_missing_schema_and_unavailable_db(self):
+        for target in ("schema", "database"):
+            with self.subTest(target=target):
+                directory = self._tempdir()
+                if target == "schema":
+                    url = "sqlite:///" + str(Path(directory) / "empty.sqlite3")
+                else:
+                    url = "sqlite:///" + str(Path(directory) / "missing" / "db.sqlite3")
+                with patch.dict(os.environ, {
+                    "MJOBS_AI_SHARED_ADMISSION_REQUIRED": "1",
+                    "MJOBS_DATABASE_URL": url,
+                }, clear=True):
+                    telemetry._DEFAULT_ENGINE = None
+                    engine = self._track_engine(telemetry.get_default_telemetry_engine())
+                    dispatched = []
+                    with self.assertRaises(AISharedAdmissionUnavailableError):
+                        with engine.acquire_slot("openai-compatible"):
+                            engine.mark_request_sent()
+                            dispatched.append(True)
+                    self.assertEqual(dispatched, [])
+                    if target == "schema":
+                        with engine.shared_admission.engine.connect() as connection:
+                            tables = connection.exec_driver_sql(
+                                "SELECT name FROM sqlite_master WHERE type='table'"
+                            ).scalars().all()
+                        self.assertEqual(tables, [])
+
+    def test_explicit_required_mode_rejects_unsupported_database_before_dispatch(self):
+        with patch.dict(os.environ, {
+            "MJOBS_AI_SHARED_ADMISSION_REQUIRED": "1",
+            "MJOBS_DATABASE_URL": "mysql://db.example/mjobs",
+        }, clear=True):
+            with self.assertRaises(ValueError):
+                telemetry.get_default_telemetry_engine()
+
+    def test_fork_reset_drops_cached_default_and_detaches_shared_pool(self):
+        class PoolEngine:
+            calls = []
+
+            def dispose(self, *, close):
+                self.calls.append(close)
+
+        pool = PoolEngine()
+
+        class Authority:
+            engine = pool
+
+        previous_lock = telemetry._DEFAULT_ENGINE_LOCK
+        telemetry._DEFAULT_ENGINE = LLMTelemetryEngine(
+            shared_admission=Authority(), budget_ceiling_usd=None,
+        )
+        telemetry._reset_default_engine_after_fork()
+        self.assertIsNone(telemetry._DEFAULT_ENGINE)
+        self.assertIsNot(telemetry._DEFAULT_ENGINE_LOCK, previous_lock)
+        self.assertEqual(pool.calls, [False])
+
+    def test_explicit_required_mode_rejects_process_local_spend_budgets(self):
+        directory = self._tempdir()
+        url = "sqlite:///" + str(Path(directory) / "admission.sqlite3")
+        store = Store(url)
+        SQLAlchemySharedAdmissionAuthority.create_test_schema(store.engine)
+        self.addCleanup(store.engine.dispose)
+        with patch.dict(os.environ, {
+            "MJOBS_AI_SHARED_ADMISSION_REQUIRED": "1",
+            "MJOBS_DATABASE_URL": url,
+            "MJOBS_AI_TASK_BUDGETS_USD": '{"scoring": 1}',
+        }, clear=True):
+            engine = self._track_engine(telemetry.get_default_telemetry_engine())
+            with self.assertRaises(AISharedAdmissionUnavailableError):
+                with engine.acquire_slot("openai-compatible", "scoring"):
+                    self.fail("a process-local spend ceiling cannot authorize shared admission")
+
     def test_independent_processes_contend_on_one_shared_fake_ledger(self):
         context = multiprocessing.get_context("spawn")
         with context.Manager() as manager:

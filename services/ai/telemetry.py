@@ -13,6 +13,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from math import isfinite
+import os
 import threading
 import time
 import re
@@ -731,12 +732,57 @@ def _budget_settings(name: str) -> dict[str, float]:
         raise ValueError(f"Invalid AI telemetry setting: {name}") from None
 
 
+def _validate_shared_admission_database_url(url: str) -> None:
+    """Accept only durable database bindings supported by shared admission."""
+    from sqlalchemy.engine import make_url
+
+    try:
+        parsed = make_url(url)
+    except Exception:
+        raise ValueError("Invalid database URL for shared AI admission") from None
+    backend = parsed.get_backend_name()
+    if backend == "sqlite":
+        if (not parsed.database or parsed.database == ":memory:"
+                or parsed.query.get("mode") == "memory"
+                or parsed.database.startswith("file::memory:")):
+            raise ValueError("Shared AI admission requires a file-backed database")
+    elif backend == "postgresql":
+        if not parsed.host or not parsed.database:
+            raise ValueError("Shared AI admission requires a bound database")
+    else:
+        raise ValueError("Shared AI admission requires SQLite or PostgreSQL")
+
+
+def _shared_admission_enabled() -> bool:
+    raw = os.environ.get("MJOBS_AI_SHARED_ADMISSION_REQUIRED")
+    if raw is None:
+        return False
+    normalized = raw.strip().casefold()
+    if normalized in {"0", "false"}:
+        return False
+    if normalized in {"1", "true"}:
+        return True
+    raise ValueError("Invalid AI telemetry setting: MJOBS_AI_SHARED_ADMISSION_REQUIRED")
+
+
+def _default_shared_admission():
+    """Build the explicit required authority without opening its database."""
+    from packages.persistence.store import Store
+    from services.ai.shared_admission_store import SQLAlchemySharedAdmissionAuthority
+
+    database_url = os.environ.get("MJOBS_DATABASE_URL")
+    if not database_url or not database_url.strip():
+        raise ValueError("Shared AI admission requires MJOBS_DATABASE_URL")
+    _validate_shared_admission_database_url(database_url)
+    store = Store(database_url)
+    return SQLAlchemySharedAdmissionAuthority(store.engine)
+
+
 def get_default_telemetry_engine() -> LLMTelemetryEngine:
     global _DEFAULT_ENGINE
     if _DEFAULT_ENGINE is None:
         with _DEFAULT_ENGINE_LOCK:
             if _DEFAULT_ENGINE is None:
-                import os
                 provider_limits = {}
                 for env_name, provider_name in (
                     ("MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE", "openai-compatible"),
@@ -759,6 +805,10 @@ def get_default_telemetry_engine() -> LLMTelemetryEngine:
                     raise ValueError("Invalid AI telemetry setting: MJOBS_AI_BUDGET_WARNING_THRESHOLD") from None
                 if not isfinite(warning) or not 0 < warning < 1:
                     raise ValueError("Invalid AI telemetry setting: MJOBS_AI_BUDGET_WARNING_THRESHOLD")
+                shared_admission = None
+                shared_required = _shared_admission_enabled()
+                if shared_required:
+                    shared_admission = _default_shared_admission()
                 _DEFAULT_ENGINE = LLMTelemetryEngine(
                     budget_ceiling_usd=None,
                     global_request_rate_limit=_optional_positive_int("MJOBS_AI_RATE_LIMIT_GLOBAL"),
@@ -767,5 +817,27 @@ def get_default_telemetry_engine() -> LLMTelemetryEngine:
                     task_budget_ceilings_usd=_budget_settings("MJOBS_AI_TASK_BUDGETS_USD"),
                     provider_budget_ceilings_usd=_budget_settings("MJOBS_AI_PROVIDER_BUDGETS_USD"),
                     budget_warning_threshold=warning,
+                    shared_admission=shared_admission,
+                    shared_admission_required=shared_required,
                 )
     return _DEFAULT_ENGINE
+
+
+def _reset_default_engine_after_fork() -> None:
+    """Discard inherited telemetry state and detach an inherited DB pool in RQ children."""
+    global _DEFAULT_ENGINE, _DEFAULT_ENGINE_LOCK
+    inherited = _DEFAULT_ENGINE
+    _DEFAULT_ENGINE = None
+    _DEFAULT_ENGINE_LOCK = threading.Lock()
+    if inherited is not None and inherited.shared_admission is not None:
+        engine = getattr(inherited.shared_admission, "engine", None)
+        if engine is not None:
+            try:
+                engine.dispose(close=False)
+            except Exception:
+                # The child's next explicit setup remains fail-closed.
+                pass
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_default_engine_after_fork)
