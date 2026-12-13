@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T15:15:09Z",
+  "protected_base": "6f151d4b520f51df7a559f484752a493644e82f1",
+  "scoped_receipts": [
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T15:15:08Z",
+      "requirement_id": "MJ-REQ-171",
+      "issue": 172,
+      "result": "PARTIAL",
+      "source_pr": 1351,
+      "tested": {
+        "revision": "550b3247b78e1a1521ef5e5b9d2c534e5cad2246",
+        "protected_revision": "6f151d4b520f51df7a559f484752a493644e82f1",
+        "tree": "b436f9c319cfb8035cf0eedf2ccc998411afaa70",
+        "runs": [
+          {
+            "command": "python -m pytest tests/unit/test_browser_profile_privacy.py tests/unit/test_manual_auth_path_security.py tests/unit/test_private_document_storage_acl.py -q --junitxml=<private>",
+            "tests": 28,
+            "subtests": 42,
+            "skips": 5,
+            "junit_sha256": "932EC1825C272CD40F277347DD0544A5BC9135336A1D09254A58497B2C5BDA58"
+          }
+        ],
+        "source_sha256": {
+          "services/applications/browser_profiles.py": "E3CCE6E464792A674513417F4279F6ACC237C80EAF0D9EECFB45BF4BACB3CF82",
+          "services/documents/private_storage.py": "CBA2DDF5620B3B45AF93038D7F6AF26B90A70A2401EDFC5E1BB0E19A0458E9A3",
+          "tests/unit/test_browser_profile_privacy.py": "7F995D14B3BED9A85E4A501A9E5C00B738A990C0BEDC59ADD2EB2D3B44C854A8",
+          "tests/unit/test_manual_auth_path_security.py": "756D76577AA779DE77E4E009BC3B6328D31ABAD99AE68B003249B5D87F63CEF1",
+          "services/applications/manual_auth.py": "43E99D08CAAF5928B080610EE36EB2C2C2A206C955F54B4836D7D372461C5CBC",
+          "services/applications/mock_adapter.py": "740E8AD0F98C36085A58C95F2255F0B29D1A359FBD3819E4866B31FF776564E0",
+          "tests/unit/test_private_document_storage_acl.py": "EF0A3ACF6B88040E170B44D4418CDDA8B4B1B1FDB0933830E27EA6FE7D884EAF"
+        },
+        "protected_tree": "b1ac30d1797e6abae422ced1f0d5c21131561193",
+        "verified_out_of_scope_differences": [
+          "apps/web/src/company-sources.tsx",
+          "apps/web/src/source-health-dashboard.test.tsx",
+          "apps/web/src/source-health-dashboard.tsx",
+          "docs/PROGRESS_CARD.json",
+          "docs/PROGRESS_CARD.svg",
+          "docs/PROGRESS_DASHBOARD.md",
+          "docs/evidence/2026-12-13-mj-req-182-company-health.json",
+          "docs/evidence/2026-12-13-mj-req-297-autonomy-guards.json",
+          "docs/evidence/2026-12-13-verified-source-counts-and-pooling.json",
+          "planning/CAPABILITY_MATRIX.json",
+          "planning/IMPLEMENTATION_STATE.json",
+          "planning/PR_QUEUE.json",
+          "planning/REQUIREMENT_INDEX.json",
+          "services/company_discovery/sources.py",
+          "tests/browser/test_company_source_monitoring.py",
+          "tests/integration/test_company_source_view.py"
+        ]
+      },
+      "criteria": [
+        "Two known Chromium Default cookie layouts and their SQLite sidecars are checked with existing owner/private ACL logic. The no-follow file handle is checked for final location and DACL without reading contents.",
+        "Private inherited grants are admitted. The Windows fixture creates a redirected cookie parent and broad cookie DACL that fail before manual-auth browser launch.",
+        "Five skipped tests cover four POSIX-only mode checks and a separate directory symlink fixture unavailable on this Windows account. The dedicated junction and broad-file ACL tests executed."
+      ],
+      "review": "Independent local source and receipt reviewer recomputed exact tested patch and JUnit SHA-256, verified the new junction and broad ACL testcases ran, and limited the claim to the known Chromium Default layouts. Four replayed source blobs and three directly affected test/dependency paths were verified.",
+      "scope": "PARTIAL. Synthetic Windows Default cookie file/DACL admission only. Other last-used Chromium profiles, all unrelated sensitive files, actual user profile and same-user concurrent ancestor mutation remain outside this result.",
+      "additional_verification": {
+        "tested_patch_sha256": "6ECF0B4DE9F74FF7222256ACD9A7E6659C2DAE339BCCE598280F2E3566F376A8",
+        "python": "3.12.10",
+        "platform": "Windows"
+      }
+    },
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T15:15:09Z",
+      "requirement_id": "MJ-REQ-017.S06",
+      "issue": 307,
+      "result": "PARTIAL",
+      "source_pr": 1288,
+      "tested": {
+        "revision": "053716c40f0c5846691e9bbacb1cebfbd8883cc3",
+        "protected_revision": "053716c40f0c5846691e9bbacb1cebfbd8883cc3",
+        "tree": "a86f47348d70f3778192b051c00852ea946ae23f",
+        "runs": [
+          {
+            "command": "python -m pytest -q tests/unit/test_remoterocketship_sandbox.py tests/unit/test_source_adapter_contract_sustain_223.py --junitxml=<private>",
+            "tests": 14,
+            "subtests": 46,
+            "junit_sha256": "153F021F3C5163A40A5540BCC74CEAEA2AD6E5D353DFEB6C90DAAD8A94781E18"
+          }
+        ],
+        "source_sha256": {
+          "services/discovery/sources/remoterocketship.py": "1E8C6AA6AE65FD0D1211F21738971E8EFDF4BEBF38B56ECA1C00E8EA7E406F5D",
+          "services/discovery/sources/registry.py": "3AB243BAE5CB8C30596345B8AD96375ED4616F9B3289BA3659C7630F2048A529",
+          "services/discovery/sources/http_transport.py": "CD9C9C82A97AD47EEDA911F369B1B074FB35A4076CC7F736B6A2D068800A027F",
+          "services/discovery/sources/contract.py": "BD3CD080A22DA2848A45D4EC6B90DCCF95FBB7F390A9D3D52067006D6F0584EF",
+          "services/discovery/sources/errors.py": "56DB073C314C6F04D65618C2A28AC7819B2D7B8ADC321E7B1F774E1F52AAC66F",
+          "tools/remoterocketship_preview.py": "62B5A1A5A1005AD2EAEB9E66B675CA9CC318B2FEB7638C04FCB8ED3E924AAEF8",
+          "tests/unit/test_remoterocketship_sandbox.py": "0C5BFD70A201D7B0ECF450198E91915A3DCA55FBB97DB824CDB4F9A8B7A15E69",
+          "tests/unit/test_source_adapter_contract_sustain_223.py": "8491C3F109575DE7638E0EB6F5DA8FA8D15B05E7F5ACF95E0D90C8EAB3EA6E0D"
+        },
+        "protected_tree": "a86f47348d70f3778192b051c00852ea946ae23f"
+      },
+      "criteria": [
+        "Registry and explicit CLI exercise the documented fictional sandbox contract through injected MockTransport. It reports a bounded manual preview of fictional jobs.",
+        "Credentials, redirects, invalid media/body and deadline exhaustion are denied. The preview does not normalize a listing, import records, schedule collection, or allow a production provider key.",
+        "Exact source was rerun after unrelated registry and source-transport coverage changes. The documented fictional no-key preview is distinct from credential-backed live search."
+      ],
+      "review": "The original independent source review and protected PR #1288 established the scoped adapter contract. The coordinator verified the current executable inputs and retained JUnit on protected source at 053716c4.",
+      "scope": "PARTIAL. Local synthetic manual sandbox preview only. Live sandbox and subscription-backed listing retrieval remain unrun, as do hosted and deployment checks. Parent MJ-REQ-017 remains PARTIAL.",
+      "additional_verification": {
+        "protected_feature_revision": "14f24376c477fe6f979a67ff54eb26e9db1a3cac",
+        "original_tested_revision": "51870e6170fe2062d2670a0ebf804aca04afe143",
+        "original_junit_sha256": "FCD27F323B4290BAEFE7CC61470F5A97A7337BBA39D41F689ED51E1CECE01B0E",
+        "runtime": {
+          "python": "3.12.10",
+          "httpx": "0.28.1",
+          "pytest": "9.0.3"
+        }
+      }
+    }
+  ]
+}
