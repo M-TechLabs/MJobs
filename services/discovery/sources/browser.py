@@ -157,6 +157,109 @@ def _field_text(value: object, *keys: str) -> str:
     return ""
 
 
+def _semantic_job_postings(content: str, page_url: str, origin: str) -> list[dict]:
+    """Read only an explicit, unambiguous Schema.org microdata job card.
+
+    This is deliberately narrower than general DOM scraping: each card must
+    declare JobPosting microdata, a nested Organization, an explicit identifier,
+    and exactly one same-origin ``url`` anchor. Ambiguous cards reject the page.
+    """
+    soup = BeautifulSoup(content, "html.parser")
+    cards = [node for node in soup.select("[itemscope][itemtype]")
+             if node.get("itemtype") == "https://schema.org/JobPosting"]
+    if not cards:
+        return []
+
+    def descendants(scope, prop: str):
+        result = []
+        for node in scope.select("[itemprop]"):
+            if prop not in str(node.get("itemprop", "")).split():
+                continue
+            parent = node.parent
+            nested = False
+            while parent is not None and parent is not scope:
+                if (parent.has_attr("itemscope")
+                        and parent.get("itemtype") == "https://schema.org/JobPosting"):
+                    nested = True
+                    break
+                parent = parent.parent
+            if not nested:
+                result.append(node)
+        return result
+
+    def value(node):
+        if node.name == "meta":
+            return node.get("content", "")
+        if node.name == "time":
+            return node.get("datetime", "") or node.get_text(" ", strip=True)
+        if node.name in {"data", "meter"}:
+            return node.get("value", "")
+        return node.get_text(" ", strip=True)
+
+    postings = []
+    identities = set()
+    urls = set()
+    for card in cards:
+        if card.select('[itemscope][itemtype="https://schema.org/JobPosting"]'):
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+        title_nodes = descendants(card, "title")
+        description_nodes = descendants(card, "description")
+        identifier_nodes = descendants(card, "identifier")
+        organization_nodes = descendants(card, "hiringOrganization")
+        url_nodes = [node for node in descendants(card, "url") if node.name == "a"]
+        if (len(title_nodes) != 1 or len(description_nodes) != 1
+                or len(identifier_nodes) != 1 or len(organization_nodes) != 1
+                or len(url_nodes) != 1):
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+
+        organization = organization_nodes[0]
+        if (not organization.has_attr("itemscope")
+                or organization.get("itemtype") != "https://schema.org/Organization"):
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+        organization_names = descendants(organization, "name")
+        if len(organization_names) != 1:
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+        title = _plain(value(title_nodes[0]), 501)
+        company = _plain(value(organization_names[0]), 201)
+        description = value(description_nodes[0])
+        identifier = _plain(value(identifier_nodes[0]), 257)
+        href = url_nodes[0].get("href")
+        job_url = _join_url(page_url, href) if isinstance(href, str) else None
+        try:
+            parsed_url = urlsplit(job_url) if isinstance(job_url, str) else None
+        except ValueError:
+            raise SourceError("SOURCE_PAYLOAD_INVALID") from None
+        if (not title or len(title) > 500 or not company or len(company) > 200
+                or not description or len(description) > 50_000
+                or not identifier or len(identifier) > 256 or not parsed_url
+                or len(job_url) > 2048
+                or _origin_from_url(job_url) != origin
+                or parsed_url.path in {"", "/"} or parsed_url.fragment):
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+        # Optional semantic fields are accepted only when unique and bounded.
+        locations = descendants(card, "jobLocation")
+        dates = descendants(card, "datePosted")
+        if len(locations) > 1 or len(dates) > 1:
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+        location = _plain(value(locations[0]), 1001) if locations else "Unknown"
+        date_posted = _plain(value(dates[0]), 101) if dates else ""
+        if len(location) > 1000 or len(date_posted) > 100:
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+        if identifier in identities or job_url in urls:
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+        identities.add(identifier)
+        urls.add(job_url)
+        postings.append({
+            "@type": "JobPosting", "title": title,
+            "hiringOrganization": {"@type": "Organization", "name": company},
+            "description": description, "identifier": identifier,
+            "url": job_url, "jobLocation": location, "datePosted": date_posted,
+        })
+        if len(postings) > _MAX_ITEMS_PER_PAGE:
+            raise SourceError("BROWSER_ITEM_LIMIT")
+    return postings
+
+
 class BrowserCollection:
     """Configured JSON-LD browser source; no caller-controlled browser surface."""
 
@@ -434,6 +537,7 @@ class BrowserCollection:
                             ).all_text_contents()
                             refuse_crashed_page()
                             page_postings = []
+                            malformed_json_ld = False
                             total_json_chars = 0
                             for script in script_values[:64]:
                                 if not isinstance(script, str):
@@ -444,7 +548,13 @@ class BrowserCollection:
                                 try:
                                     page_postings.extend(_job_postings(json.loads(script)))
                                 except (TypeError, ValueError):
-                                    continue
+                                    malformed_json_ld = True
+                            if malformed_json_ld:
+                                raise SourceError("SOURCE_PAYLOAD_INVALID")
+                            if not page_postings:
+                                page_postings = _semantic_job_postings(
+                                    content, page_url, self.origin,
+                                )
                             if len(page_postings) > _MAX_ITEMS_PER_PAGE:
                                 raise SourceError("BROWSER_ITEM_LIMIT")
                             for posting in page_postings:
