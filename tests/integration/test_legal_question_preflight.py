@@ -456,18 +456,23 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                 self.assertEqual(application["state"], "REVIEW_REQUIRED")
                 self.assertEqual(store.count("application_attempts"), 0)
                 browser.assert_not_called()
-                preflight = client.get("/profiles/fixture/applications/" + application_id)
-                self.assertEqual(preflight.status_code, 200, preflight.text)
-                evidence = preflight.json()["question_preflight"]
+                application_readback = client.get(
+                    "/profiles/fixture/applications/" + application_id)
+                self.assertEqual(application_readback.status_code, 200,
+                                 application_readback.text)
+                application_evidence = application_readback.json()
+                evidence = application_evidence["question_preflight"]
                 self.assertEqual(evidence["result"], "UNKNOWN")
                 self.assertEqual(evidence["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
-                self.assertNotIn(marker, str(evidence))
-                wrong_profile = client.get("/profiles/other/applications/" + application_id)
-                self.assertEqual(wrong_profile.status_code, 404)
+                self.assertNotIn(marker, str(application_evidence))
                 other = dict(PROFILE, id="other", name="Other Fixture",
                              email="other@example.test", answers=[])
                 store.save_profile(other)
-                self.assertEqual(client.get("/profiles/other").json()["answers"], [])
+                other_profile = client.get("/profiles/other")
+                self.assertEqual(other_profile.status_code, 200, other_profile.text)
+                self.assertEqual(other_profile.json()["answers"], [])
+                wrong_profile = client.get("/profiles/other/applications/" + application_id)
+                self.assertEqual(wrong_profile.status_code, 404)
                 with store.engine.connect() as connection:
                     profile_events = connection.execute(m.audit.select().where(
                         m.audit.c.entity_id == "fixture",
