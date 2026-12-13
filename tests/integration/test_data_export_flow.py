@@ -176,6 +176,25 @@ class DataExportFlowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()["detail"]["code"], "DATA_EXPORT_PROFILE_NOT_FOUND")
 
+    def test_profile_lookup_failure_is_sanitized_for_every_export_route(self):
+        routes = (
+            "jobs.csv", "applications.csv", "profile.json", "backup.json",
+            "source-metadata.json",
+        )
+        with patch.object(self.store, "profile", side_effect=RuntimeError(
+            "synthetic internal store failure",
+        )):
+            with TestClient(self.client.app, raise_server_exceptions=False) as client:
+                for route in routes:
+                    with self.subTest(route=route):
+                        response = client.get(f"/profiles/fixture/exports/{route}")
+                        self.assertEqual(response.status_code, 500)
+                        self.assertEqual(response.json(), {
+                            "detail": {"code": "DATA_EXPORT_FAILED"},
+                        })
+                        self.assertNotIn("synthetic internal store failure", response.text)
+                        self.assertNotIn("content-disposition", response.headers)
+
     def test_download_redacts_nested_auth_fields_after_database_reopen(self):
         answers = [{"metadata": {"api_key": "SYNTHETIC_API_KEY_VALUE",
                                  "Authorization": "SYNTHETIC_AUTH_HEADER_VALUE",

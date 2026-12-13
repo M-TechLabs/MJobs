@@ -25,6 +25,11 @@ def _profile_exists(store, profile_id: str) -> None:
             status_code=404,
             detail={"code": "DATA_EXPORT_PROFILE_NOT_FOUND"},
         ) from None
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail={"code": "DATA_EXPORT_FAILED"},
+        ) from None
 
 
 def _service_functions():
