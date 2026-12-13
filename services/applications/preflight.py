@@ -219,6 +219,11 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
         seen.add(question["id"])
         mapping = _valid_mapping(question)
         legal_path = _legal_profile_mapping(question, mapping)
+        if (legal_path == "preferences.salary_expectations"
+                and (("type" in question and question["type"] != "text")
+                     or ("options" in question and question["options"]))):
+            return _unknown(profile, route, questionnaire, document_kinds,
+                            "UNMAPPED_REQUIRED_QUESTION")
         mapped_question_answer_ids = set() if mapping is None else {
             answer_id for answer_id in mapping["answer_ids"]
             if answer_id in review_answers_by_id

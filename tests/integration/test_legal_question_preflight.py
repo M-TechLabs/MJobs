@@ -86,6 +86,21 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                          ["preferences.salary_expectations"])
         self.assertNotIn(salary, str(result))
 
+    def test_salary_expectations_rejects_incompatible_explicit_field_shapes(self):
+        profile = self.profile()
+        profile["preferences"]["salary_expectations"] = "USD 90000-110000 annually"
+        for field_type, options in (("file", []), ("boolean", []),
+                                    ("select", ["Under 50k", "Over 200k"])):
+            item = question("What are your salary expectations?",
+                            "preferences.salary_expectations", "salary-shape")
+            item["type"] = field_type
+            item["options"] = options
+            with self.subTest(field_type=field_type):
+                result = self.evaluate(profile, item)
+                self.assertEqual(result["result"], "UNKNOWN")
+                self.assertEqual(result["mappings"], [])
+                self.assertNotIn(profile["preferences"]["salary_expectations"], str(result))
+
     def test_salary_expectations_mapping_fails_closed_for_unsupported_or_unusable_values(self):
         prompt = "What are your salary expectations?"
         cases = (
