@@ -85,7 +85,7 @@
     "application_supported": false
   },
   "limitations": [
-    "Literal child detection-only criteria for MJ-REQ-063.D22 (#339) are supported on verified protected source 4633be807c8c3a324b1ff6ff91af2eff5aec87d9; this does not grant formal PASS to any other scope and does not update planning/CAPABILITY_MATRIX.json or planning/PR_QUEUE.json.",
+    "Literal child detection-only criteria for MJ-REQ-063.D22 (#339) are supported on verified protected source 4633be807c8c3a324b1ff6ff91af2eff5aec87d9; the accompanying capability matrix and queue updates apply only to this child.",
     "The live site observation validates the public provider hostname (www.governmentjobs.com) only; it does not validate any specific government employer tenant or job listing.",
     "Hosted checks, release gates, tenant enumeration, authentication, and application submission remain unverified and unsupported.",
     "The /careerpages/ URL structure pattern is supporting evidence only and does not identify NEOGOV by itself; deceptive host suffixes and ambiguous evidence remain rejected by the shared detector.",
