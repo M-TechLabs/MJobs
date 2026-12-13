@@ -61,6 +61,45 @@ class AIStructuredOutputTests(unittest.TestCase):
 
         self.assertNotIn("PRIVATE_RESULT", str(nested_extra.exception))
 
+    def test_parser_rejects_overflowing_confidence_exponents(self):
+        from services.ai.structured_output import (
+            RequirementClassificationResult, StructuredOutputError, parse_structured_output,
+        )
+
+        for number in ("1e999", "-1e999"):
+            raw = (
+                '{"requirement":"Synthetic","classification":"UNKNOWN",'
+                f'"confidence":{number}}}'
+            )
+            with self.subTest(number=number):
+                with self.assertRaises(StructuredOutputError) as error:
+                    parse_structured_output(raw, RequirementClassificationResult)
+                self.assertEqual(error.exception.code, "AI_STRUCTURED_OUTPUT_INVALID")
+
+        result = parse_structured_output(
+            '{"requirement":"Synthetic","classification":"UNKNOWN","confidence":5e-1}',
+            RequirementClassificationResult,
+        )
+        self.assertEqual(result.confidence, 0.5)
+
+    def test_parser_rejects_overflowing_exponents_in_nested_arrays(self):
+        from services.ai.structured_output import (
+            StrictAIResult, StructuredOutputError, parse_structured_output,
+        )
+
+        class Scores(StrictAIResult):
+            values: list[float]
+
+        class Result(StrictAIResult):
+            scores: Scores
+
+        with self.assertRaises(StructuredOutputError) as error:
+            parse_structured_output('{"scores":{"values":[1e999]}}', Result)
+        self.assertEqual(error.exception.code, "AI_STRUCTURED_OUTPUT_INVALID")
+
+        result = parse_structured_output('{"scores":{"values":[1e308,-1e308]}}', Result)
+        self.assertEqual(result.scores.values, [1e308, -1e308])
+
     def test_parser_rejects_unbounded_text_and_non_strict_schema_contracts(self):
         from pydantic import BaseModel, ConfigDict
 
