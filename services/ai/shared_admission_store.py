@@ -1,0 +1,257 @@
+"""SQLAlchemy-backed shared AI admission authority.
+
+The metadata is private to this module so callers can create the tables in an
+explicit schema migration. Workspace identifiers are hashed before storage;
+prompts, tasks, profiles, and other request data never enter this ledger.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import math
+import time
+from typing import Any
+
+from sqlalchemy import Column, Float, Integer, MetaData, String, Table, func, insert, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+from services.ai.shared_admission import (
+    AdmissionLimitScope, SharedAdmissionRejected, SharedAdmissionUnavailableError,
+)
+
+
+_metadata = MetaData()
+_locks = Table(
+    "ai_admission_scope_locks", _metadata,
+    Column("scope_key", String(64), primary_key=True),
+)
+_leases = Table(
+    "ai_admission_leases", _metadata,
+    Column("owner_token", String(200), primary_key=True),
+    Column("workspace_key", String(64), nullable=False),
+    Column("provider_key", String(64), nullable=False),
+    Column("expires_at", Float, nullable=False),
+    Column("state", String(16), nullable=False),
+)
+_lease_scopes = Table(
+    "ai_admission_lease_scopes", _metadata,
+    Column("owner_token", String(200), primary_key=True),
+    Column("scope_key", String(64), primary_key=True),
+    Column("window_id", Integer, nullable=False),
+    Column("rate_enabled", Integer, nullable=False),
+    Column("dispatched", Integer, nullable=False),
+)
+_rates = Table(
+    "ai_admission_rate_windows", _metadata,
+    Column("scope_key", String(64), primary_key=True),
+    Column("window_id", Integer, primary_key=True),
+    Column("reserved", Integer, nullable=False),
+    Column("dispatched", Integer, nullable=False),
+)
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _scope(workspace_key: str, scope: AdmissionLimitScope, provider_key: str) -> str:
+    identity = provider_key if scope.name == "provider" else "workspace"
+    return _digest(json.dumps((workspace_key, scope.name, identity), separators=(",", ":")))
+
+
+def _database_time(connection) -> float:
+    dialect = connection.dialect.name
+    if dialect == "postgresql":
+        value = connection.execute(select(func.extract("epoch", func.clock_timestamp()))).scalar_one()
+    elif dialect == "sqlite":
+        # SQLite's clock comes from its own VFS. julianday retains subsecond
+        # precision on supported runtimes and avoids a process clock boundary.
+        value = connection.exec_driver_sql(
+            "SELECT (julianday('now') - 2440587.5) * 86400.0"
+        ).scalar_one()
+    else:
+        raise SharedAdmissionUnavailableError()
+    result = float(value)
+    if not math.isfinite(result):
+        raise SharedAdmissionUnavailableError()
+    return result
+
+
+def _insert_ignore(connection, table, values, keys):
+    factory = {"sqlite": sqlite_insert, "postgresql": pg_insert}.get(connection.dialect.name)
+    if factory is None:
+        raise SharedAdmissionUnavailableError()
+    connection.execute(factory(table).values(**values).on_conflict_do_nothing(index_elements=keys))
+
+
+class SQLAlchemySharedAdmissionAuthority:
+    """Reserve global and provider slots/rate tokens in one DB transaction."""
+
+    def __init__(self, engine):
+        self.engine = engine
+
+    @staticmethod
+    def create_test_schema(engine) -> None:
+        """Create private tables for isolated tests; production needs a migration."""
+        _metadata.create_all(engine)
+
+    def _transaction(self):
+        return self.engine.begin()
+
+    def acquire(
+        self, *, workspace_id: str, provider: str, owner_token: str,
+        timeout_seconds: float, lease_seconds: float,
+        limits: tuple[AdmissionLimitScope, ...], rate_window_seconds: float,
+        cancellation_event: Any = None,
+    ):
+        if (not isinstance(workspace_id, str) or not workspace_id or len(workspace_id) > 512
+                or not isinstance(provider, str) or not provider or len(provider) > 64
+                or not isinstance(owner_token, str) or not owner_token or len(owner_token) > 200
+                or not math.isfinite(timeout_seconds) or timeout_seconds < 0
+                or not math.isfinite(lease_seconds) or lease_seconds <= 0
+                or not math.isfinite(rate_window_seconds) or rate_window_seconds <= 0
+                or len(limits) != 2 or {limit.name for limit in limits} != {"workspace", "provider"}):
+            raise ValueError("Invalid shared admission request")
+        workspace_key = _digest("workspace:" + workspace_id)
+        provider_key = _digest("provider:" + provider.casefold())
+        resolved = [(limit, _scope(workspace_key, limit, provider_key)) for limit in limits]
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            if cancellation_event is not None and cancellation_event.is_set():
+                raise SharedAdmissionUnavailableError()
+            try:
+                return self._acquire_once(workspace_key, provider_key, owner_token,
+                                          lease_seconds, rate_window_seconds, resolved)
+            except _ConcurrencyFull as full:
+                if time.monotonic() >= deadline:
+                    raise SharedAdmissionRejected("concurrency", full.limit, full.current) from None
+                time.sleep(min(0.05, max(0.001, deadline - time.monotonic())))
+
+    def _acquire_once(self, workspace_key, provider_key, token, lease_seconds, window_seconds, resolved):
+        with self._transaction() as connection:
+            if connection.dialect.name == "sqlite":
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            now = _database_time(connection)
+            scope_keys = sorted(key for _limit, key in resolved)
+            for key in scope_keys:
+                _insert_ignore(connection, _locks, {"scope_key": key}, ["scope_key"])
+            # Lock every affected key in stable order to serialize cross-process
+            # decisions on PostgreSQL; SQLite has already acquired its write lock.
+            connection.execute(select(_locks.c.scope_key).where(
+                _locks.c.scope_key.in_(scope_keys)).order_by(_locks.c.scope_key).with_for_update()).all()
+            duplicate = connection.execute(select(_leases.c.state).where(
+                _leases.c.owner_token == token)).scalar_one_or_none()
+            if duplicate is not None:
+                raise SharedAdmissionUnavailableError()
+            self._recover_expired(connection, now, scope_keys)
+            for limit, key in resolved:
+                active = connection.execute(select(func.count()).select_from(_lease_scopes.join(
+                    _leases, _lease_scopes.c.owner_token == _leases.c.owner_token)).where(
+                    _lease_scopes.c.scope_key == key, _leases.c.state.in_(("active", "dispatched")),
+                    _leases.c.expires_at > now)).scalar_one()
+                if active >= limit.concurrency_limit:
+                    raise _ConcurrencyFull(active, limit.concurrency_limit)
+            scoped_windows = []
+            for limit, key in resolved:
+                window_id = math.floor(now / window_seconds)
+                if limit.request_rate_limit is not None:
+                    _insert_ignore(connection, _rates, {"scope_key": key, "window_id": window_id,
+                                                        "reserved": 0, "dispatched": 0},
+                                   ["scope_key", "window_id"])
+                    rate = connection.execute(select(_rates).where(
+                        _rates.c.scope_key == key, _rates.c.window_id == window_id
+                    ).with_for_update()).mappings().one()
+                    current = rate["reserved"] + rate["dispatched"]
+                    if current >= limit.request_rate_limit:
+                        raise SharedAdmissionRejected("rate", limit.request_rate_limit, current)
+                    connection.execute(update(_rates).where(
+                        _rates.c.scope_key == key, _rates.c.window_id == window_id
+                    ).values(reserved=_rates.c.reserved + 1))
+                scoped_windows.append((key, window_id, limit.request_rate_limit is not None))
+            connection.execute(insert(_leases).values(
+                owner_token=token, workspace_key=workspace_key, provider_key=provider_key,
+                expires_at=now + lease_seconds, state="active"))
+            connection.execute(insert(_lease_scopes), [
+                {"owner_token": token, "scope_key": key, "window_id": window_id,
+                 "rate_enabled": int(rate_enabled), "dispatched": 0}
+                for key, window_id, rate_enabled in scoped_windows
+            ])
+        return SQLAlchemyAdmissionLease(self.engine, token)
+
+    @staticmethod
+    def _recover_expired(connection, now, scope_keys):
+        expired = connection.execute(select(_leases.c.owner_token).select_from(
+            _leases.join(_lease_scopes, _leases.c.owner_token == _lease_scopes.c.owner_token)
+        ).where(_lease_scopes.c.scope_key.in_(scope_keys),
+                _leases.c.state.in_(("active", "dispatched")),
+                _leases.c.expires_at <= now).with_for_update(of=_leases)).scalars().all()
+        expired = tuple(dict.fromkeys(expired))
+        for token in expired:
+            rows = connection.execute(select(_lease_scopes).where(
+                _lease_scopes.c.owner_token == token).with_for_update()).mappings().all()
+            for row in rows:
+                if row["rate_enabled"] and not row["dispatched"]:
+                    connection.execute(update(_rates).where(
+                        _rates.c.scope_key == row["scope_key"],
+                        _rates.c.window_id == row["window_id"], _rates.c.reserved > 0
+                    ).values(reserved=_rates.c.reserved - 1))
+            connection.execute(update(_leases).where(_leases.c.owner_token == token,
+                _leases.c.state.in_(("active", "dispatched"))).values(state="expired"))
+
+
+class _ConcurrencyFull(Exception):
+    def __init__(self, current, limit):
+        self.current, self.limit = current, limit
+
+
+@dataclass
+class SQLAlchemyAdmissionLease:
+    engine: Any
+    owner_token: str
+
+    def mark_dispatched(self) -> None:
+        self._finish(dispatch=True)
+
+    def release(self) -> None:
+        self._finish(dispatch=False)
+
+    def _finish(self, *, dispatch: bool) -> None:
+        with self.engine.begin() as connection:
+            if connection.dialect.name == "sqlite":
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            now = _database_time(connection)
+            lease = connection.execute(select(_leases).where(
+                _leases.c.owner_token == self.owner_token).with_for_update()).mappings().one_or_none()
+            allowed_states = {"active", "dispatched"} if not dispatch else {"active"}
+            if (lease is None or lease["state"] not in allowed_states
+                    or lease["expires_at"] <= now):
+                raise SharedAdmissionUnavailableError()
+            rows = connection.execute(select(_lease_scopes).where(
+                _lease_scopes.c.owner_token == self.owner_token).order_by(
+                    _lease_scopes.c.scope_key).with_for_update()).mappings().all()
+            for row in rows:
+                if dispatch and row["rate_enabled"] and not row["dispatched"]:
+                    changed = connection.execute(update(_rates).where(
+                        _rates.c.scope_key == row["scope_key"],
+                        _rates.c.window_id == row["window_id"], _rates.c.reserved > 0,
+                    ).values(reserved=_rates.c.reserved - 1,
+                             dispatched=_rates.c.dispatched + 1)).rowcount
+                    if changed != 1:
+                        raise SharedAdmissionUnavailableError()
+                    connection.execute(update(_lease_scopes).where(
+                        _lease_scopes.c.owner_token == self.owner_token,
+                        _lease_scopes.c.scope_key == row["scope_key"],
+                    ).values(dispatched=1))
+                elif not dispatch and row["rate_enabled"] and not row["dispatched"]:
+                    changed = connection.execute(update(_rates).where(
+                        _rates.c.scope_key == row["scope_key"],
+                        _rates.c.window_id == row["window_id"], _rates.c.reserved > 0,
+                    ).values(reserved=_rates.c.reserved - 1)).rowcount
+                    if changed != 1:
+                        raise SharedAdmissionUnavailableError()
+            connection.execute(update(_leases).where(
+                _leases.c.owner_token == self.owner_token,
+                _leases.c.state.in_(("active", "dispatched"))
+            ).values(state="dispatched" if dispatch else "released"))
