@@ -1,0 +1,179 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T12:45:21Z",
+  "protected_base": "b4d580e41fbdc17d77d08dccbb5be032d8414f73",
+  "scoped_receipts": [
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T12:45:20Z",
+      "requirement_id": "MJ-REQ-070",
+      "issue": 71,
+      "result": "PARTIAL",
+      "source_pr": 1322,
+      "tested": {
+        "revision": "e1707823268e4f42ebcb0b8fb092fe9eaae4edf6",
+        "protected_revision": "b4d580e41fbdc17d77d08dccbb5be032d8414f73",
+        "tree": "06df7368547221d0b9b6671fd4ae7482a6b61d6f",
+        "runs": [
+          {
+            "command": "python -m pytest -q -s tests/integration/test_public_company_discovery.py",
+            "tests": 16,
+            "subtests": 0,
+            "skips": 0,
+            "junit_sha256": "92B0C2EDD1F7BC2E24F4584E30F636FC3189F137E09CCBA0A7A7652CB7AC19F4"
+          }
+        ],
+        "source_sha256": {
+          "services/company_discovery/capabilities.py": "D684623A5248D84C1FCDAB728085AD3987B9DE54CCD4FE242EE5482A4593A5AD",
+          "services/company_discovery/endpoints.py": "380349E8A71493CA4417380C16FF799FA1A72911F6A5D0C8072FFF2805B04499",
+          "services/company_discovery/flywheel.py": "9E7047EDAC6481C74DEEF221F6AA8B0E4C3891F69329BA7013B9F90D60CFCB85",
+          "services/company_discovery/monitoring.py": "C5DEEFFDB35D006B2E16E92DDB1B4FE83F96676312BE9D9BCAB59AA3E0F2DD27",
+          "tests/integration/test_public_company_discovery.py": "49C1489206FB3C9E7959B161490B5513B9A4A48AC6D6C5DEFFD2F79D5791943A"
+        },
+        "protected_tree": "794b1cb44fc1e4507ea29f862d494b4f995081fc",
+        "verified_out_of_scope_differences": [
+          "tests/browser/test_full_application_e2e_213.py"
+        ]
+      },
+      "criteria": [
+        "Verified employer HTML with an explicit same-origin application action enrolls and refreshes through the normal local path after reopening the database.",
+        "A supported linked or sitemap-discovered feed takes precedence. Missing apply action and a mismatched employer do not admit a structured posting."
+      ],
+      "review": "Read-only local source review and checked private JUnit digest and counts. The source comparison is scoped to the executable evidence listed.",
+      "scope": "Synthetic exact employer pages and fixture transport. Broader automatic collection, live endpoint validation and deployment remain open."
+    },
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T12:45:21Z",
+      "requirement_id": "MJ-REQ-106",
+      "issue": 107,
+      "result": "PARTIAL",
+      "source_pr": 1319,
+      "tested": {
+        "revision": "183d626ae35d2193cdfb8364069ee746f0068549",
+        "protected_revision": "e4470e67e3d0afecc6e20b70daec99a836ca889f",
+        "tree": "2ae3d95d9ec3877bbd78680135778582ff8de009",
+        "runs": [
+          {
+            "command": "python -m pytest -q tests/unit/test_sensitive_answer_policy.py tests/integration/test_sensitive_answer_policy.py",
+            "tests": 12,
+            "subtests": 19,
+            "skips": 0,
+            "junit_sha256": "02F5CDD193790DF2B6EBBC6B4F1DBC23520CA78A25AFCCC8AAA204DE40725FC8"
+          },
+          {
+            "command": "python -m pytest -q tests/browser/test_sensitive_answer_policy.py::SensitiveAnswerPolicyBrowserTests::test_policy_suggestions_are_attributed_optional_and_export_only_after_review",
+            "tests": 1,
+            "subtests": 0,
+            "skips": 0,
+            "junit_sha256": "E411B4E8A8722AC6FE0C85F06758F523F182169E280E464EFA267D9291A21033"
+          }
+        ],
+        "source_sha256": {
+          "apps/api/main.py": "0F9DF3836A58240F8B110E6AB42C410BE19EDA93418B08C3FBDA1D71B24DD28B",
+          "services/documents/sensitive_answer_policy.py": "27BA5576CF25C2871D39F5D3F39C183E39E96B7FB99635859C0FF769248BC444",
+          "services/answers/review.py": "A4A15E6BDC0827C3C1675C26E311D5E788D3D3F0B386B71385DDD1707F659A74",
+          "tests/unit/test_sensitive_answer_policy.py": "1538B8CC8D402FC5EABB904BCF37E9DDB651F7396E26F7090DF7346B39EFA5A9",
+          "tests/integration/test_sensitive_answer_policy.py": "6F592FD16649AE425F08AB78DC7F9D789CFC16C7353133E6B7AF31266D3FD20A",
+          "tests/browser/test_sensitive_answer_policy.py": "A4D83B8A573416C441493B0DBD51D059C8023030011F66678412653029159A96"
+        },
+        "protected_tree": "2ae3d95d9ec3877bbd78680135778582ff8de009"
+      },
+      "criteria": [
+        "Compound and technical race-condition wording does not expose a configured demographic suggestion.",
+        "Standalone demographic wording follows explicit profile preferences. Review gates, optional use, and reviewed export remain enforced."
+      ],
+      "review": "Read-only local source review and checked private JUnit digest and counts. The source comparison is scoped to the executable evidence listed.",
+      "scope": "Named local suggestion and reviewed-export policies. Wider question classification stays open.",
+      "additional_verification": {
+        "matched_web_tree": "73e2c0e1b2f28f977b94990d9291ff7a633de9ee",
+        "asset_manifest_sha256": "D3901E33689495EFEEE78CA3866EBD71CCAA2F2825A1A4E05717294D0C1026FA"
+      }
+    },
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T12:45:21Z",
+      "requirement_id": "MJ-REQ-155",
+      "issue": 156,
+      "result": "PARTIAL",
+      "source_pr": 1321,
+      "tested": {
+        "revision": "63e882816d4fa02aeb3995d895730314ff8e27d9",
+        "protected_revision": "687996e017a1ba52347c1c6819bc623565e2876e",
+        "tree": "3967eda579d2f016e9a840f39fddb47afc4bef6d",
+        "runs": [
+          {
+            "command": "python -m pytest -q tests/browser/test_full_application_e2e_213.py::FullApplicationE2EBrowserTests::test_job_b_to_reviewed_single_mock_confirmation_survives_reopen",
+            "tests": 1,
+            "subtests": 0,
+            "skips": 0,
+            "junit_sha256": "F667BEB5A91F30C634A5548652BC0B09F84A572F09F6D254BA3618E6C85D1307"
+          }
+        ],
+        "source_sha256": {
+          "tests/browser/test_full_application_e2e_213.py": "CE0F7FE0746505EACB5F7C5A2668525EC9C030552BDC369A671BDFA71166101A",
+          "tests/browser/test_mock_run_controls.py": "DC8CBE08A9FFA50A076DB1176B8C13030DBEA15C77AC4CF6B196AA47A25A6D6A",
+          "services/tracking/applications.py": "D7F1969D883DD6B543AE8EC9FCD8B730DAF1B73BBE0287EE41CB439D42A4D65A",
+          "services/analytics/source_attribution.py": "C26A7E1CB3D3C744286B4BAD0059C7CF0653DA94BDC28C67A467DEACFD4752FB",
+          "apps/api/main.py": "0F9DF3836A58240F8B110E6AB42C410BE19EDA93418B08C3FBDA1D71B24DD28B"
+        },
+        "protected_tree": "154a24aa080e82da43c453f3ee47f408e5327bd0",
+        "verified_out_of_scope_differences": [
+          "docs/PROGRESS_CARD.json",
+          "docs/PROGRESS_CARD.svg",
+          "docs/PROGRESS_DASHBOARD.md",
+          "docs/evidence/2026-12-13-mj-req-207-maintenance-cli.json",
+          "planning/CAPABILITY_MATRIX.json",
+          "planning/IMPLEMENTATION_STATE.json",
+          "planning/PR_QUEUE.json",
+          "planning/REQUIREMENT_INDEX.json"
+        ]
+      },
+      "criteria": [
+        "One explicitly approved fictional submission is confirmed with external submission off.",
+        "Separate APPLIED USER_REPORTED tracking and CONFIRMED application state survive SQLite reopen and reload, and profile visibility is enforced. Source attribution stays unknown without saved candidates."
+      ],
+      "review": "Read-only local source review and checked private JUnit digest and counts. The source comparison is scoped to the executable evidence listed.",
+      "scope": "Fictional local browser and temporary SQLite at pinned web tree. Continuous live pipeline and production remain open.",
+      "additional_verification": {
+        "matched_web_tree": "73e2c0e1b2f28f977b94990d9291ff7a633de9ee",
+        "asset_manifest_sha256": "D3901E33689495EFEEE78CA3866EBD71CCAA2F2825A1A4E05717294D0C1026FA"
+      }
+    },
+    {
+      "schema_version": 1,
+      "recorded_at_utc": "2026-12-13T12:45:21Z",
+      "requirement_id": "MJ-REQ-171",
+      "issue": 172,
+      "result": "PARTIAL",
+      "source_pr": 1316,
+      "tested": {
+        "revision": "58cb86ca94d94788e6b346f701a8bc02d5f0c793",
+        "protected_revision": "a82bd9c3bf7a5200978afd8d0794687e2ec47eed",
+        "tree": "396aff0af68c8a470e84e006320f1ed486748bb0",
+        "runs": [
+          {
+            "command": "python -m pytest -q tests/integration/test_generated_document_destination_172.py tests/integration/test_answer_export_privacy.py tests/integration/test_sensitive_answer_policy.py",
+            "tests": 15,
+            "subtests": 3,
+            "skips": 6,
+            "junit_sha256": "3A0769EA23DC41DFB7EDE5D9CB2C4CC75BF8AF251F63D85233EF1E5B444ECA48"
+          }
+        ],
+        "source_sha256": {
+          "services/documents/generate.py": "303B0887E4AC0979C0D17063CEB11AB6027349F6B20B6C659A312D42103224FF",
+          "services/documents/private_storage.py": "03C90B2D480A6186582809BC66FAB241EA929EC2CD52C267088001A166AB245A",
+          "tests/integration/test_answer_export_privacy.py": "09BF3AA9AA1F7329E4755D73B36933FCD32597BC149721F1105F1B93B134AAE2",
+          "tests/integration/test_generated_document_destination_172.py": "07AF0C21A5AE13A431AC16EFC00D0D8D428BCE06EBE63A937C9649F89FB4F564"
+        },
+        "protected_tree": "396aff0af68c8a470e84e006320f1ed486748bb0"
+      },
+      "criteria": [
+        "Ordinary Windows preparation creates a private application folder before staging. Reviewed export succeeds with a broad disposable parent.",
+        "Existing broad folders retain their ACLs and export refuses them."
+      ],
+      "review": "Read-only local source review and checked private JUnit digest and counts. The source comparison is scoped to the executable evidence listed.",
+      "scope": "Native Windows fixture, six POSIX-only selectors skipped. The JUnit also records sensitive-policy integration at the tested source revision, before later targeted #1317 and #1319 edits."
+    }
+  ]
+}
