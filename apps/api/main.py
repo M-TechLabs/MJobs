@@ -2876,18 +2876,25 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             raise NoResultFound("Application is not owned by this profile")
         if application["target"] != "MOCK":
             raise HTTPException(409, "External submission is disabled; this application supports manual preparation only")
-        from services.applications.run_requests import intervention_run_blocker
+        from services.applications.attempt_history import AttemptConflict
+        from services.applications.run_requests import (
+            intervention_run_blocker,
+            queue_mock_run,
+            reject_ashby_mock_submit,
+        )
         blocker = intervention_run_blocker(application, {
             "submit": value.submit,
             "run_contract_version": 1 if value.request_id is not None else None,
         })
         if blocker:
             raise HTTPException(409, {"code": blocker})
+        try:
+            reject_ashby_mock_submit(store, application, submit=value.submit)
+        except AttemptConflict as error:
+            raise HTTPException(409, {"code": error.code}) from None
         if value.request_id is None:
             # Existing clients retain their original deterministic outbox identity.
             return queued("APPLY_MOCK", application_id, {"submit": value.submit})
-        from services.applications.run_requests import queue_mock_run
-        from services.applications.attempt_history import AttemptConflict
         try:
             return queue_mock_run(store, profile_id, application_id,
                                   submit=value.submit, request_id=value.request_id)

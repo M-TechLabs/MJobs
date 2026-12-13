@@ -7,6 +7,7 @@ The existing audit/outbox schema is sufficient; no reservations are taken over.
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 from sqlalchemy import select
 from sqlalchemy.orm.exc import NoResultFound
 
@@ -18,6 +19,7 @@ from services.applications.attempt_history import (
 )
 
 _REQUEST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+_ASHBY_NATIVE_PATH = re.compile(r"/ats/native/ashby/(?:A|B)\Z")
 _EDITABLE = frozenset({"PREPARED", "DRY_RUN_COMPLETE", "REVIEW_REQUIRED", "AUTH_REQUIRED",
                        "USER_INTERVENTION_REQUIRED"})
 
@@ -41,6 +43,38 @@ def _application(connection, profile_id, application_id, *, lock=False):
     return dict(row)
 
 
+def _is_ashby_native_route(route):
+    url = route.get("url")
+    if (route.get("provider") != "mock-ats"
+            or route.get("tenant") != "example"
+            or not isinstance(url, str)):
+        return False
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    return (parsed.scheme == "http"
+            and not parsed.query
+            and not parsed.fragment
+            and _ASHBY_NATIVE_PATH.fullmatch(parsed.path) is not None
+            and route.get("requisition") == parsed.path.rsplit("/", 1)[-1])
+
+
+def _reject_ashby_submit(route, submit):
+    if submit is True and _is_ashby_native_route(route):
+        raise AttemptConflict("OWNED_ATS_ASHBY_SUBMISSION_UNSUPPORTED")
+
+
+def reject_ashby_mock_submit(store, application, *, submit):
+    """Refuse Ashby native mock submission before any queue or worker admission."""
+    if submit is not True:
+        return
+    with store.engine.connect() as connection:
+        route = connection.execute(select(m.routes).where(
+            m.routes.c.id == application["route_id"])).mappings().one()
+    _reject_ashby_submit(route, submit)
+
+
 def current_input_snapshot(connection, application, *, submit):
     """Snapshot metadata in the caller's transaction; no file or network access."""
     from services.applications.supporting_documents import _selection_view, _selection_events, _latest
@@ -48,6 +82,7 @@ def current_input_snapshot(connection, application, *, submit):
         m.routes.c.id == application["route_id"])).mappings().one()
     if route["provider"] != "mock-ats":
         raise AttemptConflict("APPLICATION_RUN_TARGET_UNSUPPORTED")
+    _reject_ashby_submit(route, submit)
     documents = list(connection.execute(select(m.documents).where(
         m.documents.c.application_id == application["id"],
         m.documents.c.version == application["document_version"])).mappings())
@@ -165,6 +200,9 @@ def _validate_inputs(connection, operation, application):
     blocker = intervention_run_blocker(application, params)
     if blocker:
         raise AttemptConflict(blocker)
+    route = connection.execute(select(m.routes).where(
+        m.routes.c.id == application["route_id"])).mappings().one()
+    _reject_ashby_submit(route, params.get("submit", False))
     if "run_contract_version" not in params:
         return  # Legacy requests remain readable; they have no frozen queue snapshot.
     if type(params["run_contract_version"]) is not int or params["run_contract_version"] != 1:

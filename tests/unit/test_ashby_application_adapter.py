@@ -11,12 +11,12 @@ class AshbyApplicationAdapterTests(unittest.TestCase):
     def setUp(self):
         self.adapter = AshbyApplicationAdapter()
 
-    def test_declares_only_route_and_value_free_review_capabilities(self):
+    def test_declares_only_route_review_and_owned_fixture_capabilities(self):
         self.assertEqual(self.adapter.capabilities(), {
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
-            "mock_fixture_upload": False,
+            "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,
             "submission": False,
@@ -159,6 +159,31 @@ class AshbyApplicationAdapterTests(unittest.TestCase):
         self.assertEqual(self.adapter.analyze_form(
             object(), route_url=self.route,
         ), {"status": "REVIEW_REQUIRED", "reason": "ANALYSIS_FAILED", "fields": []})
+
+    def test_requires_human_review_fails_closed_on_unknown_sensitive_and_non_pass(self):
+        self.assertTrue(self.adapter.requires_human_review(None))
+        self.assertTrue(self.adapter.requires_human_review({"status": "UNKNOWN", "fields": []}))
+        self.assertTrue(self.adapter.requires_human_review({
+            "status": "PASS",
+            "fields": [{
+                "tag": "input", "name": "email", "aria_label": "Custom question",
+                "input_type": "email", "sensitivity": "STANDARD", "ambiguous": False,
+            }],
+        }))
+        self.assertTrue(self.adapter.requires_human_review({
+            "status": "PASS",
+            "fields": [{
+                "tag": "input", "name": "ssn", "aria_label": "SSN",
+                "input_type": "text", "sensitivity": "SENSITIVE", "ambiguous": False,
+            }],
+        }))
+        self.assertFalse(self.adapter.requires_human_review({
+            "status": "PASS",
+            "fields": [{
+                "tag": "input", "name": "email", "aria_label": "Email",
+                "input_type": "email", "sensitivity": "STANDARD", "ambiguous": False,
+            }],
+        }))
 
 
 if __name__ == "__main__":

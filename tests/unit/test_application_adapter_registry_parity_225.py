@@ -36,8 +36,8 @@ STATIC_FORM_PROVIDERS = frozenset({
 })
 DOM_ONLY_FORM_PROVIDERS = frozenset({"smartrecruiters", "teamtailor", "workable"})
 ROUTE_ONLY_PROVIDERS = frozenset({"bamboohr", "generic_html"})
-MOCK_UPLOAD_PROVIDERS = frozenset({"greenhouse", "lever"})
-DOM_VALIDATE_PROVIDERS = frozenset({"greenhouse", "lever", "recruitee", "workday"})
+MOCK_UPLOAD_PROVIDERS = frozenset({"ashby", "greenhouse", "lever"})
+DOM_VALIDATE_PROVIDERS = frozenset({"ashby", "greenhouse", "lever", "recruitee", "workday"})
 
 
 def test_detector_and_application_registry_provider_parity():

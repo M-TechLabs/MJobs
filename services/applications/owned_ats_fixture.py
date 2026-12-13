@@ -1,4 +1,4 @@
-"""Immutable reviewed-input contract for owned Greenhouse/Lever fixtures.
+"""Immutable reviewed-input contract for owned Greenhouse/Lever/Ashby fixtures.
 
 This contract is a fixture admission prerequisite, not submission authorization.
 The caller owns the isolated browser context, blocks egress before navigation,
@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from services.applications.adapters.ashby import AshbyApplicationAdapter
 from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
 from services.applications.adapters.lever import LeverApplicationAdapter
 from services.applications.form_analysis import analyze_controls
@@ -163,6 +164,8 @@ def _adapter(provider):
         return GreenhouseApplicationAdapter()
     if provider == "lever":
         return LeverApplicationAdapter()
+    if provider == "ashby":
+        return AshbyApplicationAdapter()
     _fail("OWNED_ATS_PROVIDER_UNSUPPORTED")
 
 
@@ -203,7 +206,7 @@ def _fields(analysis):
     return fields
 
 
-def _review_bindings(fields, profile, reviewed_fields):
+def _review_bindings(fields, profile, reviewed_fields, *, provider=None):
     if not isinstance(reviewed_fields, (list, tuple)) or len(reviewed_fields) > len(fields):
         _fail("OWNED_ATS_FIELD_REVIEW_REQUIRED")
     answers = profile.get("answers", [])
@@ -232,8 +235,8 @@ def _review_bindings(fields, profile, reviewed_fields):
                 or (field["input_type"] or "").casefold() == "file"):
             _fail("OWNED_ATS_FIELD_REVIEW_REQUIRED")
         bindings[key] = ReviewedFieldBinding(key, _digest(field), answer_id, _digest(answer))
-    # Apply the stricter existing contact-prompt policy to both fixture providers.
-    policy = LeverApplicationAdapter()
+    # Apply Ashby's policy only for Ashby; retain existing Lever policy for Greenhouse/Lever.
+    policy = AshbyApplicationAdapter() if provider == "ashby" else LeverApplicationAdapter()
     for key, field in fields.items():
         if policy.requires_human_review({"status": "PASS", "fields": [field]}) and key not in bindings:
             _fail("OWNED_ATS_FIELD_REVIEW_REQUIRED")
@@ -278,7 +281,7 @@ def freeze_fixture(*, workspace_mode, application_id, provider, route, origin, p
         _template_digest(template), _digest(analysis), _identifier(profile.get("id")),
         _profile_version(profile.get("version")), _digest(profile), _version(document_version),
         tuple(bound_documents[kind] for kind in ("resume", "cover-letter")),
-        _review_bindings(fields, profile, reviewed_fields))
+        _review_bindings(fields, profile, reviewed_fields, provider=provider))
 
 
 def validate_fixture(contract, **current):
@@ -301,8 +304,8 @@ def validate_fixture(contract, **current):
     return actual
 
 
-class _ReviewedFixtureLeverAdapter(LeverApplicationAdapter):
-    """One validated fixture's exact approvals; never registered as a provider."""
+class _ReviewedFixturePolicyMixin:
+    """Permit only one validated fixture's exact approved field hashes."""
 
     def __init__(self, contract):
         self._analysis_sha256 = contract.analysis_sha256
@@ -313,13 +316,21 @@ class _ReviewedFixtureLeverAdapter(LeverApplicationAdapter):
             fields = _fields(analysis)
             if _digest(analysis) != self._analysis_sha256:
                 return True
+            parent_requires_review = super().requires_human_review
             return any(
-                super(_ReviewedFixtureLeverAdapter, self).requires_human_review(
-                    {"status": "PASS", "fields": [field]})
+                parent_requires_review({"status": "PASS", "fields": [field]})
                 and _digest(field) not in self._approved_fields
                 for field in fields.values())
         except OwnedATSFixtureError:
             return True
+
+
+class _ReviewedFixtureLeverAdapter(_ReviewedFixturePolicyMixin, LeverApplicationAdapter):
+    """One validated Lever fixture's exact approvals; never registered as a provider."""
+
+
+class _ReviewedFixtureAshbyAdapter(_ReviewedFixturePolicyMixin, AshbyApplicationAdapter):
+    """One validated Ashby fixture's exact approvals; never registered as a provider."""
 
 
 def _fill_reviewed_fields(page, contract, current, guard, timeout):
@@ -373,6 +384,8 @@ def _prepare_fixture(page, contract, *, current, check, reviewed):
     adapter = _adapter(contract.provider)
     if reviewed and contract.provider == "lever":
         adapter = _ReviewedFixtureLeverAdapter(contract)
+    elif reviewed and contract.provider == "ashby":
+        adapter = _ReviewedFixtureAshbyAdapter(contract)
 
     def guard():
         if check is not None:

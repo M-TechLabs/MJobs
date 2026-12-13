@@ -17,6 +17,7 @@ from playwright.sync_api import sync_playwright
 from sqlalchemy import select
 
 from packages.persistence import models as m
+from services.applications.adapters.ashby import AshbyApplicationAdapter
 from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
 from services.applications.adapters.lever import LeverApplicationAdapter
 from services.applications.mock_answer_bindings import (
@@ -55,7 +56,7 @@ def native_route(route, origin):
     url = route.get("url", "")
     if not isinstance(url, str) or "/ats/native" not in url:
         return None
-    match = re.fullmatch(re.escape(origin) + r"/ats/native/(greenhouse|lever)/(A|B)", url)
+    match = re.fullmatch(re.escape(origin) + r"/ats/native/(greenhouse|lever|ashby)/(A|B)", url)
     if (match is None or route.get("provider") != "mock-ats" or route.get("tenant") != "example"
             or route.get("requisition") != match[2]):
         raise OwnedATSFixtureError("OWNED_ATS_NATIVE_ROUTE_INVALID")
@@ -63,6 +64,8 @@ def native_route(route, origin):
 
 
 def _forwarding(native, origin, application_id, request_id, *, submit):
+    if native["provider"] == "ashby" and submit:
+        raise OwnedATSFixtureError("OWNED_ATS_ASHBY_SUBMISSION_UNSUPPORTED")
     routes = [("GET", native["path"])]
     if submit:
         routes.append(("POST", native["path"] + "/submit"))
@@ -72,7 +75,13 @@ def _forwarding(native, origin, application_id, request_id, *, submit):
 
 
 def _adapter(native):
-    return GreenhouseApplicationAdapter() if native["provider"] == "greenhouse" else LeverApplicationAdapter()
+    if native["provider"] == "greenhouse":
+        return GreenhouseApplicationAdapter()
+    if native["provider"] == "lever":
+        return LeverApplicationAdapter()
+    if native["provider"] == "ashby":
+        return AshbyApplicationAdapter()
+    raise OwnedATSFixtureError("OWNED_ATS_PROVIDER_UNSUPPORTED")
 
 
 def _is_native_document_upload_field(field):
@@ -122,11 +131,18 @@ def _observe(page, native, check):
     shape = page.locator("form").evaluate("""form => ({
         action: form.getAttribute('action'), method: form.getAttribute('method'),
         enctype: form.getAttribute('enctype'),
+        submit_controls: form.querySelectorAll('button[type="submit"], input[type="submit"], button:not([type])').length,
         controls: Array.from(form.querySelectorAll('input,textarea,select')).map(n => ({
             name: n.name, required: n.required, disabled: n.disabled}))})""",
         timeout=_timeout(check))
-    if (shape["action"] != native["path"] + "/submit" or shape["method"] != "post"
+    expected_action = (
+        native["path"] + "/dry-run"
+        if native["provider"] == "ashby"
+        else native["path"] + "/submit"
+    )
+    if (shape["action"] != expected_action or shape["method"] != "post"
             or shape["enctype"] != "multipart/form-data"
+            or (native["provider"] == "ashby" and shape["submit_controls"] != 0)
             or any(row["required"] is not True or row["disabled"] is not False for row in shape["controls"])):
         raise OwnedATSFixtureError("OWNED_ATS_FORM_REVIEW_REQUIRED")
     template = page.content()
@@ -197,7 +213,8 @@ def read_native_reviews(connection, application_id, attempt_ids):
             seen.add(attempt_id)
             contract = payload["contract"]
             if (contract["application_id"] != application_id
-                    or contract["provider"] not in {"greenhouse", "lever"}
+                    or contract["provider"] not in {"greenhouse", "lever", "ashby"}
+                    or (contract["provider"] == "ashby" and payload.get("submit") is not False)
                     or not isinstance(payload["request_id"], str)
                     or attempt_id != attempt_id_for_request(application_id, payload["request_id"])
                     or payload["review_sha256"] != _hash({
@@ -243,6 +260,8 @@ def _review_profile(profile):
 def _fixture_route(native):
     if native["provider"] == "greenhouse":
         return "https://boards.greenhouse.io/example/jobs/" + ("1001" if native["requisition"] == "A" else "1002")
+    if native["provider"] == "ashby":
+        return "https://jobs.ashbyhq.com/example/" + ("ashby-a" if native["requisition"] == "A" else "ashby-b")
     suffix = "000000000001" if native["requisition"] == "A" else "000000000002"
     return "https://jobs.lever.co/example/00000000-0000-4000-8000-" + suffix
 
@@ -252,6 +271,8 @@ def validate_native_receipt(store, application, route, origin, receipt):
     native = native_route(route, origin)
     if native is None or not isinstance(receipt, dict):
         return receipt if native is None else None
+    if native["provider"] == "ashby":
+        return None
     with store.engine.connect() as connection:
         payload = connection.execute(select(m.audit.c.payload).where(
             m.audit.c.entity_id == application["id"], m.audit.c.action == _REVIEW_ACTION,
@@ -316,6 +337,8 @@ def execute_native(*, store, application, route, client, root, profile, document
 
     store.assert_workspace_mode("FIXTURE")
     native = native_route(route, client.origin)
+    if native["provider"] == "ashby" and submit is not False:
+        raise OwnedATSFixtureError("OWNED_ATS_ASHBY_SUBMISSION_UNSUPPORTED")
     request_id = request_id or attempt_id
     forwarding = _forwarding(native, client.origin, application["id"], request_id, submit=submit)
     frozen_forwarding = freeze_forwarding(**forwarding)
@@ -403,7 +426,9 @@ def execute_native(*, store, application, route, client, root, profile, document
                     raise OwnedATSFixtureError("OWNED_ATS_FORM_INVALID")
                 store.transition(application["id"], ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
                 finish_step("COMPLETED")
-                if not submit:
+                if not submit or native["provider"] == "ashby":
+                    if native["provider"] == "ashby" and submit is not False:
+                        raise OwnedATSFixtureError("OWNED_ATS_ASHBY_SUBMISSION_UNSUPPORTED")
                     store.transition(application["id"], ["READY_TO_SUBMIT"], "DRY_RUN_COMPLETE", "STOP_BEFORE_SUBMIT")
                     return store.application(application["id"])
                 if page.content() != template or _adapter(native).analyze_page(page, check=facade) != analysis:
