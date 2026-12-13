@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261212-mj-req-063-d01-d02-acceptance",
+  "current_milestone": "20261213-mj-req-063-d03-d11-detection-acceptance",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3240,12 +3240,51 @@
         "evidence_path": "docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json",
         "git_commit": "d26213adc92132b11037af458ca37e48ed2e86a9"
       }
+    },
+    {
+      "milestone_id": "20261213-mj-req-063-d03-d11-detection-acceptance",
+      "timestamp": "2026-12-13T06:30:33Z",
+      "current_phase": "MJobs protected delivery and issue acceptance",
+      "completed_steps": [
+        "Recorded scoped PASS for MJ-REQ-063.D03 through MJ-REQ-063.D11 using exact PR #1265 candidate, protected-main test evidence, and two verified sanitized public-read receipts."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json"
+      ],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/PR_QUEUE.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md"
+      ],
+      "tests_completed": [
+        "Focused candidate and protected post-merge validation each passed 47 tests and 170 subtests; exact JUnit hashes and test input hashes are recorded in the scoped evidence file.",
+        "Verified two exact sanitized receipt files by SHA-256: eight initial public HTTP 200 detector matches, the Recruitee careers URL HTTP 301 with no redirect follow, and a separate Recruitee public board HTTP 200 detection match."
+      ],
+      "tests_remaining": [
+        "Hosted checks, deployment, production behavior, tenant enumeration, authentication, and application submission were not run or claimed."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [
+        "Previously performed bounded public GET observations, recorded only through the two exact sanitized receipts; no new network access in this acceptance-recording task."
+      ],
+      "known_errors": [],
+      "known_limitations": [
+        "Only the nine named detection-only child requirements are accepted. Parent MJ-REQ-063, existing sibling outcomes, and the separate reference-gap matrix remain unchanged; application support, hosted acceptance, production, and release readiness are not established."
+      ],
+      "last_safe_checkpoint": {
+        "evidence_path": "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json",
+        "git_commit": "b8d2eaf40ea9648617c2058d43cf1cf902f103fc"
+      }
     }
   ],
   "current_phase": "MJobs protected delivery and issue acceptance",
   "last_safe_checkpoint": {
-    "evidence_path": "docs/evidence/2026-12-12-greenhouse-lever-detection-acceptance.json",
-    "git_commit": "d26213adc92132b11037af458ca37e48ed2e86a9"
+    "evidence_path": "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json",
+    "git_commit": "b8d2eaf40ea9648617c2058d43cf1cf902f103fc"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",
@@ -5414,7 +5453,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-13T05:43:09Z",
+  "updated_at": "2026-12-13T06:30:33Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [

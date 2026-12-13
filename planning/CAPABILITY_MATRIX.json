@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T05:43:09Z",
+  "timestamp": "2026-12-13T06:30:33Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -3988,81 +3988,99 @@
     },
     {
       "requirement_id": "MJ-REQ-063.D03",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json"
+      ],
+      "note": "Literal Ashby detection-only child criteria accepted on protected main after PR #1265; the exact reviewed candidate and protected tree each passed 47 tests and 170 subtests. HTTP 200 and HOSTNAME detection match in bounded sanitized public-read evidence; application support remains false. Broader parent and sibling scope is not claimed. See docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D04",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json"
+      ],
+      "note": "Literal SmartRecruiters detection-only child criteria accepted on protected main after PR #1265; the exact reviewed candidate and protected tree each passed 47 tests and 170 subtests. HTTP 200 and HOSTNAME/SCRIPT_URL detection match in bounded sanitized public-read evidence; application support remains false. Broader parent and sibling scope is not claimed. See docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D05",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json"
+      ],
+      "note": "Literal Workable detection-only child criteria accepted on protected main after PR #1265; the exact reviewed candidate and protected tree each passed 47 tests and 170 subtests. HTTP 200 and HOSTNAME detection match in bounded sanitized public-read evidence; application support remains false. Broader parent and sibling scope is not claimed. See docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D06",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json"
+      ],
+      "note": "Literal Workday detection-only child criteria accepted on protected main after PR #1265; the exact reviewed candidate and protected tree each passed 47 tests and 170 subtests. HTTP 200 and HOSTNAME detection match in bounded sanitized public-read evidence; application support remains false. Broader parent and sibling scope is not claimed. See docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D07",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json"
+      ],
+      "note": "Literal Jobvite detection-only child criteria accepted on protected main after PR #1265; the exact reviewed candidate and protected tree each passed 47 tests and 170 subtests. HTTP 200 and HOSTNAME detection match in bounded sanitized public-read evidence; application support remains false. Broader parent and sibling scope is not claimed. See docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D08",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json"
+      ],
+      "note": "Literal BambooHR detection-only child criteria accepted on protected main after PR #1265; the exact reviewed candidate and protected tree each passed 47 tests and 170 subtests. HTTP 200 and HOSTNAME detection match in bounded sanitized public-read evidence; application support remains false. Broader parent and sibling scope is not claimed. See docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D09",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json"
+      ],
+      "note": "Literal Recruitee detection-only child criteria accepted on protected main after PR #1265; the exact reviewed candidate and protected tree each passed 47 tests and 170 subtests. A bounded public board sample returned HTTP 200 with HOSTNAME detection; the separate careers URL returned HTTP 301 and was not followed; application support remains false. Broader parent and sibling scope is not claimed. See docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D10",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json"
+      ],
+      "note": "Literal Teamtailor detection-only child criteria accepted on protected main after PR #1265; the exact reviewed candidate and protected tree each passed 47 tests and 170 subtests. HTTP 200 and HOSTNAME detection match in bounded sanitized public-read evidence; application support remains false. Broader parent and sibling scope is not claimed. See docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-063.D11",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json"
+      ],
+      "note": "Literal Breezy detection-only child criteria accepted on protected main after PR #1265; the exact reviewed candidate and protected tree each passed 47 tests and 170 subtests. HTTP 200 and HOSTNAME/SCRIPT_URL detection match in bounded sanitized public-read evidence; application support remains false. Broader parent and sibling scope is not claimed. See docs/evidence/2026-12-13-mj-req-063-d03-d11-detection-acceptance.json.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
