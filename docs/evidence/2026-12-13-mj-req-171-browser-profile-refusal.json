@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T18:50:07Z",
+  "requirement_id": "MJ-REQ-171",
+  "issue": 172,
+  "result": "PARTIAL",
+  "source_pr": 1387,
+  "tested": {
+    "revision": "4fa430adc52dc87c4873191594eda9eab7bc293e",
+    "protected_revision": "950b0516a673d13ee7f11a8af8ed7be61aad2875",
+    "tree": "007db972a94d6a72b4bfe6c62e2d7961e87e3632",
+    "runs": [
+      {
+        "kind": "guarded SQLite and prelaunch browser stub",
+        "tests": 41,
+        "passed": 37,
+        "skipped": 4,
+        "subtests": 20,
+        "junit_sha256": "6B5D6CF55BB4E17CD253F607FA92D0FEC93458B49D7742E749FAE67C7D3B243E",
+        "selectors": [
+          "tests/integration/test_mock_browser_profile_refusal_172.py",
+          "tests/unit/test_browser_profile_privacy.py",
+          "tests/integration/test_application_attempt_history.py",
+          "tests/integration/test_worker_attempt_identity.py"
+        ],
+        "skip_reasons": [
+          "POSIX directory-mode admission (3)",
+          "Directory symlink creation unavailable on this Windows host (1)"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "services/applications/browser_profiles.py": "FD7DD2AAAC3DC4F63C72901868C3C44111299F9D3A58D3393D1F49281A96DCE5",
+      "services/applications/attempt_history.py": "9290FDA15E7944ED93B47358E710BBBAB634CB1063564AE42A74B5457A0790FC",
+      "workers/tasks.py": "0CB89B548EAE774CC428CD4D6737A4609BD8BE09A43E50C9BFCC6916DA69EFCA",
+      "tests/integration/test_mock_browser_profile_refusal_172.py": "4A3D309B0EBF7B0912DDA66AF910DD8DB08DDC67F92E69D16D6E60516B6251A4"
+    },
+    "protected_tree": "007db972a94d6a72b4bfe6c62e2d7961e87e3632"
+  },
+  "criteria": {
+    "verified": "The existing private-storage refusal produces a fixed non-retryable blocked result before browser launch. The application and original request are preserved, and attempt history keeps the refusal code without browser, review or submit effects.",
+    "remaining": "Actual post-close Windows profile readmission and broader retention and PII criteria remain open."
+  },
+  "review": "Independent exact-source and receipt review approved the bounded result.",
+  "scope": "Local deterministic fixtures only. Hosted and deployed verification were outside this scope."
+}

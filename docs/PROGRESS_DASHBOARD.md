@@ -7,8 +7,8 @@ Original requirements: **255 PASS / 65 PARTIAL / 46 NOT_RUN** (366 total; 69.7% 
 Additional reference gaps: **25 PASS / 5 PARTIAL / 29 NOT_RUN** (59 total; 42.4% fully accepted).
 Full-spec release readiness: **UNKNOWN** (separate from local slice tests).
 
-Original matrix as of: `2026-12-13T18:39:41Z`. Reference matrix as of: `2026-12-13T10:13:10Z`.
-Latest recorded implementation milestone: `Career-page discovery accepted through explicit hints and safe fallback`.
+Original matrix as of: `2026-12-13T18:50:08Z`. Reference matrix as of: `2026-12-13T18:50:08Z`.
+Latest recorded implementation milestone: `Protected local privacy, source and Settings evidence recorded`.
 
 PASS requires evidence for the whole acceptance contract of that ID. PARTIAL is not a percentage. NOT_RUN does not necessarily mean no code exists. Local PASS is not hosted CI or full release acceptance.
 

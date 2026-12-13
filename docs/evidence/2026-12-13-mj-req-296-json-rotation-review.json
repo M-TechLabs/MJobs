@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T18:50:07Z",
+  "requirement_id": "MJ-REQ-296",
+  "issue": 297,
+  "result": "PARTIAL",
+  "source_pr": 1382,
+  "tested": {
+    "revision": "6f803fb0029b5478d15143873f46cb24cacfe4e2",
+    "protected_revision": "72ea3361a40e157d9fe49562dcecec973f5c9465",
+    "tree": "e7ddc049ecb77f08a0599a37bd9b35654d00cd71",
+    "runs": [
+      {
+        "kind": "local SQLite monitoring, migration and continuity",
+        "tests": 32,
+        "subtests": 3,
+        "junit_sha256": "3A48B9B06C4D9CB053D56798C4092B0EE3E9A475D6B1C74C801149857C970436",
+        "selectors": [
+          "tests/integration/test_monitored_source_replacement_297.py",
+          "tests/integration/test_source_ats_failure_continuity.py",
+          "tests/integration/test_company_source_monitoring.py"
+        ]
+      }
+    ],
+    "source_sha256": {
+      "services/company_discovery/flywheel.py": "DC3FB73401D6901CEABE4374A96C4E6D0E5B408F98CA746C57C4ECCCB9B3C609",
+      "services/company_discovery/monitoring.py": "26D2701C1A62E61B993D827F8376A34856D708F33576E1D5E287DF52E41B7DE0",
+      "cli/company_source_migration.py": "B9AD118A06344282BD69196D7005E319B08F4DF028386060F13C9FB38554CADB",
+      "tests/integration/test_monitored_source_replacement_297.py": "96065FE6F25C7808603744062C33A0E76B2492B98CAC831276F5B551193B467B"
+    },
+    "protected_tree": "e7ddc049ecb77f08a0599a37bd9b35654d00cd71"
+  },
+  "criteria": {
+    "verified": "Same-source JSON endpoint changes retain review-only state because the provider and career identity would collide. No ready approval is emitted. Verified RSS and structured HTML to JSON remain approvable, and the prior source and job history survive reopen.",
+    "remaining": "A distinct authorized successor identity for this change and broader ATS/provider recovery evidence remain open."
+  },
+  "review": "Independent exact-source and receipt review approved the bounded result.",
+  "scope": "Local deterministic fixtures only. Hosted and deployed verification were outside this scope."
+}

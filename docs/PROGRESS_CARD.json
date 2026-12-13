@@ -7,7 +7,7 @@
     "not_run": 46,
     "total": 366,
     "accepted_percent": 69.7,
-    "as_of": "2026-12-13T18:39:41Z"
+    "as_of": "2026-12-13T18:50:08Z"
   },
   "reference": {
     "pass": 25,
@@ -15,8 +15,8 @@
     "not_run": 29,
     "total": 59,
     "accepted_percent": 42.4,
-    "as_of": "2026-12-13T10:13:10Z"
+    "as_of": "2026-12-13T18:50:08Z"
   },
-  "milestone": "Career-page discovery accepted through explicit hints and safe fallback",
+  "milestone": "Protected local privacy, source and Settings evidence recorded",
   "release_readiness": "UNKNOWN"
 }

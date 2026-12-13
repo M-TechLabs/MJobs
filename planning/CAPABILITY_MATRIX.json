@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T18:39:41Z",
+  "timestamp": "2026-12-13T18:50:08Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2229,9 +2229,10 @@
         "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
         "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json",
         "docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json",
-        "docs/evidence/2026-12-13-verified-cookie-acls-and-source-sandbox.json"
+        "docs/evidence/2026-12-13-verified-cookie-acls-and-source-sandbox.json",
+        "docs/evidence/2026-12-13-mj-req-171-browser-profile-refusal.json"
       ],
-      "note": "Windows synthetic tests verify exact-handle ACL admission for the known Chromium Default cookie layouts and sidecars. Other profile paths and broader PII acceptance remain open.",
+      "note": "Unsafe browser-profile refusal is durably blocked before launch. The Windows post-close ACL readmission issue and broader PII acceptance are open.",
       "priority": "P1",
       "area": "orchestration_data_security",
       "category": "major-feature"
@@ -2942,9 +2943,10 @@
         "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
         "docs/evidence/2026-12-13-verified-lever-controlled-adapter.json",
         "docs/evidence/2026-12-13-verified-mock-attempt-admission.json",
-        "docs/evidence/2026-12-13-mj-req-224-owned-ashby-dry-run.json"
+        "docs/evidence/2026-12-13-mj-req-224-owned-ashby-dry-run.json",
+        "docs/evidence/2026-12-13-mj-req-224-recruitee-validation.json"
       ],
-      "note": "Controlled exact Ashby preparation, approved review/resume, synthetic upload, validation and durable dry-run readback verified, alongside Greenhouse and Lever fixture compatibility. Broader per-adapter criteria including Ashby confirmation remain open.",
+      "note": "Recruitee controlled DOM validation is verified. Broader provider adapter, confirmation and live coverage remains partial.",
       "priority": "P1",
       "area": "test_harness",
       "category": "major-feature"
@@ -3841,9 +3843,10 @@
       "evidence": [
         "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
         "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
-        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json"
+        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json",
+        "docs/evidence/2026-12-13-mj-req-296-json-rotation-review.json"
       ],
-      "note": "Protected #1362 verifies structured HTML to same-origin JSON approval in addition to the verified RSS-to-JSON path. Broader source and ATS recovery remains PARTIAL.",
+      "note": "The same-source JSON rotation yields honest manual review. Supported RSS and structured HTML approval flows remain verified. Broader provider recovery stays partial.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
