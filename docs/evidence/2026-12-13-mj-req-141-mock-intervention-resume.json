@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T10:30:32Z",
+  "requirement_id": "MJ-REQ-141",
+  "issue": 142,
+  "result": "PASS",
+  "source_pr": 1299,
+  "tested": {
+    "revision": "de735befcb71eb0e70028aa004c04964879ae86a",
+    "protected_revision": "f11edd7a08596fa023c2f75472b18044793d4be1",
+    "tree": "df93eff235034eaf36c8a9291143abb4264e634f",
+    "runs": [
+      {
+        "command": "python -B -m pytest -p no:cacheprovider -q tests/integration/test_application_pipeline.py::ApplicationPipelineTests::test_mock_intervention_window_is_current_and_resume_is_fresh tests/integration/test_application_pipeline.py::ApplicationPipelineTests::test_challenge_state_blocks_stale_submission_retry_and_legacy_retry tests/integration/test_application_pipeline.py::ApplicationPipelineTests::test_auth_required_survives_restart_and_resumes_after_manual_mock_login tests/browser/test_mock_application.py::MockApplicationTests::test_captcha_requires_intervention tests/browser/test_application_review_queue.py::ApplicationReviewQueueBrowserTests::test_saved_blocker_guidance_matches_target_and_workspace_mode",
+        "tests": 5,
+        "subtests": 2,
+        "junit_sha256": "33B3CADEF05FB2BDD3AD304CD3E48510C9A42B033C075B1FDE2CF7909EC102CF"
+      }
+    ],
+    "source_sha256": {
+      "apps/api/main.py": "2F098A181B5A43456EA6FE28CE836F9B07A092FE0D98F63718F028034096F213",
+      "apps/api/manual_auth.py": "0602B9A02C7618B6A9FB85EF82695052D70C3AF27644E002E39117FC1BA2EAEE",
+      "apps/web/src/main.tsx": "E7C94C825DA5C03A44774CFFF15849D2CF718C4BD1F06A1587C5098F5A78A8B4",
+      "apps/web/src/manual-mock-authentication.tsx": "E11D61CC559D13BCAEC116B356EEFEFCE4DEF21D9C7B077C823B4924B12D9C11",
+      "apps/web/src/mock-run-client.test.ts": "657EF64F4B5D0DA65BE3E3FD3B152BEB5A7FE5229D2660642899ED58F9831D94",
+      "apps/web/src/mock-run-client.ts": "A226CC20299E6DC6205BABA23F25C4CE4C107083D4226F4168E7F416026CCA7A",
+      "fixtures/mock_server.py": "08B4AD15CFC15402A5A0A05A4A9740F11853A10959D917A35B17CE654AFB545B",
+      "services/applications/attempt_history.py": "86AF9165B58512917897DBC56F4131F665FDDF25A814141CA09D884D4BB0145C",
+      "services/applications/manual_auth.py": "43E99D08CAAF5928B080610EE36EB2C2C2A206C955F54B4836D7D372461C5CBC",
+      "services/applications/manual_auth_host.py": "191ED1A7C84BDA57FA74DFBD480B75CB9595CF524862CE389705481922D90750",
+      "services/applications/manual_auth_isolated.py": "1FC86767B3AADDE7A5F9CD3E3C8B9C15B5C6A65647F8431264A6BE527C38B299",
+      "services/applications/manual_auth_recovery.py": "27D8D5558F20EB7FCF6B8EB2B90970FEB0BBECEE3FC6D0FB223430733D868276",
+      "services/applications/mock_adapter.py": "740E8AD0F98C36085A58C95F2255F0B29D1A359FBD3819E4866B31FF776564E0",
+      "services/applications/run_requests.py": "0891642454BFF1790B8C2048D3537C6A149861537D172F966D11D3F920BA748F",
+      "tests/browser/test_mock_application.py": "BFA39BF1DA7FC26F10F9C31B7EB07BAF09FC06FB33645344E53588855D2E382F",
+      "tests/integration/test_application_pipeline.py": "F77209591C455FC790502B692B8DAEBE2021BF4FB17C1CCA2023D0CCE54B5312",
+      "apps/web/src/manual-mock-authentication.test.tsx": "E8D37C3CFECAB717FAFD77D70F7FFBCCCCDE2ABA2AB76E6697448A6265A14C08",
+      "tests/browser/test_application_review_queue.py": "EC557D194EEEE022FAF058A5ABDE374AD95C7BFCFDB218771673DA3B19D2F73D",
+      "apps/web/src/mock-run-controls.test.tsx": "04D4DD2266713F9E4F9D09EFF884B3039356EBB98E0BB0E13C5EE7AEBD2ED7C2",
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980"
+    }
+  },
+  "criteria": [
+    {
+      "criterion": "Detect a challenge and pause with CAPTCHA_REQUIRED",
+      "result": "PASS",
+      "observation": "The supported mock attempt persists USER_INTERVENTION_REQUIRED with the CAPTCHA_REQUIRED reason before form work or submission. The browser fixture and scoped review retain the original attempt and reject stale action."
+    },
+    {
+      "criterion": "Preserve the session for later manual completion",
+      "result": "PASS",
+      "observation": "The challenge opens only in the current application’s owned persistent browser profile with exact attempt and route binding. A user action in the fictional fixture completes its one-time challenge. Application history and the original stop remain durable."
+    },
+    {
+      "criterion": "Notify the user and show a separate Resume action",
+      "result": "PASS",
+      "observation": "Mounted Chromium checks target and workspace-specific blocked guidance. The current MOCK review component describes the paused state and shows independent challenge and Resume buttons. Closing the window leaves the saved attempt paused."
+    },
+    {
+      "criterion": "Allow continuation without abandoning the application",
+      "result": "PASS",
+      "observation": "A fresh authorized non-submitting request rechecks the fixture and proceeds after manual completion. Replay keeps one operation. Legacy, stale, submitting, retry and expiry recovery requests cannot bypass the intervention guard. Existing login recovery remains compatible."
+    }
+  ],
+  "review": "Independent local review checked privacy, exact profile/application/attempt lineage, and server retry and recovery admission. The final protected replay ran mounted synthetic browser and API checks, and the matching frontend completion controls passed focused Vitest.",
+  "scope": "Supported controlled MOCK application execution with SQLite and owned loopback Chromium. The application retains the local browser profile and a fresh dry run resumes the fixture flow. Live provider challenge execution, hosted checks and deployment were not exercised. Broad MJ-REQ-000 remains partial.",
+  "additional_verification": {
+    "frontend_tests": 38,
+    "frontend_build": "PASS",
+    "frontend_typecheck": "PASS",
+    "frontend_junit_sha256": "9A08DD110A7CC0AB0E7C8354E86C7A5AD6D61969287EBF5E1C9B820847F5620E",
+    "apps_web_tree": "b02d9d48168a5a0874ccad0593f9c71faa5ea0be",
+    "asset_manifest_sha256": "60BA302795165CE08FEBDF6323866A1272BA49CD24FAA4449910415A2B2858D4"
+  }
+}

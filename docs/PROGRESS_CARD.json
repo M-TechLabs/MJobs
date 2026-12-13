@@ -2,12 +2,12 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 228,
+    "pass": 229,
     "partial": 76,
-    "not_run": 62,
+    "not_run": 61,
     "total": 366,
-    "accepted_percent": 62.3,
-    "as_of": "2026-12-13T09:56:14Z"
+    "accepted_percent": 62.6,
+    "as_of": "2026-12-13T10:30:32Z"
   },
   "reference": {
     "pass": 25,
@@ -17,6 +17,6 @@
     "accepted_percent": 42.4,
     "as_of": "2026-12-13T10:13:10Z"
   },
-  "milestone": "Protected #1297 verifies observed job freshness and application priority, with bounded routes, profile-scoped ranking and local Chromium.",
+  "milestone": "Protected #1299 verifies a paused mock challenge, preserved browser profile and explicit Resume dry run while retaining blocked history and replay safeguards.",
   "release_readiness": "UNKNOWN"
 }
