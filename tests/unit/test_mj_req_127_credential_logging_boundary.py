@@ -16,11 +16,16 @@ def _request_messages(caplog):
     return [record.getMessage() for record in caplog.records if record.name == HTTP_LOGGER]
 
 
+def _formatted_records(caplog):
+    formatter = logging.Formatter()
+    return "\n".join(formatter.format(record) for record in caplog.records)
+
+
 def _assert_request_log(caplog, method, path, status):
     messages = _request_messages(caplog)
     expected = f'HTTP Request: {method} http://testserver{path} "HTTP/1.1 {status}"'
     assert expected in messages
-    assert all(CANARY not in message for message in messages)
+    assert CANARY not in _formatted_records(caplog)
 
 
 @pytest.fixture
@@ -35,23 +40,27 @@ def credential_api():
         api.tearDown()
 
 
-def test_credential_readback_request_log_has_positive_control_and_no_secret(caplog, credential_api):
-    ciphertext = CredentialCipher.from_key_material(credential_api.key).encrypt(
-        "fixture", "openai", CANARY,
-    )
-    credential_api.store.save_provider_credential("fixture", "openai", ciphertext)
-
-    caplog.set_level(logging.INFO, logger=HTTP_LOGGER)
+def test_successful_credential_save_is_persisted_and_absent_from_all_logs(caplog, credential_api):
+    caplog.set_level(logging.DEBUG)
     caplog.clear()
-    readback = credential_api.client.get("/profiles/fixture/provider-credentials")
+    saved = credential_api.client.put(
+        "/profiles/fixture/provider-credentials/openai", json={"secret": CANARY},
+    )
 
-    assert readback.status_code == 200
-    assert readback.json()["credentials"][0]["masked"] == "********"
-    _assert_request_log(caplog, "GET", "/profiles/fixture/provider-credentials", "200 OK")
+    assert saved.status_code == 200
+    assert saved.json()["configured"] is True
+    assert saved.json()["masked"] == "********"
+    assert len(credential_api.store.provider_credentials("fixture")) == 1
+    _assert_request_log(
+        caplog, "PUT", "/profiles/fixture/provider-credentials/openai", "200 OK",
+    )
 
 
 def test_failed_credential_operation_is_sanitized_and_not_logged(caplog, credential_api):
-    caplog.set_level(logging.INFO, logger=HTTP_LOGGER)
+    caplog.set_level(logging.DEBUG)
+    # Negative control: the all-record oracle detects a synthetic application-log leak.
+    logging.getLogger("apps.api.credentials").error("synthetic app failure %s", CANARY)
+    assert CANARY in _formatted_records(caplog)
     caplog.clear()
     with patch.object(CredentialCipher, "encrypt", side_effect=RuntimeError(CANARY)):
         response = credential_api.client.put(
