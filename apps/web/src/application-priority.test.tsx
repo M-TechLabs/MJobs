@@ -34,6 +34,19 @@ describe('ApplicationPriority',()=>{
     expect(html).toContain('75%');
   });
 
+  it('shows separate posting dates as calendar dates and treats missing or malformed values as unknown',()=>{
+    const html=render({explanation:{...explanation,posting_dates:{
+      posted_at:'2026-12-01T23:30:00-08:00',updated_at:'2026-12-02Tgarbage',first_seen_at:null,
+    }}});
+    const dateRegion=html.match(/<dl aria-label="Posting dates">([\s\S]*?)<\/dl>/)?.[1];
+    expect(dateRegion).toContain('Posted</dt><dd>2026-12-01');
+    expect(dateRegion).toContain('Updated</dt><dd>Unknown');
+    expect(dateRegion).toContain('First seen</dt><dd>Unknown');
+    const legacy=render();
+    const legacyDateRegion=legacy.match(/<dl aria-label="Posting dates">([\s\S]*?)<\/dl>/)?.[1];
+    expect(legacyDateRegion?.match(/Unknown/g)).toHaveLength(3);
+  });
+
   it('fails closed when the returned profile or job scope is stale',()=>{
     const foreignProfile=render({explanation:{...explanation,profile_id:'profile-b'}});
     const foreignJob=render({explanation:{...explanation,job_id:'job-b'}});
