@@ -6634,12 +6634,12 @@
       ],
       "target_area": "apps/web Jobs screen and connected browser acceptance",
       "depends_on": [],
-      "status": "VERIFIED_SOURCE_PENDING_PROTECTED_PUBLICATION",
+      "status": "MERGED",
       "branch": "orchestrator/jobs-screen/req-186",
       "draft_until_verified": true,
-      "notes": "All five MJ-REQ-186 criteria passed seven mapped connected Chromium cases on current origin/main 6b12b477e8a80b2e191418d55126435ed5896d38. Web build and focused validators pass. Full unit suite has documented Windows/POSIX and unrelated protected-config failures; exact summary is in the evidence record. Initial hosted Python/integrity run failed only because this task temporarily replaced the accepted integration milestone, making generated dashboard/card checks stale; restored the integration milestone. Canonical status remains PARTIAL until protected integration-owner reconciliation.",
-      "source_revision": "6b12b477e8a80b2e191418d55126435ed5896d38",
-      "evidence": "docs/evidence/2026-12-06-mj-req-186-jobs-screen-current-main.json",
+      "notes": "Earlier checkpoint: All five MJ-REQ-186 criteria passed seven mapped connected Chromium cases on current origin/main 6b12b477e8a80b2e191418d55126435ed5896d38. Web build and focused validators pass. Full unit suite has documented Windows/POSIX and unrelated protected-config failures; exact summary is in the evidence record. Initial hosted Python/integrity run failed only because this task temporarily replaced the accepted integration milestone, making generated dashboard/card checks stale; restored the integration milestone. Canonical status remains PARTIAL until protected integration-owner reconciliation.\n\n2026-12-13: Six connected Chromium cases verify all five authored Jobs Screen criteria on protected revision 623e2bbe14fe4f9951fcb38d939d1566e07e64a4. Evidence docs/evidence/2026-12-13-mj-req-186-jobs-screen.json.",
+      "source_revision": "623e2bbe14fe4f9951fcb38d939d1566e07e64a4",
+      "evidence": "docs/evidence/2026-12-13-mj-req-186-jobs-screen.json",
       "local_validation": [
         "%TEMP%\\mjobs-187-clean-venv\\Scripts\\python.exe -m tools.verification.catalogue: PASS",
         "%TEMP%\\mjobs-187-clean-venv\\Scripts\\python.exe -m tools.verification.progress validate: PASS",
@@ -6649,7 +6649,8 @@
         "%TEMP%\\mjobs-187-clean-venv\\Scripts\\python.exe -m pytest -q tests/unit/test_pr_queue.py tests/unit/test_catalogue.py tests/unit/test_agent_skills.py: 138 passed, 5 subtests passed",
         "%TEMP%\\mjobs-187-clean-venv\\Scripts\\python.exe -m pytest -q tests/unit: NOT_COLLECTED on Windows because test_host_release_deploy.py imports unavailable fcntl",
         "%TEMP%\\mjobs-187-clean-venv\\Scripts\\python.exe -m pytest -q tests/unit --ignore=tests/unit/test_host_release_deploy.py: 6,578 passed, 48 skipped, 21 failed, 2 errors, 5,363 subtests passed",
-        "git diff --check: PASS"
+        "git diff --check: PASS",
+        "2026-12-13 exact protected Jobs Screen snapshot: six connected Chromium tests passed. See docs/evidence/2026-12-13-mj-req-186-jobs-screen.json."
       ]
     },
     {

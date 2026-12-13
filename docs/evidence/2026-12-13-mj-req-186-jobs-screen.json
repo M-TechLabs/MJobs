@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T13:29:09Z",
+  "requirement_id": "MJ-REQ-186",
+  "issue": 187,
+  "result": "PASS",
+  "tested_snapshot_pr": 1332,
+  "tested": {
+    "revision": "623e2bbe14fe4f9951fcb38d939d1566e07e64a4",
+    "protected_revision": "623e2bbe14fe4f9951fcb38d939d1566e07e64a4",
+    "tree": "8bad0a78b0b74b76707fd44e8166e2949eee4fbf",
+    "runs": [
+      {
+        "command": "python -m pytest -q tests/browser/test_job_full_text_search.py::JobFullTextSearchBrowserTests::test_jobs_ui_searches_skill_and_location_after_database_reopen tests/browser/test_job_sorting.py::JobSortingBrowserTests::test_newest_selection_orders_connected_jobs_after_profile_reload tests/browser/test_saved_search_filters.py::SavedSearchFiltersBrowserTests::test_saved_filters_restore_controls_results_and_clear_with_profile_isolation tests/browser/test_job_tracking.py::JobTrackingBrowserTests::test_save_hide_notes_and_history_survive_reload tests/browser/test_job_source_ats_separation.py::JobSourceAtsSeparationBrowserTests::test_source_and_route_provider_stay_distinct_after_reload tests/browser/test_application_priority_467.py::ApplicationPriority467BrowserTests::test_authoritative_closed_job_stays_below_open_job_despite_newer_aggregator",
+        "tests": 6,
+        "subtests": 0,
+        "junit_sha256": "00DB991E89945F067FEB26534079C1B46763D8D4A3311258FC99864ED3A1A8E7"
+      }
+    ],
+    "source_sha256": {
+      "tests/browser/test_job_full_text_search.py": "1CF6541E8784774BB5F193E7170B09951879E376BB93E7B02F04CF738350BA2A",
+      "tests/browser/test_job_sorting.py": "95EFF48D6871D5863F69AA9813C6A5EBCD092F0A39ED1102F80C5DB4AD5E6284",
+      "tests/browser/test_saved_search_filters.py": "05C11575D7DE722FCA028E93A40B040B539DBB6587CB99EE7F343F124D695474",
+      "tests/browser/test_job_tracking.py": "A0C2C9668026B4383E09B9E22243D9997CC24E200617E3274A8F264B93A86031",
+      "tests/browser/test_job_source_ats_separation.py": "4F2D0F83438732528E430B70F8EEE9B1B7F1CDB7A21306AFE1B28F6CBE7FDA45",
+      "tests/browser/test_application_priority_467.py": "1B62006FDA656BD3B10C0E82DB3F83E8DE41CE2B0C7EA0EC4DB6396527918311",
+      "apps/web/src/main.tsx": "E7C94C825DA5C03A44774CFFF15849D2CF718C4BD1F06A1587C5098F5A78A8B4",
+      "apps/web/src/job-card.tsx": "E14495510F6972FE3DA9A44C7AA4B27F0C4695BE5282D5831DF5D945DE011F1F",
+      "apps/web/src/job-detail-facts.tsx": "5EBD834A3C062E116CF558F972CB475DA27E5960516F74EAFAF0C2850933E96E",
+      "apps/web/src/job-route-provenance.tsx": "5A53DB15E282BEFA89F37F7B0C47055412406105B9D60FDAB43100595481D9CB",
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980"
+    },
+    "protected_tree": "8bad0a78b0b74b76707fd44e8166e2949eee4fbf"
+  },
+  "criteria": [
+    "Search by skill and location across reopened durable job data.",
+    "Sort by newest after profile reload and preserve the application-priority order when authoritative closure conflicts with a newer aggregator entry.",
+    "Apply, reload and clear saved filters with profile isolation.",
+    "Render distinct job cards with save/hide actions and retained tracking state.",
+    "Show scoped job details, notes and history with source and application-route providers distinguished."
+  ],
+  "review": "The coordinator matched all five literal criteria to the six connected tests and verified test source, protected ancestry and the retained private JUnit digest.",
+  "scope": "Local Windows Chromium and temporary SQLite with blocked off-origin browser requests. The application preparation request is fixture-intercepted. Hosted and live behavior remain untested.",
+  "additional_verification": {
+    "web_tree": "f20cf61b70829e997602c76ff8da09c9f384cc9c",
+    "dist_manifest_sha256": "1B4C82941201B146D4370690314A26B326BAB8719AD4F67C3BDE6985B58D48A6",
+    "browser": "Playwright 1.65.2 Chromium 1255"
+  }
+}
