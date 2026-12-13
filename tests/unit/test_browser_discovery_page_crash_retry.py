@@ -135,6 +135,19 @@ class _PageLocator:
         return "/page2"
 
 
+class _EmptyPageLocator:
+    def all_text_contents(self):
+        return []
+
+    def count(self):
+        return 0
+
+
+class _FreshFixturePage(_Page):
+    def locator(self, _selector):
+        return _EmptyPageLocator()
+
+
 class _Context:
     def __init__(self, page):
         self.page = page
@@ -220,6 +233,42 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
         except Exception as failure:  # returned for type/code assertions
             return failure
         raise AssertionError("synthetic browser search unexpectedly succeeded")
+
+    def test_each_search_recycles_owned_browser_context_and_page(self):
+        first_page = _FreshFixturePage(authorized_routes=True)
+        second_page = _FreshFixturePage(authorized_routes=True)
+        first_context = _Context(first_page)
+        second_context = _Context(second_page)
+        first_browser = _Browser(first_context)
+        second_browser = _Browser(second_context)
+        playwrights = [_Playwright(first_browser), _Playwright(second_browser)]
+
+        with patch.dict(os.environ, {
+                "MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({"fixture": ORIGIN})}), \
+             patch("playwright.sync_api.sync_playwright",
+                   side_effect=lambda: _fixture_playwright(playwrights.pop(0))), \
+             patch.object(BrowserCollection, "_fetch_document",
+                          return_value=(b"<html>synthetic page</html>", "text/html")):
+            source = source_adapter({
+                "provider": "browser", "tenant": "fixture", "request_timeout": 4,
+            }, check=_Check())
+            first_batch = source.search()
+            second_batch = source.search()
+
+        self.assertTrue(first_batch.complete_inventory)
+        self.assertTrue(second_batch.complete_inventory)
+        self.assertEqual((first_context.close_count, first_browser.close_count), (1, 1))
+        self.assertEqual((second_context.close_count, second_browser.close_count), (1, 1))
+        self.assertIsNot(first_browser, second_browser)
+        self.assertIsNot(first_context, second_context)
+        self.assertIsNot(first_page, second_page)
+        self.assertIs(first_context.page, first_page)
+        self.assertIs(second_context.page, second_page)
+        self.assertEqual(first_page.goto_count, 1)
+        self.assertEqual(second_page.goto_count, 1)
+        self.assertEqual(first_context.routes, [(ORIGIN + "/", "fulfill")])
+        self.assertEqual(second_context.routes, [(ORIGIN + "/", "fulfill")])
+        self.assertEqual(playwrights, [])
 
     def plan(self, failure, *, attempt=1, kind="DISCOVER", params=None):
         return discovery_retry_plan(
