@@ -10,7 +10,8 @@ from types import MappingProxyType
 from typing import Callable, Mapping
 
 from services.ai.providers import (
-    AIProvider, AIProviderDisabled, AIProviderError, ProviderCapabilities, create_provider,
+    AIProvider, AIProviderDisabled, AIProviderError, AIProviderNotSentError,
+    ProviderCapabilities, create_provider,
 )
 from services.ai.structured_output import (
     ResultT, StructuredOutputError, output_schema_for, parse_structured_output,
@@ -205,7 +206,8 @@ class AITaskRouter:
                 request["cancellation_event"] = cancellation_event
             raw = provider.generate(**request)
         except AIProviderError as error:
-            if error.code in ("AI_PROVIDER_TIMEOUT", "AI_PROVIDER_CANCELLED"):
+            if isinstance(error, AIProviderNotSentError) or error.code in (
+                    "AI_PROVIDER_TIMEOUT", "AI_PROVIDER_CANCELLED"):
                 raise
             raise StructuredOutputError("AI_STRUCTURED_PROVIDER_FAILED") from None
         except Exception:

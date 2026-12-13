@@ -60,6 +60,12 @@ class AIProviderError(RuntimeError):
         super().__init__(self.code)
 
 
+class AIProviderNotSentError(AIProviderError):
+    """Typed proof that a provider adapter failed before entering transport."""
+
+    request_sent = False
+
+
 def _check_provider_cancellation(cancellation_event: threading.Event | None) -> None:
     """Check a caller-owned observer without exposing its implementation details."""
     if cancellation_event is None:
@@ -121,6 +127,7 @@ __all__ = [
     "AIProvider",
     "AIProviderDisabled",
     "AIProviderError",
+    "AIProviderNotSentError",
     "AzureOpenAIProvider",
     "DisabledAIProvider",
     "LocalEndpointProvider",

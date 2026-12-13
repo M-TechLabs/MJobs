@@ -437,6 +437,27 @@ class DurableAIEvaluationTests(unittest.TestCase):
         self.assertEqual(status['error'], 'AI_PROVIDER_OUTCOME_UNKNOWN')
         self.assertEqual(self.calls, [])
 
+    def test_expired_persisted_eligible_not_sent_proof_schedules_once(self):
+        response = self.queue()
+        operation_id = response.json()['operation_id']
+        claim(self.store, operation_id)
+        with self.store.engine.begin() as connection:
+            batch = connection.execute(select(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id)).mappings().one()
+            states = dict(batch['candidate_states'])
+            states[next(iter(states))] = {
+                'state': 'NOT_SENT', 'attempt': 1,
+                'error_code': 'AI_PROVIDER_CONCURRENCY_LIMIT',
+            }
+            connection.execute(update(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id).values(candidate_states=states))
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(
+                lease_expires_at='2000-01-01T00:00:00+00:00'))
+        recover_expired(self.store)
+        status = self.client.get('/profiles/fixture/ai-cost-plan/operations/' + operation_id).json()
+        self.assertEqual((status['state'], status['retry_count']), ('QUEUED', 1))
+        self.assertEqual(self.calls, [])
+
     def test_result_publication_failure_rolls_back_completion_and_reuses_staged_response(self):
         response = self.queue()
         self.assertEqual(response.status_code, 202, response.text)
@@ -502,7 +523,7 @@ class DurableAIEvaluationTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
 
     def test_provider_errors_are_durable_sanitized_and_never_publish_history(self):
-        from services.ai.providers import AIProviderError
+        from services.ai.providers import AIProviderError, AIProviderNotSentError
         from services.ai.structured_output import StructuredOutputError
         for error in (AIProviderError('AI_PROVIDER_TIMEOUT'),
                       StructuredOutputError('AI_STRUCTURED_PROVIDER_FAILED')):
@@ -519,6 +540,174 @@ class DurableAIEvaluationTests(unittest.TestCase):
                 self.assertEqual(result['status'], 'BLOCKED')
                 self.assertEqual(result['error_category'], 'AI_ERROR')
                 self.assertEqual(self.store.ai_evaluation_history('fixture'), [])
+
+    def test_known_unsent_retries_once_after_reopen_and_preserves_completed_peer(self):
+        """Only attempt-1 typed concurrency proof is eligible, for the exact run/candidate."""
+        from services.ai.providers import AIProviderNotSentError
+
+        response = self.queue()
+        operation_id = response.json()['operation_id']
+        with self.store.engine.begin() as connection:
+            batch = connection.execute(select(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id)).mappings().one()
+            states = dict(batch['candidate_states'])
+            first = next(iter(states))
+            peer = 'completed-peer-synthetic'
+            states[peer] = {'state': 'COMPLETED', 'result': AIJobEvaluation(
+                category='STRONG', rationale='Previously completed synthetic peer.').model_dump(),
+                'usage_receipt': []}
+            connection.execute(update(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id).values(candidate_states=states))
+
+        attempts = []
+        class RetryRouter(self.router):
+            def generate_structured(self, **kwargs):
+                attempts.append(kwargs)
+                if len(attempts) == 1:
+                    raise AIProviderNotSentError('AI_PROVIDER_CONCURRENCY_LIMIT')
+                return AIJobEvaluation(category='REVIEW', rationale='Synthetic retry result.')
+
+        with patch.dict(os.environ, {'MJOBS_DATABASE_URL': self.url, 'MJOBS_OPERATION_MODE': 'PERSONAL'}), \
+                patch('services.ai.durable_evaluation.AITaskRouter', RetryRouter):
+            first_result = execute_operation(operation_id)
+        self.assertEqual(first_result['status'], 'QUEUED')
+        with self.store.engine.begin() as connection:
+            row = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+            self.assertEqual((row['retry_count'], row['attempt_count']), (1, 1))
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(
+                next_attempt_at='2000-01-01T00:00:00+00:00'))
+        reopened = Store(self.url)
+        reopened.engine.dispose()
+        with patch.dict(os.environ, {'MJOBS_DATABASE_URL': self.url, 'MJOBS_OPERATION_MODE': 'PERSONAL'}), \
+                patch('services.ai.durable_evaluation.AITaskRouter', RetryRouter):
+            second_result = execute_operation(operation_id)
+        self.assertEqual(second_result['status'], 'COMPLETED')
+        self.assertEqual(len(attempts), 2)
+        with self.store.engine.connect() as connection:
+            final_states = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                m.ai_evaluation_batches.c.id == operation_id)).scalar_one()
+        self.assertEqual(final_states[first]['state'], 'COMPLETED')
+        self.assertEqual(final_states[peer]['state'], 'COMPLETED')
+
+    def test_second_typed_admission_denial_is_terminal(self):
+        """The replacement denial is terminal even with another typed unsent proof."""
+        from services.ai.providers import AIProviderNotSentError
+
+        response = self.queue()
+        operation_id = response.json()['operation_id']
+        calls = []
+        class AlwaysDeniedRouter(self.router):
+            def generate_structured(self, **kwargs):
+                calls.append(kwargs)
+                raise AIProviderNotSentError('AI_PROVIDER_CONCURRENCY_LIMIT')
+
+        with patch.dict(os.environ, {'MJOBS_DATABASE_URL': self.url, 'MJOBS_OPERATION_MODE': 'PERSONAL'}), \
+                patch('services.ai.durable_evaluation.AITaskRouter', AlwaysDeniedRouter):
+            result = execute_operation(operation_id)
+        self.assertEqual(result['status'], 'QUEUED')
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(
+                next_attempt_at='2000-01-01T00:00:00+00:00'))
+        with patch.dict(os.environ, {'MJOBS_DATABASE_URL': self.url, 'MJOBS_OPERATION_MODE': 'PERSONAL'}), \
+                patch('services.ai.durable_evaluation.AITaskRouter', AlwaysDeniedRouter):
+            result = execute_operation(operation_id)
+        self.assertEqual(result['status'], 'BLOCKED')
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.store.ai_evaluation_history('fixture'), [])
+        with self.store.engine.connect() as connection:
+            states = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                m.ai_evaluation_batches.c.id == operation_id)).scalar_one()
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+        denial = next(value for value in states.values() if value.get('state') == 'NOT_SENT')
+        self.assertEqual((denial['attempt'], denial['error_code']),
+                         (2, 'AI_PROVIDER_CONCURRENCY_LIMIT'))
+        self.assertEqual((operation['state'], operation['retry_count']), ('BLOCKED', 1))
+
+    def test_task_router_preserves_typed_pre_send_proof(self):
+        from services.ai.providers import AIProviderNotSentError, ProviderCapabilities
+        from services.ai.tasks import AITaskConfiguration, AITaskRouter
+
+        class RejectedProvider:
+            capabilities = ProviderCapabilities(structured_output=True)
+            def generate(self, **_kwargs):
+                raise AIProviderNotSentError('AI_PROVIDER_CONCURRENCY_LIMIT')
+
+        router = AITaskRouter(AITaskConfiguration.from_mapping({
+            'job_scoring': {'provider': 'ollama', 'model': 'synthetic'},
+        }), provider_factory=lambda _provider: RejectedProvider())
+        with self.assertRaises(AIProviderNotSentError):
+            router.generate_structured(task='job_scoring', prompt='synthetic',
+                timeout_seconds=1, result_model=AIJobEvaluation)
+
+    def test_provider_admission_rejection_carries_typed_not_sent_proof(self):
+        from services.ai.providers import AIProviderNotSentError, OllamaProvider
+        from services.ai.telemetry import LLMTelemetryEngine
+
+        engine = LLMTelemetryEngine(global_concurrency_limit=1, budget_ceiling_usd=None)
+        provider = OllamaProvider(client_factory=lambda **_kwargs: self.fail(
+            'transport client must not be created before admission'))
+        with patch('services.ai.providers.ollama.get_default_telemetry_engine', return_value=engine):
+            with engine.acquire_slot('ollama'):
+                with self.assertRaises(AIProviderNotSentError) as proof:
+                    provider.generate(task='scoring', model='synthetic', prompt='synthetic',
+                                      timeout_seconds=0.01)
+        self.assertFalse(proof.exception.request_sent)
+        self.assertEqual(proof.exception.code, 'AI_PROVIDER_CONCURRENCY_LIMIT')
+
+    def test_provider_deadline_before_dispatch_retries_once(self):
+        from types import SimpleNamespace
+
+        import httpx
+
+        from services.ai.providers import OllamaProvider
+        from services.ai.tasks import AITaskRouter
+        from services.ai.telemetry import LLMTelemetryEngine
+
+        requests = []
+        answer = AIJobEvaluation(category='REVIEW', rationale='Synthetic retry result.')
+
+        def respond(request):
+            requests.append(request.method)
+            return httpx.Response(200, json={'response': answer.model_dump_json(), 'done': True})
+
+        transport = httpx.MockTransport(respond)
+        provider = OllamaProvider(
+            base_url='http://127.0.0.1:1',
+            client_factory=lambda **kwargs: httpx.Client(transport=transport, **kwargs),
+        )
+        self.router = lambda configuration: AITaskRouter(
+            configuration, provider_factory=lambda _name: provider)
+        admitted = self.queue()
+        self.assertEqual(admitted.status_code, 202, admitted.text)
+        operation_id = admitted.json()['operation_id']
+        engine = LLMTelemetryEngine(budget_ceiling_usd=None)
+        ticks = iter((0.0, 0.0, 31.0, 31.0))
+        clock = SimpleNamespace(monotonic=lambda: next(ticks))
+
+        with patch('services.ai.providers.ollama.get_default_telemetry_engine', return_value=engine):
+            with patch('services.ai.providers.ollama.time', clock):
+                first = self.run_worker(operation_id)
+            self.assertEqual(first['status'], 'QUEUED')
+            self.assertEqual(requests, [])
+            self.assertEqual(self.store.ai_evaluation_history('fixture'), [])
+
+            reopened = Store(self.url)
+            self.addCleanup(reopened.engine.dispose)
+            with reopened.engine.begin() as connection:
+                states = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                    m.ai_evaluation_batches.c.id == operation_id)).scalar_one()
+                proof, = states.values()
+                self.assertEqual((proof['state'], proof['attempt'], proof['error_code']),
+                                 ('NOT_SENT', 1, 'AI_PROVIDER_TIMEOUT'))
+                connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(
+                    next_attempt_at='2000-01-01T00:00:00+00:00'))
+            second = self.run_worker(operation_id)
+
+        self.assertEqual(second['status'], 'COMPLETED')
+        self.assertEqual(requests, ['POST'])
+        self.assertEqual(len(reopened.ai_evaluation_history('fixture')), 1)
 
     def test_batch_deadline_discards_late_response_without_partial_publication(self):
         response = self.queue()

@@ -818,6 +818,7 @@ def recover_expired(store):
                  m.operations.c.lease_expires_at.is_(None))),
         ).with_for_update(skip_locked=True)).mappings())
         for row in rows:
+            ai_retry = None
             # Do not overwrite a dedicated inert claim's owner or replay it.
             if is_inert_lever_operation(connection, row):
                 continue
@@ -839,6 +840,20 @@ def recover_expired(store):
                     m.ai_evaluation_batches.c.id == row['id'])).scalar_one()
                 if any(value.get('state') == 'CALL_STARTED' for value in states.values()):
                     state, error = 'BLOCKED', 'AI_PROVIDER_OUTCOME_UNKNOWN'
+                else:
+                    from services.ai.durable_evaluation import DurableEvaluationNotSentRetry
+                    from workers.retries import ai_not_sent_retry_plan
+                    unsent = [(candidate_id, value) for candidate_id, value in states.items()
+                              if isinstance(value, dict) and value.get('state') == 'NOT_SENT']
+                    if unsent:
+                        candidate_id, checkpoint = unsent[0]
+                        failure = DurableEvaluationNotSentRetry(
+                            candidate_id, checkpoint.get('attempt'), checkpoint.get('error_code'))
+                        ai_retry = ai_not_sent_retry_plan(connection, row, failure, timestamp)
+                        if ai_retry is None:
+                            state, error = 'BLOCKED', 'AI_PROVIDER_NOT_SENT'
+                        else:
+                            state, error = 'QUEUED', ai_retry['error']
             if row["kind"] == "APPLY_MOCK":
                 application = connection.execute(select(m.applications).where(m.applications.c.id == row["entity_id"]).with_for_update()).mappings().one()
                 if application["state"] == "CONFIRMED":
@@ -867,6 +882,9 @@ def recover_expired(store):
                       "current_step": "RECOVERING",
                       "retry_count": row["retry_count"] + (1 if state == "QUEUED" else 0),
                       "recovery_metadata": {"action": "RESUME" if state == "QUEUED" else "MANUAL_REVIEW"}}
+            if ai_retry is not None:
+                values.update(ai_retry, current_step='RETRY_WAIT',
+                              retry_count=row['retry_count'] + 1)
             if result_saved:
                 values.update(cancel_requested=False, recovery_metadata={"action": "NONE"})
             if state in {"COMPLETED", "CANCELLED", "FAILED", "BLOCKED", "DEAD_LETTERED"}:

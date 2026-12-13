@@ -65,3 +65,40 @@ def discovery_retry_plan(connection, operation, failure, timestamp):
         "recovery_metadata": {"action": "RETRY", "reason_code": code, "retryable": True,
                               "retry_after_seconds": min(86400, math.ceil((due - instant).total_seconds()))},
     }
+
+
+def ai_not_sent_retry_plan(connection, operation, failure, timestamp):
+    """Schedule one durable AI replacement only for exact typed unsent proof."""
+    from services.ai.durable_evaluation import (
+        DurableEvaluationNotSentRetry, KIND, _RETRYABLE_NOT_SENT_CODES,
+    )
+
+    if (not isinstance(failure, DurableEvaluationNotSentRetry)
+            or operation['kind'] != KIND
+            or operation['attempt_count'] != 1
+            or operation['retry_count'] != 0
+            or operation['attempt_count'] >= MAX_ATTEMPTS
+            or operation['cancel_requested']):
+        return None
+    checkpoint = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+        m.ai_evaluation_batches.c.id == operation['id'],
+        m.ai_evaluation_batches.c.profile_id == operation['entity_id'])).scalar_one_or_none()
+    if not isinstance(checkpoint, dict):
+        return None
+    candidate = checkpoint.get(failure.candidate_id)
+    if (not isinstance(candidate, dict) or candidate.get('state') != 'NOT_SENT'
+            or candidate.get('attempt') != failure.attempt
+            or candidate.get('attempt') != operation['attempt_count']
+            or candidate.get('error_code') != failure.provider_code
+            or failure.provider_code not in _RETRYABLE_NOT_SENT_CODES):
+        return None
+    instant = datetime.fromisoformat(timestamp)
+    due = instant + timedelta(seconds=60)
+    return {
+        'next_attempt_at': due.isoformat(),
+        'error': 'AI_PROVIDER_NOT_SENT_RETRYABLE',
+        'recovery_metadata': {
+            'action': 'RETRY', 'reason_code': 'AI_PROVIDER_NOT_SENT_RETRYABLE',
+            'retryable': True, 'retry_after_seconds': 60,
+        },
+    }
