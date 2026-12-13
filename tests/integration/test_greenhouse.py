@@ -1,7 +1,9 @@
 """First-party public source contracts; no employer submission endpoints."""
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib
+import sys
 import tempfile
 import threading
 import time
@@ -440,6 +442,98 @@ class GreenhouseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SOURCE_RATE_LIMITED"):
                 adapter.search()
         self.assertEqual(adapter.health(), "SOURCE_RATE_LIMITED")
+
+    def test_sequential_inventory_reuses_and_releases_loopback_connection(self):
+        requests = []
+        accepted_ports = []
+        closed_ports = []
+        closed = threading.Event()
+        fail_jobs = [False]
+
+        class Server(ThreadingHTTPServer):
+            daemon_threads = True
+
+            def handle_error(self, _request, _client_address):
+                # Closing the owned keep-alive client wakes the handler's
+                # next-request read; Windows reports that expected close as
+                # ConnectionAbortedError instead of EOF.
+                if isinstance(sys.exc_info()[1], ConnectionAbortedError):
+                    return
+                super().handle_error(_request, _client_address)
+
+            def get_request(self):
+                connection, address = super().get_request()
+                accepted_ports.append(address[1])
+                return connection, address
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                requests.append((self.path, self.client_address[1],
+                                 self.headers.get("Cookie")))
+                failed_jobs_request = self.path.startswith("/jobs?") and fail_jobs[0]
+                status = 503 if failed_jobs_request else 200
+                body = (b"{}" if self.path == "/board" else b'{"jobs":[]}')
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                if self.path == "/board":
+                    self.send_header("Set-Cookie", "session=fixture; Path=/; HttpOnly")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def finish(self):
+                try:
+                    super().finish()
+                finally:
+                    closed_ports.append(self.client_address[1])
+                    closed.set()
+
+            def log_message(self, _format, *_args):
+                return
+
+        server = Server(("127.0.0.1", 0), Handler)
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        adapter = Greenhouse("example", rate_limit=600, concurrency=1)
+        local_base = f"http://127.0.0.1:{server.server_port}"
+        adapter._request_url = lambda suffix: local_base + (suffix or "/board")
+        try:
+            batch = adapter.search()
+            self.assertEqual(len(batch.items), 0)
+            self.assertTrue(batch.complete_inventory)
+            self.assertEqual(len(requests), 2)
+            self.assertEqual([request[0] for request in requests],
+                             ["/board", "/jobs?content=true"])
+            first_inventory_port = requests[0][1]
+            self.assertEqual(requests[1][1], first_inventory_port)
+            self.assertIsNone(requests[1][2])
+            self.assertEqual(len(accepted_ports), 1)
+            self.assertTrue(closed.wait(2))
+            self.assertIn(first_inventory_port, closed_ports)
+            self.assertIsNone(adapter._scoped_request_client)
+
+            closed.clear()
+            fail_jobs[0] = True
+            with self.assertRaises(SourceError) as raised:
+                adapter.search()
+            self.assertEqual(raised.exception.code, "SOURCE_HTTP_503")
+            second_inventory = requests[2:]
+            self.assertEqual(len(second_inventory), 2)
+            self.assertEqual([request[0] for request in second_inventory],
+                             ["/board", "/jobs?content=true"])
+            second_inventory_port = second_inventory[0][1]
+            self.assertEqual(second_inventory[1][1], second_inventory_port)
+            self.assertIsNone(second_inventory[1][2])
+            self.assertEqual(len(accepted_ports), 2)
+            self.assertTrue(closed.wait(2))
+            self.assertIn(second_inventory_port, closed_ports)
+            self.assertIsNone(adapter._scoped_request_client)
+        finally:
+            server.shutdown()
+            server_thread.join(timeout=2)
+            server.server_close()
 
     def test_empty_board_collection_preserves_provider_company_name(self):
         def empty_board(request):
