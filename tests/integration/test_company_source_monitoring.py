@@ -2,6 +2,7 @@ import copy
 import json
 import os
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -9,15 +10,20 @@ from unittest.mock import patch
 
 import httpx
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 
 from packages.persistence import models as m
-from packages.persistence.store import Store, identity, upsert
+from packages.persistence.store import Store, identity, now, upsert
 from services.company_discovery.sources import list_company_source_view, upsert_company_job_source
 from services.company_discovery.domains import record_company_domain
 from services.company_discovery.public_client import HTTPStatusError, PublicCompanyClient, PublicFetchError
-from services.company_discovery.monitoring import configure_monitoring, source_version, schedule_company_sources, queue_refresh
+from services.company_discovery.monitoring import (
+    _monotonic_elapsed_ms, configure_monitoring, source_version, schedule_company_sources, queue_refresh,
+)
+from services.discovery.company_feed import import_company_feed_jobs
 from services.discovery.search_profiles import save_search_profile
 from tests.integration.test_spine import PROFILE
+from workers.operations import OperationCancelled
 from workers.tasks import execute_operation
 
 
@@ -62,6 +68,16 @@ class CompanySourceMonitoringTests(unittest.TestCase):
     def monitor(self):
         with self.store.engine.connect() as c:
             return dict(c.execute(select(m.company_source_monitoring)).mappings().one())
+
+    @staticmethod
+    def _operation_failure_reason(result):
+        failure = result.get('failure') if isinstance(result, dict) else None
+        code = (failure.get('code') if isinstance(failure, dict) else None) or (
+            result.get('error_category') if isinstance(result, dict) else None
+        )
+        category = failure.get('category') if isinstance(failure, dict) else None
+        status = result.get('status') if isinstance(result, dict) else None
+        return f"status={status!r}, code={code!r}, category={category!r}"
 
     def test_legacy_enabled_flag_does_not_authorize_but_explicit_review_schedules_and_imports(self):
         self.assertEqual(schedule_company_sources(self.store)['scheduled'], [])
@@ -313,7 +329,8 @@ class CompanySourceMonitoringTests(unittest.TestCase):
         self.configure()
         queued = queue_refresh(self.store, self.source['id'], 'fixture')
         with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', self.fetch):
-            self.assertEqual(execute_operation(queued['operation_id'])['status'], 'COMPLETED')
+            queued_result = execute_operation(queued['operation_id'])
+        self.assertEqual(queued_result['status'], 'COMPLETED', self._operation_failure_reason(queued_result))
         with self.store.engine.begin() as c:
             c.execute(update(m.operations).where(m.operations.c.id == queued['operation_id']).values(state='QUEUED'))
         with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, 'get', side_effect=AssertionError('committed operation replay')):
@@ -515,3 +532,456 @@ class CompanySourceMonitoringTests(unittest.TestCase):
         for profile_id in ('fixture', 'other', None):
             with self.subTest(profile_id=profile_id):
                 self.assertNotIn('schedule_learning', monitor_view(profile_id))
+
+    def test_refresh_duration_is_recorded_on_monitor_and_survives_reopen(self):
+        self.assertEqual(_monotonic_elapsed_ms(10.0, 10.0), 0)
+        self.assertEqual(_monotonic_elapsed_ms(10.0, 10.425), 425)
+        self.assertIsNone(_monotonic_elapsed_ms(10.0, 9.5))
+        self.assertIsNone(_monotonic_elapsed_ms(10.0, float('nan')))
+        self.assertIsNone(_monotonic_elapsed_ms(10.0, float('inf')))
+        self.assertIsNone(_monotonic_elapsed_ms(False, 10.0))
+        self.assertIsNone(_monotonic_elapsed_ms(0.0, 3_000_000.0))
+
+        self.configure()
+        self.assertIsNone(self.monitor()['last_collection_duration_ms'])
+        initial_monitoring = list_company_source_view(self.store)[0]['monitoring']
+        self.assertIsNone(initial_monitoring['duration_ms'])
+        self.assertNotIn('last_collection_duration_ms', initial_monitoring)
+        self.assertNotIn('completed_operation_id', initial_monitoring)
+
+        queued = queue_refresh(self.store, self.source['id'], 'fixture')
+        clock = {'now': 1000.0}
+        real_monotonic = time.monotonic
+
+        def timed_fetch(url, deadline):
+            if httpx.URL(url).path == '/jobs.json':
+                clock['now'] += 0.425
+            return self.fetch(url, deadline)
+
+        with (patch.dict(os.environ, self.env),
+              patch('services.company_discovery.monitoring._monotonic_clock', side_effect=lambda: clock['now']),
+              patch.object(PublicCompanyClient, '_request_once', side_effect=timed_fetch)):
+            self.assertIs(time.monotonic, real_monotonic)
+            result = execute_operation(queued['operation_id'])
+        self.assertEqual(result['status'], 'COMPLETED', self._operation_failure_reason(result))
+        monitor_row = self.monitor()
+        self.assertEqual(monitor_row['completed_operation_id'], queued['operation_id'])
+        self.assertEqual(monitor_row['last_collection_duration_ms'], 425)
+        with self.store.engine.connect() as c:
+            receipts = list(c.execute(select(m.audit).where(
+                m.audit.c.entity_id == self.source['id'],
+                m.audit.c.action == 'COMPANY_SOURCE_REFRESHED',
+            )).mappings())
+        self.assertEqual(len(receipts), 1)
+        self.assertEqual(receipts[0]['payload']['operation_id'], queued['operation_id'])
+        self.assertEqual(receipts[0]['payload']['company_source_id'], self.source['id'])
+        self.assertEqual(receipts[0]['payload']['duration_ms'], 425)
+        self.assertEqual(list_company_source_view(self.store)[0]['monitoring']['duration_ms'], 425)
+
+        reopened = Store(self.store.url)
+        try:
+            self.assertEqual(list_company_source_view(reopened)[0]['monitoring']['duration_ms'], 425)
+            # Replay of an already-committed operation must not rewrite its monitor duration or receipt.
+            with reopened.engine.begin() as c:
+                c.execute(update(m.operations).where(
+                    m.operations.c.id == queued['operation_id']).values(state='QUEUED'))
+            with (patch.dict(os.environ, self.env),
+                  patch('services.company_discovery.monitoring._monotonic_clock', return_value=float('nan')),
+                  patch.object(PublicCompanyClient, 'get', side_effect=AssertionError('committed replay'))):
+                replay = execute_operation(queued['operation_id'])
+            self.assertEqual(replay['status'], 'COMPLETED', self._operation_failure_reason(replay))
+            self.assertEqual(list_company_source_view(reopened)[0]['monitoring']['duration_ms'], 425)
+        finally:
+            reopened.engine.dispose()
+
+        # Explicit zero elapsed milliseconds and non-finite clock typed null.
+        with self.store.engine.begin() as c:
+            old_attempt = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+            c.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == self.source['id']
+            ).values(last_attempt=old_attempt))
+        zero_queued = queue_refresh(self.store, self.source['id'], 'fixture')
+        with (patch.dict(os.environ, self.env),
+              patch('services.company_discovery.monitoring._monotonic_clock', return_value=500.0),
+              patch.object(PublicCompanyClient, '_request_once', self.fetch)):
+            zero_result = execute_operation(zero_queued['operation_id'])
+        self.assertEqual(zero_result['status'], 'COMPLETED', self._operation_failure_reason(zero_result))
+        zero_duration = list_company_source_view(self.store)[0]['monitoring']['duration_ms']
+        self.assertIs(type(zero_duration), int)
+        self.assertEqual(zero_duration, 0)
+        self.assertEqual(self.monitor()['last_collection_duration_ms'], 0)
+
+        with self.store.engine.begin() as c:
+            old_attempt = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+            c.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == self.source['id']
+            ).values(last_attempt=old_attempt))
+        nan_queued = queue_refresh(self.store, self.source['id'], 'fixture')
+        nan_clock = {'now': 600.0}
+
+        def nan_fetch(url, deadline):
+            if httpx.URL(url).path == '/jobs.json':
+                nan_clock['now'] = float('nan')
+            return self.fetch(url, deadline)
+
+        with (patch.dict(os.environ, self.env),
+              patch('services.company_discovery.monitoring._monotonic_clock', side_effect=lambda: nan_clock['now']),
+              patch.object(PublicCompanyClient, '_request_once', side_effect=nan_fetch)):
+            nan_result = execute_operation(nan_queued['operation_id'])
+        self.assertEqual(nan_result['status'], 'COMPLETED', self._operation_failure_reason(nan_result))
+        self.assertIsNone(self.monitor()['last_collection_duration_ms'])
+        self.assertIsNone(list_company_source_view(self.store)[0]['monitoring']['duration_ms'])
+
+    def test_failed_and_cancelled_refreshes_preserve_prior_monitor_duration(self):
+        self.configure()
+        queued = queue_refresh(self.store, self.source['id'], 'fixture')
+        clock = {'now': 200.0}
+
+        def timed_fetch(url, deadline):
+            if httpx.URL(url).path == '/jobs.json':
+                clock['now'] += 0.25
+            return self.fetch(url, deadline)
+
+        with (patch.dict(os.environ, self.env),
+              patch('services.company_discovery.monitoring._monotonic_clock', side_effect=lambda: clock['now']),
+              patch.object(PublicCompanyClient, '_request_once', side_effect=timed_fetch)):
+            result = execute_operation(queued['operation_id'])
+        self.assertEqual(result['status'], 'COMPLETED', self._operation_failure_reason(result))
+        self.assertEqual(self.monitor()['last_collection_duration_ms'], 250)
+        self.assertEqual(list_company_source_view(self.store)[0]['monitoring']['duration_ms'], 250)
+
+        with self.store.engine.begin() as c:
+            old_attempt = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+            c.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == self.source['id']
+            ).values(last_attempt=old_attempt))
+        failed_queued = queue_refresh(self.store, self.source['id'], 'fixture')
+
+        def fail_feed(url, deadline):
+            if httpx.URL(url).path == '/jobs.json':
+                raise HTTPStatusError(503)
+            return self.fetch(url, deadline)
+
+        with (patch.dict(os.environ, self.env),
+              patch('services.company_discovery.monitoring._monotonic_clock', return_value=999.0),
+              patch.object(PublicCompanyClient, '_request_once', side_effect=fail_feed)):
+            execute_operation(failed_queued['operation_id'])
+        self.assertEqual(self.monitor()['failure_count'], 1)
+        self.assertEqual(self.monitor()['completed_operation_id'], queued['operation_id'])
+        self.assertEqual(self.monitor()['last_collection_duration_ms'], 250)
+        self.assertEqual(list_company_source_view(self.store)[0]['monitoring']['duration_ms'], 250)
+
+        with self.store.engine.begin() as c:
+            old_attempt = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+            c.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == self.source['id']
+            ).values(last_attempt=old_attempt))
+        cancel_queued = queue_refresh(self.store, self.source['id'], 'fixture')
+
+        def cancel_feed(url, deadline):
+            if httpx.URL(url).path == '/jobs.json':
+                raise OperationCancelled('OPERATION_CANCELLED')
+            return self.fetch(url, deadline)
+
+        with (patch.dict(os.environ, self.env),
+              patch('services.company_discovery.monitoring._monotonic_clock', return_value=999.0),
+              patch.object(PublicCompanyClient, '_request_once', side_effect=cancel_feed)):
+            execute_operation(cancel_queued['operation_id'])
+        self.assertEqual(self.monitor()['completed_operation_id'], queued['operation_id'])
+        self.assertEqual(self.monitor()['last_collection_duration_ms'], 250)
+        self.assertEqual(list_company_source_view(self.store)[0]['monitoring']['duration_ms'], 250)
+
+    def test_legacy_null_and_invalid_monitor_duration_project_unknown(self):
+        self.configure()
+        stamp = now()
+        with self.store.engine.begin() as c:
+            c.execute(m.operations.insert().values(
+                id='legacy-op', kind='COMPANY_SOURCE_REFRESH', entity_id=self.source['id'],
+                params={}, state='COMPLETED', updated_at=stamp,
+            ))
+            c.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == self.source['id']
+            ).values(completed_operation_id='legacy-op', status='HEALTHY', updated_at=stamp))
+
+        # Legacy monitor with completed_operation_id and null duration projects None.
+        self.assertIsNone(list_company_source_view(self.store)[0]['monitoring']['duration_ms'])
+
+        # Check constraints reject negative durations and orphan durations without completed_operation_id.
+        with self.assertRaises(IntegrityError):
+            with self.store.engine.begin() as c:
+                c.execute(update(m.company_source_monitoring).where(
+                    m.company_source_monitoring.c.source_id == self.source['id']
+                ).values(last_collection_duration_ms=-1))
+        with self.assertRaises(IntegrityError):
+            with self.store.engine.begin() as c:
+                c.execute(update(m.company_source_monitoring).where(
+                    m.company_source_monitoring.c.source_id == self.source['id']
+                ).values(completed_operation_id=None, last_collection_duration_ms=10))
+
+        # Unrelated/foreign audit events never fabricate monitor duration.
+        with self.store.engine.begin() as c:
+            c.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == self.source['id']
+            ).values(completed_operation_id=None, last_collection_duration_ms=None))
+            self.store._audit(c, self.source['id'], 'COMPANY_SOURCE_REFRESHED', {
+                'company_source_id': self.source['id'], 'operation_id': 'legacy-op',
+                'jobs_enumerated': 1, 'duration_ms': 999,
+            })
+        self.assertIsNone(list_company_source_view(self.store)[0]['monitoring']['duration_ms'])
+
+    def _clear_cooldown(self, source_id=None):
+        target_id = source_id or self.source['id']
+        with self.store.engine.begin() as c:
+            old_attempt = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+            c.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == target_id
+            ).values(last_attempt=old_attempt))
+
+    def test_refresh_counts_one_then_one_two_two_survive_reopen_and_empty_is_zero(self):
+        self.configure()
+        self.assertIsNone(self.monitor()['last_collection_new_postings'])
+        self.assertIsNone(self.monitor()['last_collection_duplicates'])
+        initial_monitoring = list_company_source_view(self.store)[0]['monitoring']
+        self.assertIsNone(initial_monitoring['new_postings'])
+        self.assertIsNone(initial_monitoring['duplicates'])
+        self.assertNotIn('last_collection_new_postings', initial_monitoring)
+        self.assertNotIn('last_collection_duplicates', initial_monitoring)
+
+        one = {'id': 'one', 'title': 'Python Engineer', 'content_text': 'Python SQL',
+               'url': 'https://employer.example/jobs/one'}
+        two = {'id': 'two', 'title': 'Data Engineer', 'content_text': 'SQL ETL',
+               'url': 'https://employer.example/jobs/two'}
+        self.pages['/jobs/two'] = '<html>No structured identity</html>'
+
+        first = queue_refresh(self.store, self.source['id'], 'fixture')
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', self.fetch):
+            first_result = execute_operation(first['operation_id'])
+        self.assertEqual(first_result['status'], 'COMPLETED', self._operation_failure_reason(first_result))
+        self.assertEqual(self.monitor()['last_collection_new_postings'], 1)
+        self.assertEqual(self.monitor()['last_collection_duplicates'], 0)
+        first_view = list_company_source_view(self.store)[0]['monitoring']
+        self.assertEqual((first_view['new_postings'], first_view['duplicates']), (1, 0))
+
+        self.pages['/jobs.json'] = json.dumps({
+            'version': 'https://jsonfeed.org/version/1.1',
+            'items': [copy.deepcopy(one), copy.deepcopy(two), copy.deepcopy(two)],
+        })
+        self._clear_cooldown()
+        second = queue_refresh(self.store, self.source['id'], 'fixture')
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', self.fetch):
+            second_result = execute_operation(second['operation_id'])
+        self.assertEqual(second_result['status'], 'COMPLETED', self._operation_failure_reason(second_result))
+        monitor_row = self.monitor()
+        self.assertEqual(monitor_row['completed_operation_id'], second['operation_id'])
+        self.assertEqual(monitor_row['last_collection_new_postings'], 1)
+        self.assertEqual(monitor_row['last_collection_duplicates'], 1)
+        self.assertEqual(self.store.count('canonical_jobs'), 2)
+        self.assertEqual(self.store.count('job_postings'), 2)
+        second_view = list_company_source_view(self.store)[0]['monitoring']
+        self.assertIs(type(second_view['new_postings']), int)
+        self.assertIs(type(second_view['duplicates']), int)
+        self.assertEqual((second_view['new_postings'], second_view['duplicates']), (1, 1))
+        with self.store.engine.connect() as c:
+            receipts = list(c.execute(select(m.audit).where(
+                m.audit.c.entity_id == self.source['id'],
+                m.audit.c.action == 'COMPANY_SOURCE_REFRESHED',
+            ).order_by(m.audit.c.timestamp.asc(), m.audit.c.id.asc())).mappings())
+        latest_receipt = next(r['payload'] for r in receipts if r['payload'].get('operation_id') == second['operation_id'])
+        self.assertEqual((latest_receipt['new_postings'], latest_receipt['duplicates']), (1, 1))
+        self.assertEqual(latest_receipt['jobs_enumerated'], 3)
+
+        reopened = Store(self.store.url)
+        try:
+            reopened_view = list_company_source_view(reopened)[0]['monitoring']
+            self.assertEqual((reopened_view['new_postings'], reopened_view['duplicates']), (1, 1))
+            with reopened.engine.begin() as c:
+                c.execute(update(m.operations).where(
+                    m.operations.c.id == second['operation_id']).values(state='QUEUED'))
+            with (patch.dict(os.environ, self.env),
+                  patch.object(PublicCompanyClient, 'get', side_effect=AssertionError('committed replay'))):
+                replay_result = execute_operation(second['operation_id'])
+            self.assertEqual(replay_result['status'], 'COMPLETED', self._operation_failure_reason(replay_result))
+            replayed_view = list_company_source_view(reopened)[0]['monitoring']
+            self.assertEqual((replayed_view['new_postings'], replayed_view['duplicates']), (1, 1))
+        finally:
+            reopened.engine.dispose()
+
+        self.pages['/jobs.json'] = json.dumps({'version': 'https://jsonfeed.org/version/1.1', 'items': []})
+        self._clear_cooldown()
+        third = queue_refresh(self.store, self.source['id'], 'fixture')
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', self.fetch):
+            third_result = execute_operation(third['operation_id'])
+        self.assertEqual(third_result['status'], 'COMPLETED', self._operation_failure_reason(third_result))
+        self.assertEqual(self.monitor()['last_collection_new_postings'], 0)
+        self.assertEqual(self.monitor()['last_collection_duplicates'], 0)
+        empty_view = list_company_source_view(self.store)[0]['monitoring']
+        self.assertIs(type(empty_view['new_postings']), int)
+        self.assertIs(type(empty_view['duplicates']), int)
+        self.assertEqual((empty_view['new_postings'], empty_view['duplicates']), (0, 0))
+
+    def test_changed_raw_failed_and_cancelled_refreshes_preserve_prior_counts(self):
+        self.configure()
+        one = {'id': 'one', 'title': 'Python Engineer', 'content_text': 'Python SQL',
+               'url': 'https://employer.example/jobs/one'}
+        two = {'id': 'two', 'title': 'Data Engineer', 'content_text': 'SQL ETL',
+               'url': 'https://employer.example/jobs/two'}
+        self.pages['/jobs/two'] = '<html>No structured identity</html>'
+        self.pages['/jobs.json'] = json.dumps({
+            'version': 'https://jsonfeed.org/version/1.1',
+            'items': [one, two, copy.deepcopy(two)],
+        })
+        seeded = queue_refresh(self.store, self.source['id'], 'fixture')
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', self.fetch):
+            seeded_result = execute_operation(seeded['operation_id'])
+        self.assertEqual(seeded_result['status'], 'COMPLETED', self._operation_failure_reason(seeded_result))
+        self.assertEqual((self.monitor()['last_collection_new_postings'],
+                          self.monitor()['last_collection_duplicates']), (2, 1))
+
+        self._clear_cooldown()
+        failed_queued = queue_refresh(self.store, self.source['id'], 'fixture')
+
+        def fail_feed(url, deadline):
+            if httpx.URL(url).path == '/jobs.json':
+                raise HTTPStatusError(503)
+            return self.fetch(url, deadline)
+
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', side_effect=fail_feed):
+            execute_operation(failed_queued['operation_id'])
+        self.assertEqual(self.monitor()['completed_operation_id'], seeded['operation_id'])
+        self.assertEqual((self.monitor()['last_collection_new_postings'],
+                          self.monitor()['last_collection_duplicates']), (2, 1))
+
+        self._clear_cooldown()
+        cancel_queued = queue_refresh(self.store, self.source['id'], 'fixture')
+
+        def cancel_feed(url, deadline):
+            if httpx.URL(url).path == '/jobs.json':
+                raise OperationCancelled('OPERATION_CANCELLED')
+            return self.fetch(url, deadline)
+
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', side_effect=cancel_feed):
+            execute_operation(cancel_queued['operation_id'])
+        self.assertEqual(self.monitor()['completed_operation_id'], seeded['operation_id'])
+        self.assertEqual((self.monitor()['last_collection_new_postings'],
+                          self.monitor()['last_collection_duplicates']), (2, 1))
+
+        self.pages['/jobs.json'] = json.dumps({
+            'version': 'https://jsonfeed.org/version/1.1',
+            'items': [two, {**two, 'title': 'Data Engineer Changed'}],
+        })
+        self._clear_cooldown()
+        changed_raw = queue_refresh(self.store, self.source['id'], 'fixture')
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', self.fetch):
+            changed_result = execute_operation(changed_raw['operation_id'])
+        self.assertEqual(changed_result['status'], 'BLOCKED', self._operation_failure_reason(changed_result))
+        self.assertEqual(self.monitor()['completed_operation_id'], seeded['operation_id'])
+        self.assertEqual((self.monitor()['last_collection_new_postings'],
+                          self.monitor()['last_collection_duplicates']), (2, 1))
+        view = list_company_source_view(self.store)[0]['monitoring']
+        self.assertEqual((view['new_postings'], view['duplicates']), (2, 1))
+
+    def test_canonical_alias_counts_first_source_persistence_and_public_html_withholds_duplicates(self):
+        rss_source = upsert_company_job_source(
+            self.store, company_id=self.company, provider='rss', tenant_identifier=self.company,
+            career_url='https://employer.example/careers-rss', feed_url='https://employer.example/jobs.xml',
+            collection_strategy='RSS', enabled=True, discovered_automatically=True, confidence=0.45,
+        )
+        import_company_feed_jobs(
+            self.store, company_id=self.company, source_id=rss_source['id'],
+            provider='rss', tenant=self.company, endpoint=rss_source['endpoint'],
+            strategy='RSS', items=[{
+                'guid': 'rss-one', 'title': 'Python Engineer',
+                'link': 'https://employer.example/jobs/one', 'description': 'Python SQL',
+            }],
+        )
+        self.assertEqual(self.store.count('canonical_jobs'), 1)
+        self.assertEqual(self.store.count('job_postings'), 1)
+
+        self.configure()
+        queued = queue_refresh(self.store, self.source['id'], 'fixture')
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', self.fetch):
+            queued_result = execute_operation(queued['operation_id'])
+        self.assertEqual(queued_result['status'], 'COMPLETED', self._operation_failure_reason(queued_result))
+        self.assertEqual(self.store.count('canonical_jobs'), 1)
+        self.assertEqual(self.store.count('job_postings'), 2)
+        view = next(row['monitoring'] for row in list_company_source_view(self.store) if row['id'] == self.source['id'])
+        self.assertEqual((view['new_postings'], view['duplicates']), (1, 0))
+
+        html_company = identity('public-company-origin', 'https://html.example')
+        with self.store.engine.begin() as c:
+            upsert(c, m.companies, dict(id=html_company, name='HTML Employer', domain=''))
+        html_source = upsert_company_job_source(
+            self.store, company_id=html_company, provider='structured_html', tenant_identifier=html_company,
+            career_url='https://html.example/careers', collection_strategy='PUBLIC_HTML',
+            enabled=True, discovered_automatically=True, confidence=0.45,
+        )
+        configure_monitoring(self.store, html_source['id'], source_version(html_source), 0, 3600)
+        posting = json.dumps({
+            '@context': 'https://schema.org', '@type': 'JobPosting',
+            'identifier': {'@type': 'PropertyValue', 'value': 'html-one'},
+            'title': 'Python Engineer', 'url': 'https://html.example/jobs/html-one',
+            'hiringOrganization': {'@type': 'Organization', 'name': 'HTML Employer'},
+            'potentialAction': {'@type': 'ApplyAction', 'target': 'https://html.example/jobs/html-one'},
+        })
+        html_pages = {
+            '/robots.txt': 'User-agent: *\nAllow: /',
+            '/careers': (
+                f'<html><script type="application/ld+json">{posting}</script>'
+                f'<script type="application/ld+json">{posting}</script></html>'
+            ),
+        }
+
+        def html_fetch(url, deadline):
+            request = httpx.Request('GET', url)
+            return httpx.Response(
+                200, text=html_pages[request.url.path],
+                headers={'content-type': 'text/html; charset=utf-8'}, request=request,
+            )
+
+        html_queued = queue_refresh(self.store, html_source['id'], 'fixture')
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', side_effect=html_fetch):
+            html_result = execute_operation(html_queued['operation_id'])
+        self.assertEqual(html_result['status'], 'COMPLETED', self._operation_failure_reason(html_result))
+        html_view = next(row['monitoring'] for row in list_company_source_view(self.store) if row['id'] == html_source['id'])
+        self.assertEqual(html_view['new_postings'], 1)
+        self.assertIsNone(html_view['duplicates'])
+
+    def test_legacy_null_and_invalid_monitor_counts_project_unknown(self):
+        self.configure()
+        stamp = now()
+        with self.store.engine.begin() as c:
+            c.execute(m.operations.insert().values(
+                id='legacy-op', kind='COMPANY_SOURCE_REFRESH', entity_id=self.source['id'],
+                params={}, state='COMPLETED', updated_at=stamp,
+            ))
+            c.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == self.source['id']
+            ).values(completed_operation_id='legacy-op', status='HEALTHY', updated_at=stamp))
+
+        legacy_view = list_company_source_view(self.store)[0]['monitoring']
+        self.assertIsNone(legacy_view['new_postings'])
+        self.assertIsNone(legacy_view['duplicates'])
+
+        for values in (
+            dict(last_collection_new_postings=-1),
+            dict(last_collection_duplicates=-1),
+            dict(completed_operation_id=None, last_collection_new_postings=1),
+            dict(completed_operation_id=None, last_collection_duplicates=0),
+        ):
+            with self.assertRaises(IntegrityError):
+                with self.store.engine.begin() as c:
+                    c.execute(update(m.company_source_monitoring).where(
+                        m.company_source_monitoring.c.source_id == self.source['id']
+                    ).values(**values))
+
+        with self.store.engine.begin() as c:
+            c.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == self.source['id']
+            ).values(completed_operation_id=None, last_collection_new_postings=None, last_collection_duplicates=None))
+            self.store._audit(c, self.source['id'], 'COMPANY_SOURCE_REFRESHED', {
+                'company_source_id': self.source['id'], 'operation_id': 'legacy-op',
+                'jobs_enumerated': 2, 'new_postings': 9, 'duplicates': 4,
+            })
+        uncompleted_view = list_company_source_view(self.store)[0]['monitoring']
+        self.assertIsNone(uncompleted_view['new_postings'])
+        self.assertIsNone(uncompleted_view['duplicates'])

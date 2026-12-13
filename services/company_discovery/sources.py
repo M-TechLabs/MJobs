@@ -14,6 +14,7 @@ from packages.persistence.store import Store, identity, now, upsert
 from services.audit_history import record_company_discovered, record_company_source_enrolled
 from services.company_discovery.source_host_locks import lock_company_source_hosts
 from services.company_discovery.capabilities import company_source_capabilities
+from services.discovery.source_timing import valid_duration_ms
 from services.matching.engine import CATEGORY_THRESHOLDS
 
 
@@ -852,9 +853,28 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
         collector_ids = {row['collector_source_id'] for row in rows if row['collector_source_id']}
         collector_sources = {row['id']: dict(row) for row in c.execute(select(m.job_sources).where(
             m.job_sources.c.id.in_(collector_ids))).mappings()} if collector_ids else {}
+        def valid_count(value):
+            return value if type(value) is int and value >= 0 else None
+
         for source in rows:
             monitor = monitors.get(source['id'])
             if monitor:
+                has_completed = (
+                    isinstance(monitor.get('completed_operation_id'), str)
+                    and bool(monitor['completed_operation_id'])
+                )
+                monitor['duration_ms'] = (
+                    valid_duration_ms(monitor.get('last_collection_duration_ms'))
+                    if has_completed else None
+                )
+                monitor['new_postings'] = (
+                    valid_count(monitor.get('last_collection_new_postings'))
+                    if has_completed else None
+                )
+                monitor['duplicates'] = (
+                    valid_count(monitor.get('last_collection_duplicates'))
+                    if has_completed else None
+                )
                 try:
                     _validate(c, source, monitor)
                 except (ValueError, PublicFetchError) as failure:
@@ -899,7 +919,7 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
             "source_version": source_version(row), "monitoring_supported": supported_source(row),
             "monitoring": {key: value for key, value in monitors.get(row['id'], {}).items()
                 if key in {'request_timeout','rate_limit','concurrency','jitter_seconds','revision','enabled','poll_interval','status','failure_count','last_attempt','next_due','last_error',
-                           'operation_id','rediscovery_operation_id','authorization','schedule_learning'}} or None,
+                           'operation_id','rediscovery_operation_id','authorization','schedule_learning','duration_ms','new_postings','duplicates'}} or None,
             "quality": quality,
             "provenance": {
                 "domain_method": domain["verification_method"] if domain else None,

@@ -4,6 +4,7 @@ import json
 import time
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from time import monotonic as _monotonic_clock
 from urllib.parse import urlsplit
 
 from sqlalchemy import select, update
@@ -20,6 +21,7 @@ from services.company_discovery.public_client import PublicCompanyClient, Public
 from services.company_discovery.public_resolution import resolve_public_company
 from services.company_discovery.requests import _website
 from services.company_discovery.sources import _url
+from services.discovery.source_timing import monotonic_elapsed_ms as _monotonic_elapsed_ms
 from workers.dispatch import enqueue_operation
 from workers.operations import OperationCancelled, timeout
 from services.ats_detection.detector import detect_ats
@@ -577,6 +579,7 @@ def refresh_company_source(store, operation, check=None):
             _authorize(c, operation)
             c.execute(update(m.company_source_monitoring).where(m.company_source_monitoring.c.id == source_id)
                 .values(last_attempt=now(), updated_at=now()))
+        started_monotonic = _monotonic_clock()
         policy = MonitoringPolicy.from_row(monitor)
         if params.get('monitoring_policy', policy.as_dict()) != policy.as_dict():
             raise PublicFetchError('MONITOR_POLICY_CHANGED')
@@ -636,6 +639,11 @@ def refresh_company_source(store, operation, check=None):
                 eligible = {row['profile_id'] for row in rows if row['enabled'] and not row['source_ids']}
                 if not set(profiles).issubset(eligible):
                     raise ValueError('MONITOR_SEARCH_PROFILE_CHANGED')
+        batch_counts = {}
+
+        def _nonnegative_count(value):
+            return value if type(value) is int and value >= 0 else None
+
         def imported_receipt(connection):
             stamp = now()
             instant = _instant(stamp)
@@ -643,19 +651,32 @@ def refresh_company_source(store, operation, check=None):
             learned = source_schedule_learning(
                 connection, {source_id: monitor['poll_interval']}, _profiles(connection), at=instant)
             interval = learned[source_id]['effective_seconds'] if source_id in learned else None
+            duration_ms = _monotonic_elapsed_ms(started_monotonic, _monotonic_clock())
+            new_postings = _nonnegative_count(batch_counts.get('new_postings'))
+            # parse_public_job_feed (PUBLIC_JSON, RSS) preserves identical repeats;
+            # parse_structured_html_jobs (PUBLIC_HTML) collapses them before import.
+            duplicates = (_nonnegative_count(batch_counts.get('duplicates'))
+                          if source['collection_strategy'] in {'PUBLIC_JSON', 'RSS'} else None)
             c_values = dict(status='HEALTHY', last_error=None, failure_count=0,
                 completed_operation_id=operation['id'],
+                last_collection_duration_ms=duration_ms,
+                last_collection_new_postings=new_postings,
+                last_collection_duplicates=duplicates,
                 next_due=next_due(monitor, instant, interval=interval).isoformat(), updated_at=stamp)
             connection.execute(update(m.company_source_monitoring).where(m.company_source_monitoring.c.id == source_id).values(**c_values))
             connection.execute(update(m.company_sources).where(m.company_sources.c.id == source_id).values(last_validation=stamp))
-            store._audit(connection, source_id, 'COMPANY_SOURCE_REFRESHED', dict(company_source_id=source_id, operation_id=operation['id'], jobs_enumerated=len(items)))
+            store._audit(connection, source_id, 'COMPANY_SOURCE_REFRESHED', dict(
+                company_source_id=source_id, operation_id=operation['id'],
+                jobs_enumerated=len(items), duration_ms=duration_ms,
+                new_postings=new_postings, duplicates=duplicates))
         from services.discovery.company_feed import import_company_feed_jobs
         import_attempted = True
         import_company_feed_jobs(store, company_id=source['company_id'], source_id=source_id,
             provider=source['provider'], tenant=source['tenant'], endpoint=source['endpoint'],
             strategy=source['collection_strategy'], items=items, profile_id=profiles[0],
             check=check, fetch_available=True, link_reports=reports,
-            import_guard=import_guard, import_receipt=imported_receipt, extra_profile_ids=profiles[1:])
+            import_guard=import_guard, import_receipt=imported_receipt, extra_profile_ids=profiles[1:],
+            batch_counts=batch_counts)
         imported = True
     except Exception as failure:
         code = failure.code if isinstance(failure, PublicFetchError) else str(failure) if isinstance(failure, ValueError) and str(failure).isidentifier() else type(failure).__name__

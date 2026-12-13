@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from redis import Redis
 from rq import Worker
 from sqlalchemy import and_, case, func, or_, select, text
-from sqlalchemy.exc import NoResultFound
+from sqlalchemy.exc import NoResultFound, SQLAlchemyError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.datastructures import MutableHeaders
 
@@ -1867,6 +1867,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     @app.get("/sources")
     def sources():
         from services.company_discovery.quality import source_quality
+        from services.discovery.scheduler import read_source_policy_schedule
+        from services.discovery.source_timing import valid_duration_ms
 
         def source_health_projection(row):
             source = dict(row)
@@ -1874,6 +1876,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             new_postings = source.pop("last_collection_new_postings", None)
             duplicates = source.pop("last_collection_duplicates", None)
             rejected = source.pop("last_collection_rejected", None)
+            duration_ms = valid_duration_ms(source.pop("last_collection_duration_ms", None))
             # These are internal CAS/fencing fields, never part of the global
             # dashboard read model.
             operation_id = source.pop("last_collection_operation_id", None)
@@ -1898,17 +1901,31 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     "duplicates": duplicates,
                     "rejected": rejected,
                     "partial": rejected > 0,
+                    "duration_ms": duration_ms,
                     "scope": "OBSERVED_BATCH",
                 }
             return {**source, "collection_snapshot": snapshot}
 
         with store.engine.connect() as connection:
+            source_rows = [dict(row) for row in connection.execute(
+                select(m.job_sources).order_by(m.job_sources.c.name)).mappings()]
             rows = []
-            for row in connection.execute(select(m.job_sources).order_by(m.job_sources.c.name)).mappings():
+            for row in source_rows:
                 projected = source_health_projection(row)
-                projected["quality"] = source_quality(connection, configured_source_id=row['id'])
+                projected["quality"] = source_quality(connection, configured_source_id=row["id"])
                 rows.append(projected)
-            return {"sources": rows}
+        try:
+            schedule = read_source_policy_schedule(store, source_rows)
+        except SQLAlchemyError:
+            # An unavailable readback cannot certify schedule eligibility.
+            schedule = {"sources": []}
+        schedules = {
+            item["source_id"]: {"state": item["state"], "eligible_after": item["eligible_after"]}
+            for item in schedule["sources"]
+        }
+        for row in rows:
+            row["source_policy_schedule"] = schedules.get(row["id"])
+        return {"sources": rows}
 
     @app.get("/search-profiles")
     def search_profiles(profile_id: str | None = None):

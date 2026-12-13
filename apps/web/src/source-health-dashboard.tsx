@@ -19,12 +19,18 @@ export type GlobalSourceHealth = {
   consecutive_failures?: number;
   backoff_until?: string | null;
   jobs_seen: number;
+  source_policy_schedule?: {
+    state: 'PAUSED' | 'ACTIVE_QUEUED' | 'ACTIVE_RUNNING' | 'NO_ELIGIBLE_PROFILE'
+      | 'ELIGIBLE_NOW' | 'ELIGIBLE_AFTER' | 'UNKNOWN_OTHER_SCHEDULE';
+    eligible_after: string | null;
+  } | null;
   collection_snapshot?: {
     captured_at: string;
     new_postings: number;
     duplicates: number;
     rejected: number;
     partial: boolean;
+    duration_ms?: number | null;
     scope: 'OBSERVED_BATCH';
   } | null;
 };
@@ -69,6 +75,33 @@ function count(value: number | null | undefined): string {
     ? String(value) : unrecorded;
 }
 
+function durationMs(value: number | null | undefined): string {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? `${value} ms` : unrecorded;
+}
+
+function sourceNextRun(source: GlobalSourceHealth): string {
+  const schedule = source.source_policy_schedule;
+  switch (schedule?.state) {
+    case 'PAUSED':
+      return 'Paused';
+    case 'ACTIVE_QUEUED':
+      return 'Collection queued';
+    case 'ACTIVE_RUNNING':
+      return 'Collection running';
+    case 'NO_ELIGIBLE_PROFILE':
+      return 'No eligible search profile';
+    case 'ELIGIBLE_NOW':
+      return 'Eligible now';
+    case 'ELIGIBLE_AFTER': {
+      const eligible = timestamp(schedule.eligible_after);
+      if (eligible !== unrecorded) return 'Eligible after ' + eligible;
+    }
+  }
+  if (!source.enabled) return 'Paused';
+  return 'Schedule not exposed';
+}
+
 function globalRows(sources: GlobalSourceHealth[]): HealthRow[] {
   return sources.map(source => {
     const snapshot = source.collection_snapshot;
@@ -87,10 +120,8 @@ function globalRows(sources: GlobalSourceHealth[]): HealthRow[] {
       newJobs: snapshot ? count(snapshot.new_postings) + partialSuffix : unrecorded,
       duplicates: snapshot ? count(snapshot.duplicates) + partialSuffix : unrecorded,
       countsAsOf: timestamp(snapshot?.captured_at),
-      duration: unrecorded,
-      nextRun: !source.enabled ? 'Paused'
-        : source.backoff_until ? 'Earliest retry ' + timestamp(source.backoff_until)
-        : 'Schedule not exposed',
+      duration: snapshot ? durationMs(snapshot.duration_ms) : unrecorded,
+      nextRun: sourceNextRun(source),
     });
   });
 }
@@ -107,10 +138,10 @@ function companyRows(sources: CompanySourceHealth[]): HealthRow[] {
       ? timestamp(source.monitoring.last_attempt) : unrecorded,
     jobsSeen: count(source.jobs_found) === unrecorded
       ? unrecorded : count(source.jobs_found) + ' (currently found)',
-    newJobs: unrecorded,
-    duplicates: unrecorded,
+    newJobs: count(source.monitoring?.new_postings),
+    duplicates: count(source.monitoring?.duplicates),
     countsAsOf: unrecorded,
-    duration: unrecorded,
+    duration: durationMs(source.monitoring?.duration_ms),
     nextRun: !source.enabled || source.monitoring?.enabled === false ? 'Paused'
       : source.next_check ? timestamp(source.next_check)
       : source.monitoring?.next_due ? timestamp(source.monitoring.next_due)
@@ -204,18 +235,22 @@ function CompanyHealthTable({sources}: {sources: CompanySourceHealth[]}) {
 export function SourceHealthDashboard({globalSources, companySources}: Props) {
   return <section className="panel" aria-label="Source health dashboard">
     <h2>Source health dashboard</h2>
-    <p className="muted">Read-only snapshot from configured sources. Unmeasured fields are not zero,
-      and an earliest retry is not a promised next run.</p>
+    <p className="muted">Read-only snapshot from configured sources. Unmeasured fields are not zero.
+      For global sources, Next Run shows policy eligibility or current collection activity.
+      For company sources, it shows the recorded next check. Dispatch can occur on a later scheduler tick.</p>
     <HealthTable label="Global Sources" rows={globalRows(globalSources)}
       empty="No global sources configured."/>
     <HealthTable label="Company Sources" rows={companyRows(companySources)}
       empty="No company sources enrolled."/>
     <CompanyHealthTable sources={companySources}/>
     <p className="muted">Global Jobs Seen is the configured collector counter; company Jobs Seen
-      shows currently discovered jobs only. New Jobs and Duplicates are recorded for the latest
-      qualifying global observed batch: New Jobs means newly
-      persisted source posting identities, and Duplicates means exact same-batch repeats. Partial
-      batches include their rejected count; these are not profile match totals or full-feed totals.
-      Unqualified or failed runs preserve the prior snapshot; missing history stays unknown.</p>
+      shows currently discovered jobs only. For Global Sources, New Jobs, Duplicates, and Duration come from the
+      latest qualifying observed global batch: New Jobs means newly persisted source posting identities,
+      Duplicates means exact same-batch repeats, and Duration measures observed collection and ingestion time
+      through the snapshot. Partial batches include their rejected count; these are
+      not profile match totals or full-feed totals. For Company Sources, New Jobs, Duplicates, and Duration
+      cover the last successful monitored refresh and import in observed batch scope only; these are not
+      profile match totals or full-feed totals, and unpreserved parser repeats or missing history stay unknown.
+      Failed or unqualified runs preserve the prior evidence.</p>
   </section>;
 }

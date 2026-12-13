@@ -67,6 +67,39 @@ describe('source health dashboard', () => {
     expect(html).not.toContain('2026-11-18');
   });
 
+  it('shows global schedule eligibility, running work, and unknown evidence accurately', () => {
+    const html = render([
+      {...globalSource, source_policy_schedule: {
+        state: 'ELIGIBLE_AFTER', eligible_after: '2026-12-13T15:10:00+00:00',
+      }},
+      {...globalSource, id: 'queued', source_policy_schedule: {
+        state: 'ACTIVE_QUEUED', eligible_after: null,
+      }},
+      {...globalSource, id: 'running', source_policy_schedule: {
+        state: 'ACTIVE_RUNNING', eligible_after: null,
+      }},
+      {...globalSource, id: 'no-profile', source_policy_schedule: {
+        state: 'NO_ELIGIBLE_PROFILE', eligible_after: null,
+      }},
+      {...globalSource, id: 'eligible', source_policy_schedule: {
+        state: 'ELIGIBLE_NOW', eligible_after: null,
+      }},
+      {...globalSource, id: 'unknown', source_policy_schedule: {
+        state: 'UNKNOWN_OTHER_SCHEDULE', eligible_after: '2026-12-14T02:00:00+00:00',
+      }},
+      {...globalSource, id: 'unavailable', backoff_until: '2025-12-13T14:10:00+00:00'},
+    ], []);
+    expect(html).toContain('Eligible after 2026-12-13 15:10 UTC');
+    expect(html).toContain('Collection queued');
+    expect(html).toContain('Collection running');
+    expect(html).toContain('No eligible search profile');
+    expect(html).toContain('Eligible now');
+    expect(html).toContain('Schedule not exposed');
+    expect(html).toContain('For company sources, it shows the recorded next check.');
+    expect(html).not.toContain('2026-12-14');
+    expect(html).not.toContain('2025-12-13');
+  });
+
   it('renders measured zeroes separately from unknown and labels partial observed batches', () => {
     const html = render([
       {...globalSource, collection_snapshot: {
@@ -161,5 +194,157 @@ describe('source health dashboard', () => {
     expect(html).not.toContain('<script>');
     expect(html).not.toContain('NaN');
     expect(html).toContain('Not recorded');
+  });
+
+  it('renders measured nonnegative duration including explicit 0 ms and explains snapshot scope', () => {
+    const html = render([
+      {...globalSource, id: 'zero-ms', collection_snapshot: {
+        captured_at: '2026-12-13T10:00:00+00:00', new_postings: 0,
+        duplicates: 0, rejected: 0, partial: false, duration_ms: 0, scope: 'OBSERVED_BATCH',
+      }},
+      {...globalSource, id: 'measured-ms', collection_snapshot: {
+        captured_at: '2026-12-13T11:00:00+00:00', new_postings: 1,
+        duplicates: 0, rejected: 0, partial: false, duration_ms: 375, scope: 'OBSERVED_BATCH',
+      }},
+    ], [companySource]);
+    const globalTable = html.match(/<table aria-label="Global Sources health table">([\s\S]*?)<\/table>/)?.[1];
+    const companyTable = html.match(/<table aria-label="Company Sources health table">([\s\S]*?)<\/table>/)?.[1];
+    expect(globalTable).toContain('>0 ms</td>');
+    expect(globalTable).toContain('>375 ms</td>');
+    expect(companyTable).not.toContain('ms</td>');
+    expect(companyTable).toContain('<td>Not recorded</td>');
+    expect(html).toContain('observed collection and ingestion time through the snapshot');
+  });
+
+  it('keeps legacy null or invalid snapshot durations as Not recorded', () => {
+    const baseSnapshot = {
+      captured_at: '2026-12-13T10:00:00+00:00', new_postings: 1,
+      duplicates: 0, rejected: 0, partial: false, scope: 'OBSERVED_BATCH' as const,
+    };
+    const html = render([
+      {...globalSource, id: 'legacy-omitted', collection_snapshot: {...baseSnapshot}},
+      {...globalSource, id: 'legacy-null', collection_snapshot: {...baseSnapshot, duration_ms: null}},
+      {...globalSource, id: 'neg', collection_snapshot: {...baseSnapshot, duration_ms: -5}},
+      {...globalSource, id: 'frac', collection_snapshot: {...baseSnapshot, duration_ms: 12.5}},
+      {...globalSource, id: 'nan', collection_snapshot: {...baseSnapshot, duration_ms: Number.NaN}},
+      {...globalSource, id: 'inf', collection_snapshot: {...baseSnapshot, duration_ms: Number.POSITIVE_INFINITY}},
+    ], []);
+    const globalTable = html.match(/<table aria-label="Global Sources health table">([\s\S]*?)<\/table>/)?.[1];
+    expect(globalTable).toBeDefined();
+    expect(globalTable).not.toContain('ms</td>');
+    expect(globalTable).not.toContain('-5');
+    expect(globalTable).not.toContain('12.5');
+    expect(globalTable).not.toContain('NaN');
+    expect(globalTable).not.toContain('Infinity');
+    expect(globalTable?.match(/<td>Not recorded<\/td>/g)?.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('renders measured monitored company refresh duration including 0 ms and explains company scope', () => {
+    const monitoringBase = {
+      revision: 1, enabled: true, poll_interval: 3600, status: 'HEALTHY', failure_count: 0,
+      last_attempt: '2026-12-13T12:00:00Z', next_due: '2026-12-13T13:00:00Z', last_error: null,
+      operation_id: null, rediscovery_operation_id: null, authorization: 'USER_REVIEWED',
+    };
+    const html = render([], [
+      {...companySource, id: 'company-zero', monitoring: {...monitoringBase, duration_ms: 0}},
+      {...companySource, id: 'company-measured', monitoring: {...monitoringBase, duration_ms: 425}},
+    ]);
+    const companyTable = html.match(/<table aria-label="Company Sources health table">([\s\S]*?)<\/table>/)?.[1];
+    const companyHealthTable = html.match(/<table aria-label="Company health dashboard table">([\s\S]*?)<\/table>/)?.[1];
+    expect(companyTable).toContain('>0 ms</td>');
+    expect(companyTable).toContain('>425 ms</td>');
+    expect(companyHealthTable).toBeDefined();
+    expect(companyHealthTable).not.toContain('ms</td>');
+    expect(html).toContain('latest qualifying observed global batch');
+    expect(html).toContain('last successful monitored refresh and import');
+  });
+
+  it('keeps legacy null or invalid company monitoring durations as Not recorded', () => {
+    const monitoringBase = {
+      revision: 1, enabled: true, poll_interval: 3600, status: 'HEALTHY', failure_count: 0,
+      last_attempt: '2026-12-13T12:00:00Z', next_due: '2026-12-13T13:00:00Z', last_error: null,
+      operation_id: null, rediscovery_operation_id: null, authorization: 'USER_REVIEWED',
+    };
+    const html = render([], [
+      {...companySource, id: 'company-unmonitored', monitoring: null},
+      {...companySource, id: 'company-legacy-omitted', monitoring: {...monitoringBase}},
+      {...companySource, id: 'company-legacy-null', monitoring: {...monitoringBase, duration_ms: null}},
+      {...companySource, id: 'company-neg', monitoring: {...monitoringBase, duration_ms: -1}},
+      {...companySource, id: 'company-frac', monitoring: {...monitoringBase, duration_ms: 12.5}},
+      {...companySource, id: 'company-nan', monitoring: {...monitoringBase, duration_ms: Number.NaN}},
+      {...companySource, id: 'company-inf', monitoring: {...monitoringBase, duration_ms: Number.POSITIVE_INFINITY}},
+    ]);
+    const companyTable = html.match(/<table aria-label="Company Sources health table">([\s\S]*?)<\/table>/)?.[1];
+    expect(companyTable).toBeDefined();
+    expect(companyTable).not.toContain('ms</td>');
+    expect(companyTable).not.toContain('>-1 ms</td>');
+    expect(companyTable).not.toContain('12.5');
+    expect(companyTable).not.toContain('NaN');
+    expect(companyTable).not.toContain('Infinity');
+    expect(companyTable?.match(/<td>Not recorded<\/td>/g)?.length).toBeGreaterThanOrEqual(7);
+  });
+
+  it('renders measured monitored company batch counts including zero and preserves Company health table', () => {
+    const monitoringBase = {
+      revision: 1, enabled: true, poll_interval: 3600, status: 'HEALTHY', failure_count: 0,
+      last_attempt: '2026-12-13T12:00:00Z', next_due: '2026-12-13T13:00:00Z', last_error: null,
+      operation_id: null, rediscovery_operation_id: null, authorization: 'USER_REVIEWED',
+    };
+    const html = render([], [
+      {...companySource, id: 'company-empty', monitoring: {
+        ...monitoringBase, new_postings: 0, duplicates: 0, duration_ms: 0,
+      }},
+      {...companySource, id: 'company-measured', monitoring: {
+        ...monitoringBase, new_postings: 1, duplicates: 1, duration_ms: 425,
+      }},
+      {...companySource, id: 'company-html-unpreserved', monitoring: {
+        ...monitoringBase, new_postings: 2, duplicates: null, duration_ms: 150,
+      }},
+    ]);
+    const companyTable = html.match(/<table aria-label="Company Sources health table">([\s\S]*?)<\/table>/)?.[1];
+    const companyHealthTable = html.match(/<table aria-label="Company health dashboard table">([\s\S]*?)<\/table>/)?.[1];
+    expect(companyTable).toBeDefined();
+    expect(companyTable).toContain('>0</td>');
+    expect(companyTable).toContain('>1</td>');
+    expect(companyTable).toContain('>2</td>');
+    expect(companyTable).toContain('<td>Not recorded</td>');
+    expect(companyHealthTable).toBeDefined();
+    expect(companyHealthTable).not.toContain('New Jobs');
+    expect(companyHealthTable).not.toContain('Duplicates');
+    expect(html).toContain('observed batch scope only');
+  });
+
+  it('keeps legacy null or invalid company monitoring counts as Not recorded', () => {
+    const monitoringBase = {
+      revision: 1, enabled: true, poll_interval: 3600, status: 'HEALTHY', failure_count: 0,
+      last_attempt: '2026-12-13T12:00:00Z', next_due: '2026-12-13T13:00:00Z', last_error: null,
+      operation_id: null, rediscovery_operation_id: null, authorization: 'USER_REVIEWED',
+    };
+    const html = render([], [
+      {...companySource, id: 'company-unmonitored', monitoring: null},
+      {...companySource, id: 'company-legacy-omitted', monitoring: {...monitoringBase}},
+      {...companySource, id: 'company-legacy-null', monitoring: {
+        ...monitoringBase, new_postings: null, duplicates: null,
+      }},
+      {...companySource, id: 'company-neg', monitoring: {
+        ...monitoringBase, new_postings: -1, duplicates: -2,
+      }},
+      {...companySource, id: 'company-frac', monitoring: {
+        ...monitoringBase, new_postings: 1.5, duplicates: 2.5,
+      }},
+      {...companySource, id: 'company-nan', monitoring: {
+        ...monitoringBase, new_postings: Number.NaN, duplicates: Number.POSITIVE_INFINITY,
+      }},
+    ]);
+    const companyTable = html.match(/<table aria-label="Company Sources health table">([\s\S]*?)<\/table>/)?.[1];
+    expect(companyTable).toBeDefined();
+    expect(companyTable).not.toContain('>-1</td>');
+    expect(companyTable).not.toContain('>-2</td>');
+    expect(companyTable).not.toContain('1.5');
+    expect(companyTable).not.toContain('2.5');
+    expect(companyTable).not.toContain('NaN');
+    expect(companyTable).not.toContain('Infinity');
+    expect(companyTable).not.toContain('>0</td>');
+    expect(companyTable?.match(/<td>Not recorded<\/td>/g)?.length).toBeGreaterThanOrEqual(12);
   });
 });

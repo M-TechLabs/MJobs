@@ -545,6 +545,9 @@ company_source_monitoring = table(
     Column("operation_id", ForeignKey("worker_operations.id")),
     Column("rediscovery_operation_id", ForeignKey("worker_operations.id")),
     Column("completed_operation_id", ForeignKey("worker_operations.id")),
+    Column("last_collection_duration_ms", Integer),
+    Column("last_collection_new_postings", Integer),
+    Column("last_collection_duplicates", Integer),
     Column("created_at", String(64), nullable=False),
     Column("updated_at", String(64), nullable=False),
     constraints=(
@@ -556,6 +559,12 @@ company_source_monitoring = table(
         CheckConstraint("concurrency BETWEEN 1 AND 8", name="company_source_monitoring_concurrency_valid"),
         CheckConstraint("jitter_seconds BETWEEN 0 AND 300", name="company_source_monitoring_jitter_seconds_valid"),
         CheckConstraint("status IN ('IDLE', 'SCHEDULED', 'HEALTHY', 'FAILED', 'BLOCKED', 'REDISCOVERY_REQUIRED')", name="company_source_monitoring_status_valid"),
+        CheckConstraint("last_collection_duration_ms IS NULL OR last_collection_duration_ms >= 0", name="company_source_monitoring_duration_nonnegative"),
+        CheckConstraint("last_collection_duration_ms IS NULL OR completed_operation_id IS NOT NULL", name="company_source_monitoring_duration_with_completed"),
+        CheckConstraint("last_collection_new_postings IS NULL OR last_collection_new_postings >= 0", name="company_source_monitoring_new_nonnegative"),
+        CheckConstraint("last_collection_new_postings IS NULL OR completed_operation_id IS NOT NULL", name="company_source_monitoring_new_with_completed"),
+        CheckConstraint("last_collection_duplicates IS NULL OR last_collection_duplicates >= 0", name="company_source_monitoring_dupes_nonnegative"),
+        CheckConstraint("last_collection_duplicates IS NULL OR completed_operation_id IS NOT NULL", name="company_source_monitoring_dupes_with_completed"),
     ),
 )
 Index("ix_company_source_monitoring_next_due", company_source_monitoring.c.next_due)
@@ -581,6 +590,7 @@ job_sources = table("job_sources", Column("provider", String(32), nullable=False
                     Column("last_collection_rejected", Integer),
                     Column("last_collection_operation_id", String(128)),
                     Column("last_collection_attempt", Integer),
+                    Column("last_collection_duration_ms", Integer),
                     constraints=(
                         CheckConstraint(
                             "(last_collection_at IS NULL AND last_collection_new_postings IS NULL AND "
@@ -602,6 +612,10 @@ job_sources = table("job_sources", Column("provider", String(32), nullable=False
                                         "AND last_collection_attempt IS NOT NULL "
                                         "AND last_collection_attempt > 0)",
                                         name="ck_job_source_collection_attempt_pair"),
+                        CheckConstraint("last_collection_duration_ms IS NULL OR last_collection_duration_ms >= 0",
+                                        name="ck_job_source_collection_duration_nonnegative"),
+                        CheckConstraint("last_collection_duration_ms IS NULL OR last_collection_at IS NOT NULL",
+                                        name="ck_job_source_collection_duration_with_snapshot"),
                     ))
 search_profiles = table("search_profiles", Column("profile_id", ForeignKey("career_profiles.id"), nullable=False),
                         Column("name", String(200), nullable=False), Column("enabled", Boolean, nullable=False),

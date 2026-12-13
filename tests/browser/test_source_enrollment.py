@@ -77,6 +77,7 @@ class SourceEnrollmentBrowserTests(unittest.TestCase):
                     global_row = table.get_by_role("row").filter(has_text=rows[0]["name"])
                     expect(global_row.get_by_role("cell").nth(7)).to_have_text("Not recorded")
                     expect(global_row.get_by_role("cell").nth(8)).to_have_text("Not recorded")
+                    expect(global_row.get_by_role("cell").nth(10)).to_have_text("Not recorded")
 
                     # Run the normal collector against an exact local transport;
                     # the URL remains Remotive's documented endpoint but no
@@ -91,16 +92,31 @@ class SourceEnrollmentBrowserTests(unittest.TestCase):
                         store, source_id, "fixture",
                         transport=httpx.MockTransport(fake_remotive),
                     )
+                    from services.discovery.search_profiles import save_search_profile
+                    save_search_profile(store, {
+                        "id": "source-enrollment-schedule", "profile_id": "fixture",
+                        "name": "Source enrollment schedule", "enabled": True,
+                        "include_titles": ["Engineer"], "remote": "ANY",
+                        "employment_types": [], "source_ids": [source_id],
+                    })
                     measured = next(row for row in page.request.get(
                         origin + "/sources").json()["sources"] if row["id"] == source_id)
+                    self.assertEqual(measured["source_policy_schedule"]["state"], "ELIGIBLE_AFTER")
+                    self.assertIsInstance(measured["source_policy_schedule"]["eligible_after"], str)
                     self.assertEqual((measured["collection_snapshot"]["new_postings"],
                                       measured["collection_snapshot"]["duplicates"]), (1, 1))
+                    measured_duration = measured["collection_snapshot"]["duration_ms"]
+                    self.assertIs(type(measured_duration), int)
+                    self.assertGreaterEqual(measured_duration, 0)
                     page.reload(wait_until="domcontentloaded")
                     page.get_by_role("button", name="Sources", exact=True).click()
                     table = page.get_by_role("table", name="Global Sources health table")
                     global_row = table.get_by_role("row").filter(has_text=rows[0]["name"])
                     expect(global_row.get_by_role("cell").nth(7)).to_have_text("1")
                     expect(global_row.get_by_role("cell").nth(8)).to_have_text("1")
+                    expect(global_row.get_by_role("cell").nth(10)).to_have_text(f"{measured_duration} ms")
+                    next_cell = global_row.get_by_role("cell").nth(11)
+                    self.assertTrue(next_cell.inner_text().startswith("Eligible after "), next_cell.inner_text())
                     panel = page.locator("section.panel").filter(has=page.get_by_role("heading", name=rows[0]["name"], exact=True))
                     with page.expect_response(lambda r: urlsplit(r.url).path == "/sources" and r.request.method == "PUT"):
                         panel.get_by_role("button", name="Disable", exact=True).click()

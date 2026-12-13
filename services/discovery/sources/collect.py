@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from contextlib import nullcontext
 import hashlib
 import json
+from time import monotonic as _monotonic_clock
 import unicodedata
 import httpx
 from urllib.parse import urlsplit
@@ -24,6 +25,7 @@ from services.company_discovery.quality import posting_metrics, record_observati
 from services.company_discovery.requests import record_discovery_requests
 from services.dedupe.source_values import lock_candidate_job, record_candidate, resolve_job_values
 from services.dedupe.ingestion_identity import canonical_ingestion_job, lock_company_ingestion
+from services.discovery.source_timing import monotonic_elapsed_ms as _monotonic_elapsed_ms
 from services.discovery.sources.contract import (
     CollectionStrategy, QuarantinedSearchBatch, SourceAdapter, SourceCapabilities, SourceCapability,
     SourceItem,
@@ -689,6 +691,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
     profile = store.profile(profile_id, profile_version) if profile_id is not None else None
     check()
     timestamp = now()
+    started_monotonic = _monotonic_clock()
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
@@ -1039,6 +1042,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 except SourceError:
                     authority_rejected = True
                     raise
+                duration_ms = _monotonic_elapsed_ms(started_monotonic, _monotonic_clock())
                 success_values.update(
                     last_collection_at=timestamp,
                     last_collection_new_postings=posting_activity["new"],
@@ -1046,6 +1050,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     last_collection_rejected=rejected,
                     last_collection_operation_id=parent_operation_id,
                     last_collection_attempt=parent_operation_attempt,
+                    last_collection_duration_ms=duration_ms,
                 )
                 changed = connection.execute(update(m.job_sources).where(
                     m.job_sources.c.id == source_id,
