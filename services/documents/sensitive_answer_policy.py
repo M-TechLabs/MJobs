@@ -58,6 +58,19 @@ def matching_sensitive_categories(question: object) -> tuple[str, ...]:
                  if pattern.search(question))
 
 
+def matching_sensitive_suggestion_categories(question: object) -> tuple[str, ...]:
+    """Match suggestion categories while ignoring the technical race-condition term.
+
+    The broad classifier intentionally remains conservative for safety review;
+    only profile-configured suggestion lookup excludes this programming phrase.
+    """
+    if not isinstance(question, str) or len(question) > MAX_QUESTION_LENGTH:
+        return ()
+    suggestion_text = re.sub(r"\brace\s+conditions?\b", " ", question,
+                              flags=re.IGNORECASE)
+    return matching_sensitive_categories(suggestion_text)
+
+
 def _review_required(response: str = "") -> dict[str, object]:
     return {
         "response": response,
