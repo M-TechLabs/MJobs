@@ -3117,9 +3117,11 @@
     },
     {
       "requirement_id": "MJ-REQ-245",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-13-mj-req-245-source-learning.json"
+      ],
+      "note": "Protected #1292 verifies learned faster and slower intervals through normal owned refreshes, including slower cadence after storage reopen and bounds without replacing the configured baseline. Live employer traffic and deployment remain unverified.",
       "priority": "P2",
       "area": "performance_learning_history",
       "category": "major-feature"

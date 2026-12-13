@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T09:44:32Z",
+  "requirement_id": "MJ-REQ-245",
+  "issue": 246,
+  "result": "PASS",
+  "source_pr": 1292,
+  "tested": {
+    "revision": "02ace90c57887dab63a66eda7113b77ff99cb202",
+    "protected_revision": "288a6fb276a533a5e67ab8a61ff24c70461bad52",
+    "tree": "bd6fc25e7664ace584d1c7df67075600c09f82d3",
+    "runs": [
+      {
+        "command": "python -B -m pytest -p no:cacheprovider -q tests/unit/test_company_source_learning.py tests/integration/test_company_source_monitoring.py::CompanySourceMonitoringTests::test_monitor_view_explains_faster_interval_from_current_profile_strong_matches tests/integration/test_company_source_monitoring.py::CompanySourceMonitoringTests::test_monitor_view_lengthens_schedule_after_six_months_without_relevant_jobs",
+        "tests": 8,
+        "subtests": 0,
+        "junit_sha256": "8F8753D6A8F7EE197878065CA2DF0227622C33ABC66E0F2B9B36B99204551652"
+      }
+    ],
+    "source_sha256": {
+      "services/company_discovery/source_learning.py": "84B7A5802A2FB1318846747FB651AE116944D7AD21B7E4CD50D152F348D7A3C7",
+      "services/company_discovery/monitoring.py": "F9E5F91E4F66964EA9BCDE84C93E90BC29D12D1BC64468A7BDD6B05C54F9C686",
+      "workers/tasks.py": "7C0A98F6AD6CDE36BFBB0B2B0ADB1B615A3CEF28BB32ADB334B612E2BC226AFC",
+      "tests/unit/test_company_source_learning.py": "DB1D80BB1A1709CC3D8797401060838F27BCB6E566612E951A4B67D3D8697475",
+      "tests/integration/test_company_source_monitoring.py": "E0ECD9B00C4290332BEC2C0677434BFA5F2AB5355BEFB94182F81BD560E682DC"
+    }
+  },
+  "criteria": [
+    {
+      "criterion": "Increase polling frequency when a company provides frequent strong matches",
+      "result": "PASS",
+      "observation": "The normal scheduler and owned worker learn from persisted posting and match observations. The refresh writes a shorter next due of 1,800 seconds plus bounded jitter while retaining the 3,600-second configured baseline."
+    },
+    {
+      "criterion": "Reduce polling frequency after sustained absence of relevant jobs",
+      "result": "PASS",
+      "observation": "Six months of same-endpoint unproductive history and an owned empty-feed refresh preserve the learned 7,200-second schedule, the 3,600-second configured baseline, current endpoint and observation history after reopening SQLite."
+    },
+    {
+      "criterion": "Respect cadence minimum and maximum limits",
+      "result": "PASS",
+      "observation": "The unit suite confirms both clamp directions, the unchanged interval with insufficient history, and rejection of inconsistent timing."
+    }
+  ],
+  "review": "Independent local review verified the corrected same-endpoint empty fixture, exact worker and persistence assertions, absence of public requests, and the eight-test receipt. The candidate was replayed byte-identically and rerun on the current protected base.",
+  "scope": "Synthetic authorized company feeds with SQLite and the normal owned worker. Live employer scheduling and hosted or production checks remain NOT_RUN."
+}
