@@ -562,14 +562,6 @@ def execute_operation(operation_id, *, registry_module=None,
                     canonical_error_category = application_failure_category(store, application)
             else:
                 raise ValueError("Unsupported operation")
-            history_counts = {}
-            if records_search and history_results is not None:
-                for profile_id in history_profiles:
-                    new_count = len(_profile_job_ids(store, profile_id) - before_job_ids.get(profile_id, set()))
-                    # The collector reports only exact repeated source posting
-                    # identities from this completed batch; it leaves unknown
-                    # failures or legacy runs unmeasured.
-                    history_counts[profile_id] = (new_count, history_duplicate_count)
             # A completed synchronous stage may omit an internal checkpoint. Do
             # not report success after the operation budget expires. Application
             # confirmation is already authoritative and must remain visible.
@@ -630,7 +622,15 @@ def execute_operation(operation_id, *, registry_module=None,
                 canonical_error_category = "UPLOAD_FAILED"
             if collection_budget is not None:
                 collection_stop_reason = error
-            history_counts = {}
+        # A source collection commits before later candidate/scoring work. Keep
+        # its durable result counts even if a subsequent stage fails.
+        if records_search and history_results is not None:
+            for profile_id in history_profiles:
+                new_count = len(_profile_job_ids(store, profile_id) - before_job_ids.get(profile_id, set()))
+                # The collector reports only exact repeated source posting
+                # identities from this completed batch; failures before a
+                # measured collection and legacy runs remain unknown.
+                history_counts[profile_id] = (new_count, history_duplicate_count)
         with store.engine.begin() as connection:
             if connection.dialect.name == "sqlite":
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
@@ -688,7 +688,6 @@ def execute_operation(operation_id, *, registry_module=None,
                 # applying that retry plan.
                 state, error, retry_failure = "FAILED", "OPERATION_TIMEOUT", None
                 retry = None
-                history_counts = {}
                 if collection_budget is not None:
                     collection_stop_reason = error
             if retry is not None:

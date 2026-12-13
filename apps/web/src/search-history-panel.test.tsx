@@ -168,11 +168,11 @@ describe('search history panel', () => {
 
     expect(html).toContain('New 1 · Unchanged 2 · Updated 0');
     expect(html).toContain('Unavailable (legacy run)');
-    expect(html).toContain('<th scope="col">Legacy duplicates</th>');
+    expect(html).toContain('<th scope="col">Duplicates</th>');
     const bodyRows = html.match(/<tbody>(.*?)<\/tbody>/s)?.[1];
     const rows = [...(bodyRows ?? '').matchAll(/<tr>(.*?)<\/tr>/gs)].map(match => match[1]);
     expect(rows).toHaveLength(3);
-    expect(rows[0]).toContain('<td>1</td><td>—</td><td>New 1 · Unchanged 2 · Updated 0</td>');
+    expect(rows[0]).toContain('<td>1</td><td>2</td><td>New 1 · Unchanged 2 · Updated 0</td>');
     expect(rows[1]).toContain('<td>2</td><td>6</td><td>Unavailable (legacy run)</td>');
     expect(rows[2]).toContain('<td>3</td><td>Unavailable (legacy run)</td>');
     expect(rows[2]).toContain('FAILED');

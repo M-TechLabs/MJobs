@@ -331,7 +331,7 @@ class SearchHistoryConnectedBrowserTests(unittest.TestCase):
                         table = panel.get_by_role("table", name="Saved search runs for profile fixture")
                         expect(table).to_be_visible()
                         for heading in ("Source", "Query", "Started", "Finished", "Run status",
-                                        "Results", "New jobs", "Legacy duplicates", "Posting activity",
+                                        "Results", "New jobs", "Duplicates", "Posting activity",
                                         "Errors", "Filters and details"):
                             expect(table.get_by_role("columnheader", name=heading, exact=True)).to_be_visible()
 
@@ -694,7 +694,7 @@ def test_backend_valid_source_labels_survive_api_history_readback_and_reload(rec
                 "table", name=f"Saved search runs for profile {profile_id}", exact=True)
             expect(table).to_be_visible()
             expect(table.locator("tbody tr")).to_have_count(len(expected[profile_id]))
-            legacy_index = table.get_by_role("columnheader", name="Legacy duplicates", exact=True).evaluate(
+            duplicates_index = table.get_by_role("columnheader", name="Duplicates", exact=True).evaluate(
                 "header => header.cellIndex")
             activity_index = table.get_by_role("columnheader", name="Posting activity", exact=True).evaluate(
                 "header => header.cellIndex")
@@ -706,10 +706,10 @@ def test_backend_valid_source_labels_survive_api_history_readback_and_reload(rec
                 cells = row.get_by_role("cell")
                 assert cells.nth(0).text_content() == item["source"]
                 if "posting_activity" in item:
-                    expect(cells.nth(legacy_index)).to_have_text("—")
+                    expect(cells.nth(duplicates_index)).to_have_text("2")
                     expect(cells.nth(activity_index)).to_have_text("New 1 · Unchanged 1 · Updated 1")
                 else:
-                    expect(cells.nth(legacy_index)).to_have_text("2")
+                    expect(cells.nth(duplicates_index)).to_have_text("2")
                     expect(cells.nth(activity_index)).to_have_text("Unavailable (legacy run)")
             receipt["phases"].append({
                 "name": phase, "profile_id": profile_id, "status": response.status,

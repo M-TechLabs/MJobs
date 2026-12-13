@@ -23,7 +23,7 @@ from services.discovery.sources.collect import configure_source
 from services.discovery.sources.greenhouse import Greenhouse
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
-from workers.tasks import _classify_unexpected_failure, execute_operation
+from workers.tasks import FixtureOperationDisabled, _classify_unexpected_failure, execute_operation
 
 
 class SearchHistoryRepeatTests(unittest.TestCase):
@@ -271,5 +271,24 @@ class SearchHistoryRepeatTests(unittest.TestCase):
                 self.assertEqual(invalid.json(), {
                     "detail": {"code": "SEARCH_HISTORY_RESPONSE_INVALID"},
                 })
+        finally:
+            reopened.engine.dispose()
+
+    def test_measured_duplicate_count_survives_error_after_collection(self):
+        self.jobs = [self.jobs[0], dict(self.jobs[0])]
+        with patch.object(Greenhouse, "_get", lambda _adapter, suffix, params=None:
+                          self._greenhouse_response(suffix, params)), \
+                patch("workers.tasks._record_supported_collection_candidates",
+                      side_effect=FixtureOperationDisabled()):
+            operation_id, result = self._discover(1)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        reopened = Store(self.url)
+        try:
+            history = list_search_history(reopened, "fixture")["runs"]
+            run = next(row for row in history if row["run_id"] == f"{operation_id}:1")
+            self.assertEqual(run["status"], "FAILED")
+            self.assertEqual((run["results"], run["duplicates"]), (2, 1))
+            self.assertEqual(run["errors"], ["FIXTURE_OPERATION_DISABLED"])
         finally:
             reopened.engine.dispose()
