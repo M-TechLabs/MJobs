@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-13T01:42:25Z",
+  "generated_at": "2026-12-13T02:12:37Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -81,12 +81,13 @@
       ]
     },
     "MJ-REF-002": {
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-09-career-story-answer-citations.json",
         "docs/evidence/2026-10-09-career-story-export-citations.json",
         "docs/evidence/2026-10-09-cover-letter-story-reuse.json",
-        "docs/evidence/2026-10-09-resume-story-reuse.json"
+        "docs/evidence/2026-10-09-resume-story-reuse.json",
+        "docs/evidence/2026-12-12-mj-ref-002-career-story-bank-acceptance.json"
       ]
     },
     "MJ-REF-003": {

@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261212-source-continuity-browser-and-usage",
+  "current_milestone": "20261212-mj-ref-002-career-story-bank-acceptance",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3124,12 +3124,49 @@
         "evidence_path": "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
         "git_commit": "2d947b05b5e4d8434d2efb79762326f80d3ea80b"
       }
+    },
+    {
+      "milestone_id": "20261212-mj-ref-002-career-story-bank-acceptance",
+      "timestamp": "2026-12-13T02:12:37Z",
+      "current_phase": "MJobs protected delivery and issue acceptance",
+      "completed_steps": [
+        "Verified all five literal career story bank acceptance criteria for MJ-REF-002."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-12-mj-ref-002-career-story-bank-acceptance.json"
+      ],
+      "files_modified": [
+        "planning/REFERENCE_GAP_MATRIX.json",
+        "docs/reference/REFERENCE_PROJECT_GAP_ANALYSIS.md",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/PROGRESS_CARD.json"
+      ],
+      "tests_completed": [
+        "Current backend unit and synthetic integration checks passed 18 cases and 13 subtests.",
+        "Current web suite passed 2065 cases including 78 across story selection and document history.",
+        "Connected resume, cover-letter, answer-citation and interview Chromium nodes each passed on the pinned tree."
+      ],
+      "tests_remaining": [
+        "Hosted CI, deployment and real providers not run."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Local synthetic contract acceptance only. Real application submission stayed disabled."
+      ],
+      "last_safe_checkpoint": {
+        "evidence_path": "docs/evidence/2026-12-12-mj-ref-002-career-story-bank-acceptance.json",
+        "git_commit": "c5399fa55c8b854ae5c207acd009b34290f2c083"
+      }
     }
   ],
   "current_phase": "MJobs protected delivery and issue acceptance",
   "last_safe_checkpoint": {
-    "evidence_path": "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
-    "git_commit": "2d947b05b5e4d8434d2efb79762326f80d3ea80b"
+    "evidence_path": "docs/evidence/2026-12-12-mj-ref-002-career-story-bank-acceptance.json",
+    "git_commit": "c5399fa55c8b854ae5c207acd009b34290f2c083"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",
