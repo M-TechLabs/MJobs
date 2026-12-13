@@ -140,6 +140,30 @@ class BrowserQuietHours155Tests(unittest.TestCase):
             # types. The feed remains visible here; its claimability is covered
             # in the separate malformed-policy case with one browser claim.
 
+    def test_malformed_persisted_scheduler_markers_remain_dispatchable(self):
+        operation_ids = [
+            self.enqueue(self.browser_source_id, task_key=f"malformed-{kind}")
+            for kind in ("array", "object")
+        ]
+        with self.store.engine.begin() as connection:
+            for operation_id, marker in zip(operation_ids, (["source-policy-v1"], {"marker": "source-policy-v1"})):
+                connection.execute(m.operations.update().where(
+                    m.operations.c.id == operation_id,
+                ).values(params={
+                    "source_id": self.browser_source_id,
+                    "scheduler": marker,
+                    "profile_ids": ["fixture"],
+                }))
+
+        with (patch.dict(os.environ, {CONFIG_ENV: _WINDOW}),
+              patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START)):
+            with self.store.engine.connect() as connection:
+                self.assertCountEqual(
+                    [row["id"] for row in _pending_operations(connection)], operation_ids,
+                )
+            for operation_id in operation_ids:
+                self.assertEqual(claim(self.store, operation_id)["id"], operation_id)
+
     def test_default_disabled_and_malformed_configuration_are_scoped(self):
         scheduled_browser_id = self.enqueue(
             self.browser_source_id, scheduler="saved-search-v1", task_key="config-browser",
