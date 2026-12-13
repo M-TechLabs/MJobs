@@ -54,6 +54,7 @@ class JobActions193BrowserTests(unittest.TestCase):
             thread_started = False
             external_requests = []
             unexpected_mutations = []
+            original_navigation_requests = []
             try:
                 store.migrate()
                 store.bind_workspace_mode("FIXTURE")
@@ -74,6 +75,8 @@ class JobActions193BrowserTests(unittest.TestCase):
                     "profile_id": "fixture",
                     "source_details": {"synthetic": True},
                 })["job"]
+                expected_original_url = "https://jobs.example.test/profile-scoped-role"
+                expected_application_url = "https://apply.example.test/profile-scoped-role"
                 sock = bound_browser_socket()
                 origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
                 origin_parts = urlsplit(origin)
@@ -107,6 +110,14 @@ class JobActions193BrowserTests(unittest.TestCase):
                             request_parts = urlsplit(request.url)
                             if (request_parts.scheme != origin_parts.scheme or
                                     request_parts.netloc != origin_parts.netloc):
+                                if request.url == expected_original_url:
+                                    original_navigation_requests.append({
+                                        "method": request.method,
+                                        "url": request.url,
+                                        "referer": request.headers.get("referer"),
+                                    })
+                                    route.abort()
+                                    return
                                 external_requests.append(request.url)
                                 route.abort()
                                 return
@@ -156,6 +167,39 @@ class JobActions193BrowserTests(unittest.TestCase):
                             has_text="Synthetic Profile-Scoped Role")
                         expect(card).to_have_count(1)
                         card.click()
+
+                        original_link = page.get_by_role(
+                            "link", name=re.compile(r"^Open Original"))
+                        application_link = page.get_by_role(
+                            "link", name=re.compile(r"^Open saved application link"))
+                        expect(original_link).to_have_count(1)
+                        expect(application_link).to_have_count(1)
+                        self.assertEqual(
+                            original_link.get_attribute("href"), expected_original_url)
+                        self.assertEqual(
+                            application_link.get_attribute("href"), expected_application_url)
+                        self.assertNotEqual(
+                            original_link.get_attribute("href"),
+                            application_link.get_attribute("href"))
+                        self.assertEqual(original_link.get_attribute("target"), "_blank")
+                        self.assertIn(
+                            "noreferrer", (original_link.get_attribute("rel") or "").split())
+
+                        activity_before_original_open = _persisted_application_activity(store)
+                        with page.expect_popup() as original_popup:
+                            original_link.click()
+                        original_popup.value.close()
+                        self.assertEqual(original_navigation_requests, [{
+                            "method": "GET",
+                            "url": expected_original_url,
+                            "referer": None,
+                        }])
+                        self.assertEqual(
+                            _persisted_application_activity(store),
+                            activity_before_original_open,
+                            "Opening the source posting changed applications, attempts, or operations")
+                        self.assertEqual(external_requests, [])
+                        self.assertEqual(unexpected_mutations, [])
 
                         preference = page.get_by_role(
                             "region", name="Company preference", exact=True)
