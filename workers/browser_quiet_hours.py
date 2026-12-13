@@ -80,7 +80,8 @@ def is_scheduled_browser_discovery(operation):
     params = operation.get("params")
     return (isinstance(params, Mapping)
             and type(params.get("source_id")) is str and bool(params["source_id"])
-            and params.get("scheduler") in SCHEDULE_MARKERS)
+            and type(params.get("scheduler")) is str
+            and params["scheduler"] in SCHEDULE_MARKERS)
 
 
 def scheduled_browser_discovery_clause():
