@@ -161,6 +161,21 @@ class RequirementParserTests(unittest.TestCase):
         self.assertEqual(result["requirements"][0]["requirement_strength"], "REQUIRED")
         self.assertEqual(result["requirements"][1]["requirement_strength"], "PREFERRED")
 
+    def test_explicitly_negated_experience_minimum_is_not_required_or_summarized(self):
+        result = parse_job_requirements("3 years of experience are not required.")
+        self.assertEqual(result["experience"]["requirements"][0]["requirement_strength"], "UNKNOWN")
+        self.assertIsNone(result["experience"]["minimum_years"])
+
+    def test_negated_and_contradictory_experience_clauses_fail_closed(self):
+        for description in (
+            "3 years of experience are not required or mandatory.",
+            "3 years of experience are not required, but 5 years are mandatory.",
+        ):
+            with self.subTest(description=description):
+                result = parse_job_requirements(description)["experience"]
+                self.assertTrue(all(row["requirement_strength"] != "REQUIRED" for row in result["requirements"]))
+                self.assertIsNone(result["minimum_years"])
+
     def test_plus_years_has_open_upper_bound(self):
         result = experience_requirement_summary("Minimum 2+ years required.")
         self.assertEqual(result["minimum_years"], 2)

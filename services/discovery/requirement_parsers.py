@@ -70,6 +70,13 @@ def parse_experience_requirements(text):
             folded = clause.casefold()
             preferred = bool(re.search(r"\b(preferred|ideally|desired|nice\s+to\s+have)\b", folded))
             required = bool(re.search(r"\b(required|minimum|must|need(?:ed)?|requires?)\b", folded))
+            negated_requirement = bool(re.search(
+                r"\b(?:not|never|no longer|isn't|aren't|wasn't|weren't)\s+"
+                r"(?:(?:strictly|necessarily|a|an)\s+)*(?:required|mandatory|needed)\b",
+                folded,
+            ))
+            if negated_requirement:
+                required = False
             low = _number(match.group("low"))
             high = _number(match.group("high")) if "high" in match.groupdict() and match.group("high") else None
             plus = "+" in match.group(0)
