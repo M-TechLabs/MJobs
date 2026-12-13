@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T10:44:25Z",
+  "timestamp": "2026-12-13T11:02:40Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -945,25 +945,27 @@
     },
     {
       "requirement_id": "MJ-REQ-071",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-02-company-machine-readable-feeds.json",
         "docs/evidence/2026-10-03-public-company-discovery.json",
-        "docs/evidence/2026-10-04-company-source-monitoring.json"
+        "docs/evidence/2026-10-04-company-source-monitoring.json",
+        "docs/evidence/2026-12-13-mj-req-071-automatic-source-enrollment.json"
       ],
-      "note": "Supported verified-domain public feeds gain durable scheduling automatically; candidate origins need explicit monitoring review. Provider-specific ATS enrollment breadth remains open.",
+      "note": "A verified employer feed is automatically persisted as an enabled first-party source by the normal discovery worker. The ordinary scheduler monitors it without manual enrollment. The owned refresh and profile-scoped jobs readback survive SQLite reopen. Unsupported origins still require review. Live provider breadth remains unverified.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-072",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-02-company-machine-readable-feeds.json",
-        "docs/evidence/2026-10-03-public-company-discovery.json"
+        "docs/evidence/2026-10-03-public-company-discovery.json",
+        "docs/evidence/2026-12-13-mj-req-072-immediate-employer-enumeration.json"
       ],
-      "note": "A same-origin supported feed is fetched immediately and its rows enter canonical job, route, posting snapshot, and optional profile-match persistence; broader public ATS providers remain unsupported. PERSONAL-mode bounded public HTTPS and explicit company discovery are now connected; controlled employer-feed acceptance and live transport proof are separate. Full provider breadth and automatic intake wiring remain incomplete.",
+      "note": "A verified supported employer feed, Greenhouse board or Lever board is enumerated during discovery, with relevant jobs entering the ordinary canonical job and matching pipeline. Protected source tests also verify aggregator-triggered employer-only jobs through profile-scoped mounted API readback after SQLite reopen. Live sources and broader provider breadth remain unverified.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
