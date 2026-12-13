@@ -288,6 +288,22 @@ class BrowserDiagnosticRerunTests(unittest.TestCase):
             self.assertEqual(duplicate_after.json()["operation_id"], child_id)
             self.assertTrue(duplicate_after.json()["deduplicated"])
 
+            different_id_after_terminal = client.post(
+                f"/profiles/fixture/collections/{parent_id}/diagnostic-reruns",
+                json={"request_id": "diag-req-004"},
+            )
+            self.assertEqual(different_id_after_terminal.status_code, 409)
+            self.assertEqual(different_id_after_terminal.json()["detail"]["code"], "BROWSER_DIAGNOSTIC_REQUEST_CONFLICT")
+
+            different_budget_after_terminal = client.post(
+                f"/profiles/fixture/collections/{parent_id}/diagnostic-reruns",
+                json={"request_id": "diag-req-001", "max_pages": 1},
+            )
+            self.assertEqual(different_budget_after_terminal.status_code, 409)
+            self.assertEqual(different_budget_after_terminal.json()["detail"]["code"], "BROWSER_DIAGNOSTIC_REQUEST_CONFLICT")
+
+            self.assertEqual(self.adapter_state["search_calls"], 2)
+
             read_resp = client.get(f"/profiles/fixture/diagnostic-reruns/{child_id}")
             self.assertEqual(read_resp.status_code, 200, read_resp.text)
             body = read_resp.json()
@@ -640,14 +656,14 @@ class BrowserDiagnosticRerunTests(unittest.TestCase):
             self.assertEqual(ordinary_retry.json()["operation_id"], ordinary_id)
             self.assertEqual(ordinary_retry.json()["state"], "QUEUED")
 
-    def test_diagnostic_cancellation_and_page_budget_exhaustion(self):
-        parent_id = self._admit_parent(max_pages=2)
-        self.assertEqual(self._execute(parent_id)["status"], "COMPLETED")
+    def test_diagnostic_page_budget_exhaustion(self):
+        parent_budget_id = self._admit_parent(max_pages=2)
+        self.assertEqual(self._execute(parent_budget_id)["status"], "COMPLETED")
         self.assertEqual(self.adapter_state["search_calls"], 1)
 
         with self._client() as client:
             budget_child = client.post(
-                f"/profiles/fixture/collections/{parent_id}/diagnostic-reruns",
+                f"/profiles/fixture/collections/{parent_budget_id}/diagnostic-reruns",
                 json={"request_id": "budget-exhaust", "max_pages": 1},
             ).json()["operation_id"]
         budget_res = self._execute(budget_child)
@@ -659,15 +675,120 @@ class BrowserDiagnosticRerunTests(unittest.TestCase):
         self.assertEqual(detail["diagnostic_result"]["budget"]["max_pages"], 1)
         self.assertEqual(detail["diagnostic_result"]["budget"]["pages_consumed"], 1)
 
+    def test_diagnostic_cancellation(self):
+        parent_cancel_id = self._admit_parent(max_pages=2)
+        self.assertEqual(self._execute(parent_cancel_id)["status"], "COMPLETED")
+        self.assertEqual(self.adapter_state["search_calls"], 1)
+
         with self._client() as client:
             cancel_child = client.post(
-                f"/profiles/fixture/collections/{parent_id}/diagnostic-reruns",
+                f"/profiles/fixture/collections/{parent_cancel_id}/diagnostic-reruns",
                 json={"request_id": "cancel-diag"},
             ).json()["operation_id"]
             cancel_resp = client.post(f"/operations/{cancel_child}/cancel")
             self.assertEqual(cancel_resp.status_code, 202)
             self.assertEqual(cancel_resp.json()["state"], "CANCELLED")
         self.assertEqual(self._execute(cancel_child)["status"], "ALREADY_CLAIMED_OR_CAPACITY")
+        self.assertEqual(self.adapter_state["search_calls"], 1)
+
+    def test_unbound_normal_browser_discover_runs_while_malformed_binding_and_unbound_diagnostic_refuse(self):
+        unbound_id = enqueue_operation(self.store, "DISCOVER", "fixture", {
+            "source_id": self.source_id,
+            "max_pages": 2,
+            "collection_contract": {
+                "expected_count": 2,
+                "tail_key": "id",
+                "expected_tail": "job-403-2",
+                "required_item_fields": ["id", "position", "company"],
+            },
+            "request_id": "existing-unbound-normal",
+        })
+        redis = Mock()
+        redis.ping.return_value = True
+        queue = Mock()
+        with patch("workers.dispatch.Redis.from_url", return_value=redis), \
+                patch("workers.dispatch.Job.fetch", side_effect=NoSuchJobError), \
+                patch("workers.dispatch.Queue", return_value=queue):
+            dispatched = dispatch_pending(self.store, "redis://unused/0")
+        self.assertEqual(dispatched, {"status": "DISPATCHED", "count": 1})
+        self.assertEqual(queue.enqueue.call_args.args[:2], ("workers.tasks.execute_operation", unbound_id))
+
+        unbound_res = self._execute(unbound_id)
+        self.assertEqual(unbound_res["status"], "COMPLETED", unbound_res)
+        self.assertEqual(self.adapter_state["search_calls"], 1)
+
+        with self._client() as client:
+            diag_unbound = client.post(
+                f"/profiles/fixture/collections/{unbound_id}/diagnostic-reruns",
+                json={"request_id": "diag-unbound"},
+            )
+            self.assertEqual(diag_unbound.status_code, 409)
+            self.assertEqual(diag_unbound.json()["detail"]["code"], "BROWSER_DIAGNOSTIC_LEGACY_PARENT_UNSUPPORTED")
+        self.assertEqual(self.adapter_state["search_calls"], 1)
+
+        for label, malformed in (
+            ("none", None),
+            ("missing_keys", {"version": 1}),
+            ("bad_hex", {"version": 1, "digest": "bad", "db_scope_digest": "0" * 64}),
+        ):
+            with self.subTest(malformed=label):
+                bad_id = enqueue_operation(self.store, "DISCOVER", "fixture", {
+                    "source_id": self.source_id,
+                    "max_pages": 2,
+                    "collection_contract": {
+                        "expected_count": 2,
+                        "tail_key": "id",
+                        "expected_tail": "job-403-2",
+                        "required_item_fields": ["id", "position", "company"],
+                    },
+                    "browser_admission_binding": malformed,
+                    "request_id": f"malformed-{label}",
+                })
+                res = self._execute(bad_id)
+                self.assertEqual(res["status"], "BLOCKED", res)
+                self.assertEqual(res["error_category"], "BROWSER_COLLECTION_ADMISSION_INVALID")
+                self.assertEqual(self.adapter_state["search_calls"], 1)
+
+    def test_diagnostic_attempt_conflict_refuses_without_new_child_or_fetch(self):
+        parent_id = self._admit_parent()
+        self.assertEqual(self._execute(parent_id)["status"], "COMPLETED")
+        self.assertEqual(self.adapter_state["search_calls"], 1)
+
+        with self._client() as client:
+            created = client.post(
+                f"/profiles/fixture/collections/{parent_id}/diagnostic-reruns",
+                json={"request_id": "attempt-scope-1", "attempt": 1},
+            )
+            self.assertEqual(created.status_code, 202, created.text)
+            child_id = created.json()["operation_id"]
+
+        self.assertEqual(self._execute(child_id)["status"], "COMPLETED")
+        self.assertEqual(self.adapter_state["search_calls"], 2)
+
+        # Simulate parent having an incremented attempt_count after retry.
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == parent_id).values(attempt_count=2))
+
+        with self._client() as client:
+            stale_attempt = client.post(
+                f"/profiles/fixture/collections/{parent_id}/diagnostic-reruns",
+                json={"request_id": "attempt-scope-1", "attempt": 1},
+            )
+            self.assertEqual(stale_attempt.status_code, 409)
+            self.assertEqual(stale_attempt.json()["detail"]["code"], "BROWSER_DIAGNOSTIC_PARENT_ATTEMPT_MISMATCH")
+
+            new_attempt_scope = client.post(
+                f"/profiles/fixture/collections/{parent_id}/diagnostic-reruns",
+                json={"request_id": "attempt-scope-1", "attempt": 2},
+            )
+            self.assertEqual(new_attempt_scope.status_code, 409)
+            self.assertEqual(new_attempt_scope.json()["detail"]["code"], "BROWSER_DIAGNOSTIC_REQUEST_CONFLICT")
+
+        with self.store.engine.connect() as connection:
+            children = connection.execute(select(m.operations.c.id).where(
+                m.operations.c.kind == "BROWSER_COLLECTION_DIAGNOSTIC")).scalars().all()
+        self.assertEqual(children, [child_id])
         self.assertEqual(self.adapter_state["search_calls"], 2)
 
 

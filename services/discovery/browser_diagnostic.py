@@ -444,12 +444,14 @@ def revalidate_browser_discovery_admission(
     source_registry: SourceAdapterRegistry,
     check=None,
 ) -> None:
-    """Revalidate a bounded BrowserCollection DISCOVER admission before any collector read."""
+    """Revalidate a bounded BrowserCollection DISCOVER admission when bound."""
     params = operation.get("params")
     if not isinstance(params, Mapping) or not params.get("source_id"):
         return
+    if "browser_admission_binding" not in params:
+        return
     source_id = params["source_id"]
-    binding = params.get("browser_admission_binding")
+    binding = params["browser_admission_binding"]
 
     with store.engine.connect() as connection:
         source = connection.execute(
@@ -597,11 +599,7 @@ def queue_browser_collection_diagnostic(
         if diag_max_pages > parent_max_pages:
             raise BrowserDiagnosticError("BROWSER_DIAGNOSTIC_BUDGET_EXCEEDS_PARENT", 422)
 
-        task_key = (
-            identity("browser-diagnostic-v1", profile_id, parent_operation_id, parent["attempt_count"], request_id)
-            if request_id is not None
-            else identity("browser-diagnostic-v1", profile_id, parent_operation_id, parent["attempt_count"])
-        )
+        task_key = identity("browser-diagnostic-v1", profile_id, parent_operation_id)
         operation_id = identity("operation-task", KIND, task_key)
         child_params = {
             "parent_operation_id": parent_operation_id,
@@ -638,21 +636,6 @@ def queue_browser_collection_diagnostic(
                 "max_pages": diag_max_pages,
                 "deduplicated": True,
             }
-
-        active = connection.execute(
-            select(m.operations.c.id, m.operations.c.params).where(
-                m.operations.c.kind == KIND,
-                m.operations.c.entity_id == profile_id,
-                m.operations.c.state.in_(("QUEUED", "RUNNING")),
-            )
-        ).mappings().all()
-        for row in active:
-            row_params = row["params"] if isinstance(row["params"], Mapping) else {}
-            if (
-                row_params.get("parent_operation_id") == parent_operation_id
-                and row_params.get("parent_attempt_count") == parent["attempt_count"]
-            ):
-                raise BrowserDiagnosticError("BROWSER_DIAGNOSTIC_IN_PROGRESS", 409)
 
         created_id = enqueue_operation(
             store,
