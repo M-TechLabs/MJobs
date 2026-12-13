@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T13:23:29Z",
+  "timestamp": "2026-12-13T13:29:09Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2424,13 +2424,14 @@
     },
     {
       "requirement_id": "MJ-REQ-186",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-09-30-user-testing.md",
         "docs/evidence/2026-10-05-manual-job-capture.json",
-        "docs/evidence/2026-10-05-core-workflow-trial-combined.json"
+        "docs/evidence/2026-10-05-core-workflow-trial-combined.json",
+        "docs/evidence/2026-12-13-mj-req-186-jobs-screen.json"
       ],
-      "note": "Combined journey captures a manually pasted job without fetching its reference URL and reads it back after restart; broader job-intake acceptance remains PARTIAL.",
+      "note": "Six connected Chromium cases verify all five Jobs Screen criteria on current protected source. The evidence includes retained state after database reopen, profile switching and page reload.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
