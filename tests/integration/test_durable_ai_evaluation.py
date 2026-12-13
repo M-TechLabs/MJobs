@@ -322,6 +322,111 @@ class DurableAIEvaluationTests(unittest.TestCase):
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]['run_id'], admitted['operation_id'])
 
+    def test_actual_router_transport_parses_typed_output_and_rejects_invalid_output(self):
+        """Exercise opt-in admission through the real worker, router and Ollama boundary."""
+        import httpx
+        from services.ai.providers import OllamaProvider
+        from services.ai.tasks import AITaskConfiguration, AITaskRouter
+
+        job_id = self.store.jobs(profile_id='fixture')[0]['id']
+        with self.store.engine.connect() as connection:
+            original_score = connection.execute(select(m.matches.c.score).where(
+                m.matches.c.profile_id == 'fixture', m.matches.c.job_id == job_id)).scalar_one()
+
+        invalid_rationale = 'Synthetic untyped result.'
+        invalid_extra = 'must be rejected'
+        malformed_raw = json.dumps({'category': 'STRONG', 'rationale': invalid_rationale,
+                                     'unexpected': invalid_extra})
+        responses = iter((
+            json.dumps({'category': 'STRONG', 'rationale': 'Synthetic typed result.'}),
+            malformed_raw,
+        ))
+        requests = []
+
+        def transport(request):
+            requests.append(json.loads(request.content))
+            return httpx.Response(200, json={
+                'response': next(responses), 'done': True,
+            })
+
+        provider = OllamaProvider(
+            base_url='http://127.0.0.1:1',
+            client_factory=lambda **kwargs: httpx.Client(
+                transport=httpx.MockTransport(transport), **kwargs),
+        )
+        self.router = lambda configuration: AITaskRouter(
+            AITaskConfiguration.from_mapping({
+                'job_scoring': {'provider': 'ollama', 'model': 'synthetic'},
+            }), provider_factory=lambda _name: provider)
+
+        for request_id, expected_status in (
+                ('durable-ai-typed-output', 'COMPLETED'),
+                ('durable-ai-untyped-output', 'BLOCKED')):
+            with self.subTest(expected_status=expected_status):
+                prior_history = len(self.store.ai_evaluation_history('fixture'))
+                admitted = self.client.post('/profiles/fixture/ai-cost-plan/evaluate/queued',
+                                            json={'request_id': request_id})
+                self.assertEqual(admitted.status_code, 202, admitted.text)
+                operation_id = admitted.json()['operation_id']
+                self.assertEqual(admitted.json()['state'], 'QUEUED')
+                reopened = Store(self.url)
+                self.addCleanup(reopened.engine.dispose)
+                with reopened.engine.connect() as connection:
+                    batch = connection.execute(select(m.ai_evaluation_batches).where(
+                        m.ai_evaluation_batches.c.id == operation_id)).mappings().one()
+                    operation = connection.execute(select(m.operations).where(
+                        m.operations.c.id == operation_id)).mappings().one()
+                self.assertEqual(batch['profile_id'], 'fixture')
+                self.assertEqual(operation['state'], 'QUEUED')
+
+                result = self.run_worker(operation_id)
+                self.assertEqual(result['status'], expected_status)
+                with reopened.engine.connect() as connection:
+                    persisted = connection.execute(select(m.operations).where(
+                        m.operations.c.id == operation_id)).mappings().one()
+                    persisted_batch = connection.execute(select(m.ai_evaluation_batches).where(
+                        m.ai_evaluation_batches.c.id == operation_id)).mappings().one()
+                self.assertEqual(persisted['state'], expected_status)
+                self.assertEqual(persisted['entity_id'], 'fixture')
+                self.assertEqual(persisted_batch['profile_id'], 'fixture')
+                self.assertEqual(requests[-1]['format']['additionalProperties'], False)
+                self.assertEqual(requests[-1]['format']['title'], 'AIJobEvaluation')
+                self.assertEqual(
+                    requests[-1]['format']['$defs']['JobEvidenceQuote']['additionalProperties'],
+                    False)
+
+                if expected_status == 'COMPLETED':
+                    history = reopened.ai_evaluation_history('fixture', run_id=operation_id)
+                    self.assertEqual(len(history), 1)
+                    self.assertEqual(history[0]['run_id'], operation_id)
+                    self.assertEqual(history[0]['evaluations'][0]['job_id'], job_id)
+                    self.assertEqual(history[0]['evaluations'][0]['category'], 'STRONG')
+                    self.assertEqual(history[0]['evaluations'][0]['rationale'],
+                                     'Synthetic typed result.')
+                    self.assertEqual(len(reopened.ai_evaluation_history('fixture')),
+                                     prior_history + 1)
+                else:
+                    self.assertEqual(result['error_category'], 'AI_ERROR')
+                    self.assertEqual(len(reopened.ai_evaluation_history('fixture')), prior_history)
+                    history = reopened.ai_evaluation_history('fixture', run_id=operation_id)
+                    self.assertEqual(history, [])
+                    with reopened.engine.connect() as connection:
+                        audit = list(connection.execute(select(m.audit.c.payload).where(
+                            m.audit.c.entity_id == operation_id)).scalars())
+                    evidence = json.dumps({
+                        'result': result, 'operation': dict(persisted),
+                        'batch': dict(persisted_batch),
+                        'history': history, 'audit': audit,
+                    }, sort_keys=True)
+                    self.assertNotIn(invalid_rationale, evidence)
+                    self.assertNotIn(invalid_extra, evidence)
+                with reopened.engine.connect() as connection:
+                    score = connection.execute(select(m.matches.c.score).where(
+                        m.matches.c.profile_id == 'fixture', m.matches.c.job_id == job_id)).scalar_one()
+                    documents = connection.execute(select(m.documents.c.id)).all()
+                self.assertEqual(score, original_score)
+                self.assertEqual(documents, [])
+
     def test_original_intent_conflicts_after_policy_change(self):
         response = self.queue()
         self.assertEqual(response.status_code, 202, response.text)
