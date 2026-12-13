@@ -161,6 +161,13 @@ class RequirementParserTests(unittest.TestCase):
         self.assertEqual(result["requirements"][0]["requirement_strength"], "REQUIRED")
         self.assertEqual(result["requirements"][1]["requirement_strength"], "PREFERRED")
 
+    def test_unrelated_negated_degree_does_not_cancel_required_experience(self):
+        result = parse_job_requirements(
+            "3 years of experience required, but a degree is not required."
+        )["experience"]
+        self.assertEqual(result["requirements"][0]["requirement_strength"], "REQUIRED")
+        self.assertEqual(result["minimum_years"], 3)
+
     def test_explicitly_negated_experience_minimum_is_not_required_or_summarized(self):
         result = parse_job_requirements("3 years of experience are not required.")
         self.assertEqual(result["experience"]["requirements"][0]["requirement_strength"], "UNKNOWN")
