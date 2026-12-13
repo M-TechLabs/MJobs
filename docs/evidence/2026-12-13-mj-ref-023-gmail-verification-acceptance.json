@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "issue": 393,
+  "requirement": "MJ-REF-023",
+  "result": "PASS",
+  "recorded_at_utc": "2026-12-13T21:20:59Z",
+  "scope": "Configured read-only Gmail verification assistance for the selected application. The executed provider and browser proofs use synthetic fixtures.",
+  "criteria": [
+    {
+      "id": "C1",
+      "result": "PASS",
+      "evidence": "test_mailbox_refuses_non_exact_oauth_scope_before_gmail_access and test_api_scan_enforces_exact_scope_ten_message_cap_and_link_guard exercise exact gmail.readonly permission. The checked Gmail message requests are GET only. A separate explicit disconnect invokes OAuth grant revocation without changing messages."
+    },
+    {
+      "id": "C2",
+      "result": "PASS",
+      "evidence": "test_mailbox_reads_headers_before_only_fetching_plausible_bodies and test_mailbox_enforces_ten_message_cap_and_minimal_metadata_headers check metadata order, From/Subject/Date projection, a ten-message cap, and no body request for unrelated senders. The API cap test repeats these checks at the mounted router boundary."
+    },
+    {
+      "id": "C3",
+      "result": "PASS",
+      "evidence": "Extractor and API controls cover exact code and link output, unrelated identifiers and destinations, and Gmail receipt timestamp precedence. New fixtures cover preceding same-ATS Help/Privacy anchors, footer-only and neighboring URL cases, and an opaque plain-text URL with an immediately associated verification cue. The exact plain-text regression failed before the correction."
+    },
+    {
+      "id": "C4",
+      "result": "PASS",
+      "evidence": "The mounted Application details test verifies an explicit scan, an empty synthetic clipboard until user copy, exact code and link values after their respective clicks, zero off-origin requests, and unchanged URL, application state and confirmation. The route returns suggestions and the UI copies them. The application does not consume them or start continuation."
+    },
+    {
+      "id": "C5",
+      "result": "PASS",
+      "evidence": "The API scan assertion reads the exact count-only audit payload and excludes token, sender, subject, code, link and body. Scoped encrypted token storage, application tracking invariance, foreign-profile rejection, disconnect, and backup exclusion are checked in API or mounted tests."
+    }
+  ],
+  "source": {
+    "tested_revision": "09cc4d69c42f207b4ddb9276b502737d5522775a",
+    "tested_tree": "57738d20975e47bfa582e27ff482619467a735ac",
+    "protected_base": "90fb4f11dbf7f733d005768670f741bf9f024eb5",
+    "previous_protected_prs": [
+      1398,
+      1403
+    ],
+    "git_blobs": {
+      "apps/api/gmail_verification.py": "50c86b13412864a65b33b92dc1abbbdbe6dc4137",
+      "apps/web/src/gmail-verification.tsx": "a6ecca1fe86d61bf4db7a2b8d96f6856726fe194",
+      "apps/web/src/gmail-verification.test.tsx": "9ca063c8bfc7559b7e585b83ed0a35b36e0c8538",
+      "apps/web/src/main.tsx": "f617907931db166f8608cc29703ad65967154aa6",
+      "packages/persistence/store.py": "9159ccaf978a3072f8fde288dd560e7ddd5a3b72",
+      "services/mailbox/gmail_verification.py": "3011ebaf88966ff4d89c42bef1f6ff92bd83095b",
+      "tests/unit/test_gmail_verification.py": "67a956c279b290dc06d138e3facfbd4648706808",
+      "tests/integration/test_gmail_verification_api.py": "6ea972c0e2da7088bbde23086a7514cd19352b64",
+      "tests/integration/test_gmail_verification_migration.py": "40a7b22f34f35b94c9489a61495db5c32c4ba499",
+      "tests/browser/test_gmail_verification.py": "592ea3367c9f2b71fff62afc09d1d4cf0265622d"
+    }
+  },
+  "backend_and_browser": {
+    "command": "python -m pytest -q -ra --junitxml=<local-receipt> tests/unit/test_gmail_verification.py tests/integration/test_gmail_verification_api.py tests/integration/test_gmail_verification_migration.py tests/browser/test_gmail_verification.py",
+    "environment": "Windows, Python 3.12, temporary SQLite fixtures, HTTPX MockTransport and guarded loopback Playwright Chromium",
+    "result": "PASS",
+    "tests_passed": 26,
+    "tests_skipped": 0,
+    "tests_failed": 0,
+    "test_counts": {
+      "unit": 17,
+      "api": 6,
+      "migration": 2,
+      "mounted_chromium": 1
+    },
+    "junit_sha256": "D8C216FBC52992CEB93553C9A69606F380389C4FF47E80366945D31643C2C77F"
+  },
+  "frontend": {
+    "tested_revision": "90fb4f11dbf7f733d005768670f741bf9f024eb5",
+    "apps_web_tree": "a8cbc99ec92b3d440b6890fe52e30a1d7da96193",
+    "apps_web_tree_matches_tested_product_revision": true,
+    "commands": [
+      "npm --prefix apps/web exec -- vitest run src/gmail-verification.test.tsx",
+      "npm --prefix apps/web run build",
+      "npm --prefix apps/web run lint"
+    ],
+    "result": "PASS",
+    "vitest_cases": 8,
+    "production_build_modules": 173,
+    "dist_index_sha256": "A722C081DA695084BD9F1F19F489F311825713544A37F47E31E552DB234CACF4"
+  },
+  "independent_review": "MCo-worker verified the exact candidate, corrected regression, mounted receipt digest and all five scoped criteria on the OpenAI GPT-6 Luna route.",
+  "not_run": [
+    "Live Gmail mailbox access, OAuth provisioning or Google app verification, and provider timing",
+    "Hosted automation, production deployment and real application continuation"
+  ]
+}
