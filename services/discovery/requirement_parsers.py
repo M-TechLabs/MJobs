@@ -102,18 +102,23 @@ def parse_experience_requirements(text):
                 "preferred_years": low if preferred else None,
                 "requirement_strength": "PREFERRED" if preferred else ("REQUIRED" if required else "UNKNOWN"),
                 "_negated_requirement": negated_requirement,
+                "_scope_group": sentence_start,
                 "raw": _clean(match.group(0)),
                 "clause": clause,
             }
             results.append(result)
             occupied.append((match.start(), match.end()))
-    if (any(row["_negated_requirement"] for row in results)
-            and any(row["requirement_strength"] == "REQUIRED" for row in results)):
-        for row in results:
-            if row["requirement_strength"] == "REQUIRED":
-                row["requirement_strength"] = "UNKNOWN"
+    scope_groups = {row["_scope_group"] for row in results}
+    for scope_group in scope_groups:
+        scoped_rows = [row for row in results if row["_scope_group"] == scope_group]
+        if (any(row["_negated_requirement"] for row in scoped_rows)
+                and any(row["requirement_strength"] == "REQUIRED" for row in scoped_rows)):
+            for row in scoped_rows:
+                if row["requirement_strength"] == "REQUIRED":
+                    row["requirement_strength"] = "UNKNOWN"
     for row in results:
         row.pop("_negated_requirement")
+        row.pop("_scope_group")
     results.sort(key=lambda row: value.find(row["raw"]))
     return results
 

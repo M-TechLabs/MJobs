@@ -173,6 +173,16 @@ class RequirementParserTests(unittest.TestCase):
         self.assertEqual(result["experience"]["requirements"][0]["requirement_strength"], "UNKNOWN")
         self.assertIsNone(result["experience"]["minimum_years"])
 
+    def test_independent_positive_experience_clause_survives_negated_clause(self):
+        result = parse_job_requirements(
+            "3 years of experience are not required. 5 years of experience required."
+        )["experience"]
+        self.assertEqual(
+            [row["requirement_strength"] for row in result["requirements"]],
+            ["UNKNOWN", "REQUIRED"],
+        )
+        self.assertEqual(result["minimum_years"], 5)
+
     def test_negated_and_contradictory_experience_clauses_fail_closed(self):
         for description in (
             "3 years of experience are not required or mandatory.",
