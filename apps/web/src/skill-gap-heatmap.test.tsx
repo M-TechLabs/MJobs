@@ -129,4 +129,37 @@ describe('skill gap heatmap', () => {
     expect(html).toContain('aria-label="Interview-reported gaps: 3 of 3 scored jobs"');
     expect(html).toContain('max="3" value="3"');
   });
+
+  it('renders only existing heatmap skills in opt-in learning themes', () => {
+    const html = renderToStaticMarkup(<SkillGapHeatmap
+      status="ready"
+      data={sample}
+      learningPlanStatus="READY"
+      learningPlan={{
+        themes: [
+          { stage: 'FOUNDATIONS', label: 'Foundations', skill_ids: ['python', 'FAKE'] },
+          { stage: 'PRACTICE', label: 'Guided practice', skill_ids: ['python'] },
+        ],
+      }}
+      onGenerateLearningPlan={() => {}}
+    />);
+
+    expect(html).toContain('Foundations');
+    expect(html).toContain('Python');
+    expect(html).not.toContain('FAKE');
+    expect(html).not.toContain('Guided practice');
+  });
+
+  it('keeps the heatmap and exposes unavailable fallback', () => {
+    const html = renderToStaticMarkup(<SkillGapHeatmap
+      status="ready"
+      data={sample}
+      learningPlanStatus="UNAVAILABLE"
+      onGenerateLearningPlan={() => {}}
+    />);
+
+    expect(html).toContain('Python');
+    expect(html).toContain('Learning plan unavailable.');
+    expect(html).toContain('The skill-gap heatmap remains available.');
+  });
 });

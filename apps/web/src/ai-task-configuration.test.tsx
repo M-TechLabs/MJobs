@@ -17,6 +17,7 @@ const mockDefaultTasks: Record<AITaskId, TaskModelAssignment> = {
   cover_letters: { provider: 'disabled', model: null },
   free_form_answers: { provider: 'disabled', model: null },
   company_summarization: { provider: 'disabled', model: null },
+  skill_gap_learning_plan: { provider: 'disabled', model: null },
 };
 
 describe('validateModelId', () => {
@@ -48,7 +49,7 @@ describe('validateModelId', () => {
 });
 
 describe('AITaskConfigurationView Component', () => {
-  it('renders all 7 authoritative tasks', () => {
+  it('renders all 8 authoritative tasks', () => {
     const html = renderToStaticMarkup(<AITaskConfigurationView tasks={mockDefaultTasks} />);
 
     expect(html).toContain('Job Parsing');
@@ -58,8 +59,9 @@ describe('AITaskConfigurationView Component', () => {
     expect(html).toContain('Cover Letters');
     expect(html).toContain('Free-form Answers');
     expect(html).toContain('Company Summarization');
+    expect(html).toContain('Skill Gap Learning Plan');
 
-    expect(ORDERED_AI_TASKS).toHaveLength(7);
+    expect(ORDERED_AI_TASKS).toHaveLength(8);
   });
 
   it('displays fallback modes correctly', () => {
@@ -69,6 +71,7 @@ describe('AITaskConfigurationView Component', () => {
     expect(html).toContain('UNAVAILABLE');
     expect(html).toContain('Rule-based, explainable match scores and filters remain available.');
     expect(html).toContain('No new answer is generated; review and reuse only explicitly approved saved answers.');
+    expect(html).toContain('No learning plan is generated; the deterministic skill-gap heatmap remains available.');
   });
 
   it('displays assigned providers and models for active tasks', () => {
