@@ -11,6 +11,7 @@ from packages.domain.operation_mode import operation_mode_from_env
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now
 from services.applications.mock_adapter import apply_mock
+from services.applications.browser_profiles import BrowserProfileUnsafe
 from services.applications.errors import ApplicationValidationError, application_failure_category
 from services.applications.upload_integrity import UploadIntegrityError
 from services.applications.attempt_history import AttemptConflict, timeout_failure_code
@@ -593,6 +594,10 @@ def execute_operation(operation_id, *, registry_module=None,
                         _profile_job_ids(store, profile_id)
                         - before_job_ids.get(profile_id, set())
                     )
+        except BrowserProfileUnsafe as failure:
+            # The durable APPLY_MOCK request remains owned and reviewable, but a
+            # failed profile privacy admission is terminal BLOCKED, never retried.
+            state, error = "BLOCKED", failure.code
         except AttemptConflict as failure:
             state, error = "BLOCKED", failure.code
         except ControlledDryRunError as failure:

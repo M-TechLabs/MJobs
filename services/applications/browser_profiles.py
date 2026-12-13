@@ -37,6 +37,15 @@ _RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
              *(f"lpt{i}" for i in range(1, 10))}
 
 
+class BrowserProfileUnsafe(ValueError):
+    """A value-free refusal to use a browser profile with unsafe storage."""
+
+    code = "BROWSER_PROFILE_UNSAFE"
+
+    def __init__(self):
+        super().__init__(self.code)
+
+
 def validate_browser_profile_name(value: object) -> str:
     if not isinstance(value, str) or not _NAME.fullmatch(value) or value in _RESERVED:
         raise ValueError("MJOBS_BROWSER_PROFILE_INVALID")
@@ -53,7 +62,7 @@ def _unalias(path: Path) -> None:
     for candidate in (absolute, *absolute.parents):
         if (candidate.is_symlink()
                 or (hasattr(candidate, "is_junction") and candidate.is_junction())):
-            raise ValueError("BROWSER_PROFILE_UNSAFE")
+            raise BrowserProfileUnsafe() from None
 
 
 def _read_selection(path: Path) -> str:
@@ -99,24 +108,24 @@ def _profile_directory(path: Path, *, initialize: bool = False) -> bool:
             try:
                 create_private_directory(path)
             except PrivateStorageError:
-                raise ValueError("BROWSER_PROFILE_UNSAFE") from None
+                raise BrowserProfileUnsafe() from None
         else:
             path.mkdir(mode=0o700, exist_ok=True)
     try:
         metadata = path.lstat()
     except FileNotFoundError:
         if initialize:
-            raise ValueError("BROWSER_PROFILE_UNSAFE") from None
+            raise BrowserProfileUnsafe() from None
         return False
     if (not stat.S_ISDIR(metadata.st_mode)
             or (os.name == "posix" and stat.S_IMODE(metadata.st_mode) & 0o077)):
-        raise ValueError("BROWSER_PROFILE_UNSAFE")
+        raise BrowserProfileUnsafe() from None
     _unalias(path)
     if os.name == "nt":
         try:
             require_private_directory(path)
         except PrivateStorageError:
-            raise ValueError("BROWSER_PROFILE_UNSAFE") from None
+            raise BrowserProfileUnsafe() from None
     return True
 
 
@@ -144,11 +153,11 @@ def _check_cookie_database_acls(path: Path) -> None:
             except FileNotFoundError:
                 continue
             if not stat.S_ISREG(metadata.st_mode):
-                raise ValueError("BROWSER_PROFILE_UNSAFE")
+                raise BrowserProfileUnsafe() from None
             try:
                 require_private_file_path(candidate, expected_root=path)
             except PrivateStorageError:
-                raise ValueError("BROWSER_PROFILE_UNSAFE") from None
+                raise BrowserProfileUnsafe() from None
             _unalias(candidate)
 
 
@@ -197,4 +206,4 @@ def browser_profile_path(application_root: Path, *, initialize: bool = False) ->
     except OSError:
         # OS errors can contain private local paths. Consumers already handle
         # the fixed unsafe-profile refusal; preserve that public boundary.
-        raise ValueError("BROWSER_PROFILE_UNSAFE") from None
+        raise BrowserProfileUnsafe() from None
