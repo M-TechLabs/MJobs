@@ -3,10 +3,11 @@ from copy import deepcopy
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from apps.api.company_preferences import create_company_preferences_router
 from packages.persistence import models as m
@@ -100,9 +101,21 @@ class CompanySaves57Tests(unittest.TestCase):
             self.url.replace("fixture", "missing"), json=self.payload()).status_code, 404)
         self.assertEqual(self.client.put(
             self.url.replace(self.company_id, "foreign"), json=self.payload()).status_code, 404)
-        self.assertEqual(self.client.put(self.url, json=self.payload(candidate_id="foreign-candidate")).status_code, 422)
+        self.assertEqual(self.client.put(self.url, json=self.payload(candidate_id="foreign-candidate")).status_code, 409)
         self.assertEqual(self.client.put(self.url, json=self.payload(posting_id="foreign-posting")).status_code, 422)
-        self.assertEqual(self.client.put(self.url, json=self.payload(job_id="foreign-job")).status_code, 422)
+        self.assertEqual(self.client.put(self.url, json=self.payload(job_id="foreign-job")).status_code, 409)
+        self.assertEqual(list_discovery_requests(self.store), [])
+
+    def test_stale_canonical_selection_fails_without_a_saved_state_or_request(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.jobs).where(m.jobs.c.id == self.job_id).values(
+                attributes={"source_resolution": {"selected_candidate_id": "newer-candidate"}}))
+        response = self.client.put(self.url, json=self.payload())
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(self.client.get(self.url).json()["saved"], False)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.audit.c.id).where(
+                m.audit.c.action == "COMPANY_SAVED_STATE")).all(), [])
         self.assertEqual(list_discovery_requests(self.store), [])
 
     def test_policy_off_persists_save_without_a_discovery_request(self):
@@ -122,6 +135,73 @@ class CompanySaves57Tests(unittest.TestCase):
         self.assertEqual(saved.json()["discovery"]["status"], "NEEDS_ORIGIN_REVIEW")
         self.assertEqual(saved.json()["discovery"]["reason"], "EMPLOYER_ORIGIN_UNVERIFIED")
         self.assertEqual(list_discovery_requests(self.store)[0]["reasons"], ["USER_SAVED_COMPANY"])
+
+    def test_replay_is_historical_receipt_while_get_reads_live_discovery_and_save_state(self):
+        first = self.client.put(self.url, json=self.payload())
+        self.assertEqual(first.status_code, 200, first.text)
+        request = list_discovery_requests(self.store)[0]
+        from services.company_discovery.requests import dismiss_discovery_request
+        dismiss_discovery_request(self.store, request["id"], request["revision"])
+
+        replay = self.client.put(self.url, json=self.payload())
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertTrue(replay.json()["replayed"])
+        self.assertEqual(replay.json()["discovery"]["status"], "NEEDS_ORIGIN_REVIEW")
+        self.assertEqual(self.client.get(self.url).json()["discovery"]["status"], "DISMISSED")
+
+        self.assertEqual(self.client.put(
+            self.url, json=self.payload("unsave-historical", saved=False)).status_code, 200)
+        self.assertTrue(self.client.put(self.url, json=self.payload()).json()["saved"])
+        self.assertFalse(self.client.get(self.url).json()["saved"])
+
+    def test_event_timestamps_advance_when_the_clock_ties(self):
+        tied_time = "2026-12-13T23:00:00+00:00"
+        with patch("services.matching.company_saves.now", return_value=tied_time):
+            saved = self.client.put(self.url, json=self.payload())
+            unsaved = self.client.put(self.url, json=self.payload("tie-unsave", saved=False))
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(unsaved.status_code, 200, unsaved.text)
+        self.assertGreater(unsaved.json()["updated_at"], saved.json()["updated_at"])
+        self.assertFalse(self.client.get(self.url).json()["saved"])
+
+    def test_ambiguous_legacy_timestamp_tie_fails_closed_instead_of_showing_arbitrary_state(self):
+        saved = self.client.put(self.url, json=self.payload())
+        self.assertEqual(saved.status_code, 200, saved.text)
+        with self.store.engine.begin() as connection:
+            event = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == "fixture",
+                m.audit.c.action == "COMPANY_SAVED_STATE")).mappings().one()
+            payload = dict(event["payload"])
+            payload["request_id"] = "legacy-tied-event"
+            payload["saved"] = False
+            connection.execute(m.audit.insert().values(
+                id="legacy-tied-company-save", entity_id="fixture",
+                action="COMPANY_SAVED_STATE", payload=payload,
+                timestamp=event["timestamp"]))
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(response.json(), {
+            "detail": {"code": "COMPANY_SAVE_SERVICE_UNAVAILABLE"}})
+
+    def test_malformed_persisted_discovery_status_returns_fixed_service_error(self):
+        profile = deepcopy(PROFILE)
+        profile["preferences"] = {"company_discovery": {"company_discovery_enabled": False}}
+        self.store.save_profile(profile)
+        self.profile = self.store.profile("fixture")
+        saved = self.client.put(self.url, json=self.payload())
+        self.assertEqual(saved.status_code, 200, saved.text)
+        with self.store.engine.begin() as connection:
+            event = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == "fixture",
+                m.audit.c.action == "COMPANY_SAVED_STATE")).mappings().one()
+            payload = dict(event["payload"])
+            payload["discovery"] = {"request_id": None, "status": [], "reason": None}
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == event["id"]).values(payload=payload))
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(response.json(), {
+            "detail": {"code": "COMPANY_SAVE_SERVICE_UNAVAILABLE"}})
 
     def test_approved_origin_uses_existing_outbox_without_dispatch(self):
         record_company_domain(self.store, self.company_id, "employer.example",

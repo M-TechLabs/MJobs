@@ -7,6 +7,11 @@ from fastapi import APIRouter, Body, HTTPException
 
 
 _STATUSES = frozenset({"BLACKLISTED", "PREFERRED", "NEUTRAL"})
+_DISCOVERY_STATUSES = frozenset({"NOT_QUEUED", "NEEDS_ORIGIN_REVIEW", "QUEUED",
+    "RUNNING", "COMPLETED", "FAILED", "DEAD_LETTERED", "DISCARDED", "BLOCKED",
+    "CANCELLED", "DISMISSED"})
+_DISCOVERY_REASONS = frozenset({"EMPLOYER_ORIGIN_UNVERIFIED",
+    "POLICY_OR_SOURCE_NOT_ELIGIBLE", "DISCOVERY_REQUEST_UNAVAILABLE"})
 _MAX_ID = 128
 
 
@@ -130,9 +135,16 @@ def create_company_preferences_router(store) -> APIRouter:
                 or set(discovery) != {"request_id", "status", "reason"}
                 or not _text(discovery.get("request_id"), optional=True)
                 or not _text(discovery.get("reason"), optional=True)
-                or discovery.get("status") not in {"NOT_QUEUED", "NEEDS_ORIGIN_REVIEW",
-                    "QUEUED", "RUNNING", "COMPLETED", "FAILED", "DEAD_LETTERED",
-                    "DISCARDED", "BLOCKED", "CANCELLED", "DISMISSED"}):
+                or not isinstance(discovery.get("status"), str)
+                or discovery["status"] not in _DISCOVERY_STATUSES
+                or (discovery["reason"] is not None and
+                    discovery["reason"] not in _DISCOVERY_REASONS)
+                or (discovery["status"] == "NOT_QUEUED" and discovery["request_id"] is not None)
+                or (discovery["status"] != "NOT_QUEUED" and discovery["request_id"] is None)
+                or (discovery["status"] == "NEEDS_ORIGIN_REVIEW"
+                    and discovery["reason"] != "EMPLOYER_ORIGIN_UNVERIFIED")
+                or (discovery["status"] not in {"NOT_QUEUED", "NEEDS_ORIGIN_REVIEW"}
+                    and discovery["reason"] is not None)):
             _error(503, "COMPANY_SAVE_SERVICE_UNAVAILABLE")
         if (not isinstance(value, Mapping) or set(value) != expected
                 or value.get("profile_id") != profile_id or value.get("company_id") != company_id
@@ -142,12 +154,19 @@ def create_company_preferences_router(store) -> APIRouter:
                 or not _text(value.get("posting_id"), optional=True)
                 or not _text(value.get("candidate_id"), optional=True)
                 or not _text(value.get("updated_at"), optional=True)
+                or (value.get("updated_at") is None and
+                    (value.get("saved") or any(value.get(key) is not None for key in (
+                        "profile_version", "job_id", "posting_id", "candidate_id"))))
+                or (value.get("updated_at") is not None and any(
+                    not _text(value.get(key)) for key in (
+                        "profile_version", "job_id", "posting_id", "candidate_id")))
                 or (write and type(value.get("replayed")) is not bool)):
             _error(503, "COMPANY_SAVE_SERVICE_UNAVAILABLE")
         return dict(value)
 
     @router.get("/profiles/{profile_id}/companies/{company_id}/saved")
     def read_saved_company(profile_id: str, company_id: str):
+        """Return current state and live discovery status for this profile/company."""
         if not _text(profile_id) or not _text(company_id):
             _error(404, "COMPANY_SAVE_SCOPE_NOT_FOUND")
         from services.matching.company_saves import get_company_save
@@ -161,6 +180,7 @@ def create_company_preferences_router(store) -> APIRouter:
 
     @router.put("/profiles/{profile_id}/companies/{company_id}/saved")
     def write_saved_company(profile_id: str, company_id: str, payload: object = Body(...)):
+        """Return the original transition receipt on replay; GET returns current state."""
         fields = {"profile_version", "job_id", "posting_id", "candidate_id", "request_id", "saved"}
         if (not _text(profile_id) or not _text(company_id) or not isinstance(payload, dict)
                 or set(payload) != fields
