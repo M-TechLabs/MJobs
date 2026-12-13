@@ -30,6 +30,7 @@ export type SkillGapHeatmapSkill = {
 export type SkillGapHeatmapData = {
   profile_version: string;
   jobs_examined: number;
+  unknown_requirements_job_count?: number;
   skills: SkillGapHeatmapSkill[];
 };
 
@@ -51,6 +52,13 @@ function boundedCount(value: number, maximum: number) {
 function jobs(value: number) {
   const safeCount = count(value);
   return `${safeCount} ${safeCount === 1 ? 'job' : 'jobs'}`;
+}
+
+function UnknownRequirementsNotice({ count: value, maximum }: { count?: number; maximum: number }) {
+  const safeCount = boundedCount(value ?? 0, maximum);
+  return safeCount > 0
+    ? <p className="muted">Requirements metadata is missing or unclassifiable for {jobs(safeCount)}. Explicitly empty requirement lists are not counted.</p>
+    : null;
 }
 
 function HeatmapSignal({ label, value, total }: { label: string; value: number; total: number }) {
@@ -87,6 +95,7 @@ export function SkillGapHeatmap({ status, data, error, onRetry }: SkillGapHeatma
     return <section className="panel" aria-labelledby="skill-gap-title">
       <h2 id="skill-gap-title">Skill gap heatmap</h2>
       <p>No scored jobs to summarize.</p>
+      {data && <UnknownRequirementsNotice count={data.unknown_requirements_job_count} maximum={data.jobs_examined} />}
       <p className="muted">The heatmap uses scored jobs for the selected profile and remains available without AI.</p>
     </section>;
   }
@@ -95,6 +104,7 @@ export function SkillGapHeatmap({ status, data, error, onRetry }: SkillGapHeatma
     return <section className="panel" aria-labelledby="skill-gap-title">
       <h2 id="skill-gap-title">Skill gap heatmap</h2>
       <p>No recurring skill requirements found.</p>
+      <UnknownRequirementsNotice count={data.unknown_requirements_job_count} maximum={data.jobs_examined} />
       <p className="muted">{count(data.jobs_examined)} scored jobs examined. The heatmap uses deterministic job and profile evidence and remains available without AI.</p>
     </section>;
   }
@@ -102,6 +112,7 @@ export function SkillGapHeatmap({ status, data, error, onRetry }: SkillGapHeatma
   return <section className="panel" aria-labelledby="skill-gap-title">
     <h2 id="skill-gap-title">Skill gap heatmap</h2>
     <p>{count(data.jobs_examined)} scored jobs examined. Priority order: interview-reported gaps, applied-reported gaps, required-gap frequency, then total gap frequency. Ties use the stable skill identifier.</p>
+    <UnknownRequirementsNotice count={data.unknown_requirements_job_count} maximum={data.jobs_examined} />
     <p className="muted">Heatmap bars show raw distinct-job counts on a shared scored-job scale. The signals remain separate rather than being combined into a score.</p>
 
     <div className="notice" aria-label="How to read this heatmap">

@@ -79,6 +79,7 @@ def _reported_events(store, profile_id: str, job_ids: set[str]) -> dict[str, dic
 
 def _aggregate(matches: list[dict], reported: dict[str, dict[str, set[str]]]) -> dict:
     # Track job ids per signal so duplicated requirement rows cannot inflate a count.
+    unknown_requirement_jobs: set[str] = set()
     totals: dict[str, dict[str, set[str]]] = defaultdict(
         lambda: {
             "jobs": set(), "required": set(), "preferred": set(),
@@ -91,9 +92,15 @@ def _aggregate(matches: list[dict], reported: dict[str, dict[str, set[str]]]) ->
     )
     for match in matches:
         job_id = match["job_id"]
-        components = match.get("components") or {}
+        components = match.get("components")
+        if not isinstance(components, dict):
+            components = {}
+            unknown_requirement_jobs.add(job_id)
         requirements = components.get("requirements")
         if not isinstance(requirements, list):
+            # A missing/malformed requirements section is unknown, while an
+            # explicitly persisted empty list is a valid statement of no skills.
+            unknown_requirement_jobs.add(job_id)
             requirements = []
             # Older or incomplete match records have no strength/evidence detail.
             # Retain their missing labels as uncertain posting metadata only.
@@ -105,13 +112,16 @@ def _aggregate(matches: list[dict], reported: dict[str, dict[str, set[str]]]) ->
         )
         for requirement in requirements:
             if not isinstance(requirement, dict):
+                unknown_requirement_jobs.add(job_id)
                 continue
             skill_id = canonical_skill_id(requirement.get("skill"))
             if not skill_id:
+                unknown_requirement_jobs.add(job_id)
                 continue
             strength = str(requirement.get("strength") or "UNKNOWN").upper()
             evidence = str(requirement.get("profile_evidence") or "UNKNOWN").upper()
             if strength not in _CLASSIFIED_STRENGTHS:
+                unknown_requirement_jobs.add(job_id)
                 strength = "UNKNOWN"
             per_job[skill_id]["strengths"].add(strength)
             per_job[skill_id]["evidence"].add(evidence)
@@ -197,7 +207,11 @@ def _aggregate(matches: list[dict], reported: dict[str, dict[str, set[str]]]) ->
         -row["no_approved_evidence_job_count"],
         row["skill_id"],
     ))
-    return {"jobs_examined": len(matches), "skills": skills}
+    return {
+        "jobs_examined": len(matches),
+        "unknown_requirements_job_count": len(unknown_requirement_jobs),
+        "skills": skills,
+    }
 
 
 def get_skill_gap_heatmap(store, profile_id: str,

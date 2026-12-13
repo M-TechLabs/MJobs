@@ -6,6 +6,7 @@ import { SkillGapHeatmap, type SkillGapHeatmapData } from './skill-gap-heatmap';
 const sample: SkillGapHeatmapData = {
   profile_version: 'a'.repeat(64),
   jobs_examined: 3,
+  unknown_requirements_job_count: 1,
   skills: [
     {
       skill_id: 'python',
@@ -68,6 +69,19 @@ describe('skill gap heatmap', () => {
     expect(noJobs).toContain('No scored jobs to summarize');
     expect(noSkills).toContain('No recurring skill requirements found');
     expect(noSkills).toContain('3 scored jobs examined');
+    expect(noJobs).not.toContain('Requirements metadata is missing or unclassifiable');
+    expect(noSkills).toContain('Requirements metadata is missing or unclassifiable for 1 job.');
+  });
+
+  it('bounds the incomplete metadata count to jobs examined', () => {
+    const html = renderToStaticMarkup(<SkillGapHeatmap status="ready" data={{
+      ...sample,
+      jobs_examined: 2,
+      unknown_requirements_job_count: 9,
+      skills: [],
+    }} />);
+
+    expect(html).toContain('Requirements metadata is missing or unclassifiable for 2 jobs.');
   });
 
   it('separates unknown posting metadata from missing approved evidence and labels user reports', () => {
@@ -76,6 +90,8 @@ describe('skill gap heatmap', () => {
     expect(html).toContain('Skills without approved profile evidence');
     expect(html).toContain('It does not confirm that you lack the skill.');
     expect(html).toContain('Posting skill data unavailable');
+    expect(html).toContain('Requirements metadata is missing or unclassifiable for 1 job.');
+    expect(html).toContain('Explicitly empty requirement lists are not counted.');
     expect(html).toContain('1 of 3 jobs have unknown posting skill metadata for this skill.');
     expect(html).toContain('2 of 3 jobs have no approved profile evidence for this skill.');
     expect(html).toContain('Applications (reported by you)');
