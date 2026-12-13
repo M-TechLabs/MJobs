@@ -87,6 +87,41 @@ class AnswerExportPrivacyTests(unittest.TestCase):
         self.assertFalse(self.path.exists())
         self.assertEqual(list(self.path.parent.glob(".*.tmp")), [])
 
+    @unittest.skipUnless(os.name == "nt", "Windows ACL admission required")
+    def test_prepare_creates_private_app_root_before_reviewed_export_under_broad_parent(self):
+        from services.documents.private_storage import require_private_directory
+
+        temporary = PrivateTemporaryDirectory(
+            prefix="mjobs-answer-broad-parent-", broad_users_read=True)
+        client = None
+        try:
+            profile_id = "fixture-broad-parent"
+            self.store.save_profile(dict(
+                PROFILE, id=profile_id, name="Private fixture",
+                email="private-fixture@example.invalid"))
+            application_id = prepare(
+                self.store, self.store.jobs()[0]["id"], profile_id,
+                Path(temporary.name))
+            application_root = Path(temporary.name) / application_id
+            require_private_directory(application_root)
+
+            client = TestClient(create_app(
+                self.store, "http://127.0.0.1:1", temporary.name),
+                raise_server_exceptions=False)
+            response = client.post(
+                f"/profiles/{profile_id}/applications/{application_id}/answers/export",
+                json={"profile_id": profile_id, "items": [{
+                    "question": QUESTION, "text": ANSWER, "reviewed": True,
+                }]},
+            )
+            self.assertEqual(response.status_code, 201, response.text)
+            require_private_directory(application_root / "answers")
+            require_private_directory(application_root / "answers" / "1")
+        finally:
+            if client is not None:
+                client.close()
+            temporary.cleanup()
+
     def rows(self):
         with self.store.engine.connect() as connection:
             return connection.execute(select(m.documents).where(

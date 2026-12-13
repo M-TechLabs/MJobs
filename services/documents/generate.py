@@ -3,6 +3,7 @@ from dataclasses import asdict
 from contextlib import contextmanager
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 from uuid import uuid4
@@ -29,6 +30,7 @@ from services.documents.failure_status import DOCUMENT_GENERATION_FAILED, valida
 from services.documents.history import application_documents
 from services.documents.jd_quality import audit_and_regenerate
 from services.documents.page_fit import fit_to_page_target
+from services.documents.private_storage import PrivateStorageError, create_private_directory
 from services.documents.render import render_pdf
 from services.documents.validation import VALIDATOR, validate_assertions
 from services.documents.templates import BASE_TEMPLATE, resume_layout, template_pair, contact_header, RESPONSIBILITY_EMPHASIS_TEMPLATES
@@ -775,6 +777,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         # Resolve and validate before staging creates directories or files.
         try:
             approved_root = Path(output_dir).resolve()
+            application_root = approved_root / application_id
             root = (approved_root / application_id / relative).resolve()
             if root == approved_root or not root.is_relative_to(approved_root):
                 raise ValueError('destination escapes artifact root')
@@ -783,6 +786,21 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 'DOCUMENT_DESTINATION_UNSAFE',
                 'Generated document destination is outside the approved artifact root',
             ) from None
+        if os.name == "nt" and not application_root.exists():
+            try:
+                # The application-id directory owns every generated revision.
+                # Create its private DACL before the ordinary nested staging
+                # mkdir can place any sensitive bytes below it. Existing broad
+                # roots retain historical preparation behavior and are never
+                # repaired; the answer-export admission guard still refuses
+                # them. If another writer wins this create race, the helper
+                # validates the encountered root before staging proceeds.
+                create_private_directory(application_root, create_parents=True)
+            except PrivateStorageError:
+                raise PreparationError(
+                    'DOCUMENT_DESTINATION_UNSAFE',
+                    'Generated document destination is outside the approved artifact root',
+                ) from None
         staging = root.with_name(f".{root.name}.staging-{uuid4().hex}")
         staging.mkdir(parents=True, exist_ok=False)
         staged.append(staging)
