@@ -56,6 +56,30 @@ def test_plan_always_requires_review():
     assert len(result["workstreams"])==2
 
 
+def test_inventory_validates_owner_before_invoking_cli(monkeypatch):
+    from types import SimpleNamespace
+    from tools.feature_studio import control
+
+    calls=[]
+    monkeypatch.setattr(control.subprocess,"run",lambda *args,**kwargs: calls.append((args,kwargs)) or SimpleNamespace(returncode=0,stdout="[]",stderr=""))
+    for owner in ("-MulattoTech", "MulattoTech-", "Mulatto--Tech", "a"*40):
+        with pytest.raises(ValueError,match="Invalid owner"):
+            control.inventory(owner)
+    assert not calls
+    assert control.inventory("Mulatto-Tech") == []
+    assert calls[0][0][0] == ["gh","repo","list","Mulatto-Tech","--limit","1000","--json","nameWithOwner,isArchived,visibility,defaultBranchRef"]
+
+
+def test_command_does_not_expose_cli_diagnostics(monkeypatch):
+    from types import SimpleNamespace
+    from tools.feature_studio import control
+
+    monkeypatch.setattr(control.subprocess,"run",lambda *args,**kwargs: SimpleNamespace(returncode=1,stdout="private stdout",stderr="private stderr"))
+    with pytest.raises(RuntimeError,match="Command failed") as error:
+        control.command(["git","status"])
+    assert "private" not in str(error.value)
+
+
 def test_probe_is_grounded_in_tracked_paths(tmp_path):
     import subprocess
     subprocess.run(["git","init","-q",str(tmp_path)],check=True)

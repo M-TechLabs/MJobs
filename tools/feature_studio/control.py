@@ -19,6 +19,7 @@ from typing import Any
 from .validate import STUDIO, validate_spec
 
 REPO_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$")
+OWNER_NAME = re.compile(r"^(?=.{1,39}$)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$")
 SAFE_ID = re.compile(r"^FS-[A-Z0-9-]{1,60}$")
 DEFAULT_DB = Path(os.getenv("LOCALAPPDATA") or (Path.home() / ".local" / "share")) / "MJobs" / "feature-studio.sqlite3"
 
@@ -28,7 +29,9 @@ def command(args: list[str], *, timeout: int = 20) -> str:
                           errors="replace", timeout=timeout, check=False,
                           stdin=subprocess.DEVNULL)
     if proc.returncode:
-        raise RuntimeError((proc.stderr or proc.stdout)[:300] or "Command failed")
+        # CLI diagnostics can contain local paths, repository metadata, or other
+        # caller supplied values. Keep them out of API and user facing errors.
+        raise RuntimeError("Command failed")
     return proc.stdout
 
 
@@ -118,7 +121,7 @@ class StudioStore:
 
 
 def inventory(owner: str = "MulattoTech") -> list[dict[str, Any]]:
-    if not re.fullmatch(r"[A-Za-z0-9-]{1,39}", owner):
+    if not OWNER_NAME.fullmatch(owner):
         raise ValueError("Invalid owner")
     output = command(["gh","repo","list",owner,"--limit","1000","--json","nameWithOwner,isArchived,visibility,defaultBranchRef"])
     return [{"repository":x["nameWithOwner"], "archived":x["isArchived"],
