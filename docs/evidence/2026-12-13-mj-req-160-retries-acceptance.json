@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T08:50:19Z",
+  "requirement_id": "MJ-REQ-160",
+  "issue": 161,
+  "result": "PASS",
+  "source_pr": 1285,
+  "tested": {
+    "revision": "2e284fb3ad9d39a7201c6fe70a04496eec2769a1",
+    "tree": "64716169feb230236ccbc8231c37f6acb902d1b2",
+    "source_candidate": "d803c7bd32b8299503b3bb1bc8488ae926b57d0e",
+    "command": "python -B -m pytest -p no:cacheprovider -q --tb=short tests/integration/test_durable_ai_evaluation.py tests/integration/test_operation_retries.py::OperationRetryTests tests/integration/test_browser_discovery_crash_recovery_161.py tests/unit/test_retry_matrix_sustain_161.py tests/unit/test_discovery_retry_policy.py tests/unit/test_dispatch_connection_recovery_160.py tests/unit/test_browser_discovery_page_crash_retry.py tests/unit/test_ai_provider_child_contracts_340_342.py tests/integration/test_source_retry_after.py tests/integration/test_api_queue.py::ApiQueueTests::test_queue_disconnect_preserves_one_durable_operation tests/integration/test_dead_letter_queue.py::DeadLetterQueueTests::test_ambiguous_application_submission_cannot_be_retried",
+    "tests": 93,
+    "subtests": 385,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "junit_sha256": "DBE82F005A1CFEABDDC76DD080388B2384838928DD9FE9AEB422F740E4B8342F",
+    "source_sha256": {
+      "services/ai/durable_evaluation.py": "D21BA937E207B91B1631908504FA283295F460A56D3C08955D888ED03DF63D55",
+      "services/ai/providers/__init__.py": "037499E85BE47C61AC27C78352BFE1CE1F6F12F53CBD9224583ABDB1CACA50CC",
+      "services/ai/providers/azure_openai.py": "1EA149E125C41C41807F096396BFFFE0EF85DC04CA526F3DEB58C9600D5B8E3E",
+      "services/ai/providers/ollama.py": "3AF9761E3E5DC807A5987DA0A0F7E13A7F9DF8DB277DAC4B235A53E3C7CC0CE3",
+      "services/ai/providers/openai_compatible.py": "F115CF6BDE6B3E53C07AB993ECC64BD90081BA4977BCAD229C652D1D9440DE57",
+      "services/ai/tasks.py": "A55BBC90A82F8AB09A8DC0DA7514ABD3BAB0E7195C9149D8346F8AF141D6ED9E",
+      "tests/integration/test_durable_ai_evaluation.py": "A234CB087996930F3C0A263F96F8C8E6F736D6C706088E8A2E45F755CA2E7AAC",
+      "workers/operations.py": "9D6E5BC69D653A959E9C9685515D3C58B0C4B40A5834D433F9529AA4D67D5685",
+      "workers/retries.py": "6C038FF782806DDB66F19D5A531D0FAD23BCEBDA5A5C5EADA1FA31671B36D133",
+      "workers/tasks.py": "7C0A98F6AD6CDE36BFBB0B2B0ADB1B615A3CEF28BB32ADB334B612E2BC226AFC",
+      "tests/integration/test_operation_retries.py": "D9ED518C6C1CA431BC678C396192D88F6BB916E2F50D8417B5AF4E072CC6BD20",
+      "tests/integration/test_browser_discovery_crash_recovery_161.py": "B6587934D529D6638F60C670E7B1CFDB48EB2395C3C9F0FB2B87AADAAEE0D553",
+      "tests/unit/test_retry_matrix_sustain_161.py": "41BB88FF9AF78088AF1DD3EA81838181EAEE33D8DC84FAFF6FCD97BCB90CA911",
+      "tests/unit/test_discovery_retry_policy.py": "E75F86D51FEC2FF68DE9563E9B4DA3095278A2AD6F22D4940E0D3DEA1FAE1BE7",
+      "tests/unit/test_dispatch_connection_recovery_160.py": "163EC27B18A09A2A058AF19B602491B81EB83B5AEFB425D78011F08FFF5A5474",
+      "tests/unit/test_browser_discovery_page_crash_retry.py": "2E6396CE5690DBAF0EF2A50B9DFD33DD95210B4AEED298CE26AFEE06D5969B2A",
+      "tests/unit/test_ai_provider_child_contracts_340_342.py": "67CFFF469EB82EF6D3D9B826F88F5F4CEB94073661BE08DB9599A92E79A6DB4D",
+      "tests/integration/test_source_retry_after.py": "E2D3A7D0FF0069E2608D27A4C4FD95E89692318C8552CD18792EEDE846C56093",
+      "tests/integration/test_api_queue.py": "324EC62C38CF9043DF23EA1D538E185B24B96E0C9085E1E9213CFD62EDCD5E4A",
+      "tests/integration/test_dead_letter_queue.py": "73A270C25E8BE5EBEB1CE6D02252EAD33CB3F3C7DEA7AFF8F750F8F8EA834E14"
+    }
+  },
+  "criteria": [
+    {
+      "criterion": "HTTP timeout",
+      "result": "PASS",
+      "observation": "Typed HTTP and transport timeouts enter bounded discovery retries. A temporary transport failure survives database reopen and completes the original operation.",
+      "selectors": [
+        "tests/integration/test_operation_retries.py::OperationRetryTests::test_public_transport_failure_survives_restart_and_completes",
+        "tests/unit/test_retry_matrix_sustain_161.py::RetryMatrixTests::test_typed_transients_have_exact_bounded_exponential_deadlines"
+      ]
+    },
+    {
+      "criterion": "Temporary HTTP 5xx",
+      "result": "PASS",
+      "observation": "Typed 5xx failures use bounded retry. A 503 with Retry-After preserves the requested cooldown.",
+      "selectors": [
+        "tests/integration/test_source_retry_after.py::SourceRetryAfterTests::test_503_numeric_cooldown_is_not_discarded",
+        "tests/unit/test_retry_matrix_sustain_161.py::RetryMatrixTests::test_typed_transients_have_exact_bounded_exponential_deadlines"
+      ]
+    },
+    {
+      "criterion": "Temporary browser crash",
+      "result": "PASS",
+      "observation": "A controlled Playwright page crash event enters retry. The original operation survives reopen and imports once after the deadline. Actual Chromium process termination was not exercised.",
+      "selectors": [
+        "tests/integration/test_browser_discovery_crash_recovery_161.py::test_observed_page_crash_requeues_and_recovery_ingests_once"
+      ]
+    },
+    {
+      "criterion": "AI timeout",
+      "result": "PASS",
+      "observation": "The ordinary Ollama adapter and task router persist a timeout before dispatch as typed NOT_SENT. A separate Store reads it back and the replacement dispatches exactly once through synthetic transport. A loopback POST observed before a header timeout remains blocked with no publication.",
+      "selectors": [
+        "tests/integration/test_durable_ai_evaluation.py::DurableAIEvaluationTests::test_provider_deadline_before_dispatch_retries_once",
+        "tests/integration/test_durable_ai_evaluation.py::DurableAIEvaluationTests::test_pre_header_timeout_and_cancellation_are_durable_without_partial_evaluation"
+      ]
+    },
+    {
+      "criterion": "Queue disconnect",
+      "result": "PASS",
+      "observation": "A controlled disconnect retains one operation and reconnect/reopen and duplicate delivery yield one execution.",
+      "selectors": [
+        "tests/integration/test_api_queue.py::ApiQueueTests::test_queue_disconnect_preserves_one_durable_operation",
+        "tests/unit/test_retry_matrix_sustain_161.py::QueueReconnectTests::test_outage_reopen_reconnect_and_duplicate_delivery_keep_one_execution"
+      ]
+    },
+    {
+      "criterion": "No blind retry for CAPTCHA_REQUIRED, AUTH_REQUIRED, JOB_CLOSED, UNKNOWN_MANDATORY_QUESTION or SUBMISSION_UNCONFIRMED",
+      "result": "PASS",
+      "observation": "All five terminal codes stay outside automatic retry even when carried by otherwise retryable types. Ambiguous application submission also rejects explicit dead-letter retry.",
+      "selectors": [
+        "tests/unit/test_retry_matrix_sustain_161.py::RetryMatrixTests::test_terminal_and_message_only_transients_cannot_enter_retry_policy",
+        "tests/integration/test_dead_letter_queue.py::DeadLetterQueueTests::test_ambiguous_application_submission_cannot_be_retried"
+      ]
+    }
+  ],
+  "review": "Non-author reviews covered the implementation, the exact pre-dispatch timeout regression, and mapping of the authored retry clauses.",
+  "scope": "Known transient outcomes and durable local queue policy. Potentially sent AI requests and uncertain submissions stay blocked. This run uses disposable SQLite, synthetic provider transport and controlled loopback. Actual Chromium process crash, new PostgreSQL and live Redis revalidation, hosted checks, live providers and production are NOT_RUN."
+}

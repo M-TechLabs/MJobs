@@ -2,11 +2,11 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 223,
-    "partial": 80,
+    "pass": 224,
+    "partial": 79,
     "not_run": 63,
     "total": 366,
-    "accepted_percent": 60.9,
+    "accepted_percent": 61.2,
     "as_of": "2026-12-13T08:28:40Z"
   },
   "reference": {
@@ -17,6 +17,6 @@
     "accepted_percent": 40.7,
     "as_of": "2026-12-13T08:13:18Z"
   },
-  "milestone": "20261213-mj-req-108-provider-child-acceptance",
+  "milestone": "20261213-mj-req-160-retry-acceptance",
   "release_readiness": "UNKNOWN"
 }

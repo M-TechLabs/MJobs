@@ -2282,7 +2282,7 @@
       "priority": "P1",
       "area": "orchestration_data_security",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-161",
@@ -3446,8 +3446,8 @@
     }
   ],
   "summary": {
-    "PARTIAL": 85,
-    "PASS": 247,
+    "PARTIAL": 84,
+    "PASS": 248,
     "NOT_RUN": 93
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
