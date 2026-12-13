@@ -5,8 +5,9 @@ import unittest
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
 
+from apps.api.application_priority import _qualified_unavailable_application_routes
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now
@@ -155,6 +156,40 @@ class ApplicationLinkEvidenceTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             factors = {row['key']: row for row in response.json()['factors']}
             self.assertEqual(factors['application_route_state']['score'], 0)
+
+            statements = []
+            def count_evidence_queries(_connection, _cursor, statement, _parameters,
+                                       _context, _executemany):
+                if any(table in statement for table in (
+                        'posting_value_candidates', 'source_application_link_observations',
+                        'application_routes', 'company_domains')):
+                    statements.append(statement)
+            event.listen(self.store.engine, 'before_cursor_execute', count_evidence_queries)
+            try:
+                with self.store.engine.connect() as connection:
+                    job_row = connection.execute(select(m.jobs).where(
+                        m.jobs.c.id == job_id)).mappings().one()
+                result = _qualified_unavailable_application_routes(self.store, [
+                    dict(job_row), {"id": "without-evidence", "company_id": "company", "attributes": {}},
+                ])
+            finally:
+                event.remove(self.store.engine, 'before_cursor_execute', count_evidence_queries)
+            self.assertEqual(result, {job_id})
+            self.assertEqual(len(statements), 4)
+
+            # A mutable resolver summary cannot elevate an RSS candidate to ATS trust.
+            with self.store.engine.begin() as connection:
+                job = connection.execute(select(m.jobs).where(m.jobs.c.id == job_id)).mappings().one()
+                attributes = dict(job['attributes'])
+                summary = dict(attributes['source_resolution'])
+                summary['authority'] = 'VERIFIED_ATS'
+                attributes['source_resolution'] = summary
+                connection.execute(update(m.jobs).where(m.jobs.c.id == job_id).values(
+                    attributes=attributes))
+            response = client.get(path)
+            self.assertEqual(response.status_code, 200, response.text)
+            factors = {row['key']: row for row in response.json()['factors']}
+            self.assertEqual(factors['application_route_state']['status'], 'UNKNOWN')
 
             # A newer selected candidate without a conclusive negative makes
             # the older 404 evidence stale for this route.
