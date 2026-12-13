@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T13:18:03Z",
+  "requirement_id": "MJ-REQ-202",
+  "issue": 203,
+  "result": "PASS",
+  "source_pr": 1330,
+  "tested": {
+    "revision": "78fe4f96f803441fffea9f82dd80bc2e8ae288a3",
+    "protected_revision": "614bf60ece881fe457fc586d8de82e3d3caa8195",
+    "tree": "387cb46c650357462430661075f71868168e6de4",
+    "runs": [
+      {
+        "command": "python -m pytest -q tests/integration/test_source_attribution_analytics.py",
+        "tests": 2,
+        "subtests": 0,
+        "junit_sha256": "1EF8C474A3676D094286CAC0A0E7BB356D58A204F4698E256AAB670E11311133"
+      },
+      {
+        "command": "npm --prefix apps/web test -- --run src/source-attribution-analytics.test.tsx",
+        "tests": 2,
+        "subtests": 0,
+        "junit_sha256": "2CD8549CF37B2D5D33D70E9CCAA1BC0B71F766680E4C3836F8E42A244CFFCC51"
+      }
+    ],
+    "source_sha256": {
+      "services/analytics/source_attribution.py": "D1D368EF4802F4F4F9E6E66093640F840F5DAF5C881F79F51859A2E192AE03CB",
+      "tests/integration/test_source_attribution_analytics.py": "2E4B74B95C2B3FFEE11B26BF4487D90D75B9FA90E27044F0ABD53986F07F5189",
+      "apps/api/main.py": "0F9DF3836A58240F8B110E6AB42C410BE19EDA93418B08C3FBDA1D71B24DD28B",
+      "apps/web/src/source-attribution-analytics.tsx": "289E7C20D651EA3A05C2D6F5BF0A86A5B47EAEDA0D117457360450773435213A",
+      "apps/web/src/source-attribution-analytics.test.tsx": "FF9B0011668A57F99A802888D6333ED7B47DF50CCBE2F48B1C4413E876A036D8",
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980"
+    },
+    "protected_tree": "0679628bc0320aa150878ce22ebeb0cb64460006",
+    "verified_out_of_scope_differences": [
+      "services/applications/browser_profiles.py",
+      "services/operations/progress.py",
+      "tests/integration/test_persistent_operation_progress.py",
+      "tests/unit/test_browser_profile_configuration.py",
+      "tests/unit/test_browser_profile_privacy.py",
+      "tests/unit/test_manual_auth_path_security.py",
+      "workers/tasks.py"
+    ]
+  },
+  "criteria": [
+    "The earliest observed saved posting identifies first discovery with an observed time. Resolver-selected posting evidence identifies the authoritative source independently.",
+    "The saved application route matches its job, company and exact candidate provider, tenant and URL. Wrong URLs, cross-job routes and competing sources remain unknown. Application attribution is profile scoped.",
+    "Comparable observed jobs report source speed counts and ties. The frontend displays scoped results and ignores stale responses from another profile."
+  ],
+  "review": "Independent local source review approved route ownership, fail-closed attribution, bounded query changes and privacy controls. Both private JUnit receipts and protected source pins were independently checked.",
+  "scope": "Bounded observed source analytics using synthetic mounted SQLite and offline frontend fixtures. Source speed comparisons use saved observations. Campaign causality, live sources, hosted checks and deployment were untested.",
+  "additional_verification": {
+    "node_version": "24.24.0",
+    "node_sha256": "48D1892809AC34D21AED7B21B3FBF6D6A4273B34A6637215E02F2D8FCEFCB38E",
+    "offline_packages_matched": true
+  }
+}
