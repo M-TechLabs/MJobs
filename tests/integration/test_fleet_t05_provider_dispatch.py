@@ -158,6 +158,107 @@ class FleetT05ProviderDispatchTests(unittest.TestCase):
             )).all()
         self.assertEqual(queued, [])
 
+    def test_recruitee_custom_question_stays_review_only_and_value_free(self):
+        question_text = "What is your favorite programming language and why?"
+        answer_value = "PRIVATE_CUSTOM_ANSWER_7f32"
+        markup = (
+            "<form><label for='custom-question'>" + question_text + "</label>"
+            "<input id='custom-question' name='custom_question' type='text' "
+            "value='" + answer_value + "' required></form>"
+        ).encode()
+        application = self.store.application(self.application_id)
+        route_url = "https://example.recruitee.com/o/software-engineer"
+        normalized_route = normalize_application_route("recruitee", route_url)
+        self.assertIsNotNone(normalized_route)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == application["route_id"],
+            ).values(provider="recruitee", tenant="example",
+                     requisition="software-engineer", url=route_url))
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == self.application_id,
+            ).values(target="REAL"))
+
+        path = f"/profiles/fixture/applications/{self.application_id}/form-reviews"
+        request_id = "t05-recruitee-custom-question"
+        queued = self.client.post(path, json={"request_id": request_id})
+        self.assertEqual(queued.status_code, 202, queued.text)
+        operation_id = queued.json()["operation_id"]
+
+        class FakeResponse:
+            headers = {"content-type": "text/html; charset=utf-8"}
+            content = markup
+
+        class FakePublicClient:
+            def __init__(self, website, check=None, total_timeout=None):
+                self.website = website
+                self.check = check
+
+            def get(self, url):
+                self.check()
+                if url != route_url:
+                    raise AssertionError("Dispatch changed the selected route")
+                response = FakeResponse()
+                response.url = url
+                return response
+
+            def allowed(self, url):
+                return url == route_url
+
+            def close(self):
+                pass
+
+        with patch.dict("os.environ", {
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_DATABASE_URL": self.database_url,
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+            "MJOBS_OUTPUT_DIR": str(self.root / "documents"),
+        }), patch("workers.tasks.PublicCompanyClient", FakePublicClient):
+            result = execute_operation(operation_id)
+
+        self.assertEqual(result["status"], "COMPLETED")
+        exact = self.client.get(f"{path}/{request_id}")
+        latest = self.client.get(path + "/latest")
+        self.assertEqual(exact.status_code, 200, exact.text)
+        self.assertEqual(latest.status_code, 200, latest.text)
+        self.assertEqual(exact.json()["analysis"]["status"], "REVIEW_REQUIRED")
+        self.assertEqual(exact.json()["analysis"]["reason"],
+                         "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(exact.json()["analysis"]["fields"], [{
+            "id": "custom-question", "name": "custom_question", "type": "text",
+            "required": True, "review_reason": "UNKNOWN_QUESTION",
+        }])
+        evidence = [queued.json(), result, exact.json(), latest.json()]
+        with self.store.engine.connect() as connection:
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one()
+            audit = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == "APPLICATION_FORM_REVIEW",
+                m.audit.c.payload["operation_id"].as_string() == operation_id,
+            )).mappings().one()["payload"]
+        evidence.extend((operation["params"], audit))
+
+        self.store.engine.dispose()
+        reopened = Store(self.database_url)
+        try:
+            with reopened.engine.connect() as connection:
+                persisted = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == self.application_id,
+                    m.audit.c.action == "APPLICATION_FORM_REVIEW",
+                    m.audit.c.payload["operation_id"].as_string() == operation_id,
+                )).mappings().one()["payload"]
+            self.assertEqual(persisted, audit)
+            evidence.append(persisted)
+        finally:
+            reopened.engine.dispose()
+
+        projected = str(evidence)
+        self.assertNotIn(question_text, projected)
+        self.assertNotIn(answer_value, projected)
+
     def test_provider_change_after_queue_fails_closed_before_public_fetch(self):
         application = self.store.application(self.application_id)
         with self.store.engine.begin() as connection:
