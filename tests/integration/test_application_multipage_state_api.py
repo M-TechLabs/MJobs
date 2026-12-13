@@ -238,6 +238,122 @@ class ApplicationMultipageStateApiTests(unittest.TestCase):
         self.assertEqual(second_readback.json(), second.json())
         self.assertNotEqual(first_readback.json()["progress"], second_readback.json()["progress"])
 
+    def test_reopened_review_is_stale_after_step_evidence_changes_and_profile_isolation(self):
+        initial_progress = {
+            "identity": {"full_name": "Synthetic Applicant"},
+            "experience": {"summary": "Original synthetic experience"},
+        }
+        initialized = self.client.post(self.url, json={
+            "request_id": "stale-review-initialize",
+            "action": "SAVE_PROGRESS",
+            "expected_version": 0,
+            "page_id": "identity",
+            "page_order": ["identity", "experience"],
+            "progress": initial_progress,
+        })
+        self.assertEqual(initialized.status_code, 200, initialized.text)
+
+        advanced = self.client.post(self.url, json={
+            "request_id": "stale-review-next",
+            "action": "NEXT",
+            "expected_version": 1,
+            "page_id": "identity",
+            "next_page_id": "experience",
+            "progress": initial_progress,
+        })
+        self.assertEqual(advanced.status_code, 200, advanced.text)
+        saved = self.client.post(self.url, json={
+            "request_id": "stale-review-save-experience",
+            "action": "SAVE_PROGRESS",
+            "expected_version": 2,
+            "page_id": "experience",
+            "progress": initial_progress,
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+
+        reviewed = self.client.post(self.url, json={
+            "request_id": "stale-review-review",
+            "action": "REVIEW",
+            "expected_version": 3,
+            "page_id": "experience",
+            "progress": initial_progress,
+        })
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        self.assertEqual(reviewed.json()["status"], "REVIEW")
+        self.assertEqual(reviewed.json()["version"], 4)
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(f"sqlite:///{self.database.as_posix()}")
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        self.client = self._client()
+
+        reopened = self.client.get(self.url)
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        self.assertEqual(reopened.json(), reviewed.json())
+
+        wrong_owner_url = self.url.replace("/profiles/fixture/", "/profiles/other/")
+        self.assertEqual(self.client.get(wrong_owner_url).status_code, 404)
+        foreign_write = self.client.post(wrong_owner_url, json={
+            "request_id": "foreign-profile-review-write",
+            "action": "SAVE_PROGRESS",
+            "expected_version": 4,
+            "page_id": "experience",
+            "progress": initial_progress,
+        })
+        self.assertEqual(foreign_write.status_code, 404, foreign_write.text)
+        self.assertEqual(self.client.get(self.url).json(), reviewed.json())
+
+        returned = self.client.post(self.url, json={
+            "request_id": "stale-review-return-to-experience",
+            "action": "PREVIOUS",
+            "expected_version": 4,
+            "page_id": "review",
+            "previous_page_id": "experience",
+            "progress": initial_progress,
+        })
+        self.assertEqual(returned.status_code, 200, returned.text)
+        changed_progress = {
+            "identity": {"full_name": "Synthetic Applicant"},
+            "experience": {"summary": "Updated synthetic experience"},
+        }
+        changed = self.client.post(self.url, json={
+            "request_id": "stale-review-change-evidence",
+            "action": "SAVE_PROGRESS",
+            "expected_version": 5,
+            "page_id": "experience",
+            "progress": changed_progress,
+        })
+        self.assertEqual(changed.status_code, 200, changed.text)
+
+        stale_review = self.client.post(self.url, json={
+            "request_id": "stale-review-after-evidence-change",
+            "action": "REVIEW",
+            "expected_version": 4,
+            "page_id": "experience",
+            "progress": initial_progress,
+        })
+        self.assertEqual(stale_review.status_code, 409, stale_review.text)
+        self.assertEqual(
+            stale_review.json(),
+            {"detail": {"code": "MULTIPAGE_VERSION_CONFLICT"}},
+        )
+        current = self.client.get(self.url).json()
+        self.assertEqual(current["status"], "IN_PROGRESS")
+        self.assertEqual(current["current_page_id"], "experience")
+        self.assertEqual(current["progress"], changed_progress)
+        self.assertEqual(current["version"], 6)
+
+        application = self.store.application(self.application_id)
+        self.assertEqual(application["state"], "PREPARED")
+        self.assertIsNone(application["confirmation"])
+        self.assertEqual(self.store.count("application_attempts"), 0)
+        self.assertFalse(any(
+            "submit" in row["action"].casefold() or "confirm" in row["action"].casefold()
+            for row in self._audit_snapshot()
+        ))
+
 
 if __name__ == "__main__":
     unittest.main()
