@@ -438,6 +438,28 @@ def _view_url(value):
         return None
 
 
+def _view_web_search_origin(value):
+    """Accept only the compact, canonical selected-site origin shape."""
+    if type(value) is not dict or set(value) != {"kind", "site"} or value.get("kind") != "WEB_SEARCH":
+        return None
+    site = value.get("site")
+    if type(site) is not str:
+        return None
+    try:
+        parsed = urlsplit(site)
+        if (parsed.scheme != "https" or parsed.username is not None or parsed.password is not None
+                or parsed.path or parsed.query or parsed.fragment or parsed.port not in (None, 443)
+                or not parsed.hostname):
+            return None
+        host = parsed.hostname.encode("idna").decode("ascii").casefold().rstrip(".")
+        from services.company_discovery.domains import normalize_domain
+        if site != f"https://{host}" or not normalize_domain(host):
+            return None
+        return {"kind": "WEB_SEARCH", "site": f"https://{host}"}
+    except (UnicodeError, ValueError):
+        return None
+
+
 def _view_event(row):
     payload = row["payload"] if isinstance(row["payload"], dict) else {}
     fields = ("company_source_id", "discovery_method", "provider", "tenant", "collection_strategy",
@@ -449,7 +471,7 @@ def _view_event(row):
             details[key] = value[:250]
         elif type(value) in (int, float) and math.isfinite(value):
             details[key] = value
-    for key in ("endpoint", "careers_url", "homepage_url", "search_result_url"):
+    for key in ("endpoint", "careers_url", "homepage_url"):
         if value := _view_url(payload.get(key)):
             details[key] = value
     return {"id": row["id"], "action": row["action"], "timestamp": row["timestamp"], "details": details}
@@ -803,9 +825,19 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
                 associated = bool(profile) and profile_company_ids is not None \
                     and source_row["company_id"] in profile_company_ids
                 origin_contexts.append((event, source_row, associated))
-            projected_event_rows.append((event["source_id"], event["id"], projected))
+            projected_event_rows.append((event["source_id"], event["id"], projected, event))
         origin_by_event = _project_discovered_origins(c, origin_contexts, profile_id)
-        for source_id, event_id, projected in projected_event_rows:
+        for source_id, event_id, projected, event in projected_event_rows:
+            source_row = rows_by_id.get(source_id)
+            if (event is not None and source_row is not None and profile
+                    and source_row["company_id"] in profile_company_ids
+                    and event["action"] == "COMPANY_SOURCE_DISCOVERED"
+                    and event["entity_id"] == source_row["company_id"]
+                    and isinstance(event["payload"], dict)
+                    and event["payload"].get("company_source_id") == source_row["id"]):
+                search_origin = _view_web_search_origin(event["payload"].get("web_search_origin"))
+                if search_origin is not None:
+                    projected["details"]["web_search_origin"] = search_origin
             if event_id in origin_by_event:
                 projected["details"]["discovered_from"] = origin_by_event[event_id]
             events.setdefault(source_id, []).append(projected)

@@ -519,6 +519,10 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
                 'COMPANY_SOURCE_DISCOVERED']))).mappings()), [])
 
     def test_worker_revalidates_resolves_persists_domain_then_enrolls_source(self):
+        from fastapi.testclient import TestClient
+
+        from apps.api.main import create_app
+
         outcome = self._execute()
         self.assertEqual(outcome['status'], 'COMPLETED', outcome)
         self.assertTrue(self.saw_unconfigured_source_before_first_fetch)
@@ -560,6 +564,61 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         self.assertEqual(source_audit['aggregator_receipt_sha256'], receipt['sha256'])
         self.assertTrue(any(job['company_id'] == self.request['company_id'] for job in jobs))
         self.assertEqual(snapshots[0]['raw'], self.raw_before)
+
+        # Prove the normal producer's persisted receipt survives reopen and is
+        # shown only through the profile-scoped mounted source view. Build one
+        # second viewer association and one source without a discovery receipt
+        # to keep mismatched and unlinked rows visibly honest.
+        origin_job = next(job for job in jobs if job['id'] == self.request['trigger_job_id'])
+        self.assertEqual(origin_job['company_id'], self.request['company_id'])
+        self.assertIsInstance(origin_job['requisition'], str)
+        from tests.integration.test_spine import PROFILE
+
+        # Keep this viewer independent from the server-issued V2 activation
+        # receipt owned by the worker profile under test.
+        other_profile = deepcopy(PROFILE)
+        other_profile['id'] = 'other-fixture'
+        self.case.store.save_profile(other_profile)
+        from services.audit_history import record_company_discovered
+        from services.company_discovery.sources import upsert_company_job_source
+
+        with self.case.store.engine.begin() as connection:
+            record_company_discovered(connection, 'other-fixture', self.request['company_id'])
+        unlinked_source = upsert_company_job_source(
+            self.case.store, company_id=self.request['company_id'], provider='rss',
+            tenant_identifier='unlinked-readback', feed_url='https://unlinked.example/jobs.rss',
+            collection_strategy='RSS', confidence=0.5,
+        )
+        requests_before_readback = (list(self.network), list(self.case.http_requests))
+        self.case.store.engine.dispose()
+        reopened = Store(self.case.url)
+        try:
+            with TestClient(create_app(
+                    reopened, 'http://127.0.0.1:1', self.output_dir,
+                    'redis://127.0.0.1:1/0', operation_mode='FIXTURE')) as client:
+                response = client.get('/company-sources/view', params={'profile_id': 'fixture'})
+                self.assertEqual(response.status_code, 200, response.text)
+                fixture_rows = response.json()['company_sources']
+                source_view = next(row for row in fixture_rows if row['id'] == greenhouse_source['id'])
+                source_event = next(event for event in source_view['provenance']['events']
+                    if event['action'] == 'COMPANY_SOURCE_DISCOVERED')
+                self.assertEqual(source_event['details']['discovered_from'], {
+                    'origin_label': 'Remotive', 'job_id': origin_job['requisition'],
+                })
+                unlinked_view = next(row for row in fixture_rows if row['id'] == unlinked_source['id'])
+                self.assertTrue(all('discovered_from' not in event['details']
+                                    for event in unlinked_view['provenance']['events']))
+
+                mismatched = client.get('/company-sources/view', params={'profile_id': 'other-fixture'})
+                self.assertEqual(mismatched.status_code, 200, mismatched.text)
+                mismatched_view = next(row for row in mismatched.json()['company_sources']
+                    if row['id'] == greenhouse_source['id'])
+                mismatched_event = next(event for event in mismatched_view['provenance']['events']
+                    if event['action'] == 'COMPANY_SOURCE_DISCOVERED')
+                self.assertNotIn('discovered_from', mismatched_event['details'])
+        finally:
+            reopened.engine.dispose()
+        self.assertEqual((self.network, self.case.http_requests), requests_before_readback)
 
     def test_aggregator_trigger_immediately_imports_employer_only_jobs_through_api_after_reopen(self):
         """The actual aggregator worker must import employer-only inventory on enrollment."""
