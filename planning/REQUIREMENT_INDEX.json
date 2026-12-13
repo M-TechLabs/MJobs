@@ -2482,7 +2482,7 @@
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-186",
@@ -3446,8 +3446,8 @@
     }
   ],
   "summary": {
-    "PARTIAL": 78,
-    "PASS": 262,
+    "PARTIAL": 77,
+    "PASS": 263,
     "NOT_RUN": 85
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."

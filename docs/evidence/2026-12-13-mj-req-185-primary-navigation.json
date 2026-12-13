@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-13T13:04:00Z",
+  "requirement_id": "MJ-REQ-185",
+  "issue": 186,
+  "result": "PASS",
+  "source_pr": 1326,
+  "tested": {
+    "revision": "8016dd4f75fdf7d232eed9697bd59d821b8d28c8",
+    "protected_revision": "8d4eccb9ea0ebc788fb4d27997195eceba0db36a",
+    "tree": "ab750ee7016be514ec4a7d184092ef43035f2e76",
+    "runs": [
+      {
+        "command": "npm --prefix apps/web test -- --run src/navigation.test.tsx src/navigation.diagnostics.test.tsx",
+        "tests": 8,
+        "subtests": 0,
+        "junit_sha256": "BDE8EBDFAAC4BBEB91475A7A803DD1F9563CB55661AAB5DD7D0D40F19BB27560"
+      },
+      {
+        "command": "python -m pytest -q tests/browser/test_company_discovery_activity.py::CompanyDiscoveryActivityBrowserTests::test_activity_is_visible_after_refresh_and_reload_and_is_profile_scoped",
+        "tests": 1,
+        "subtests": 14,
+        "junit_sha256": "5F981D59DCDA3B62EEF7232842D585B752E00DFF4E39A2EBFD1F8254EB570131"
+      }
+    ],
+    "source_sha256": {
+      "apps/web/package.json": "166300A587CFA203F77555146951B201DFC0700154586FF5C58F0E22084DAA5B",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "apps/web/src/error-management.tsx": "363E919BD14530B54580D60BE9F9EA0414DFF4AADACBC9A2EC114FFD56926F57",
+      "apps/web/src/navigation.tsx": "566503FEA307B18D39D127E5719E020DE1149E7E726DCA56502836058A83E021",
+      "apps/web/src/main.tsx": "E7C94C825DA5C03A44774CFFF15849D2CF718C4BD1F06A1587C5098F5A78A8B4",
+      "apps/web/src/navigation.test.tsx": "F81DC4A09899EA5CFF9291150C48BE36D0A22234868C7A7527EABB84D83275A9",
+      "apps/web/src/navigation.diagnostics.test.tsx": "9C971CAB93D9C54F37EB49075532D888B9EBC886B4956AD0B2EB7BDC0059EA25",
+      "tests/browser/test_company_discovery_activity.py": "912901E5BF4ECF0C82B513F0E303C0AC69FB4229C308320E6AEF7A9440BA718D"
+    },
+    "protected_tree": "eafcc79806964f550899042384826bb3559309ee",
+    "verified_non_executable_differences": [
+      "docs/PROGRESS_CARD.json",
+      "docs/PROGRESS_CARD.svg",
+      "docs/PROGRESS_DASHBOARD.md",
+      "docs/evidence/2026-12-13-mj-req-151-configurable-application-limits.json",
+      "planning/CAPABILITY_MATRIX.json",
+      "planning/IMPLEMENTATION_STATE.json",
+      "planning/PR_QUEUE.json",
+      "planning/REQUIREMENT_INDEX.json"
+    ]
+  },
+  "criteria": [
+    "All twelve primary destinations are operable via accessible controls at 390 by 844 and render the expected headings.",
+    "Declared targets have one visible matching anchor, including Automation and Diagnostics. Profile switching, stale-response protection and teardown are verified."
+  ],
+  "review": "Integrator reviewed connected test scope, exact source inputs, and strict provenance on the protected replay. The Automation anchor is on a separate route from the Sources heading.",
+  "scope": "Synthetic mounted application and pinned local assets. Cloud deployment and hosted checks were untested.",
+  "additional_verification": {
+    "web_tree": "f20cf61b70829e997602c76ff8da09c9f384cc9c",
+    "dist_manifest_sha256": "1B4C82941201B146D4370690314A26B326BAB8719AD4F67C3BDE6985B58D48A6",
+    "node_version": "24.24.0",
+    "node_sha256": "48D1892809AC34D21AED7B21B3FBF6D6A4273B34A6637215E02F2D8FCEFCB38E",
+    "earlier_red_junit_sha256": "B6B1B0A2588EABD2698235E98383BF039EC49536BE52963EBE856B125FE9AF7F",
+    "build": "Offline typecheck/build passed. Existing large-chunk advisory present."
+  }
+}

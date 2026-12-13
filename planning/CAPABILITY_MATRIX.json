@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T12:53:15Z",
+  "timestamp": "2026-12-13T13:04:00Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2410,11 +2410,12 @@
     },
     {
       "requirement_id": "MJ-REQ-185",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-09-30-user-testing.md"
+        "docs/evidence/2026-09-30-user-testing.md",
+        "docs/evidence/2026-12-13-mj-req-185-primary-navigation.json"
       ],
-      "note": "Scoped local user-testing behavior verified; broader source/UI/document/product clauses remain open",
+      "note": "Protected PR #1326 verifies all twelve primary destinations at narrow width. Eight Vitest checks, build/typecheck, and one mounted Chromium case plus 14 subtests passed.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
