@@ -1,0 +1,218 @@
+"""Shared bounded HTTP contract for public source adapters.
+
+One request-owning client supplies the same timeout, redirect, byte, retry and
+cancellation semantics to ordinary adapters without duplicating sockets,
+classification or rate admission. Source inputs (URLs, query terms, headers and
+bodies) are never logged or cached across requests. Provider-specific endpoints,
+payloads and health states stay in each adapter.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+
+import httpx
+
+from services.discovery.sources.errors import SourceError
+from services.discovery.sources.http_transport import SourceTransport
+from services.discovery.sources.retry_after import retry_after_seconds
+
+CANCELLATION_POLL_INTERVAL = 0.05
+MAX_BODY_BYTES = 5_000_000
+DEFAULT_USER_AGENT = "MJobs-Discovery/1.0"
+DEFAULT_ACCEPT = "application/json"
+_LOGGER = logging.getLogger("mjobs.source_http")
+_MAX_HEADER_VALUE_CHARS = 200
+
+
+def _trusted_header(value, code):
+    if (not isinstance(value, str) or not value or len(value) > _MAX_HEADER_VALUE_CHARS
+            or any(ord(character) < 32 or ord(character) == 127 for character in value)):
+        raise ValueError(code)
+    return value
+
+
+class SourceHttpClient:
+    """Bounded, cancellable JSON request client with no source-input logging."""
+
+    def __init__(self, *, check=None, transport=None, request_timeout=10, rate_limit=60,
+                 user_agent=DEFAULT_USER_AGENT, accept=DEFAULT_ACCEPT,
+                 max_body_bytes=MAX_BODY_BYTES,
+                 watcher_name="mjobs-source-http-cancellation", log_label="source"):
+        if type(request_timeout) is not int or not 2 <= request_timeout <= 60:
+            raise ValueError("SOURCE_INVALID_REQUEST_TIMEOUT")
+        if type(rate_limit) is not int or not 1 <= rate_limit <= 600:
+            raise ValueError("SOURCE_INVALID_RATE_LIMIT")
+        if type(max_body_bytes) is not int or not 1_000 <= max_body_bytes <= 20_000_000:
+            raise ValueError("SOURCE_INVALID_MAX_BODY_BYTES")
+        self.transport = transport
+        self.check = check or (lambda: None)
+        self.request_timeout = request_timeout
+        self.rate_limit = rate_limit
+        self.user_agent = _trusted_header(user_agent, "SOURCE_INVALID_USER_AGENT")
+        self.accept = _trusted_header(accept, "SOURCE_INVALID_ACCEPT")
+        self.max_body_bytes = max_body_bytes
+        # Trusted adapter constants only; never provider or operation input.
+        self.watcher_name = watcher_name
+        self.log_label = log_label
+        self._last_request = None
+        self._rate_lock = threading.Lock()
+
+    def _log(self, outcome, status=None, retry_seconds=None):
+        # Deliberately no URL, query, header, body, exception text or credential.
+        _LOGGER.debug("source_http label=%s outcome=%s status=%s retry_seconds=%s",
+                      self.log_label, outcome, status, retry_seconds)
+
+    def _wait_for_rate_limit(self, poll_interval=CANCELLATION_POLL_INTERVAL):
+        interval = 60.0 / self.rate_limit
+        with self._rate_lock:
+            now_mono = time.monotonic()
+            # Recheck actual admission time after every wake so overdue callers
+            # cannot consume expired reservations together and create a burst.
+            scheduled = (now_mono if self._last_request is None
+                         else max(now_mono, self._last_request + interval))
+            self._last_request = scheduled
+        wait = scheduled - time.monotonic()
+        while wait > 0:
+            self.check()
+            time.sleep(min(wait, poll_interval))
+            wait = scheduled - time.monotonic()
+        self.check()
+
+    def get_json(self, url, *, params=None, poll_interval=CANCELLATION_POLL_INTERVAL):
+        """Return one parsed JSON payload or a stable SourceError."""
+        return self._request_json("GET", url, params=params, poll_interval=poll_interval)
+
+    def _request_json(self, method, url, *, params, poll_interval):
+        self.check()
+        if self.transport is None:
+            self._wait_for_rate_limit(poll_interval)
+
+        remaining_budget = getattr(self.check, "remaining_seconds", None)
+        request_timeout = float(self.request_timeout)
+        if callable(remaining_budget):
+            request_timeout = min(request_timeout, remaining_budget())
+
+        transport = (self.transport if self.transport is not None
+                     else SourceTransport(self.check))
+        with httpx.Client(transport=transport, timeout=request_timeout,
+                          follow_redirects=False, trust_env=False,
+                          headers={"User-Agent": self.user_agent, "Accept": self.accept}) as client:
+            stop_watcher = threading.Event()
+            cancellation_errors = []
+            active_response = []
+
+            def interrupt_request():
+                # Close the client first so a blocked body read is woken before
+                # response cleanup can wait on that same stream.
+                try:
+                    client.close()
+                except Exception:
+                    pass
+                if active_response:
+                    try:
+                        active_response[0].close()
+                    except Exception:
+                        pass
+
+            def watch_cancellation():
+                while not stop_watcher.wait(poll_interval):
+                    try:
+                        self.check()
+                    except BaseException as error:
+                        cancellation_errors.append(error)
+                        interrupt_request()
+                        return
+
+            watcher = threading.Thread(target=watch_cancellation,
+                                       name=self.watcher_name, daemon=True)
+            watcher.start()
+            try:
+                try:
+                    with client.stream(method, url, params=params) as response:
+                        active_response.append(response)
+                        if response.is_redirect:
+                            self._log("SOURCE_REDIRECT_BLOCKED", response.status_code)
+                            raise SourceError("SOURCE_REDIRECT_BLOCKED")
+
+                        if response.status_code == 429:
+                            retry_seconds = retry_after_seconds(
+                                response.headers.get("retry-after"))
+                            self._log("SOURCE_RATE_LIMITED", 429, retry_seconds)
+                            raise SourceError("SOURCE_RATE_LIMITED",
+                                              retry_seconds=retry_seconds)
+
+                        if response.status_code >= 500:
+                            retry_seconds = retry_after_seconds(
+                                response.headers.get("retry-after"),
+                                default=300, minimum=300)
+                            self._log("SOURCE_SERVER_ERROR", response.status_code, retry_seconds)
+                            raise SourceError("SOURCE_SERVER_ERROR",
+                                              retry_seconds=retry_seconds)
+
+                        if response.status_code != 200:
+                            self._log("SOURCE_UNAVAILABLE", response.status_code, 300)
+                            raise SourceError("SOURCE_UNAVAILABLE", retry_seconds=300)
+
+                        content = bytearray()
+                        body_budget = max(5, min(120, self.request_timeout * 2))
+                        if callable(remaining_budget):
+                            body_budget = min(body_budget, remaining_budget())
+                        deadline = time.monotonic() + body_budget
+
+                        def enforce_body_deadline():
+                            if time.monotonic() >= deadline:
+                                self._log("SOURCE_TIME_LIMIT", response.status_code)
+                                try:
+                                    response.close()
+                                except Exception:
+                                    pass
+                                raise SourceError("SOURCE_TIME_LIMIT")
+
+                        # Check between every fragment: a slow-drip body must not
+                        # postpone cancellation or the absolute body deadline.
+                        for chunk in response.iter_bytes(chunk_size=None):
+                            enforce_body_deadline()
+                            self.check()
+                            enforce_body_deadline()
+                            content.extend(chunk)
+                            if len(content) > self.max_body_bytes:
+                                self._log("SOURCE_PAYLOAD_LIMIT", response.status_code)
+                                raise SourceError("SOURCE_PAYLOAD_LIMIT")
+                        enforce_body_deadline()
+                        self.check()
+                        if cancellation_errors:
+                            raise cancellation_errors[0]
+                        try:
+                            payload = json.loads(content)
+                        except Exception as exc:
+                            self._log("SOURCE_PAYLOAD_INVALID", response.status_code)
+                            raise SourceError("SOURCE_PAYLOAD_INVALID") from exc
+                except httpx.TimeoutException as exc:
+                    if cancellation_errors:
+                        raise cancellation_errors[0]
+                    self._log("SOURCE_TIMEOUT", retry_seconds=120)
+                    raise SourceError("SOURCE_TIMEOUT", retry_seconds=120) from exc
+                except httpx.HTTPError as exc:
+                    if cancellation_errors:
+                        raise cancellation_errors[0]
+                    self._log("SOURCE_NETWORK_ERROR", retry_seconds=120)
+                    raise SourceError("SOURCE_NETWORK_ERROR", retry_seconds=120) from exc
+            except BaseException:
+                if cancellation_errors:
+                    raise cancellation_errors[0]
+                raise
+            finally:
+                stop_watcher.set()
+                if watcher.is_alive():
+                    # Response/client cleanup may contend with an active body
+                    # read. Never let it extend worker cancellation by a full second.
+                    watcher.join(timeout=poll_interval)
+
+            if cancellation_errors:
+                raise cancellation_errors[0]
+            self.check()
+            self._log("ok", 200)
+            return payload
