@@ -15,6 +15,10 @@ from services.matching.skill_evidence import collect_positive_skill_evidence, EX
 
 
 _STRENGTH_WEIGHT = {"REQUIRED": 1.0, "PREFERRED": 0.5, "NICE_TO_HAVE": 0.25, "UNKNOWN": 0.25}
+LEGACY_SCORING_METHOD_VERSION = "weighted-skill-coverage-v0"
+SCORING_METHOD_VERSION = "preferred-denial-points-v1"
+PREFERRED_DENIAL_POINTS = 3.0
+PREFERRED_DENIAL_TOTAL_CAP = 8.0
 _CURRENCY_CODES = re.compile(r"\b(?:USD|CAD|AUD|NZD|EUR|GBP|JPY|CNY|INR|CHF|MXN|BRL|SEK|NOK|DKK|ZAR)\b", re.I)
 _SALARY_RANGE = re.compile(
     r"\$?\s*\d[\d,]*(?:\.\d+)?\s*(?P<low_scale>[kK])?\s*"
@@ -548,8 +552,68 @@ def _fit_factors(job, profile):
     return factors
 
 
-def build_explanation(job, profile):
+def apply_preferred_denial_penalty(job, profile, score, components, *, scope):
+    """Apply and record the bounded, explicit preferred-skill denial deduction."""
+    if scope not in {"ordinary", "selected_search"}:
+        raise ValueError("Unsupported matching score scope")
+    if score is not None and (
+        type(score) not in (int, float) or not isfinite(score) or not 0 <= score <= 100
+    ):
+        raise ValueError("Preferred denial baseline score must be between 0 and 100")
+    if not isinstance(components, dict):
+        raise ValueError("Preferred denial components must be an object")
+
+    evidence = collect_positive_skill_evidence(profile.get("facts"), {"skill"})
+    denied_ids = evidence["explicit_denial_ids"]
+    by_canonical_id = {}
+    requirements = components.get("requirements")
+    for row in requirements if isinstance(requirements, list) and score is not None else []:
+        if not isinstance(row, dict) or row.get("strength") != "PREFERRED":
+            continue
+        skill = row.get("skill")
+        if not isinstance(skill, str) or not skill.strip():
+            continue
+        canonical_id = canonical_skill_id(skill)
+        if canonical_id and canonical_id in denied_ids:
+            by_canonical_id.setdefault(canonical_id, skill_label(canonical_id))
+
+    remaining_cap = PREFERRED_DENIAL_TOTAL_CAP
+    remaining_score = float(score) if score is not None else 0.0
+    deductions = []
+    for canonical_id in sorted(by_canonical_id):
+        applied = round(min(
+            PREFERRED_DENIAL_POINTS, remaining_cap, remaining_score,
+        ), 2)
+        deductions.append({
+            "canonical_id": canonical_id,
+            "skill": by_canonical_id[canonical_id],
+            "evidence_reason": "EXPLICIT_APPROVED_DENIAL",
+            "requested_points": PREFERRED_DENIAL_POINTS,
+            "applied_points": applied,
+        })
+        remaining_cap = round(remaining_cap - applied, 2)
+        remaining_score = round(remaining_score - applied, 2)
+
+    applied_total = round(sum(row["applied_points"] for row in deductions), 2)
+    final_score = round(max(0.0, float(score) - applied_total), 2) if score is not None else None
+    return final_score, {
+        **components,
+        "scoring_method_version": SCORING_METHOD_VERSION,
+        "scoring_method_scope": scope,
+        "score_before_preferred_denial": score,
+        "preferred_skill_deductions": deductions,
+        "preferred_skill_deduction_points": applied_total,
+    }
+
+
+def build_explanation(
+    job, profile, *, scoring_method_version=LEGACY_SCORING_METHOD_VERSION,
+):
     """Score evidence coverage without turning unclassified mentions into requirements."""
+    if scoring_method_version not in {
+        LEGACY_SCORING_METHOD_VERSION, SCORING_METHOD_VERSION,
+    }:
+        raise ValueError("Unsupported matching scoring method version")
     attributes = job.get("attributes") or {}
     evidence_type = attributes.get("skill_evidence")
     required = _canonical_set(attributes.get("required_skills"))
@@ -617,22 +681,27 @@ def build_explanation(job, profile):
     method = ("structured_required_skills" if structured_full else
               "weighted_skill_evidence_coverage" if has_classified_skills or evidence_type not in {None, "description_mentions"} else
               "description_skill_mentions")
+    components = {
+        "method": method,
+        "skill_evidence_coverage": {
+            "covered_weight": round(weighted_covered, 2),
+            "possible_weight": round(weighted_total, 2),
+            "percentage": score,
+        },
+        "fit_factors": _fit_factors(job, profile),
+        "matched": matched,
+        "detected": skills,
+        "requirements": rows,
+        "limitation": "This score measures evidence coverage, not qualification. Description mentions remain UNKNOWN unless the source classifies them locally and unambiguously; no approved profile evidence does not prove the person lacks a skill.",
+    }
+    if scoring_method_version == SCORING_METHOD_VERSION:
+        score, components = apply_preferred_denial_penalty(
+            job, profile, score, components, scope="ordinary",
+        )
     return {
         "score": score,
         "missing": missing,
-        "components": {
-            "method": method,
-            "skill_evidence_coverage": {
-                "covered_weight": round(weighted_covered, 2),
-                "possible_weight": round(weighted_total, 2),
-                "percentage": score,
-            },
-            "fit_factors": _fit_factors(job, profile),
-            "matched": matched,
-            "detected": skills,
-            "requirements": rows,
-            "limitation": "This score measures evidence coverage, not qualification. Description mentions remain UNKNOWN unless the source classifies them locally and unambiguously; no approved profile evidence does not prove the person lacks a skill.",
-        },
+        "components": components,
     }
 
 
@@ -678,7 +747,13 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
         job_ids = []
         for job in _candidate_jobs(connection, candidate_job_ids):
             check()
-            explanation = build_explanation(job, profile)
+            explanation = build_explanation(
+                job, profile,
+                scoring_method_version=(
+                    LEGACY_SCORING_METHOD_VERSION
+                    if scoring_criteria is not None else SCORING_METHOD_VERSION
+                ),
+            )
             baseline_score = explanation["score"]
             has_numeric_baseline = (type(baseline_score) in (int, float)
                                     and isfinite(baseline_score))
@@ -690,9 +765,13 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
                     job, {"score": baseline_score}, scoring_criteria,
                     candidate_profile=profile,
                 )
-                explanation["score"] = composed["score"]
+                final_score, versioned_components = apply_preferred_denial_penalty(
+                    job, profile, composed["score"], explanation["components"],
+                    scope="selected_search",
+                )
+                explanation["score"] = final_score
                 explanation["components"] = {
-                    **explanation["components"],
+                    **versioned_components,
                     "scoring_profile": composed["scoring_profile"],
                     "scoring_contributions": composed["scoring_contributions"],
                 }
