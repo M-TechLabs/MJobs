@@ -23,6 +23,7 @@ export type PreviewConfidenceDocument = {
   version: number;
   application_id?: string;
   profile_id?: string;
+  profile_version?: string;
   preview_text?: string | null;
   preview_error?: string | null;
   avoid_list_error?: string | null;
@@ -44,6 +45,7 @@ export type PreviewConfidenceApplication = {
   id: string;
   profile_id: string;
   job_id: string;
+  state: string;
   profile_version: string;
   document_version: number;
   route_id?: string;
@@ -78,6 +80,11 @@ export type PreviewConfidence = {
 const CALIBRATED_NOTE =
   'No calibrated automation-confidence score is produced or saved; this is reviewed-input evidence only.';
 
+// Documents only exist after preparation, and these states are the established
+// prepared states a review binding can be shown from. Any other state leaves the
+// prepared binding unproven, so it must never read as COMPLETE.
+const PREPARED_STATES = new Set(['PREPARED', 'DRY_RUN_COMPLETE', 'READY_TO_SUBMIT']);
+
 function newest(documents: PreviewConfidenceDocument[], kind: string) {
   return documents
     .filter(document => document.kind === kind)
@@ -94,7 +101,9 @@ function hasText(value: string | null | undefined): value is string {
  * Precedence is fixed so noncurrent or failed evidence can never read as
  * COMPLETE: profile isolation, then confirmed validation failures (BLOCKED),
  * then noncurrent revisions (STALE), then missing evidence (UNKNOWN), and only
- * then COMPLETE.
+ * then COMPLETE. A positive state also requires an established prepared
+ * application state and a settled PLANNED route binding; ambiguous, unresolved
+ * or merely candidate preparation states never read as COMPLETE.
  */
 export function derivePreviewConfidence(input: {
   application: PreviewConfidenceApplication;
@@ -134,6 +143,14 @@ export function derivePreviewConfidence(input: {
   const blocked: PreviewConfidenceEvidence[] = [];
   const stale: PreviewConfidenceEvidence[] = [];
   const absent: PreviewConfidenceEvidence[] = [];
+
+  if (!PREPARED_STATES.has(application.state)) {
+    absent.push({
+      code: 'PREPARATION_STATE_NOT_ESTABLISHED',
+      status: 'ABSENT',
+      detail: `Current application state ${application.state || 'UNKNOWN'} is not an established prepared state.`,
+    });
+  }
 
   if (preflight) {
     if (preflight.result === 'FAIL') {
@@ -195,6 +212,21 @@ export function derivePreviewConfidence(input: {
   }
 
   if (resume) {
+    if (resume.application_id !== undefined && resume.application_id !== application.id) {
+      blocked.push({
+        code: 'DOCUMENT_APPLICATION_MISMATCH',
+        status: 'FAIL',
+        detail: 'Saved resume belongs to a different application.',
+      });
+    }
+    if (resume.profile_version !== undefined
+        && resume.profile_version !== application.profile_version) {
+      stale.push({
+        code: 'DOCUMENT_PROFILE_REVISION_MISMATCH',
+        status: 'STALE',
+        detail: 'Saved resume profile revision differs from the selected application.',
+      });
+    }
     if (resume.version !== application.document_version) {
       stale.push({
         code: 'RESUME_REVISION_NONCURRENT',
@@ -239,6 +271,22 @@ export function derivePreviewConfidence(input: {
   }
 
   if (coverLetter) {
+    if (coverLetter.application_id !== undefined
+        && coverLetter.application_id !== application.id) {
+      blocked.push({
+        code: 'DOCUMENT_APPLICATION_MISMATCH',
+        status: 'FAIL',
+        detail: 'Saved cover letter belongs to a different application.',
+      });
+    }
+    if (coverLetter.profile_version !== undefined
+        && coverLetter.profile_version !== application.profile_version) {
+      stale.push({
+        code: 'DOCUMENT_PROFILE_REVISION_MISMATCH',
+        status: 'STALE',
+        detail: 'Saved cover letter profile revision differs from the selected application.',
+      });
+    }
     if (coverLetter.version !== application.document_version) {
       stale.push({
         code: 'COVER_LETTER_REVISION_NONCURRENT',
@@ -293,6 +341,32 @@ export function derivePreviewConfidence(input: {
       code: 'ROUTE_CHOICE_ABSENT',
       status: 'ABSENT',
       detail: 'No saved route choice matches the selected application route.',
+    });
+  } else if (routeChoice.state === 'PREPARATION_AMBIGUOUS') {
+    // Multiple direct-employer candidates mean the prepared route binding is
+    // ambiguous, so the preview cannot be complete.
+    blocked.push({
+      code: 'ROUTE_BINDING_AMBIGUOUS',
+      status: 'FAIL',
+      detail: 'Saved route preparation is ambiguous between multiple candidates.',
+    });
+  } else if (routeChoice.state === 'PREPARATION_UNRESOLVED') {
+    blocked.push({
+      code: 'ROUTE_BINDING_UNRESOLVED',
+      status: 'FAIL',
+      detail: 'Saved route preparation could not resolve a direct application route.',
+    });
+  } else if (routeChoice.state === 'PREPARATION_ATS_CANDIDATE_FOUND') {
+    blocked.push({
+      code: 'ROUTE_BINDING_UNCONFIRMED',
+      status: 'FAIL',
+      detail: 'Saved route preparation found only an unconfirmed ATS candidate.',
+    });
+  } else if (routeChoice.state !== 'PLANNED') {
+    absent.push({
+      code: 'ROUTE_BINDING_UNRECOGNIZED',
+      status: 'ABSENT',
+      detail: 'Saved route choice is not a recognized settled preparation binding.',
     });
   }
 
@@ -361,7 +435,7 @@ export function derivePreviewConfidence(input: {
       {
         code: 'ROUTE',
         status: 'PASS',
-        detail: `Route choice ${routeChoice?.requested_mode ?? 'DEFAULT'} (${routeChoice?.state ?? 'UNKNOWN'}) matches the selected application route.`,
+        detail: `Route choice ${routeChoice?.requested_mode ?? 'DEFAULT'} is a settled PLANNED binding for the selected application route.`,
       },
       {
         code: 'RESUME',
@@ -423,8 +497,8 @@ export function ApplicationPreviewConfidence({
         <p>{confidence.reasons[0]}</p>
         {confidence.evidence.length > 0 && (
           <ul aria-label="Automation confidence evidence">
-            {confidence.evidence.map(item => (
-              <li key={item.code}>
+            {confidence.evidence.map((item, index) => (
+              <li key={`${item.code}-${index}`}>
                 {item.code} · {item.status} — {item.detail}
               </li>
             ))}

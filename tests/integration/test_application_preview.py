@@ -111,7 +111,7 @@ class ApplicationPreviewIntegrationTests(unittest.TestCase):
         self.assertEqual(other_application.json()["detail"], "Entity not found")
         self.assertEqual(other_documents.status_code, 404)
         # No calibrated application-automation confidence is persisted anywhere, so
-        # the review screen must keep reporting UNKNOWN instead of inventing a score.
+        # the review reports reviewed-input evidence only and never invents a score.
         self.assertNotIn("automation_confidence", readback)
         self.assertEqual(self.store.application(application_id), state_before)
         self.assertEqual(self.store.count("documents"), documents_before)

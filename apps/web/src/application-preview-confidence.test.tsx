@@ -18,6 +18,7 @@ const completeApplication: PreviewConfidenceApplication = {
   id: applicationId,
   profile_id: profileId,
   job_id: 'job-fixture',
+  state: 'PREPARED',
   profile_version: profileVersion,
   document_version: 1,
   route_id: 'route-fixture',
@@ -166,6 +167,101 @@ describe('application preview reviewed-input confidence', () => {
     expect(text).toContain('Saved evidence is not current for the selected profile, document or route revision.');
     expect(text).not.toContain('COMPLETE');
     expect(text).toContain('Question preflight: PASS (not current)');
+  });
+
+  it('never reads an ambiguous preparation route binding as COMPLETE', async () => {
+    const ambiguous = structuredClone(completeApplication);
+    ambiguous.route_choices = [{...ambiguous.route_choices![0], state: 'PREPARATION_AMBIGUOUS'}];
+
+    const confidence = derivePreviewConfidence({
+      application: ambiguous,
+      documents: completeDocuments,
+      answerExportText: completeAnswerExport,
+      expectedProfileId: profileId,
+    });
+    expect(confidence.state).toBe('BLOCKED');
+    expect(confidence.evidence.map(item => item.code)).toContain('ROUTE_BINDING_AMBIGUOUS');
+
+    const text = (await renderConfidence(ambiguous, completeDocuments, completeAnswerExport)).textContent ?? '';
+    expect(text).toContain('BLOCKED');
+    expect(text).toContain('ROUTE_BINDING_AMBIGUOUS');
+    expect(text).not.toContain('COMPLETE');
+  });
+
+  it('never reads an unresolved preparation route binding as COMPLETE', async () => {
+    const unresolved = structuredClone(completeApplication);
+    unresolved.route_choices = [{...unresolved.route_choices![0], state: 'PREPARATION_UNRESOLVED'}];
+
+    const confidence = derivePreviewConfidence({
+      application: unresolved,
+      documents: completeDocuments,
+      answerExportText: completeAnswerExport,
+      expectedProfileId: profileId,
+    });
+    expect(confidence.state).toBe('BLOCKED');
+    expect(confidence.evidence.map(item => item.code)).toContain('ROUTE_BINDING_UNRESOLVED');
+
+    const text = (await renderConfidence(unresolved, completeDocuments, completeAnswerExport)).textContent ?? '';
+    expect(text).toContain('BLOCKED');
+    expect(text).toContain('ROUTE_BINDING_UNRESOLVED');
+    expect(text).not.toContain('COMPLETE');
+  });
+
+  it('does not read an unconfirmed ATS candidate route binding as COMPLETE', async () => {
+    const candidate = structuredClone(completeApplication);
+    candidate.route_choices = [{...candidate.route_choices![0], state: 'PREPARATION_ATS_CANDIDATE_FOUND'}];
+
+    const confidence = derivePreviewConfidence({
+      application: candidate,
+      documents: completeDocuments,
+      answerExportText: completeAnswerExport,
+      expectedProfileId: profileId,
+    });
+    expect(confidence.state).toBe('BLOCKED');
+    expect(confidence.evidence.map(item => item.code)).toContain('ROUTE_BINDING_UNCONFIRMED');
+  });
+
+  it('never reads a non-prepared application state as COMPLETE', async () => {
+    const draft = {...structuredClone(completeApplication), state: 'DRAFT'};
+
+    const confidence = derivePreviewConfidence({
+      application: draft,
+      documents: completeDocuments,
+      answerExportText: completeAnswerExport,
+      expectedProfileId: profileId,
+    });
+    expect(confidence.state).toBe('UNKNOWN');
+    expect(confidence.evidence.map(item => item.code)).toContain('PREPARATION_STATE_NOT_ESTABLISHED');
+  });
+
+  it('requires scoped document binding and profile revision agreement', async () => {
+    const otherApplication = [
+      {...completeDocuments[0], application_id: 'other-application'},
+      completeDocuments[1],
+      completeDocuments[2],
+    ];
+    const mismatchedApplication = derivePreviewConfidence({
+      application: completeApplication,
+      documents: otherApplication,
+      answerExportText: completeAnswerExport,
+      expectedProfileId: profileId,
+    });
+    expect(mismatchedApplication.state).toBe('BLOCKED');
+    expect(mismatchedApplication.evidence.map(item => item.code)).toContain('DOCUMENT_APPLICATION_MISMATCH');
+
+    const staleRevision = [
+      {...completeDocuments[0], profile_version: 'b'.repeat(64)},
+      completeDocuments[1],
+      completeDocuments[2],
+    ];
+    const staleRevisionConfidence = derivePreviewConfidence({
+      application: completeApplication,
+      documents: staleRevision,
+      answerExportText: completeAnswerExport,
+      expectedProfileId: profileId,
+    });
+    expect(staleRevisionConfidence.state).toBe('STALE');
+    expect(staleRevisionConfidence.evidence.map(item => item.code)).toContain('DOCUMENT_PROFILE_REVISION_MISMATCH');
   });
 
   it('refuses cross-profile evidence before reading any factor', async () => {
