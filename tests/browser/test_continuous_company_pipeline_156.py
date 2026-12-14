@@ -657,10 +657,49 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
             company_source_expectation = None
 
         self.assertEqual(self.store.count("companies"), 1)
-        self.assertEqual(self.store.count("company_job_sources"), 1)
+        self.assertEqual(
+            self.store.count("company_job_sources"), 2 if aggregator_origin else 1
+        )
         self.assertEqual(self.store.count("company_ats_tenants"), 1)
         self.assertEqual(self.store.count("canonical_jobs"), expected_jobs)
         self.assertEqual(self.store.count("job_postings"), expected_postings)
+        if aggregator_origin:
+            with self.store.engine.connect() as connection:
+                persisted_sources = [
+                    dict(row)
+                    for row in connection.execute(
+                        select(m.company_sources).where(
+                            m.company_sources.c.company_id
+                            == discovery_queued["company_id"]
+                        )
+                    ).mappings()
+                ]
+            self.assertEqual(
+                {
+                    (row["provider"], row["tenant"], row["endpoint"])
+                    for row in persisted_sources
+                },
+                {
+                    ("remotive", "default", REMOTIVE_API_URL),
+                    (
+                        "greenhouse",
+                        "acme",
+                        seeded_source["quality"]["source_endpoint"],
+                    ),
+                },
+            )
+            self.assertEqual(
+                {row["id"] for row in persisted_sources},
+                {request_row["company_source_id"], seeded_source["id"]},
+            )
+            self.assertEqual(
+                [
+                    row
+                    for row in persisted_sources
+                    if row["id"] == seeded_source["id"]
+                ],
+                [row for row in persisted_sources if row["provider"] == "greenhouse"],
+            )
 
         if not aggregator_origin:
             self.job = next(
@@ -677,8 +716,36 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         )
         navigate_to_tab(self.page, "Sources")
         sources_view = self._api_json("/company-sources/view?profile_id=fixture")
-        self.assertEqual(len(sources_view["company_sources"]), 1)
-        company_source = sources_view["company_sources"][0]
+        if aggregator_origin:
+            self.assertEqual(len(sources_view["company_sources"]), 2)
+            native_sources = [
+                row for row in sources_view["company_sources"]
+                if row["id"] == seeded_source["id"]
+                and row["company_id"] == discovery_queued["company_id"]
+            ]
+            self.assertEqual(len(native_sources), 1)
+            self.assertEqual(
+                {
+                    (row["provider"], row["tenant"], row["quality"]["source_endpoint"])
+                    for row in sources_view["company_sources"]
+                },
+                {
+                    ("remotive", "default", REMOTIVE_API_URL),
+                    (
+                        "greenhouse",
+                        "acme",
+                        seeded_source["quality"]["source_endpoint"],
+                    ),
+                },
+            )
+            self.assertEqual(
+                {row["id"] for row in sources_view["company_sources"]},
+                {request_row["company_source_id"], seeded_source["id"]},
+            )
+            company_source = native_sources[0]
+        else:
+            self.assertEqual(len(sources_view["company_sources"]), 1)
+            company_source = sources_view["company_sources"][0]
         self.assertEqual(company_source["company_id"], discovery_queued["company_id"])
         self.assertEqual(company_source["company_name"], "Example Systems Inc.")
         self.assertEqual(
@@ -972,7 +1039,10 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
                 self.assertEqual(lineage["trigger_job_id"], persisted["job_id"])
                 self.assertEqual(
                     {row["source"] for row in linked_postings},
-                    {"remotive", company_source["endpoint"]},
+                    {
+                        REMOTIVE_API_URL,
+                        company_source["quality"]["source_endpoint"],
+                    },
                 )
             history = read_attempt_history(reopened, "fixture", self.app_id)
             self.assertFalse(history["external_submission_enabled"])
@@ -1061,7 +1131,13 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         self.assertEqual(listed_app["pipeline_status"], "APPLIED")
         self.assertEqual(listed_app["pipeline_attribution"], "USER_REPORTED")
         updated_sources = self._api_json("/company-sources/view?profile_id=fixture")
-        self.assertEqual(updated_sources["company_sources"][0]["applications"], 1)
+        updated_native_sources = [
+            row for row in updated_sources["company_sources"]
+            if row["id"] == company_source["id"]
+            and row["company_id"] == discovery_queued["company_id"]
+        ]
+        self.assertEqual(len(updated_native_sources), 1)
+        self.assertEqual(updated_native_sources[0]["applications"], 1)
 
         # 6. Analytics UI & API linkage, bounded to persisted fixture evidence.
         navigate_to_tab(self.page, "Analytics")
