@@ -1,6 +1,11 @@
 """The local verifier must not report incomplete runtime evidence as PASS."""
+from contextlib import redirect_stdout
+import io
+import json
 import unittest
+from unittest import mock
 
+from cli import verify_readiness
 from cli.verify_readiness import evaluate_readiness, validate_timeout
 
 
@@ -113,6 +118,31 @@ class CliReadinessTests(unittest.TestCase):
 
         self.assertFalse(result["ready"])
         self.assertEqual(result["checks"]["PostgreSQL reachable"], "NOT_RUN")
+
+    def test_synthetic_failure_report_is_json_serializable_and_exits_nonzero(self):
+        checks = {
+            "configuration": True,
+            "schema": True,
+            "database": True,
+            "queue": True,
+            "worker": False,
+            "workers": {
+                "mjobs-application": True,
+                "mjobs-discovery": True,
+                "mjobs-document": True,
+            },
+        }
+        result = evaluate_readiness({"status": "ready", "checks": checks})
+
+        self.assertFalse(result["ready"])
+        self.assertEqual(json.loads(json.dumps(result)), result)
+        with mock.patch.object(verify_readiness, "collect_readiness", return_value=result), \
+                redirect_stdout(io.StringIO()) as output:
+            status = verify_readiness.run("http://127.0.0.1:1")
+
+        self.assertEqual(status, 1)
+        self.assertIn("[NOT_RUN] Scheduler healthy", output.getvalue())
+        self.assertIn("[NOT_RUN] Company discovery worker", output.getvalue())
 
 
 if __name__ == "__main__":
