@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T10:19:43Z",
+  "requirement_id": "MJ-REQ-296",
+  "issue": 297,
+  "result": "PASS",
+  "tested": {
+    "revision": "32933a641654d49d9aefae9ffd5a1740a77b40ec",
+    "tree": "b2da9f2b6d872bc7bd96d1d7c702cb89e9f76aa6",
+    "runtime": "Windows, Python 3.12, SQLite fixtures and pinned Chromium 1243",
+    "source_sha256": {
+      "services/company_discovery/flywheel.py": "dd7200a626503245d2dcc0f6c4de62f9662172ef98f759061a884243302eef02",
+      "services/company_discovery/monitoring.py": "00f0cc8894c0463382a0e33a4485c3370b23703761bb90b04b105928492db73a",
+      "services/company_discovery/endpoints.py": "5cee0baf52997bc696d72c33775e37495b683ea38a4d7979efb5ded7c2eb1c37",
+      "services/ats_detection/detector.py": "24e466b92eae0f799db89131aba856f7894b0d6a8f24507d67282b6486debb49",
+      "services/discovery/sources/browser.py": "e45bde916bbc5e4767e6ef6e71110389ec7a2e78f5f0d02f1dde443b3c810b00",
+      "services/discovery/sources/collect.py": "c3f81a61584464bcd843feda96f7472ebd920bba5ebea63f3cd0dc3697216638",
+      "services/discovery/sources/registry.py": "3ab243bae5cb8c30596345b8ad96375ed4616f9b3289ba3659c7630f2048a529",
+      "workers/operations.py": "5a83d44be2549a2cb45ba7c5c62a1208f642b14443e5af25fcc022007b35ea4c",
+      "workers/tasks.py": "80df2d6f61aa5d6e37f34c084a0c1a7e1df5848dedafd30409f64b16b0e9df08",
+      "tests/integration/test_source_ats_failure_continuity.py": "280aa4d4ecbbefb5dcef67b0bd5ec8efd878ee3a0ed6ed19f6dada1a2a46fdb2",
+      "tests/integration/test_monitored_source_replacement_297.py": "eafcdaa29d92abdcd52bd3e37510d82726327045317f336d946437fad15ac326",
+      "tests/integration/test_mj_req_018_strategy_precedence.py": "df29797450fbeb963b19ccfaa6de492a40c661cb33764fe427c58733f659a776",
+      "tests/integration/test_company_source_monitoring.py": "d7c410f25847bbfbd49ffef52593f0e485cd573a87715405c32db43f8404ad75",
+      "tests/unit/test_ats_detection.py": "e0c535dff25eb551369d46c2f5c88cf41db51a6ce76d1de95a588309935f3196",
+      "tests/unit/test_browser_semantic_fallback.py": "94c882c790fa9faf22326a8a343aca6a830c386c2ab10cfe0eea7a03ac4862a5",
+      "tests/browser/test_agent_browser_run_budget_403.py": "00298b7ec135fd8678a238ef1ddaf316485e8f3163c58e26bae7911bf8abfb3e"
+    },
+    "runs": [
+      {
+        "kind": "deterministic source investigation, monitored continuity and adapter precedence",
+        "command": "python -B <local loopback guard> -p no:cacheprovider -q -ra --tb=short -o faulthandler_timeout=55 --junitxml=<private> <selectors>",
+        "selectors": [
+          "tests/integration/test_source_ats_failure_continuity.py",
+          "tests/integration/test_monitored_source_replacement_297.py",
+          "tests/integration/test_mj_req_018_strategy_precedence.py",
+          "tests/integration/test_company_source_monitoring.py::CompanySourceMonitoringTests::test_changed_career_feed_queues_rediscovery_without_import_or_retarget",
+          "tests/integration/test_company_source_monitoring.py::CompanySourceMonitoringTests::test_repeated_parser_failures_preserve_source_configuration_and_history_after_reopen",
+          "tests/unit/test_ats_detection.py",
+          "tests/unit/test_browser_semantic_fallback.py"
+        ],
+        "tests": 62,
+        "subtests": 90,
+        "junit_cases": 152,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "junit_sha256": "9677B22951DACDE42202D16019275FB00033DDBE019BC03091B4D62982BD0FAD",
+        "non_loopback_python_network_attempts": 0
+      },
+      {
+        "kind": "guarded default-registry Chromium collection",
+        "environment": {
+          "MJOBS_BROWSER_BUDGET_403_LIVE": "1",
+          "MJOBS_OPERATION_MODE": "FIXTURE"
+        },
+        "command": "python -B <local loopback guard> -p no:cacheprovider -q -ra --tb=short -o faulthandler_timeout=55 --junitxml=<private> tests/browser/test_agent_browser_run_budget_403.py::BrowserBudgetQueuedOperationTests::test_opt_in_real_playwright_default_registry_loopback_discovery",
+        "selectors": [
+          "tests/browser/test_agent_browser_run_budget_403.py::BrowserBudgetQueuedOperationTests::test_opt_in_real_playwright_default_registry_loopback_discovery"
+        ],
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "junit_sha256": "62309D1F80B7F2B228213A88207BCB91A0CB8B81B0A7FE596A61000CB6ADF756",
+        "non_loopback_python_network_attempts": 0
+      }
+    ],
+    "guard": {
+      "admitted_at_utc": "2026-12-14T10:16:09.4139725Z",
+      "cpu_samples": 10,
+      "mean_cpu_percent": 35.22,
+      "free_memory_gib": 22.05,
+      "other_owned_workloads": 0,
+      "local_loopback_guard_sha256": "42CBF7D57E1F20F9786B1178C5543CADB0102A5064692CD0BF083355C5E47641",
+      "owned_runtime_remaining": 0
+    }
+  },
+  "criteria": [
+    "The ordinary company discovery path selects a verified Greenhouse or Lever public API ahead of advertised feeds. Public JSON and Atom precedence and clean fallback are exercised separately.",
+    "An advertised malformed feed falls back to a supported endpoint and retains failure evidence. The HTML-to-JSON migration follows the reviewed source replacement path.",
+    "Structured HTML and semantic markup derive exact source-linked posting evidence, with grouped ATS signals and ambiguity handled by the detector.",
+    "The default Chromium collector imports both supported structured variants and withholds incomplete inventories and denied destinations through its ordinary queued operation.",
+    "An unavailable or conflicting replacement preserves the configured source and prior jobs, records review required, and allows a healthy sibling to continue after reopen."
+  ],
+  "historical_protected_evidence": {
+    "microdata_pr": 1470,
+    "microdata_head": "f35d8f7350a3b8b5c81edf71e488263ba2b383cb",
+    "microdata_merge": "14f1c99d337262cc6841dc27365dc027af9e28bd",
+    "continuity_prs": [
+      1233,
+      1362,
+      1382
+    ]
+  },
+  "scope": "The literal source/ATS investigation and failure-continuity rule is verified for ordinary supported local routes. Live providers, hosted checks, deployment and full release remain unverified."
+}

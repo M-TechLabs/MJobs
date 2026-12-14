@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T10:37:48Z",
+  "requirement_id": "MJ-REQ-008",
+  "issue": 9,
+  "result": "PARTIAL",
+  "source_revision": "32933a641654d49d9aefae9ffd5a1740a77b40ec",
+  "progress_source_sha256": "877751270AE528E0E48B2E014741846ED6E2C8F726D70285E25D1FE98A1EF593",
+  "interruption": {
+    "boundary": "The first Codex child published and validated one durable checkpoint, then remained in an active turn. Coordination interrupted that exact owned turn using the native agent interrupt control. The previous status was running.",
+    "command": "python -B -m tools.verification.progress record --entry checkpoint-entry.json",
+    "exit": 0,
+    "canonical_before_interruption_sha256": "A44049D3D2E029996067BD7E575908DF4D66CA5E79C79E483868B800623EF427",
+    "derived_before_interruption_sha256": "78CDE4DB58B1CEFD3A7EDB2952F3873FD495186F230A5F5DBF656B52659F3CDA",
+    "milestone_id": "MJ008-CODEX-CHECKPOINT"
+  },
+  "fresh_resume": {
+    "context": "A different Codex child started without the preceding turn history. It recovered the outstanding validation from the canonical journal and linked synthetic evidence.",
+    "commands": [
+      {
+        "command": "python -B -m tools.verification.progress resume",
+        "exit": 0
+      },
+      {
+        "command": "python -B -m tools.verification.progress record --entry outputs/mj008-codex-resumed-entry.json",
+        "exit": 0
+      },
+      {
+        "command": "python -B -m tools.verification.progress validate",
+        "exit": 0
+      },
+      {
+        "command": "python -B -m tools.verification.progress resume",
+        "exit": 0
+      }
+    ],
+    "pending_input_sha256": "451B132D474987BC476798AA6F799C9EC7DE555D647F607876273AF67405623F",
+    "successor_evidence_sha256": "A0B9B12A0F451C956AF04E7C1F237021AB5FA75EF0A7C13891F9EFF88412A548",
+    "canonical_sha256": "1D12366D19C5679789118226477114A4B3A85F88553FF93504B8FF00A8F7E163",
+    "derived_sha256": "79A37D2D5B75DEF0885A0EEEFBB3593249CAEBE2D8D26569D85E724E4F4AB594",
+    "final_milestones": [
+      "MJ008-CODEX-CHECKPOINT",
+      "MJ008-CODEX-RESUMED"
+    ],
+    "verified": "The pending artifact checksum matched. The initial checkpoint object was unchanged and the derived journal matched the successor recorded once in the canonical journal.",
+    "diagnostics": "Two PowerShell helper invocations failed at parsing or display and were corrected. The recorded progress CLI invocations and the final journal audit passed."
+  },
+  "scope": "Actual interruption of one owned Codex turn after durable checkpoint publication, then fresh local resume of an isolated synthetic task. Physical host restart, live providers and full release remain unverified."
+}

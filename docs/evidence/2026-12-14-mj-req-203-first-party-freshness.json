@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T12:29:56Z",
+  "requirement_id": "MJ-REQ-203",
+  "issue": 204,
+  "result": "PASS",
+  "scope": "The three literal freshness metrics from durable synthetic source observations and normal mounted Jobs API readback.",
+  "tested": {
+    "revision": "e3b42033c3a58a2f110182ae87ea8f0f181add2c",
+    "tree": "c48dc75f9b18b2200ad22340bcf80ddb751520a2",
+    "protected_base": "1bfd8d5930e714bb2e0a5005c37956bc7e5b9ee1",
+    "runtime": "Windows Python 3.12.10, temporary SQLite, local FastAPI TestClient",
+    "pytest_options": [
+      "-p",
+      "no:cacheprovider",
+      "-q",
+      "-ra",
+      "--tb=short",
+      "-o",
+      "faulthandler_timeout=65"
+    ],
+    "selectors": [
+      "tests/integration/test_source_freshness_api_204.py::test_source_freshness_metrics_survive_reopen_and_normal_jobs_api_readback",
+      "tests/integration/test_source_value_resolution.py::SourceValueResolutionTests::test_freshness_survives_winner_change_and_repeated_source_observations",
+      "tests/integration/test_source_value_resolution.py::SourceValueResolutionTests::test_later_domain_verification_does_not_reclassify_an_earlier_observation",
+      "tests/integration/test_source_value_resolution.py::SourceValueResolutionTests::test_legacy_freshness_fields_are_unknown_without_derived_provenance",
+      "tests/integration/test_source_value_resolution.py::SourceValueResolutionTests::test_freshness_comparison_uses_utc_instants_for_mixed_offsets",
+      "tests/integration/test_first_party_only_discovery.py::test_employer_only_jobs_survive_reopen_and_repeat_without_duplicating_aggregator_job"
+    ],
+    "tests": 6,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "junit_sha256": "5DD21A4EFCEA54EB7DFF662157689FA85CB4FF399054528BECFAE9EBC73444D0",
+    "source_sha256": {
+      "apps/api/main.py": "8AC1923D667092C479984915C0A7696F9FDE10FB9243323FA2E174706472EEBB",
+      "packages/persistence/store.py": "BA261F8EFE0138707DBF32CA512C2A6FBCEB82AC3AC7D1251E101ADEF0C0F689",
+      "services/company_discovery/domains.py": "92938671914F3AFF2E8D1CAE1C4C6D4D942001D73E968295835FE1D78BB58226",
+      "services/discovery/company_feed.py": "BE08E13EBA626CA0E41534DCD8114061AC25111D3190BC340A1DCEBB19E25C96",
+      "services/dedupe/source_values.py": "BD8A1DC9B8DEF0F030FF6A76ED9B22478A53672E72D592BDD25DC748A51FC789",
+      "services/normalization/jobs.py": "4C07877B45BF6FD68F0D67FA90035856C84F97087C1E51C5904CB142B80FA2C0",
+      "tests/integration/test_source_freshness_api_204.py": "D3CD43D101E7C02BB91EE351E4B5F1845C3E81F3531834F0320D67BDF1201FA6",
+      "tests/integration/test_source_value_resolution.py": "4F7CA10E61C9F1C7A0A85AEF5F6443F505940E1480C9F2A43AE0D62501CD758C",
+      "tests/integration/test_first_party_only_discovery.py": "A6A10EFA7B7321EF2A1265E3248FAF35027997FC6BFB2478A3B5F6F3228FE88C"
+    }
+  },
+  "criteria": [
+    "first_seen_anywhere remains the initial aggregator observation after repeated capture, a winner change and SQLite reopen.",
+    "first_seen_first_party records the first qualifying employer observation using authority at capture time. Later verification cannot reclassify a prior aggregator observation.",
+    "first_seen_by_source retains the earliest observation for each distinct saved source. The mounted list and detail endpoints return all three values and legacy records without provenance remain unknown."
+  ],
+  "review": "Independent local reviewer checked exact source, receipt, chronology, and the literal three-field acceptance scope.",
+  "guard": {
+    "admitted_at_utc": "2026-12-14T12:26:56.9373065Z",
+    "cpu_samples": 10,
+    "mean_cpu_percent": 26.1,
+    "free_memory_gib": 20.56,
+    "competing_runtimes": 0,
+    "parent_python_non_loopback_attempts": 0,
+    "owned_runtime_remaining": 0
+  },
+  "not_run": [
+    "External source reads and live provider timing",
+    "Additional Source Attribution UI projection",
+    "PostgreSQL, hosted checks and release validation"
+  ]
+}

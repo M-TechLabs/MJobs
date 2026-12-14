@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T12:37:50Z",
+  "requirement_id": "MJ-REF-043",
+  "issue": 454,
+  "result": "PASS",
+  "scope": "Local user-supplied LinkedIn export ZIP files handled by the supported bounded parser in the Documents workflow.",
+  "tested_revision": "ca92bb82051b190f469e8c8ccd50bfc840885e9a",
+  "tested_tree": "cbc5bd0fdbf4fd5e46f21c782545500cb348de27",
+  "web_tree": "5049dfd7599b7e03405ae66ec08da8edd79bd923",
+  "protected_base": "ebb3a25688251f31ee2e055ddb9524f282aede38",
+  "migration_chain_tested": [
+    "20261214pc01",
+    "20261214le01"
+  ],
+  "runtime": "Windows, Python 3.12.10, temporary SQLite, Node 24.21.0 and owned Chromium",
+  "build": "PASS",
+  "typecheck": "PASS",
+  "verification": [
+    {
+      "suite": "Python unit and mounted SQLite",
+      "selectors": [
+        "tests/unit/test_linkedin_export.py",
+        "tests/integration/test_linkedin_profile_import_mount.py"
+      ],
+      "tests": 19,
+      "subtests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "junit_sha256": "B8584B8208DBB4768F3A24EEBEAA6288B52B8776A8BEEF395A8CB5063495F115"
+    },
+    {
+      "suite": "Pinned Node 24 jsdom",
+      "selectors": [
+        "apps/web/src/linkedin-profile-import.test.tsx"
+      ],
+      "tests": 8,
+      "subtests": 0,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "junit_sha256": "3267D952ABBCE0C53AB09C0616E6E464988E0347C7F54AE6F287A777711E54CB"
+    },
+    {
+      "suite": "Owned Chromium",
+      "selectors": [
+        "tests/browser/test_linkedin_profile_import_connected.py::LinkedInProfileImportConnectedBrowserTests::test_documents_import_requires_review_and_approved_fact_is_durable_and_scoped"
+      ],
+      "tests": 1,
+      "subtests": 0,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "junit_sha256": "E481ECAE4C01113EF826196A092D15F915ACF979A6521E219B12918A24539359"
+    }
+  ],
+  "assets": {
+    "index.html": "95BA610499913D33302F9077EAB05379D4CF7069E9B23165D95B49DFD4589A4F",
+    "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+    "index-BzHQfwAF.js": "88550921FC8D9666AF3B5855BE03B1B16B0E43AE45DFAD12080B0C9AFA97B257"
+  },
+  "criteria": [
+    "Private local import accepts supported synthetic export sections and refuses malformed, unsafe and oversized archives without network or publication.",
+    "The original bytes and digest, source section, filename, row, field and profile-scoped import identity persist across replay and database reopen.",
+    "Pending and edited claims cannot become approved career facts or support a trusted resume; rejection is nonmutating for facts. Explicit approval attaches exact fact lineage, and crash recovery preserves a newer fact edit."
+  ],
+  "prerequisites": {
+    "MJ-REQ-092": "PASS",
+    "MJ-REQ-094": "PASS",
+    "MJ-REQ-096": "PASS"
+  },
+  "queue_foundations": {
+    "MJ-PR-026": "PASS",
+    "MJ-PR-027": "PASS",
+    "MJ-PR-148": "MERGED",
+    "MJ-PR-149": "MERGED"
+  },
+  "guard": {
+    "admitted_at_utc": "2026-12-14T12:33:14.2635546Z",
+    "cpu_samples": 10,
+    "mean_cpu_percent": 16.11,
+    "free_memory_gib": 20.53,
+    "competing_runtimes": 0,
+    "parent_python_non_loopback_attempts": 0,
+    "owned_runtime_remaining": 0
+  },
+  "review": "Independent local source, migration, fixture and exact JUnit review.",
+  "retained_failed_runs": [
+    {
+      "reason": "Earlier fixture treated an immutable fact row ID as a stable CareerFact ID.",
+      "junit_sha256": "23E7F03914BCCC6C223DFA3CA3029D167DB1B38FBDB752F56595701FE0DBDB44"
+    },
+    {
+      "reason": "Earlier browser fixture required original claim text in an approved status card.",
+      "junit_sha256": "AE57381ECFDC76CDDB79E2E1FF8108A97111D68CC528BD4E104D54165452B0D5"
+    },
+    {
+      "reason": "Earlier document oracle generated its file under a directory outside the app's configured output root.",
+      "junit_sha256": "DD708A82313E7EC63AE35C0AC442C07B621F0CD8F04F0A121AC219E955269584"
+    }
+  ],
+  "not_run": [
+    "PostgreSQL migration and concurrency",
+    "Hosted checks",
+    "Deployment and release-wide verification"
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T11:12:02Z",
+  "requirement_id": "MJ-REF-045",
+  "issue": 456,
+  "result": "PARTIAL",
+  "scope": "Profile-scoped professional contacts in the connected local workspace.",
+  "migration": {
+    "revision": "20261214pc01",
+    "parent": "20261213sc02",
+    "local_sqlite_upgrade_and_downgrade_protection": "PASS",
+    "postgresql": "NOT_RUN"
+  },
+  "verification": {
+    "application_revision": "0287d81eecb5ddb6d75ac368ae9e1110e797e810",
+    "browser_test_revision": "4ee7935539c73f44ebd74a009c86696b6351db7f",
+    "browser_test_tree": "6a3c95f2fc9fabd2ecfc98d8ff780d3a8de23d17",
+    "web_tree": "9bf3ad864ec0f1b5b6571b82b15d8c2683b46850",
+    "equivalence": "The browser-test revision changes only the dedicated selector and fixture teardown. Product source, migrations, built web tree, and the other test inputs are identical.",
+    "runtime": "Windows, isolated SQLite, Node 24.21.0, local headless Chromium",
+    "runs": [
+      {
+        "selectors": [
+          "tests/unit/test_professional_contacts_contract.py",
+          "tests/integration/test_professional_contacts_mount.py"
+        ],
+        "tests": 10,
+        "failed": 0,
+        "skipped": 0,
+        "junit_sha256": "7D3B60763BF226B7E5A63E4CD6C19A622B1109C33D3D9824ED14556472648DC7"
+      },
+      {
+        "selectors": [
+          "apps/web/src/professional-contacts-client.test.ts",
+          "apps/web/src/professional-contacts.test.tsx"
+        ],
+        "tests": 7,
+        "failed": 0,
+        "skipped": 0,
+        "junit_sha256": "48AF116095FE0A03F18BCB2AFB477B9E9C42AF73D3C0F56CB23FE2DF89A28E29",
+        "notes": "React act warnings were emitted by existing synchronous fixture events."
+      },
+      {
+        "selectors": [
+          "tests/browser/test_professional_contacts_connected.py::ProfessionalContactsConnectedBrowserTests::test_contact_crud_link_history_export_delete_is_profile_scoped"
+        ],
+        "tests": 1,
+        "failed": 0,
+        "skipped": 0,
+        "junit_sha256": "E98A1A32B3344AF72C9E0F817F5AAE2AC746CB7A8A9274A91F139BF6336877D8",
+        "python_non_loopback_attempts": 0,
+        "fixture_directories_remaining": 0,
+        "owned_runtime_remaining": 0
+      }
+    ],
+    "typecheck": "PASS",
+    "build": "PASS",
+    "bundle_warning": "Vite emitted the bundle-size warning.",
+    "assets": {
+      "index.html": "A2CC0722E74642F63FA40DC2EF43FB76D974EE03AFF15A8C4B282F50E03F4918",
+      "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "index-I4lpVLKn.js": "C0BAA6625C96244DED9E4A98C733650AB4B79363E4A49012EB645B5919577110"
+    },
+    "previous_browser_failure": {
+      "revision": "0287d81eecb5ddb6d75ac368ae9e1110e797e810",
+      "junit_sha256": "0F64759FB3FA938251D962A4654AF7DA6CBB096804898BD76ED59BB9131094B6",
+      "disposition": "The Link type selector matched no combobox and fixture cleanup ran after the Playwright context was closed. The dedicated selector and owned cleanup were corrected before the passing run."
+    }
+  },
+  "reviewed_scope": "Separate local non-author reviews covered the browser origin and profile scope, late export invalidation, and the test-only selector and cleanup correction.",
+  "observations": [
+    "The mounted journey creates and edits a local contact, rejects a foreign-profile application link, links the owned application, saves ordered notes, exports the exact profile data, isolates another profile, and deletes the contact and its related data.",
+    "The local suite verifies persisted contact state, explicit duplicate review, identity and input validation, and no outreach side effects. The component suite rejects stale export after a profile switch."
+  ],
+  "prerequisites": {
+    "MJ-REQ-054": "PARTIAL",
+    "MJ-REQ-121": "PARTIAL",
+    "MJ-REQ-170": "PASS",
+    "MJ-REQ-239": "PASS"
+  },
+  "remaining": [
+    "Full requirement acceptance remains open pending the two partial prerequisites.",
+    "PostgreSQL migration, deployment, hosted CI, and external outreach were not run."
+  ]
+}
