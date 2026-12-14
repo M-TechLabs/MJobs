@@ -450,7 +450,7 @@ def _structured_observation_evidence(
     return result
 
 
-def _discovery_evidence(connection, profile_id, profile_version, company_id, source_ids):
+def _discovery_evidence(connection, profile_id, profile_version, company_id, company_name, source_ids):
     result = []
     profile_rows = connection.execute(select(
         m.audit.c.id, m.audit.c.action, m.audit.c.payload, m.audit.c.timestamp,
@@ -508,7 +508,7 @@ def _discovery_evidence(connection, profile_id, profile_version, company_id, sou
             "reason_codes": reason_codes, "error_code": None,
         })
     result.extend(_structured_observation_evidence(
-        connection, profile_id, profile_version, company_id, company["name"], source_ids,
+        connection, profile_id, profile_version, company_id, company_name, source_ids,
     ))
     result.sort(key=lambda item: (str(item["timestamp"] or ""), item["id"]), reverse=True)
     return result[:_MAX_EVIDENCE]
@@ -566,7 +566,8 @@ def build_company_workspace(store, profile_id: str, company_id: str) -> dict:
         )
         applications = _applications(connection, store, profile_id, profile_version, company_id)
         discovery_evidence = _discovery_evidence(
-            connection, profile_id, profile_version, company_id, {row["id"] for row in sources},
+            connection, profile_id, profile_version, company_id, company["name"],
+            {row["id"] for row in sources},
         )
         notes = _notes(connection, store, profile_id, company_id)
         result = {
