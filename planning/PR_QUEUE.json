@@ -1456,7 +1456,20 @@
       "evidence_path": "docs/evidence/2026-10-10-greenhouse-application-adapter.json",
       "scope_complete": false,
       "scope_result": "PARTIAL",
-      "pr_state": "NOT_OPENED_LOCAL_ONLY"
+      "pr_state": "NOT_OPENED_LOCAL_ONLY",
+      "slice_history": [
+        {
+          "issue_number": 122,
+          "requirement_id": "MJ-REQ-121",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "branch": "codex/mjobs-122-ordinary-context-1bfd",
+          "scope": "First-class adapter contract and normalized eight-field context across executable owned paths.",
+          "validation": [
+            "Six guarded local checks passed with no skips.",
+            "docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json"
+          ]
+        }
+      ]
     },
     {
       "id": "MJ-PR-035",

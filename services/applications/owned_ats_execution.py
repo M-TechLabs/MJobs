@@ -20,6 +20,11 @@ from packages.persistence import models as m
 from services.applications.adapters.ashby import AshbyApplicationAdapter
 from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
 from services.applications.adapters.lever import LeverApplicationAdapter
+from services.applications.application_adapter import (
+    ApplicationAdapter,
+    ApplicationContext,
+    bind_application_adapter,
+)
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
     bind_mock_answer_slots,
@@ -74,7 +79,7 @@ def _forwarding(native, origin, application_id, request_id, *, submit):
             "upstream_origin": origin, "routes": routes}
 
 
-def _adapter(native):
+def _adapter(native) -> ApplicationAdapter:
     if native["provider"] == "greenhouse":
         return GreenhouseApplicationAdapter()
     if native["provider"] == "lever":
@@ -115,11 +120,11 @@ def _timeout(check, maximum=10000):
     return max(1, min(maximum, int(remaining() * 1000))) if callable(remaining) else maximum
 
 
-def _observe(page, native, check):
+def _observe(page, native, check, adapter=None):
     check()
     if page.locator("[data-auth-required], [data-intervention]").count():
         raise OwnedATSFixtureError("OWNED_ATS_INTERVENTION_REQUIRED")
-    analysis = _adapter(native).analyze_page(page, check=check)
+    analysis = (adapter or _adapter(native)).analyze_page(page, check=check)
     fields = analysis.get("fields", [])
     if (analysis.get("status") != "PASS" or len(fields) != len(_LABELS)
             or {field.get("name") for field in fields} != set(_LABELS)
@@ -244,10 +249,10 @@ def read_native_reviews(connection, application_id, attempt_ids):
     return result
 
 
-def _review_profile(profile):
+def _review_profile(profile, bindings=None):
     """Keep the existing explicit legacy slot fallback, bound to the raw profile."""
     result = deepcopy(profile)
-    bindings = bind_mock_answer_slots(profile.get("answers", []))
+    bindings = bindings if bindings is not None else bind_mock_answer_slots(profile.get("answers", []))
     reviews = []
     for key, fact in bindings.items():
         answer = next(row for row in result["answers"] if row["id"] == fact.id)
@@ -331,7 +336,8 @@ def validate_native_receipt(store, application, route, origin, receipt):
 
 def execute_native(*, store, application, route, client, root, profile, documents,
                    upload_snapshots, preflight, attempt_id, request_id, submit,
-                   confidence, check, start_step, finish_step):
+                   confidence, check, start_step, finish_step,
+                   context: ApplicationContext | None = None):
     """Run actual adapters behind existing preflight, reservation and consent gates."""
     from services.applications.mock_adapter import _authorize, _receipt
 
@@ -339,10 +345,21 @@ def execute_native(*, store, application, route, client, root, profile, document
     native = native_route(route, client.origin)
     if native["provider"] == "ashby" and submit is not False:
         raise OwnedATSFixtureError("OWNED_ATS_ASHBY_SUBMISSION_UNSUPPORTED")
+    if not isinstance(context, ApplicationContext):
+        raise OwnedATSFixtureError("OWNED_ATS_APPLICATION_CONTEXT_INVALID")
+    profile = context.profile
+    route = context.route
+    documents = [context.resume, context.cover_letter]
+    browser_profile = context.browser_profile
+    if (browser_profile.scope != "OPERATION_EPHEMERAL_FIXTURE"
+            or browser_profile.operation_id != (request_id or attempt_id)
+            or browser_profile.application_id != application["id"]):
+        raise OwnedATSFixtureError("OWNED_ATS_APPLICATION_CONTEXT_INVALID")
     request_id = request_id or attempt_id
     forwarding = _forwarding(native, client.origin, application["id"], request_id, submit=submit)
     frozen_forwarding = freeze_forwarding(**forwarding)
-    reviewed_profile, reviewed_fields = _review_profile(profile)
+    adapter = bind_application_adapter(_adapter(native), context, native["provider"])
+    reviewed_profile, reviewed_fields = _review_profile(profile, context.answer_bank)
 
     def current_check():
         check()
@@ -387,7 +404,7 @@ def execute_native(*, store, application, route, client, root, profile, document
                     raise OwnedATSFixtureError("OWNED_ATS_FORM_UNAVAILABLE")
                 finish_step("COMPLETED")
                 start_step("DETECT_FORM")
-                template, analysis, observed = _observe(page, native, facade)
+                template, analysis, observed = _observe(page, native, facade, adapter)
                 questionnaire = client.get(route["url"] + "/questions").json()
                 if questionnaire_fingerprint({**questionnaire, "owned_native": observed}) != preflight["metadata_fingerprint"]:
                     raise OwnedATSFixtureError("OWNED_ATS_REVIEW_STALE")
@@ -404,7 +421,8 @@ def execute_native(*, store, application, route, client, root, profile, document
                            "profile_sha256": _hash(profile), "contract": asdict(contract),
                            "forwarding": asdict(frozen_forwarding),
                            "metadata_fingerprint": preflight["metadata_fingerprint"],
-                           "server_contract_sha256": questionnaire["contract_sha256"]}
+                           "server_contract_sha256": questionnaire["contract_sha256"],
+                           "application_context": context.evidence_projection()}
                 payload["review_sha256"] = _hash(payload)
                 facade()
                 with store.engine.begin() as connection:
@@ -431,7 +449,7 @@ def execute_native(*, store, application, route, client, root, profile, document
                         raise OwnedATSFixtureError("OWNED_ATS_ASHBY_SUBMISSION_UNSUPPORTED")
                     store.transition(application["id"], ["READY_TO_SUBMIT"], "DRY_RUN_COMPLETE", "STOP_BEFORE_SUBMIT")
                     return store.application(application["id"])
-                if page.content() != template or _adapter(native).analyze_page(page, check=facade) != analysis:
+                if page.content() != template or adapter.analyze_page(page, check=facade) != analysis:
                     raise OwnedATSFixtureError("OWNED_ATS_REVIEW_STALE")
                 # The controlled listener adds execution context only at the native
                 # submit event; no hidden controls contaminate the reviewed form.
@@ -441,7 +459,8 @@ def execute_native(*, store, application, route, client, root, profile, document
                                       "contract_sha256": questionnaire["contract_sha256"],
                                       "review_sha256": payload["review_sha256"]}, timeout=_timeout(facade))
                 decision = _authorize(
-                    store, application["id"], confidence, check=facade,
+                    store, application["id"], confidence,
+                    policy=context.automation_policy.resolve_for_submission(), check=facade,
                     active_attempt_id=attempt_id)
                 if not decision.allowed:
                     store.transition(application["id"], ["READY_TO_SUBMIT"], "REVIEW_REQUIRED", "POLICY_GATE")
