@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-12-14T07:22:38Z",
+  "reference_id": "MJ-REF-040",
+  "github_issue": 416,
+  "result": "PASS",
+  "protected_pr": 1496,
+  "protected_merge": "80b5238f55ca833f9eee940e8caa3b9fb695a5e2",
+  "candidate": "bd01e75cc8e5a8eff6969e972cfe0d1c0363dbeb",
+  "candidate_tree": "155af176341d7079ce3d8c3202bf54ebc2779d87",
+  "tested_revision": "ded75893353fdccf83ffb7d8092b772ca612ac8f",
+  "criteria": {
+    "bounded_contract": "Readiness and profile-scoped durable operation observation have versioned JSON schemas and stable exit outcomes. Text readiness retains its historical result exits. Existing operation list and watch keep their prior response contract.",
+    "resumability": "Two fresh CLI processes observe a single saved operation ID through the actual mounted FastAPI route without mutating the persisted row.",
+    "safety": "Operation detail uses the fixed public fields and an identical refusal for absent and wrong-profile IDs. The CLI reports public outcomes, and neither command changes job facts, actor permissions, source policies or submission state.",
+    "test_evidence": "Owned loopback synthetic tests exercise all JSON readiness outcomes, legacy text outcomes, mounted status observation, and wrong-profile refusal; exact local nonauthor review verified the receipts.",
+    "implementation": "The change uses existing local application and readiness service interfaces with repository-owned fixtures."
+  },
+  "receipts": {
+    "focused_junit_sha256": "176880BBCC6239276FD22F8453B2BCBF622BC5AC4DD41B689D067D783D1AF70F",
+    "passed": 117,
+    "subtests": 21,
+    "skipped": 0,
+    "real_text_ready_and_failure_sha256": "69E5C31FDEE4A44C4DB6D09C0AE22CEFBB4BBFE14E252678193D581A90C9881D",
+    "legacy_text_and_json_incomplete_receipt_sha256": "FE531619C1E34FD532C90F2C3CCE113CAEED8E01B2B9B5DAF27186A0E5362239",
+    "mounted_operation_receipt_sha256": "4F00D4032D1AD6D27228F4A6ED6FC212220548887B7E244FAAEB6CDC433518EA"
+  },
+  "limits": [
+    "The status command resumes observation. It does not authorize retry, cancellation, execution or submission.",
+    "The acceptance tests use synthetic readiness responses and owned loopback. Production deployment and hosted checks were not run."
+  ]
+}
