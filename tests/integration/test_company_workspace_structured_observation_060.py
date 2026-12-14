@@ -215,6 +215,308 @@ class StructuredObservationWorkspaceTests(unittest.TestCase):
                 if row["kind"] == "COMPANY_STRUCTURED_JOB_OBSERVED"]
         self.assertEqual([row["id"] for row in rows], ["observation-valid"])
 
+    def test_admitted_verified_rediscovery_projects_only_current_scoped_observation(self):
+        import hashlib
+        import json
+        import os
+        from unittest.mock import patch
+
+        import httpx
+
+        from services.company_discovery.domains import record_company_domain
+        from services.company_discovery.monitoring import (
+            _instant as monitor_instant,
+            _snapshot as monitor_source_snapshot,
+            source_version,
+        )
+        from services.company_discovery.public_client import PublicCompanyClient
+        from services.company_discovery.public_resolution import resolve_public_company
+        from services.discovery.search_profiles import save_search_profile
+        from workers.tasks import execute_operation
+
+        temp = tempfile.TemporaryDirectory(prefix="mjobs-connected-structured-readback-")
+        root = Path(temp.name)
+        database_url = f"sqlite:///{(root / 'connected.db').as_posix()}"
+        store = Store(database_url)
+        store.migrate()
+        store.bind_workspace_mode("PERSONAL")
+        store.save_profile(copy.deepcopy(PROFILE))
+        profile_version = store.profile("fixture")["version"]
+        save_search_profile(store, dict(
+            id="connected-all-sources", profile_id="fixture", name="All sources",
+            enabled=True, source_ids=[],
+        ))
+        candidates = [
+            {"company_name": "Connected Example Systems",
+             "company_website": "https://connected-employer.example/",
+             "reason": "USER_ADDED_COMPANY", "role": "primary"},
+            {"company_name": "Foreign Example Systems",
+             "company_website": "https://foreign-employer.example/",
+             "reason": "USER_ADDED_COMPANY", "role": "foreign"},
+        ]
+        prepared = []
+        for candidate in candidates:
+            resolved = resolve_public_company(store, candidate)
+            with store.engine.begin() as connection:
+                upsert(connection, m.companies, {
+                    "id": resolved["company_id"], "name": resolved["name"], "domain": "",
+                })
+            host = httpx.URL(candidate["company_website"]).host
+            record_company_domain(
+                store, resolved["company_id"], host, "VERIFIED_EXISTING_DOMAIN",
+                ["synthetic verified-domain fixture"],
+            )
+            prepared.append({**candidate, "resolved": resolved, "host": host})
+
+        def posting(item):
+            return {
+                "@context": "https://schema.org", "@type": "JobPosting",
+                "identifier": {"@type": "PropertyValue", "value": f"role-{item['role']}"},
+                "title": f"{item['role'].title()} Synthetic Engineer",
+                "url": f"https://{item['host']}/jobs/role-{item['role']}",
+                "potentialAction": {"@type": "ApplyAction",
+                                    "target": f"https://{item['host']}/apply/role-{item['role']}"},
+                "description": "Synthetic Python engineering position.",
+                "datePosted": "2026-12-01",
+                "hiringOrganization": {
+                    "@type": "Organization", "name": item["resolved"]["name"],
+                    "url": f"https://{item['host']}/",
+                    "publisherPrivateField": "private-fixture-secret",
+                },
+                "jobLocation": {"@type": "Place", "address": {
+                    "@type": "PostalAddress", "addressLocality": "Remote",
+                    "addressCountry": "US",
+                }},
+            }
+
+        pages = {}
+        for item in prepared:
+            pages[(item["host"], "/robots.txt")] = "User-agent: *\nAllow: /"
+            pages[(item["host"], "/")] = (
+                f"<html>{item['resolved']['name']}<a rel='careers' href='/careers'>Careers</a></html>")
+            pages[(item["host"], "/careers")] = (
+                "<html><title>Careers</title><h1>Open jobs</h1><script "
+                "type='application/ld+json'>" + json.dumps([posting(item)]) + "</script></html>")
+        requested_urls = []
+
+        def fetch(_client, url, _deadline):
+            requested_urls.append(url)
+            request = httpx.Request("GET", url)
+            body = pages.get((request.url.host, request.url.path))
+            if body is None:
+                return httpx.Response(404, request=request)
+            return httpx.Response(
+                200, text=body, headers={"content-type": "text/html; charset=utf-8"},
+                request=request,
+            )
+
+        env = {
+            "MJOBS_DATABASE_URL": database_url,
+            "MJOBS_OPERATION_MODE": "PERSONAL",
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_OUTPUT_DIR": str(root / "outputs"),
+        }
+        reopened = None
+        try:
+            with patch.dict(os.environ, env), patch.object(PublicCompanyClient, "_request_once", fetch):
+                with TestClient(create_app(
+                        store, "http://127.0.0.1:18799", root / "outputs",
+                        redis_url="redis://127.0.0.1:1/0", operation_mode="PERSONAL")) as client:
+                    admitted = []
+                    for item in prepared:
+                        response = client.post("/companies/discovery", json={
+                            **{key: item[key] for key in (
+                                "company_name", "company_website", "reason")},
+                            "profile_id": "fixture",
+                        })
+                        self.assertEqual(response.status_code, 202, response.text)
+                        initial_operation_id = response.json()["operation_id"]
+                        initial = execute_operation(initial_operation_id)
+                        self.assertEqual(initial["status"], "COMPLETED", initial)
+
+                        listed = client.get("/company-sources/view", params={"profile_id": "fixture"})
+                        self.assertEqual(listed.status_code, 200, listed.text)
+                        source = next(row for row in listed.json()["company_sources"]
+                                      if row["company_id"] == item["resolved"]["company_id"]
+                                      and row["provider"] == "structured_html")
+                        self.assertTrue(source["enabled"])
+                        with store.engine.connect() as connection:
+                            source_before = connection.execute(select(m.company_sources).where(
+                                m.company_sources.c.id == source["id"])).mappings().one()
+                        before_eligibility = {
+                            key: source_before[key] for key in (
+                                "enabled", "priority", "confidence", "identity_authorization",
+                                "collection_strategy", "career_url",
+                            )
+                        }
+                        reviewed = client.put(f"/company-sources/{source['id']}/monitoring", json={
+                            "source_version": source["source_version"],
+                            "revision": 0,
+                            "poll_interval": 300,
+                        })
+                        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+                        revision = reviewed.json()["revision"]
+                        queued = client.post(f"/company-sources/{source['id']}/rediscover", json={
+                            "profile_id": "fixture", "source_version": source["source_version"],
+                            "monitoring_revision": revision,
+                            "request_id": f"connected-{item['role']}-rediscovery",
+                        })
+                        self.assertEqual(queued.status_code, 202, queued.text)
+                        operation_id = queued.json()["operation_id"]
+                        outcome = execute_operation(operation_id)
+                        self.assertEqual(outcome["status"], "COMPLETED", outcome)
+                        admitted.append({
+                            **item, "source": source, "revision": revision,
+                            "operation_id": operation_id,
+                            "before_eligibility": before_eligibility,
+                        })
+
+            store.engine.dispose()
+            reopened = Store(database_url)
+            with patch.dict(os.environ, env), patch.object(PublicCompanyClient, "_request_once", fetch):
+                with TestClient(create_app(
+                        reopened, "http://127.0.0.1:18799", root / "outputs",
+                        redis_url="redis://127.0.0.1:1/0", operation_mode="PERSONAL")) as client:
+                    observations_by_role = {}
+                    expected_projection_keys = {
+                        "id", "kind", "timestamp", "source_id", "operation_id", "page_sha256",
+                        "source_version", "origin", "posting_id", "hiring_organization_name",
+                        "hiring_organization_url", "date_posted",
+                    }
+                    for item in admitted:
+                        with reopened.engine.connect() as connection:
+                            operation = connection.execute(select(m.operations).where(
+                                m.operations.c.id == item["operation_id"])).mappings().one()
+                            source_row = connection.execute(select(m.company_sources).where(
+                                m.company_sources.c.id == item["source"]["id"])).mappings().one()
+                            monitor = connection.execute(select(m.company_source_monitoring).where(
+                                m.company_source_monitoring.c.source_id == item["source"]["id"]
+                            )).mappings().one()
+                            audit_rows = connection.execute(select(
+                                m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
+                            ).where(
+                                m.audit.c.entity_id == item["resolved"]["company_id"],
+                                m.audit.c.action == "COMPANY_STRUCTURED_JOB_OBSERVED",
+                                m.audit.c.payload["operation_id"].as_string() == item["operation_id"],
+                            )).mappings().all()
+                            receipt = connection.execute(select(m.audit.c.id).where(
+                                m.audit.c.entity_id == item["source"]["id"],
+                                m.audit.c.action == "COMPANY_SOURCE_REDISCOVERY_REQUEST",
+                                m.audit.c.payload["operation_id"].as_string() == item["operation_id"],
+                            )).scalar_one_or_none()
+                            source_ids_before_get = connection.execute(
+                                select(m.audit.c.id).order_by(m.audit.c.id)).all()
+                        self.assertEqual(operation["kind"], "COMPANY_DISCOVER")
+                        self.assertEqual(operation["entity_id"], item["resolved"]["company_id"])
+                        self.assertEqual(operation["state"], "COMPLETED")
+                        self.assertIsNone(operation["error"])
+                        self.assertIsNotNone(operation["completed_at"])
+                        self.assertIs(operation["cancel_requested"], False)
+                        self.assertEqual(operation["params"]["profile_id"], "fixture")
+                        self.assertEqual(operation["params"]["monitoring_source_id"], item["source"]["id"])
+                        self.assertEqual(operation["params"]["monitoring_revision"], item["revision"])
+                        self.assertEqual(operation["params"]["monitoring_snapshot"], monitor["source_snapshot"])
+                        self.assertEqual(monitor["revision"], item["revision"])
+                        self.assertEqual(monitor["rediscovery_operation_id"], operation["id"])
+                        self.assertIs(monitor["enabled"], True)
+                        self.assertEqual(monitor["authorization"], "VERIFIED_DOMAIN")
+                        self.assertEqual(monitor["source_snapshot"], monitor_source_snapshot(source_row))
+                        self.assertEqual(monitor["source_snapshot"], operation["params"]["monitoring_snapshot"])
+                        self.assertEqual(len(audit_rows), 1)
+                        self.assertIsNotNone(receipt)
+                        event = audit_rows[0]
+                        payload = event["payload"]
+                        self.assertEqual(payload["operation_id"], operation["id"])
+                        self.assertEqual(payload["operation_attempt"], operation["attempt_count"])
+                        self.assertGreaterEqual(payload["operation_attempt"], 1)
+                        self.assertEqual(payload["company_source_id"], item["source"]["id"])
+                        self.assertEqual(payload["profile_id"], "fixture")
+                        self.assertEqual(payload["profile_version"], profile_version)
+                        self.assertEqual(payload["kind"], "STRUCTURED_HIRING_ORGANIZATION")
+                        self.assertRegex(payload["source_snapshot_sha256"], r"^[0-9a-f]{64}$")
+                        self.assertEqual(
+                            payload["source_snapshot_sha256"],
+                            hashlib.sha256(pages[(item["host"], "/careers")].encode("utf-8")).hexdigest(),
+                        )
+                        self.assertEqual(payload["origin"], f"https://{item['host']}")
+                        self.assertEqual(payload["hiring_organization_name"], item["resolved"]["name"])
+                        self.assertLessEqual(
+                            monitor_instant(event["timestamp"]),
+                            monitor_instant(operation["completed_at"]),
+                        )
+                        self.assertEqual(set(payload), {
+                            "kind", "operation_id", "operation_attempt", "company_source_id",
+                            "profile_id", "profile_version", "source_snapshot_sha256", "origin",
+                            "posting_id", "hiring_organization_name", "hiring_organization_url",
+                            "date_posted",
+                        })
+                        self.assertNotIn("private-fixture-secret", str(payload))
+                        after_eligibility = {
+                            key: source_row[key] for key in item["before_eligibility"]
+                        }
+                        self.assertEqual(after_eligibility, item["before_eligibility"])
+                        self.assertEqual(source_version(source_row),
+                                         item["source"]["source_version"])
+
+                        workspace = client.get(
+                            f"/profiles/fixture/companies/{item['resolved']['company_id']}/workspace")
+                        self.assertEqual(workspace.status_code, 200, workspace.text)
+                        rows = [row for row in workspace.json()["discovery_evidence"]
+                                if row["kind"] == "COMPANY_STRUCTURED_JOB_OBSERVED"]
+                        self.assertEqual(len(rows), 1)
+                        projection = rows[0]
+                        self.assertEqual(set(projection), expected_projection_keys)
+                        self.assertEqual(projection["id"], event["id"])
+                        self.assertEqual(projection["source_id"], item["source"]["id"])
+                        self.assertEqual(projection["operation_id"], operation["id"])
+                        self.assertEqual(projection["page_sha256"], payload["source_snapshot_sha256"])
+                        self.assertEqual(projection["source_version"], item["source"]["source_version"])
+                        self.assertEqual(projection["origin"], payload["origin"])
+                        self.assertEqual(projection["hiring_organization_name"], payload[
+                            "hiring_organization_name"])
+                        self.assertNotIn("private-fixture-secret", workspace.text)
+                        self.assertNotIn("raw_structured_html", workspace.text)
+                        with reopened.engine.connect() as connection:
+                            self.assertEqual(connection.execute(
+                                select(m.audit.c.id).order_by(m.audit.c.id)).all(), source_ids_before_get)
+                        observations_by_role[item["role"]] = (operation["id"], item["source"]["id"])
+
+                    primary = next(item for item in admitted if item["role"] == "primary")
+                    foreign = next(item for item in admitted if item["role"] == "foreign")
+                    primary_workspace = client.get(
+                        f"/profiles/fixture/companies/{primary['resolved']['company_id']}/workspace")
+                    primary_rows = [row for row in primary_workspace.json()["discovery_evidence"]
+                                    if row["kind"] == "COMPANY_STRUCTURED_JOB_OBSERVED"]
+                    self.assertEqual([row["operation_id"] for row in primary_rows], [
+                        observations_by_role["primary"][0],
+                    ])
+                    self.assertNotIn(observations_by_role["foreign"][0],
+                                     {row["operation_id"] for row in primary_rows})
+
+                    listed = client.get("/company-sources/view", params={"profile_id": "fixture"})
+                    primary_source = next(row for row in listed.json()["company_sources"]
+                                          if row["id"] == primary["source"]["id"])
+                    stale_revision = client.put(
+                        f"/company-sources/{primary_source['id']}/monitoring", json={
+                            "source_version": primary_source["source_version"],
+                            "revision": primary["revision"], "poll_interval": 600,
+                        })
+                    self.assertEqual(stale_revision.status_code, 200, stale_revision.text)
+                    self.assertEqual(stale_revision.json()["revision"], primary["revision"] + 1)
+                    stale_workspace = client.get(
+                        f"/profiles/fixture/companies/{primary['resolved']['company_id']}/workspace")
+                    self.assertEqual(stale_workspace.status_code, 200, stale_workspace.text)
+                    self.assertFalse([row for row in stale_workspace.json()["discovery_evidence"]
+                                      if row["kind"] == "COMPANY_STRUCTURED_JOB_OBSERVED"])
+            self.assertTrue(requested_urls)
+            self.assertTrue(all(httpx.URL(url).host in {item["host"] for item in prepared}
+                                for url in requested_urls))
+        finally:
+            if reopened is not None:
+                reopened.engine.dispose()
+            store.engine.dispose()
+            temp.cleanup()
+
 
 if __name__ == "__main__":
     unittest.main()
