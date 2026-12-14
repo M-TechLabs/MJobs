@@ -40,9 +40,24 @@ export type CompanySourceHealth = Pick<CompanySourceView,
   'status' | 'jobs_found' | 'relevant_jobs' | 'priority' | 'profile_id' |
   'last_checked' | 'last_success' | 'next_check' | 'monitoring'>;
 
+export type CompanySourcesPagination = {
+  totalCount: number | null;
+  pageNumber: number;
+  hasMore: boolean;
+  loading: boolean;
+  busy?: boolean;
+  pageError?: string;
+  canRetryPage?: boolean;
+  retryPageLabel?: string;
+  onPreviousPage?: () => void;
+  onNextPage?: () => void;
+  onRetryPage?: () => void;
+};
+
 type Props = {
   globalSources: GlobalSourceHealth[];
   companySources: CompanySourceHealth[];
+  companyPagination?: CompanySourcesPagination;
 };
 
 type HealthRow = {
@@ -211,11 +226,11 @@ function HealthTable({label, rows, empty}: {label: string; rows: HealthRow[]; em
   </section>;
 }
 
-function CompanyHealthTable({sources}: {sources: CompanySourceHealth[]}) {
+function CompanyHealthTable({sources, empty}: {sources: CompanySourceHealth[]; empty: string}) {
   const rows = companyHealthRows(sources);
   return <section aria-label="Company health">
     <h3>Company health dashboard</h3>
-    {rows.length === 0 ? <p role="status">No direct employer sources enrolled.</p> :
+    {rows.length === 0 ? <p role="status">{empty}</p> :
       <div style={{overflowX: 'auto'}}>
         <table aria-label="Company health dashboard table">
           <thead><tr>{companyColumns.map(([, title]) =>
@@ -232,7 +247,26 @@ function CompanyHealthTable({sources}: {sources: CompanySourceHealth[]}) {
   </section>;
 }
 
-export function SourceHealthDashboard({globalSources, companySources}: Props) {
+export function SourceHealthDashboard({globalSources, companySources, companyPagination}: Props) {
+  const pageNumber = companyPagination?.pageNumber ?? 1;
+  const totalCount = companyPagination?.totalCount ?? null;
+  const hasMore = companyPagination?.hasMore ?? false;
+  const loading = companyPagination?.loading ?? false;
+  const controlsDisabled = Boolean(companyPagination?.busy || loading);
+  const pageError = companyPagination?.pageError ?? '';
+  const showPagination = Boolean(
+    companyPagination && (
+      pageNumber > 1 || hasMore || loading || pageError
+      || (typeof totalCount === 'number' && totalCount > companySources.length)
+    ),
+  );
+  const hasOtherPages = pageNumber > 1 || hasMore || (typeof totalCount === 'number' && totalCount > companySources.length);
+  const emptyCompanySources = hasOtherPages && typeof totalCount === 'number'
+    ? `No company sources on this page (${totalCount} total enrolled).`
+    : 'No company sources enrolled.';
+  const emptyCompanyHealth = hasOtherPages && typeof totalCount === 'number'
+    ? `No direct employer sources on this page (${totalCount} total enrolled).`
+    : 'No direct employer sources enrolled.';
   return <section className="panel" aria-label="Source health dashboard">
     <h2>Source health dashboard</h2>
     <p className="muted">Read-only snapshot from configured sources. Unmeasured fields are not zero.
@@ -240,9 +274,41 @@ export function SourceHealthDashboard({globalSources, companySources}: Props) {
       For company sources, it shows the recorded next check. Dispatch can occur on a later scheduler tick.</p>
     <HealthTable label="Global Sources" rows={globalRows(globalSources)}
       empty="No global sources configured."/>
+    {companyPagination && (
+      <p className="muted" role="status">
+        Company source tables show Page {pageNumber} ({companySources.length} of {typeof totalCount === 'number' ? totalCount : companySources.length} total enrolled).
+      </p>
+    )}
     <HealthTable label="Company Sources" rows={companyRows(companySources)}
-      empty="No company sources enrolled."/>
-    <CompanyHealthTable sources={companySources}/>
+      empty={emptyCompanySources}/>
+    <CompanyHealthTable sources={companySources} empty={emptyCompanyHealth}/>
+    {showPagination && companyPagination && (
+      <div className="toolbar" role="region" aria-label="Source health company pagination">
+        {pageError && (
+          <div role="alert" className="alert">
+            <strong>Could not load company sources page</strong>
+            <p>{pageError}</p>
+          </div>
+        )}
+        {loading && <p role="status" aria-live="polite">Loading company sources page…</p>}
+        {pageNumber > 1 && companyPagination.onPreviousPage && (
+          <button type="button" disabled={controlsDisabled} onClick={companyPagination.onPreviousPage}>Previous</button>
+        )}
+        <p role="status" aria-live="polite">
+          Page {pageNumber} · showing {companySources.length}{typeof totalCount === 'number' ? ` of ${totalCount}` : ''} sources
+        </p>
+        {companyPagination.canRetryPage && companyPagination.onRetryPage && (
+          <button type="button" disabled={controlsDisabled} onClick={companyPagination.onRetryPage}>
+            {companyPagination.retryPageLabel || 'Retry page'}
+          </button>
+        )}
+        {hasMore && companyPagination.onNextPage && (
+          <button type="button" disabled={controlsDisabled} onClick={companyPagination.onNextPage}>
+            {loading ? 'Loading…' : 'Next'}
+          </button>
+        )}
+      </div>
+    )}
     <p className="muted">Global Jobs Seen is the configured collector counter; company Jobs Seen
       shows currently discovered jobs only. For Global Sources, New Jobs, Duplicates, and Duration come from the
       latest qualifying observed global batch: New Jobs means newly persisted source posting identities,

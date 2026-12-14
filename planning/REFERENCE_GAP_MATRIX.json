@@ -263,9 +263,10 @@
         "docs/evidence/2026-10-07-agent-page-budget.json",
         "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
         "docs/evidence/2026-12-13-protected-source-and-operation-verification.json",
-        "docs/evidence/2026-12-13-protected-local-workflow-evidence.json"
+        "docs/evidence/2026-12-13-protected-local-workflow-evidence.json",
+        "docs/evidence/2026-12-14-protected-workflow-continuation.json"
       ],
-      "note": "2026-12-13 protected PR #1409. Queued default BrowserCollection receipts show two-page success and one-page budget exhaustion after SQLite reopen and mounted Activity reload. The exhausted run makes no next-page request and imports no partial output. A true diagnostic rerun needs immutable source scope and a separate diagnostic result. Broader hard-preemption behavior remains separate."
+      "note": "2026-12-13 protected PR #1409. Queued default BrowserCollection receipts show two-page success and one-page budget exhaustion after SQLite reopen and mounted Activity reload. The exhausted run makes no next-page request and imports no partial output. A true diagnostic rerun needs immutable source scope and a separate diagnostic result. Broader hard-preemption behavior remains separate.\n\nProtected PR #1444 verified direct and fragment-bearing returns to the first page against SQLite and guarded Chromium. The fixture recorded exactly one GET each for the first and next pages, durable SOURCE_CHANGED, and zero partial imports."
     },
     "MJ-REF-034": {
       "result": "NOT_RUN",
@@ -309,8 +310,10 @@
     "MJ-REF-041": {
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-12-06-mj-ref-041-jd-quality-audit.json"
-      ]
+        "docs/evidence/2026-12-06-mj-ref-041-jd-quality-audit.json",
+        "docs/evidence/2026-12-14-protected-workflow-continuation.json"
+      ],
+      "note": "Protected PR #1445 verifies literal saved-text coverage with exact document and receipt binding. Invalid present metadata withholds the audit and substring boundaries preserve lexical accuracy. Broader quality and prerequisite acceptance remain open."
     },
     "MJ-REF-042": {
       "result": "PARTIAL",

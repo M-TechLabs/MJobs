@@ -135,6 +135,81 @@ def _sanitized_candidate_url(url):
     return urlunsplit(("https", parsed.netloc, parsed.path or "/", "", ""))
 
 
+_MAX_HINT_LOCATION_LENGTH = 2000
+_GREENHOUSE_BOARD_PATH_RE = re.compile(
+    r"/([A-Za-z0-9][A-Za-z0-9_-]{0,79})(?:/jobs/[0-9]+)?/?"
+)
+
+
+def _has_control(value):
+    return any(ord(char) < 32 or ord(char) == 127 for char in value)
+
+
+def _greenhouse_blocked_ats_hint(location, target):
+    """Extract an unverified structured Greenhouse tenant hint from a denied Location.
+
+    Returns None for any malformed, oversized, non-HTTPS, non-443, credentialed,
+    fragmented, backslash/alias, or non-canonical URL. Incidental query strings
+    are stripped locally and never returned.
+    """
+    if not isinstance(location, str) or not isinstance(target, str):
+        return None
+    if (not location or not target
+            or len(location) > _MAX_HINT_LOCATION_LENGTH
+            or len(target) > _MAX_HINT_LOCATION_LENGTH):
+        return None
+    if (_has_control(location) or _has_control(target)
+            or any(char.isspace() for char in location)
+            or any(char.isspace() for char in target)):
+        return None
+    if "#" in location or "#" in target or "\\" in location or "\\" in target:
+        return None
+    try:
+        raw_parsed = urlsplit(location)
+    except ValueError:
+        return None
+    if raw_parsed.scheme and raw_parsed.scheme.casefold() != "https":
+        return None
+    if (raw_parsed.username is not None or raw_parsed.password is not None
+            or "@" in raw_parsed.netloc or raw_parsed.fragment):
+        return None
+    parsed = _parse_url(target)
+    if parsed is None:
+        return None
+    value, host, port = parsed
+    if value.scheme.casefold() != "https" or port != 443:
+        return None
+    if not value.hostname or value.hostname.casefold() != host:
+        return None
+    if value.netloc.casefold() not in {host, f"{host}:443"}:
+        return None
+    if host not in ATS_HOSTS["greenhouse"]:
+        return None
+    path = value.path
+    try:
+        path_parts = [unquote(part, errors="strict") for part in path.split("/")]
+    except UnicodeError:
+        return None
+    if (not path.startswith("/") or path.startswith("//")
+            or any(part in {".", ".."} or any(char in part for char in ("/", "\\", "%"))
+                   or any(ord(char) < 32 or ord(char) == 127 for char in part)
+                   for part in path_parts)):
+        return None
+    match = _GREENHOUSE_BOARD_PATH_RE.fullmatch(path)
+    if not match:
+        return None
+    tenant = match[1].casefold()
+    if tenant == "embed":
+        return None
+    return {
+        "provider": "greenhouse",
+        "tenant": tenant,
+        "host": host,
+        "candidate_url": urlunsplit(("https", host, path, "", "")),
+        "verified": False,
+    }
+
+
 def qualified_ats_tenant(url, tenants):
     """Bind current tenant evidence to the complete public destination URL."""
     parsed = _parse_url(url)
@@ -153,13 +228,23 @@ class RouteRedirectProbeClient(PublicCompanyClient):
     """Reuse the pinned-public-IP transport with a narrow redirect destination policy."""
 
     def __init__(self, website, *, verified_domains, ats_tenants, check=None,
-                 total_timeout=ROUTE_CHECK_TIMEOUT_SECONDS):
+                 total_timeout=ROUTE_CHECK_TIMEOUT_SECONDS, include_ats_hint=False):
         super().__init__(website, check=check, total_timeout=total_timeout)
         self._verified_domains = tuple(
             domain for domain in (_domain(value) for value in verified_domains) if domain
         )
         self._ats_tenants = [row for row in ats_tenants if isinstance(row, dict)]
         self._redirect_robots = {}
+        self._include_ats_hint = bool(include_ats_hint)
+        self._blocked_ats_hint = None
+
+    def _record_blocked_redirect(self, current, location, *, target=None, duplicate_location=False):
+        if not self._include_ats_hint:
+            return
+        self._blocked_ats_hint = None
+        if duplicate_location:
+            return
+        self._blocked_ats_hint = _greenhouse_blocked_ats_hint(location, target)
 
     def allowed(self, url):
         parsed = _parse_url(url)
@@ -212,11 +297,15 @@ class RouteRedirectProbeClient(PublicCompanyClient):
         return parser
 
 
-def resolve_aggregator_redirect(url, *, verified_domains, ats_tenants, check=None):
+def resolve_aggregator_redirect(url, *, verified_domains, ats_tenants, check=None,
+                                include_ats_hint=False):
     """Follow a bounded public redirect chain and return only a verified destination candidate.
 
     Remote bodies and query strings are never returned or persisted. Failures expose
     stable transport codes only; this function never submits or changes a route.
+    When ``include_ats_hint`` is true and a redirect is blocked at a canonical
+    Greenhouse board URL, an unverified structured tenant hint is attached on
+    ``BLOCKED`` / ``REDIRECT_BLOCKED`` without fetching the denied destination.
     """
     try:
         client = RouteRedirectProbeClient(
@@ -224,6 +313,7 @@ def resolve_aggregator_redirect(url, *, verified_domains, ats_tenants, check=Non
             verified_domains=verified_domains,
             ats_tenants=ats_tenants,
             check=check,
+            include_ats_hint=include_ats_hint,
         )
     except PublicFetchError as error:
         return {"status": "BLOCKED", "reason": error.code}
@@ -247,6 +337,10 @@ def resolve_aggregator_redirect(url, *, verified_domains, ats_tenants, check=Non
                     "candidate_url": _sanitized_candidate_url(final_url), **tenant}
         return {"status": "UNRESOLVED"}
     except PublicFetchError as error:
-        return {"status": "BLOCKED", "reason": error.code}
+        result = {"status": "BLOCKED", "reason": error.code}
+        if (include_ats_hint and error.code == "REDIRECT_BLOCKED"
+                and client._blocked_ats_hint is not None):
+            result["ats_hint"] = dict(client._blocked_ats_hint)
+        return result
     finally:
         client.close()

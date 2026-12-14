@@ -91,6 +91,20 @@ export type AutomationScreenProps = {
     id:string; companyName:string; enabled:boolean; intervalSeconds:number | null;
     status:string; nextDue:string | null;
   }>;
+  companySchedulesPagination?: {
+    pageRowCount: number;
+    totalCount: number | null;
+    pageNumber: number;
+    hasMore: boolean;
+    loading: boolean;
+    busy?: boolean;
+    pageError?: string;
+    canRetryPage?: boolean;
+    retryPageLabel?: string;
+    onPreviousPage?: () => void;
+    onNextPage?: () => void;
+    onRetryPage?: () => void;
+  };
   onRefresh?: () => void;
 };
 
@@ -110,7 +124,7 @@ function nextDueLabel(value:string | null):string {
 
 export function AutomationScreen({
   schedulerReady, queueDepth, pendingApplications, dailySubmissionCount, countScope, externalSubmissionEnabled,
-  limits, sourceSchedules, savedSearchSchedules, companySchedules, onRefresh,
+  limits, sourceSchedules, savedSearchSchedules, companySchedules, companySchedulesPagination, onRefresh,
 }:AutomationScreenProps) {
   const schedulerLabel=schedulerReady===null?'Scheduler state unavailable':schedulerReady?'Scheduler ready':'Scheduler not ready';
   const submissionLabel=externalSubmissionEnabled===false?'OFF':externalSubmissionEnabled===true?'Enabled':'Unavailable';
@@ -150,11 +164,24 @@ export function AutomationScreen({
 
     <section aria-label="Company discovery schedule">
       <h3>Company discovery schedule</h3>
-      {companySchedules.length===0?<p>No company discovery schedules are configured.</p>:<ul>
+      {companySchedulesPagination&&<p className="muted" role="status">Showing schedules from Page {companySchedulesPagination.pageNumber} ({companySchedulesPagination.pageRowCount} of {typeof companySchedulesPagination.totalCount==='number'?companySchedulesPagination.totalCount:companySchedulesPagination.pageRowCount} total enrolled company sources).</p>}
+      {companySchedules.length===0?<p>{companySchedulesPagination&&typeof companySchedulesPagination.totalCount==='number'&&(companySchedulesPagination.totalCount>companySchedulesPagination.pageRowCount||companySchedulesPagination.pageNumber>1||companySchedulesPagination.hasMore)
+        ?`No company discovery schedules are configured on this page (${companySchedulesPagination.totalCount} total enrolled company sources).`
+        :'No company discovery schedules are configured.'}</p>:<ul>
         {companySchedules.map(schedule=><li key={schedule.id}>
           <strong>{schedule.companyName}</strong> · {schedule.enabled?'Enabled':'Paused'} · {schedule.status} · {scheduleInterval(schedule.intervalSeconds)} · {nextDueLabel(schedule.nextDue)}
         </li>)}
       </ul>}
+      {companySchedulesPagination&&(companySchedulesPagination.pageNumber>1||companySchedulesPagination.hasMore||companySchedulesPagination.loading||companySchedulesPagination.pageError||(typeof companySchedulesPagination.totalCount==='number'&&companySchedulesPagination.totalCount>companySchedulesPagination.pageRowCount))&&(
+        <div className="toolbar" role="region" aria-label="Company schedule pagination">
+          {companySchedulesPagination.pageError&&<div role="alert" className="alert"><strong>Could not load company sources page</strong><p>{companySchedulesPagination.pageError}</p></div>}
+          {companySchedulesPagination.loading&&<p role="status" aria-live="polite">Loading company sources page…</p>}
+          {companySchedulesPagination.pageNumber>1&&companySchedulesPagination.onPreviousPage&&<button type="button" disabled={Boolean(companySchedulesPagination.busy||companySchedulesPagination.loading)} onClick={companySchedulesPagination.onPreviousPage}>Previous</button>}
+          <p role="status" aria-live="polite">Page {companySchedulesPagination.pageNumber} · showing {companySchedulesPagination.pageRowCount}{typeof companySchedulesPagination.totalCount==='number'?` of ${companySchedulesPagination.totalCount}`:''} sources</p>
+          {companySchedulesPagination.canRetryPage&&companySchedulesPagination.onRetryPage&&<button type="button" disabled={Boolean(companySchedulesPagination.busy||companySchedulesPagination.loading)} onClick={companySchedulesPagination.onRetryPage}>{companySchedulesPagination.retryPageLabel||'Retry page'}</button>}
+          {companySchedulesPagination.hasMore&&companySchedulesPagination.onNextPage&&<button type="button" disabled={Boolean(companySchedulesPagination.busy||companySchedulesPagination.loading)} onClick={companySchedulesPagination.onNextPage}>{companySchedulesPagination.loading?'Loading…':'Next'}</button>}
+        </div>
+      )}
     </section>
 
     <section aria-label="Automation limits">

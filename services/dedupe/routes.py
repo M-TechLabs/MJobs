@@ -1,6 +1,7 @@
 """Preserve source provenance while planning genuinely distinct application routes."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 import hashlib
 from urllib.parse import urlsplit
 
@@ -8,6 +9,7 @@ from sqlalchemy import select
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
+from services.applications.form_review_providers import normalize_application_route
 from services.dedupe.signals import canonical_application_url
 
 
@@ -418,3 +420,89 @@ def source_provenance_inventory(postings):
         }
         for row in postings
     ]
+
+
+def canonical_ats_identity(route):
+    """Derive optional canonical ATS identity for a verified ATS route."""
+    if not isinstance(route, Mapping) or route.get("authority") != "VERIFIED_ATS":
+        return None
+    company_id = route.get("company_id")
+    provider = route.get("provider")
+    tenant = route.get("tenant")
+    url = route.get("url")
+    if (not isinstance(company_id, str) or not company_id or len(company_id) > 128
+            or not isinstance(provider, str) or not provider or len(provider) > 64
+            or not isinstance(tenant, str) or not tenant or len(tenant) > 128
+            or not isinstance(url, str) or not url or len(url) > 2048):
+        return None
+    provider_key = provider.casefold()
+    route_metadata = {"tenant": tenant}
+    if provider_key == "ashby":
+        requisition = route.get("requisition")
+        if not isinstance(requisition, str) or not requisition or len(requisition) > 128:
+            return None
+        route_metadata["requisition"] = requisition
+    normalized = normalize_application_route(
+        provider_key,
+        url,
+        route_metadata=route_metadata,
+    )
+    if not isinstance(normalized, Mapping):
+        return None
+    norm_provider = normalized.get("provider")
+    norm_tenant = normalized.get("tenant")
+    norm_requisition = normalized.get("requisition")
+    if (not isinstance(norm_provider, str) or not norm_provider or len(norm_provider) > 64
+            or not isinstance(norm_tenant, str) or not norm_tenant or len(norm_tenant) > 128
+            or not isinstance(norm_requisition, str) or not norm_requisition or len(norm_requisition) > 128):
+        return None
+    if norm_provider.casefold() != provider_key or norm_tenant.casefold() != tenant.casefold():
+        return None
+    return {
+        "company_id": company_id,
+        "provider": norm_provider,
+        "tenant": norm_tenant,
+        "requisition": norm_requisition,
+    }
+
+
+def project_route_canonical_ats_identity(route):
+    """Return a read-model copy of route with optional canonical_ats_identity."""
+    projected = dict(route)
+    projected.pop("canonical_ats_identity", None)
+    ats_identity = canonical_ats_identity(projected)
+    if ats_identity is not None:
+        projected["canonical_ats_identity"] = ats_identity
+    return projected
+
+
+def _project_option_canonical_ats_identity(option, cache):
+    def project_cached(route):
+        key = id(route)
+        if key not in cache:
+            cache[key] = project_route_canonical_ats_identity(route)
+        return dict(cache[key])
+
+    projected = dict(option)
+    if isinstance(projected.get("preferred_route"), Mapping):
+        projected["preferred_route"] = project_cached(projected["preferred_route"])
+    if isinstance(projected.get("aliases"), list):
+        projected["aliases"] = [project_cached(alias) for alias in projected["aliases"]]
+    return projected
+
+
+def project_route_plan_canonical_ats_identity(plan):
+    """Project canonical_ats_identity onto a planned routes read response."""
+    projected = dict(plan)
+    cache = {}
+    if isinstance(projected.get("selected"), list):
+        projected["selected"] = [
+            _project_option_canonical_ats_identity(option, cache)
+            for option in projected["selected"]
+        ]
+    if isinstance(projected.get("all_options"), list):
+        projected["all_options"] = [
+            _project_option_canonical_ats_identity(option, cache)
+            for option in projected["all_options"]
+        ]
+    return projected
