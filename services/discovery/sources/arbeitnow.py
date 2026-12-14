@@ -28,6 +28,7 @@ from services.discovery.sources.contract import (
     SourceCapability, SourceCompany, SourceItem,
 )
 from services.discovery.sources.errors import SourceError
+from services.discovery.sources.http_client import SourceHttpClient
 from services.discovery.sources.http_transport import SourceTransport
 from services.discovery.sources.locale import ARBEITNOW_LOCALE
 from services.discovery.sources.retry_after import retry_after_seconds
@@ -183,9 +184,6 @@ class Arbeitnow:
         while not self._request_slots.acquire(timeout=POLL_INTERVAL):
             self.check()
         try:
-            # Injected fixture transports never wait for a real provider quota.
-            if self.transport is None:
-                self._wait_for_rate_limit()
             budget = float(self.request_timeout)
             remaining = getattr(self.check, "remaining_seconds", None)
             if callable(remaining):
@@ -197,43 +195,25 @@ class Arbeitnow:
                 if time.monotonic() >= deadline:
                     raise SourceError("SOURCE_TIME_LIMIT")
 
-            bounded_check()
-            transport = self.transport if self.transport is not None else SourceTransport(bounded_check)
-            with httpx.Client(transport=transport, timeout=budget, follow_redirects=False,
-                              trust_env=False, headers={
-                                  "User-Agent": "MJobs-Discovery/1.0",
-                                  "Accept": "application/json",
-                              }) as client:
+            # Injected fixture transports never wait for a real provider quota.
+            if self.transport is None:
+                self._wait_for_rate_limit()
                 bounded_check()
-                with client.stream("GET", API_URL) as response:
-                    bounded_check()
-                    if response.is_redirect:
-                        raise SourceError("SOURCE_REDIRECT_BLOCKED")
-                    if response.status_code == 429:
-                        raise SourceError("SOURCE_RATE_LIMITED", retry_seconds=retry_after_seconds(
-                            response.headers.get("retry-after")))
-                    if response.status_code >= 500:
-                        raise SourceError("SOURCE_SERVER_ERROR", retry_seconds=retry_after_seconds(
-                            response.headers.get("retry-after"), default=300, minimum=300))
-                    if response.status_code != 200:
-                        raise SourceError("SOURCE_UNAVAILABLE", retry_seconds=300)
-                    media_type = response.headers.get("content-type", "").partition(";")[0].strip().casefold()
-                    if media_type != "application/json":
-                        raise SourceError("SOURCE_PAYLOAD_INVALID")
-                    content = bytearray()
-                    for chunk in response.iter_bytes(chunk_size=None):
-                        bounded_check()
-                        if len(content) + len(chunk) > MAX_RESPONSE_BYTES:
-                            raise SourceError("SOURCE_PAYLOAD_LIMIT")
-                        content.extend(chunk)
-                    bounded_check()
-                    try:
-                        payload = json.loads(content, parse_constant=_invalid_json_constant,
-                                             parse_float=_finite_json_float)
-                    except (ValueError, UnicodeError, RecursionError):
-                        raise SourceError("SOURCE_PAYLOAD_INVALID") from None
-                    bounded_check()
-                    return payload
+
+            bounded_check()
+            request_transport = (self.transport if self.transport is not None
+                                 else SourceTransport(bounded_check))
+            request_http = SourceHttpClient(
+                transport=request_transport, check=bounded_check,
+                request_timeout=self.request_timeout, rate_limit=self.rate_limit,
+                user_agent="MJobs-Discovery/1.0", accept="application/json",
+                max_body_bytes=MAX_RESPONSE_BYTES,
+                watcher_name="mjobs-arbeitnow-cancellation", log_label="arbeitnow",
+                admit_rate_limit=False)
+            return request_http.get_json(
+                API_URL, poll_interval=POLL_INTERVAL, content_type="application/json",
+                parse_constant=_invalid_json_constant, parse_float=_finite_json_float,
+                absolute_deadline=deadline)
         except SourceError as failure:
             self._set_status(failure.code)
             raise

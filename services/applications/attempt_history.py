@@ -20,6 +20,7 @@ from services.applications.browser_profiles import BrowserProfileUnsafe
 
 STARTED = "APPLICATION_ATTEMPT_STARTED_V1"
 FINISHED = "APPLICATION_ATTEMPT_FINISHED_V1"
+EXECUTION_CONTEXT_OPENED = "APPLICATION_EXECUTION_CONTEXT_OPENED_V1"
 _PHASES = frozenset({
     "NAVIGATE", "DETECT_FORM", "UPLOAD_RESUME", "UPLOAD_SUPPORTING_DOCUMENTS",
     "FILL_CONTACT", "FILL_LOCATION", "ANSWER_STANDARD", "ANSWER_CUSTOM",
@@ -358,6 +359,45 @@ def finish_attempt(store, attempt_id, application, *, error=None):
             action=FINISHED, payload=payload, timestamp=timestamp))
 
 
+def record_execution_context_opened(store, attempt_id, application_id):
+    """Record an opaque, attempt-bound receipt after a browser context opens."""
+    with store.engine.begin() as connection:
+        _lock(connection)
+        row = connection.execute(select(m.attempts).where(
+            m.attempts.c.id == attempt_id).with_for_update()).mappings().one_or_none()
+        if row is None or row["application_id"] != application_id:
+            raise AttemptConflict("APPLICATION_ATTEMPT_SCOPE_MISMATCH")
+        event_id = _event_id(EXECUTION_CONTEXT_OPENED, attempt_id)
+        existing = connection.execute(select(m.audit).where(
+            m.audit.c.id == event_id)).mappings().one_or_none()
+        if existing is not None:
+            payload = existing["payload"]
+            if (existing["entity_id"] != application_id
+                    or existing["action"] != EXECUTION_CONTEXT_OPENED
+                    or not isinstance(payload, dict)
+                    or payload.get("schema_version") != 1
+                    or payload.get("attempt_id") != attempt_id
+                    or not isinstance(payload.get("execution_context_ref"), str)
+                    or not re.fullmatch(r"[0-9a-f]{32}", payload["execution_context_ref"])):
+                raise AttemptConflict("APPLICATION_EXECUTION_CONTEXT_RECEIPT_INVALID")
+            return payload["execution_context_ref"]
+        started = connection.execute(select(m.audit).where(
+            m.audit.c.id == _event_id(STARTED, attempt_id))).mappings().one_or_none()
+        started_payload = started["payload"] if started is not None else None
+        if (row["state"] != "RUNNING" or started is None
+                or started["entity_id"] != application_id or started["action"] != STARTED
+                or not isinstance(started_payload, dict)
+                or started_payload.get("schema_version") != 1
+                or started_payload.get("attempt_id") != attempt_id):
+            raise AttemptConflict("APPLICATION_ATTEMPT_NOT_RUNNING")
+        receipt = {"schema_version": 1, "attempt_id": attempt_id,
+                   "execution_context_ref": uuid4().hex}
+        connection.execute(m.audit.insert().values(
+            id=event_id, entity_id=application_id, action=EXECUTION_CONTEXT_OPENED,
+            timestamp=now(), payload=receipt))
+        return receipt["execution_context_ref"]
+
+
 def read_attempt_history(store, profile_id, application_id):
     """Bounded read-only profile-scoped view, with honest legacy/null metadata."""
     with store.engine.connect() as connection:
@@ -370,7 +410,7 @@ def read_attempt_history(store, profile_id, application_id):
             m.attempts.c.application_id == application_id).order_by(
                 m.attempts.c.started_at.desc(), m.attempts.c.id.desc()).limit(101)).mappings())
         event_ids = [_event_id(action, row["id"]) for row in rows[:100]
-                     for action in (STARTED, FINISHED)]
+                     for action in (STARTED, FINISHED, EXECUTION_CONTEXT_OPENED)]
         from services.applications.upload_integrity import ACTION as UPLOAD_ACTION
         event_ids.extend(identity(UPLOAD_ACTION, row["id"]) for row in rows[:100])
         events = {row["id"]: row["payload"] for row in connection.execute(
@@ -381,6 +421,7 @@ def read_attempt_history(store, profile_id, application_id):
         for row in rows[:100]:
             started = events.get(_event_id(STARTED, row["id"]), {})
             finished = events.get(_event_id(FINISHED, row["id"]), {})
+            execution = events.get(_event_id(EXECUTION_CONTEXT_OPENED, row["id"]), {})
             snapshot = started.get("snapshot", {})
             steps = _steps(row["steps"])
             result.append({
@@ -389,6 +430,7 @@ def read_attempt_history(store, profile_id, application_id):
                 "started_at": row["started_at"], "finished_at": finished.get("finished_at"),
                 "adapter": started.get("adapter"),
                 "browser_session": started.get("browser_session"),
+                "execution_context_ref": execution.get("execution_context_ref"),
                 "current_step": steps[-1].split(":")[0] if steps else None,
                 "error_code": finished.get("error_code"),
                 "confirmation": finished.get("confirmation"),

@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-12-14T09:03:19Z",
+  "reference_id": "MJ-REF-001",
+  "github_issue": 371,
+  "result": "PASS",
+  "protected_pr": 1154,
+  "protected_merge": "7479304c1a07da46f6ce3ec0ca742405346337ed",
+  "historical_reviewed_head": "d70ed3598039d15e00522b4811c4b23d2016bd61",
+  "tested_revision": "7218763c933cc2613fce61485ea03dbd5928d15a",
+  "tested_tree": "f8c947324d706ba669e2fec4fc8042946837878c",
+  "web_tree": "47fd2fadd568354d510b7f061ddfa238d7cfdb4a",
+  "historical_receipts": [
+    "docs/evidence/2026-10-08-role-lens-document-preparation.json",
+    "docs/evidence/2026-12-06-role-lens-match-context.json"
+  ],
+  "criteria": {
+    "versioned_lens_configuration": "Role lenses are separately versioned selection rules. They have stable lens IDs and versions independent of saved CareerFacts.",
+    "verified_fact_selection": "Lenses select and order existing approved material and never create CareerFacts. The mounted matching flow displays existing emphasized facts and retains the saved score.",
+    "matching_and_document_selection": "The matching view displays a deterministic suggestion and supports explicit lens and version choice. The owned document preparation flow carries the explicit selection into the saved document and reloads the recorded provenance.",
+    "different_emphasis": "Focused role-lens and document-generation tests compare multiple lens plans against the same unchanged approved facts.",
+    "visible_influence": "Mounted matching shows the lens and its emphasized evidence. The mounted document flow names the selected lens in the saved result."
+  },
+  "runs": [
+    {
+      "kind": "focused Python",
+      "passed": 21,
+      "subtests": 13,
+      "skipped": 0,
+      "sha256": "63608E0F327DE176120A0632BD2054F40D10988473F7E2E9AB668219DA300236",
+      "selectors": [
+        "tests/unit/test_role_lenses.py",
+        "tests/unit/test_role_lens_document_generation.py",
+        "tests/integration/test_role_lenses_api.py",
+        "tests/integration/test_role_lens_generation.py",
+        "tests/integration/test_role_lens_application_mount.py"
+      ]
+    },
+    {
+      "kind": "offline Node 24 components",
+      "passed": 16,
+      "skipped": 0,
+      "sha256": "5194CFB40578EECDEA4E0F79964B592112A3C064895734133E8AA2959CCC17EC",
+      "selectors": [
+        "apps/web/src/role-lens-picker.test.tsx",
+        "apps/web/src/matching-explanation-workflow.test.tsx"
+      ]
+    },
+    {
+      "kind": "owned mounted Chromium",
+      "passed": 2,
+      "skipped": 0,
+      "sha256": "D5DAD84DC91EE2EC3A83A95B5EEEB827F28113D7558C438E6E45384FB6724A0D",
+      "asset_manifest_sha256": "4A96A88FF0E8E490E414097EFC6F15F5636705FD35386E3654B5FE3F654E7616",
+      "selectors": [
+        "tests/browser/test_matching_explanation_workflow.py::MatchingExplanationWorkflowBrowserTests::test_saved_match_explanation_scope_stale_retry_and_read_only",
+        "tests/browser/test_role_lens_generation.py::RoleLensGenerationBrowserTests::test_selected_lens_is_named_in_saved_documents_and_remains_local"
+      ]
+    }
+  ],
+  "limits": [
+    "The historical independent approval and 20 green checks belong to d70ed359. Current proof uses exact protected local synthetic fixtures.",
+    "Deployment, current hosted checks and live providers were unverified. External application submission was off."
+  ]
+}

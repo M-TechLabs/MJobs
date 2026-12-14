@@ -313,21 +313,25 @@ def require_private_directory(path: str | Path) -> None:
         raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE") from None
 
 
-def create_private_directory(path: str | Path, *, create_parents: bool = False) -> None:
+def create_private_directory(path: str | Path, *, create_parents: bool = False,
+                             create_only: bool = False) -> None:
     """Create one app-owned leaf with a private DACL, never repair an existing ACL.
 
     Windows parents, when requested, are created with the historical ordinary
     mkdir behavior; only the exact new leaf gets a protected creation-time DACL.
     Existing leaves are admitted read-only and rejected if broad or reparse.
+    ``create_only`` refuses an existing leaf on both Windows and POSIX.
     """
+    if type(create_only) is not bool:
+        raise PrivateStorageCreationError("DOCUMENT_STORAGE_NOT_PRIVATE")
     target = Path(path)
     if os.name != "nt":
-        target.mkdir(mode=0o700, parents=create_parents, exist_ok=True)
+        target.mkdir(mode=0o700, parents=create_parents, exist_ok=not create_only)
         return
     try:
         if create_parents:
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _create_private_directory_windows(target)
+        _create_private_directory_windows(target, allow_existing=not create_only)
         require_private_directory(target)
     except PrivateStorageError:
         raise
@@ -335,7 +339,7 @@ def create_private_directory(path: str | Path, *, create_parents: bool = False) 
         raise PrivateStorageCreationError("DOCUMENT_STORAGE_NOT_PRIVATE") from None
 
 
-def _create_private_directory_windows(path: Path) -> None:
+def _create_private_directory_windows(path: Path, *, allow_existing: bool = True) -> None:
     from ctypes import wintypes
 
     advapi = ctypes.WinDLL("advapi32", use_last_error=True)
@@ -378,7 +382,7 @@ def _create_private_directory_windows(path: Path) -> None:
         create_directory.restype = wintypes.BOOL
         if not create_directory(str(path), ctypes.byref(attributes)):
             error = ctypes.get_last_error()
-            if error != 183:  # ERROR_ALREADY_EXISTS: never modify/adopt its ACL.
+            if error != 183 or not allow_existing:  # Never adopt a collision in create-only mode.
                 raise PrivateStorageCreationError("DOCUMENT_STORAGE_NOT_PRIVATE")
     finally:
         local_free = kernel.LocalFree

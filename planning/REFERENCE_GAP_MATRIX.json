@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-14T07:22:38Z",
+  "generated_at": "2026-12-14T12:37:50Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -75,10 +75,13 @@
   ],
   "result_by_id": {
     "MJ-REF-001": {
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-10-08-role-lens-document-preparation.json"
-      ]
+        "docs/evidence/2026-10-08-role-lens-document-preparation.json",
+        "docs/evidence/2026-12-06-role-lens-match-context.json",
+        "docs/evidence/2026-12-14-mj-ref-001-role-lens-acceptance.json"
+      ],
+      "note": "Current protected local proof covers versioned role lenses, approved unchanged facts, explicit or deterministic matching and document selection, different emphasis, and visible matching and saved-document provenance."
     },
     "MJ-REF-002": {
       "result": "PASS",
@@ -197,8 +200,11 @@
       ]
     },
     "MJ-REF-021": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-protected-match-source-review-receipts.json"
+      ],
+      "note": "Protected PR #1508 adds source-scoped append-only restoration of a company context revision. Broader company intelligence and advisor workflow acceptance remains open."
     },
     "MJ-REF-022": {
       "result": "NOT_RUN",
@@ -328,16 +334,22 @@
       ]
     },
     "MJ-REF-043": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-043-linkedin-export-import.json"
+      ],
+      "note": "The Documents workflow imports a supported user-supplied ZIP locally, retains private original bytes and section/field lineage, and reuses the same import identity within its profile. Claims remain unverified through edits, require explicit approval, and cannot enter trusted document generation while pending. Scoped approval recovery and restart readback are verified."
     },
     "MJ-REF-044": {
       "result": "NOT_RUN",
       "evidence": []
     },
     "MJ-REF-045": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-045-professional-contacts.json"
+      ],
+      "note": "Mounted SQLite contacts, links, history, export, profile isolation and deletion verified. MJ-REQ-054 and MJ-REQ-121 remain partial."
     },
     "MJ-REF-046": {
       "result": "NOT_RUN",
@@ -376,8 +388,11 @@
       "evidence": []
     },
     "MJ-REF-055": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-055-resume-outcome-analytics.json"
+      ],
+      "note": "Mounted local resume-version attribution and observation analytics verified. MJ-REQ-121 remains partial."
     },
     "MJ-REF-056": {
       "result": "PASS",
