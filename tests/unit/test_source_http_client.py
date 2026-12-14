@@ -52,6 +52,49 @@ class SourceHttpClientTests(unittest.TestCase):
         self.assertEqual(captured["headers"],
                          {"User-Agent": "MJobs-Discovery/1.0", "Accept": "application/json"})
 
+    def test_identity_encoding_is_opt_in_and_rejected_before_body_streaming(self):
+        requests = []
+
+        def identity_response(request):
+            requests.append(request)
+            return httpx.Response(200, content=b'{"ok":true}', headers={
+                "content-type": "application/json", "content-encoding": "identity",
+            })
+
+        identity_client = adapter(identity_response, identity_encoding_only=True)
+        self.assertEqual(identity_client.get_bytes(
+            "https://example.invalid/api", content_type="application/json"), b'{"ok":true}')
+        self.assertEqual(requests[0].headers["accept-encoding"], "identity")
+
+        class Unreadable(httpx.SyncByteStream):
+            def __init__(self):
+                self.started = False
+                self.closed = False
+
+            def __iter__(self):
+                self.started = True
+                raise AssertionError("Rejected encoded body must not be consumed")
+                yield b""
+
+            def close(self):
+                self.closed = True
+
+        rejected_stream = Unreadable()
+
+        def encoded_response(request):
+            requests.append(request)
+            return httpx.Response(200, stream=rejected_stream, headers={
+                "content-type": "application/json", "content-encoding": "gzip",
+            })
+
+        with self.assertRaises(SourceError) as raised:
+            adapter(encoded_response, identity_encoding_only=True).get_bytes(
+                "https://example.invalid/api", content_type="application/json")
+        self.assertEqual(raised.exception.code, "SOURCE_PAYLOAD_INVALID")
+        self.assertEqual(requests[1].headers["accept-encoding"], "identity")
+        self.assertFalse(rejected_stream.started)
+        self.assertTrue(rejected_stream.closed)
+
     def test_request_timeout_is_bounded_by_remaining_worker_budget(self):
         captured = {}
         real_client = httpx.Client

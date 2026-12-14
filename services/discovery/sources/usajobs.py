@@ -32,7 +32,7 @@ from services.discovery.sources.contract import (
 )
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.http_transport import SourceTransport
-from services.discovery.sources.retry_after import retry_after_seconds
+from services.discovery.sources.http_client import SourceHttpClient
 from services.discovery.sources.structured_text import structured_text
 
 METADATA_URL = "https://data.usajobs.gov/api/historicjoa"
@@ -316,15 +316,18 @@ class USAJobs:
             if client is not None:
                 client.close()
 
-    def _new_request_client(self, timeout, transport):
-        return httpx.Client(transport=transport, timeout=timeout, follow_redirects=False,
-                            trust_env=False, headers={
-                                "User-Agent": "MJobs-Discovery/1.0",
-                                "Accept": "application/json", "Accept-Encoding": "identity",
-                            })
+    def _new_request_client(self, transport, check, *, pool=False):
+        return SourceHttpClient(
+            transport=transport, check=check,
+            request_timeout=self.request_timeout, rate_limit=self.rate_limit,
+            user_agent="MJobs-Discovery/1.0", accept="application/json",
+            identity_encoding_only=True, max_body_bytes=MAX_RESPONSE_BYTES,
+            watcher_name="mjobs-usajobs-cancellation", log_label="usajobs",
+            pool=pool, admit_rate_limit=False,
+        )
 
     @contextmanager
-    def _request_client(self, timeout, bounded_check, deadline):
+    def _request_client(self, bounded_check, deadline):
         state = self._request_scope_state
         if self.transport is None and getattr(state, "active", False):
             previous_deadline = state.deadline
@@ -332,16 +335,13 @@ class USAJobs:
             try:
                 if state.client is None:
                     state.client = self._new_request_client(
-                        timeout, SourceTransport(self._scoped_transport_check))
-                else:
-                    # Keep the existing per-request-client stateless behavior.
-                    state.client.cookies.clear()
+                        None, self._scoped_transport_check, pool=True)
                 yield state.client
             finally:
                 state.deadline = previous_deadline
         else:
             transport = self.transport if self.transport is not None else SourceTransport(bounded_check)
-            with self._new_request_client(timeout, transport) as client:
+            with self._new_request_client(transport, bounded_check) as client:
                 yield client
 
     def _request(self, endpoint, parameters):
@@ -365,40 +365,27 @@ class USAJobs:
                     raise SourceError("SOURCE_TIME_LIMIT")
 
             bounded_check()
-            with self._request_client(budget, bounded_check, deadline) as client:
+            with self._request_client(bounded_check, deadline) as client:
                 bounded_check()
-                with client.stream("GET", endpoint, params=parameters,
-                                   timeout=budget) as response:
+                content = client.get_bytes(
+                    endpoint, params=parameters, content_type="application/json",
+                    absolute_deadline=deadline,
+                )
+                bounded_check()
+                try:
+                    text = content.decode("utf-8-sig", errors="strict")
+                    payload = json.loads(text, parse_constant=_invalid_constant,
+                                         parse_float=_finite_float, object_pairs_hook=_unique_object)
+                except (ValueError, UnicodeError, RecursionError):
                     bounded_check()
-                    if response.is_redirect:
-                        raise SourceError("SOURCE_REDIRECT_BLOCKED")
-                    if response.status_code == 429:
-                        raise SourceError("SOURCE_RATE_LIMITED", retry_seconds=retry_after_seconds(
-                            response.headers.get("retry-after")))
-                    if response.status_code >= 500:
-                        raise SourceError("SOURCE_SERVER_ERROR", retry_seconds=retry_after_seconds(
-                            response.headers.get("retry-after"), default=300, minimum=300))
-                    if response.status_code != 200:
-                        raise SourceError("SOURCE_UNAVAILABLE", retry_seconds=300)
-                    media = response.headers.get("content-type", "").partition(";")[0].strip().casefold()
-                    encoding = response.headers.get("content-encoding", "").strip().casefold()
-                    if media != "application/json" or encoding not in {"", "identity"}:
-                        raise SourceError("SOURCE_PAYLOAD_INVALID")
-                    content = bytearray()
-                    for chunk in response.iter_bytes(chunk_size=None):
-                        bounded_check()
-                        if len(content) + len(chunk) > MAX_RESPONSE_BYTES:
-                            raise SourceError("SOURCE_PAYLOAD_LIMIT")
-                        content.extend(chunk)
-                    bounded_check()
-                    try:
-                        payload = json.loads(content, parse_constant=_invalid_constant,
-                                             parse_float=_finite_float, object_pairs_hook=_unique_object)
-                    except (ValueError, UnicodeError, RecursionError):
-                        bounded_check()
-                        raise SourceError("SOURCE_PAYLOAD_INVALID") from None
-                    bounded_check()
-                    return payload
+                    raise SourceError("SOURCE_PAYLOAD_INVALID") from None
+                bounded_check()
+                return payload
+        except SourceError as failure:
+            if failure.code in {"SOURCE_TIMEOUT", "SOURCE_NETWORK_ERROR"}:
+                self.check()
+                raise SourceError(failure.code, retry_seconds=failure.retry_seconds) from None
+            raise
         except httpx.TimeoutException:
             self.check()
             raise SourceError("SOURCE_TIMEOUT", retry_seconds=120) from None
