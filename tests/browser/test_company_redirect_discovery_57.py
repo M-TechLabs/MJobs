@@ -236,6 +236,13 @@ class CompanyRedirectDiscovery57BrowserTests(unittest.TestCase):
                         switch_profile_and_open_job("fixture")
                         self.assertEqual(discover_posts, [])
                         self.assertEqual(list_discovery_requests(store, "fixture"), [])
+                        route_picker = page.get_by_label(
+                            "Choose the application route for this job")
+                        expect(route_picker).to_be_visible()
+                        expect(route_picker.locator(
+                            f"option[value='{route_id}']")).to_be_attached()
+                        route_picker.select_option(route_id)
+                        expect(route_picker).to_have_value(route_id)
 
                         # Step 1: Normal read-only route check returns BLOCKED.
                         with page.expect_response(lambda response:
