@@ -424,10 +424,12 @@ def review_linkedin_claim(store, profile_id: str, import_id: str, claim_id: str,
             result = connection.execute(update(m.linkedin_profile_import_claims).where(
                 m.linkedin_profile_import_claims.c.id == claim_id,
                 m.linkedin_profile_import_claims.c.import_id == import_id,
-                m.linkedin_profile_import_claims.c.state == "PENDING").values(
+                m.linkedin_profile_import_claims.c.state == "PENDING",
+                m.linkedin_profile_import_claims.c.original_text == claim["original_text"],
+                m.linkedin_profile_import_claims.c.reviewed_text.is_not_distinct_from(claim["reviewed_text"])).values(
                     reviewed_text=edited_text.strip()))
         if result.rowcount != 1:
-            raise LinkedInExportError("CLAIM_ALREADY_REVIEWED", 409)
+            raise LinkedInExportError("CLAIM_CONTENT_CHANGED", 409)
         return {"claim_id": claim_id, "state": "PENDING",
                 "text_sha256": sha256(edited_text.strip().encode("utf-8")).hexdigest()}
     if decision == "REJECT":
@@ -437,10 +439,12 @@ def review_linkedin_claim(store, profile_id: str, import_id: str, claim_id: str,
             result = connection.execute(update(m.linkedin_profile_import_claims).where(
                 m.linkedin_profile_import_claims.c.id == claim_id,
                 m.linkedin_profile_import_claims.c.import_id == import_id,
-                m.linkedin_profile_import_claims.c.state == "PENDING").values(
+                m.linkedin_profile_import_claims.c.state == "PENDING",
+                m.linkedin_profile_import_claims.c.original_text == claim["original_text"],
+                m.linkedin_profile_import_claims.c.reviewed_text.is_not_distinct_from(claim["reviewed_text"])).values(
                     reviewed_text=edited_text, state="REJECTED", reviewed_at=now()))
         if result.rowcount != 1:
-            raise LinkedInExportError("CLAIM_ALREADY_REVIEWED", 409)
+            raise LinkedInExportError("CLAIM_CONTENT_CHANGED", 409)
         return {"claim_id": claim_id, "state": "REJECTED"}
 
     if claim["state"] == "REJECTED":
@@ -466,16 +470,22 @@ def review_linkedin_claim(store, profile_id: str, import_id: str, claim_id: str,
                 row.get("fact_id") == fact_id for row in profile.get("facts", [])):
             raise LinkedInExportError("PROFILE_FACT_LIMIT", 409)
         decision_token = identity("linkedin-claim-approval", profile_id, import_id, claim_id,
+                                  claim["original_text"], claim["reviewed_text"],
                                   expected_sha256, profile["version"])
         with store.engine.begin() as connection:
             claimed = connection.execute(update(m.linkedin_profile_import_claims).where(
                 m.linkedin_profile_import_claims.c.id == claim_id,
                 m.linkedin_profile_import_claims.c.import_id == import_id,
-                m.linkedin_profile_import_claims.c.state == "PENDING").values(
+                m.linkedin_profile_import_claims.c.state == "PENDING",
+                m.linkedin_profile_import_claims.c.original_text == claim["original_text"],
+                m.linkedin_profile_import_claims.c.reviewed_text.is_not_distinct_from(claim["reviewed_text"]),
+                m.linkedin_profile_import_claims.c.fact_id.is_(None),
+                m.linkedin_profile_import_claims.c.decision_token.is_(None),
+                m.linkedin_profile_import_claims.c.expected_profile_version.is_(None)).values(
                     state="APPROVING", reviewed_text=source_text, fact_id=fact_id,
                     decision_token=decision_token, expected_profile_version=profile["version"]))
         if claimed.rowcount != 1:
-            raise LinkedInExportError("CLAIM_ALREADY_REVIEWED", 409)
+            raise LinkedInExportError("CLAIM_CONTENT_CHANGED", 409)
         claim = dict(claim, state="APPROVING", reviewed_text=source_text,
                      fact_id=fact_id, decision_token=decision_token,
                      expected_profile_version=profile["version"])
@@ -496,50 +506,24 @@ def review_linkedin_claim(store, profile_id: str, import_id: str, claim_id: str,
         return _finish_approval(store, import_id, claim_id, decision_token,
                                 claim["expected_profile_version"], fact_id)
 
-    for attempt in range(2):
-        profile = store.profile(profile_id)
-        current_version = profile["version"]
-        expected_version = claim["expected_profile_version"]
-        if current_version != expected_version:
-            # The version moved, so any in-flight save fenced at the prior
-            # version can no longer commit. Rebase the same immutable intent.
-            with store.engine.begin() as connection:
-                rebased = connection.execute(update(m.linkedin_profile_import_claims).where(
-                    m.linkedin_profile_import_claims.c.id == claim_id,
-                    m.linkedin_profile_import_claims.c.import_id == import_id,
-                    m.linkedin_profile_import_claims.c.state == "APPROVING",
-                    m.linkedin_profile_import_claims.c.decision_token == decision_token,
-                    m.linkedin_profile_import_claims.c.expected_profile_version == expected_version).values(
-                        expected_profile_version=current_version))
-            if rebased.rowcount != 1:
-                raise LinkedInExportError("APPROVAL_FENCE_CONFLICT", 409)
-            claim["expected_profile_version"] = current_version
-            existing = next((row for row in profile.get("facts", []) if row.get("fact_id") == fact_id), None)
-            if existing is not None:
-                if (existing.get("text"), existing.get("source"), existing.get("kind"),
-                        existing.get("verified"), existing.get("user_approved")) != (
-                        source_text, source, claim["kind"], True, True):
-                    raise LinkedInExportError("FACT_IDENTITY_CONFLICT", 409)
-                return _finish_approval(store, import_id, claim_id, decision_token,
-                                        claim["expected_profile_version"], fact_id)
-            profile = store.profile(profile_id)
-        try:
-            _append_approved_fact(store, profile, fact)
-        except LinkedInExportError as error:
-            if error.code != "PROFILE_VERSION_CHANGED":
-                raise
-            with store.engine.connect() as connection:
-                saved = _saved_fact_matches(connection, profile_id, fact_id, source_text, source, claim["kind"])
-            if saved:
-                return _finish_approval(store, import_id, claim_id, decision_token,
-                                        claim["expected_profile_version"], fact_id)
-            if attempt == 1:
-                raise
-            continue
+    profile = store.profile(profile_id)
+    expected_version = claim["expected_profile_version"]
+    if profile["version"] != expected_version:
+        raise LinkedInExportError("PROFILE_VERSION_CHANGED", 409)
+    try:
+        _append_approved_fact(store, profile, fact)
+    except LinkedInExportError as error:
+        if error.code != "PROFILE_VERSION_CHANGED":
+            raise
         with store.engine.connect() as connection:
-            committed = _saved_fact_matches(connection, profile_id, fact_id, source_text, source, claim["kind"])
-        if not committed:
-            raise LinkedInExportError("APPROVED_FACT_NOT_CONFIRMED", 409)
-        return _finish_approval(store, import_id, claim_id, decision_token,
-                                claim["expected_profile_version"], fact_id)
-    raise LinkedInExportError("PROFILE_VERSION_CHANGED", 409)
+            saved = _saved_fact_matches(connection, profile_id, fact_id, source_text, source, claim["kind"])
+        if saved:
+            return _finish_approval(store, import_id, claim_id, decision_token,
+                                    expected_version, fact_id)
+        raise
+    with store.engine.connect() as connection:
+        committed = _saved_fact_matches(connection, profile_id, fact_id, source_text, source, claim["kind"])
+    if not committed:
+        raise LinkedInExportError("APPROVED_FACT_NOT_CONFIRMED", 409)
+    return _finish_approval(store, import_id, claim_id, decision_token,
+                            expected_version, fact_id)

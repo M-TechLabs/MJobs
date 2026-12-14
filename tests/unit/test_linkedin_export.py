@@ -323,6 +323,50 @@ class LinkedInExportStagingTests(unittest.TestCase):
         self.assertEqual(completed["state"], "APPROVED")
         self.assertEqual(len(self.store.profile("linkedin-owner")["facts"]), 2)
 
+    def test_concurrent_pending_edit_wins_before_approval_claim_cas(self):
+        imported = import_linkedin_export(self.store, self.output, "linkedin-owner", "profile.zip", self.raw)
+        claim = imported["claims"][0]
+        profile_loaded = threading.Event()
+        continue_approval = threading.Event()
+        outcome = {}
+        original_profile = self.store.profile
+
+        def pause_after_profile_read(profile_id, *args, **kwargs):
+            value = original_profile(profile_id, *args, **kwargs)
+            if threading.current_thread().name == "approval-cas":
+                profile_loaded.set()
+                if not continue_approval.wait(5):
+                    raise RuntimeError("synthetic approval pause expired")
+            return value
+
+        def approve():
+            try:
+                outcome["value"] = review_linkedin_claim(self.store, "linkedin-owner",
+                    imported["import"]["id"], claim["id"], decision="APPROVE",
+                    expected_sha256=claim["text_sha256"])
+            except Exception as error:
+                outcome["error"] = error
+
+        with patch.object(self.store, "profile", side_effect=pause_after_profile_read):
+            worker = threading.Thread(target=approve, name="approval-cas")
+            worker.start()
+            self.assertTrue(profile_loaded.wait(5))
+            edit = review_linkedin_claim(self.store, "linkedin-owner", imported["import"]["id"],
+                claim["id"], decision="EDIT", expected_sha256=claim["text_sha256"],
+                edited_text="Intervening pending edit")
+            continue_approval.set()
+            worker.join(10)
+
+        self.assertFalse(worker.is_alive())
+        self.assertNotIn("value", outcome)
+        self.assertIsInstance(outcome.get("error"), LinkedInExportError)
+        self.assertEqual(outcome["error"].code, "CLAIM_CONTENT_CHANGED")
+        self.assertEqual(edit["state"], "PENDING")
+        readback = read_linkedin_import(self.store, self.output, "linkedin-owner", imported["import"]["id"])
+        self.assertEqual(readback["claims"][0]["state"], "PENDING")
+        self.assertEqual(readback["claims"][0]["reviewed_text"], "Intervening pending edit")
+        self.assertEqual(self.store.profile("linkedin-owner")["facts"], [])
+
     def test_retry_after_fact_write_before_receipt_proves_exact_history_without_duplicate(self):
         imported = import_linkedin_export(self.store, self.output, "linkedin-owner", "profile.zip", self.raw)
         claim = imported["claims"][0]

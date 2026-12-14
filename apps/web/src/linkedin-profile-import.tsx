@@ -32,6 +32,7 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
   busy?: boolean;
 }) {
   const [file, setFile] = useState<File | null>(null);
+  const [fileProfileId, setFileProfileId] = useState<string | null>(null);
   const [imports, setImports] = useState<ImportRow[]>([]);
   const [detail, setDetail] = useState<ImportDetail | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -43,9 +44,18 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
   const input = useRef<HTMLInputElement>(null);
   const activeProfile = useRef(profileId);
 
-  useEffect(() => {
+  // Profile ownership changes at render time, before any old async callback can
+  // publish data or reuse a selected file during the next effect pass.
+  if (activeProfile.current !== profileId) {
     activeProfile.current = profileId;
+    sequence.current += 1;
+  }
+
+  useEffect(() => {
     const request = ++sequence.current;
+    setFile(null);
+    setFileProfileId(null);
+    if (input.current) input.current.value = '';
     setDetail(null);
     setDrafts({});
     setError('');
@@ -99,7 +109,8 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
   }
 
   async function upload() {
-    if (!file || file.size < 1 || file.size > 10 * 1024 * 1024 || !file.name.toLowerCase().endsWith('.zip')) {
+    const selectedFile = fileProfileId === profileId ? file : null;
+    if (!selectedFile || selectedFile.size < 1 || selectedFile.size > 10 * 1024 * 1024 || !selectedFile.name.toLowerCase().endsWith('.zip')) {
       setError('Choose a nonempty ZIP export no larger than 10 MiB.');
       return;
     }
@@ -109,9 +120,10 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
     setNotice('');
     try {
       const uploaded = await api<{ import: ImportRow; claims: Claim[] }>(profilePath(profileId), {
-        method: 'POST', body: file,
-        headers: { 'Content-Type': 'application/zip', 'X-Filename': encodeURIComponent(file.name) },
+        method: 'POST', body: selectedFile,
+        headers: { 'Content-Type': 'application/zip', 'X-Filename': encodeURIComponent(selectedFile.name) },
       });
+      if (request !== sequence.current || activeProfile.current !== profileId) return;
       const result = await api<ImportDetail>(`${profilePath(profileId)}/${encodeURIComponent(uploaded.import.id)}`);
       if (request !== sequence.current || activeProfile.current !== profileId) return;
       if (result.profile_id !== profileId || result.sha256 !== uploaded.import.sha256) {
@@ -120,8 +132,10 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
       setDetail(result);
       setDrafts(Object.fromEntries(result.claims.map(claim => [claim.id, claim.reviewed_text ?? claim.original_text])));
       setFile(null);
+      setFileProfileId(null);
       if (input.current) input.current.value = '';
       await reload();
+      if (request !== sequence.current || activeProfile.current !== profileId) return;
       setNotice('Export saved locally. Every extracted claim is pending until you review it.');
     } catch (failure) {
       if (request === sequence.current) setError(failure instanceof Error ? failure.message : String(failure));
@@ -151,6 +165,7 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
           ...(decision === 'REJECT' ? {} : { edited_text: text }),
         }),
       });
+      if (request !== sequence.current || activeProfile.current !== profileId) return;
       const result = await api<ImportDetail>(`${profilePath(profileId)}/${encodeURIComponent(detail.id)}`);
       if (request !== sequence.current || activeProfile.current !== profileId) return;
       if (result.profile_id !== profileId || result.id !== detail.id) {
@@ -174,20 +189,20 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
     <h2>LinkedIn profile export</h2>
     <p>Import a ZIP export you saved from LinkedIn. Files stay local; extracted claims remain unverified until you review them.</p>
     <label>Profile export ZIP (up to 10 MiB)
-      <input ref={input} type="file" accept=".zip,application/zip" disabled={working || busy}
-        onChange={event => { setFile(event.target.files?.[0] || null); setError(''); }} />
+      <input key={profileId} ref={input} type="file" accept=".zip,application/zip" disabled={working || busy}
+        onChange={event => { setFile(event.target.files?.[0] || null); setFileProfileId(profileId); setError(''); }} />
     </label>
-    <button type="button" disabled={!file || working || busy} onClick={() => void upload()}>Import export</button>
+    <button type="button" disabled={fileProfileId !== profileId || !file || working || busy} onClick={() => void upload()}>Import export</button>
     {loading && <p role="status">Loading saved imports…</p>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     <h3>Saved exports</h3>
-    {imports.map(item => <div className="document" key={item.id} data-import-profile={item.profile_id}>
+    {imports.filter(item => item.profile_id === profileId).map(item => <div className="document" key={item.id} data-import-profile={item.profile_id}>
       <strong>{item.filename}</strong>
       <p>{item.size_bytes} bytes · saved {new Date(item.created_at).toLocaleString()}</p>
       <button type="button" disabled={working || busy} onClick={() => void openImport(item.id)}>Review claims</button>
     </div>)}
-    {!loading && imports.length === 0 && <p className="muted">No saved profile exports.</p>}
+    {!loading && imports.every(item => item.profile_id !== profileId) && <p className="muted">No saved profile exports.</p>}
     {detail && detail.profile_id === profileId && <div role="region" aria-label="Imported claim review">
       <h3>Review {detail.filename}</h3>
       <p>Original SHA-256: <code>{detail.sha256}</code></p>
