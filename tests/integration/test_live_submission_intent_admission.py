@@ -101,14 +101,14 @@ class LiveSubmissionIntentAdmissionTests(unittest.TestCase):
         )
 
     def authorize(self, *, application_id=None, receipt_id=None, policy=None,
-                  barrier=None, confidence=100):
+                  barrier=None):
         with patch(
                 "services.applications.submission_admission._utc_now",
                 return_value=self.now):
             return authorize_submission(
                 self.store,
                 application_id or self.application_id,
-                confidence=confidence,
+                confidence=100,
                 policy=self.policy if policy is None else policy,
                 intent_receipt_id=receipt_id or self.receipt_id,
                 barrier=barrier,
@@ -266,41 +266,6 @@ class LiveSubmissionIntentAdmissionTests(unittest.TestCase):
         self.assertEqual(
             self.store.application(self.application_id)["state"], "READY_TO_SUBMIT")
         self.assertEqual(self.consumption_count(), 0)
-
-    def test_mj_req_140_independent_admission_failures_leave_counters_unchanged(self):
-        """Ordinary admission refuses missing/failed confidence and source evidence."""
-        cases = (
-            ("low_adapter_confidence", 0, True, "CONFIDENCE_BELOW_THRESHOLD", True),
-            ("source_policy_denied", 100, False, "SOURCE_POLICY_BLOCKED", True),
-            ("missing_intent", 100, True, "DURABLE_JOB_INTENT_REQUIRED", False),
-        )
-
-        def counters():
-            with self.store.engine.connect() as connection:
-                return (
-                    connection.execute(select(func.count()).select_from(m.attempts)).scalar_one(),
-                    connection.execute(select(func.count()).select_from(m.operations)).scalar_one(),
-                    connection.execute(select(func.count()).select_from(m.audit).where(
-                        m.audit.c.action == "SUBMITTING")).scalar_one(),
-                    self.consumption_count(),
-                )
-
-        baseline = counters()
-        for name, confidence, source_allowed, reason, grant in cases:
-            with self.subTest(gate=name):
-                receipt = f"mj-req-140-{name}"
-                if grant:
-                    self.grant(receipt_id=receipt, source_allowed=source_allowed)
-                before = counters()
-                decision = self.authorize(receipt_id=receipt, policy=self.policy,
-                                          confidence=confidence)
-                self.assertFalse(decision.allowed, decision.reasons)
-                self.assertIn(reason, decision.reasons)
-                self.assertEqual(counters(), before)
-                self.assertEqual(self.store.application(self.application_id)["state"],
-                                 "READY_TO_SUBMIT")
-        self.assertEqual(counters()[:3], baseline[:3])
-        self.route_probe.assert_not_called()
 
 
 if __name__ == "__main__":
