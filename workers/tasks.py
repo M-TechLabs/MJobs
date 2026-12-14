@@ -165,8 +165,10 @@ def _record_supported_collection_candidates(store, operation_id, source_id, prof
                 )
 
 
-def _load_saved_search_for_discovery(store, source_id, profile_id, search_profile_id):
+def _load_saved_search_for_discovery(store, source_id, profile_id, search_profile_id,
+                                    campaign_snapshot=None):
     from services.discovery.search_profiles import get_search_profile
+    from services.discovery.campaign_configuration import validate_campaign_configuration
 
     if not isinstance(search_profile_id, str) or not search_profile_id:
         raise ValueError("DISCOVER_SEARCH_PROFILE_ID_INVALID")
@@ -175,6 +177,57 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
         raise ValueError("DISCOVER_SEARCH_PROFILE_PROFILE_MISMATCH")
     if not search_profile["enabled"]:
         raise ValueError("DISCOVER_SEARCH_PROFILE_DISABLED")
+    current_criteria = search_profile.get("criteria")
+    current_configured = (isinstance(current_criteria, dict)
+                          and "campaign_configuration" in current_criteria)
+    snapshot_configured = (
+        isinstance(campaign_snapshot, dict)
+        and isinstance(campaign_snapshot.get("criteria"), dict)
+        and "campaign_configuration" in campaign_snapshot["criteria"]
+    )
+    if current_configured or snapshot_configured or campaign_snapshot is not None:
+        expected_fields = {"id", "name", "criteria", "source_ids", "updated_at"}
+        try:
+            if (not current_configured or not isinstance(campaign_snapshot, dict)
+                    or set(campaign_snapshot) != expected_fields
+                    or campaign_snapshot.get("id") != search_profile_id
+                    or not isinstance(campaign_snapshot.get("name"), str)
+                    or not isinstance(campaign_snapshot.get("criteria"), dict)
+                    or not isinstance(campaign_snapshot.get("source_ids"), list)
+                    or not isinstance(campaign_snapshot.get("updated_at"), str)):
+                raise ValueError("Campaign snapshot fields are invalid")
+            from services.discovery.search_history import normalize_campaign_snapshot
+            normalize_campaign_snapshot(campaign_snapshot, search_profile_id)
+            current_snapshot = {key: search_profile.get(key) for key in expected_fields}
+            queued_criteria = dict(campaign_snapshot["criteria"])
+            queued_configuration = queued_criteria.pop("campaign_configuration", None)
+            current_configuration = dict(current_criteria).pop("campaign_configuration", None)
+            current_effective_criteria = dict(current_criteria)
+            current_effective_criteria.pop("campaign_configuration", None)
+            validate_campaign_configuration(
+                queued_configuration,
+                criteria=queued_criteria,
+                source_ids=campaign_snapshot["source_ids"],
+            )
+            validate_campaign_configuration(
+                current_configuration,
+                criteria=current_effective_criteria,
+                source_ids=search_profile["source_ids"],
+            )
+        except (TypeError, ValueError):
+            from services.discovery.search_profiles import FixtureSearchUnavailable
+            failure = FixtureSearchUnavailable(
+                "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
+                "Configured campaign snapshot is invalid or stale",
+            )
+            failure.malformed_campaign_snapshot = True
+            raise failure from None
+        if campaign_snapshot != current_snapshot:
+            from services.discovery.search_profiles import FixtureSearchUnavailable
+            raise FixtureSearchUnavailable(
+                "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
+                "Configured campaign snapshot is stale",
+            )
     if search_profile["source_ids"] and source_id not in search_profile["source_ids"]:
         raise ValueError("DISCOVER_SEARCH_PROFILE_SOURCE_MISMATCH")
     return search_profile
@@ -296,6 +349,7 @@ def execute_operation(operation_id, *, registry_module=None,
             before_job_ids = {}
             history_results = None
         retry_failure = None
+        malformed_campaign_history_suppressed = False
         canonical_error_category = None
         collection_budget = None
         collection_contract = None
@@ -368,9 +422,15 @@ def execute_operation(operation_id, *, registry_module=None,
                             not isinstance(profile_id, str) or not profile_id for profile_id in profile_ids):
                         raise ValueError("Invalid scheduled profile set")
                     primary = profile_ids[0]
+                    if "campaign_snapshot" in params and "search_profile_id" not in params:
+                        raise FixtureSearchUnavailable(
+                            "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
+                            "Configured campaign snapshot has no saved search binding",
+                        )
                     search_profile = (
                         _load_saved_search_for_discovery(
-                            store, params["source_id"], primary, params["search_profile_id"]
+                            store, params["source_id"], primary, params["search_profile_id"],
+                            campaign_snapshot=params.get("campaign_snapshot"),
                         )
                         if "search_profile_id" in params else None
                     )
@@ -412,6 +472,16 @@ def execute_operation(operation_id, *, registry_module=None,
                         # This marker is ancillary. A declined monotonic update
                         # does not revoke a still-current worker's authority.
                         check_cancelled(store, operation_id, operation["attempt_count"])
+                    if search_profile is not None and "campaign_snapshot" in params:
+                        # Recheck immediately before provider access. Once this
+                        # admission check succeeds, later edits govern the next
+                        # admission; this operation keeps the admitted snapshot.
+                        check()
+                        search_profile = _load_saved_search_for_discovery(
+                            store, params["source_id"], primary,
+                            params["search_profile_id"],
+                            campaign_snapshot=params["campaign_snapshot"],
+                        )
                     collection_result = collect_source(
                         store, params["source_id"], primary, check=check,
                         profile_version=params.get("profile_version"),
@@ -685,6 +755,9 @@ def execute_operation(operation_id, *, registry_module=None,
             state, error = "BLOCKED", failure.code
         except FixtureSearchUnavailable as failure:
             state, error = "BLOCKED", failure.code
+            malformed_campaign_history_suppressed = bool(
+                getattr(failure, "malformed_campaign_snapshot", False)
+            )
         except SourceCollectionContractError as failure:
             state, error = "BLOCKED", failure.code
             collection_stop_reason = failure.stop_reason
@@ -862,7 +935,10 @@ def execute_operation(operation_id, *, registry_module=None,
                     diagnostic_outcome=diagnostic_outcome,
                     elapsed_ms=max(0, int(round((time.monotonic() - started_at) * 1000))),
                 )
-            if records_search:
+            # Search-history persistence validates campaign snapshots; malformed
+            # input has no valid negative history row. The fixed operation
+            # terminal receipt above remains the canonical refusal evidence.
+            if records_search and not malformed_campaign_history_suppressed:
                 for profile_id in history_profiles:
                     new_count = history_counts.get(profile_id)
                     duplicate_count = history_duplicate_count if history_results is not None else None
