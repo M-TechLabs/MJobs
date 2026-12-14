@@ -182,8 +182,8 @@ def _normalize_run(value: Any) -> dict:
         if "search_profile_id" in run and run["search_profile_id"] != campaign_id:
             raise ValueError("SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID")
         snapshot = value.get("campaign_snapshot")
-        if not isinstance(snapshot, dict) or set(snapshot) != {
-                "id", "name", "criteria", "source_ids", "updated_at"}:
+        required_snapshot_fields = {"id", "name", "criteria", "source_ids", "updated_at"}
+        if not isinstance(snapshot, dict) or set(snapshot) != required_snapshot_fields:
             raise ValueError("SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID")
         snapshot = _filters(snapshot)
         if snapshot["id"] != campaign_id:
@@ -200,14 +200,24 @@ def _normalize_run(value: Any) -> dict:
             if clean in clean_sources:
                 raise ValueError("SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID")
             clean_sources.append(clean)
+        if "campaign_configuration" in criteria:
+            from services.discovery.campaign_configuration import validate_campaign_configuration
+            try:
+                criteria["campaign_configuration"] = validate_campaign_configuration(
+                    criteria["campaign_configuration"], criteria=criteria,
+                    source_ids=clean_sources,
+                )
+            except ValueError as error:
+                raise ValueError("SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID") from error
         run["campaign_id"] = campaign_id
-        run["campaign_snapshot"] = {
+        clean_snapshot = {
             "id": campaign_id,
             "name": name,
             "criteria": criteria,
             "source_ids": clean_sources,
             "updated_at": _timestamp(snapshot.get("updated_at"), "campaign_updated_at"),
         }
+        run["campaign_snapshot"] = clean_snapshot
     return run
 
 
