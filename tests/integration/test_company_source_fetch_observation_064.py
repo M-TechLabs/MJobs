@@ -205,7 +205,7 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
         self.assertIn("NETWORK_ENDPOINT", detection.evidence)
         self.assertIsNone(fetched_url_advisory(detection))
 
-    def test_redirect_history_only_provider_is_advisory_without_authority(self):
+    def test_same_origin_workday_path_is_not_url_only_match_or_advisory(self):
         self.career_html = (
             '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
         )
@@ -259,27 +259,22 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
         self.assertEqual(result["status"], "COMPLETED", result)
         self.assertEqual(receipt["result"], "ENDPOINT_AVAILABLE")
         self.assertEqual(len(detections), 2)
-        self.assertEqual(detections[0][0][0], self.career_url)
-        self.assertEqual(detections[0][1]["redirect_chain"], [self.career_url, workday_url])
-        detection = detections[0][2]
-        self.assertEqual(detection.status, "MATCH")
-        self.assertEqual(detection.provider, "workday")
-        self.assertEqual(detection.evidence, ("URL_STRUCTURE",))
-        self.assertFalse(detection.authoritative_enrollment)
-        self.assertFalse(detection.application_supported)
-        self.assertEqual(receipt["ats_observation"], {
-            "version": 1,
-            "role": "VERIFY_CAREER_PAGE",
-            "company_source_id": self.source["id"],
-            "company_id": self.company_id,
-            "profile_id": "fixture",
-            "operation_id": queued["operation_id"],
-            "source_version": source_version(self.source),
-            "monitoring_revision": 1,
-            "provider": "workday",
-            "signal": "FETCHED_URL",
-            "advisory": True,
-        })
+        for args, kwargs, _ in detections:
+            self.assertEqual(args[0], self.career_url)
+            self.assertEqual(kwargs["redirect_chain"], [self.career_url, workday_url])
+        # The second call is the ordinary URL-only detector over the completed
+        # response URL and captured redirects, without the page markup.
+        url_detection = detections[1][2]
+        self.assertEqual(url_detection.visible_careers_url, self.career_url)
+        self.assertEqual(url_detection.status, "NO_MATCH")
+        self.assertIsNone(url_detection.provider)
+        self.assertEqual(url_detection.confidence, 0.0)
+        self.assertEqual(url_detection.evidence, ())
+        self.assertEqual(url_detection.candidates, ())
+        self.assertFalse(url_detection.authoritative_enrollment)
+        self.assertFalse(url_detection.application_supported)
+        self.assertIsNone(fetched_url_advisory(url_detection))
+        self.assertNotIn("ats_observation", receipt)
         self.assertEqual(requests, [robots_url, self.career_url, workday_url,
                                     self.career_url, self.feed_url])
         self.assertEqual(self.fixture_clients, [])
