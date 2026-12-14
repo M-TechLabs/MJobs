@@ -166,7 +166,7 @@ class ApplicationPriorityApiTests(unittest.TestCase):
         self.assertEqual(before[m.operations.name], [])
         return body
 
-    def test_complete_persisted_evidence_with_work_arrangement_has_full_coverage(self):
+    def test_work_arrangement_adds_coverage_without_hiding_unknown_base_factors(self):
         self._set_coverage_signals(work_arrangement=True)
 
         body = self._read_priority_without_writes()
@@ -186,7 +186,7 @@ class ApplicationPriorityApiTests(unittest.TestCase):
             if key not in {"update_age", "application_route_state"}
         ))
 
-    def test_reviewed_weights_preserve_full_coverage_after_database_reopen(self):
+    def test_reviewed_weights_preserve_known_and_unknown_factors_after_database_reopen(self):
         self._set_coverage_signals()
         preferences_before = self.store.profile("fixture")["preferences"]
         initial = self._read_priority_without_writes()
