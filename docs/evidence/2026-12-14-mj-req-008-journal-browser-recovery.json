@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "recorded_on_utc": "2026-12-14",
+  "requirement_id": "MJ-REQ-008",
+  "issue": 9,
+  "result": "PARTIAL",
+  "protected_browser_revision": "28291bde9f94b84960410079243912a82d0d0760",
+  "protected_browser_tree": "1fdd6d6c95e99859d9806820404e4c754b31c988",
+  "protected_journal_revision": "c4324c817b4cc68239184ab3fa744b84bbb0d826",
+  "verification_inputs": {
+    "tools/verification/progress.py": {
+      "git_blob": "9814f9d356484311451477bca2b6b269e504562c",
+      "worktree_sha256": "877751270ae528e0e48b2e014741846ed6e2c8f726d70285e25d1fe98a1ef593"
+    },
+    "tests/browser/test_journal_browser_crash_008.py": {
+      "git_blob": "2c687e0cc90e7d263da46daad276aa2363542c31",
+      "worktree_sha256": "e33eb5a4e7b4bfbf835b38c80e78282b73afb2a0bd8635eae264af3b0a5ffdeb"
+    },
+    "tests/unit/test_progress_journal.py": {
+      "git_blob": "04f27e3d04e4a9a71b36709b81441819381be4b9",
+      "worktree_sha256": "d77988fdb14a167a43b9da9448de15cbafa55fff46608d39759bea5bd1c8b1fa"
+    },
+    "tests/unit/test_progress_journal_concurrency.py": {
+      "git_blob": "9e18574ebafdbabdc9e9bbd814ac313f3bcd17c8",
+      "worktree_sha256": "bad691040dcb26801ea5efd487a0e48c6aad1af82a9c2d2d3e15979f46aace48"
+    },
+    "tests/unit/test_progress_journal_durability.py": {
+      "git_blob": "93a776be3f6a8c3d641ab722cb291af9a02876b9",
+      "worktree_sha256": "d69a3650c0184bd7ce648b7d7d084cecb03742ca4402682931293ab3cfcca153"
+    },
+    "tests/unit/test_progress_journal_readers.py": {
+      "git_blob": "443c3890b84c2aadab90c27ae6b94a7491cdc506",
+      "worktree_sha256": "069c2285bfaef3587cb637aab244049e8ed0428a1ad6a3cc3a1e995121ec56a3"
+    },
+    "tests/unit/test_progress_journal_recovery.py": {
+      "git_blob": "1cb4086e891d32e553fc2cbcb7ccb5a1848e3aeb",
+      "worktree_sha256": "572e5f6c7fd35a18543dfeaae81a481c3e44424293e846490eb4a810bfe798e0"
+    }
+  },
+  "browser_run": {
+    "environment": {
+      "MJOBS_BROWSER_CRASH_008_LIVE": "1",
+      "NO_PROXY": "127.0.0.1,localhost",
+      "PYTHONUTF8": "1"
+    },
+    "command": "python -m pytest -q -ra --tb=short -o faulthandler_timeout=55 tests/browser/test_journal_browser_crash_008.py",
+    "admitted_at_utc": "2026-12-14T05:29:20.676033Z",
+    "host_cpu_average_percent": 23.77,
+    "host_free_gib": 24.89,
+    "other_owned_heavy_processes": 0,
+    "runtime": "Windows, local Chromium, isolated SQLite and loopback fixture",
+    "junit_sha256": "D66AB1F18A38A68FBC10E8410351296DD401381536DE877BF6A59A2450236D76",
+    "passed": 3,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "observed": [
+      "A fresh reader resumes the isolated journal, and invalid or omitted browser configuration is refused.",
+      "An owned renderer crash leaves a durable queued retry. The same operation resumes after its retry deadline and publishes each fixture job once.",
+      "An owned browser-process crash is confirmed through the Windows process handle and fails closed without a partial import. An explicit new operation resumes collection and publishes each fixture job once."
+    ]
+  },
+  "journal_run": {
+    "command": "python -m pytest -q --tb=short tests/unit/test_progress_journal.py tests/unit/test_progress_journal_concurrency.py tests/unit/test_progress_journal_durability.py tests/unit/test_progress_journal_readers.py tests/unit/test_progress_journal_recovery.py tests/browser/test_journal_browser_crash_008.py::JournalBrowserCrash008Tests::test_isolated_journal_checkpoint_resume_and_browser_config_fail_closed",
+    "junit_sha256": "3589D12EA61CFF80167CAF54B51CAFBB7A014258562AD0DBBDA4E79E72969608",
+    "passed": 43,
+    "subtests_passed": 47,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 7,
+    "skip_reasons": [
+      "Six POSIX directory-descriptor durability cases on Windows",
+      "One Windows symlink case lacked elevation"
+    ]
+  },
+  "remaining_limits": [
+    "Physical host restart, power loss, and actual Codex interruption were not exercised.",
+    "No fresh POSIX durability, Redis redelivery, container crash or hosted verification is claimed.",
+    "Earlier journal and application recovery evidence remains scoped to its own recorded source."
+  ]
+}
