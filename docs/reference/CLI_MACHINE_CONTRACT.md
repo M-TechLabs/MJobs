@@ -55,6 +55,13 @@ evidence", never as success. `1` never means "we could not tell"; it is reserved
 for evidence that positively confirms a blocker, so a caller can distinguish a
 broken deployment from an unreachable one.
 
+These 0/1/2 values are the **machine-readable `--json` document contract** and
+parser refusals keep their existing `2`. Ordinary text output (no `--json`)
+deliberately keeps its historical result-based `0`/`1` contract — ready or not
+ready — so existing text-mode callers are not broken; a caller that needs the
+confirmed-blocker versus absent-evidence distinction must read the JSON
+document. The `evidence` field below is what carries that distinction.
+
 ## `verification` document
 
 ```json

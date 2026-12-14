@@ -176,12 +176,14 @@ def run(base_url=DEFAULT_API, *, timeout=5.0, json_output=False):
         document = readiness_document(result)
         print(json.dumps(document, indent=2))
         return document["exit_code"]
-    _, exit_code, _ = contract.readiness_document_status(
-        result["checks"], ready=result["ready"])
     print("Job Platform Verification")
     for name, status in result["checks"].items():
         print(f"[{status}] {name}")
-    return exit_code
+    # Historical text contract stays 0/1: an operator reading the check lines is
+    # told ready or not ready. The tri-state 0/1/2 distinction (which separates a
+    # confirmed blocker from absent evidence) belongs to the machine-readable
+    # JSON document only, so existing text-mode callers are not broken.
+    return 0 if result["ready"] else 1
 
 
 def working_tree_clean():

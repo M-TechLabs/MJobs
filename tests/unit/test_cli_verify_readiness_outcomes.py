@@ -138,7 +138,8 @@ def test_json_document_carries_evidence_and_is_one_document(monkeypatch, capsys)
         "NOT_RUN", 2, "UNAVAILABLE")
 
 
-def test_text_mode_reports_the_same_exit_codes(monkeypatch, capsys):
+def test_text_mode_keeps_the_historical_zero_or_one_result(monkeypatch, capsys):
+    """Text output stays 0/1; only the JSON document distinguishes absent evidence."""
     from unittest import mock
 
     unavailable = {"ready": False, "checks": {"Configuration valid": NOT_RUN},
@@ -146,14 +147,32 @@ def test_text_mode_reports_the_same_exit_codes(monkeypatch, capsys):
                    "scope": contract.READINESS_SCOPE,
                    "api_origin": "http://127.0.0.1:18700"}
     with mock.patch.object(cli, "collect_readiness", return_value=unavailable):
-        assert cli.run("http://127.0.0.1:18700") == 2
-    assert "[NOT_RUN] Configuration valid" in capsys.readouterr().out
+        assert cli.run("http://127.0.0.1:18700") == 1
+    text = capsys.readouterr()
+    assert "[NOT_RUN] Configuration valid" in text.out
+    assert not text.out.lstrip().startswith("{")
+    # The same result through --json keeps the truthful tri-state.
+    with mock.patch.object(cli, "collect_readiness", return_value=unavailable):
+        assert cli.main(["--json"]) == 2
+    document = json.loads(capsys.readouterr().out)
+    assert (document["status"], document["exit_code"], document["evidence"]) == (
+        "NOT_RUN", 2, "UNAVAILABLE")
 
     blocked = cli.evaluate_readiness(_blocked_payload())
     blocked.update(observed_at="2026-12-14T00:00:00+00:00",
                    scope=contract.READINESS_SCOPE, api_origin="http://127.0.0.1:18700")
     with mock.patch.object(cli, "collect_readiness", return_value=blocked):
         assert cli.run("http://127.0.0.1:18700") == 1
+
+    ready = cli.evaluate_readiness({
+        "status": "ready", "db_backend": "postgresql", "checks": {
+            "configuration": True, "schema": True, "database": True, "queue": True,
+            "scheduler": True, "worker": True,
+            "workers": {name: True for name, _ in cli._QUEUE_LABELS}}})
+    ready.update(observed_at="2026-12-14T00:00:00+00:00",
+                 scope=contract.READINESS_SCOPE, api_origin="http://127.0.0.1:18700")
+    with mock.patch.object(cli, "collect_readiness", return_value=ready):
+        assert cli.run("http://127.0.0.1:18700") == 0
 
 
 def test_parser_refusals_and_input_omission_are_preserved(capsys):

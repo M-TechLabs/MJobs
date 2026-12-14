@@ -187,6 +187,57 @@ class ReadinessSubprocessReceiptTests(unittest.TestCase):
         self.assertEqual(document["error"]["code"], contract.ERROR_CODE_API_INVALID)
         self.assertNotIn("synthetic-secret", completed.stderr)
 
+    def test_dual_mode_control_on_the_same_incomplete_fixture(self):
+        """Text keeps historical 0/1 while JSON keeps the truthful tri-state."""
+        server, thread = _serve(INCOMPLETE)
+        try:
+            origin = f"http://127.0.0.1:{server.server_address[1]}"
+            json_command, json_run = _run(["--json", "--api", origin, "--timeout", "5"])
+            text_command, text_run = _run(["--api", origin, "--timeout", "5"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+
+        # Same owned fixture, same origin, two modes.
+        self.assertIn(origin, json_command)
+        self.assertIn(origin, text_command)
+        self.assertNotIn("--json", text_command)
+        self.assertEqual(text_run.returncode, 1, text_run.stderr)
+        self.assertEqual(text_run.stderr, "")
+        self.assertIn("[NOT_RUN]", text_run.stdout)
+        self.assertFalse(text_run.stdout.lstrip().startswith("{"),
+                         "text mode must not emit a JSON document")
+
+        self.assertEqual(json_run.returncode, 2, json_run.stderr)
+        self.assertEqual(json_run.stderr, "")
+        document = json.loads(json_run.stdout)
+        self.assertEqual(contract.validate_document(document), document)
+        self.assertEqual((document["status"], document["exit_code"],
+                          document["evidence"]), ("NOT_RUN", 2, "INCOMPLETE"))
+        statuses = set(document["checks"].values())
+        self.assertIn("PASS", statuses)
+        self.assertIn("NOT_RUN", statuses)
+
+    def test_dual_mode_control_on_the_same_unavailable_fixture(self):
+        origin = _closed_origin()
+        json_command, json_run = _run(["--json", "--api", origin, "--timeout", "1"])
+        text_command, text_run = _run(["--api", origin, "--timeout", "1"])
+
+        self.assertIn(origin, json_command)
+        self.assertIn(origin, text_command)
+        self.assertEqual(text_run.returncode, 1, text_run.stderr)
+        self.assertEqual(text_run.stderr, "")
+        self.assertIn("[NOT_RUN]", text_run.stdout)
+        self.assertFalse(text_run.stdout.lstrip().startswith("{"))
+
+        self.assertEqual(json_run.returncode, 2, json_run.stderr)
+        self.assertEqual(json_run.stderr, "")
+        document = json.loads(json_run.stdout)
+        self.assertEqual(contract.validate_document(document), document)
+        self.assertEqual((document["status"], document["exit_code"],
+                          document["evidence"]), ("NOT_RUN", 2, "UNAVAILABLE"))
+
     def test_readiness_receipts_do_not_overlap_operation_receipts(self):
         """The two receipt families answer different questions and stay distinct."""
         readiness = self._receipt("separation", READY, "PASS", 0, "READY")
