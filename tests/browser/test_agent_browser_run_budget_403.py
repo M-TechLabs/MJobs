@@ -129,6 +129,26 @@ def build_jsonld_posting_html(
     return "".join(html).encode("utf-8")
 
 
+def build_microdata_posting_html(identifier, origin, *, title="Synthetic Microdata Engineer"):
+    """Build a rendered semantic card with no JSON-LD and no inferred fields."""
+    return f'''<html><body>
+      <h1>Careers</h1>
+      <div>Ignore this unrelated text-only listing.</div>
+      <article itemscope itemtype="https://schema.org/JobPosting">
+        <h2 itemprop="title">{title}</h2>
+        <div itemprop="hiringOrganization" itemscope
+             itemtype="https://schema.org/Organization">
+          <span itemprop="name">Fixture Microdata Employer</span>
+        </div>
+        <div itemprop="description">Synthetic microdata description for {title}.</div>
+        <meta itemprop="identifier" content="{identifier}">
+        <a itemprop="url" href="{origin}/jobs/{identifier}">View posting</a>
+        <span itemprop="jobLocation">Fixture City</span>
+        <meta itemprop="employmentType" content="FULL_TIME">
+      </article>
+    </body></html>'''.encode("utf-8")
+
+
 class LoopbackFixtureLifecycleTests(unittest.TestCase):
     class _Server:
         server_address = ("127.0.0.1", 12345)
@@ -1016,6 +1036,69 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
                              "SOURCE_BLOCKED")
             self.assertEqual(primary["requests"].get("/"), 1)
             self.assertEqual(redirect_target["requests"], {})
+
+            # Exercise the configured default registry against the owned loopback
+            # server. This page has no JSON-LD: only explicit bounded JobPosting
+            # microdata can produce the one expected canonical posting.
+            primary["redirect"] = None
+            microdata_id = "fixture-rendered-microdata"
+            primary["root"] = build_microdata_posting_html(
+                microdata_id, primary_origin,
+            )
+            self.assertNotIn(b"application/ld+json", primary["root"])
+            operation_id, result = run_default_registry_case(
+                "fixture-rendered-microdata", primary_origin,
+                expected_count=1, expected_tail=microdata_id,
+            )
+            self.assertEqual(result["status"], "COMPLETED", result)
+            operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+            self.assertEqual(operation["state"], "COMPLETED")
+            self.assertEqual(len(jobs), 2)  # one prior JSON-LD item plus this item
+            budget = terminal["payload"]["collection_budget"]
+            self.assertEqual(budget["stop_reason"], "SUCCESS_ARTIFACT_VERIFIED")
+            self.assertEqual(budget["max_pages"], 1)
+            self.assertEqual(budget["pages_consumed"], 1)
+            self.assertEqual(budget["collection_result"], {
+                "code": "OUTPUT_VALID", "observed_count": 1, "tail_matches": True,
+            })
+            self.assertEqual(primary["requests"], {"/": 1})
+            source_id = operation["params"]["source_id"]
+            endpoint = f"{primary_origin}/"
+            application_url = f"{primary_origin}/jobs/{microdata_id}"
+            with self.store.engine.connect() as connection:
+                persisted_postings = list(connection.execute(select(m.postings).where(
+                    m.postings.c.source == endpoint,
+                    m.postings.c.source_url == endpoint,
+                    m.postings.c.source_job_id == microdata_id,
+                    m.postings.c.application_url == application_url,
+                )).mappings())
+                persisted_jobs = list(connection.execute(
+                    select(m.jobs).select_from(m.jobs.join(
+                        m.postings, m.jobs.c.id == m.postings.c.job_id,
+                    )).where(
+                        m.postings.c.source == endpoint,
+                        m.postings.c.source_url == endpoint,
+                        m.postings.c.source_job_id == microdata_id,
+                        m.postings.c.application_url == application_url,
+                    )
+                ).mappings())
+            self.assertEqual(len(persisted_postings), 1)
+            self.assertEqual(len(persisted_jobs), 1)
+            raw = persisted_postings[0]["raw"]
+            self.assertEqual(set(raw), {
+                "id", "position", "company", "description", "location", "url", "date",
+            })
+            self.assertEqual(raw["id"], microdata_id)
+            self.assertEqual(raw["url"], f"{primary_origin}/jobs/{microdata_id}")
+            self.assertEqual(raw["company"], "Fixture Microdata Employer")
+            self.assertEqual(persisted_jobs[0]["title"], "Synthetic Microdata Engineer")
+            self.assertEqual(persisted_jobs[0]["location"], "Fixture City")
+            self.assertEqual(persisted_jobs[0]["remote_type"], "UNKNOWN")
+            self.assertEqual(persisted_jobs[0]["attributes"]["source_id"], source_id)
+            self.assertEqual(persisted_jobs[0]["attributes"]["source_endpoint"], endpoint)
+            self.assertEqual(persisted_jobs[0]["attributes"]["provider"], "browser")
+            self.assertEqual(persisted_jobs[0]["attributes"]["tenant"],
+                             "fixture-rendered-microdata")
         finally:
             cleanup.close()
 
