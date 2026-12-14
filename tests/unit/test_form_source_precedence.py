@@ -104,7 +104,10 @@ def test_duplicate_unavailable_partial_or_malformed_attestation_requires_manual_
     change,
 ):
     attestations = {name: _attestation(name) for name in SOURCES}
-    attestations["accessibility"] = _attestation("dom", **change)
+    attestations["accessibility"] = {
+        **_attestation("accessibility"),
+        **change,
+    }
 
     assert _decide(attestations) == MANUAL_REVIEW_REQUIRED
 
