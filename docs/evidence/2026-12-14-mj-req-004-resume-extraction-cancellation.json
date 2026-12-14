@@ -1,0 +1,78 @@
+{
+  "requirement_id": "MJ-REQ-004",
+  "github_issue": 5,
+  "status": "PARTIAL",
+  "scope": "Resume extraction observes the existing operation cancellation and deadline while projecting contact data, facts and review dates. The worker leaves the cancelled or timed-out intent terminal and writes no review result. The upload and profile remain intact. A fresh explicit intent completes. Scoped local SQLite, parser and worker evidence advances #5, which remains PARTIAL.",
+  "tested": {
+    "protected_base": "2735804a19bd1027280b1e454e2cc5ebfd815a8a",
+    "commit": "2035def672883bb883095a48bea43114641001c6",
+    "tree": "691eeae60604ef3af8705361c08a381500deb775",
+    "source_sha256": {
+      "services/career_profile/extraction.py": "41780D0A90C8D5FC6195A6619F098D1F8D0F852D0DD0245B7B065F4B2F709F35",
+      "tests/integration/test_resume_extraction_control_failures.py": "E42DC2A26536CC75F326A44D775B8986F3064927D6A8C15E2065CF7D8E326F5B"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Both durable TXT cases stop mid-projection on the original cancellation or deadline and retain terminal readback without a result."
+    },
+    {
+      "status": "PASS",
+      "scope": "The uploaded bytes and profile remain unchanged; the same request stays terminal and a new request completes exactly one result."
+    },
+    {
+      "status": "PASS",
+      "scope": "Existing affected TXT, PDF, DOCX, OCR and queued extraction checks passed in the selected local fixture suite."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Broader cross-provider timeout, browser, PostgreSQL and release validation remain open."
+    }
+  ],
+  "receipt": {
+    "start_utc": "2026-12-14T16:21:39.5208152Z",
+    "finish_utc": "2026-12-14T16:22:06.7008395Z",
+    "cleanup_utc": "2026-12-14T16:22:14.4787766Z",
+    "free_ram_gib": 10.76,
+    "remaining_owned_runners": 0,
+    "scoped_parent_non_loopback_attempts": 0,
+    "counts": {
+      "python": 82,
+      "passing_subtests": 5,
+      "skips": 0
+    },
+    "results": [
+      {
+        "name": "python-junit.xml",
+        "sha": "29042A450A6D4CAB7416C17C8351C7DB20EA801DD986CE10BF40ED993062620B",
+        "cases": 82,
+        "tests": 87,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    ],
+    "python_selectors": [
+      "tests/unit/test_resume_extraction.py",
+      "tests/unit/test_resume_extraction_control_failures.py",
+      "tests/integration/test_resume_extraction_control_failures.py",
+      "tests/integration/test_durable_resume_extraction.py"
+    ],
+    "earlier_two_txt_case_receipt": "5B29052240D76D9A89C140413C96B1A64EF64DE4642965EE3A0AD3A25E30078E"
+  },
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "adp_discovery_mounted_oracle",
+    "reviewed_commit": "2035def672883bb883095a48bea43114641001c6",
+    "reviewed_tree": "691eeae60604ef3af8705361c08a381500deb775",
+    "result": "GO for the narrow cancellation, unchanged output semantics, durable no-result fence and explicit retry"
+  },
+  "limits": [
+    "Windows local Python and synthetic SQLite only; native parser cleanup cases use benign owned children.",
+    "Bounded string decoding and line-list creation are synchronous. Projection polls bounded batches and checks again before returning.",
+    "No browser, Docker, release, live provider or PostgreSQL validation."
+  ],
+  "recorded_at_utc": "2026-12-14T16:23:06Z"
+}

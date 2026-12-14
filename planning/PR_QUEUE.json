@@ -5859,7 +5859,18 @@
       "issue_state": "OPEN/PARTIAL",
       "notes": "At source 56b9ad997c154ff5b2ddacf98ab43c9fd7725cdc, a real loopback HTTP client disconnect during native resume parsing is observed; the parser child is terminated and reaped; durable operation state is CANCELLED; profile, resume bytes and revision history are unchanged. 58 focused Python unit/integration/connected-browser tests, frontend 63/build and local validators pass. Full MJ-REQ-004 remains PARTIAL; issue #5 remains OPEN. Hosted checks NOT_RUN_BY_USER_POLICY; external submission OFF.",
       "issue_comment": "https://github.com/MulattoTech/MJobs/issues/5#issuecomment-6045946420",
-      "issue_release_comment": "https://github.com/MulattoTech/MJobs/issues/5#issuecomment-6045955420"
+      "issue_release_comment": "https://github.com/MulattoTech/MJobs/issues/5#issuecomment-6045955420",
+      "slice_history": [
+        {
+          "issue_number": 5,
+          "requirement_id": "MJ-REQ-004",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "Resume extraction observes the existing operation cancellation and deadline while projecting contact data, facts and review dates. The worker leaves the cancelled or timed-out intent terminal and writes no review result. The upload and profile remain intact. A fresh explicit intent completes. Scoped local SQLite, parser and worker evidence advances #5, which remains PARTIAL.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-004-resume-extraction-cancellation.json"
+          ]
+        }
+      ]
     },
     {
       "id": "MJ-PR-168",

@@ -27,7 +27,21 @@ MAX_PARSER_OUTPUT_BYTES = 2 * 1024 * 1024
 
 
 class ResumeExtractionCancelled(Exception):
-    """The extraction was stopped while a bounded parser or OCR child was running."""
+    """The extraction was stopped before producing a review result."""
+
+
+def _check_extraction_cancelled(cancellation_event):
+    if cancellation_event is not None and cancellation_event.is_set():
+        raise ResumeExtractionCancelled()
+
+
+def _checked_rows(rows, cancellation_event):
+    # Durable workers may do a control read on each check. Poll in batches
+    # instead of reading the operation row for every fact or contact line.
+    for index, row in enumerate(rows):
+        if index % 256 == 0:
+            _check_extraction_cancelled(cancellation_event)
+        yield index, row
 
 
 class _CancellationFence:
@@ -379,10 +393,11 @@ def resume_heading_kind(line: str) -> str | None:
     return _HEADINGS.get(re.sub(r"[:\s]+$", "", line.strip()).lower())
 
 
-def _section_facts(text: str, contact_lines: set[int]) -> list[tuple[str, str]]:
+def _section_facts(text: str, contact_lines: set[int], cancellation_event) -> list[tuple[str, str]]:
     current = "summary"
     facts: list[tuple[str, str]] = []
-    for index, raw in enumerate(line for line in text.splitlines() if line.strip()):
+    nonempty_lines = (line for line in text.splitlines() if line.strip())
+    for index, raw in _checked_rows(nonempty_lines, cancellation_event):
         line = raw.strip()
         if not line:
             continue
@@ -426,7 +441,7 @@ def _contact_token(token: str, *, in_header: bool) -> tuple[str, str] | None:
     return None
 
 
-def _extract_contact(text: str) -> tuple[dict, set[int]]:
+def _extract_contact(text: str, cancellation_event) -> tuple[dict, set[int]]:
     contact = _empty_contact()
     used: set[int] = set()
     lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -435,14 +450,18 @@ def _extract_contact(text: str) -> tuple[dict, set[int]]:
             r"[A-Za-z][A-Za-z .'-]+", lines[0]) and 2 <= len(lines[0].split()) <= 5 and len(lines[0]) <= 100:
         contact["name"] = lines[0]
         used.add(0)
-    heading_positions = [i for i, line in enumerate(lines) if line.lower().rstrip(':').strip() in headings]
-    header_end = min(heading_positions) if heading_positions else len(lines)
-    for index, line in enumerate(lines[:header_end]):
+    header_end = next(
+        (i for i, line in _checked_rows(lines, cancellation_event)
+         if line.lower().rstrip(':').strip() in headings),
+        len(lines),
+    )
+    has_heading = header_end < len(lines)
+    for index, line in _checked_rows(lines[:header_end], cancellation_event):
         line = line.strip()
         explicit_location = re.match(r'(?i)^(?:location|address)\s*:\s*', line)
         if explicit_location:
             line = line[explicit_location.end():]
-        elif not heading_positions:
+        elif not has_heading:
             # Without section boundaries an employer line is indistinguishable
             # from a home location. Leave it for explicit manual entry.
             continue
@@ -452,10 +471,10 @@ def _extract_contact(text: str) -> tuple[dict, set[int]]:
             used.add(index)
             break
     phones = []
-    for index, line in enumerate(lines):
+    for index, line in _checked_rows(lines, cancellation_event):
         tokens = [part.strip() for part in re.split(r'[|•]', line) if part.strip()]
         candidates = [_contact_token(token, in_header=index < header_end) for token in tokens]
-        if not heading_positions and index not in used and not all(candidates):
+        if not has_heading and index not in used and not all(candidates):
             # Without section markers, only the opening contact block supports
             # unlabelled suggestions. Career prose ends that inferred header.
             header_end = min(header_end, index)
@@ -476,8 +495,7 @@ def _extract_contact(text: str) -> tuple[dict, set[int]]:
 
 def extract_resume_text(data: bytes, format: str, cancellation_event=None) -> dict:
     """Read bounded local text once, retaining extraction/OCR uncertainty."""
-    if cancellation_event is not None and cancellation_event.is_set():
-        raise ResumeExtractionCancelled()
+    _check_extraction_cancelled(cancellation_event)
     if not isinstance(data, (bytes, bytearray)) or len(data) > MAX_INPUT_BYTES:
         raise ValueError("Resume exceeds the supported size limit")
     kind = str(format).lower().lstrip(".")
@@ -495,6 +513,7 @@ def extract_resume_text(data: bytes, format: str, cancellation_event=None) -> di
         else:
             return {"status": "UNREADABLE", "warnings": ["Unsupported resume format"], "text": "", "used_ocr": False}
     except UnicodeDecodeError:
+        _check_extraction_cancelled(cancellation_event)
         return {"status": "UNREADABLE", "warnings": ["Resume text encoding could not be read"], "text": "", "used_ocr": False}
     except ValueError:
         raise
@@ -505,6 +524,7 @@ def extract_resume_text(data: bytes, format: str, cancellation_event=None) -> di
             if control.failure is not None:
                 raise control.failure from None
             raise ResumeExtractionCancelled() from None
+    _check_extraction_cancelled(cancellation_event)
     if len(text) > MAX_TEXT_CHARS:
         raise ValueError("Resume text exceeds the supported size limit")
     status = "READY_FOR_REVIEW" if text.strip() else ("NEEDS_OCR" if needs_ocr else "UNREADABLE")
@@ -519,12 +539,12 @@ def extract_resume(data: bytes, format: str, source: str, cancellation_event=Non
         raise ValueError("Resume source is too long")
     extraction = extract_resume_text(data, format, cancellation_event)
     text, warnings, used_ocr = extraction['text'], list(extraction['warnings']), extraction['used_ocr']
-    contact, contact_lines = _extract_contact(text)
-    pairs = _section_facts(text, contact_lines)
+    contact, contact_lines = _extract_contact(text, cancellation_event)
+    pairs = _section_facts(text, contact_lines, cancellation_event)
     facts = []
     seen_ids = set()
     overflow = False
-    for fact_kind, fact_text in pairs:
+    for _, (fact_kind, fact_text) in _checked_rows(pairs, cancellation_event):
         if len(facts) >= 200:
             overflow = True
             continue
@@ -547,10 +567,11 @@ def extract_resume(data: bytes, format: str, source: str, cancellation_event=Non
     if overflow:
         warnings = list(warnings) + ["Some extracted facts exceeded review limits and were omitted"]
     date_ranges = []
-    for fact in facts:
+    for _, fact in _checked_rows(facts, cancellation_event):
         if fact['kind'] in {'experience', 'education', 'project', 'technology_experience'}:
             period = _review_date_range(fact['text'])
             if period:
                 date_ranges.append({'fact_id': fact['id'], **period})
+    _check_extraction_cancelled(cancellation_event)
     return {"status": status, "warnings": warnings, "contact": contact, "facts": facts,
             "date_ranges": date_ranges}

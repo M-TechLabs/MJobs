@@ -270,7 +270,8 @@
     "MJ-REQ-112 separates measured zero from unavailable match evidence in mounted Jobs Evidence docs/evidence/2026-12-14-mj-req-112-match-score-availability.json.",
     "MJ-REF-057 verified a scoped normal resume editor preview revision fence Evidence docs/evidence/2026-12-14-mj-ref-057-resume-editor-preview-version.json.",
     "MJ-REF-058 verified scoped private text practice and explicit volatile recording consent Evidence docs/evidence/2026-12-14-mj-ref-058-private-interview-practice.json.",
-    "MJ-REQ-293 recorded the red local browser inventory and verified two fixture repairs Evidence docs/evidence/2026-12-14-mj-req-293-fd68-local-browser-shard.json."
+    "MJ-REQ-293 recorded the red local browser inventory and verified two fixture repairs Evidence docs/evidence/2026-12-14-mj-req-293-fd68-local-browser-shard.json.",
+    "MJ-REQ-004 observed worker cancellation and deadline during resume review projection Evidence docs/evidence/2026-12-14-mj-req-004-resume-extraction-cancellation.json."
   ],
   "blocked_capabilities": [],
   "active_requirements": [
@@ -614,7 +615,8 @@
     "MJ-REQ-112 guarded targeted checks yielded 207 Python passes and 135 passing subtests, 30 PostgreSQL skips, 85 Node 24 component passes, TypeScript and production build, and one Chromium pass Evidence docs/evidence/2026-12-14-mj-req-112-match-score-availability.json.",
     "MJ-REF-057 exact guarded local checks passed 3 API cases, 46 Node 24 tests, TypeScript, production build and one normal mounted Chromium selector Evidence docs/evidence/2026-12-14-mj-ref-057-resume-editor-preview-version.json.",
     "MJ-REF-058 exact guarded local checks passed 19 Node 24 component and storage tests, TypeScript, production build and one mounted Chromium privacy selector Evidence docs/evidence/2026-12-14-mj-ref-058-private-interview-practice.json.",
-    "Exact local Node 24 passed four route components, typecheck and build; Chromium passed both named repaired fixtures. Protected broader browser inventory remains red. Evidence docs/evidence/2026-12-14-mj-req-293-fd68-local-browser-shard.json."
+    "Exact local Node 24 passed four route components, typecheck and build; Chromium passed both named repaired fixtures. Protected broader browser inventory remains red. Evidence docs/evidence/2026-12-14-mj-req-293-fd68-local-browser-shard.json.",
+    "Guarded local SQLite and resume parser regression passed 82 Python cases and 5 subtests with zero skips or failures Evidence docs/evidence/2026-12-14-mj-req-004-resume-extraction-cancellation.json."
   ],
   "tests_failed": [
     "MJ-REQ-004 clean-tree guard full local suite: 661 tests, 1 failure, 0 skips. Existing timing-sensitive application-pipeline browser test failed its server-thread shutdown assertion; isolated rerun passed. See docs/evidence/2026-10-06-fact-review-clean-tree.json and %TEMP%\\mjobs-req004-clean-tree-full-suite.log.",

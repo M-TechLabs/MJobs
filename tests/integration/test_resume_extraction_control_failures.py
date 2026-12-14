@@ -150,3 +150,79 @@ def test_failed_control_is_durable_without_results_and_new_intent_can_recover(
                 child.kill()
             child.wait(timeout=5)
         store.engine.dispose()
+
+
+@pytest.mark.parametrize("error_type,expected_state,expected_error", [
+    (OperationCancelled, "CANCELLED", "CANCEL_REQUESTED"),
+    (OperationTimedOut, "DEAD_LETTERED", "OPERATION_TIMEOUT"),
+])
+def test_txt_extraction_stops_during_contact_projection(
+        tmp_path, monkeypatch, error_type, expected_state, expected_error):
+    database_url = f"sqlite:///{(tmp_path / 'txt-control.db').as_posix()}"
+    store = Store(database_url)
+    data = ("Skills\n" + "".join(f"Fixture skill {index}\n" for index in range(900))).encode()
+    profile_id = "txt-control-" + uuid4().hex[:12]
+    intent = "txt-control-intent-" + uuid4().hex
+    processed_tokens = 0
+    injected = False
+    real_contact_token = extraction._contact_token
+    real_check = tasks.check_cancelled
+    failure = error_type("SYNTHETIC_PRIVATE_CONTROL_DETAIL")
+
+    def track_contact_line(token, *, in_header):
+        nonlocal processed_tokens
+        processed_tokens += 1
+        return real_contact_token(token, in_header=in_header)
+
+    def stop_after_contact_starts(*args, **kwargs):
+        nonlocal injected
+        real_check(*args, **kwargs)
+        if processed_tokens and not injected:
+            injected = True
+            raise failure
+
+    try:
+        store.migrate()
+        store.bind_workspace_mode("PERSONAL")
+        store.save_profile(dict(PROFILE, id=profile_id, email="txt-control@example.invalid"))
+        before = store.profile(profile_id)
+        resume = save_resume(store, tmp_path, profile_id, "synthetic.txt", "text/plain", data)
+        operation_id = queue_extraction(store, profile_id, resume, intent)["operation_id"]
+        monkeypatch.setenv("MJOBS_DATABASE_URL", database_url)
+        monkeypatch.setenv("MJOBS_OUTPUT_DIR", str(tmp_path))
+        monkeypatch.setenv("MJOBS_OPERATION_MODE", "PERSONAL")
+        with monkeypatch.context() as stopped:
+            stopped.setattr(extraction, "_contact_token", track_contact_line)
+            stopped.setattr(tasks, "check_cancelled", stop_after_contact_starts)
+            result = tasks.execute_operation(operation_id)
+
+        assert result["status"] == expected_state
+        assert injected
+        assert 0 < processed_tokens < len(data.splitlines())
+        reopened = Store(database_url)
+        try:
+            with TestClient(create_app(
+                    reopened, "http://127.0.0.1:1", tmp_path,
+                    operation_mode="PERSONAL")) as client:
+                endpoint = f"/profiles/{profile_id}/resumes/{resume['id']}/extract/queued"
+                response = client.get(f"{endpoint}/{operation_id}")
+                assert response.status_code == 200
+                readback = response.json()
+                assert readback["state"] == expected_state
+                assert readback["error"] == expected_error
+                assert "result" not in readback
+                assert reopened.count("resume_extraction_results") == 0
+                assert reopened.profile(profile_id) == before
+                assert (tmp_path / "uploads" / f"{resume['id']}.txt").read_bytes() == data
+                assert queue_extraction(reopened, profile_id, resume, intent)["state"] == expected_state
+
+                new_intent = "txt-recovery-" + uuid4().hex
+                recovered_id = queue_extraction(reopened, profile_id, resume, new_intent)["operation_id"]
+                assert tasks.execute_operation(recovered_id)["status"] == "COMPLETED"
+                assert client.get(f"{endpoint}/{recovered_id}").json()["result"]["facts"]
+                assert reopened.count("resume_extraction_results") == 1
+                assert reopened.profile(profile_id) == before
+        finally:
+            reopened.engine.dispose()
+    finally:
+        store.engine.dispose()
