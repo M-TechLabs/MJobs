@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-14T13:52:20Z",
+  "generated_at": "2026-12-14T14:05:58Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -362,8 +362,10 @@
       "evidence": []
     },
     "MJ-REF-048": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-048-campaign-configuration-lineage.json"
+      ]
     },
     "MJ-REF-049": {
       "result": "NOT_RUN",

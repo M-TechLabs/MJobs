@@ -90,6 +90,7 @@ import { SensitiveAnswerPolicy, type SensitiveAnswerPolicyValue } from './sensit
 import { isValidSavedSearchScheduleWindow, savedSearchSchedulerPayload, SavedSearchSchedule, type SavedSearchScheduleValue, type SavedSearchSchedulerPayload } from './saved-search-schedule';
 import { SearchProfileSuggestions, type SearchProfileTitleSuggestion } from './search-profile-suggestions';
 import { SearchProfileSeed, type SearchProfileSeedDraft } from './search-profile-seed';
+import { CampaignConfigurationEditor, campaignConfigurationDraft, type CampaignConfigurationDraft } from './campaign-configuration-editor';
 import { remoteResidenceLabel, type RemoteResidenceEvidence } from './remote-residence-evidence';
 import { TechnologySkillSeed, displayTechnologySkillPreferences } from './technology-skill-seed';
 import { enabledSourcesForSearch, sourceForSearchCollection, withSavedSearchCollectionScope } from './saved-search-collection';
@@ -569,6 +570,11 @@ function App() {
   const [sourceProvider,setSourceProvider]=useState('greenhouse'); const [leverRegion,setLeverRegion]=useState('global'); const [tenant,setTenant]=useState(''); const [sourceIntervalMinutes,setSourceIntervalMinutes]=useState(30); const [sourceConcurrency,setSourceConcurrency]=useState(1); const [sourceTimeout,setSourceTimeout]=useState(10); const [sourceRate,setSourceRate]=useState(60); const [sourceJitter,setSourceJitter]=useState(30);
     const selectSourceProvider=(next:string)=>{setSourceProvider(next);if(next==='yubhub')setSourceRate(rate=>Math.min(rate,30));};
   const [searchProfiles,setSearchProfiles]=useState<SearchProfile[]>([]); const [searchProfilesLoadedFor,setSearchProfilesLoadedFor]=useState(''); const [searchScheduleDrafts,setSearchScheduleDrafts]=useState<Record<string,SavedSearchScheduleValue>>({}); const [selectedSearchProfileId,setSelectedSearchProfileId]=useState(''); const [searchCollectionSourceIds,setSearchCollectionSourceIds]=useState<Record<string,string>>({}); const [searchName,setSearchName]=useState(''); const [searchTitles,setSearchTitles]=useState(''); const [searchOptionalSkills,setSearchOptionalSkills]=useState<string[]>([]); const [searchRemote,setSearchRemote]=useState<'ANY'|'REQUIRED'|'EXCLUDED'>('ANY'); const [searchEmployment,setSearchEmployment]=useState('FULL_TIME'); const [searchSource,setSearchSource]=useState('all'); const [searchRemoteResidenceState,setSearchRemoteResidenceState]=useState(''); const [searchStates,setSearchStates]=useState(''); const [searchCities,setSearchCities]=useState(''); const [searchWorkArrangements,setSearchWorkArrangements]=useState<string[]>([]); const [editingSearchId,setEditingSearchId]=useState(''); const [savedJobSearchName,setSavedJobSearchName]=useState('');
+  const [campaignOverride,setCampaignOverride]=useState<{profileId:string;searchId:string;value:CampaignConfigurationDraft}|null>(null);
+  const currentCampaignOverride=campaignOverride?.profileId===profileId&&campaignOverride.searchId===editingSearchId?campaignOverride.value:null;
+  const campaignConfiguration=currentCampaignOverride??campaignConfigurationDraft(
+    searchProfiles.find(search=>search.id===editingSearchId&&search.profile_id===profileId)?.criteria.campaign_configuration,
+  );
   const [firstRunAcknowledgements,setFirstRunAcknowledgements]=useState<Record<string,string[]>>({});
   const [firstRunSearchComplete,setFirstRunSearchComplete]=useState(false);
   const [firstRunSourceId,setFirstRunSourceId]=useState('');
@@ -1167,7 +1173,7 @@ function App() {
       if(profileRef.current!==search.profile_id)return;
       setSearchProfiles(current=>current.filter(item=>item.id!==search.id));
       if(queryRef.current.searchProfileId===search.id)setSelectedSearchProfile('',search.profile_id);
-      if(editingSearchId===search.id)setEditingSearchId('');
+      if(editingSearchId===search.id){setEditingSearchId('');setCampaignOverride(null);}
       setSearchScheduleDrafts(current=>{const next={...current};delete next[search.id];return next;});
       setNotice(`Deleted ${search.name}.${result.cancellation_pending?' Active discovery cancellation is pending.':' Discovery cancellation is complete.'}`);
     });
@@ -1184,10 +1190,12 @@ function App() {
     setSearchCities((seed.cities||[]).join('\n'));
     setSearchWorkArrangements(seed.workArrangements||[]);
     setEditingSearchId('');
+    setCampaignOverride(null);
     setNotice('Example loaded into the form. Review or edit it, then save when ready.');
   }
   function editSavedSearch(search:SearchProfile) {
     setEditingSearchId(search.id);
+    setCampaignOverride(null);
     setSearchName(search.name);
     setSearchTitles(search.criteria.include_titles.join('\n'));
     setSearchOptionalSkills(search.criteria.optional_skills||[]);
@@ -1958,6 +1966,7 @@ function App() {
     setApps([]);setDocs([]);setResumes([]);setOps([]);resetCompanySourcesPagination();
     setDiscoveryRequests([]);setSearchProfiles([]);clearSearchScheduleDrafts();setActiveOp('');
     setSearchName('');setSearchTitles('');setSearchRemote('ANY');setSearchEmployment('FULL_TIME');setSearchSource('all');setSearchOptionalSkills([]);setSearchRemoteResidenceState('');setSearchStates('');setSearchCities('');setSearchWorkArrangements([]);setEditingSearchId('');
+    setCampaignOverride(null);
     setEditor(newProfile());setError('');setNotice('');setProfileId(id);
   }
   async function prepareJobRoute(job:Job, routeMode:JobApplicationRouteMode='DEFAULT', routeId?:string, selectApplication=true) {
@@ -2872,8 +2881,13 @@ function App() {
             const cities=searchCities.split(/[\n,]+/).map(value=>value.trim()).filter(Boolean);
             const savedCriteria={include_titles:titles,optional_skills:searchOptionalSkills,remote:searchRemote,employment_types:employmentTypes,remote_residence_state:residenceState,states,cities,work_arrangements:searchWorkArrangements};
             const creationDefaults=selected?{}:{enabled:true,scheduler:savedSearchSchedulerPayload(savedSearchScheduleValue())};
+            if(editingSearchId&&!selected)throw new Error('Reload the saved search before updating it.');
+            if(!campaignConfiguration)throw new Error('The saved campaign configuration could not be read.');
+            const campaignFields=!selected||currentCampaignOverride?{campaign_configuration:campaignConfiguration}:{};
             const sourceIds=searchSource==='all'?[]:searchSource==='preserve'?selected?.source_ids||[]:[searchSource];
-            await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:selected?.id||crypto.randomUUID(),profile_id:profileId,name:searchName,...savedCriteria,source_ids:sourceIds,...creationDefaults})});
+            await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:selected?.id||crypto.randomUUID(),profile_id:profileId,name:searchName,...savedCriteria,source_ids:sourceIds,...creationDefaults,...campaignFields})});
+            if(profileRef.current!==profileId)return;
+            setCampaignOverride(null);
             setSearchName('');setSearchTitles('');setSearchOptionalSkills([]);setSearchRemote('ANY');setSearchEmployment('FULL_TIME');setSearchRemoteResidenceState('');setSearchStates('');setSearchCities('');setSearchWorkArrangements([]);setSearchSource('all');setEditingSearchId('');setNotice(selected?`Updated ${searchName}.`:'Search saved. Its schedule is off until you enable it on the saved search.');
           });}}>
             <SearchProfileSeed disabled={!!busy} onApply={applySearchProfileSeed}/>
@@ -2889,7 +2903,8 @@ function App() {
             <label>Allowed states<textarea aria-label="Allowed states" value={searchStates} onChange={e=>setSearchStates(e.target.value)} placeholder="OK\nTX"/></label>
             <label>Allowed cities<textarea aria-label="Allowed cities" value={searchCities} onChange={e=>setSearchCities(e.target.value)} placeholder="Durant\nDenison\nSherman"/></label>
             <fieldset><legend>Work arrangement</legend>{(['REMOTE','HYBRID','ONSITE'] as const).map(value=><label key={value}><input type="checkbox" checked={searchWorkArrangements.includes(value)} onChange={e=>setSearchWorkArrangements(current=>e.target.checked?[...current,value]:current.filter(item=>item!==value))}/>{value==='REMOTE'?'Remote':value==='HYBRID'?'Hybrid':'On-site'}</label>)}</fieldset>
-            <button disabled={!!busy}>{editingSearchId?'Update search':'Save search'}</button>{editingSearchId&&<button type="button" className="quiet" disabled={!!busy} onClick={()=>{setEditingSearchId('');setSearchName('');setSearchTitles('');setSearchOptionalSkills([]);setSearchRemote('ANY');setSearchEmployment('FULL_TIME');setSearchRemoteResidenceState('');setSearchStates('');setSearchCities('');setSearchWorkArrangements([]);setSearchSource('all');}}>Cancel editing</button>}
+            {campaignConfiguration?<CampaignConfigurationEditor value={campaignConfiguration} disabled={!!busy} onChange={value=>setCampaignOverride({profileId,searchId:editingSearchId,value})}/>:<p role="status">The saved campaign configuration is unavailable. Reload it before updating this search.</p>}
+            <button disabled={!!busy||!campaignConfiguration}>{editingSearchId?'Update search':'Save search'}</button>{editingSearchId&&<button type="button" className="quiet" disabled={!!busy} onClick={()=>{setEditingSearchId('');setCampaignOverride(null);setSearchName('');setSearchTitles('');setSearchOptionalSkills([]);setSearchRemote('ANY');setSearchEmployment('FULL_TIME');setSearchRemoteResidenceState('');setSearchStates('');setSearchCities('');setSearchWorkArrangements([]);setSearchSource('all');}}>Cancel editing</button>}
             {sources.length===0&&<p className="muted">No sources enrolled yet. Save this search now and add sources next; scheduled discovery stays off.</p>}
           </form>}
           {searchProfiles.map(search=>{

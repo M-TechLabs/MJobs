@@ -259,7 +259,8 @@
     "2026-12-14. MJ-REQ-140 / #141 consumes the current mock classification receipt before submission admission, with separate native reviewed-packet authority. Exact synthetic gate, scope and refusal checks passed. Evidence docs/evidence/2026-12-14-mj-req-140-final-classification-admission.json.",
     "2026-12-14. MJ-REQ-234 adds shared bounded HTTP for the fixed WWR feed while keeping source pacing, RSS interpretation, Retry-After handling and Remotive fragment cancellation. Evidence docs/evidence/2026-12-14-mj-req-234-wwr-shared-http.json.",
     "2026-12-14. MJ-REF-050 adds a mounted daily review inbox with durable profile-scoped evidence, explicit local day/timezone, canonical deduplication, and persisted review and snooze. Declared matching foundation remains partial. Evidence docs/evidence/2026-12-14-mj-ref-050-daily-review-inbox.json.",
-    "2026-12-14. MJ-REQ-124 verifies default-on resume tailoring in the mounted first-run preparation workflow and preserves the selected job's explicit opt-out. Evidence docs/evidence/2026-12-14-mj-req-124-first-run-tailoring-default.json."
+    "2026-12-14. MJ-REQ-124 verifies default-on resume tailoring in the mounted first-run preparation workflow and preserves the selected job's explicit opt-out. Evidence docs/evidence/2026-12-14-mj-req-124-first-run-tailoring-default.json.",
+    "MJ-REF-048 #459 records the mounted saved-search configuration and exact fixture scheduling lineage as PARTIAL. Evidence docs/evidence/2026-12-14-mj-ref-048-campaign-configuration-lineage.json."
   ],
   "blocked_capabilities": [],
   "active_requirements": [
@@ -592,7 +593,8 @@
     "2026-12-14. MJ-REQ-140 passed 46 guarded cases plus 28 subtests, with 39 PostgreSQL selectors skipped, on 4593deebfe7ec8dc28e83f22774306b40bfcb4c5. Evidence docs/evidence/2026-12-14-mj-req-140-final-classification-admission.json.",
     "2026-12-14. Shared WWR transport passed 59 guarded cases and 79 subtests with one opted-out live-source skip. Evidence docs/evidence/2026-12-14-mj-req-234-wwr-shared-http.json.",
     "2026-12-14. Daily review inbox passed 20 guarded Python, 14 Node 24 component, and 1 mounted Chromium case, including both real decisions and durable readback. Evidence docs/evidence/2026-12-14-mj-ref-050-daily-review-inbox.json.",
-    "2026-12-14. The focused first-run slice passed one protected-base SQLite check, four Node 24 component cases and one mounted Chromium case. Evidence docs/evidence/2026-12-14-mj-req-124-first-run-tailoring-default.json."
+    "2026-12-14. The focused first-run slice passed one protected-base SQLite check, four Node 24 component cases and one mounted Chromium case. Evidence docs/evidence/2026-12-14-mj-req-124-first-run-tailoring-default.json.",
+    "Guarded campaign configuration and discovery lineage passed 30 Python cases plus 23 subtests, five Node 24 component cases, and one mounted Chromium case. Typecheck and build passed. Evidence docs/evidence/2026-12-14-mj-ref-048-campaign-configuration-lineage.json."
   ],
   "tests_failed": [
     "MJ-REQ-004 clean-tree guard full local suite: 661 tests, 1 failure, 0 skips. Existing timing-sensitive application-pipeline browser test failed its server-thread shutdown assertion; isolated rerun passed. See docs/evidence/2026-10-06-fact-review-clean-tree.json and %TEMP%\\mjobs-req004-clean-tree-full-suite.log.",

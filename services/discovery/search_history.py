@@ -126,6 +126,46 @@ def normalize_posting_activity(value: Any, results: int | None) -> dict[str, int
     return dict(value)
 
 
+def normalize_campaign_snapshot(snapshot: Any, campaign_id: str) -> dict:
+    """Apply the exact persisted search-history contract to a campaign snapshot."""
+    if not is_search_history_id(campaign_id):
+        raise ValueError("SEARCH_HISTORY_CAMPAIGN_ID_INVALID")
+    required_snapshot_fields = {"id", "name", "criteria", "source_ids", "updated_at"}
+    if not isinstance(snapshot, dict) or set(snapshot) != required_snapshot_fields:
+        raise ValueError("SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID")
+    snapshot = _filters(snapshot)
+    if snapshot["id"] != campaign_id:
+        raise ValueError("SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID")
+    name = _text(snapshot.get("name"), "campaign_name", maximum=200)
+    criteria = snapshot.get("criteria")
+    source_ids = snapshot.get("source_ids")
+    if (not isinstance(criteria, dict) or not isinstance(source_ids, list)
+            or len(source_ids) > 100):
+        raise ValueError("SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID")
+    clean_sources = []
+    for source_id in source_ids:
+        clean = _text(source_id, "campaign_source", maximum=128)
+        if clean in clean_sources:
+            raise ValueError("SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID")
+        clean_sources.append(clean)
+    if "campaign_configuration" in criteria:
+        from services.discovery.campaign_configuration import validate_campaign_configuration
+        try:
+            criteria["campaign_configuration"] = validate_campaign_configuration(
+                criteria["campaign_configuration"], criteria=criteria,
+                source_ids=clean_sources,
+            )
+        except ValueError as error:
+            raise ValueError("SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID") from error
+    return {
+        "id": campaign_id,
+        "name": name,
+        "criteria": criteria,
+        "source_ids": clean_sources,
+        "updated_at": _timestamp(snapshot.get("updated_at"), "campaign_updated_at"),
+    }
+
+
 def _normalize_run(value: Any) -> dict:
     if (not isinstance(value, dict)
             or not _RECORD_FIELDS <= set(value)
@@ -181,33 +221,10 @@ def _normalize_run(value: Any) -> dict:
             raise ValueError("SEARCH_HISTORY_CAMPAIGN_ID_INVALID")
         if "search_profile_id" in run and run["search_profile_id"] != campaign_id:
             raise ValueError("SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID")
-        snapshot = value.get("campaign_snapshot")
-        if not isinstance(snapshot, dict) or set(snapshot) != {
-                "id", "name", "criteria", "source_ids", "updated_at"}:
-            raise ValueError("SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID")
-        snapshot = _filters(snapshot)
-        if snapshot["id"] != campaign_id:
-            raise ValueError("SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID")
-        name = _text(snapshot.get("name"), "campaign_name", maximum=200)
-        criteria = snapshot.get("criteria")
-        source_ids = snapshot.get("source_ids")
-        if (not isinstance(criteria, dict) or not isinstance(source_ids, list)
-                or len(source_ids) > 100):
-            raise ValueError("SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID")
-        clean_sources = []
-        for source_id in source_ids:
-            clean = _text(source_id, "campaign_source", maximum=128)
-            if clean in clean_sources:
-                raise ValueError("SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID")
-            clean_sources.append(clean)
         run["campaign_id"] = campaign_id
-        run["campaign_snapshot"] = {
-            "id": campaign_id,
-            "name": name,
-            "criteria": criteria,
-            "source_ids": clean_sources,
-            "updated_at": _timestamp(snapshot.get("updated_at"), "campaign_updated_at"),
-        }
+        run["campaign_snapshot"] = normalize_campaign_snapshot(
+            value.get("campaign_snapshot"), campaign_id,
+        )
     return run
 
 
