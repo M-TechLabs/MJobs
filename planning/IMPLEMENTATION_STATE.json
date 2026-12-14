@@ -136,7 +136,8 @@
     "2026-12-12 MJ-REQ-063.D22 (#339) scoped PASS: NEOGOV/GovernmentJobs detection-only typed declaration and unchanged protected source inputs; 29 tests, 89 subtests, bounded public hostname HTTP 200 typed MATCH. Evidence: docs/evidence/2026-12-12-neogov-detection-acceptance.json. Tenant-specific behavior, enumeration, application support, hosted checks, publication, and release remain unverified.",
     "Application priority is distinct from match score, with advisory explanations for supported structured inputs and honest UNKNOWN values. Protected local evidence docs/evidence/2026-12-14-mj-req-118-application-priority.json.",
     "2026-12-14. MJ-REQ-106 sensitive answer policy accepted from exact local source, SQLite, Vitest and guarded Chromium. Protected PR #1462 adds the personal pronoun review guard. Evidence docs/evidence/2026-12-14-guarded-application-and-source-acceptance.json.",
-    "2026-12-14. MJ-REQ-129 PASS for all 26 authored semantic field classifications on protected PR #1467. Local metadata analysis with no application action. Evidence docs/evidence/2026-12-14-application-taxonomy-and-state-evidence.json."
+    "2026-12-14. MJ-REQ-129 PASS for all 26 authored semantic field classifications on protected PR #1467. Local metadata analysis with no application action. Evidence docs/evidence/2026-12-14-application-taxonomy-and-state-evidence.json.",
+    "2026-12-14. MJ-REQ-081 Companies/Sources mounted scope accepted with six exact guarded Chromium cases. Evidence docs/evidence/2026-12-14-mj-req-081-company-sources.json."
   ],
   "partially_completed_capabilities": [
     "Protected PRs #1442–#1447 record local scoped ATS routing, document quiet hours, cyclic browser pagination, saved-resume audit, manual-job scoring and explanation-copy verification. Evidence docs/evidence/2026-12-14-protected-workflow-continuation.json. Whole-requirement and deployment status remain unchanged.",

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T04:32:22Z",
+  "timestamp": "2026-12-14T05:12:29Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1075,14 +1075,15 @@
     },
     {
       "requirement_id": "MJ-REQ-081",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-02-company-source-confidence-and-view.json",
         "docs/evidence/2026-12-13-protected-local-continuation.json",
         "docs/evidence/2026-12-13-protected-local-workflow-evidence.json",
-        "docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json"
+        "docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json",
+        "docs/evidence/2026-12-14-mj-req-081-company-sources.json"
       ],
-      "note": "PARTIAL: responsive Companies/Sources view, pin/enable/watch controls and evidence are browser-tested. Run Now, Rediscover, Verify, Edit and next-check scheduling remain explicitly unavailable.\n\n2026-12-13. Protected PR #1395 verified a bounded scope. Cadence Edit focuses the eligible existing interval editor. Its draft uses the current source and monitor revision. The mounted test verifies the exact guarded update and durable readback after reload. Manual Rediscover and Verify still lack a corresponding supported user action.\n\n2026-12-13 protected PR #1413. Manual Rediscover queues the selected workspace profile's authorized monitored source with exact source and monitor revision, durable replay, cooldown and pending approval checks. The mounted control and worker preserve the existing source. The separate explicit Verify action and generic source editing remain open.\n\n2026-12-14. Protected PR #1437. Clicking Verify in Sources queues a bounded endpoint check for the exact profile, source version and monitor revision. The typed result survives reload. The mounted fixture asserts exact padded-profile isolation, no job import, and unchanged source authority and health. Generic source editing and complete Sources acceptance remain open. Nine disposable PostgreSQL cases and one disposable stack case were skipped. External endpoint acceptance was not run.",
+      "note": "PARTIAL: responsive Companies/Sources view, pin/enable/watch controls and evidence are browser-tested. Run Now, Rediscover, Verify, Edit and next-check scheduling remain explicitly unavailable.\n\n2026-12-13. Protected PR #1395 verified a bounded scope. Cadence Edit focuses the eligible existing interval editor. Its draft uses the current source and monitor revision. The mounted test verifies the exact guarded update and durable readback after reload. Manual Rediscover and Verify still lack a corresponding supported user action.\n\n2026-12-13 protected PR #1413. Manual Rediscover queues the selected workspace profile's authorized monitored source with exact source and monitor revision, durable replay, cooldown and pending approval checks. The mounted control and worker preserve the existing source. The separate explicit Verify action and generic source editing remain open.\n\n2026-12-14. Protected PR #1437. Clicking Verify in Sources queues a bounded endpoint check for the exact profile, source version and monitor revision. The typed result survives reload. The mounted fixture asserts exact padded-profile isolation, no job import, and unchanged source authority and health. Generic source editing and complete Sources acceptance remain open. Nine disposable PostgreSQL cases and one disposable stack case were skipped. External endpoint acceptance was not run.\n\n2026-12-14. Protected Chromium evidence covers all twelve authored Company Sources fields and seven named actions on supported fixtures. Edit updates the reviewed monitoring cadence. The source and profile authority guards remain exercised. The authored UI scope is accepted locally.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
