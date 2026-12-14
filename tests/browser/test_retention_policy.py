@@ -143,8 +143,6 @@ class RetentionPolicyBrowserTests(unittest.TestCase):
                             expect(disclosure).to_contain_text(
                                 "Viewing or saving these settings calls the MJobs settings API.")
                             expect(disclosure).to_contain_text(
-                                "Transient-rule validation rejects paths containing protected names such as \"tokens\" and \"sessions\".")
-                            expect(disclosure).to_contain_text(
                                 "Application records use the configured database, which your deployment can host locally or remotely.")
 
                         assert_privacy_disclosure()

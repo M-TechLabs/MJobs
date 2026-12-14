@@ -297,7 +297,6 @@ describe('retention policy controls', () => {
     expect(html).toContain('Chromium session data is kept in an MJobs-managed browser profile isolated by application.');
     expect(html).toContain('Transient cleanup rules reject protected path components such as &quot;tokens&quot; and &quot;sessions&quot;, so this cleanup setting does not manage browser sessions or credentials.');
     expect(html).toContain('This panel does not describe operator or system backup settings.');
-    expect(html).toContain('Transient-rule validation rejects paths containing protected names such as &quot;tokens&quot; and &quot;sessions&quot;.');
     expect(html).not.toContain('Unconfigured local files and core application records are never eligible for cleanup here.');
     expect(html).not.toContain('browser session paths are excluded from transient retention cleanup');
     expect(html).not.toContain('debug-images');
