@@ -7,6 +7,7 @@ This adapter never submits applications or follows response-selected URLs.
 from __future__ import annotations
 
 import ipaddress
+import logging
 import math
 import re
 import threading
@@ -38,6 +39,7 @@ _DETAIL_STOP_CODES = frozenset({
     "SOURCE_SERVER_ERROR", "SOURCE_UNAVAILABLE", "SOURCE_RATE_LIMITED",
     "SOURCE_PAYLOAD_LIMIT", "SOURCE_REDIRECT_BLOCKED",
 })
+_LOGGER = logging.getLogger("mjobs.discovery.sources.yubhub")
 POLL_INTERVAL = 0.05
 _JOB_ID = re.compile(r"job_[A-Za-z0-9-]{1,80}\Z")
 _COMPANY_KEY = re.compile(r"[^a-z0-9]+")
@@ -217,7 +219,29 @@ class YubHub:
                 return
             time.sleep(min(delay, POLL_INTERVAL))
 
-    def _request(self, url=API_URL, *, max_response_bytes=MAX_RESPONSE_BYTES):
+    def _new_http_client(self, max_response_bytes, *, pool=False, check=None):
+        return SourceHttpClient(
+            transport=self.transport, check=self.check if check is None else check,
+            request_timeout=self.request_timeout, rate_limit=self.rate_limit,
+            user_agent="MJobs-Discovery/1.0", accept="application/json",
+            max_body_bytes=max_response_bytes,
+            watcher_name="mjobs-yubhub-cancellation", log_label="yubhub",
+            admit_rate_limit=False, pool=pool)
+
+    def _close_search_client(self, client):
+        try:
+            client.close()
+        except BaseException:
+            # Keep cleanup diagnostics fixed and never replace search outcomes.
+            try:
+                _LOGGER.warning("yubhub_search_http_close_failed")
+            except BaseException:
+                pass
+
+    def _request(self, url=None, *, max_response_bytes=MAX_RESPONSE_BYTES,
+                 _http_client=None):
+        if url is None:
+            url = API_URL
         try:
             parsed_target = urlsplit(url)
             allowed_path = (url == API_URL or (
@@ -249,13 +273,8 @@ class YubHub:
                     raise SourceError("SOURCE_TIME_LIMIT")
 
             bounded_check()
-            client = SourceHttpClient(
-                transport=self.transport, check=bounded_check,
-                request_timeout=self.request_timeout, rate_limit=self.rate_limit,
-                user_agent="MJobs-Discovery/1.0", accept="application/json",
-                max_body_bytes=max_response_bytes,
-                watcher_name="mjobs-yubhub-cancellation", log_label="yubhub",
-                admit_rate_limit=False)
+            client = (_http_client if _http_client is not None else
+                      self._new_http_client(max_response_bytes, check=bounded_check))
             return client.get_json(
                 url, poll_interval=POLL_INTERVAL, content_type="application/json",
                 parse_constant=_invalid_json_constant, parse_float=_finite_json_float,
@@ -272,12 +291,17 @@ class YubHub:
             self._set_status("SOURCE_NETWORK_ERROR")
             raise SourceError("SOURCE_NETWORK_ERROR", retry_seconds=120) from None
         finally:
+            if _http_client is None and "client" in locals():
+                self._close_search_client(client)
             self._request_slots.release()
 
     def search(self):
         """Read only the configured page; response links are never followed."""
-        payload = self._request()
+        # Only the existing same-origin detail reads share a pool. The listing
+        # keeps its original one-request client and byte limit.
+        detail_client = None
         try:
+            payload = self._request()
             rows = payload.get("data", {}).get("jobs") if isinstance(payload, dict) else None
             if not isinstance(rows, list) or len(rows) > MAX_PAGE_ITEMS:
                 raise SourceError("SOURCE_PAYLOAD_INVALID")
@@ -299,10 +323,15 @@ class YubHub:
                     detail_count += 1
                     detail_raw = None
                     try:
+                        if self.transport is None and detail_client is None:
+                            detail_client = self._new_http_client(
+                                MAX_DETAIL_RESPONSE_BYTES, pool=True,
+                            )
                         detail_raw = _verified_detail(
                             item.raw, self._request(
                                 listing_url(item.raw),
                                 max_response_bytes=MAX_DETAIL_RESPONSE_BYTES,
+                                _http_client=detail_client,
                             ))
                     except SourceError as failure:
                         if failure.code in _DETAIL_STOP_CODES:
@@ -325,9 +354,13 @@ class YubHub:
         except SourceError as failure:
             self._set_status(failure.code)
             raise
-        self._set_status("HEALTHY")
-        return SearchBatch(endpoint=API_URL, items=tuple(items), source_company=None,
-                           complete_inventory=False)
+        else:
+            self._set_status("HEALTHY")
+            return SearchBatch(endpoint=API_URL, items=tuple(items), source_company=None,
+                               complete_inventory=False)
+        finally:
+            if detail_client is not None:
+                self._close_search_client(detail_client)
 
     def fetch(self, job_id):
         raise SourceError("SOURCE_UNSUPPORTED")

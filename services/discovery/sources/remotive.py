@@ -97,8 +97,12 @@ class Remotive:
         self._http = SourceHttpClient(
             transport=self.transport, check=self.check,
             request_timeout=self.request_timeout, rate_limit=self.rate_limit,
-            watcher_name="mjobs-remotive-cancellation", log_label="remotive",
+            watcher_name="mjobs-remotive-cancellation", log_label="remotive", pool=True,
         )
+
+    def close(self):
+        """Close the adapter-owned shared HTTP pool."""
+        self._http.close()
 
     def capabilities(self):
         return SourceCapabilities(CollectionStrategy.PUBLIC_JSON, frozenset({

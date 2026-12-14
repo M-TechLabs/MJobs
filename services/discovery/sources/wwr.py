@@ -342,6 +342,8 @@ class WeWorkRemotely:
                 self.status = exc.code
                 self._request_failed = True
             raise
+        finally:
+            client.close()
 
         self.check()
         try:
