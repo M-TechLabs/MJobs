@@ -938,8 +938,13 @@ class SignedMatchEvidenceBrowserTests(unittest.TestCase):
                     positives = panel.locator('[data-testid^="positive-factor-"]')
                     expect(positives).to_have_count(1)
                     expect(positives.nth(0)).to_contain_text("+66.67")
-                    expect(panel.locator('[data-testid="negative-factors-list"]')).to_contain_text(
-                        "-3 Kubernetes preferred skill denial",
+                    negative_rows = panel.locator('[data-testid^="negative-factor-"]')
+                    expect(negative_rows).to_have_count(1)
+                    negative_row = negative_rows.nth(0)
+                    negative_line = negative_row.locator("div.flex.items-center.gap-2")
+                    expect(negative_line.locator("span").nth(0)).to_have_text("-3")
+                    expect(negative_line.locator("span").nth(1)).to_have_text(
+                        "Kubernetes preferred skill denial",
                     )
                     self.assertEqual(blocked_writes, [])
                     self.assertEqual(external_requests, [])
