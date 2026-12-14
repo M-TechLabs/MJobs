@@ -1,12 +1,14 @@
 """Materialize an explicitly approved cover-letter preview for one application."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import json
 import os
 import re
 import shutil
+import stat
 from pathlib import Path
 from pathlib import PurePosixPath
 from uuid import uuid4
@@ -224,6 +226,62 @@ def _read_confined_artifact_windows(application_root: Path, relative: str) -> by
             kernel.CloseHandle(handle)
 
 
+def _read_confined_artifact_posix(application_root: Path, relative: str) -> bytes:
+    """Read a saved artifact through a no-follow descriptor-relative walk."""
+    parts = PurePosixPath(relative).parts
+    if (not parts or "\\" in relative or relative.startswith("/")
+            or any(part in ("", ".", "..") for part in parts)):
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+
+    nofollow = getattr(os, "O_NOFOLLOW", None)
+    directory_flag = getattr(os, "O_DIRECTORY", None)
+    if (not nofollow or not directory_flag or os.open not in getattr(os, "supports_dir_fd", ())):
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+
+    directory_flags = os.O_RDONLY | directory_flag | nofollow | getattr(os, "O_CLOEXEC", 0)
+    file_flags = (os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0)
+                  | getattr(os, "O_CLOEXEC", 0))
+    descriptors: list[int] = []
+
+    def open_directory(name: str, parent_fd: int | None = None) -> int:
+        kwargs = {} if parent_fd is None else {"dir_fd": parent_fd}
+        descriptor = os.open(name, directory_flags, **kwargs)
+        descriptors.append(descriptor)
+        if not stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+        return descriptor
+
+    try:
+        root = Path(application_root).absolute()
+        if not root.anchor:
+            raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+        current_fd = open_directory(root.anchor)
+        for component in root.parts[1:]:
+            current_fd = open_directory(component, current_fd)
+        for component in parts[:-1]:
+            current_fd = open_directory(component, current_fd)
+
+        file_fd = os.open(parts[-1], file_flags, dir_fd=current_fd)
+        descriptors.append(file_fd)
+        if not stat.S_ISREG(os.fstat(file_fd).st_mode):
+            raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_CONTENT_CHANGED")
+        with os.fdopen(file_fd, "rb", closefd=False) as stream:
+            return stream.read()
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID") from None
+        raise
+    finally:
+        close_error = None
+        for descriptor in reversed(descriptors):
+            try:
+                os.close(descriptor)
+            except OSError as error:
+                close_error = close_error or error
+        if close_error is not None:
+            raise close_error
+
+
 def _validate_saved_artifacts(output_dir: str | Path, application_id: str,
                               record: dict) -> None:
     configured_root = Path(output_dir)
@@ -257,12 +315,9 @@ def _validate_saved_artifacts(output_dir: str | Path, application_id: str,
                 data = _read_confined_artifact_windows(
                     configured_application_root, files[extension],
                 )
-                actual_hash = hashlib.sha256(data).hexdigest()
             else:
-                # Keep the original non-Windows behavior and guards unchanged.
-                if not path.is_file():
-                    raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_CONTENT_CHANGED")
-                actual_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+                data = _read_confined_artifact_posix(application_root, files[extension])
+            actual_hash = hashlib.sha256(data).hexdigest()
         except ReviewedCoverLetterError:
             raise
         except ValueError:
