@@ -206,7 +206,6 @@ class JobDetailLiteral188BrowserTests(unittest.TestCase):
             detail_payloads = []
             tracking_payloads = {}
             document_payloads = {}
-            browser = None
             thread.start()
             try:
                 deadline = time.monotonic() + 10
@@ -217,134 +216,152 @@ class JobDetailLiteral188BrowserTests(unittest.TestCase):
 
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(headless=True)
-                    context = browser.new_context(service_workers="block")
-                    context.add_init_script("localStorage.setItem('mjobs-profile', 'fixture')")
+                    context = None
+                    try:
+                        context = browser.new_context(service_workers="block")
+                        try:
+                            context.add_init_script("localStorage.setItem('mjobs-profile', 'fixture')")
 
-                    def local_only(route):
-                        if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
-                            external_requests.append(route.request.url)
-                            route.abort()
-                        else:
-                            route.continue_()
+                            def local_only(route):
+                                if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
+                                    external_requests.append(route.request.url)
+                                    route.abort()
+                                else:
+                                    route.continue_()
 
-                    context.route("**/*", local_only)
-                    page = context.new_page()
-                    page.set_default_timeout(8000)
-                    page.on("pageerror", lambda error: page_errors.append(str(error)))
+                            context.route("**/*", local_only)
+                            page = context.new_page()
+                            page.set_default_timeout(8000)
+                            page.on("pageerror", lambda error: page_errors.append(str(error)))
 
-                    def capture_readbacks(response):
-                        path = urlsplit(response.url).path
-                        if path == f"/jobs/{JOB_ID}" and response.request.method == "GET":
-                            detail_payloads.append(response.json())
-                        if "/tracking" in path and response.request.method == "GET":
-                            tracking_payloads[path] = response.json()
-                        if path.endswith("/documents") and response.request.method == "GET":
-                            document_payloads[path] = response.json()
+                            def capture_readbacks(response):
+                                path = urlsplit(response.url).path
+                                if path == f"/jobs/{JOB_ID}" and response.request.method == "GET":
+                                    detail_payloads.append(response.json())
+                                if "/tracking" in path and response.request.method == "GET":
+                                    tracking_payloads[path] = response.json()
+                                if path.endswith("/documents") and response.request.method == "GET":
+                                    document_payloads[path] = response.json()
 
-                    page.on("response", capture_readbacks)
-                    page.goto(origin, wait_until="domcontentloaded")
-                    page.get_by_label("Active profile", exact=True).select_option("fixture")
-                    card = page.locator(".job-card").filter(has_text=TITLE)
-                    expect(card).to_be_visible()
-                    card.click()
-                    detail = page.locator(".job-detail")
-                    expect(detail.get_by_role("heading", name=TITLE, exact=True)).to_be_visible()
-                    expect(detail.get_by_text(COMPANY, exact=True)).to_be_visible()
-                    self.assertTrue(detail_payloads, "Mounted /jobs/{id} API readback was not captured")
-                    job_payload = detail_payloads[-1]
-                    self.assertEqual(job_payload["id"], JOB_ID)
-                    self.assertEqual(job_payload["description"], DESCRIPTION)
-                    self.assertEqual(job_payload["company"], COMPANY)
+                            page.on("response", capture_readbacks)
+                            page.goto(origin, wait_until="domcontentloaded")
+                            page.get_by_label("Active profile", exact=True).select_option("fixture")
+                            card = page.locator(".job-card").filter(has_text=TITLE)
+                            expect(card).to_be_visible()
+                            card.click()
+                            detail = page.locator(".job-detail")
+                            expect(detail.get_by_role("heading", name=TITLE, exact=True)).to_be_visible()
+                            expect(detail.locator("span.eyebrow")).to_have_text(COMPANY)
+                            self.assertTrue(detail_payloads, "Mounted /jobs/{id} API readback was not captured")
+                            job_payload = detail_payloads[-1]
+                            self.assertEqual(job_payload["id"], JOB_ID)
+                            self.assertEqual(job_payload["description"], DESCRIPTION)
+                            self.assertEqual(job_payload["company"], COMPANY)
 
-                    # Literal description, parsed requirements and skills.
-                    expect(detail.locator("pre.description")).to_have_text(job_payload["description"])
-                    requirements = detail.get_by_role("region", name="Job requirements")
-                    skills = detail.get_by_role("region", name="Job skills")
-                    experience = job_payload["attributes"]["experience_requirements"]
-                    self.assertTrue(experience["requirements"])
-                    for item in experience["requirements"]:
-                        expect(requirements).to_contain_text(item["raw"])
-                        if item["requirement_strength"] == "REQUIRED":
-                            expect(requirements).to_contain_text("Required")
-                    for skill in job_payload["skills"]:
-                        expect(skills).to_contain_text(skill)
+                            # Literal description, parsed requirements and skills.
+                            expect(detail.locator("pre.description")).to_have_text(job_payload["description"])
+                            requirements = detail.get_by_role("region", name="Job requirements")
+                            skills = detail.get_by_role("region", name="Job skills")
+                            experience = job_payload["attributes"]["experience_requirements"]
+                            self.assertTrue(experience["requirements"])
+                            for item in experience["requirements"]:
+                                expect(requirements).to_contain_text(item["raw"])
+                                if item["requirement_strength"] == "REQUIRED":
+                                    expect(requirements).to_contain_text("Required")
+                            for skill in job_payload["skills"]:
+                                expect(skills).to_contain_text(skill)
 
-                    # Literal salary, location and remote restrictions.
-                    salary = detail.get_by_label("Salary range", exact=True)
-                    expect(salary).to_be_visible()
-                    expect(salary).to_contain_text(f"{job_payload['attributes']['salary_min']:,}")
-                    expect(salary).to_contain_text(f"{job_payload['attributes']['salary_max']:,}")
-                    expect(salary).to_contain_text("Source-reported salary range")
-                    expect(detail).to_contain_text(job_payload["location"])
-                    restrictions = detail.get_by_role("region", name="Remote restrictions")
-                    expect(restrictions).to_contain_text(job_payload["remote_type"])
-                    for region in job_payload["attributes"]["remote_regions"]:
-                        expect(restrictions).to_contain_text(region)
+                            # Literal salary, location and remote restrictions.
+                            salary = detail.get_by_label("Salary range", exact=True)
+                            expect(salary).to_be_visible()
+                            expect(salary).to_contain_text(f"{job_payload['attributes']['salary_min']:,}")
+                            expect(salary).to_contain_text(f"{job_payload['attributes']['salary_max']:,}")
+                            expect(salary).to_contain_text("Source-reported salary range")
+                            expect(detail).to_contain_text(job_payload["location"])
+                            restrictions = detail.get_by_role("region", name="Remote restrictions")
+                            expect(restrictions).to_contain_text(job_payload["remote_type"])
+                            for region in job_payload["attributes"]["remote_regions"]:
+                                expect(restrictions).to_contain_text(region)
 
-                    # The signed explanation must be derived from the saved
-                    # profile/job match returned by the normal detail API.
-                    explanation = detail.get_by_test_id("job-signed-match-evidence")
-                    expect(explanation).to_be_visible()
-                    expect(explanation.get_by_test_id("explainable-matching-breakdown")).to_be_visible()
-                    self.assertIsNotNone(job_payload.get("match_explanation"))
-                    expect(explanation).to_contain_text(
-                        job_payload["match_explanation"]["category_label"])
+                            # The signed explanation must be derived from the saved
+                            # profile/job match returned by the normal detail API.
+                            explanation = detail.get_by_test_id("job-signed-match-evidence")
+                            expect(explanation).to_be_visible()
+                            expect(explanation.get_by_test_id("explainable-matching-breakdown")).to_be_visible()
+                            self.assertIsNotNone(job_payload.get("match_explanation"))
+                            expect(explanation).to_contain_text(
+                                job_payload["match_explanation"]["category_label"])
 
-                    # Every source posting and every API route appears in the
-                    # mounted detail without following either untrusted URL.
-                    postings = detail.locator(".provenance")
-                    expect(postings).to_have_count(len(job_payload["postings"]))
-                    self.assertEqual(len(job_payload["postings"]), 2)
-                    for posting in job_payload["postings"]:
-                        expect(detail.locator(".provenance").filter(
-                            has_text=posting["source"])).to_have_count(1)
-                    routes = job_payload["routes"]
-                    self.assertEqual({route["id"] for route in routes},
-                                     {primary_route_id, secondary_route_id})
-                    route_selector = detail.get_by_label("Choose the application route for this job")
-                    option_values = route_selector.locator("option").evaluate_all(
-                        "options => options.map(option => option.value)")
-                    self.assertEqual(set(option_values) - {""}, {route["id"] for route in routes})
+                            # Every source posting and every API route appears in the
+                            # mounted detail without following either untrusted URL.
+                            postings = detail.locator(".provenance")
+                            expect(postings).to_have_count(len(job_payload["postings"]))
+                            self.assertEqual(len(job_payload["postings"]), 2)
+                            for posting in job_payload["postings"]:
+                                expect(detail.locator(".provenance").filter(
+                                    has_text=posting["source"])).to_have_count(1)
+                            routes = job_payload["routes"]
+                            self.assertEqual({route["id"] for route in routes},
+                                             {primary_route_id, secondary_route_id})
+                            route_selector = detail.get_by_label("Choose the application route for this job")
+                            option_values = route_selector.locator("option").evaluate_all(
+                                "options => options.map(option => option.value)")
+                            self.assertEqual(set(option_values) - {""}, {route["id"] for route in routes})
 
-                    # Job notes and application history/documents are read from
-                    # their profile-scoped normal APIs and storage records.
-                    job_note_texts = [event.get("text") for event in job_payload["tracking"]["history"]]
-                    self.assertIn("Owned job note.", job_note_texts)
-                    self.assertNotIn("Foreign job note sentinel.", job_note_texts)
-                    tracking = detail.get_by_role("list", name="Job tracking history")
-                    expect(tracking).to_contain_text("Owned job note.")
-                    expect(detail).not_to_contain_text("Foreign job note sentinel.")
-                    app_activity = detail.get_by_role("region", name="Job applications")
-                    owned_app = app_activity.get_by_role("region", name=f"{COMPANY} {TITLE} application")
-                    expect(owned_app).to_be_visible()
-                    expect(owned_app).not_to_contain_text("Foreign application history sentinel.")
-                    app_history = owned_app.get_by_role("list", name=f"Application history for {TITLE}")
-                    expect(app_history).to_contain_text("Interview")
-                    expect(app_history).to_contain_text("Owned application history note.")
-                    docs_region = owned_app.get_by_role("region", name=f"Generated documents for {TITLE}")
-                    expect(docs_region).to_be_visible()
-                    doc_path = f"/profiles/fixture/applications/{owned_application_id}/documents"
-                    expect(docs_region.locator(".document").first).to_be_visible()
-                    documents = document_payloads[doc_path]["documents"]
-                    self.assertTrue(documents, "Normal document preparation produced no saved documents")
-                    for document in documents:
-                        expect(docs_region.locator(
-                            f'[aria-label="{document["kind"]} version {document["version"]}"]'
-                        )).to_be_visible()
-                    tracking_path = f"/profiles/fixture/applications/{owned_application_id}/tracking"
-                    self.assertTrue(tracking_payloads[tracking_path]["history"])
+                            # Job notes and application history/documents are read from
+                            # their profile-scoped normal APIs and storage records.
+                            job_note_texts = [event.get("text") for event in job_payload["tracking"]["history"]]
+                            self.assertIn("Owned job note.", job_note_texts)
+                            self.assertNotIn("Foreign job note sentinel.", job_note_texts)
+                            tracking = detail.get_by_role("list", name="Job tracking history")
+                            expect(tracking).to_contain_text("Owned job note.")
+                            expect(detail).not_to_contain_text("Foreign job note sentinel.")
+                            app_activity = detail.get_by_role("region", name="Job applications")
+                            owned_app = app_activity.get_by_role("region", name=f"{COMPANY} {TITLE} application")
+                            expect(owned_app).to_be_visible()
+                            expect(owned_app).not_to_contain_text("Foreign application history sentinel.")
+                            app_history = owned_app.get_by_role("list", name=f"Application history for {TITLE}")
+                            expect(app_history).to_contain_text("Interview")
+                            expect(app_history).to_contain_text("Owned application history note.")
+                            docs_region = owned_app.get_by_role("region", name=f"Generated documents for {TITLE}")
+                            expect(docs_region).to_be_visible()
+                            doc_path = f"/profiles/fixture/applications/{owned_application_id}/documents"
+                            expect(docs_region.locator(".document").first).to_be_visible()
+                            documents = document_payloads[doc_path]["documents"]
+                            self.assertTrue(documents, "Normal document preparation produced no saved documents")
+                            for document in documents:
+                                expect(docs_region.locator(
+                                    f'[aria-label="{document["kind"]} version {document["version"]}"]'
+                                )).to_be_visible()
+                            tracking_path = f"/profiles/fixture/applications/{owned_application_id}/tracking"
+                            self.assertTrue(tracking_payloads[tracking_path]["history"])
 
-                    refusal = page.request.get(
-                        f"{origin}/profiles/fixture/applications/{foreign_application_id}/documents")
-                    self.assertEqual(refusal.status, 404)
-                    self.assertEqual(external_requests, [])
-                    self.assertEqual(page_errors, [])
-            finally:
-                if browser is not None:
-                    browser.close()
+                            refusal = page.request.get(
+                                f"{origin}/profiles/fixture/applications/{foreign_application_id}/documents")
+                            self.assertEqual(refusal.status, 404)
+                            self.assertEqual(external_requests, [])
+                            self.assertEqual(page_errors, [])
+                        finally:
+                            if context is not None:
+                                context.close()
+                    finally:
+                        browser.close()
                 server.should_exit = True
                 thread.join(timeout=5)
-                store.engine.dispose()
+                self.assertFalse(
+                    thread.is_alive(),
+                    "Isolated Job Detail API thread did not exit within five seconds",
+                )
+            finally:
+                server.should_exit = True
+                try:
+                    thread.join(timeout=5)
+                finally:
+                    try:
+                        sock.close()
+                    finally:
+                        store.engine.dispose()
+
 
 
 if __name__ == "__main__":
