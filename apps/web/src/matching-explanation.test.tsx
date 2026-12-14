@@ -1,7 +1,11 @@
 import React, { type ReactElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { act } from 'react-dom/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  COPY_EXPLANATION_FAILURE_TEXT,
+  formatExplanationText,
   MatchingExplanationPanel,
   type MatchingExplanationPanelProps,
   type MatchExplanationResponse,
@@ -154,5 +158,95 @@ describe('matching explanation panel',()=>{
     expect(markup).toContain('Legacy default scoring');
     expect(markup).not.toContain('scoring-1');
     expect(markup).toContain('82.5');
+  });
+
+  it('formats signed positive contributions, zero, UNKNOWN, decimals, and final Score line',()=>{
+    expect(formatExplanationText(response)).toBe([
+      '+45 Skills',
+      'UNKNOWN AI intensity',
+      '',
+      'Score: 82.5',
+    ].join('\n'));
+
+    const zeroAndDecimals:MatchExplanationResponse={
+      ...response,
+      score:12.75,
+      scoring_contributions:[
+        {dimension:'skills',weight:60,raw_score:0,weighted_contribution:0,
+          explanation:'No approved skill evidence matched.',provenance:{source:'approved_profile_skills'}},
+        {dimension:'title_similarity',weight:40,raw_score:31.88,weighted_contribution:12.75,
+          explanation:'Partial title match.',provenance:{source:'title_rules'}},
+      ],
+    };
+    expect(formatExplanationText(zeroAndDecimals)).toBe([
+      '0 Skills',
+      '+12.75 Title Similarity',
+      '',
+      'Score: 12.75',
+    ].join('\n'));
+
+    const withRealDeduction:MatchExplanationResponse={
+      ...response,
+      score:91,
+      scoring_contributions:[
+        {dimension:'skills',weight:100,raw_score:96,weighted_contribution:96,
+          explanation:'Skills match.',provenance:{source:'approved_profile_skills'}},
+        {dimension:'education',weight:10,raw_score:0,weighted_contribution:-5,
+          explanation:'Preferred bachelor degree missing.',provenance:{source:'education_rules'}},
+      ],
+    };
+    expect(formatExplanationText(withRealDeduction)).toBe([
+      '+96 Skills',
+      '',
+      '-5 Education',
+      '',
+      'Score: 91',
+    ].join('\n'));
+  });
+
+  it('renders copy action only for current, scope-validated explanations',()=>{
+    expect(html()).toContain('Copy explanation');
+    expect(html({state:'loading'})).not.toContain('Copy explanation');
+    expect(html({state:'empty',explanation:null})).not.toContain('Copy explanation');
+    expect(html({state:'error',explanation:null,error:'Unavailable'})).not.toContain('Copy explanation');
+    expect(html({jobId:'job-2'})).not.toContain('Copy explanation');
+    const malformed={...response,scoring_contributions:[{
+      ...response.scoring_contributions[0],weight:101,
+    }]} as unknown as MatchExplanationResponse;
+    expect(html({explanation:malformed})).not.toContain('Copy explanation');
+  });
+
+  it('copies formatted explanation only on clipboard success and shows fixed failure text on error',async()=>{
+    const writeText=vi.fn<(text:string)=>Promise<void>>().mockResolvedValueOnce(undefined);
+    vi.stubGlobal('navigator',{clipboard:{writeText}});
+    const container=document.createElement('div');
+    const root=createRoot(container);
+    try {
+      await act(async()=>{
+        root.render(<MatchingExplanationPanel {...props()}/>);
+      });
+      const copyBtn=Array.from(container.querySelectorAll('button')).find(
+        el=>el.textContent==='Copy explanation',
+      );
+      expect(copyBtn).toBeDefined();
+
+      await act(async()=>{
+        copyBtn?.click();
+      });
+      expect(writeText).toHaveBeenCalledWith(formatExplanationText(response));
+      expect(container.textContent).toContain('Copied explanation.');
+      expect(container.textContent).not.toContain(COPY_EXPLANATION_FAILURE_TEXT);
+
+      writeText.mockRejectedValueOnce(new Error('Raw clipboard internal error'));
+      await act(async()=>{
+        copyBtn?.click();
+      });
+      expect(container.textContent).toContain(COPY_EXPLANATION_FAILURE_TEXT);
+      expect(container.textContent).not.toContain('Raw clipboard internal error');
+      expect(container.textContent).not.toContain('Copied explanation.');
+    } finally {
+      await act(async()=>{root.unmount();});
+      vi.unstubAllGlobals();
+    }
   });
 });
