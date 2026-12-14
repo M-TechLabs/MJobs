@@ -146,6 +146,10 @@ def _safe_budget_receipt(event, *, operation, dialect_name):
         clean_result = {"code": code, "observed_count": observed, "tail_matches": tail}
     elif result_type != "null":
         return None
+    elif stop_reason == "SUCCESS_ARTIFACT_VERIFIED":
+        # The producer emits this marker only after a concrete OUTPUT_VALID
+        # collection result. A null result is valid for non-success escapes.
+        return None
     return {
         "stop_reason": stop_reason,
         "budget_consumed_ms": elapsed,

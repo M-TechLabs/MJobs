@@ -110,7 +110,7 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
         self.store.engine.dispose()
         self.temp.cleanup()
 
-    def _operation(self, *, expected_count=2, expected_tail=40302):
+    def _operation(self, *, expected_count=2, expected_tail=40302, search_profile_id=None):
         request = {
             "profile_id": "fixture",
             "source_id": self.source_id,
@@ -122,6 +122,8 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
                 "required_item_fields": ["id", "position", "company"],
             },
         }
+        if search_profile_id is not None:
+            request["search_profile_id"] = search_profile_id
         with TestClient(create_app(
                 self.store, "http://127.0.0.1:1", self.root,
                 operation_mode="FIXTURE", source_registry=self.registry)) as client:
@@ -251,7 +253,23 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
             connection.execute(update(m.audit).where(m.audit.c.id == terminal["id"]).values(
                 payload={**terminal["payload"], "collection_budget": contradictory_success},
             ))
-        self.assertNotIn("collection_budget", self._progress_row(operation_id))
+        progress = self._progress_row(operation_id)
+        self.assertIsNotNone(progress, "completed current operation must remain in profile progress")
+        self.assertNotIn("collection_budget", progress)
+
+        contradictory_success_without_result = {
+            **original,
+            "stop_reason": "SUCCESS_ARTIFACT_VERIFIED",
+            "collection_result": None,
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(m.audit.c.id == terminal["id"]).values(
+                payload={**terminal["payload"],
+                         "collection_budget": contradictory_success_without_result},
+            ))
+        progress = self._progress_row(operation_id)
+        self.assertIsNotNone(progress, "completed current operation must remain in profile progress")
+        self.assertNotIn("collection_budget", progress)
 
         mismatched_failure = {
             **original,
@@ -281,6 +299,36 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
         self.assertEqual(self._progress_row(operation_id)["collection_budget"]["collection_result"], {
             "code": "OUTPUT_VALID", "observed_count": 0, "tail_matches": None,
         })
+
+    def test_progress_preserves_valid_collection_when_later_operation_times_out(self):
+        from services.discovery.search_profiles import save_search_profile
+        from workers.operations import OperationTimedOut
+
+        search_profile_id = "budget-validation-timeout-search"
+        save_search_profile(self.store, {
+            "id": search_profile_id,
+            "profile_id": "fixture",
+            "name": "Budget validation timeout search",
+            "source_ids": [self.source_id],
+        })
+        operation_id = self._operation(search_profile_id=search_profile_id)
+
+        with patch("workers.tasks.recalculate",
+                   side_effect=OperationTimedOut("fixture timeout after collection")):
+            result = self._execute(operation_id)
+
+        self.assertEqual(result["status"], "DEAD_LETTERED", result)
+        operation, terminal, _jobs = self._saved(operation_id)
+        self.assertEqual(operation["state"], "DEAD_LETTERED")
+        self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                         "OPERATION_TIMEOUT")
+        self.assertEqual(terminal["payload"]["collection_budget"]["collection_result"], {
+            "code": "OUTPUT_VALID", "observed_count": 2, "tail_matches": True,
+        })
+        self.assertEqual(
+            self._progress_row(operation_id)["collection_budget"]["collection_result"],
+            {"code": "OUTPUT_VALID", "observed_count": 2, "tail_matches": True},
+        )
 
     def test_explicit_count_and_tail_anchor_an_incomplete_batch(self):
         self.state.update(complete_inventory=False)
