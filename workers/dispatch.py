@@ -21,7 +21,7 @@ from workers.operations import (
 
 
 def enqueue_operation(store, kind, entity_id, params, *, connection=None, preparation_priority=None,
-                      task_key=None):
+                      task_key=None, reuse_saved_tailor_resume=False):
     validate_operation_type(kind)
     if kind not in QUEUES:
         raise ValueError("Unsupported operation kind")
@@ -29,9 +29,7 @@ def enqueue_operation(store, kind, entity_id, params, *, connection=None, prepar
         raise ValueError("Invalid task key")
     operation_id = (identity("operation-task", kind, task_key)
                     if task_key is not None else identity(kind, entity_id, params))
-    saved_params = {k: v for k, v in params.items() if k != "_tailor_resume_explicit"}
-    if preparation_priority:
-        saved_params["preparation_priority"] = preparation_priority
+    saved_params = {**params, "preparation_priority": preparation_priority} if preparation_priority else params
     values = {"id": operation_id, "kind": kind, "entity_id": entity_id,
         "params": saved_params, "state": "QUEUED", "error": None, "updated_at": now()}
     def persist(conn):
@@ -51,9 +49,7 @@ def enqueue_operation(store, kind, entity_id, params, *, connection=None, prepar
                     original = {k: v for k, v in prior["params"].items()
                                 if k not in {"preparation_priority", "pipeline_workbench_action_fingerprint"}}
                     requested = dict(params)
-                    tailor_resume_explicit = requested.pop("_tailor_resume_explicit", False)
-                    original.pop("_tailor_resume_explicit", None)
-                    if not tailor_resume_explicit and "tailor_resume" in original:
+                    if reuse_saved_tailor_resume and "tailor_resume" in original:
                         requested["tailor_resume"] = original["tailor_resume"]
                     if original != requested:
                         raise ValueError("PREPARATION_REQUEST_CONFLICT")

@@ -125,6 +125,7 @@ class ApplicationPrepareRouteBindingTests(unittest.TestCase):
         self.assertEqual(first.status_code, 202, first.text)
         first_operation = self.operation(first.json()["operation_id"])
         self.assertIs(first_operation["params"]["tailor_resume"], False)
+        self.assertNotIn("_tailor_resume_explicit", first_operation["params"])
 
         legacy_retry = {key: value for key, value in payload.items() if key != "tailor_resume"}
         replay = self.client.post("/applications", json=legacy_retry)
@@ -135,6 +136,13 @@ class ApplicationPrepareRouteBindingTests(unittest.TestCase):
         mismatch = self.client.post("/applications", json={**legacy_retry, "tailor_resume": True})
         self.assertEqual(mismatch.status_code, 409, mismatch.text)
         self.assertEqual(mismatch.json()["detail"], "PREPARATION_REQUEST_CONFLICT")
+        direct_params = {key: value for key, value in first_operation["params"].items()
+                         if key != "preparation_priority"}
+        direct_params["tailor_resume"] = True
+        with self.assertRaisesRegex(ValueError, "^PREPARATION_REQUEST_CONFLICT$"):
+            from workers.dispatch import enqueue_operation
+            enqueue_operation(self.store, "PREPARE", "fixture", direct_params,
+                              preparation_priority=first_operation["params"]["preparation_priority"])
         with self.store.engine.connect() as connection:
             kinds = set(connection.execute(select(m.operations.c.kind)).scalars())
         self.assertEqual(kinds, {"PREPARE"})

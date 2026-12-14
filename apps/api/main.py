@@ -1250,10 +1250,12 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     )
     app.router.routes.extend(runtime_router.routes)
 
-    def queued(kind, entity_id, params, *, connection=None, preparation_priority=None):
+    def queued(kind, entity_id, params, *, connection=None, preparation_priority=None,
+               reuse_saved_tailor_resume=False):
         try:
             operation_id = enqueue_operation(store, kind, entity_id, params, connection=connection,
-                                             preparation_priority=preparation_priority)
+                                             preparation_priority=preparation_priority,
+                                             reuse_saved_tailor_resume=reuse_saved_tailor_resume)
         except ValueError as error:
             if str(error) == "SAVED_SEARCH_DELETED":
                 raise HTTPException(409, "Saved search was deleted") from None
@@ -2761,7 +2763,6 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             **({'ai_evaluation_run_id': value.ai_evaluation_run_id} if value.ai_evaluation_run_id else {}),
             "route_mode": value.route_mode, "route_id": value.route_id,
             "tailor_resume": value.tailor_resume,
-            "_tailor_resume_explicit": "tailor_resume" in value.model_fields_set,
             "include_resume_contact": value.include_resume_contact,
             "cover_letter_length": value.cover_letter_length,
             "cover_letter_style": value.cover_letter_style,
@@ -2776,7 +2777,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             **({'role_lens_id': value.role_lens_id,
                 'expected_role_lens_version': value.expected_role_lens_version}
                if value.role_lens_id is not None else {}),
-        }, connection=operation_connection, preparation_priority=priority)
+        }, connection=operation_connection, preparation_priority=priority,
+            reuse_saved_tailor_resume="tailor_resume" not in value.model_fields_set)
         return {**operation, "application_id": identity(value.job_id, value.profile_id),
                 "route_mode": route_plan["mode"], "route_ids": [route["id"] for route in selected_routes]}
 
