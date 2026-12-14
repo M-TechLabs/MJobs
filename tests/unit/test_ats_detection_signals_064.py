@@ -1,9 +1,9 @@
 """MJ-REQ-064: all declared ATS detection signals through the normal detector entry.
 
-Only synthetic fixtures and caller-supplied, already-authorized capture metadata
-are used. No network access, provider traffic, credentials or live probing is
-performed or required by these tests.
+Only synthetic fixtures are used. No network access, provider traffic,
+credentials or live probing is performed or required by these tests.
 """
+import inspect
 from types import SimpleNamespace
 import unittest
 
@@ -64,7 +64,7 @@ ADAPTERS = (
 GENERIC = "https://careers.acme.example/jobs"
 
 # The ten literal signals in issue #65. Each case is exercised through the real
-# normal entry point, detect_ats(url, html, redirect_chain=..., observed_endpoints=...).
+# normal entry point, detect_ats(url, html, redirect_chain=...).
 LITERAL_SIGNAL_CASES = (
     (
         "hostname",
@@ -125,6 +125,9 @@ LITERAL_SIGNAL_CASES = (
         "FORM_ACTION",
     ),
     (
+        # Captured-HTML endpoint declarations only. True network-observed
+        # endpoints have no trusted already-captured producer yet, so this
+        # literal dimension is intentionally held and issue #65 stays open.
         "network-visible public endpoints",
         dict(visible_careers_url=GENERIC,
              html='<link rel="preconnect" href="https://boards.greenhouse.io">'),
@@ -227,38 +230,23 @@ class AtsDetectionSignals064Tests(unittest.TestCase):
                 self.assertEqual(result.provider, provider)
                 self.assertIn("NETWORK_ENDPOINT", result.evidence)
 
-    def test_network_endpoints_from_already_captured_authorized_metadata(self):
-        # A bounded, caller-supplied capture projection: strings or {"url": ...}
-        # records already obtained by an authorized transport. Nothing is fetched.
+    def test_network_observed_endpoint_dimension_is_held_without_trusted_producer(self):
+        # There is no production caller that can supply already-captured request
+        # observations under a proven same-company consented scope. The detector
+        # therefore exposes no arbitrary-observation parameter; captured page
+        # markup remains the only endpoint projection and it stays advisory.
+        self.assertNotIn("observed_endpoints", inspect.signature(detect_ats).parameters)
         result = detect_ats(
             GENERIC,
-            "",
-            observed_endpoints=[
-                "https://boards.greenhouse.io/embed/job_board?for=acme",
-                {"url": "https://api.smartrecruiters.com/v1/companies/acme/postings"},
-            ],
+            '<link rel="preconnect" href="https://boards.greenhouse.io">',
         )
-        self.assertEqual(result.status, "AMBIGUOUS")
-        self.assertIsNone(result.provider)
-        self.assertEqual(
-            {candidate.provider for candidate in result.candidates},
-            {"greenhouse", "smartrecruiters"},
-        )
-        for candidate in result.candidates:
-            self.assertIn("NETWORK_ENDPOINT", candidate.evidence)
-        self.assertFalse(result.application_supported)
-
-        single = detect_ats(
-            GENERIC,
-            "",
-            observed_endpoints=iter(["https://acme.bamboohr.com/careers/list.php"]),
-        )
-        self.assertEqual(single.status, "MATCH")
-        self.assertEqual(single.provider, "bamboohr")
-        self.assertEqual(single.evidence, ("NETWORK_ENDPOINT",))
+        self.assertEqual(result.status, "MATCH")
+        self.assertIn("NETWORK_ENDPOINT", result.evidence)
+        self.assertIsNone(result.tenant)
+        self.assertFalse(result.authoritative_enrollment)
 
     def test_network_endpoint_scope_binding_refuses_underspecified_or_spoofed(self):
-        for endpoint in (
+        for href in (
             "/api/jobs",  # relative, no bound origin
             "api.example.com/jobs",  # schemeless
             "javascript://boards.greenhouse.io/acme",
@@ -270,11 +258,10 @@ class AtsDetectionSignals064Tests(unittest.TestCase):
             "https://boards.greenhouse.io:65536/acme",
             "https://[invalid/acme",
             "",
-            None,
-            42,
         ):
-            with self.subTest(endpoint=endpoint):
-                result = detect_ats(GENERIC, "", observed_endpoints=[endpoint])
+            with self.subTest(endpoint=href):
+                result = detect_ats(
+                    GENERIC, f'<link rel="preconnect" href="{href}">')
                 self.assertEqual(result.status, "NO_MATCH")
                 self.assertEqual(result.candidates, ())
 
@@ -291,15 +278,6 @@ class AtsDetectionSignals064Tests(unittest.TestCase):
                 result = detect_ats(GENERIC, html)
                 self.assertEqual(result.status, "NO_MATCH")
                 self.assertNotIn("NETWORK_ENDPOINT", result.evidence)
-        for endpoint in (
-            "https://careers.acme.example/api/jobs",
-            "https://unknown-vendor.example/jobs",
-        ):
-            with self.subTest(endpoint=endpoint):
-                self.assertEqual(
-                    detect_ats(GENERIC, "", observed_endpoints=[endpoint]).status,
-                    "NO_MATCH",
-                )
 
     def test_conflicting_network_endpoints_require_explicit_review(self):
         result = detect_ats(
@@ -334,6 +312,68 @@ class AtsDetectionSignals064Tests(unittest.TestCase):
             ("HTML_SIGNATURE", "NETWORK_ENDPOINT", "SCRIPT_URL"),
         )
         self.assertGreater(first.confidence, 0.72)
+
+    def test_tenantless_resource_hint_is_advisory_not_authoritative_enrollment(self):
+        for hint, provider in (
+            ('<link rel="preconnect" href="https://boards.greenhouse.io">', "greenhouse"),
+            ('<link rel="preconnect" href="https://jobs.lever.co">', "lever"),
+        ):
+            with self.subTest(provider=provider):
+                result = detect_ats(GENERIC, hint)
+                self.assertEqual(result.status, "MATCH")
+                self.assertEqual(result.provider, provider)
+                self.assertIn("NETWORK_ENDPOINT", result.evidence)
+                self.assertIsNone(result.tenant)
+                self.assertFalse(result.authoritative_enrollment)
+
+    def test_exact_single_tenant_board_evidence_is_authoritative_enrollment(self):
+        for markup, provider, tenant in (
+            ('<iframe src="https://boards.greenhouse.io/embed/job_board?for=Acme"></iframe>',
+             "greenhouse", "acme"),
+            ('<script src="https://boards.greenhouse.io/embed/job_board/js?for=acme"></script>',
+             "greenhouse", "acme"),
+            ('<a href="https://jobs.lever.co/acme">Jobs</a>', "lever", "global:acme"),
+        ):
+            with self.subTest(provider=provider, markup=markup):
+                result = detect_ats(GENERIC, markup)
+                self.assertEqual(result.status, "MATCH")
+                self.assertEqual(result.provider, provider)
+                self.assertEqual(result.tenant, tenant)
+                self.assertTrue(result.authoritative_enrollment)
+
+    def test_missing_or_conflicting_tenant_never_authorizes_enrollment(self):
+        advisory = detect_ats(
+            GENERIC,
+            '<link rel="preconnect" href="https://boards.greenhouse.io">'
+            '<div id="grnhse_app"></div>',
+        )
+        self.assertEqual(advisory.status, "MATCH")
+        self.assertIsNone(advisory.tenant)
+        self.assertFalse(advisory.authoritative_enrollment)
+
+        for markup in (
+            '<a href="https://boards.greenhouse.io/acme">One</a>'
+            '<a href="https://boards.greenhouse.io/other">Two</a>',
+            '<a href="https://jobs.lever.co/acme">One</a>'
+            '<a href="https://jobs.eu.lever.co/acme">Two</a>',
+        ):
+            with self.subTest(markup=markup):
+                result = detect_ats(GENERIC, markup)
+                self.assertIsNone(result.tenant)
+                self.assertFalse(result.authoritative_enrollment)
+
+    def test_native_apply_proof_retains_preference_over_advisory_signal(self):
+        from services.company_discovery.flywheel import _career_page_is_corroborated
+
+        page = SimpleNamespace(
+            url=GENERIC,
+            text='<link rel="preconnect" href="https://jobs.lever.co">',
+            headers={"content-type": "text/html"},
+            history=(),
+        )
+        proof = {"employer_url": page.url, "tenant": "acme", "provider": "greenhouse"}
+        self.assertTrue(_career_page_is_corroborated(
+            page, False, homepage_url=page.url, native_apply_proof=proof))
 
     def test_normal_discovery_consumer_connects_the_network_endpoint_signal(self):
         # The production flywheel already calls detect_ats(url, html, redirect_chain)

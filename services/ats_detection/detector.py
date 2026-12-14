@@ -55,6 +55,8 @@ class ATSDetectionResult:
     evidence: tuple[str, ...]
     candidates: tuple[ATSDetectionCandidate, ...]
     application_supported: bool = False
+    tenant: str | None = None
+    authoritative_enrollment: bool = False
 
     @property
     def support_status(self) -> str:
@@ -235,15 +237,16 @@ def _html_signature_providers(soup: BeautifulSoup) -> set[str]:
             if tokens.intersection(signatures)}
 
 
-def _network_endpoint_providers(soup: BeautifulSoup, visible_host: str,
-                                observed_endpoints) -> set[str]:
+def _network_endpoint_providers(soup: BeautifulSoup, visible_host: str) -> set[str]:
     """Project already-captured endpoint evidence onto declared provider hosts.
 
-    The only accepted endpoints are ones an already-authorized capture saw or
-    that the captured page itself declares it will contact through resource
-    hints and embedded frames. Endpoints are never fetched here, and an
-    endpoint must resolve to a declared provider host that differs from the
-    visible page host, so a same-origin path cannot impersonate a vendor.
+    The only accepted endpoints are the ones the captured page itself declares
+    it will contact through resource hints and embedded frames. Endpoints are
+    never fetched here, and an endpoint must resolve to a declared provider
+    host that differs from the visible page host, so a same-origin path cannot
+    impersonate a vendor. Callers cannot inject arbitrary observations: there
+    is no trusted already-captured request producer yet, so this stays an
+    advisory projection of captured markup.
     """
     providers: set[str] = set()
 
@@ -263,21 +266,30 @@ def _network_endpoint_providers(soup: BeautifulSoup, visible_host: str,
         for tag in soup.find_all(tag_name, attrs={attribute: True}):
             consider(tag.get(attribute))
 
-    if isinstance(observed_endpoints, str):
-        observed_endpoints = (observed_endpoints,)
-    try:
-        records = iter(observed_endpoints or ())
-    except TypeError:
-        records = iter(())
-    for record in records:
-        value = record.get("url") if isinstance(record, dict) else record
-        if isinstance(value, str):
-            consider(value)
     return providers
 
 
+def _exact_tenants(visible_url: str, html: str) -> dict[str, str]:
+    """Return native board tenants only when the captured markup proves exactly one.
+
+    This mirrors the enrollment boundary's derivation from exact public board
+    URLs. It does not read names, prose or script text, and malformed or
+    conflicting markup yields no tenant so enrollment stays review-gated.
+    """
+    tenants: dict[str, str] = {}
+    for provider, parser in (("greenhouse", greenhouse_board_tenants),
+                             ("lever", lever_board_tenants)):
+        try:
+            found = parser(visible_url, html)
+        except ValueError:
+            continue
+        if len(found) == 1:
+            tenants[provider] = next(iter(found))
+    return tenants
+
+
 def detect_ats(visible_careers_url: str, html: str = "", *,
-               redirect_chain=(), observed_endpoints=()) -> ATSDetectionResult:
+               redirect_chain=()) -> ATSDetectionResult:
     """Identify a platform from corroborating URL/page evidence, without fetching."""
     signals: dict[str, set[str]] = {}
 
@@ -309,8 +321,9 @@ def detect_ats(visible_careers_url: str, html: str = "", *,
     soup = BeautifulSoup(str(html or "")[:2_000_000], "html.parser")
     for provider in _html_signature_providers(soup):
         add(provider, "HTML_SIGNATURE")
-    for provider in _network_endpoint_providers(soup, current_host, observed_endpoints):
+    for provider in _network_endpoint_providers(soup, current_host):
         add(provider, "NETWORK_ENDPOINT")
+    exact_tenants = _exact_tenants(current_url, html)
 
     for provider, parser in (('greenhouse', greenhouse_board_tenants), ('lever', lever_board_tenants)):
         try:
@@ -391,5 +404,8 @@ def detect_ats(visible_careers_url: str, html: str = "", *,
         return ATSDetectionResult("AMBIGUOUS", None, candidates[0].confidence,
                                   current_url, (), candidates)
     best = candidates[0]
+    tenant = exact_tenants.get(best.provider)
     return ATSDetectionResult("MATCH", best.provider, best.confidence, current_url,
-                              best.evidence, candidates)
+                              best.evidence, candidates,
+                              tenant=tenant,
+                              authoritative_enrollment=tenant is not None)
