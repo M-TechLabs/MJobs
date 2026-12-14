@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import select
@@ -48,7 +49,10 @@ class AmbiguousSubmitTests(unittest.TestCase):
         from playwright.sync_api import sync_playwright
 
         submit_requests = []
+        unexpected_external_requests = []
+        recovery_gets = []
         original_sync_playwright = sync_playwright
+        expected_submit_url = self.origin + "/ats/submit/B"
 
         # Intercept only the exact synthetic Submit request. Forward its raw
         # multipart body once to the existing fixture so it records the receipt,
@@ -69,11 +73,23 @@ class AmbiguousSubmitTests(unittest.TestCase):
                         def new_page(*page_args, **page_kwargs):
                             page = original_new_page(*page_args, **page_kwargs)
 
-                            def lose_ack(route):
+                            def guard_and_lose_ack(route):
                                 request = route.request
-                                submit_requests.append(request.url)
+                                parsed = urlsplit(request.url)
+                                expected = urlsplit(self.origin)
+                                if (parsed.scheme, parsed.netloc) != (expected.scheme, expected.netloc):
+                                    unexpected_external_requests.append(request.url)
+                                    route.abort("blockedbyclient")
+                                    return
+                                if request.url != expected_submit_url:
+                                    route.continue_()
+                                    return
+                                submit_requests.append((request.method, request.url))
+                                if request.method != "POST" or len(submit_requests) != 1:
+                                    route.abort("blockedbyclient")
+                                    return
                                 response = httpx.post(
-                                    request.url,
+                                    expected_submit_url,
                                     content=request.post_data_buffer,
                                     headers={"content-type": request.headers["content-type"]},
                                     timeout=5,
@@ -83,7 +99,7 @@ class AmbiguousSubmitTests(unittest.TestCase):
                                     raise AssertionError(f"fixture submit failed: {response.status_code}")
                                 route.abort("failed")
 
-                            page.route("**/ats/submit/B", lose_ack)
+                            page.route("**/*", guard_and_lose_ack)
                             return page
 
                         context.new_page = new_page
@@ -99,11 +115,12 @@ class AmbiguousSubmitTests(unittest.TestCase):
                     playwright.chromium.launch = original_launch
 
         with patch("services.applications.mock_adapter.sync_playwright", side_effect=run_with_lost_ack):
-            with self.assertRaises(Exception):
+            from playwright.sync_api import Error as PlaywrightError
+            with self.assertRaises(PlaywrightError):
                 apply_mock(self.store, self.application_id, self.origin, self.root, submit=True)
 
-        self.assertEqual(len(submit_requests), 1)
-        self.assertTrue(submit_requests[0].endswith("/ats/submit/B"))
+        self.assertEqual(submit_requests, [("POST", expected_submit_url)])
+        self.assertEqual(unexpected_external_requests, [])
         self.assertEqual(httpx.get(self.origin + "/_test/request-counts", trust_env=False).json(),
                          {"review": 0, "submit": 1})
 
@@ -131,9 +148,20 @@ class AmbiguousSubmitTests(unittest.TestCase):
             # that validated receipt, with no browser or second POST.
             with patch("services.applications.mock_adapter.sync_playwright",
                        side_effect=AssertionError("recovery started browser")):
-                result = reconcile_confirmation(
-                    reopened, "fixture", self.application_id, self.origin,
-                    "mjreq144-recovery", operation_mode="FIXTURE")
+                from services.discovery.pipeline import MockClient
+                original_get = MockClient.get
+
+                def record_get(client, url):
+                    recovery_gets.append(url)
+                    if not url.startswith(self.origin + "/"):
+                        unexpected_external_requests.append(url)
+                        raise AssertionError("recovery attempted external traffic")
+                    return original_get(client, url)
+
+                with patch.object(MockClient, "get", record_get):
+                    result = reconcile_confirmation(
+                        reopened, "fixture", self.application_id, self.origin,
+                        "mjreq144-recovery", operation_mode="FIXTURE")
             self.assertEqual(result["status"], "CONFIRMED")
             self.assertTrue(result["provider_receipt_verified"])
             self.assertEqual(result["provider_method"], "GET")
@@ -143,6 +171,8 @@ class AmbiguousSubmitTests(unittest.TestCase):
             self.assertEqual(confirmed["state"], "CONFIRMED")
             self.assertEqual(confirmed["route_id"], self.route_id)
             self.assertEqual([row["id"] for row in self._attempts(reopened)], [first_attempt_id])
+            self.assertEqual(recovery_gets, [self.origin + f"/ats/receipts/{self.application_id}"])
+            self.assertEqual(unexpected_external_requests, [])
             self.assertEqual(httpx.get(self.origin + "/_test/request-counts", trust_env=False).json(),
                              {"review": 0, "submit": 1})
         finally:
