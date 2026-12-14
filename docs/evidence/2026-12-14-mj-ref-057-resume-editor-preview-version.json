@@ -1,0 +1,130 @@
+{
+  "requirement_id": "MJ-REF-057",
+  "github_issue": 468,
+  "status": "PARTIAL",
+  "scope": "The ordinary mounted Resume Workspace editor can preview against the exact latest saved layout while using current approved profile facts and current job evidence. An explicit stale response blocks preview or save until reload refreshes the selection. Older clients can omit the expected version. Reviewable output remains read-only; companion capture and in-page drafting are outside this slice.",
+  "tested": {
+    "protected_base": "3dfe99f0dac5068a11a13a45cfa19672e6a1712b",
+    "commit": "1f9a75cb618663723e3b517d2ef6570cefae0859",
+    "tree": "869c01ea457da1b00006569f557bda8dc5a75749",
+    "web_tree": "c69dafbc19d746c217cd35f17f1605c27424bf9d",
+    "source_sha256": {
+      "apps/api/resume_workspace_editor.py": "987772E5A732DEBFFB639BE7EF6EA63EC70B65F4318479B5F75BA8DE4C9981A6",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "apps/web/src/resume-workspace-client.test.ts": "0B644516B644D785EB8389CB99F12B5650CDC961251045BEE30C52374255D043",
+      "apps/web/src/resume-workspace-client.ts": "04D951270C7B83A4A7738B822A195F3B8B6ED99DC9F060ABE74BA9F601E04068",
+      "apps/web/src/resume-workspace.test.tsx": "3CFF6088B84CE973845F14AC9446A0B8B0D9245F1D3F1BA71ECD79F036019D61",
+      "apps/web/src/resume-workspace.tsx": "7152CE90ACDD69762BFD0A20761275A1967EDD0BECB59924AEA54D4C724E9AC7",
+      "tests/browser/test_resume_workspace_connected_flow.py": "E9A754017E96F5B07BF7CB27B22E50A14179500737888AD074F276588C3E2D93",
+      "tests/integration/test_resume_workspace_editor_expected_version.py": "56D348F9F6C0E44EC55EFC3333BEEDCE7BD8979B96E4107CDE0F7BF250EBF453"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "The mounted editor can preview and save an approved document with readback and exact text export. Reload can reuse a historical saved layout with newly approved facts."
+    },
+    {
+      "status": "PASS",
+      "scope": "Guarded previews refuse wrong profile/job scope, moved layout versions, and changes to bound profile or job during rendering, without workspace/document/operation writes."
+    },
+    {
+      "status": "PASS",
+      "scope": "Version is optional for legacy callers and ordinary transport errors remain recoverable without a forced reload."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Authenticated companion access, in-page resume/cover drafting and explicit capture prerequisites remain unverified."
+    }
+  ],
+  "receipt": {
+    "start_utc": "2026-12-14T15:24:51.4250437Z",
+    "cleanup_utc": "2026-12-14T15:25:29.9026170Z",
+    "mean_cpu_percent": 19.04,
+    "free_ram_gib": 17.51,
+    "remaining_owned_runners": 0,
+    "scoped_parent_non_loopback_attempts": 0,
+    "results": [
+      {
+        "name": "resume-preview-version-browser-junit.xml",
+        "sha": "82AD2330AEA78CA29C68A76CA828B9565EA4A74F706D478FB61085252F1F60AC",
+        "cases": 1,
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "resume-preview-version-junit.xml",
+        "sha": "4BC98DBC6353258FD3C24C66669DD8BEAE2C51A359FC332A6E956EB7FF037A01",
+        "cases": 3,
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "resume-preview-version-web-junit.xml",
+        "sha": "4A4FE0DD93016B500338A66786504EEAE4F9F5E82293198388F35034D1032F17",
+        "cases": 46,
+        "tests": 46,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    ],
+    "counts": {
+      "python": 3,
+      "vitest": 46,
+      "chromium": 1
+    },
+    "python_selectors": [
+      "tests/integration/test_resume_workspace_editor_expected_version.py"
+    ],
+    "component_selectors": [
+      "src/resume-workspace-client.test.ts",
+      "src/resume-workspace.test.tsx"
+    ],
+    "browser_selector": "tests/browser/test_resume_workspace_connected_flow.py::ResumeWorkspaceConnectedFlowTests::test_preview_review_save_history_and_exact_txt_download",
+    "typecheck_exit": 0,
+    "build_exit": 0,
+    "asset_sha256": {
+      "index.html": "32258434C42AC3A8F755F0EE188FD410D75F90E9075A22C31E31875F05109F63",
+      "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "index-BbrK_RT_.js": "6B4F43C04381C3C5DC3A313F3D3718DBAC09E25AB16F52CCBEE84FE851F04989"
+    }
+  },
+  "iterations": [
+    {
+      "phase": "historical_layout_mounted",
+      "junit_sha256": "335E9B6DD40F199AD9AD894FF1809FD88A87FC31F14E68F46A98C8788237CBC7",
+      "cause": "The API incorrectly treated a historical saved layout's profile/job snapshot as the authority for a current editor preview."
+    },
+    {
+      "phase": "race_fixture_import",
+      "junit_sha256": "CA8166DEB96635FC98E7A0F7AD93BEC696DA2D60234B60FBEE51DAC52CCA78C9",
+      "cause": "The mutation fixture omitted the renderer import."
+    },
+    {
+      "phase": "race_fixture_fact_identity",
+      "junit_sha256": "E663D433637983D6E65267A71492C99D15B5B8CD883CDD1375743B2DA9654380",
+      "cause": "The fixture compared a generated fact-row ID to a stable fact ID and consequently made no profile change. It now independently verifies changed durable versions, text and target fingerprints."
+    }
+  ],
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "review_company_acceptance",
+    "reviewed_commit": "1cdfaf9beaaeccad054a42d7d6e7cf5049394e8b",
+    "exact_reviewed_tree": "869c01ea457da1b00006569f557bda8dc5a75749",
+    "result": "GO on exact source and JUnits; the provenance-normalized publication commit preserves its tree and repeated the guarded selectors"
+  },
+  "limits": [
+    "Synthetic SQLite and a normal mounted same-origin editor, plus browserless component checks.",
+    "The isolated browser is not a Browser Companion session and does not confer extension, native broker, remote tenant, or external provider authority.",
+    "No real document, provider traffic, application submission, deployment or hosted validation."
+  ],
+  "recorded_at_utc": "2026-12-14T15:25:30Z"
+}

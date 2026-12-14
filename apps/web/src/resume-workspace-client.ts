@@ -8,8 +8,10 @@ export type ResumeWorkspaceRevision = {
 export type ResumeWorkspacePreviewInput = {
   profileId: string; jobId: string; templateId: string; profileVersion: string | number;
   jobFingerprint: string; templateVersion: string; sections: ResumeWorkspaceSection[];
+  expectedWorkspaceVersion?: number;
 };
-export type ResumeWorkspaceSaveInput = Omit<ResumeWorkspacePreviewInput, 'templateVersion'> & {
+export type ResumeWorkspaceSaveInput = Omit<ResumeWorkspacePreviewInput,
+  'templateVersion' | 'expectedWorkspaceVersion'> & {
   expectedVersion: number | null; previewFingerprint: string; reviewed: boolean; requestId: string;
 };
 export class ResumeWorkspaceClientError extends Error {
@@ -43,8 +45,16 @@ export function createResumeWorkspaceClient(options: { baseUrl?: string; fetchIm
         const result = await (await request(fetcher, path, { method: 'POST', body: JSON.stringify({
           template_id: input.templateId, sections: input.sections, expected_profile_version: input.profileVersion,
           expected_job_fingerprint: input.jobFingerprint, expected_template_version: input.templateVersion,
+          ...(input.expectedWorkspaceVersion === undefined
+            ? {} : { expected_workspace_version: input.expectedWorkspaceVersion }),
         }) })).json();
-        if (result.profile_id !== input.profileId || result.job_id !== input.jobId || result.profile_version !== input.profileVersion || result.job_fingerprint !== input.jobFingerprint) throw new Error('Resume workspace preview scope mismatch.');
+        if (result.profile_id !== input.profileId || result.job_id !== input.jobId || result.profile_version !== input.profileVersion || result.job_fingerprint !== input.jobFingerprint) {
+          throw new ResumeWorkspaceClientError('Workspace snapshot is stale (409).', 409);
+        }
+        if (input.expectedWorkspaceVersion !== undefined &&
+            result.base_workspace_version !== input.expectedWorkspaceVersion) {
+          throw new ResumeWorkspaceClientError('Workspace snapshot is stale (409).', 409);
+        }
         return { ...result, rendered_text: result.rendered_text ?? result.preview_text };
       }, fetcher);
     },
