@@ -16,6 +16,60 @@ profiles = table("career_profiles", Column("name", String(200), nullable=False),
                  Column("email", String(320), nullable=False), Column("version", String(64), nullable=False))
 profile_versions = table("profile_versions", Column("profile_id", ForeignKey("career_profiles.id"), nullable=False),
                          Column("version", String(64), nullable=False), Column("contact", JSON, nullable=False), Column("answers", JSON, nullable=False))
+linkedin_profile_imports = table(
+    "linkedin_profile_imports",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("filename", String(200), nullable=False),
+    Column("size_bytes", Integer, nullable=False),
+    Column("sha256", String(64), nullable=False),
+    Column("storage_key", String(128), nullable=False),
+    Column("created_at", String(64), nullable=False),
+    constraints=(
+        UniqueConstraint("profile_id", "sha256", name="uq_linkedin_import_profile_digest"),
+        CheckConstraint("size_bytes BETWEEN 1 AND 10485760", name="ck_linkedin_import_size"),
+        CheckConstraint("length(sha256) = 64", name="ck_linkedin_import_digest"),
+    ),
+)
+Index("ix_linkedin_import_profile_created", linkedin_profile_imports.c.profile_id,
+      linkedin_profile_imports.c.created_at)
+
+linkedin_profile_import_claims = table(
+    "linkedin_profile_import_claims",
+    Column("import_id", ForeignKey("linkedin_profile_imports.id", ondelete="CASCADE"), nullable=False),
+    Column("section", String(64), nullable=False),
+    Column("source_file", String(200), nullable=False),
+    Column("source_field", String(128), nullable=False),
+    Column("source_row", Integer, nullable=False),
+    Column("kind", String(32), nullable=False),
+    Column("original_text", Text, nullable=False),
+    Column("reviewed_text", Text),
+    Column("state", String(16), nullable=False),
+    Column("fact_id", String(128)),
+    Column("decision_token", String(64)),
+    Column("expected_profile_version", String(64)),
+    Column("created_at", String(64), nullable=False),
+    Column("reviewed_at", String(64)),
+    constraints=(
+        UniqueConstraint("import_id", "source_file", "source_row", "source_field",
+                         name="uq_linkedin_claim_source"),
+        CheckConstraint("source_row >= 2", name="ck_linkedin_claim_source_row"),
+        CheckConstraint("length(trim(original_text)) BETWEEN 1 AND 4000",
+                        name="ck_linkedin_claim_original_text"),
+        CheckConstraint("reviewed_text IS NULL OR length(trim(reviewed_text)) BETWEEN 1 AND 4000",
+                        name="ck_linkedin_claim_reviewed_text"),
+        CheckConstraint(
+            "(state = 'PENDING' AND fact_id IS NULL AND decision_token IS NULL "
+            "AND expected_profile_version IS NULL AND reviewed_at IS NULL) OR "
+            "(state IN ('APPROVING', 'APPROVED') AND fact_id IS NOT NULL AND decision_token IS NOT NULL "
+            "AND expected_profile_version IS NOT NULL AND reviewed_text IS NOT NULL AND "
+            "((state = 'APPROVING' AND reviewed_at IS NULL) OR "
+            "(state = 'APPROVED' AND reviewed_at IS NOT NULL))) OR "
+            "(state = 'REJECTED' AND fact_id IS NULL AND decision_token IS NULL "
+            "AND expected_profile_version IS NULL AND reviewed_at IS NOT NULL)",
+            name="ck_linkedin_claim_review_state",
+        ),
+    ),
+)
 ai_task_settings = table(
     "profile_ai_task_settings",
     Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),

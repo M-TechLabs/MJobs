@@ -783,10 +783,10 @@
         "MJ-PR-025",
         "MJ-PR-024"
       ],
-      "status": "PARTIAL",
+      "status": "PASS",
       "branch": null,
       "draft_until_verified": true,
-      "notes": "Earlier scoped delivery history. Bounded #96/MJ-REQ-095 reviewed-fact-tailoring slice active in isolated worktree; parent acceptance and dependencies remain PARTIAL. MJ092/093/094 accepted. MJ095 ordering, explicit approved selection, technology emphasis, optional contact header, responsibility bullet emphasis and extractive target-skill summary selection/fallback are locally verified. Broader factual bullet and summary rephrasing remain PARTIAL. Fact-editor regression #503 is accepted in PR504. Local-only evidence: docs/evidence/2026-10-06-target-summary-tailoring.json; hosted verification NOT_RUN. User-reviewed selected responsibility bullet rewriting is integrated at bf3c8bc1868987c59661a69184537272c2f8d422; evidence docs/evidence/2026-10-07-resume-user-reviewed-bullet-rephrasing.json. Issue #96 remains OPEN/PARTIAL because broader summary and other factual bullet rewriting are not complete; hosted checks NOT_RUN_BY_USER_POLICY. Previous approved experience-fact rewrite slice integrated on main at 5dfce5eec8e2e6c56442631725c0993c7ce12a29 (tested source c6eb1cd604d1372800bc798b7454aa9fe40d9d91), evidence docs/evidence/2026-10-08-resume-experience-rewrites.json; issue remains OPEN/PARTIAL. New local child slice #96/MJ-REQ-095 target-relevant bullet selection claimed at https://github.com/MulattoTech/MJobs/issues/96#issuecomment-6054751589. Parent dependencies MJ-PR-025/MJ-PR-024 remain unchanged; this child does not promote parent status. Latest bounded slice integrated locally at 454217533bf23b88c80c4fdfbf6b604d07c59bea: deterministic exact-skill target bullet selection with no-match fallback and explicit selection priority; immutable omission provenance survives reload. Evidence docs/evidence/2026-10-08-resume-target-bullet-selection.json. Issue #96 remains OPEN/PARTIAL; parent dependencies preserved. Latest local feature slice #96 / MJ-REQ-095 integrated on main 4861439ba189502b8f0b6ed26b16b37c17ba87dc; evidence docs/evidence/2026-10-08-responsibility-phrase-tailoring.json. Exact job-responsibility phrase matches add conservative resume-selection evidence and explain selection in durable comparison history; issue remains OPEN/PARTIAL. Additional #96 / MJ-REQ-095 pre-generation selected-fact alignment preview integrated at main 766a319ef59d4904f9fe529f5e22ef8c7bb54051; evidence docs/evidence/2026-10-08-resume-alignment-preview.json. Exact focused API/browser, frontend/build, hash and local review checks pass. One unrelated uploaded-base comparison browser failure remains recorded; broader tailoring and dependencies remain PARTIAL/unchanged. 2026-12-14. Child MJ-REQ-095 verified PASS on guarded local evidence in docs/evidence/2026-12-14-mj-req-095-resume-tailoring-acceptance.json. Parent queue dependencies retain their recorded status.",
+      "notes": "Earlier scoped delivery history. Bounded #96/MJ-REQ-095 reviewed-fact-tailoring slice active in isolated worktree; parent acceptance and dependencies remain PARTIAL. MJ092/093/094 accepted. MJ095 ordering, explicit approved selection, technology emphasis, optional contact header, responsibility bullet emphasis and extractive target-skill summary selection/fallback are locally verified. Broader factual bullet and summary rephrasing remain PARTIAL. Fact-editor regression #503 is accepted in PR504. Local-only evidence: docs/evidence/2026-10-06-target-summary-tailoring.json; hosted verification NOT_RUN. User-reviewed selected responsibility bullet rewriting is integrated at bf3c8bc1868987c59661a69184537272c2f8d422; evidence docs/evidence/2026-10-07-resume-user-reviewed-bullet-rephrasing.json. Issue #96 remains OPEN/PARTIAL because broader summary and other factual bullet rewriting are not complete; hosted checks NOT_RUN_BY_USER_POLICY. Previous approved experience-fact rewrite slice integrated on main at 5dfce5eec8e2e6c56442631725c0993c7ce12a29 (tested source c6eb1cd604d1372800bc798b7454aa9fe40d9d91), evidence docs/evidence/2026-10-08-resume-experience-rewrites.json; issue remains OPEN/PARTIAL. New local child slice #96/MJ-REQ-095 target-relevant bullet selection claimed at https://github.com/MulattoTech/MJobs/issues/96#issuecomment-6054751589. Parent dependencies MJ-PR-025/MJ-PR-024 remain unchanged; this child does not promote parent status. Latest bounded slice integrated locally at 454217533bf23b88c80c4fdfbf6b604d07c59bea: deterministic exact-skill target bullet selection with no-match fallback and explicit selection priority; immutable omission provenance survives reload. Evidence docs/evidence/2026-10-08-resume-target-bullet-selection.json. Issue #96 remains OPEN/PARTIAL; parent dependencies preserved. Latest local feature slice #96 / MJ-REQ-095 integrated on main 4861439ba189502b8f0b6ed26b16b37c17ba87dc; evidence docs/evidence/2026-10-08-responsibility-phrase-tailoring.json. Exact job-responsibility phrase matches add conservative resume-selection evidence and explain selection in durable comparison history; issue remains OPEN/PARTIAL. Additional #96 / MJ-REQ-095 pre-generation selected-fact alignment preview integrated at main 766a319ef59d4904f9fe529f5e22ef8c7bb54051; evidence docs/evidence/2026-10-08-resume-alignment-preview.json. Exact focused API/browser, frontend/build, hash and local review checks pass. One unrelated uploaded-base comparison browser failure remains recorded; broader tailoring and dependencies remain PARTIAL/unchanged. 2026-12-14. Child MJ-REQ-095 verified PASS on guarded local evidence in docs/evidence/2026-12-14-mj-req-095-resume-tailoring-acceptance.json. Parent queue dependencies retain their recorded status.\n\n2026-12-14: The previously outstanding target-job tailoring requirement MJ-REQ-095 is accepted on protected PR #1522. Every mapped requirement and direct queue prerequisite now has PASS evidence. Hosted and release checks remain open. Tailoring evidence: docs/evidence/2026-12-14-mj-req-095-resume-tailoring-acceptance.json.",
       "feedback_slice": {
         "branch": "codex/resume-driven-profile",
         "result": "PARTIAL",
@@ -953,10 +953,10 @@
         "MJ-PR-026",
         "MJ-PR-024"
       ],
-      "status": "PARTIAL",
+      "status": "PASS",
       "branch": "codex/ats-resume-headings-20261004",
       "draft_until_verified": true,
-      "notes": "Own requirements MJ096/097/098/099 accepted through PR494/495/497/498. Queue remains PARTIAL because prerequisite MJ-PR026 broader MJ095 tailoring is incomplete; current selection work belongs to MJ-PR026.",
+      "notes": "Own requirements MJ096/097/098/099 accepted through PR494/495/497/498. At the earlier checkpoint the queue was PARTIAL while MJ-PR-026 awaited broader MJ-REQ-095 tailoring evidence.\n\n2026-12-14: The previously outstanding target-job tailoring requirement MJ-REQ-095 is accepted on protected PR #1522. Every mapped requirement and direct queue prerequisite now has PASS evidence. Hosted and release checks remain open. Tailoring evidence: docs/evidence/2026-12-14-mj-req-095-resume-tailoring-acceptance.json.",
       "integrated_incremental_prs": [
         494,
         495,
@@ -1456,7 +1456,20 @@
       "evidence_path": "docs/evidence/2026-10-10-greenhouse-application-adapter.json",
       "scope_complete": false,
       "scope_result": "PARTIAL",
-      "pr_state": "NOT_OPENED_LOCAL_ONLY"
+      "pr_state": "NOT_OPENED_LOCAL_ONLY",
+      "slice_history": [
+        {
+          "issue_number": 122,
+          "requirement_id": "MJ-REQ-121",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "branch": "codex/mjobs-122-ordinary-context-1bfd",
+          "scope": "First-class adapter contract and normalized eight-field context across executable owned paths.",
+          "validation": [
+            "Six guarded local checks passed with no skips.",
+            "docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json"
+          ]
+        }
+      ]
     },
     {
       "id": "MJ-PR-035",
@@ -2268,6 +2281,17 @@
             "Catalogue, progress, dashboard, and agent skill validators PASS.",
             "Full Python unit suite result unconfirmed in concurrent project-venv runs; host release deploy test requires POSIX fcntl and cannot collect on Windows."
           ]
+        },
+        {
+          "issue_number": 189,
+          "requirement_id": "MJ-REQ-188",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "branch": "codex/mjobs-189-job-detail-activity-8d6f",
+          "scope": "All thirteen literal fields, exact application scope beyond the list cap and foreign document denial.",
+          "validation": [
+            "1 guarded API test, 2 Node 24 component cases, 1 mounted Chromium test, typecheck and build passed.",
+            "docs/evidence/2026-12-14-mj-req-188-job-detail-acceptance.json"
+          ]
         }
       ]
     },
@@ -2998,7 +3022,7 @@
       "status": "IN_PROGRESS",
       "branch": "orchestrator/freshness-metrics/root",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting. Local implementation for MJ-REQ-203 is tested at source SHA c68371e63c1e5e7e45b31ff10c5dc32e22460229 on orchestrator/freshness-metrics/root. Reviewer A/B reported provisional product-code APPROVE and independent validator #5 reported focused tests successful; these do not constitute formal acceptance. No external PR or publication exists. Canonical acceptance remains NOT_RUN, not PASS; this note records only the MJ-REQ-203 local slice and does not certify the other bundled requirements. MJ-REQ-201 is split into its own focused analytics report/UI PR. Keep source attribution, freshness, and notifications scoped to their own criteria.\n\n2026-12-13: MJ-REQ-204 authored in-app and provider-interface scope verified on protected 61776410 with exact local tests; PR #916 supplies the dismissal lineage. Evidence docs/evidence/2026-12-13-mj-req-204-in-app-notifications.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-202 authored scope verified in protected PR #1330. Evidence docs/evidence/2026-12-13-mj-req-202-source-attribution.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-201 authored scope verified in protected PR #1372. Evidence docs/evidence/2026-12-13-mj-req-201-mounted-analytics.json. Other queue requirements retain their own status.",
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting. Local implementation for MJ-REQ-203 is tested at source SHA c68371e63c1e5e7e45b31ff10c5dc32e22460229 on orchestrator/freshness-metrics/root. Reviewer A/B reported provisional product-code APPROVE and independent validator #5 reported focused tests successful; these do not constitute formal acceptance. No external PR existed at that historical checkpoint, and canonical acceptance was NOT_RUN. The later scoped evidence below records current acceptance. MJ-REQ-201 is split into its own focused analytics report/UI PR. Keep source attribution, freshness, and notifications scoped to their own criteria.\n\n2026-12-13: MJ-REQ-204 authored in-app and provider-interface scope verified on protected 61776410 with exact local tests; PR #916 supplies the dismissal lineage. Evidence docs/evidence/2026-12-13-mj-req-204-in-app-notifications.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-202 authored scope verified in protected PR #1330. Evidence docs/evidence/2026-12-13-mj-req-202-source-attribution.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-201 authored scope verified in protected PR #1372. Evidence docs/evidence/2026-12-13-mj-req-201-mounted-analytics.json. Other queue requirements retain their own status.\n\n2026-12-14: MJ-REQ-203 literal first-party observation metrics verified after SQLite reopen through the normal Jobs list and detail API. Six exact local checks. Evidence docs/evidence/2026-12-14-mj-req-203-first-party-freshness.json. Additional analytics display and provider operations retain their own acceptance scope.",
       "slice_history": [
         {
           "name": "Source attribution analytics",

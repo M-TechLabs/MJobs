@@ -386,7 +386,7 @@
       "priority": "P3",
       "area": "career_profile_documents",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REF-044",
@@ -482,7 +482,7 @@
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REF-056",
@@ -1842,7 +1842,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122",
@@ -2506,7 +2506,7 @@
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-189",
@@ -2626,7 +2626,7 @@
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-204",
@@ -3446,9 +3446,9 @@
     }
   ],
   "summary": {
-    "PASS": 300,
-    "NOT_RUN": 60,
-    "PARTIAL": 65
+    "PASS": 304,
+    "NOT_RUN": 57,
+    "PARTIAL": 64
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

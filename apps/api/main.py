@@ -1114,6 +1114,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_resume_page_fit_router(store, output_dir))
     from apps.api.resume_rewrite_review import create_resume_rewrite_review_router
     app.include_router(create_resume_rewrite_review_router(store))
+    from apps.api.linkedin_profile_import import create_linkedin_profile_import_router
+    app.include_router(create_linkedin_profile_import_router(store, output_dir))
     from apps.api.career_story_bank import create_career_story_bank_router
     app.include_router(create_career_story_bank_router(store))
     from apps.api.career_story_selection import create_career_story_selection_router
@@ -2518,6 +2520,15 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if profile_id:
             from services.tracking.jobs import read_job_tracking
             result["tracking"] = read_job_tracking(store, profile_id, job_id)
+            application = store.job_application_summary(profile_id, job_id)
+            result["application"] = application
+            if application:
+                from services.tracking.applications import list_application_tracking
+                tracking = list_application_tracking(
+                    store, profile_id, [application["id"]],
+                )[application["id"]]
+                application["pipeline_status"] = tracking["status"]
+                application["pipeline_attribution"] = tracking["attribution"]
         result["routes"] = [
             project_route_canonical_ats_identity(route)
             for route in result["routes"]

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T10:52:20Z",
+  "timestamp": "2026-12-14T12:29:56Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1660,11 +1660,12 @@
     },
     {
       "requirement_id": "MJ-REQ-121",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-09-29-mock-spine.md"
+        "docs/evidence/2026-09-29-mock-spine.md",
+        "docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json"
       ],
-      "note": "Initial scoped behavior only; full requirement remains open",
+      "note": "The first-class adapter context binds all eight normalized inputs in executable owned native and ordinary mock flows. Six guarded checks verify scoped readback, policy timing and refusal of unsupported submission.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -2517,13 +2518,14 @@
     },
     {
       "requirement_id": "MJ-REQ-188",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-09-30-user-testing.md",
         "docs/evidence/2026-10-05-manual-job-capture.json",
-        "docs/evidence/2026-10-05-core-workflow-trial-combined.json"
+        "docs/evidence/2026-10-05-core-workflow-trial-combined.json",
+        "docs/evidence/2026-12-14-mj-req-188-job-detail-acceptance.json"
       ],
-      "note": "Manual-capture readback and preparation handoff pass in the combined synthetic journey; broader acceptance remains PARTIAL.",
+      "note": "Exact mounted Job Detail verification covers all thirteen requested fields, including profile-scoped documents, history and notes for a linked application outside the newest 200.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
@@ -2717,9 +2719,11 @@
     },
     {
       "requirement_id": "MJ-REQ-203",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-req-203-first-party-freshness.json"
+      ],
+      "note": "The earliest observed time overall, earliest first-party time, and per-source earliest times survive synthetic ingestion and SQLite reopen and are returned by the normal Jobs API. Capture-time authority, legacy unknown values and UTC ordering are covered. The additional Source Attribution display has separate scope.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
