@@ -344,7 +344,10 @@ def test_fresh_process_reclaims_once_and_preserves_ambiguous_durable_state(tmp_p
         confidence=0.99,
     )
     application_id = prepare(store, "restart-job", "fixture", root)
-    store.transition(application_id, ["PREPARED"], "SUBMISSION_UNCONFIRMED")
+    store.transition(application_id, ["PREPARED"], "FILLING", "NAVIGATE")
+    store.transition(application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+    store.transition(application_id, ["READY_TO_SUBMIT"], "SUBMITTING")
+    store.transition(application_id, ["SUBMITTING"], "SUBMISSION_UNCONFIRMED")
 
     discovery_id = enqueue_operation(
         store,

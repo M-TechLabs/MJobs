@@ -49,7 +49,11 @@ class AttemptHistoryTests(unittest.TestCase):
                              request_id=request_id, **kwargs)
 
     def complete(self, identifier, error=None):
-        self.store.transition(self.app_id, ["PREPARED", "DRY_RUN_COMPLETE"], "DRY_RUN_COMPLETE")
+        if self.store.application(self.app_id)["state"] == "PREPARED":
+            self.store.transition(self.app_id, ["PREPARED"], "FILLING")
+            self.store.transition(self.app_id, ["FILLING"], "READY_TO_SUBMIT")
+        self.store.transition(
+            self.app_id, ["READY_TO_SUBMIT", "DRY_RUN_COMPLETE"], "DRY_RUN_COMPLETE")
         finish_attempt(self.store, identifier, self.store.application(self.app_id), error=error)
 
     def history(self):

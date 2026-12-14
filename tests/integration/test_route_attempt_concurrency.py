@@ -182,7 +182,9 @@ print(json.dumps(execute_operation(sys.argv[1])))
 
     def test_completed_replay_does_not_reacquire_route_held_by_another_application(self):
         first = self.reserve(0, 'original')
-        self.store.transition(self.app_ids[0], ['PREPARED'], 'DRY_RUN_COMPLETE')
+        self.store.transition(self.app_ids[0], ['PREPARED'], 'FILLING')
+        self.store.transition(self.app_ids[0], ['FILLING'], 'READY_TO_SUBMIT')
+        self.store.transition(self.app_ids[0], ['READY_TO_SUBMIT'], 'DRY_RUN_COMPLETE')
         history.finish_attempt(self.store, first['id'], self.store.application(self.app_ids[0]))
         self.reserve(1, 'other-browser')
         self.assertTrue(self.reserve(0, 'original')['replayed'])

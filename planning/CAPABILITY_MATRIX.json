@@ -1842,9 +1842,10 @@
       "evidence": [
         "docs/evidence/2026-12-14-application-taxonomy-and-state-evidence.json",
         "docs/evidence/2026-12-14-mj-req-137-confirmation-origin-fence.json",
-        "docs/evidence/2026-12-14-mj-req-137-worker-log-fixture.json"
+        "docs/evidence/2026-12-14-mj-req-137-worker-log-fixture.json",
+        "docs/evidence/2026-12-14-mj-req-137-application-state-graph.json"
       ],
-      "note": "Protected #1466 prevents an unprepared DRAFT from reaching CONFIRMED even with a receipt, preserves existing receipt-backed PREPARED confirmation and exercises SQLite recovery. Complete invalid-edge coverage is outstanding.\n\nThe Store confirmation transition now accepts a stored submission state and a receipt together. Ordinary pre-submission review, authorization and dry-run states cannot be marked confirmed. Confirmed retries remain idempotent, and existing receipt reconciliation and validity checks remain. The evidence covers the selected local state and recovery checks. The complete application state machine remains PARTIAL.\n\nThe worker log-enrichment regression now exercises an admitted persisted fixture application. The three focused Python cases passed. The state machine remains PARTIAL.",
+      "note": "Protected #1466 prevents an unprepared DRAFT from reaching CONFIRMED even with a receipt, preserves existing receipt-backed PREPARED confirmation and exercises SQLite recovery. Complete invalid-edge coverage is outstanding.\n\nThe Store confirmation transition now accepts a stored submission state and a receipt together. Ordinary pre-submission review, authorization and dry-run states cannot be marked confirmed. Confirmed retries remain idempotent, and existing receipt reconciliation and validity checks remain. The evidence covers the selected local state and recovery checks. The complete application state machine remains PARTIAL.\n\nThe worker log-enrichment regression now exercises an admitted persisted fixture application. The three focused Python cases passed. The state machine remains PARTIAL.\n\nExplicit application state transitions verified in SQLite and mounted fixture flows. PostgreSQL recovery and audit cases remain NOT_RUN.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"

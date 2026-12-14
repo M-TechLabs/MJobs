@@ -27,7 +27,9 @@ class ApplicationAuditSubjectHistoryTests(unittest.TestCase):
             'APPLICATION_STATUS_REPORTED', 'APPLICATION_NOTE_ADDED'}]
 
     def record_events(self):
-        self.store.transition(self.application_id, ['PREPARED'], 'SUBMITTING', 'SUBMIT')
+        self.store.transition(self.application_id, ["PREPARED"], "FILLING", "NAVIGATE")
+        self.store.transition(self.application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition(self.application_id, ["READY_TO_SUBMIT"], "SUBMITTING", "SUBMIT")
         record_mock_application_submitted(self.store, self.application_id)
         self.store.transition(self.application_id, ['SUBMITTING'], 'CONFIRMED',
                               'VERIFY_CONFIRMATION',

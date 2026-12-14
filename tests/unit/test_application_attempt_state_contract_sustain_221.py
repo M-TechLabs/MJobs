@@ -66,7 +66,8 @@ class ApplicationAttemptStateContractTests(unittest.TestCase):
         )
 
     def test_valid_compare_and_swap_transition_persists_state_and_trace(self):
-        self.store.transition("application", ["PREPARED"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition("application", ["PREPARED"], "FILLING")
+        self.store.transition("application", ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
 
         saved = self.application()
         self.assertEqual(saved["state"], "READY_TO_SUBMIT")
@@ -116,7 +117,9 @@ class ApplicationAttemptStateContractTests(unittest.TestCase):
         self.assertIsNone(history[0]["confirmation"])
 
     def test_submission_uncertainty_blocks_blind_retry(self):
-        self.store.transition("application", ["PREPARED"], "SUBMITTING", "SUBMIT")
+        self.store.transition("application", ["PREPARED"], "FILLING", "NAVIGATE")
+        self.store.transition("application", ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition("application", ["READY_TO_SUBMIT"], "SUBMITTING", "SUBMIT")
         self.store.transition("application", ["SUBMITTING"], "SUBMISSION_UNCONFIRMED")
 
         with self.assertRaisesRegex(ValueError, "reconcile before retry"):
@@ -127,7 +130,9 @@ class ApplicationAttemptStateContractTests(unittest.TestCase):
         self.assertEqual(self.application()["state"], "SUBMISSION_UNCONFIRMED")
 
     def test_only_receipt_bearing_reconciliation_can_confirm_uncertain_submission(self):
-        self.store.transition("application", ["PREPARED"], "SUBMITTING", "SUBMIT")
+        self.store.transition("application", ["PREPARED"], "FILLING", "NAVIGATE")
+        self.store.transition("application", ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition("application", ["READY_TO_SUBMIT"], "SUBMITTING", "SUBMIT")
         self.store.transition("application", ["SUBMITTING"], "SUBMISSION_UNCONFIRMED")
 
         with self.assertRaisesRegex(ValueError, "receipt-bearing confirmation"):

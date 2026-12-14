@@ -60,7 +60,9 @@ class RecoveredApplicationAttemptProofTests(unittest.TestCase):
         start_attempt(self.store, application, route, documents, submit=True,
                       request_id=self.operation_id,
                       expected_fingerprint=self._operation()["params"]["input_fingerprint"])
-        self.store.transition(self.application_id, ["PREPARED"], "SUBMITTING")
+        self.store.transition(self.application_id, ["PREPARED"], "FILLING", "NAVIGATE")
+        self.store.transition(self.application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition(self.application_id, ["READY_TO_SUBMIT"], "SUBMITTING")
 
     def _simulate_crash_recovery_and_receipt_retry(self):
         with self.store.engine.begin() as connection:

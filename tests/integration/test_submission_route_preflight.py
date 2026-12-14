@@ -20,6 +20,7 @@ from services.applications import submission_admission as admission
 from services.dedupe.routes import qualify_route_authority
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.mock_admission_review_fixture import prepare_mock_admission_review
 from tests.integration.test_spine import PROFILE
 from workers.operations import OperationCancelled, OperationTimedOut
 
@@ -42,12 +43,16 @@ class SubmissionRoutePreflightTests(unittest.TestCase):
             discover(self.store, origin, "fixture")
         self.application_id = prepare(
             self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
-        self.store.transition(self.application_id, ["PREPARED"], "READY_TO_SUBMIT")
+        self.store.transition(self.application_id, ["PREPARED"], "FILLING")
+        self.store.transition(self.application_id, ["FILLING"], "READY_TO_SUBMIT")
         self.application = self.store.application(self.application_id)
         self.route_id = self.application["route_id"]
         self.job_id = self.application["job_id"]
         self.source_url = "https://board.example/jobs/42?private=PRIVATE_SOURCE_TOKEN"
         with self.store.engine.begin() as connection:
+            self.original_mock_route = dict(connection.execute(
+                select(m.routes.c.provider, m.routes.c.tenant, m.routes.c.url)
+                .where(m.routes.c.id == self.route_id)).mappings().one())
             connection.execute(update(m.applications).where(
                 m.applications.c.id == self.application_id).values(target="REAL"))
             self.company_id = connection.execute(select(m.jobs.c.company_id).where(
@@ -201,14 +206,22 @@ class SubmissionRoutePreflightTests(unittest.TestCase):
             connection.execute(update(m.routes).where(m.routes.c.id == self.route_id).values(
                 provider="greenhouse", tenant="verified-employer", url=self.resolved()["candidate_url"]))
         with patch.object(admission, "resolve_aggregator_redirect") as probe:
-            self.assertTrue(self.authorize().allowed)
+            decision = self.authorize()
+            self.assertTrue(decision.allowed, decision.reasons)
             probe.assert_not_called()
         with self.store.engine.begin() as connection:
             connection.execute(update(m.applications).where(
                 m.applications.c.id == self.application_id).values(
                     target="MOCK", state="READY_TO_SUBMIT", submitted_at=None))
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == self.route_id).values(**self.original_mock_route))
+        attempt_id = prepare_mock_admission_review(
+            self.store, self.application_id, request_id="mock-route-preflight")
         with patch.object(admission, "resolve_aggregator_redirect") as probe:
-            self.assertTrue(self.authorize().allowed)
+            decision = admission.authorize_submission(
+                self.store, self.application_id, 100, Policy(),
+                active_attempt_id=attempt_id)
+            self.assertTrue(decision.allowed, decision.reasons)
             probe.assert_not_called()
 
     def test_trusted_integrated_boards_still_require_a_fresh_probe(self):

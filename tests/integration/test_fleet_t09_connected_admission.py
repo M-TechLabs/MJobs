@@ -175,7 +175,9 @@ def test_completed_attempt_replay_is_read_only_after_operation_terminates(prepar
     operation_id = case.queue("completed-before-worker-ack")["operation_id"]
     assert claim(case.store, operation_id) is not None
     attempt = reserve(case, operation_id)
-    case.store.transition(case.app_id, ["PREPARED"], "DRY_RUN_COMPLETE")
+    case.store.transition(case.app_id, ["PREPARED"], "FILLING")
+    case.store.transition(case.app_id, ["FILLING"], "READY_TO_SUBMIT")
+    case.store.transition(case.app_id, ["READY_TO_SUBMIT"], "DRY_RUN_COMPLETE")
     finish_attempt(case.store, attempt["id"], case.store.application(case.app_id))
     with case.store.engine.begin() as connection:
         connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(

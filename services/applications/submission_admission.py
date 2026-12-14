@@ -18,6 +18,7 @@ from packages.domain.safety import Decision, Policy, SubmissionContext, evaluate
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
 from services.applications.configuration import configured_submission_policy
+from services.applications.state_machine import is_transition_allowed
 from services.applications.submission_windows import company_submission_reserves_capacity
 from services.company_discovery.public_client import _parse_url
 from services.dedupe.route_redirects import (
@@ -969,6 +970,9 @@ def _authorize_transaction(
                         or not has_current_mock_pass(
                             connection, application, route, active_attempt_id)):
                     return Decision(False, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
+        if (application["state"] != "READY_TO_SUBMIT"
+                or not is_transition_allowed(application["state"], "SUBMITTING")):
+            return Decision(False, ("SUBMISSION_ALREADY_CLAIMED",))
         if intent is not None and not _consume_intent(
                 connection, intent, application, timestamp):
             return Decision(False, ("JOB_INTENT_ALREADY_CONSUMED",))

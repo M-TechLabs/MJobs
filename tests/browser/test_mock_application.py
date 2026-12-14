@@ -475,7 +475,9 @@ class MockApplicationTests(unittest.TestCase):
     def test_uncertain_submission_without_receipt_does_not_retry(self):
         with fixture_server() as origin:
             app_id = self.prepared(origin)
-            self.store.transition(app_id, ["PREPARED"], "SUBMITTING")
+            self.store.transition(app_id, ["PREPARED"], "FILLING", "NAVIGATE")
+            self.store.transition(app_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+            self.store.transition(app_id, ["READY_TO_SUBMIT"], "SUBMITTING")
             result = apply_mock(self.store, app_id, origin, self.root, submit=True)
             self.assertEqual(result["state"], "SUBMISSION_UNCONFIRMED")
             result = apply_mock(self.store, app_id, origin, self.root, submit=True)
@@ -572,7 +574,9 @@ class MockApplicationTests(unittest.TestCase):
     def test_receipt_network_failure_is_persisted_as_uncertain(self):
         with fixture_server() as origin:
             app_id = self.prepared(origin)
-            self.store.transition(app_id, ["PREPARED"], "SUBMITTING")
+            self.store.transition(app_id, ["PREPARED"], "FILLING", "NAVIGATE")
+            self.store.transition(app_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+            self.store.transition(app_id, ["READY_TO_SUBMIT"], "SUBMITTING")
             from unittest.mock import patch
             with patch.object(MockClient, "get", side_effect=httpx.ConnectError("fixture receipt unavailable")):
                 result = apply_mock(self.store, app_id, origin, self.root, submit=True)
@@ -588,7 +592,8 @@ class MockApplicationTests(unittest.TestCase):
             self.assertEqual(apply_mock(self.store, app_id, origin, self.root, submit=True)["state"], "CONFIRMED")
             other_job = next(row for row in self.store.jobs() if row["requisition"] == "A")
             other = prepare(self.store, other_job["id"], "fixture", self.root)
-            self.store.transition(other, ["PREPARED"], "READY_TO_SUBMIT")
+            self.store.transition(other, ["PREPARED"], "FILLING")
+            self.store.transition(other, ["FILLING"], "READY_TO_SUBMIT")
             decision = _authorize(self.store, other, 100, Policy(hourly_limit=1))
             self.assertFalse(decision.allowed)
             self.assertIn("HOURLY_LIMIT_REACHED", decision.reasons)

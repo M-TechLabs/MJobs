@@ -14,6 +14,7 @@ from sqlalchemy.orm.exc import NoResultFound
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
+from services.applications.state_machine import is_transition_allowed
 from services.discovery.pipeline import MockClient
 
 ACTION = "APPLICATION_CONFIRMATION_CHECKED_V1"
@@ -320,6 +321,8 @@ def reconcile_confirmation(store, profile_id, application_id, mock_origin,
                   "replayed": False, "provider_method": "GET",
                   "browser_started": False, "submission_attempted": False}
         if state != current["state"]:
+            if not is_transition_allowed(current["state"], state):
+                raise ConfirmationConflict("CONFIRMATION_STATE_CHANGED")
             values = {"state": state, "trace": [*(current.get("trace") or []),
                        "RECONCILE_CONFIRMATION_READ_ONLY"]}
             if receipt is not None:

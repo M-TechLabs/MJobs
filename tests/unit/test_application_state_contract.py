@@ -121,7 +121,9 @@ class ApplicationStateContractTests(unittest.TestCase):
         self.assertEqual(self.store.count("worker_operations"), 0)
 
     def test_receipt_gates_confirmation_and_confirmed_state_is_terminal(self):
-        self.store.transition(self.application_id, ["PREPARED"], "SUBMITTING")
+        self.store.transition(self.application_id, ["PREPARED"], "FILLING", "NAVIGATE")
+        self.store.transition(self.application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition(self.application_id, ["READY_TO_SUBMIT"], "SUBMITTING")
         receipt = {
             "receipt": "MOCK-state-receipt",
             "reference_number": "MOCK-state-receipt",
@@ -254,7 +256,9 @@ class ApplicationStateContractTests(unittest.TestCase):
             (ValueError, "Unsafe application transition from PREPARED"),
         )
 
-        self.store.transition(self.application_id, ["PREPARED"], "SUBMITTING", "SUBMIT")
+        self.store.transition(self.application_id, ["PREPARED"], "FILLING", "NAVIGATE")
+        self.store.transition(self.application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition(self.application_id, ["READY_TO_SUBMIT"], "SUBMITTING", "SUBMIT")
         receipt = {"receipt": "synthetic-submitting-confirmation"}
         self.store.transition(self.application_id, ["SUBMITTING"], "CONFIRMED",
                               "VERIFY_CONFIRMATION", receipt)
@@ -342,7 +346,9 @@ class ApplicationStateContractTests(unittest.TestCase):
             (ValueError, "Unsafe application transition"))
 
     def test_submitting_cannot_confirm_without_a_nonblank_receipt(self):
-        self.store.transition(self.application_id, ["PREPARED"], "SUBMITTING")
+        self.store.transition(self.application_id, ["PREPARED"], "FILLING", "NAVIGATE")
+        self.store.transition(self.application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition(self.application_id, ["READY_TO_SUBMIT"], "SUBMITTING")
         for receipt in (None, {}, {"receipt": ""}, {"receipt": " "}, {"receipt": True}):
             with self.subTest(receipt=receipt):
                 self.assert_rejected_without_durable_change(
@@ -351,7 +357,9 @@ class ApplicationStateContractTests(unittest.TestCase):
 
     def test_confirmed_exact_replay_keeps_receipt_and_conflicting_replay_is_rejected(self):
         receipt = {"receipt": "MOCK-EXACT-RECEIPT"}
-        self.store.transition(self.application_id, ["PREPARED"], "SUBMITTING")
+        self.store.transition(self.application_id, ["PREPARED"], "FILLING", "NAVIGATE")
+        self.store.transition(self.application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition(self.application_id, ["READY_TO_SUBMIT"], "SUBMITTING")
         self.store.transition(self.application_id, ["SUBMITTING"], "CONFIRMED",
                               step="VERIFY_CONFIRMATION", confirmation=receipt)
         recorded = self.application()

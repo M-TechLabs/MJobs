@@ -36,7 +36,10 @@ class FleetT10ConfirmationReloadTests(unittest.TestCase):
             discover(store, fixture, "fixture")
             job = store.jobs("fixture")[0]
             app_id = prepare(store, job["id"], "fixture", root)
-            store.transition(app_id, ["PREPARED"], "SUBMISSION_UNCONFIRMED")
+            store.transition(app_id, ["PREPARED"], "FILLING", "NAVIGATE")
+            store.transition(app_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+            store.transition(app_id, ["READY_TO_SUBMIT"], "SUBMITTING")
+            store.transition(app_id, ["SUBMITTING"], "SUBMISSION_UNCONFIRMED")
             path = f"/profiles/fixture/applications/{app_id}/confirmation-check"
             with TestClient(create_app(store, fixture, root, "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
                 with patch("services.applications.mock_adapter._receipt", side_effect=TimeoutError("synthetic deadline")):

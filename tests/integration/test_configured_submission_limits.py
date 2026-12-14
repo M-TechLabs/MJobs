@@ -72,7 +72,8 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         self._mock_attempt_counter = 0
         for job in self.store.jobs("fixture")[:2]:
             identifier = prepare(self.store, job["id"], "fixture", self.root)
-            self.store.transition(identifier, ["PREPARED"], "READY_TO_SUBMIT")
+            self.store.transition(identifier, ["PREPARED"], "FILLING")
+            self.store.transition(identifier, ["FILLING"], "READY_TO_SUBMIT")
             self.applications.append(identifier)
         self.assertEqual(len(self.applications), 2)
 
@@ -598,7 +599,8 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         self._discover_fixture(other_profile["id"])
         other_application_id = prepare(
             self.store, application["job_id"], other_profile["id"], self.root)
-        self.store.transition(other_application_id, ["PREPARED"], "READY_TO_SUBMIT")
+        self.store.transition(other_application_id, ["PREPARED"], "FILLING")
+        self.store.transition(other_application_id, ["FILLING"], "READY_TO_SUBMIT")
 
         active_attempt_id = "7" * 32
         self._record_mock_attempt(
@@ -765,7 +767,8 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
                           "email": "route-cap-second@example.test"}
         self.store.save_profile(second_profile)
         second_id = prepare(self.store, first["job_id"], second_profile["id"], self.root)
-        self.store.transition(second_id, ["PREPARED"], "READY_TO_SUBMIT")
+        self.store.transition(second_id, ["PREPARED"], "FILLING")
+        self.store.transition(second_id, ["FILLING"], "READY_TO_SUBMIT")
         self._discover_fixture(second_profile["id"])
         first = self.store.application(first_id)
         second = self.store.application(second_id)

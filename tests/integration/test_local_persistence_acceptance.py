@@ -38,7 +38,9 @@ def test_inventory_reads_actual_api_bytes_and_survives_store_reopen(tmp_path):
                     m.documents.c.application_id == application_id)).mappings())
             attempt = start_attempt(store, application, route, documents, submit=True,
                                     request_id='synthetic-persistence-attempt')
-            store.transition(application_id, ['PREPARED'], 'SUBMITTING')
+            store.transition(application_id, ["PREPARED"], "FILLING", "NAVIGATE")
+            store.transition(application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+            store.transition(application_id, ["READY_TO_SUBMIT"], "SUBMITTING")
             # Exercise the fictional provider HTTP interface without a browser.
             # This test does not certify browser execution or worker recovery.
             with httpx.Client(trust_env=False) as provider:

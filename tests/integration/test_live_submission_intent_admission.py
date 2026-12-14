@@ -34,8 +34,8 @@ class LiveSubmissionIntentAdmissionTests(unittest.TestCase):
             discover(self.store, origin, "fixture")
         self.application_id = prepare(
             self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
-        self.store.transition(
-            self.application_id, ["PREPARED"], "READY_TO_SUBMIT")
+        self.store.transition(self.application_id, ["PREPARED"], "FILLING")
+        self.store.transition(self.application_id, ["FILLING"], "READY_TO_SUBMIT")
         with self.store.engine.begin() as connection:
             connection.execute(update(m.applications).where(
                 m.applications.c.id == self.application_id).values(target="REAL"))
@@ -130,7 +130,8 @@ class LiveSubmissionIntentAdmissionTests(unittest.TestCase):
         other_job = next(job for job in jobs
                          if job["id"] != self.store.application(self.application_id)["job_id"])
         application_id = prepare(self.store, other_job["id"], "fixture", self.root)
-        self.store.transition(application_id, ["PREPARED"], "READY_TO_SUBMIT")
+        self.store.transition(application_id, ["PREPARED"], "FILLING")
+        self.store.transition(application_id, ["FILLING"], "READY_TO_SUBMIT")
         with self.store.engine.begin() as connection:
             connection.execute(update(m.applications).where(
                 m.applications.c.id == application_id).values(target="REAL"))

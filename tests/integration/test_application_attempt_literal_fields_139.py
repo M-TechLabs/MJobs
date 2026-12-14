@@ -67,7 +67,9 @@ class ApplicationAttemptLiteralFields139Tests(unittest.TestCase):
             connection.execute(update(m.attempts).where(
                 m.attempts.c.id == attempt["id"]).values(
                     steps=["NAVIGATE:COMPLETED", "VALIDATE:COMPLETED"]))
-        self.store.transition("application", ["PREPARED"], "DRY_RUN_COMPLETE")
+        self.store.transition("application", ["PREPARED"], "FILLING")
+        self.store.transition("application", ["FILLING"], "READY_TO_SUBMIT")
+        self.store.transition("application", ["READY_TO_SUBMIT"], "DRY_RUN_COMPLETE")
         finish_attempt(self.store, attempt["id"], self.application())
 
         reopened = Store(self.url)

@@ -134,7 +134,8 @@ class MJReq140FormClassificationBrowserTests(unittest.TestCase):
     def test_direct_mock_admission_without_current_attempt_is_read_only_refusal(self):
         with fixture_server() as origin:
             application_id = self.prepared(origin)
-            self.store.transition(application_id, ["PREPARED"], "READY_TO_SUBMIT")
+            self.store.transition(application_id, ["PREPARED"], "FILLING")
+            self.store.transition(application_id, ["FILLING"], "READY_TO_SUBMIT")
             application = self.store.application(application_id)
             with self.store.engine.begin() as connection:
                 connection.execute(update(m.matches).where(

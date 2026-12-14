@@ -101,7 +101,8 @@ class FormClassificationReceiptTests(unittest.TestCase):
         attempt_id = start_attempt(
             self.store, self.application, self.route, self.documents,
             submit=True, request_id=request_id)["id"]
-        self.store.transition(self.application["id"], ["PREPARED"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition(self.application["id"], ["PREPARED"], "FILLING")
+        self.store.transition(self.application["id"], ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
         return attempt_id
 
     def record(self, attempt_id, fingerprint, *, form_valid=True,
