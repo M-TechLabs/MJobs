@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 
 type OutcomeCategory = 'response' | 'screen' | 'interview' | 'outcome';
@@ -24,6 +24,16 @@ type ResumeOutcomeReport = {
   totals: Metrics;
   versions: ResumeVariant[];
 };
+type ResumeOutcomeRequest = (path: string, options: { signal: AbortSignal }) => Promise<ResumeOutcomeReport>;
+type ResumeOutcomeViewState = {
+  scope: string;
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  report?: ResumeOutcomeReport;
+  error?: string;
+};
+
+const defaultResumeOutcomeRequest: ResumeOutcomeRequest = (path, options) =>
+  api<ResumeOutcomeReport>(path, options);
 
 const categories: Array<{ key: OutcomeCategory; label: string }> = [
   { key: 'response', label: 'Responses' },
@@ -37,47 +47,58 @@ function percent(rate: number | null): string {
 }
 
 function windowBound(day: string, end: boolean): string {
-  return `${day}T${end ? '23:59:59.999' : '00:00:00'}Z`;
+  return `${day}T${end ? '23:59:59.999999' : '00:00:00'}Z`;
 }
 
-export function ResumeOutcomeAnalytics({ profileId }: { profileId: string }) {
+export function ResumeOutcomeAnalytics({ profileId, request = defaultResumeOutcomeRequest }: {
+  profileId: string;
+  request?: ResumeOutcomeRequest;
+}) {
   const [since, setSince] = useState('');
   const [until, setUntil] = useState('');
   const [appliedWindow, setAppliedWindow] = useState({ since: '', until: '' });
-  const [report, setReport] = useState<ResumeOutcomeReport | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [view, setView] = useState<ResumeOutcomeViewState>({ scope: '', status: 'idle' });
+  const generation = useRef(0);
+  const scope = JSON.stringify([profileId, appliedWindow.since, appliedWindow.until]);
 
   useEffect(() => {
-    if (!profileId) {
-      setReport(null);
-      setLoading(false);
-      setError('');
-      return;
-    }
+    const requestGeneration = ++generation.current;
     const controller = new AbortController();
+    const isCurrent = () => generation.current === requestGeneration && !controller.signal.aborted;
+    if (!profileId) {
+      setView({ scope, status: 'idle' });
+      return () => {
+        if (generation.current === requestGeneration) generation.current += 1;
+      };
+    }
     const params = new URLSearchParams();
     if (appliedWindow.since) params.set('since', windowBound(appliedWindow.since, false));
     if (appliedWindow.until) params.set('until', windowBound(appliedWindow.until, true));
     const query = params.size ? `?${params.toString()}` : '';
-    setReport(null);
-    setError('');
-    setLoading(true);
-    void api<ResumeOutcomeReport>(
+    setView({ scope, status: 'loading' });
+    void request(
       `/profiles/${encodeURIComponent(profileId)}/resume-outcomes${query}`,
       { signal: controller.signal },
     ).then(value => {
+      if (!isCurrent()) return;
       if (value.profile_id !== profileId) throw new Error('Outcome analytics did not match the selected profile.');
-      setReport(value);
+      setView({ scope, status: 'ready', report: value });
     }).catch(reason => {
-      if (!controller.signal.aborted) {
-        setError(reason instanceof Error ? reason.message : 'Resume outcome analytics could not be loaded.');
+      if (isCurrent()) {
+        setView({ scope, status: 'error',
+          error: reason instanceof Error ? reason.message : 'Resume outcome analytics could not be loaded.' });
       }
-    }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
     });
-    return () => controller.abort();
-  }, [profileId, appliedWindow]);
+    return () => {
+      controller.abort();
+      if (generation.current === requestGeneration) generation.current += 1;
+    };
+  }, [profileId, appliedWindow, request, scope]);
+
+  const currentView = view.scope === scope ? view : null;
+  const report = currentView?.status === 'ready' ? currentView.report : null;
+  const error = currentView?.status === 'error' ? currentView.error : '';
+  const loading = Boolean(profileId) && (!currentView || currentView.status === 'loading');
 
   function applyWindow(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();

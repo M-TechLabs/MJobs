@@ -27,6 +27,52 @@ const report = {
   }],
 };
 
+type SyntheticReport = typeof report;
+type PendingOutcomeRead = {
+  path: string;
+  signal: AbortSignal;
+  resolve: (value: SyntheticReport) => void;
+  reject: (reason?: unknown) => void;
+};
+
+function reportFor(profile_id: string, sample_size: number): SyntheticReport {
+  const counts = { response: sample_size, screen: 0, interview: 0, outcome: 0 };
+  const unknown = { response: 0, screen: sample_size, interview: sample_size, outcome: sample_size };
+  const rates = { response: 1, screen: 0, interview: 0, outcome: 0 };
+  return {
+    ...report,
+    profile_id,
+    sample_size,
+    totals: { counts, unknown, rates },
+    versions: [{ ...report.versions[0], sample_size, counts, unknown, rates }],
+  };
+}
+
+function controlledOutcomeRequest() {
+  const calls: PendingOutcomeRead[] = [];
+  const request = vi.fn((path: string, { signal }: { signal: AbortSignal }) =>
+    new Promise<SyntheticReport>((resolve, reject) => calls.push({ path, signal, resolve, reject })));
+  return { request, calls };
+}
+
+async function applyWindow(container: HTMLDivElement, startDay: string, endDay: string) {
+  const start = container.querySelector<HTMLInputElement>('[aria-label="Outcome window start"]')!;
+  const end = container.querySelector<HTMLInputElement>('[aria-label="Outcome window end"]')!;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(start, startDay);
+    start.dispatchEvent(new Event('change', { bubbles: true }));
+    setter.call(end, endDay);
+    end.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => {
+    container.querySelector('form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+}
+
 describe('resume version outcome analytics', () => {
   let root: ReturnType<typeof createRoot> | undefined;
   let container: HTMLDivElement | undefined;
@@ -68,7 +114,7 @@ describe('resume version outcome analytics', () => {
   it('applies inclusive UTC day bounds and reports empty samples without dividing by zero', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const empty = { ...report, since: '2026-11-01T00:00:00+00:00',
-      until: '2026-11-02T23:59:59.999000+00:00', sample_size: 0,
+      until: '2026-11-02T23:59:59.999999+00:00', sample_size: 0,
       totals: emptyMetrics, versions: [], warnings: ['SELECTION_BIAS', 'SPARSE_SAMPLE'] };
     const fetcher = vi.fn<typeof fetch>().mockImplementation(
       () => Promise.resolve(Response.json(empty)),
@@ -99,9 +145,10 @@ describe('resume version outcome analytics', () => {
     });
 
     expect(fetcher).toHaveBeenLastCalledWith(
-      '/profiles/profile%20%2F%20one/resume-outcomes?since=2026-11-01T00%3A00%3A00Z&until=2026-11-02T23%3A59%3A59.999Z',
+      '/profiles/profile%20%2F%20one/resume-outcomes?since=2026-11-01T00%3A00%3A00Z&until=2026-11-02T23%3A59%3A59.999999Z',
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
+    expect(fetcher.mock.calls[fetcher.mock.calls.length - 1]?.[0]).not.toContain('2026-11-03T00');
     expect(container.textContent).toContain('No user-reported resume versions or outcomes are available');
     expect(container.textContent).not.toContain('NaN');
   });
@@ -123,5 +170,112 @@ describe('resume version outcome analytics', () => {
     expect(container.querySelector('[role="alert"]')).not.toBeNull();
     expect(container.textContent).not.toContain('0% success');
     expect(container.textContent).not.toContain('No responses');
+  });
+
+  it('ignores late successful profile reads across A-B-A when requests ignore abort', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const { request, calls } = controlledOutcomeRequest();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<ResumeOutcomeAnalytics profileId="profile / one" request={request} />);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      root!.render(<ResumeOutcomeAnalytics profileId="profile-b" request={request} />);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(calls[0].signal.aborted).toBe(true);
+    await act(async () => {
+      root!.render(<ResumeOutcomeAnalytics profileId="profile / one" request={request} />);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(calls[1].signal.aborted).toBe(true);
+
+    await act(async () => {
+      calls[2].resolve(reportFor('profile / one', 3));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(container.textContent).toContain('3 applications in this sample');
+    await act(async () => {
+      calls[0].resolve(reportFor('profile / one', 4));
+      calls[1].resolve(reportFor('profile-b', 9));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(container.textContent).toContain('3 applications in this sample');
+    expect(container.textContent).not.toContain('4 applications');
+    expect(container.textContent).not.toContain('9 applications');
+  });
+
+  it('masks old window data and ignores a late window rejection after abort', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const { request, calls } = controlledOutcomeRequest();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<ResumeOutcomeAnalytics profileId="profile / one" request={request} />);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      calls[0].resolve(reportFor('profile / one', 1));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(container.textContent).toContain('1 application in this sample');
+
+    await applyWindow(container, '2026-11-01', '2026-11-02');
+    expect(calls[1].path).toBe(
+      '/profiles/profile%20%2F%20one/resume-outcomes?since=2026-11-01T00%3A00%3A00Z&until=2026-11-02T23%3A59%3A59.999999Z',
+    );
+    expect(calls[1].path).not.toContain('2026-11-03T00');
+    expect(calls[1].signal.aborted).toBe(false);
+    expect(container.textContent).not.toContain('1 application in this sample');
+    expect(container.querySelector('[role="status"]')).not.toBeNull();
+
+    await applyWindow(container, '2026-11-01', '2026-11-03');
+    expect(calls[1].signal.aborted).toBe(true);
+    await act(async () => {
+      calls[2].resolve(reportFor('profile / one', 3));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      calls[1].reject(new Error('stale window read failed'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(container.textContent).toContain('3 applications in this sample');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.textContent).not.toContain('stale window read failed');
+  });
+
+  it('invalidates pending success and rejection when the component is cleaned up', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const { request, calls } = controlledOutcomeRequest();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(<ResumeOutcomeAnalytics profileId="profile / one" request={request} />);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      root!.render(<ResumeOutcomeAnalytics profileId="profile-b" request={request} />);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      root!.unmount();
+    });
+    root = undefined;
+    expect(calls[0].signal.aborted).toBe(true);
+    expect(calls[1].signal.aborted).toBe(true);
+    await act(async () => {
+      calls[0].resolve(reportFor('profile / one', 4));
+      calls[1].reject(new Error('late cleanup rejection'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(container.textContent).toBe('');
   });
 });

@@ -148,12 +148,23 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                         attribution:value.attribution};
                     }""", [base + "/events", {
                         "kind": "RESPONSE",
-                        "observed_at": "2026-11-02T12:00:00+00:00",
+                        "observed_at": "2026-11-03T23:59:59.999999+00:00",
                         "request_id": "synthetic-resume-response-466",
                     }])
                     self.assertEqual(observed["status"], 200)
                     self.assertEqual(observed["kind"], "RESPONSE")
                     self.assertEqual(observed["attribution"], "USER_REPORTED")
+
+                    next_day = page.evaluate("""async ([path, body]) => {
+                      const response = await fetch(path, {method:'POST',
+                        headers:{'content-type':'application/json'}, body:JSON.stringify(body)});
+                      return response.status;
+                    }""", [base + "/events", {
+                        "kind": "SCREEN",
+                        "observed_at": "2026-11-04T00:00:00+00:00",
+                        "request_id": "synthetic-next-day-screen-466",
+                    }])
+                    self.assertEqual(next_day, 200)
 
                     # Reopen through the mounted page so the assertions exercise durable API
                     # readback instead of the setup receipt objects above.
@@ -181,7 +192,7 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                         "does not verify employer receipt or submission")
                     self.assertIn({
                         "since": ["2026-11-01T00:00:00Z"],
-                        "until": ["2026-11-03T23:59:59.999Z"],
+                        "until": ["2026-11-03T23:59:59.999999Z"],
                     }, report_queries)
 
                     # A second profile has no reported resume binding, so no sample or version
