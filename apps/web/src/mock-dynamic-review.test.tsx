@@ -1,8 +1,12 @@
 import {describe, expect, it} from 'vitest';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {MockDynamicReviewView} from './mock-dynamic-review';
-const snapshot={ready:true,fingerprint:'a'.repeat(64),fields:[{question_id:'region',label:'State or province',value:'Oklahoma'}],blockers:[],latest_review:null};
-const base={snapshot,checked:false,busy:false,disabled:false,error:'',notice:'',onChecked:()=>{},onSave:()=>{},onRefresh:()=>{}};
+type Snapshot=NonNullable<Parameters<typeof MockDynamicReviewView>[0]['snapshot']>;
+const snapshot:Snapshot={profile_id:'profile-a',application_id:'application-a',ready:true,fingerprint:'a'.repeat(64),
+  fields:[{question_id:'region',label:'State or province',value:'Oklahoma'}],observations:[],blockers:[],
+  latest_review:null,submission_enabled:false as const};
+const base={profileId:'profile-a',applicationId:'application-a',snapshot,checked:false,busy:false,disabled:false,
+  error:'',notice:'',onChecked:()=>{},onSave:()=>{},onRefresh:()=>{}};
 const render=(change:Partial<Parameters<typeof MockDynamicReviewView>[0]>={})=>renderToStaticMarkup(<MockDynamicReviewView {...base} {...change}/>);
 describe('conditional dry-run review',()=>{
   it('requires explicit consent for the current displayed values',()=>{
@@ -25,5 +29,31 @@ describe('conditional dry-run review',()=>{
     expect(render({snapshot:{...snapshot,latest_review:{fingerprint:snapshot.fingerprint}}})).toContain('Conditional review saved');
     expect(render({snapshot:{...snapshot,latest_review:{fingerprint:'old'}}})).not.toContain('Conditional review saved');
     expect(render()).not.toContain('Run dry-run');
+  });
+  it('shows only bounded value-free optional/repeat shape observations for manual review',()=>{
+    const html=render({snapshot:{...snapshot,ready:false,fields:[],blockers:['MOCK_DYNAMIC_FIELDS_UNSUPPORTED'],
+      observations:[
+        {question_id:'work-history',kind:'REPEAT',group:'employment-history'},
+        {question_id:'optional-note',kind:'OPTIONAL',group:'additional-details'},
+      ]}});
+    expect(html).toContain('Review these shapes manually');
+    expect(html).toContain('Repeatable group');expect(html).toContain('employment-history');
+    expect(html).toContain('Optional section');expect(html).toContain('additional-details');
+    expect(html).not.toContain('Save conditional-field review');
+    expect(html).not.toContain('Oklahoma');
+  });
+  it('hides stale scope and malformed observation descriptors',()=>{
+    const observation={question_id:'repeat-id',kind:'REPEAT',group:'group-id'};
+    for(const change of [
+      {profile_id:'profile-b'},
+      {application_id:'application-b'},
+      {observations:[{...observation,value:'answered-token'}]},
+      {observations:[{...observation,kind:'UNKNOWN'}]},
+    ]) {
+      const html=render({snapshot:{...snapshot,observations:[observation],...change} as unknown as Snapshot});
+      expect(html).toContain('does not match the selected application');
+      expect(html).not.toContain('group-id');
+      expect(html).not.toContain('answered-token');
+    }
   });
 });

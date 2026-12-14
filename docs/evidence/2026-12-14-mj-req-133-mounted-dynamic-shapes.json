@@ -1,0 +1,97 @@
+{
+  "requirement_id": "MJ-REQ-133",
+  "github_issue": 134,
+  "status": "PARTIAL",
+  "scope": "The mounted MOCK application review shows validated optional-section and repeatable-group identifiers and directs users to manual review. Existing conditional consent still applies to the supported dry-run field. The broader automation for optional section visibility and repeatable data remains unverified.",
+  "tested": {
+    "protected_base": "ed101aaa53ab0cd4a4e4d3603bf4f79e4aa2c046",
+    "commit": "27df4e7bd300afd7205d8ed87a3243443c059a4e",
+    "tree": "6c18a87b644513df6bb32ee8abdbe97d3e2edacd",
+    "web_tree": "f120621690901bc2a3c643a3df56726461f0b12e",
+    "source_sha256": {
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "apps/web/src/mock-dynamic-review.test.tsx": "BE7918F8F396A84D87CBAED212E371433197979BD6F10A2831283F2203615DD9",
+      "apps/web/src/mock-dynamic-review.tsx": "FC001384D2345B48F2B048C149D9FCF68BD6BEB8739D3EA436F10A45D08A97F1",
+      "fixtures/mock_server.py": "86A59137E0752BB61890524679C40B8CA6E671FD13C92F3B1C1812D88E2ACC01",
+      "services/applications/mock_adapter.py": "E995EB436C7A1005E30105D35871A2ED7B4C290DAF0F4EC4ECD165E3BF31454E",
+      "services/applications/mock_dynamic_review.py": "F6BE658D87383FC23659F2086DAFDE8E4B9D863B49836566F6183251501E49C1",
+      "tests/browser/test_dynamic_form_134_review.py": "1BAD19DA5A1DF96620CFF6791340A121FD7A11C9B1E3AD7942871274E204F265",
+      "tests/browser/test_mock_dynamic_review.py": "6C0BA62FA19DDADAFAAF528FA65ECDE1802F635ACA6D71FF48FF9F654E040354",
+      "tests/unit/test_mock_dynamic_review.py": "7DCEF7A688A607586EBA1C4020976A01CF2AB42E08C220BECEF7BA9B6D1D9C43"
+    }
+  },
+  "protected_replay": {
+    "base": "cda5898e2f3e6f37e2a98c7f596eb52ba133c1e7",
+    "source": "78581161bad0cba400f80b71396191a5c31cd660",
+    "tree": "ebfb4385531683d338d6671af0bffad1f9b19b55",
+    "all_tested_inputs_match": true,
+    "intervening_changes": "One audit unit-test allowance and documentation/planning records"
+  },
+  "receipt": {
+    "utc": "2026-12-14T14:34:43.7164268Z",
+    "cpu_percent": 21.4,
+    "memory_gib": 18.24,
+    "cleanup_utc": "2026-12-14T14:36:25.3249636Z",
+    "remaining": 0,
+    "scoped_non_loopback_attempts": 0,
+    "selectors": {
+      "python": [
+        "tests/unit/test_mock_dynamic_review.py",
+        "tests/integration/test_application_adapter_context_122.py",
+        "tests/integration/test_application_adapter_ordinary_context_122.py",
+        "tests/integration/test_form_classification_admission_141.py"
+      ],
+      "web": "src/mock-dynamic-review.test.tsx",
+      "browser": "tests/browser/test_mock_dynamic_review.py::MockDynamicReviewBrowserTests::test_mounted_shape_observations_are_value_free_and_manual_only"
+    },
+    "results": [
+      {
+        "name": "dynamic-shape-review-134-browser-junit.xml",
+        "sha": "23E25D70942525AC1E7A42EAFEF997F596951BA40E12CFF5C7AA6EF64DC59CF7",
+        "cases": 1,
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "dynamic-shape-review-134-junit.xml",
+        "sha": "B79B9EBF3F026E23BDD88248DD0A5818FD49FB379105AD2BB8DA471F75E31240",
+        "cases": 16,
+        "tests": 37,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "dynamic-shape-review-134-web-junit.xml",
+        "sha": "4D471538B16EDCF123E69E849E539770B75858CA1645E91B04C0F45BD41D561D",
+        "cases": 6,
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    ],
+    "asset_sha256": {
+      "index.html": "E0DD91B69C84B208824C64A6FB81521D9021C82D7E988C36BED85B6E654AD153",
+      "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "index-CXvvECv5.js": "1DBEAC384A0A978B6AA1B3C7D1DA7757212B463100CE34A5217911E4FF939A7A"
+    },
+    "build_exit": 0,
+    "typecheck_exit": 0
+  },
+  "prior_red": {
+    "junit_sha256": "FD189027A8D57E5A33E9D6339EE46857EB4582433FA713ED29872E23888FC884",
+    "cause": "The mounted fixture invoked a second synchronous Playwright loop on the UI thread. The test now runs the original fixture inspection on a joined worker thread."
+  },
+  "limits": [
+    "Normal mounted synthetic MOCK route only",
+    "Validated value-free optional and repeatable identifiers, manual review, no save control for shapes-only state",
+    "The fixture reported zero submits; automatic optional/repeat binding and real provider behavior remain open"
+  ],
+  "recorded_at_utc": "2026-12-14T15:00:47Z"
+}
