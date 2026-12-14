@@ -128,7 +128,8 @@ def prepare_mock_admission_review(store, application_id, *, request_id):
     attempt_id = start_attempt(
         store, application, route, documents, submit=True, request_id=request_id,
     )["id"]
-    store.transition(application_id, ["PREPARED"], "READY_TO_SUBMIT", "VALIDATE")
+    store.transition(application_id, ["PREPARED"], "FILLING")
+    store.transition(application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
     with store.engine.begin() as connection:
         connection.execute(update(m.attempts).where(
             m.attempts.c.id == attempt_id,

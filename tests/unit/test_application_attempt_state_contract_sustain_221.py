@@ -66,7 +66,8 @@ class ApplicationAttemptStateContractTests(unittest.TestCase):
         )
 
     def test_valid_compare_and_swap_transition_persists_state_and_trace(self):
-        self.store.transition("application", ["PREPARED"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition("application", ["PREPARED"], "FILLING")
+        self.store.transition("application", ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
 
         saved = self.application()
         self.assertEqual(saved["state"], "READY_TO_SUBMIT")

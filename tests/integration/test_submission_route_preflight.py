@@ -42,7 +42,8 @@ class SubmissionRoutePreflightTests(unittest.TestCase):
             discover(self.store, origin, "fixture")
         self.application_id = prepare(
             self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
-        self.store.transition(self.application_id, ["PREPARED"], "READY_TO_SUBMIT")
+        self.store.transition(self.application_id, ["PREPARED"], "FILLING")
+        self.store.transition(self.application_id, ["FILLING"], "READY_TO_SUBMIT")
         self.application = self.store.application(self.application_id)
         self.route_id = self.application["route_id"]
         self.job_id = self.application["job_id"]

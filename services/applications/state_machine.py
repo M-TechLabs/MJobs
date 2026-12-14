@@ -10,9 +10,9 @@ never silently conflated.
 ``APPLICATION_TRANSITIONS`` is the authoritative edge set. It is closed over
 the persisted states, every target is itself a persisted state, and terminal
 states have no outgoing edges. ``Store.transition`` consults it after the
-existing receipt/precondition guards, so a caller cannot reopen a terminal
-effect, skip an execution phase, or move backwards through the lifecycle just
-by supplying the current expected state.
+existing receipt and precondition guards. Submission reservation, confirmation
+reconciliation, and expired worker recovery also check the edge in their own
+transactions. Initial capture and restore insert rows under separate contracts.
 """
 from __future__ import annotations
 
@@ -48,14 +48,12 @@ APPLICATION_TRANSITIONS = {
         "REVIEW_REQUIRED",
     }),
     "PREPARED": frozenset({
-        "PREPARED", "FILLING", "QUEUED", "READY_TO_SUBMIT", "DRY_RUN_COMPLETE",
-        # No pre-submit shortcut into SUBMITTING/SUBMISSION_UNCONFIRMED: the
-        # only admission edge is READY_TO_SUBMIT -> SUBMITTING.
+        "PREPARED", "FILLING", "QUEUED",
         "REVIEW_REQUIRED", "AUTH_REQUIRED", "USER_INTERVENTION_REQUIRED",
         "CANCELLED", "DISCARDED", "FAILED", "REJECTED", "BLOCKED",
     }),
     "FILLING": frozenset({
-        "FILLING", "PREPARED", "READY_TO_SUBMIT", "DRY_RUN_COMPLETE",
+        "FILLING", "PREPARED", "READY_TO_SUBMIT",
         "REVIEW_REQUIRED", "AUTH_REQUIRED", "USER_INTERVENTION_REQUIRED",
         "CANCELLED", "FAILED", "BLOCKED",
     }),
@@ -72,18 +70,17 @@ APPLICATION_TRANSITIONS = {
         "REVIEW_REQUIRED", "PREPARED", "CANCELLED", "FAILED", "BLOCKED",
     }),
     "DRY_RUN_COMPLETE": frozenset({
-        "DRY_RUN_COMPLETE", "FILLING", "PREPARED", "READY_TO_SUBMIT",
+        "DRY_RUN_COMPLETE", "FILLING", "PREPARED",
         "REVIEW_REQUIRED", "AUTH_REQUIRED", "USER_INTERVENTION_REQUIRED",
         "CANCELLED", "FAILED", "DISCARDED",
     }),
     "REVIEW_REQUIRED": frozenset({
-        "REVIEW_REQUIRED", "FILLING", "PREPARED", "READY_TO_SUBMIT",
-        "DRY_RUN_COMPLETE", "AUTH_REQUIRED", "USER_INTERVENTION_REQUIRED",
+        "REVIEW_REQUIRED", "FILLING", "PREPARED", "AUTH_REQUIRED",
+        "USER_INTERVENTION_REQUIRED",
         "CANCELLED", "FAILED", "REJECTED", "DISCARDED",
     }),
     "SUBMITTING": frozenset({
         "SUBMITTING", "CONFIRMED", "SUBMISSION_UNCONFIRMED",
-        "REVIEW_REQUIRED", "FAILED", "BLOCKED",
     }),
     "SUBMISSION_UNCONFIRMED": frozenset({"CONFIRMED"}),
     "CONFIRMED": frozenset(),
