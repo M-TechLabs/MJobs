@@ -462,11 +462,22 @@ def _approved_source_capabilities(source, adapter):
     """A registry change needs explicit source configuration before any egress."""
     from workers.operations import OperationCancelled, OperationControlUnavailable, OperationTimedOut
 
+    def _same_json_values(left, right):
+        """Compare JSON values without Python's bool/int equality coercion."""
+        try:
+            return json.dumps(left, sort_keys=True, ensure_ascii=False,
+                              separators=(",", ":"), allow_nan=False) == json.dumps(
+                right, sort_keys=True, ensure_ascii=False,
+                separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError):
+            return False
+
     approved = False
     try:
         capabilities = adapter.capabilities()
         declared = capabilities.as_dict() if isinstance(capabilities, SourceCapabilities) else None
         stored = source.get("capabilities")
+        arbeitnow = source.get("provider") == "arbeitnow"
         # Locale metadata is display-only. Preserve collection for Arbeitnow
         # sources configured before this optional projection was introduced,
         # but accept the legacy row only when every prior capability field is
@@ -479,15 +490,19 @@ def _approved_source_capabilities(source, adapter):
             and isinstance(declared, dict)
             and "locale_metadata" not in stored
             and "locale_metadata" in declared
-            and stored == {key: value for key, value in declared.items()
-                           if key != "locale_metadata"}
+            and _same_json_values(
+                stored, {key: value for key, value in declared.items()
+                         if key != "locale_metadata"})
+        )
+        declaration_matches = (
+            _same_json_values(stored, declared) if arbeitnow else stored == declared
         )
         approved = (isinstance(capabilities, SourceCapabilities)
             and isinstance(capabilities.strategy, CollectionStrategy)
             and isinstance(capabilities.features, frozenset)
             and all(isinstance(value, SourceCapability) for value in capabilities.features)
             and source['strategy'] == capabilities.strategy.value
-            and (stored == declared or legacy_arbeitnow_locale))
+            and (declaration_matches or legacy_arbeitnow_locale))
     except (OperationCancelled, OperationControlUnavailable, OperationTimedOut):
         raise
     except Exception:

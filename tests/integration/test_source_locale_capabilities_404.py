@@ -144,6 +144,24 @@ class SourceLocaleCapabilities404Tests(unittest.TestCase):
                            transport=httpx.MockTransport(respond))
         self.assertEqual(calls, [])
 
+        # JSON booleans and integers compare equal in Python, but are distinct
+        # persisted JSON values. Neither a malformed current declaration nor a
+        # type-mutated legacy capability may authorize collection.
+        typed_legacy_capabilities = dict(legacy_capabilities)
+        typed_legacy_capabilities["remote_metadata"] = 1
+        malformed_capabilities = dict(arbeitnow["capabilities"])
+        malformed_locale = dict(malformed_capabilities["locale_metadata"])
+        malformed_locale["version"] = True
+        malformed_capabilities["locale_metadata"] = malformed_locale
+        for candidate in (typed_legacy_capabilities, malformed_capabilities):
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.job_sources).where(m.job_sources.c.id == source_id)
+                                   .values(capabilities=candidate))
+            with self.assertRaisesRegex(SourceError, "^SOURCE_CHANGED$"):
+                collect_source(self.store, source_id, None, refresh_matches=False,
+                               transport=httpx.MockTransport(respond))
+            self.assertEqual(calls, [])
+
         with self.store.engine.begin() as connection:
             connection.execute(update(m.job_sources).where(m.job_sources.c.id == source_id)
                                .values(capabilities=legacy_capabilities))
