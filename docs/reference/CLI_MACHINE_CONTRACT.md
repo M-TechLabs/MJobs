@@ -248,8 +248,12 @@ origins only.
 `status` additionally validates the operation id and the `--max-wait`/`--timeout`
 relationship before any request, accepts only loopback origins, reads at most
 64 KiB under one absolute deadline, and is profile-scoped on the server. A
-foreign, unknown or malformed id returns the identical 404 body, so the read
-cannot be used to probe which operations exist.
+missing profile, a foreign id, an unknown id and a malformed id all return the
+identical `404` body `{"detail":{"code":"OPERATION_NOT_FOUND"}}` from the detail
+endpoint, so the read cannot be used to probe which profiles or operations
+exist. The legacy list route keeps its own `OPERATION_PROFILE_NOT_FOUND` answer
+for a missing profile; only the additive detail endpoint collapses the three
+conditions, and it remains a read-only GET.
 
 ## Verification
 
@@ -277,3 +281,13 @@ unavailable, each with its own exact command, exit code, schema-validated
 document and a content digest. Readiness receipts are kept separate from the
 status-by-operation-id receipts and from mocked unit collection; no receipt is
 treated as evidence for the other surface.
+
+`tests/integration/test_operation_progress_detail_cli_mounted.py` closes the
+whole end-to-end loop: it builds the application the way production builds it,
+serves it on an owned loopback socket with uvicorn, and runs two fresh
+`python -m cli.operation_progress status` processes against the **mounted**
+detail route for the same persisted operation id. It proves resumption after a
+client restart, an unchanged row (the route is a read), the equivalent
+`OPERATION_NOT_FOUND` refusal for missing profile, foreign id and unknown id,
+and the public allowlist. Operation receipts from this path are kept separate
+from the readiness receipts and from mocked unit collection.

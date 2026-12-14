@@ -247,14 +247,15 @@ def _assert_profile_exists(store, profile_id: str):
         )
 
 
-def _read_profile_progress(store, profile_id: str, limit: int, *, operation_id: str | None = None):
+def _read_profile_progress(store, profile_id: str, limit: int, *, operation_id: str | None = None,
+                           profile_missing_code: str = "OPERATION_PROFILE_NOT_FOUND"):
     with store.engine.connect() as connection:
         profile_exists = connection.execute(select(m.profiles.c.id).where(
             m.profiles.c.id == profile_id)).scalar_one_or_none()
         if profile_exists is None:
             raise HTTPException(
                 status_code=404,
-                detail={"code": "OPERATION_PROFILE_NOT_FOUND"},
+                detail={"code": profile_missing_code},
             )
 
         statement = select(m.operations).where(operation_profile_scope(
@@ -338,12 +339,16 @@ def _read_profile_operation(store, profile_id: str, operation_id: str):
     """Return exactly one profile-owned operation from the fixed public allowlist.
 
     Reuses the list read's profile scope predicate and ``_PUBLIC_FIELDS``
-    allowlist. An unknown, malformed or foreign operation all answer with the
-    identical 404 body, so ownership is never disclosed.
+    allowlist. A missing profile, a foreign operation, an unknown operation and a
+    malformed operation id all answer with the identical 404 body, so neither
+    ownership nor profile existence is disclosed. The list route keeps its own
+    legacy ``OPERATION_PROFILE_NOT_FOUND`` answer.
     """
     if not _valid_operation_id(operation_id):
         raise HTTPException(status_code=404, detail={"code": "OPERATION_NOT_FOUND"})
-    payload = _read_profile_progress(store, profile_id, 1, operation_id=operation_id)
+    payload = _read_profile_progress(
+        store, profile_id, 1, operation_id=operation_id,
+        profile_missing_code="OPERATION_NOT_FOUND")
     if not payload["operations"]:
         raise HTTPException(status_code=404, detail={"code": "OPERATION_NOT_FOUND"})
     return payload["operations"][0]

@@ -112,16 +112,34 @@ class OperationProgressDetailApiTests(unittest.TestCase):
         self.assertEqual({response.text for response in (foreign, unknown, malformed)},
                          {'{"detail":{"code":"OPERATION_NOT_FOUND"}}'})
 
-    def test_unknown_profile_is_reported_without_disclosing_operations(self):
+    def test_detail_refusals_are_equivalent_for_profile_and_operation(self):
+        """Missing profile, foreign operation and missing operation are identical."""
         missing = self.client.get(f"/profiles/no-such-profile/operations/{OPERATION}/progress")
-        self.assertEqual(missing.status_code, 404)
-        self.assertEqual(missing.json(), PROFILE_BODY)
-        # A real profile that does not own the operation is an operation 404,
-        # not a profile 404, and it matches the unknown-operation answer.
         other = self.client.get(
             f"/profiles/{FOREIGN_PROFILE}/operations/{OPERATION}/progress")
-        self.assertEqual(other.status_code, 404)
-        self.assertEqual(other.json(), FOREIGN_BODY)
+        unknown = self.client.get(
+            f"/profiles/{PROFILE}/operations/operation-does-not-exist/progress")
+        malformed = self.client.get(
+            f"/profiles/{PROFILE}/operations/{' ' * 3}/progress")
+        self.assertEqual({response.status_code for response in
+                          (missing, other, unknown, malformed)}, {404})
+        # Exact raw bodies, not merely equal JSON: no ownership or profile
+        # existence can be inferred from the detail endpoint.
+        self.assertEqual({response.text for response in
+                          (missing, other, unknown, malformed)},
+                         {'{"detail":{"code":"OPERATION_NOT_FOUND"}}'})
+
+    def test_legacy_list_missing_profile_response_is_unchanged(self):
+        legacy = self.client.get("/profiles/no-such-profile/operations/progress")
+        self.assertEqual(legacy.status_code, 404)
+        self.assertEqual(legacy.json(), PROFILE_BODY)
+        self.assertEqual(legacy.text, '{"detail":{"code":"OPERATION_PROFILE_NOT_FOUND"}}')
+        # The list keeps its own legacy code even though the detail endpoint
+        # deliberately collapses the same condition.
+        self.assertNotEqual(
+            legacy.text,
+            self.client.get(
+                f"/profiles/no-such-profile/operations/{OPERATION}/progress").text)
 
     def test_terminal_operation_is_reported_without_state_change(self):
         with self.store.engine.begin() as connection:
