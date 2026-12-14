@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 from typing import Any
 
@@ -396,12 +397,63 @@ def _uploads_directory(output_dir: str | Path) -> Path:
             raise OSError
         uploads = root / "uploads"
         create_private_directory(uploads)
-        require_private_directory(uploads)
+        _verify_private_directory(uploads)
         if uploads.is_symlink() or uploads.resolve().parent != root:
             raise OSError
         return uploads
     except (OSError, RuntimeError, ValueError):
         raise ProfileRestoreFileError("Restore file storage is unavailable") from None
+
+
+def _require_private_posix_entry(info, *, directory: bool) -> None:
+    expected_type = stat.S_ISDIR if directory else stat.S_ISREG
+    if not expected_type(info.st_mode) or stat.S_IMODE(info.st_mode) & 0o077:
+        raise OSError("Restore file storage is not private")
+
+
+def _directory_open_flags() -> int:
+    return (os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) |
+            getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+
+def _verify_private_directory(path: Path) -> None:
+    if os.name != "posix":
+        require_private_directory(path)
+        return
+    descriptor = os.open(path, _directory_open_flags())
+    try:
+        _require_private_posix_entry(os.fstat(descriptor), directory=True)
+    finally:
+        os.close(descriptor)
+
+
+def _verify_private_file_descriptor(descriptor: int) -> None:
+    if os.name != "posix":
+        require_private_file_descriptor(descriptor)
+        return
+    _require_private_posix_entry(os.fstat(descriptor), directory=False)
+
+
+def _verify_private_file_path(path: Path, *, expected_root: Path) -> None:
+    if os.name != "posix":
+        require_private_file_path(path, expected_root=expected_root)
+        return
+    if path.parent != expected_root:
+        raise OSError("Restore file storage is not private")
+    directory_descriptor = os.open(expected_root, _directory_open_flags())
+    try:
+        _require_private_posix_entry(
+            os.fstat(directory_descriptor), directory=True,
+        )
+        flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
+                 getattr(os, "O_NONBLOCK", 0))
+        descriptor = os.open(path.name, flags, dir_fd=directory_descriptor)
+        try:
+            _require_private_posix_entry(os.fstat(descriptor), directory=False)
+        finally:
+            os.close(descriptor)
+    finally:
+        os.close(directory_descriptor)
 
 
 def _stage_files(uploads: list[dict], documents: list[dict], output_dir: str | Path):
@@ -414,7 +466,7 @@ def _stage_files(uploads: list[dict], documents: list[dict], output_dir: str | P
             with tempfile.NamedTemporaryFile(dir=directory, prefix=".restore-", delete=False) as handle:
                 staged_path = Path(handle.name)
                 staged.append(("upload", item, staged_path))
-                require_private_file_descriptor(handle.fileno())
+                _verify_private_file_descriptor(handle.fileno())
                 handle.write(item["content"])
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -425,7 +477,7 @@ def _stage_files(uploads: list[dict], documents: list[dict], output_dir: str | P
                             dir=directory, prefix=".restore-document-", delete=False) as handle:
                         staged_path = Path(handle.name)
                         staged.append(("document", {"document": document, "format": file_format}, staged_path))
-                        require_private_file_descriptor(handle.fileno())
+                        _verify_private_file_descriptor(handle.fileno())
                         handle.write(content)
                         handle.flush()
                         os.fsync(handle.fileno())
@@ -626,12 +678,12 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                 app_id = app_ids[document["application_id"]]
                 app_dir = root / app_id
                 create_private_directory(app_dir)
-                require_private_directory(app_dir)
+                _verify_private_directory(app_dir)
                 if app_dir.is_symlink() or app_dir.resolve().parent != root:
                     raise ProfileRestoreFileError("Restore document destination is unsafe")
                 destination = app_dir / f"{doc_ids[document['id']]}.{item['format']}"
                 try:
-                    require_private_file_path(staged_path, expected_root=staged_directory)
+                    _verify_private_file_path(staged_path, expected_root=staged_directory)
                     os.link(staged_path, destination)
                 except (FileExistsError, OSError, PrivateStorageError):
                     raise ProfileRestoreFileError("Restore document could not be installed") from None
@@ -760,7 +812,7 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                 upload_ids[item["source_id"]] = upload_id
                 destination = staged_directory / f"{upload_id}.{item['format']}"
                 try:
-                    require_private_file_path(staged_path, expected_root=staged_directory)
+                    _verify_private_file_path(staged_path, expected_root=staged_directory)
                     os.link(staged_path, destination)
                 except FileExistsError:
                     raise ProfileRestoreFileError("Restore file destination already exists") from None
