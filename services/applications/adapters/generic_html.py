@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from html.parser import HTMLParser
 from urllib.parse import urlsplit, urlunsplit
 
 from services.applications.form_analysis import analyze_controls
@@ -15,6 +16,13 @@ from services.applications.form_analysis import analyze_controls
 
 _MAX_URL_LENGTH = 2048
 _MAX_CONTROLS = 100
+_MAX_HTML_BYTES = 2 * 1024 * 1024
+_SAFE_IDENTIFIER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:\-\[\]]{0,99}\Z")
+_SAFE_FIELD_TYPES = {
+    "text", "email", "tel", "url", "number", "date", "datetime-local",
+    "time", "month", "week", "search", "password", "checkbox", "radio",
+    "file", "select", "textarea", "other",
+}
 
 
 def _plain_host(host: str) -> bool:
@@ -32,7 +40,7 @@ class GenericHTMLApplicationAdapter:
             "route_normalization": True,
             "bounded_control_recognition": True,
             "human_review_for_unknown_fields": True,
-            "form_metadata_extraction": False,
+            "form_metadata_extraction": True,
             "autofill": False,
             "document_upload": False,
             "live_form_interaction": False,
@@ -79,6 +87,67 @@ class GenericHTMLApplicationAdapter:
                     if isinstance(controls, list) else "INVALID_CONTROL_LIST", "fields": []}
         return analyze_controls(controls)
 
+    def analyze_form(self, html) -> dict:
+        """Extract only bounded generic control metadata from supplied HTML.
+
+        Values, checked state, option text and arbitrary page text are never
+        retained.  A generic form has no trusted question semantics, so its
+        caller must keep every recognized field in human review.
+        """
+        controls, required, failure = _extract_control_metadata(html)
+        if failure is not None:
+            return {"status": "UNKNOWN", "reason": failure, "fields": []}
+        recognized = self.recognize_controls(controls)
+        recognized_fields = recognized.get("fields")
+        if not isinstance(recognized_fields, list):
+            return {"status": "UNKNOWN", "reason": "CONTROL_METADATA_INVALID", "fields": []}
+        fields = []
+        for field in recognized_fields:
+            if not isinstance(field, Mapping):
+                return {"status": "UNKNOWN", "reason": "CONTROL_METADATA_INVALID", "fields": []}
+            raw_id, raw_name = field.get("id"), field.get("name")
+            safe_id = raw_id if isinstance(raw_id, str) and _SAFE_IDENTIFIER.fullmatch(raw_id) else None
+            safe_name = (raw_name if isinstance(raw_name, str)
+                         and _SAFE_IDENTIFIER.fullmatch(raw_name) else None)
+            raw_type = field.get("input_type") or field.get("tag")
+            normalized_type = raw_type.casefold() if isinstance(raw_type, str) else "other"
+            if normalized_type not in _SAFE_FIELD_TYPES:
+                normalized_type = "other"
+            sensitivity = field.get("sensitivity")
+            if sensitivity == "CREDENTIAL":
+                review_reason = "CREDENTIAL_FIELD"
+            elif sensitivity == "SENSITIVE":
+                review_reason = "SENSITIVE_FIELD"
+            elif field.get("ambiguous") is True:
+                review_reason = "AMBIGUOUS_FIELD"
+            elif ((raw_id is not None and safe_id is None)
+                  or (raw_name is not None and safe_name is None)):
+                review_reason = "UNSAFE_IDENTIFIER"
+            elif not safe_id and not safe_name:
+                review_reason = "UNIDENTIFIABLE_FIELD"
+            elif normalized_type == "other":
+                review_reason = "UNSUPPORTED_FIELD_TYPE"
+            else:
+                review_reason = "UNKNOWN_QUESTION"
+            index = field.get("index")
+            required_value = (required[index] if isinstance(required, list)
+                              and type(index) is int and 0 <= index < len(required) else False)
+            fields.append({
+                "id": safe_id, "name": safe_name, "type": normalized_type,
+                "required": required_value is True,
+                "review_reason": review_reason,
+            })
+        if recognized.get("status") != "PASS":
+            reason = recognized.get("reason")
+            if not isinstance(reason, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,79}", reason):
+                reason = "FORM_ANALYSIS_UNKNOWN"
+            return {"status": "UNKNOWN", "reason": reason, "fields": fields}
+        return {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": fields,
+        }
+
     @staticmethod
     def requires_human_review(analysis) -> bool:
         """Generic fields are never authorized for automatic interpretation."""
@@ -86,3 +155,156 @@ class GenericHTMLApplicationAdapter:
         # contract, even when the shared analyzer found it unambiguous. Unknown
         # and malformed analyses also fail closed.
         return True
+
+
+class _GenericControlParser(HTMLParser):
+    """Small metadata-only parser for one static HTML form."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.form_count = 0
+        self.form_open = False
+        self.form_closed = False
+        self.malformed = False
+        self.controls = []
+        self.required = []
+        self.labels_by_for = {}
+        self._label_for = None
+        self._label_parts = None
+        self._implicit_label_control = None
+        self._implicit_label_parts = None
+        self._ignored_text_depth = 0
+
+    @staticmethod
+    def _attrs(attrs):
+        result = {}
+        for key, value in attrs:
+            normalized = key.casefold() if isinstance(key, str) else ""
+            if not normalized or normalized in result:
+                return None
+            result[normalized] = value
+        return result
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.casefold()
+        values = self._attrs(attrs)
+        if values is None:
+            self.malformed = True
+            return
+        if tag in {"script", "style", "textarea", "option"}:
+            self._ignored_text_depth += 1
+        if tag == "form":
+            self.form_count += 1
+            if self.form_open or self.form_count > 1:
+                self.malformed = True
+            self.form_open = True
+            self.form_closed = False
+            return
+        if tag == "label" and self.form_open:
+            if self._label_parts is not None:
+                self.malformed = True
+                return
+            self._label_for = values.get("for")
+            self._label_parts = []
+            self._implicit_label_control = None
+            self._implicit_label_parts = []
+            return
+        if not self.form_open or tag not in {"input", "select", "textarea"}:
+            return
+        raw_type = values.get("type") if tag == "input" else tag
+        input_type = raw_type.casefold() if isinstance(raw_type, str) else "text"
+        if input_type in {"hidden", "submit", "reset", "button", "image"}:
+            return
+        if len(self.controls) >= _MAX_CONTROLS:
+            self.malformed = True
+            return
+        control = {
+            "tag": tag,
+            "name": values.get("name"),
+            "id": values.get("id"),
+            "input_type": input_type,
+            "placeholder": values.get("placeholder"),
+            "aria_label": values.get("aria-label"),
+            "labels": [],
+        }
+        if self._label_parts is not None:
+            self._implicit_label_control = len(self.controls)
+        self.controls.append(control)
+        self.required.append("required" in values)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag.casefold() in {"input", "area", "br", "img", "meta", "link", "hr"}:
+            return
+        self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        tag = tag.casefold()
+        if tag in {"script", "style", "textarea", "option"}:
+            if self._ignored_text_depth <= 0:
+                self.malformed = True
+            else:
+                self._ignored_text_depth -= 1
+        if tag == "form":
+            if not self.form_open:
+                self.malformed = True
+                return
+            self.form_open = False
+            self.form_closed = True
+            return
+        if tag == "label" and self._label_parts is not None:
+            text = " ".join("".join(self._label_parts).split())
+            if text:
+                if isinstance(self._label_for, str) and self._label_for:
+                    self.labels_by_for.setdefault(self._label_for, []).append(text)
+                if (type(self._implicit_label_control) is int
+                        and self._implicit_label_control < len(self.controls)):
+                    self.controls[self._implicit_label_control]["labels"].append(text)
+            self._label_for = None
+            self._label_parts = None
+            self._implicit_label_control = None
+            self._implicit_label_parts = None
+
+    def handle_data(self, data):
+        # Text is used transiently only for sensitivity classification. It is
+        # never placed in the adapter response or durable review receipt.
+        if (self._label_parts is not None and self._ignored_text_depth == 0
+                and isinstance(data, str)):
+            self._label_parts.append(data)
+
+
+def _extract_control_metadata(html):
+    if isinstance(html, bytes):
+        if len(html) > _MAX_HTML_BYTES:
+            return [], [], "HTML_TOO_LARGE"
+        try:
+            source = html.decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            return [], [], "HTML_ENCODING_INVALID"
+    elif isinstance(html, str):
+        try:
+            if len(html.encode("utf-8", errors="strict")) > _MAX_HTML_BYTES:
+                return [], [], "HTML_TOO_LARGE"
+        except UnicodeEncodeError:
+            return [], [], "HTML_ENCODING_INVALID"
+        source = html
+    else:
+        return [], [], "HTML_INPUT_INVALID"
+
+    parser = _GenericControlParser()
+    try:
+        parser.feed(source)
+        parser.close()
+    except Exception:
+        return [], [], "HTML_PARSE_FAILED"
+    if (parser.malformed or parser.form_count != 1 or parser.form_open
+            or not parser.form_closed or parser._label_parts is not None
+            or parser._ignored_text_depth != 0):
+        return [], [], "FORM_STRUCTURE_UNSUPPORTED"
+    for control in parser.controls:
+        control_id = control.get("id")
+        if isinstance(control_id, str):
+            control["labels"].extend(parser.labels_by_for.get(control_id, ()))
+    if not parser.controls:
+        return [], [], "NO_FORM_CONTROLS"
+    return parser.controls, parser.required, None

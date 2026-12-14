@@ -281,8 +281,8 @@ def analyze_application_form(provider, html, *, route_url, registry=None) -> dic
             report = adapter.analyze_form(html)
             return {"status": "REVIEW_REQUIRED", "reason": report["reason"], "fields": []}
         if normalized_provider == "generic_html":
-            # Its bounded control API does not claim HTML extraction support.
-            return {"status": "REVIEW_REQUIRED", "reason": "FORM_SEMANTICS_UNSUPPORTED", "fields": []}
+            # Generic controls are metadata-only and remain human-reviewed.
+            return adapter.analyze_form(html)
         if not is_builtin_provider(normalized_provider, registry=registry):
             return _contact_provider_report(
                 adapter.analyze_form(html, route_url=route["url"]), type(adapter),
