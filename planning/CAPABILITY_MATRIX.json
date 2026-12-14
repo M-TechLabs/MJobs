@@ -1840,9 +1840,10 @@
       "requirement_id": "MJ-REQ-137",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-12-14-application-taxonomy-and-state-evidence.json"
+        "docs/evidence/2026-12-14-application-taxonomy-and-state-evidence.json",
+        "docs/evidence/2026-12-14-mj-req-137-confirmation-origin-fence.json"
       ],
-      "note": "Protected #1466 prevents an unprepared DRAFT from reaching CONFIRMED even with a receipt, preserves existing receipt-backed PREPARED confirmation and exercises SQLite recovery. Complete invalid-edge coverage is outstanding.",
+      "note": "Protected #1466 prevents an unprepared DRAFT from reaching CONFIRMED even with a receipt, preserves existing receipt-backed PREPARED confirmation and exercises SQLite recovery. Complete invalid-edge coverage is outstanding.\n\nThe Store confirmation transition now accepts a stored submission state and a receipt together. Ordinary pre-submission review, authorization and dry-run states cannot be marked confirmed. Confirmed retries remain idempotent, and existing receipt reconciliation and validity checks remain. The evidence covers the selected local state and recovery checks. The complete application state machine remains PARTIAL.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"

@@ -1,0 +1,82 @@
+{
+  "requirement_id": "MJ-REQ-137",
+  "github_issue": 138,
+  "status": "PARTIAL",
+  "scope": "The Store confirmation transition now accepts a stored submission state and a receipt together. Ordinary pre-submission review, authorization and dry-run states cannot be marked confirmed. Confirmed retries remain idempotent, and existing receipt reconciliation and validity checks remain. The evidence covers the selected local state and recovery checks. The complete application state machine remains PARTIAL.",
+  "tested": {
+    "protected_base": "bd0b0131d353ab47db56b4096229f6905f4d686a",
+    "commit": "8d5afba474c562a95c934463bb4f284743d7ac5c",
+    "tree": "f9799a4466dda5b2eb46b0499372c3aed97a1a7c",
+    "source_sha256": {
+      "packages/persistence/store.py": "2CC3A04340746829C747A41B8D2496E5A02B695C87654EB21AD07DFA06E7C960",
+      "tests/unit/test_application_state_contract.py": "53E63CC9CC0CBB84D078C7739C5DD92F2F045BEE869A8004E9CCEB7BAE88208A"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Explicit confirmation origins are SUBMITTING and SUBMISSION_UNCONFIRMED. Both require a receipt. Exact CONFIRMED replay remains idempotent."
+    },
+    {
+      "status": "PASS",
+      "scope": "Ordinary pre-submission states cannot record confirmation. Rejected transitions preserve the application, audit activity and worker count."
+    },
+    {
+      "status": "PASS",
+      "scope": "Named SQLite state, recovery and audit checks remain green."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Other persisted state transitions and writers, PostgreSQL and broader worker integration remain open."
+    }
+  ],
+  "receipt": {
+    "start_utc": "2026-12-14T16:31:45.1483713Z",
+    "finish_utc": "2026-12-14T16:32:31.2732059Z",
+    "cleanup_utc": "2026-12-14T16:32:49.6219161Z",
+    "available_ram_gib": 12.68,
+    "remaining_owned_runners": 0,
+    "scoped_parent_non_loopback_attempts": 0,
+    "counts": {
+      "python": 52,
+      "passing_subtests": 41,
+      "postgresql_skips": 6
+    },
+    "results": [
+      {
+        "name": "python-junit.xml",
+        "sha": "E855869C7F44CB5E8C8463EDE328BF18AA327ABA5EB42F5711B527446DC32723",
+        "cases": 58,
+        "tests": 99,
+        "failures": 0,
+        "errors": 0,
+        "skips": 6,
+        "failed": []
+      }
+    ],
+    "python_selectors": [
+      "tests/unit/test_application_state_contract.py",
+      "tests/unit/test_application_attempt_state_contract_sustain_221.py",
+      "tests/integration/test_application_confirmation_recovery.py",
+      "tests/integration/test_application_confirmation_recovered_attempt.py",
+      "tests/integration/test_application_audit_subject_history.py"
+    ],
+    "baseline": {
+      "commit": "bd0b0131d353ab47db56b4096229f6905f4d686a",
+      "junit_sha256": "1DF7C89AB5D638757D60F4D71418AEA85F3DBC0CA51F68107F2A29711B22D2C6",
+      "passed": 27,
+      "passing_subtests": 27
+    }
+  },
+  "limits": [
+    "Windows Python, synthetic SQLite and owned loopback only. Six PostgreSQL cases skipped. No provider traffic, browser, hosted automation, real submissions or release action."
+  ],
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "review_source_origin",
+    "reviewed_commit": "8d5afba474c562a95c934463bb4f284743d7ac5c",
+    "reviewed_tree": "f9799a4466dda5b2eb46b0499372c3aed97a1a7c",
+    "result": "Scoped GO for the two-file confirmation origin fence and unchanged recovery and terminal replay contracts"
+  },
+  "recorded_at_utc": "2026-12-14T16:33:45Z"
+}
