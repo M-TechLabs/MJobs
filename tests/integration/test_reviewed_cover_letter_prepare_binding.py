@@ -279,6 +279,26 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
         self.assertFalse(opened_paths[-1][1] & directory_flag)
         self.assertEqual(closed_descriptors, [row[3] for row in reversed(opened_paths)])
 
+    @unittest.skipUnless(
+        os.name == "posix" and hasattr(os, "O_NOFOLLOW")
+        and hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd,
+        "Native POSIX descriptor-relative open support required",
+    )
+    def test_posix_confined_reader_reads_temporary_regular_artifact(self):
+        with tempfile.TemporaryDirectory(prefix="mjobs-reviewed-posix-read-") as temporary:
+            application_root = Path(temporary) / "application"
+            relative = "profile/reviewed/cover-letter.txt"
+            artifact = application_root / relative
+            artifact.parent.mkdir(parents=True)
+            expected = b"synthetic ordinary saved artifact\n"
+            artifact.write_bytes(expected)
+
+            actual = reviewed_cover_letter._read_confined_artifact_posix(
+                application_root, relative,
+            )
+
+            self.assertEqual(actual, expected)
+
     def test_posix_confined_reader_rejects_static_unsafe_relative_paths_before_open(self):
         for relative in ("../outside.txt", "/outside.txt", "review\\outside.txt"):
             with self.subTest(relative=relative), patch.object(os, "open") as open_call:

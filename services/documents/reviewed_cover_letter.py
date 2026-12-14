@@ -308,7 +308,7 @@ def _validate_saved_artifacts(output_dir: str | Path, application_id: str,
     if not isinstance(files, dict) or not isinstance(expected_hashes, dict):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_CONTENT_CHANGED")
     for extension in ("docx", "pdf", "txt"):
-        path = _saved_artifact_path(application_root, files.get(extension))
+        _saved_artifact_path(application_root, files.get(extension))
         expected_hash = expected_hashes.get(extension)
         try:
             if windows_reader:
