@@ -1,0 +1,171 @@
+{
+  "requirement_id": "MJ-REQ-112",
+  "github_issue": 113,
+  "status": "PARTIAL",
+  "scope": "Matching preserves unavailable evidence as null and distinguishes it from a measured zero. Scoring, comparison, priority, explanatory detail, learning, analytics and submission admissions retain that distinction. The SQLite migration only converts rows whose numeric zero, explicit denominator and stored percentage support the legacy no-evidence interpretation. The mounted Jobs flow keeps measured scores and their transparent explanations. Broader matching, PostgreSQL and release acceptance remain open.",
+  "tested": {
+    "protected_base": "fbdc7701fb5d8df4e43486a75a4028980428c4bb",
+    "commit": "e8f2a5387fc2c46c3d32d20c35b0a2e4334a0bbe",
+    "tree": "0149ff54b9c48f8b2c5ad13ef13aaa580502f3d6",
+    "web_tree": "38ca3f5478187c778d42d66c3dff77a7f82f0432",
+    "source_sha256": {
+      "apps/api/application_priority.py": "94F54C3B9A42A2766E9455F0FC66ADB05AF269EC33C7C5A8FC99F74FB68D0402",
+      "apps/api/job_comparison.py": "C786942D27D14729C00A7F2383764076A74CE0189C947518E2134215D5A3BFCD",
+      "apps/api/matching_explanations.py": "D97189ACF020F4299D4D077C8ED3C443393CC2F90FA81AB5ED4D9844F2EB31B8",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "apps/web/src/main.tsx": "4CE333752FBEB684D1B735F7291F1D9E66566B5A7DB382FAA64289B953F5D55F",
+      "apps/web/src/matching-explanation-client.test.ts": "9D554C9767EF9FF4A82FA4F38EDA1CB7754DDB6D7DA53D4461B12506C3098A08",
+      "apps/web/src/matching-explanation-client.ts": "0BFA7BED05EE40D64E2B3835C92CAE07A56B2B0482797574CB647CF8798E3698",
+      "apps/web/src/matching-explanation-workflow.test.tsx": "1427C691257F1B29E04648F5DCF8579409A6D0A01077E51EBF9CFA7BE47A17EE",
+      "apps/web/src/matching-explanation-workflow.tsx": "69A2B512AD92734B3F74B739E3FE4A508DBD44D37746EC7771AAFE7E0987E2DE",
+      "apps/web/src/matching-explanation.test.tsx": "2270EA7A32F4365E0098517E0B475ED61BF95FDDE782FBA43B21CDAF01D2DA6A",
+      "apps/web/src/matching-explanation.tsx": "BB929D91557886148576899A1AAAC3F66AC769E3C5219E327679E9AE77E2A6DC",
+      "migrations/versions/20261214ms01_unknown_skill_match_scores.py": "DA7621CDEBFA8BB885FD81D3487C778A06241610361989F53F915999783278A4",
+      "packages/persistence/models.py": "62651453A0BE4695132FE1B0931856BE96C106699516E1AE9B557048C4743C16",
+      "services/ai/selected_search_candidates.py": "C7AB16AF53FAABB10CACF0236FB59FE78C8C00377EF2C1A0CC5FA27BC13BC61A",
+      "services/analytics/report.py": "BAAA4267CFDA11BD95781822B37C1FAC6FB31EA3FD116FB4F4797CB2008853A7",
+      "services/applications/submission_admission.py": "B2C5F019FC46DE65FB7604C0088DACD06C683B633A33581F9C18101FFDFD00E6",
+      "services/company_discovery/source_learning.py": "75D326F3A22EDC0F86DD7E4D4AA28EA61FF628EDFA8A3B4086F42C17FF455BF3",
+      "services/discovery/manual_capture.py": "7BFE4582FC47A7F100024B680A2A15A7E85EA34DB063B460D97B6192C4215C08",
+      "services/discovery/matching.py": "687DEAB514CD25C2CEA8BF1F6CFE8D061CF87AE2BBB85375CAF25D28C761D97B",
+      "services/discovery/pipeline.py": "CED3BCDB9FF4993A0890A6C20709304D7B3D742BA25D82269727748927C712D3",
+      "services/discovery/sources/collect.py": "9533633977B6FE969DD2CC1D67D1730FFCB966A36DE01F3C579F8AB186223401",
+      "services/matching/draft_preview.py": "857DAA0842D69E9A4222FB4876560F2B91B52D4403920586916FB4EB654D5689",
+      "tests/browser/test_match_categories.py": "C50ECD39DF06C3BACC91475C888A2FE4A1B3367CF8D8E1DEEFF60B7AAEA9DDA0",
+      "tests/integration/test_application_priority_api.py": "B403C58F1E47AE375A1BE2D0961597C9E2E44C391888E827C4AFDA439503B240",
+      "tests/integration/test_configured_submission_limits.py": "14D4B222258BF45F813D5B662FE4716034AE577DD8A97D82FFADC5DCA65832F0",
+      "tests/integration/test_explainable_matching.py": "06A092B3BA1C2C818D48A253CD1F35754091C1A4DA9288448F4913976C3C19B0",
+      "tests/integration/test_job_comparison_api.py": "3E079D0F0E34697F719A493284A588305335C224984EBF61B721C9A8277A977F",
+      "tests/integration/test_job_match_score_migration_113.py": "8204D4B9EAC78288E925CCA0DC1FBAE4E2ACC096BF26D966377E7E8598AD294E",
+      "tests/integration/test_matching_explanations_api.py": "7E06A1CEF9755DD61468B5CEBB9317B00C5CF46C9C63ABCD0751C1EFFF76130A",
+      "tests/unit/test_analytics_report.py": "0992CED2693C1DAAB89D99734B9B40863E89DF86C63C02BC50A2F2A2A5F8FEFE",
+      "tests/unit/test_company_source_learning.py": "1BFB8C55ABC5AE60ED1E2563D2D98CB75EA24BEBAADCC0DEF3E510F4D4BC928C"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Without a measurable denominator, unavailable scores persist and read back distinctly from measured zero, with exact current evidence and scoped stale refusals."
+    },
+    {
+      "status": "PASS",
+      "scope": "The SQLite migration reclassifies only typed, internally consistent legacy no-evidence rows; contradictory or measured rows remain untouched."
+    },
+    {
+      "status": "PASS",
+      "scope": "Selected-job mounted UI labels unavailable evidence and preserves real measured zero and explanatory detail."
+    },
+    {
+      "status": "PASS",
+      "scope": "A configured zero threshold cannot admit automatic submission from unavailable score evidence."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Full literal matching-engine acceptance and deployed/isolated PostgreSQL regression remain open."
+    }
+  ],
+  "receipt": {
+    "start_utc": "2026-12-14T15:20:13.7150277Z",
+    "cleanup_utc": "2026-12-14T15:21:47.1610277Z",
+    "mean_cpu_percent": 19.76,
+    "free_ram_gib": 18.68,
+    "remaining_owned_runners": 0,
+    "scoped_parent_non_loopback_attempts": 0,
+    "results": [
+      {
+        "name": "match-score-availability-113-browser-junit.xml",
+        "sha": "72D4C0F1C80C17F880A67ACB2FF80554F6EE5E0CD5186C459F26A7B5840B07EA",
+        "cases": 1,
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "match-score-availability-113-junit.xml",
+        "sha": "87708747FD22BC4803D065FF45B5DEF91946D48BE243FD01464DE02FA048CD22",
+        "cases": 237,
+        "tests": 372,
+        "failures": 0,
+        "errors": 0,
+        "skips": 30,
+        "failed": []
+      },
+      {
+        "name": "match-score-availability-113-web-junit.xml",
+        "sha": "EBE0038F9109E2AF2BA6A709993B9FD53871F7D9067A2DB5D10DBE9A0362749E",
+        "cases": 85,
+        "tests": 85,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    ],
+    "counts": {
+      "python": 207,
+      "passing_subtests": 135,
+      "postgresql_skips": 30,
+      "vitest": 85,
+      "chromium": 1
+    },
+    "python_selectors": [
+      "tests/unit/test_analytics_report.py",
+      "tests/unit/test_company_source_learning.py",
+      "tests/integration/test_explainable_matching.py",
+      "tests/integration/test_job_match_score_migration_113.py",
+      "tests/integration/test_configured_submission_limits.py",
+      "tests/integration/test_manual_capture_matching_113.py",
+      "tests/integration/test_selected_search_ai.py",
+      "tests/integration/test_selected_search_recalculation.py",
+      "tests/integration/test_aggregator_bootstrap_collection.py",
+      "tests/integration/test_company_source_monitoring.py",
+      "tests/integration/test_matching_explanations_api.py",
+      "tests/integration/test_job_comparison_api.py",
+      "tests/integration/test_application_priority_api.py"
+    ],
+    "component_selectors": [
+      "src/job-comparison-workspace.test.tsx",
+      "src/daily-review-inbox-connected.test.tsx",
+      "src/matching-explanation.test.tsx",
+      "src/matching-explanation-workflow.test.tsx",
+      "src/matching-explanation-client.test.ts",
+      "src/application-priority-panel.test.tsx",
+      "src/application-priority-client.test.ts",
+      "src/match-category.test.ts"
+    ],
+    "browser_selector": "tests/browser/test_match_categories.py::MatchCategoriesBrowserTests::test_job_cards_and_detail_follow_profile_score_after_reload",
+    "typecheck_exit": 0,
+    "build_exit": 0,
+    "asset_sha256": {
+      "index.html": "F75CEF5EC8729DC4D295BCC0056B887F5D36EE5926E2EF8A44106208D148DB44",
+      "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "index-BQxZksn6.js": "9FE2B1619AC435ACD9FF8CA410903C5D4520E3563C35A7F375E6252642CBCA24"
+    }
+  },
+  "iterations": [
+    {
+      "phase": "first_fixture_replay",
+      "junit_sha256": "36A963EC32965FE2F5F330400F51498C3FC9185F2F7C5E73CFFA0F836C2B342D",
+      "cause": "Positive fixtures force-persisted an unknown score while current jobs still contained recognized evidence."
+    },
+    {
+      "phase": "partial_fixture_correction",
+      "junit_sha256": "A1A89780F9A84D7F3830B454D06D014E763AAB8CFDE3192954FCFCB6AD506C26",
+      "cause": "The remaining explanation fixture still seeded recognized Linux and AI-intensity evidence."
+    }
+  ],
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "review_source_origin",
+    "reviewed_commit": "0c69129d91a55f109481ceedd88e3521c6c45ba3",
+    "current_base_replay": "e8f2a5387fc2c46c3d32d20c35b0a2e4334a0bbe",
+    "result": "GO on exact #113 source and prior focused receipts; named guarded checks repeated on the current protected base"
+  },
+  "limits": [
+    "Thirty disposable PostgreSQL-specific cases were skipped. SQLite exercised the exact listed cases and migration only.",
+    "No live collection, provider evaluation, application submission, hosted CI, operator acceptance, deployment or release verification."
+  ],
+  "recorded_at_utc": "2026-12-14T15:21:59Z"
+}
