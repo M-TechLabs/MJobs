@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T01:09:33Z",
+  "protected_base": "d817cdfa9b240a8c45e2fec897a863cc1021a83c",
+  "scope": "Scoped Windows repository checks and deterministic local fixtures. Independent reviews checked the source revisions and receipt contents. Each JUnit digest identifies the receipt, whose XML does not embed a Git revision.",
+  "hosted_execution": "NOT_RUN",
+  "production_deployment": "NOT_RUN",
+  "receipts": [
+    {
+      "requirement_id": "MJ-REQ-056",
+      "issue": 57,
+      "source_pr": 1433,
+      "tested_revision": "8751e2f5a681c3673d9107b468cb5908901bed7c",
+      "protected_revision": "8f7fd32ded51ab27050838fc46ba8cdcc2cb5d36",
+      "tree": "49d12381ad795774e47e9e073a9a28ccd628d20f",
+      "runs": [
+        {
+          "kind": "Vitest",
+          "passed": 79,
+          "subtests": 0,
+          "skipped": 0,
+          "sha256": "80AE9CBF56AAE11C0D42B4EF21B7FD38B62DA217A174A6D64CE7A5AA8D7AB248"
+        },
+        {
+          "kind": "SQLite and mounted Chromium",
+          "passed": 42,
+          "subtests": 8,
+          "skipped": 3,
+          "sha256": "2B2D8CDB0E4FB7440337F9493A26FE4926E50B834024F12ACC9FFF9C2846CC5F"
+        }
+      ],
+      "verified": "Saving an employer from a selected canonical job creates a profile-scoped saved-company decision and one durable discovery intent. Website review still gates unverified origins. Readback survives reload and keeps boundary-spaced profiles distinct. Job tracking and Company Preferences remain independent.",
+      "remaining": "New ATS tenant and cross-provider repeated-aggregator triggers remain unverified. The three disposable PostgreSQL cases were skipped.",
+      "result": "PARTIAL"
+    },
+    {
+      "requirement_id": "MJ-REQ-081",
+      "issue": 82,
+      "source_pr": 1437,
+      "tested_revision": "ee5a5936c30fa40f570dfb8b570d1ff1dabe29dd",
+      "protected_revision": "14686a20157a82390510769142c68634b71c0f32",
+      "tree": "af8c3c1f1c98d96682212931fb3ac19363da6b01",
+      "runs": [
+        {
+          "kind": "Vitest",
+          "passed": 51,
+          "subtests": 0,
+          "skipped": 0,
+          "sha256": "01633ACE20DACD4271ED9791C883EE1835BBCDD1A3810C05D31F19C1ADD84358"
+        },
+        {
+          "kind": "SQLite and mounted Chromium",
+          "passed": 70,
+          "subtests": 11,
+          "skipped": 10,
+          "sha256": "6DB0D7481AE6A2EA5C0EE22400381E4982EEE39886968CDE55E25CFA98303991"
+        }
+      ],
+      "verified": "Clicking Verify in Sources queues a bounded endpoint check for the exact profile, source version and monitor revision. The typed result survives reload. The mounted fixture asserts exact padded-profile isolation, no job import, and unchanged source authority and health.",
+      "remaining": "Generic source editing and complete Sources acceptance remain open. Nine disposable PostgreSQL cases and one disposable stack case were skipped. External endpoint acceptance was not run.",
+      "result": "PARTIAL"
+    },
+    {
+      "requirement_id": "MJ-REQ-224",
+      "issue": 225,
+      "source_pr": 1438,
+      "tested_revision": "e4411945ce4ada960c5b4cb61aad007454839626",
+      "protected_revision": "c4187dbac52db034c07d2939bfc398f80fc4b8a3",
+      "tree": "474ab7fcd50aa59a186eb6632139edcb85d56840",
+      "runs": [
+        {
+          "kind": "Controlled SQLite/Chromium module",
+          "passed": 13,
+          "subtests": 3,
+          "skipped": 13,
+          "sha256": "3DB5E23CD30F14696723DDDFF835D9E6F360A8CC1FE250DB36B1A28A5442CC8B",
+          "selector": "tests/integration/test_controlled_application_dry_run.py"
+        }
+      ],
+      "verified": "The controlled Workday-shaped fixture traverses two local pages with six exact field sources and two fixture documents. Chromium verifies local selected bytes, and stored worker receipts replay without another browser run or submission.",
+      "remaining": "Live Workday DOM, sign-in, real employer upload and provider acceptance remain unverified. The 13 disposable PostgreSQL cases were skipped.",
+      "result": "PARTIAL"
+    },
+    {
+      "requirement_id": "MJ-REQ-231",
+      "issue": 232,
+      "source_pr": 1436,
+      "tested_revision": "a90bcab798f2e2e93a78aaaeb57eec5e32885330",
+      "protected_revision": "4563b571f7a3188b3b3889e99a55b10896ef9fa1",
+      "tree": "0920f1a621d5370b66d3eff6444ea9b47c0bf81c",
+      "runs": [
+        {
+          "kind": "Vitest",
+          "passed": 15,
+          "subtests": 0,
+          "skipped": 0,
+          "sha256": "96F273CF660B45E2BA0E4DC893A933D7D2D199A7C58940F6B9A636E4345A4EDB"
+        }
+      ],
+      "verified": "Four earlier pagination assertions still expected accumulated pages. The regression now exercises the protected bounded page replacement behavior, exact failed-cursor retry, selection continuity and stale response rejection. The production pagination code is unchanged.",
+      "remaining": "Sustained performance and pagination in other views remain unverified.",
+      "result": "PARTIAL"
+    },
+    {
+      "requirement_id": "MJ-REQ-155",
+      "issue": 156,
+      "source_pr": 1439,
+      "tested_revision": "1332c5e3f1689035c1ba6b97769ff111437845c3",
+      "protected_revision": "d817cdfa9b240a8c45e2fec897a863cc1021a83c",
+      "tree": "479a2cb26af3aeb5a39cff1b5f0da05109317287",
+      "runs": [
+        {
+          "kind": "Guarded Windows Chromium and SQLite",
+          "passed": 12,
+          "subtests": 8,
+          "skipped": 0,
+          "sha256": "E83D73A7DEDEFECEB5E0F2619B6D5137A477D1280D477A3DBF940C429B31816C",
+          "selector": "tests/browser/test_continuous_company_pipeline_156.py::ContinuousCompanyPipelineBrowserTests::test_company_enrollment_shortlist_review_confirmation_tracking_and_analytics"
+        }
+      ],
+      "verified": "A mounted synthetic company and ATS enrollment drives shortlist, document preparation, explicit review after blocked preflight, dry run, one consented mock confirmation, store reopen and separate user-reported application tracking. Local analytics retain unavailable source attribution where source-candidate lineage is absent. Existing confirmation and rejection controls pass.",
+      "remaining": "Default safe Windows browser-profile readmission, real provider interaction and full continuous-pipeline acceptance remain unverified.",
+      "result": "PARTIAL"
+    }
+  ]
+}

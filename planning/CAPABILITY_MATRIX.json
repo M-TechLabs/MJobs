@@ -780,9 +780,10 @@
         "docs/evidence/2026-10-01-company-discovery-core.json",
         "docs/evidence/2026-10-03-company-discovery-requests.json",
         "docs/evidence/2026-10-04-company-source-monitoring.json",
-        "docs/evidence/2026-12-13-protected-local-continuation.json"
+        "docs/evidence/2026-12-13-protected-local-continuation.json",
+        "docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json"
       ],
-      "note": "Configured unseen/high-match intake, rescoring and broken public-feed rediscovery are wired. At that checkpoint, saved/preferred companies, new ATS tenant signals and repeated aggregator appearances remained open.\n\n2026-12-13. Protected PR #1400 verified a bounded scope. The real preference service coalesces repeated preferred-company requests for the exact selected posting, source and profile. A mismatched company/job context rolls back and preserves the existing request. Saved-company, new ATS tenant and repeated aggregator triggers remain open. Optional PostgreSQL cases were skipped without a disposable database.",
+      "note": "Configured unseen/high-match intake, rescoring and broken public-feed rediscovery are wired. At that checkpoint, saved/preferred companies, new ATS tenant signals and repeated aggregator appearances remained open.\n\n2026-12-13. Protected PR #1400 verified a bounded scope. The real preference service coalesces repeated preferred-company requests for the exact selected posting, source and profile. A mismatched company/job context rolls back and preserves the existing request. Saved-company, new ATS tenant and repeated aggregator triggers remain open. Optional PostgreSQL cases were skipped without a disposable database.\n\n2026-12-14. Protected PR #1433. Saving an employer from a selected canonical job creates a profile-scoped saved-company decision and one durable discovery intent. Website review still gates unverified origins. Readback survives reload and keeps boundary-spaced profiles distinct. Job tracking and Company Preferences remain independent. New ATS tenant and cross-provider repeated-aggregator triggers remain unverified. The three disposable PostgreSQL cases were skipped.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1076,9 +1077,10 @@
       "evidence": [
         "docs/evidence/2026-10-02-company-source-confidence-and-view.json",
         "docs/evidence/2026-12-13-protected-local-continuation.json",
-        "docs/evidence/2026-12-13-protected-local-workflow-evidence.json"
+        "docs/evidence/2026-12-13-protected-local-workflow-evidence.json",
+        "docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json"
       ],
-      "note": "PARTIAL: responsive Companies/Sources view, pin/enable/watch controls and evidence are browser-tested. Run Now, Rediscover, Verify, Edit and next-check scheduling remain explicitly unavailable.\n\n2026-12-13. Protected PR #1395 verified a bounded scope. Cadence Edit focuses the eligible existing interval editor. Its draft uses the current source and monitor revision. The mounted test verifies the exact guarded update and durable readback after reload. Manual Rediscover and Verify still lack a corresponding supported user action.\n\n2026-12-13 protected PR #1413. Manual Rediscover queues the selected workspace profile's authorized monitored source with exact source and monitor revision, durable replay, cooldown and pending approval checks. The mounted control and worker preserve the existing source. The separate explicit Verify action and generic source editing remain open.",
+      "note": "PARTIAL: responsive Companies/Sources view, pin/enable/watch controls and evidence are browser-tested. Run Now, Rediscover, Verify, Edit and next-check scheduling remain explicitly unavailable.\n\n2026-12-13. Protected PR #1395 verified a bounded scope. Cadence Edit focuses the eligible existing interval editor. Its draft uses the current source and monitor revision. The mounted test verifies the exact guarded update and durable readback after reload. Manual Rediscover and Verify still lack a corresponding supported user action.\n\n2026-12-13 protected PR #1413. Manual Rediscover queues the selected workspace profile's authorized monitored source with exact source and monitor revision, durable replay, cooldown and pending approval checks. The mounted control and worker preserve the existing source. The separate explicit Verify action and generic source editing remain open.\n\n2026-12-14. Protected PR #1437. Clicking Verify in Sources queues a bounded endpoint check for the exact profile, source version and monitor revision. The typed result survives reload. The mounted fixture asserts exact padded-profile isolation, no job import, and unchanged source authority and health. Generic source editing and complete Sources acceptance remain open. Nine disposable PostgreSQL cases and one disposable stack case were skipped. External endpoint acceptance was not run.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1999,9 +2001,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-10-11-six-team-followups.json",
-        "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json"
+        "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json",
+        "docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json"
       ],
-      "note": "Protected #1321 verifies a single fictional confirmation followed by durable tracking and analytics. Wider continuous pipeline acceptance remains open.",
+      "note": "Protected #1321 verifies a single fictional confirmation followed by durable tracking and analytics. Wider continuous pipeline acceptance remains open.\n\n2026-12-14. Protected PR #1439. A mounted synthetic company and ATS enrollment drives shortlist, document preparation, explicit review after blocked preflight, dry run, one consented mock confirmation, store reopen and separate user-reported application tracking. Local analytics retain unavailable source attribution where source-candidate lineage is absent. Existing confirmation and rejection controls pass. Default safe Windows browser-profile readmission, real provider interaction and full continuous-pipeline acceptance remain unverified.",
       "priority": "P1",
       "area": "orchestration_data_security",
       "category": "major-feature"
@@ -2957,9 +2960,10 @@
         "docs/evidence/2026-12-13-verified-mock-attempt-admission.json",
         "docs/evidence/2026-12-13-mj-req-224-owned-ashby-dry-run.json",
         "docs/evidence/2026-12-13-mj-req-224-recruitee-validation.json",
-        "docs/evidence/2026-12-13-protected-local-workflow-evidence.json"
+        "docs/evidence/2026-12-13-protected-local-workflow-evidence.json",
+        "docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json"
       ],
-      "note": "Recruitee controlled DOM validation is verified. Broader provider adapter, confirmation and live coverage remains partial.\n\n2026-12-13 protected PR #1408. A synthetic Recruitee custom question takes the normal form-review worker path and persists a value-free review outcome after reopen. Other provider behaviors and confirmation remain under their individual capability gates.",
+      "note": "Recruitee controlled DOM validation is verified. Broader provider adapter, confirmation and live coverage remains partial.\n\n2026-12-13 protected PR #1408. A synthetic Recruitee custom question takes the normal form-review worker path and persists a value-free review outcome after reopen. Other provider behaviors and confirmation remain under their individual capability gates.\n\n2026-12-14. Protected PR #1438. The controlled Workday-shaped fixture traverses two local pages with six exact field sources and two fixture documents. Chromium verifies local selected bytes, and stored worker receipts replay without another browser run or submission. Live Workday DOM, sign-in, real employer upload and provider acceptance remain unverified. The 13 disposable PostgreSQL cases were skipped.",
       "priority": "P1",
       "area": "test_harness",
       "category": "major-feature"
@@ -3041,9 +3045,10 @@
       "requirement_id": "MJ-REQ-231",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-12-13-protected-local-workflow-evidence.json"
+        "docs/evidence/2026-12-13-protected-local-workflow-evidence.json",
+        "docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json"
       ],
-      "note": "2026-12-13 protected PR #1407. The Jobs view retains one cursor page, preserves compact explicit selections across pages, and retries the failed navigation destination. A single visible job can start a comparison selection. Large datasets in other views and sustained scale remain unverified.",
+      "note": "2026-12-13 protected PR #1407. The Jobs view retains one cursor page, preserves compact explicit selections across pages, and retries the failed navigation destination. A single visible job can start a comparison selection. Large datasets in other views and sustained scale remain unverified.\n\n2026-12-14. Protected PR #1436. Four earlier pagination assertions still expected accumulated pages. The regression now exercises the protected bounded page replacement behavior, exact failed-cursor retry, selection continuity and stale response rejection. The production pagination code is unchanged. Sustained performance and pagination in other views remain unverified.",
       "priority": "P2",
       "area": "performance_learning_history",
       "category": "major-feature"
