@@ -7,10 +7,12 @@ from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import select
 
+from apps.api.main import create_app
 from apps.api.matching_explanations import create_matching_explanations_router
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.matching import build_explanation
+from services.matching.explainable_breakdown import build_saved_match_breakdown
 from services.matching.selected_search_scoring import compose_selected_search_match
 from tests.integration.test_spine import PROFILE
 
@@ -145,3 +147,153 @@ def test_legacy_baseline_cannot_attribute_points_to_unknown_evidence(workspace, 
         provenance["source"] = unknown
         db.execute(m.matches.update().values(components=components))
     _assert_stale(client)
+
+
+def _seed_saved_snapshot(store, *, score, components):
+    profile = store.profile("fixture")
+    with store.engine.begin() as db:
+        db.execute(m.companies.insert().values(
+            id="company", name="Fixture", domain="example.test",
+        ))
+        db.execute(m.jobs.insert().values(
+            id="job", company_id="company", requisition="req", title="Engineer",
+            description="Synthetic role", skills=["Python"], location="Remote",
+            remote_type="REMOTE", attributes={},
+        ))
+        db.execute(m.routes.insert().values(
+            id="route", job_id="job", company_id="company", provider="GREENHOUSE",
+            tenant="synthetic", requisition="req",
+            url="https://synthetic.example.test/apply/job",
+        ))
+        db.execute(m.matches.insert().values(
+            id="match", job_id="job", profile_id="fixture",
+            profile_version=profile["version"], score=score, missing=[],
+            components=components,
+        ))
+
+
+def _saved_contribution(dimension, *, weight, raw_score, weighted, source,
+                        evidence_ref=None):
+    provenance = {"source": source}
+    if evidence_ref is not None:
+        provenance["evidence_ref"] = evidence_ref
+    return {
+        "dimension": dimension,
+        "weight": weight,
+        "raw_score": raw_score,
+        "weighted_contribution": weighted,
+        "explanation": "Synthetic persisted contribution.",
+        "provenance": provenance,
+    }
+
+
+def _snapshot(store):
+    with store.engine.connect() as connection:
+        return {
+            table.name: [dict(row) for row in connection.execute(select(table)).mappings()]
+            for table in m.metadata.sorted_tables
+        }
+
+
+def _reload_job(tmp_path, store, job_id="job", profile_id="fixture"):
+    app = create_app(store, "http://127.0.0.1:1", str(tmp_path),
+                     operation_mode="FIXTURE")
+    with TestClient(app) as client:
+        response = client.get(f"/jobs/{job_id}", params={"profile_id": profile_id})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_saved_snapshot_signed_breakdown_reloads_through_jobs_entry(tmp_path):
+    store = Store(f"sqlite:///{(tmp_path / 'reload.db').as_posix()}")
+    try:
+        store.migrate()
+        store.bind_workspace_mode("FIXTURE")
+        store.save_profile(deepcopy(PROFILE))
+        store.save_profile({
+            **deepcopy(PROFILE), "id": "other", "email": "other@example.test",
+        })
+        _seed_saved_snapshot(store, score=91.0, components={"scoring_contributions": [
+            _saved_contribution("skills", weight=100, raw_score=96, weighted=96.0,
+                                source="LEGACY_MATCH_BASELINE"),
+            _saved_contribution("education", weight=10, raw_score=0, weighted=-5.0,
+                                source="EDUCATION_RULES", evidence_ref="job:education"),
+            _saved_contribution("ai_intensity", weight=20, raw_score=None, weighted=None,
+                                source="UNKNOWN"),
+        ]})
+
+        before_reads = _snapshot(store)
+        reloaded = _reload_job(tmp_path, store)
+        assert reloaded["match"]["score"] == 91.0
+        breakdown = build_saved_match_breakdown(
+            reloaded["match"]["score"], reloaded["match"]["components"],
+        )
+        assert breakdown["total_score"] == 91.0
+        assert breakdown["signed_subtotal"] == 91.0
+        assert breakdown["state"] == "READY"
+        assert breakdown["positive_factors"][0]["points"] == 96.0
+        assert breakdown["negative_factors"][0]["points"] == -5.0
+        assert breakdown["negative_factors"][0]["evidence"] == "EDUCATION_RULES · job:education"
+        (unknown,) = breakdown["unknown_factors"]
+        assert unknown["dimension"] == "ai_intensity"
+        assert unknown["points"] == 0
+        assert "UNKNOWN Ai Intensity" in breakdown["formatted_text"]
+        assert "Score: 91" in breakdown["formatted_text"]
+
+        # Profile scoping is enforced by the existing jobs entrypoint: another
+        # profile sees no saved match, and the read performs no writes.
+        other = _reload_job(tmp_path, store, profile_id="other")
+        assert other["match"] is None
+        assert _snapshot(store) == before_reads
+
+        # A fresh Store proves the snapshot and the projection both persist.
+        store.engine.dispose()
+        reopened = Store(store.url)
+        try:
+            persisted = reopened.job("job", profile_id="fixture")
+        finally:
+            reopened.engine.dispose()
+        again = build_saved_match_breakdown(
+            persisted["match"]["score"], persisted["match"]["components"],
+        )
+        assert again == breakdown
+    finally:
+        store.engine.dispose()
+
+
+def test_saved_snapshot_breakdown_discloses_mismatch_and_unavailable_after_reload(tmp_path):
+    store = Store(f"sqlite:///{(tmp_path / 'mismatch.db').as_posix()}")
+    try:
+        store.migrate()
+        store.bind_workspace_mode("FIXTURE")
+        store.save_profile(deepcopy(PROFILE))
+        _seed_saved_snapshot(store, score=91.0, components={"scoring_contributions": [
+            _saved_contribution("skills", weight=100, raw_score=96, weighted=96.0,
+                                source="LEGACY_MATCH_BASELINE"),
+        ]})
+
+        reloaded = _reload_job(tmp_path, store)
+        breakdown = build_saved_match_breakdown(
+            reloaded["match"]["score"], reloaded["match"]["components"],
+        )
+        assert breakdown["total_score"] == 91.0
+        assert breakdown["signed_subtotal"] == 96.0
+        assert breakdown["state"] == "MISMATCH"
+        assert breakdown["reconciliation"]["difference"] == -5.0
+        assert len(breakdown["positive_factors"]) == 1
+        assert breakdown["negative_factors"] == []
+        assert "difference -5" in breakdown["formatted_text"]
+
+        with store.engine.begin() as db:
+            db.execute(m.matches.update().values(components={}))
+        reloaded = _reload_job(tmp_path, store)
+        unavailable = build_saved_match_breakdown(
+            reloaded["match"]["score"], reloaded["match"]["components"],
+        )
+        assert unavailable["total_score"] == 91.0
+        assert unavailable["state"] == "UNAVAILABLE"
+        assert unavailable["positive_factors"] == []
+        assert unavailable["negative_factors"] == []
+        assert "Score: 91" in unavailable["formatted_text"]
+    finally:
+        store.engine.dispose()

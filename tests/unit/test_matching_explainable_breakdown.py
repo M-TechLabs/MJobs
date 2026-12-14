@@ -5,6 +5,7 @@ import unittest
 from services.matching.explainable_breakdown import (
     MatchFactorItem,
     build_explainable_match_breakdown,
+    build_saved_match_breakdown,
     format_canonical_breakdown_text,
     generate_job_match_explanation,
     parse_explainable_text_block,
@@ -27,32 +28,69 @@ CANONICAL_SPEC_EXAMPLE = """+20 System Administrator title match
 Score: 91"""
 
 
+def _contribution(dimension, weight, raw_score, weighted, *, source="posting",
+                  evidence_ref=None, explanation="Synthetic contribution."):
+    provenance = {"source": source}
+    if evidence_ref is not None:
+        provenance["evidence_ref"] = evidence_ref
+    return {
+        "dimension": dimension,
+        "weight": weight,
+        "raw_score": raw_score,
+        "weighted_contribution": weighted,
+        "explanation": explanation,
+        "provenance": provenance,
+    }
+
+
 class ExplainableBreakdownUnitTests(unittest.TestCase):
-    def test_canonical_spec_example_parsing_and_formatting(self):
+    def test_canonical_spec_example_preserves_score_and_discloses_subtotal_mismatch(self):
         breakdown = parse_explainable_text_block(CANONICAL_SPEC_EXAMPLE)
 
+        # The persisted/printed score is authoritative and is not rewritten.
         self.assertEqual(breakdown["total_score"], 91)
+        self.assertEqual(breakdown["state"], "MISMATCH")
+        self.assertEqual(breakdown["positive_points_sum"], 79)
+        self.assertEqual(breakdown["negative_points_deduction"], 8)
+        self.assertEqual(breakdown["signed_subtotal"], 71)
+        self.assertEqual(breakdown["reconciliation"], {
+            "saved_score": 91,
+            "signed_subtotal": 71,
+            "difference": 20,
+            "reason": "signed contributions do not reproduce the saved score",
+        })
         self.assertEqual(breakdown["category"], "EXCELLENT")
         self.assertEqual(len(breakdown["positive_factors"]), 9)
         self.assertEqual(len(breakdown["negative_factors"]), 2)
+        self.assertEqual(breakdown["unknown_factors"], [])
 
-        # Check positive factors
-        self.assertEqual(breakdown["positive_factors"][0]["formatted_line"], "+20 System Administrator title match")
+        # Check signed factor lines.
+        self.assertEqual(breakdown["positive_factors"][0]["formatted_line"],
+                         "+20 System Administrator title match")
         self.assertEqual(breakdown["positive_factors"][1]["formatted_line"], "+12 Active Directory")
-        self.assertEqual(breakdown["positive_factors"][2]["formatted_line"], "+10 Windows Server")
-        self.assertEqual(breakdown["positive_factors"][3]["formatted_line"], "+8 PowerShell")
-        self.assertEqual(breakdown["positive_factors"][4]["formatted_line"], "+7 Microsoft 365")
-        self.assertEqual(breakdown["positive_factors"][5]["formatted_line"], "+6 VMware")
-        self.assertEqual(breakdown["positive_factors"][6]["formatted_line"], "+6 Remote US")
-        self.assertEqual(breakdown["positive_factors"][7]["formatted_line"], "+5 salary range")
-        self.assertEqual(breakdown["positive_factors"][8]["formatted_line"], "+5 relevant infrastructure experience")
+        self.assertEqual(breakdown["positive_factors"][8]["formatted_line"],
+                         "+5 relevant infrastructure experience")
+        self.assertEqual(breakdown["negative_factors"][0]["formatted_line"],
+                         "-5 bachelor's preferred")
+        self.assertEqual(breakdown["negative_factors"][1]["formatted_line"],
+                         "-3 Azure certification preferred")
 
-        # Check negative factors
-        self.assertEqual(breakdown["negative_factors"][0]["formatted_line"], "-5 bachelor's preferred")
-        self.assertEqual(breakdown["negative_factors"][1]["formatted_line"], "-3 Azure certification preferred")
+        # The literal sample stays visible and the 20-point gap stays explained.
+        self.assertIn("Score: 91", breakdown["formatted_text"])
+        self.assertIn("-5 bachelor's preferred", breakdown["formatted_text"])
+        self.assertIn(
+            "Reconciliation: signed subtotal 71; saved score 91; difference 20",
+            breakdown["formatted_text"],
+        )
+        self.assertNotIn("bachelor's preferred\"", breakdown["formatted_text"])
 
-        # Verify formatted text matches canonical spec verbatim
-        self.assertEqual(breakdown["formatted_text"], CANONICAL_SPEC_EXAMPLE)
+        # Re-parsing the normalized text is stable and does not invent a factor.
+        again = parse_explainable_text_block(breakdown["formatted_text"])
+        self.assertEqual(again["total_score"], 91)
+        self.assertEqual(again["signed_subtotal"], 71)
+        self.assertEqual(again["state"], "MISMATCH")
+        self.assertEqual(len(again["positive_factors"]), 9)
+        self.assertEqual(len(again["negative_factors"]), 2)
 
     def test_build_explainable_match_breakdown_math(self):
         positives = [
@@ -72,24 +110,137 @@ class ExplainableBreakdownUnitTests(unittest.TestCase):
 
         self.assertEqual(breakdown["positive_points_sum"], 80)
         self.assertEqual(breakdown["negative_points_deduction"], 5)
+        self.assertEqual(breakdown["signed_subtotal"], 75)
         self.assertEqual(breakdown["total_score"], 75)
+        self.assertEqual(breakdown["state"], "READY")
+        self.assertIsNone(breakdown["reconciliation"])
         self.assertEqual(breakdown["category"], "STRONG")
         self.assertIn("+30 Senior Python Developer title", breakdown["formatted_text"])
         self.assertIn("-5 AWS certification preferred", breakdown["formatted_text"])
         self.assertIn("Score: 75", breakdown["formatted_text"])
 
-    def test_clamping_to_zero_and_hundred(self):
-        # Overflow capped at 100
+    def test_clamping_to_zero_and_hundred_discloses_the_cap(self):
         over_pos = [MatchFactorItem(points=120, description="Over-qualified match")]
         b1 = build_explainable_match_breakdown(positive_factors=over_pos)
         self.assertEqual(b1["total_score"], 100)
+        self.assertEqual(b1["signed_subtotal"], 120)
+        self.assertEqual(b1["state"], "MISMATCH")
+        self.assertEqual(b1["reconciliation"]["difference"], -20)
+        self.assertIn("caps the signed subtotal", b1["reconciliation"]["reason"])
         self.assertEqual(b1["category"], "EXCEPTIONAL")
 
-        # Underflow floored at 0
         huge_neg = [MatchFactorItem(points=-150, description="Missing all requirements")]
         b2 = build_explainable_match_breakdown(positive_factors=[], negative_factors=huge_neg)
         self.assertEqual(b2["total_score"], 0)
+        self.assertEqual(b2["signed_subtotal"], -150)
+        self.assertEqual(b2["state"], "MISMATCH")
         self.assertEqual(b2["category"], "POOR")
+
+    def test_unknown_factors_are_visible_and_never_counted(self):
+        breakdown = build_explainable_match_breakdown(
+            positive_factors=[MatchFactorItem(points=40, description="Skills")],
+            unknown_factors=[MatchFactorItem(
+                points=0, description="AI intensity", dimension="ai_intensity",
+                evidence="UNKNOWN", unknown=True,
+            )],
+            explicit_score=40,
+        )
+
+        self.assertEqual(breakdown["state"], "READY")
+        self.assertEqual(breakdown["signed_subtotal"], 40)
+        (unknown,) = breakdown["unknown_factors"]
+        self.assertTrue(unknown["unknown"])
+        self.assertEqual(unknown["points"], 0)
+        self.assertEqual(unknown["formatted_line"], "UNKNOWN AI intensity")
+        self.assertIn("UNKNOWN AI intensity", breakdown["formatted_text"])
+        self.assertIn("Score: 40", breakdown["formatted_text"])
+
+    def test_parse_retains_unknown_lines_without_counting_them(self):
+        breakdown = parse_explainable_text_block(
+            "+40 Skills\n\nUNKNOWN AI intensity\n\nScore: 40"
+        )
+        self.assertEqual(breakdown["state"], "READY")
+        self.assertEqual(breakdown["signed_subtotal"], 40)
+        self.assertEqual(len(breakdown["unknown_factors"]), 1)
+        self.assertEqual(breakdown["unknown_factors"][0]["description"], "AI intensity")
+        self.assertIn("UNKNOWN AI intensity", breakdown["formatted_text"])
+
+    def test_score_only_text_is_explicitly_unavailable(self):
+        breakdown = parse_explainable_text_block("Score: 91")
+        self.assertEqual(breakdown["total_score"], 91)
+        self.assertEqual(breakdown["state"], "UNAVAILABLE")
+        self.assertEqual(breakdown["signed_subtotal"], 0)
+        self.assertIn("no signed factors", breakdown["reconciliation"]["reason"])
+
+    def test_saved_snapshot_projection_preserves_score_and_provenance(self):
+        components = {"scoring_contributions": [
+            _contribution("skills", 100, 96, 90.0, source="LEGACY_MATCH_BASELINE"),
+            _contribution("education", 10, 0, -5.0, source="EDUCATION_RULES",
+                          evidence_ref="job:education"),
+            _contribution("ai_intensity", 20, None, None, source="UNKNOWN"),
+        ]}
+
+        breakdown = build_saved_match_breakdown(85.0, components)
+
+        # The saved score is authoritative even though it is unrelated to the
+        # synthetic contribution net; the difference is disclosed, not invented.
+        self.assertEqual(breakdown["total_score"], 85.0)
+        self.assertEqual(breakdown["signed_subtotal"], 85.0)
+        self.assertEqual(breakdown["state"], "READY")
+        self.assertEqual(breakdown["positive_factors"][0]["points"], 90.0)
+        self.assertEqual(breakdown["negative_factors"][0]["points"], -5.0)
+        self.assertEqual(breakdown["negative_factors"][0]["formatted_line"], "-5 Education")
+        self.assertEqual(breakdown["negative_factors"][0]["evidence"], "EDUCATION_RULES · job:education")
+        (unknown,) = breakdown["unknown_factors"]
+        self.assertEqual(unknown["dimension"], "ai_intensity")
+        self.assertEqual(unknown["formatted_line"], "UNKNOWN Ai Intensity")
+        self.assertEqual(breakdown["reconciliation"], None)
+
+    def test_saved_snapshot_projection_discloses_mismatch_without_a_factor(self):
+        components = {"scoring_contributions": [
+            _contribution("skills", 100, 96, 96.0),
+        ]}
+
+        breakdown = build_saved_match_breakdown(91.0, components)
+
+        self.assertEqual(breakdown["total_score"], 91.0)
+        self.assertEqual(breakdown["signed_subtotal"], 96.0)
+        self.assertEqual(breakdown["state"], "MISMATCH")
+        self.assertEqual(breakdown["reconciliation"]["difference"], -5.0)
+        self.assertEqual(len(breakdown["positive_factors"]), 1)
+        self.assertEqual(breakdown["negative_factors"], [])
+        self.assertIn("difference -5", breakdown["formatted_text"])
+
+    def test_saved_snapshot_projection_is_unavailable_without_contributions(self):
+        for components in ({}, {"scoring_contributions": []}, None):
+            with self.subTest(components=components):
+                breakdown = build_saved_match_breakdown(73.0, components)
+                self.assertEqual(breakdown["total_score"], 73.0)
+                self.assertEqual(breakdown["state"], "UNAVAILABLE")
+                self.assertEqual(breakdown["positive_factors"], [])
+                self.assertEqual(breakdown["negative_factors"], [])
+                self.assertIn("Score: 73", breakdown["formatted_text"])
+
+    def test_saved_snapshot_projection_rejects_invalid_contribution_as_unavailable(self):
+        components = {"scoring_contributions": [
+            {**_contribution("skills", 100, 96, 96.0), "weight": 101},
+        ]}
+        breakdown = build_saved_match_breakdown(96.0, components)
+        self.assertEqual(breakdown["state"], "UNAVAILABLE")
+        self.assertEqual(breakdown["total_score"], 96.0)
+        self.assertIn("invalid", breakdown["reconciliation"]["reason"])
+
+    def test_saved_snapshot_projection_never_recomputes_the_saved_score(self):
+        components = {"scoring_contributions": [
+            _contribution("skills", 100, 40, 40.0),
+            _contribution("title_similarity", 50, 20, 10.0),
+        ]}
+        # The current rubric would not produce 84.5 from these rows; the saved
+        # score must still win and the mismatch must be explicit.
+        breakdown = build_saved_match_breakdown(84.5, components)
+        self.assertEqual(breakdown["total_score"], 84.5)
+        self.assertEqual(breakdown["signed_subtotal"], 50.0)
+        self.assertEqual(breakdown["state"], "MISMATCH")
 
     def test_generate_job_match_explanation_from_profile_and_job(self):
         job = {
@@ -131,6 +282,18 @@ class ExplainableBreakdownUnitTests(unittest.TestCase):
         self.assertIn(breakdown["category"], ("EXCELLENT", "EXCEPTIONAL"))
         self.assertTrue(len(breakdown["positive_factors"]) > 0)
         self.assertTrue(any("Cloud" in f["description"] for f in breakdown["positive_factors"]))
+        self.assertTrue(len(breakdown["unknown_factors"]) > 0)
+
+    def test_generated_unknown_dimension_stays_visible_without_points(self):
+        breakdown = generate_job_match_explanation(
+            {"skills": [], "attributes": {}},
+            {"facts": []},
+        )
+        unknown_dimensions = {row["dimension"] for row in breakdown["unknown_factors"]}
+        self.assertIn("required_skills", unknown_dimensions)
+        for row in breakdown["unknown_factors"]:
+            self.assertEqual(row["points"], 0)
+            self.assertTrue(row["formatted_line"].startswith("UNKNOWN "))
 
 
 if __name__ == "__main__":

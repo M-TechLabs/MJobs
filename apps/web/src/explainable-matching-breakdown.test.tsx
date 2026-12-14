@@ -1,9 +1,10 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ExplainableMatchingBreakdown,
   type MatchFactorItemView,
+  type ScoreReconciliationView,
 } from './explainable-matching-breakdown';
 
 describe('ExplainableMatchingBreakdown', () => {
@@ -24,6 +25,13 @@ describe('ExplainableMatchingBreakdown', () => {
     { points: -3, description: 'Azure certification preferred', formatted_line: '-3 Azure certification preferred' },
   ];
 
+  const canonicalReconciliation: ScoreReconciliationView = {
+    saved_score: 91,
+    signed_subtotal: 71,
+    difference: 20,
+    reason: 'signed contributions do not reproduce the saved score',
+  };
+
   const canonicalFormattedText = `+20 System Administrator title match
 +12 Active Directory
 +10 Windows Server
@@ -37,7 +45,9 @@ describe('ExplainableMatchingBreakdown', () => {
 -5 bachelor's preferred
 -3 Azure certification preferred
 
-Score: 91`;
+Score: 91
+
+Reconciliation: signed subtotal 71; saved score 91; difference 20 (signed contributions do not reproduce the saved score).`;
 
   it('renders canonical 91/100 spec example with positive bonuses and deductions', () => {
     const html = renderToStaticMarkup(
@@ -47,6 +57,8 @@ Score: 91`;
         totalScore={91}
         categoryLabel="Excellent Match"
         formattedText={canonicalFormattedText}
+        state="MISMATCH"
+        reconciliation={canonicalReconciliation}
       />
     );
 
@@ -64,7 +76,7 @@ Score: 91`;
     expect(html).toContain('View Canonical Text');
   });
 
-  it('renders positive sum and negative sum summaries accurately', () => {
+  it('shows the signed subtotal and discloses the sample mismatch without inventing a factor', () => {
     const html = renderToStaticMarkup(
       <ExplainableMatchingBreakdown
         positiveFactors={canonicalPositiveFactors}
@@ -75,9 +87,109 @@ Score: 91`;
       />
     );
 
-    // Sum of positives is 20+12+10+8+7+6+6+5+5 = 79
+    // 20+12+10+8+7+6+6+5+5 = 79; 5+3 = 8; signed subtotal = 71.
+    expect(html).toContain('Signed subtotal: 71');
+    expect(html).toContain('Saved score: 91');
+    expect(html).toContain('score-reconciliation');
+    expect(html).toContain('Difference 20 is disclosed and is not attributed to any factor');
+    expect(html).not.toContain('+91');
+    expect(html).not.toContain('factor_delta');
+  });
+
+  it('renders positive sum, negative sum, and signed subtotal summaries accurately', () => {
+    const html = renderToStaticMarkup(
+      <ExplainableMatchingBreakdown
+        positiveFactors={canonicalPositiveFactors}
+        negativeFactors={canonicalNegativeFactors}
+        totalScore={91}
+        categoryLabel="Excellent Match"
+        formattedText={canonicalFormattedText}
+      />
+    );
+
     expect(html).toContain('+79 pts');
-    // Sum of deductions is 5+3 = 8
     expect(html).toContain('-8 pts');
+    expect(html).toContain('Signed subtotal: 71');
+  });
+
+  it('surfaces unknown evidence without counting its points', () => {
+    const unknown: MatchFactorItemView[] = [
+      { points: 0, description: 'AI intensity', dimension: 'ai_intensity', unknown: true, formatted_line: 'UNKNOWN AI intensity' },
+    ];
+    const html = renderToStaticMarkup(
+      <ExplainableMatchingBreakdown
+        positiveFactors={[{ points: 40, description: 'Skills', formatted_line: '+40 Skills' }]}
+        negativeFactors={[]}
+        unknownFactors={unknown}
+        totalScore={40}
+        categoryLabel="Strong Match"
+        formattedText={"+40 Skills\n\nUNKNOWN AI intensity\n\nScore: 40"}
+        signedSubtotal={40}
+        state="READY"
+      />
+    );
+
+    expect(html).toContain('UNKNOWN EVIDENCE (1)');
+    expect(html).toContain('not counted');
+    expect(html).toContain('UNKNOWN');
+    expect(html).toContain('AI intensity');
+    expect(html).toContain('Signed subtotal: 40');
+    expect(html).not.toContain('score-reconciliation');
+  });
+
+  it('renders an explicit unavailable state without inventing factors', () => {
+    const html = renderToStaticMarkup(
+      <ExplainableMatchingBreakdown
+        positiveFactors={[]}
+        negativeFactors={[]}
+        totalScore={73}
+        categoryLabel="Strong Match"
+        formattedText={"Score: 73\n\nReconciliation: signed subtotal 0; saved score 73; difference 73 (the saved match snapshot has no scoring contributions)."}
+        state="UNAVAILABLE"
+        reconciliation={{
+          saved_score: 73, signed_subtotal: 0, difference: 73,
+          reason: 'the saved match snapshot has no scoring contributions',
+        }}
+      />
+    );
+
+    expect(html).toContain('breakdown-unavailable');
+    expect(html).toContain('Signed match evidence is unavailable');
+    expect(html).toContain('73/100');
+    expect(html).not.toContain('POSITIVE MATCH FACTORS');
+    expect(html).not.toContain('MISSING PREFERRED');
+  });
+
+  it('does not show a reconciliation notice when the signed subtotal matches the saved score', () => {
+    const html = renderToStaticMarkup(
+      <ExplainableMatchingBreakdown
+        positiveFactors={[{ points: 96, description: 'Skills', formatted_line: '+96 Skills' }]}
+        negativeFactors={[{ points: -5, description: 'Education', formatted_line: '-5 Education' }]}
+        totalScore={91}
+        categoryLabel="Excellent Match"
+        formattedText={"+96 Skills\n\n-5 Education\n\nScore: 91"}
+        signedSubtotal={91}
+        state="READY"
+      />
+    );
+
+    expect(html).toContain('Signed subtotal: 91');
+    expect(html).not.toContain('score-reconciliation');
+  });
+
+  it('copies the canonical summary text on success', () => {
+    const writeText = vi.fn();
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const html = renderToStaticMarkup(
+      <ExplainableMatchingBreakdown
+        positiveFactors={canonicalPositiveFactors}
+        negativeFactors={canonicalNegativeFactors}
+        totalScore={91}
+        categoryLabel="Excellent Match"
+        formattedText={canonicalFormattedText}
+      />
+    );
+    expect(html).toContain('copy-breakdown-btn');
+    vi.unstubAllGlobals();
   });
 });
