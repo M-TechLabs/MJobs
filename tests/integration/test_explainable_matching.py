@@ -960,6 +960,188 @@ class ExplainableMatchingTests(unittest.TestCase):
                 self.assertEqual(unknown["status"], "UNKNOWN")
                 self.assertEqual(unknown["score_effect"], "NONE")
 
+    def test_profile_fact_evidence_reasons_distinguish_approved_conflicting_negative_and_missing(self):
+        from services.discovery.matching import build_explanation
+
+        profile = {
+            "facts": [
+                {
+                    "id": "approved-ad", "kind": "skill", "text": "Active Directory",
+                    "source": "user-confirmed", "confidence": 95,
+                    "verified": True, "user_approved": True,
+                },
+                {
+                    "id": "conflict-pos", "kind": "skill", "text": "PowerShell",
+                    "source": "user-confirmed", "confidence": 90,
+                    "verified": True, "user_approved": True,
+                },
+                {
+                    "id": "conflict-neg", "kind": "skill", "text": "No PowerShell experience",
+                    "source": "user-confirmed", "confidence": 90,
+                    "verified": True, "user_approved": True,
+                },
+                {
+                    "id": "aspirational-azure", "kind": "skill", "text": "Learning Azure",
+                    "source": "user-confirmed", "confidence": 90,
+                    "verified": True, "user_approved": True,
+                },
+                {
+                    "id": "unapproved-vmware", "kind": "skill", "text": "VMware",
+                    "source": "imported", "confidence": 100,
+                    "verified": False, "user_approved": False,
+                },
+            ],
+        }
+        job = {
+            "skills": ["Active Directory", "PowerShell", "Azure", "VMware"],
+            "attributes": {
+                "required_skills": ["Active Directory", "PowerShell"],
+                "preferred_skills": ["Azure", "VMware"],
+                "skill_evidence": "structured_requirements",
+            },
+        }
+        result = build_explanation(job, profile)
+        by_skill = {row["skill"]: row for row in result["components"]["requirements"]}
+
+        self.assertEqual(result["components"]["matched"], ["Active Directory"])
+        self.assertEqual(result["missing"], ["Azure", "PowerShell", "VMware"])
+        self.assertEqual(by_skill["Active Directory"]["profile_evidence"], "APPROVED")
+        self.assertEqual(by_skill["Active Directory"]["evidence_reason"], "APPROVED_POSITIVE_EVIDENCE")
+        self.assertEqual(by_skill["Active Directory"]["covered_weight"], 1.0)
+
+        self.assertEqual(by_skill["PowerShell"]["profile_evidence"], "NO_APPROVED_EVIDENCE")
+        self.assertEqual(by_skill["PowerShell"]["evidence_reason"], "CONFLICTING_APPROVED_EVIDENCE")
+        self.assertEqual(by_skill["PowerShell"]["covered_weight"], 0.0)
+
+        self.assertEqual(by_skill["Azure"]["profile_evidence"], "NO_APPROVED_EVIDENCE")
+        self.assertEqual(by_skill["Azure"]["evidence_reason"], "EXPLICIT_NEGATIVE_OR_UNCERTAIN_EVIDENCE")
+        self.assertEqual(by_skill["Azure"]["covered_weight"], 0.0)
+
+        self.assertEqual(by_skill["VMware"]["profile_evidence"], "NO_APPROVED_EVIDENCE")
+        self.assertEqual(by_skill["VMware"]["evidence_reason"], "NO_APPROVED_EVIDENCE")
+        self.assertEqual(by_skill["VMware"]["covered_weight"], 0.0)
+
+    def test_missing_skills_and_stale_profile_version_withhold_stale_match_until_recalculated(self):
+        from fastapi.testclient import TestClient
+        from apps.api.main import create_app
+        from services.discovery.matching import build_explanation
+
+        empty_job = build_explanation({"skills": [], "attributes": {}}, self.profile)
+        self.assertEqual(empty_job["score"], 0)
+        self.assertEqual(empty_job["missing"], [])
+        self.assertEqual(empty_job["components"]["matched"], [])
+        self.assertEqual(empty_job["components"]["detected"], [])
+        self.assertEqual(empty_job["components"]["requirements"], [])
+        self.assertEqual(empty_job["components"]["skill_evidence_coverage"], {
+            "covered_weight": 0.0,
+            "possible_weight": 0.0,
+            "percentage": 0,
+        })
+        self.assertTrue(all(row["score_effect"] == "NONE" for row in empty_job["components"]["fit_factors"]))
+
+        captured = capture_manual_job(self.store, {
+            "request_id": "stale-readback-test", "title": "Systems Administrator",
+            "company": "Example Infrastructure", "description": "Active Directory",
+            "reference_url": "https://jobs.example.invalid/role/stale-readback",
+            "application_url": "https://apply.example.invalid/role/stale-readback",
+            "profile_id": "fixture",
+        })["job"]
+        recalculate(self.store, "fixture")
+        initial_match = self.store.job(captured["id"], profile_id="fixture")["match"]
+        self.assertIsNotNone(initial_match)
+        self.assertEqual(initial_match["score"], 100.0)
+
+        changed = copy.deepcopy(self.profile)
+        changed["facts"] = [{
+            **fact,
+            "verified": False if fact["id"] == "approved-ad" else fact["verified"],
+            "user_approved": False if fact["id"] == "approved-ad" else fact["user_approved"],
+        } for fact in changed["facts"]]
+        new_version = self.store.save_profile(changed)
+        self.assertNotEqual(initial_match["profile_version"], new_version)
+
+        # Stale match for the prior profile_version must not be projected as current.
+        self.assertIsNone(self.store.job(captured["id"], profile_id="fixture")["match"])
+        client = TestClient(create_app(self.store, "http://127.0.0.1:1", self.temp.name,
+                                       operation_mode="FIXTURE"))
+        try:
+            api_stale = client.get(f"/jobs/{captured['id']}?profile_id=fixture")
+            self.assertEqual(api_stale.status_code, 200, api_stale.text)
+            self.assertIsNone(api_stale.json()["match"])
+
+            recalculate(self.store, "fixture")
+            api_fresh = client.get(f"/jobs/{captured['id']}?profile_id=fixture")
+            self.assertEqual(api_fresh.status_code, 200, api_fresh.text)
+            fresh_match = api_fresh.json()["match"]
+            self.assertEqual(fresh_match["profile_version"], new_version)
+            self.assertEqual(fresh_match["score"], 0.0)
+        finally:
+            client.close()
+
+    def test_zero_coverage_and_preferred_penalty_contract_against_current_explanation(self):
+        from services.discovery.matching import build_explanation
+
+        zero_result = build_explanation({
+            "title": "Systems Administrator",
+            "skills": ["Windows Server", "PowerShell"],
+            "attributes": {
+                "required_skills": ["Windows Server"],
+                "preferred_skills": ["PowerShell"],
+                "skill_evidence": "structured_requirements",
+            },
+        }, {"facts": []})
+        self.assertEqual(zero_result["score"], 0.0)
+        self.assertEqual(zero_result["components"]["skill_evidence_coverage"], {
+            "covered_weight": 0.0,
+            "possible_weight": 1.5,
+            "percentage": 0.0,
+        })
+        self.assertTrue(all(row["covered_weight"] == 0.0 for row in zero_result["components"]["requirements"]))
+
+        # Literal #115 / MJ-REQ-114 contract checks preferred-item gaps (bachelor's preferred,
+        # Azure certification preferred). Current explanation production uses weighted skill
+        # coverage plus score-neutral fit_factors (score_effect == "NONE"), without signed
+        # point deductions (-5 / -3) or a formatted Score: N line-item block.
+        preferred_gap_result = build_explanation({
+            "title": "Systems Administrator",
+            "skills": ["Active Directory", "Microsoft Azure"],
+            "attributes": {
+                "required_skills": ["Active Directory"],
+                "preferred_skills": ["Microsoft Azure"],
+                "skill_evidence": "structured_requirements",
+                "education_requirement": "BACHELORS_PREFERRED",
+                "certifications": [{"id": "AZ_104", "name": "Azure Administrator", "strength": "PREFERRED"}],
+            },
+        }, {
+            "facts": [
+                {
+                    "id": "approved-ad", "kind": "skill", "text": "Active Directory",
+                    "source": "user-confirmed", "confidence": 100,
+                    "verified": True, "user_approved": True,
+                },
+                {
+                    "id": "no-bachelors", "kind": "education",
+                    "text": "Did not complete a bachelor's degree.",
+                    "source": "user-confirmed", "confidence": 100,
+                    "verified": True, "user_approved": True,
+                },
+            ],
+            "preferences": {"desired_roles": ["Systems Administrator"]},
+        })
+
+        self.assertEqual(preferred_gap_result["score"], 66.67)
+        self.assertEqual(preferred_gap_result["components"]["skill_evidence_coverage"], {
+            "covered_weight": 1.0,
+            "possible_weight": 1.5,
+            "percentage": 66.67,
+        })
+        factors = {row["id"]: row for row in preferred_gap_result["components"]["fit_factors"]}
+        self.assertEqual(factors["title"]["status"], "ALIGNS")
+        self.assertEqual(factors["education:bachelors"]["status"], "NO_DIRECT_MATCH")
+        self.assertEqual(factors["certification:AZ_104"]["status"], "NO_DIRECT_MATCH")
+        self.assertTrue(all(row["score_effect"] == "NONE" for row in factors.values()))
+        self.assertNotIn("formatted_text", preferred_gap_result["components"])
+
 
 if __name__ == "__main__":
     unittest.main()

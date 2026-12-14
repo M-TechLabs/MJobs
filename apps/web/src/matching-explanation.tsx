@@ -108,6 +108,68 @@ function scoreLabel(value:number|null):string {
   return value===null?'UNKNOWN':`${value}`;
 }
 
+export const COPY_EXPLANATION_FAILURE_TEXT = 'Could not copy explanation to clipboard.';
+
+function formatContributionLine(row:MatchExplanationContribution):string {
+  const label=dimensionLabel(row.dimension);
+  const value=row.weighted_contribution;
+  if(value===null) return `UNKNOWN ${label}`;
+  if(value>0) return `+${value} ${label}`;
+  return `${value} ${label}`;
+}
+
+export function formatExplanationText(explanation:MatchExplanationResponse):string {
+  const nonnegative=explanation.scoring_contributions.filter(
+    row=>row.weighted_contribution!==null&&row.weighted_contribution>=0,
+  );
+  const deductions=explanation.scoring_contributions.filter(
+    row=>row.weighted_contribution!==null&&row.weighted_contribution<0,
+  );
+  const unknowns=explanation.scoring_contributions.filter(
+    row=>row.weighted_contribution===null,
+  );
+  const lines:string[]=nonnegative.map(formatContributionLine);
+  if(deductions.length) {
+    if(lines.length) lines.push('');
+    lines.push(...deductions.map(formatContributionLine));
+  }
+  if(unknowns.length) {
+    lines.push(...unknowns.map(formatContributionLine));
+  }
+  if(lines.length) lines.push('');
+  lines.push(`Score: ${explanation.score}`);
+  return lines.join('\n');
+}
+
+function CopyExplanationButton({text}:{text:string}) {
+  const [copyState,setCopyState]=React.useState<'idle'|'copied'|'failed'>('idle');
+  const mountedRef=React.useRef(true);
+
+  React.useEffect(()=>{
+    mountedRef.current=true;
+    return ()=>{mountedRef.current=false;};
+  },[]);
+
+  async function handleCopy() {
+    if(typeof navigator==='undefined'||typeof navigator.clipboard?.writeText!=='function') {
+      if(mountedRef.current) setCopyState('failed');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      if(mountedRef.current) setCopyState('copied');
+    } catch {
+      if(mountedRef.current) setCopyState('failed');
+    }
+  }
+
+  return <div>
+    <button type="button" onClick={()=>{void handleCopy();}}>Copy explanation</button>
+    {copyState==='copied'&&<span role="status">Copied explanation.</span>}
+    {copyState==='failed'&&<span role="alert">{COPY_EXPLANATION_FAILURE_TEXT}</span>}
+  </div>;
+}
+
 function ScopeMismatch({onRetry}:{onRetry?:()=>void}) {
   return <div role="alert">
     <p>This saved score explanation does not match the selected profile, saved search, and job. Its score details are hidden.</p>
@@ -136,6 +198,10 @@ export function MatchingExplanationPanel({
       :!isValidExplanation(explanation)?<p role="alert">Saved score explanation is unavailable because its attribution or contribution data is invalid.</p>
       :<>
         <p aria-label="Saved match score"><strong>Saved match score:</strong> {scoreLabel(explanation.score)} / 100</p>
+        <CopyExplanationButton
+          key={`${explanation.profile_id}:${explanation.search_profile_id}:${explanation.job_id}:${explanation.scoring_profile?.version??'legacy'}:${explanation.score}`}
+          text={formatExplanationText(explanation)}
+        />
         {explanation.resolution==='CURRENT'&&explanation.scoring_profile
           ?<dl aria-label="Selected scoring profile">
             <div><dt>Selected role family</dt><dd>{explanation.profile_resolution.selected_role_family}</dd></div>

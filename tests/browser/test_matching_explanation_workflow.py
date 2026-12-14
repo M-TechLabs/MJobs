@@ -277,6 +277,13 @@ class MatchingExplanationWorkflowBrowserTests(unittest.TestCase):
                 with sync_playwright() as playwright:
                     browser=playwright.chromium.launch(headless=True)
                     context=browser.new_context()
+                    context.add_init_script("""
+                        Object.defineProperty(navigator, "clipboard", {
+                            value: {writeText: async text => {
+                                window.__mjobsCopiedExplanation = text;
+                            }},
+                        });
+                    """)
 
                     def read_only_fixture_route(route):
                         nonlocal cloud_two_attempts
@@ -387,6 +394,22 @@ class MatchingExplanationWorkflowBrowserTests(unittest.TestCase):
                     expect(explanation).to_contain_text("UNKNOWN")
                     expect(explanation).to_contain_text("ai_intensity is UNKNOWN")
 
+                    copy_explanation=explanation.get_by_role("button",name="Copy explanation",exact=True)
+                    copy_explanation.click()
+                    expect(explanation.get_by_role("status")).to_have_text("Copied explanation.")
+                    contributions={
+                        row["dimension"]:row["weighted_contribution"]
+                        for row in first_body["scoring_contributions"]
+                    }
+                    self.assertIsNone(contributions["ai_intensity"])
+                    self.assertEqual(page.evaluate("window.__mjobsCopiedExplanation"),"\n".join([
+                        f"+{contributions['hourly_comp_suitability']:g} Hourly Comp Suitability",
+                        f"+{contributions['skills']:g} Skills",
+                        "UNKNOWN AI intensity",
+                        "",
+                        "Score: 97",
+                    ]))
+
                     match_context=page.locator(".matching-explanation-with-lens")
                     expect(match_context).to_be_visible()
                     expect(match_context.get_by_role(
@@ -448,6 +471,7 @@ class MatchingExplanationWorkflowBrowserTests(unittest.TestCase):
                     views_before_refresh=assert_visit_receipt(third_view.value,2)
                     self.assertEqual(stale_response.value.status,409)
                     expect(explanation.get_by_role("alert")).to_contain_text("out of date")
+                    expect(copy_explanation).to_have_count(0)
                     refresh_matches=page.get_by_role("button",name="Refresh profile matches",exact=True)
                     expect(refresh_matches).to_be_visible()
                     expect(explanation).not_to_contain_text("fixture:platform-signal")
