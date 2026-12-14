@@ -83,7 +83,17 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
             self.assertEqual([step.split(":", 1)[1] for step in submit_attempt["steps"]],
                              ["COMPLETED"] * len(APPLICATION_STEPS))
             self.assertEqual(submit_attempt["confirmation"], submitted["confirmation"])
-            app = create_app(reopened, fixture, root, "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
+            reopened_after_submit = Store(url)
+            persisted_history = read_attempt_history(reopened_after_submit, "fixture", app_id)
+            self.assertEqual(persisted_history, history)
+            persisted_submit = persisted_history["attempts"][1]
+            self.assertEqual([step.split(":", 1)[0] for step in persisted_submit["steps"]],
+                             APPLICATION_STEPS)
+            self.assertEqual(persisted_submit["steps"], [f"{step}:COMPLETED" for step in APPLICATION_STEPS])
+            self.assertEqual(persisted_submit["state"], "CONFIRMED")
+            self.assertEqual(persisted_submit["confirmation"], submitted["confirmation"])
+            self.assertEqual(httpx.get(fixture + "/ats/receipts/" + app_id).json()["submission_count"], 1)
+            app = create_app(reopened_after_submit, fixture, root, "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
             sock = bound_browser_socket()
             origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
             server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
@@ -130,6 +140,7 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
                     context.close(); browser.close()
             finally:
                 server.should_exit = True; thread.join(timeout=10); sock.close()
+                reopened_after_submit.engine.dispose()
                 reopened.engine.dispose()
                 self.assertFalse(thread.is_alive())
 
