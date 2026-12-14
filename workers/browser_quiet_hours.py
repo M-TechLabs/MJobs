@@ -9,8 +9,10 @@ operations and are never copied into logs, operation rows, or errors.
 
 ``MJOBS_DOCUMENT_WORKER_QUIET_HOURS``, ``MJOBS_APPLICATION_BROWSER_QUIET_HOURS``
 and ``MJOBS_HIGH_CPU_QUIET_HOURS`` use the same shape but treat an explicitly
-empty value as disabled. The high-CPU policy defers the declared compute-bound
-worker kinds; the document policy remains an independent, narrower deferral.
+empty value as disabled. The high-CPU policy defers its declared worker kinds,
+including every ``AI_EVALUATE_QUEUED`` operation regardless of whether the
+configured provider runs locally or remotely; the document policy remains an
+independent, narrower deferral.
 """
 from __future__ import annotations
 
@@ -40,8 +42,9 @@ APPLICATION_BROWSER_KINDS = frozenset({
     "APPLICATION_DRY_RUN",
     "APPLY_MOCK",
 })
-# Local compute-bound worker kinds: document rendering, extraction and
-# comparison plus local-model evaluation. Browser-backed work has its own
+# Declared high-CPU worker kinds: document rendering, extraction and comparison
+# plus every durable AI evaluation. AI_EVALUATE_QUEUED is included whether its
+# configured provider runs locally or remotely. Browser-backed work has its own
 # policies, and HTTP-only, manual or interactive kinds are never in this class.
 HIGH_CPU_KINDS = frozenset({
     "PREPARE",

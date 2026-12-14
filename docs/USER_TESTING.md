@@ -329,8 +329,9 @@ until the window ends, while during an active
 `APPLICATION_DRY_RUN` and `APPLY_MOCK` remain `QUEUED` (HTTP-only
 `APPLICATION_FORM_REVIEW` stays eligible). During an active
 `MJOBS_HIGH_CPU_QUIET_HOURS` window `PREPARE`, `RESUME_EXTRACT_QUEUED`,
-`UPLOADED_RESUME_COMPARE_QUEUED`, and `AI_EVALUATE_QUEUED` remain `QUEUED` until
-the window ends; the document policy stays an independent deferral. Nonempty
-malformed values fail closed only for each option's own queued kinds. Recreate
-`worker`, `source-worker`, `ai-worker`, and `document-worker` after changing
-`.env`.
+`UPLOADED_RESUME_COMPARE_QUEUED`, and every `AI_EVALUATE_QUEUED` operation
+remain `QUEUED` until the window ends, including remote-configured provider work,
+not only local-model inference; the document policy stays an independent
+deferral. Nonempty malformed values fail closed only for each option's own
+queued kinds. Recreate `worker`, `source-worker`, `ai-worker`, and
+`document-worker` after changing `.env`.
