@@ -1468,6 +1468,16 @@
             "Six guarded local checks passed with no skips.",
             "docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json"
           ]
+        },
+        {
+          "issue_number": 122,
+          "requirement_id": "MJ-REQ-121",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "branch": "codex/mjobs-122-context-rebinding-c4edf",
+          "scope": "Ordinary mock final policy context and durable fixture confirmation.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-121-ordinary-submit-recovery.json"
+          ]
         }
       ]
     },
