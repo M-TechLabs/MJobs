@@ -1660,11 +1660,12 @@
     },
     {
       "requirement_id": "MJ-REQ-121",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-09-29-mock-spine.md"
+        "docs/evidence/2026-09-29-mock-spine.md",
+        "docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json"
       ],
-      "note": "Initial scoped behavior only; full requirement remains open",
+      "note": "The first-class adapter context binds all eight normalized inputs in executable owned native and ordinary mock flows. Six guarded checks verify scoped readback, policy timing and refusal of unsupported submission.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
