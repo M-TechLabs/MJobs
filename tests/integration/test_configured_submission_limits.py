@@ -193,6 +193,55 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
                 self.assertEqual(state, "SUBMITTING" if confidence == 80 else "READY_TO_SUBMIT")
                 self.assertEqual(audits, 1 if confidence == 80 else 0)
 
+    def test_null_match_score_is_unavailable_even_when_configured_minimum_is_zero(self):
+        identifier = self.applications[0]
+        self._set_match_score(identifier, None)
+        reopened = Store(self.store.url)
+
+        def durable_state():
+            with reopened.engine.connect() as connection:
+                application = dict(connection.execute(select(m.applications).where(
+                    m.applications.c.id == identifier)).mappings().one())
+                match = dict(connection.execute(select(m.matches).where(
+                    m.matches.c.job_id == application["job_id"],
+                    m.matches.c.profile_id == application["profile_id"],
+                    m.matches.c.profile_version == application["profile_version"],
+                )).mappings().one())
+                attempts = [dict(row) for row in connection.execute(select(m.attempts).where(
+                    m.attempts.c.application_id == identifier).order_by(
+                        m.attempts.c.id)).mappings()]
+                operations = [dict(row) for row in connection.execute(select(m.operations).where(
+                    m.operations.c.entity_id == identifier).order_by(
+                        m.operations.c.id)).mappings()]
+                audit = [dict(row) for row in connection.execute(select(m.audit).where(
+                    m.audit.c.entity_id == identifier).order_by(
+                        m.audit.c.id)).mappings()]
+            return application, match, attempts, operations, audit
+
+        try:
+            before = durable_state()
+            self.assertIsNone(before[1]["score"])
+            self.assertEqual(before[0]["state"], "READY_TO_SUBMIT")
+            self.assertEqual(before[2], [])
+            self.assertEqual(before[3], [])
+            with patch.dict(os.environ, {
+                    **dict.fromkeys(KEYS, "10000"), SCORE_KEY: "0",
+                    ROUTE_LIMIT_KEY: "2",
+            }, clear=True):
+                decision = _authorize(reopened, identifier, 100)
+            self.assertFalse(decision.allowed)
+            self.assertEqual(decision.reasons, ("MATCH_SCORE_UNAVAILABLE",))
+            after = durable_state()
+            self.assertEqual(after, before)
+            self.assertEqual(after[0]["state"], "READY_TO_SUBMIT")
+            self.assertEqual(after[2], [])
+            self.assertEqual(after[3], [])
+            self.assertFalse(any(row["action"] == "SUBMITTING" for row in after[4]))
+            self.assertFalse(any(row["action"] == "LIVE_SUBMISSION_INTENT_CONSUMED"
+                                 for row in after[4]))
+        finally:
+            reopened.engine.dispose()
+
     def test_zero_match_minimum_does_not_enable_real_submission_or_route_fetch(self):
         identifier = self.applications[0]
         self._set_match_score(identifier, 0)
