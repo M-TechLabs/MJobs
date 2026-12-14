@@ -87,12 +87,25 @@ class SourceHttpClient:
                  content_type=None, parse_constant=None, parse_float=None,
                  absolute_deadline=None):
         """Return one parsed JSON payload or a stable SourceError."""
-        return self._request_json("GET", url, params=params, poll_interval=poll_interval,
-                                  content_type=content_type, parse_constant=parse_constant,
-                                  parse_float=parse_float, absolute_deadline=absolute_deadline)
+        return self._request("GET", url, params=params, poll_interval=poll_interval,
+                             content_type=content_type, decode_json=True,
+                             parse_constant=parse_constant, parse_float=parse_float,
+                             absolute_deadline=absolute_deadline)
 
-    def _request_json(self, method, url, *, params, poll_interval, content_type=None,
-                      parse_constant=None, parse_float=None, absolute_deadline=None):
+    def get_bytes(self, url, *, params=None, poll_interval=CANCELLATION_POLL_INTERVAL,
+                  content_type=None, absolute_deadline=None,
+                  redirect_error_code="SOURCE_REDIRECT_BLOCKED"):
+        """Return bounded raw response bytes using the same request policy as JSON."""
+        if redirect_error_code not in {"SOURCE_REDIRECT_BLOCKED", "SOURCE_UNAVAILABLE"}:
+            raise ValueError("SOURCE_INVALID_REDIRECT_ERROR_CODE")
+        return self._request("GET", url, params=params, poll_interval=poll_interval,
+                             content_type=content_type, decode_json=False,
+                             absolute_deadline=absolute_deadline,
+                             redirect_error_code=redirect_error_code)
+
+    def _request(self, method, url, *, params, poll_interval, content_type=None,
+                 decode_json, parse_constant=None, parse_float=None,
+                 absolute_deadline=None, redirect_error_code="SOURCE_REDIRECT_BLOCKED"):
         self.check()
         if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
             raise SourceError("SOURCE_TIME_LIMIT")
@@ -150,8 +163,9 @@ class SourceHttpClient:
                         if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
                             raise SourceError("SOURCE_TIME_LIMIT")
                         if response.is_redirect:
-                            self._log("SOURCE_REDIRECT_BLOCKED", response.status_code)
-                            raise SourceError("SOURCE_REDIRECT_BLOCKED")
+                            self._log(redirect_error_code, response.status_code)
+                            raise SourceError(redirect_error_code,
+                                              retry_seconds=300 if redirect_error_code == "SOURCE_UNAVAILABLE" else 60)
 
                         if response.status_code == 429:
                             retry_seconds = retry_after_seconds(
@@ -201,20 +215,23 @@ class SourceHttpClient:
                             enforce_body_deadline()
                             self.check()
                             enforce_body_deadline()
-                            content.extend(chunk)
-                            if len(content) > self.max_body_bytes:
+                            if len(content) + len(chunk) > self.max_body_bytes:
                                 self._log("SOURCE_PAYLOAD_LIMIT", response.status_code)
                                 raise SourceError("SOURCE_PAYLOAD_LIMIT")
+                            content.extend(chunk)
                         enforce_body_deadline()
                         self.check()
                         if cancellation_errors:
                             raise cancellation_errors[0]
-                        try:
-                            payload = json.loads(content, parse_constant=parse_constant,
-                                                 parse_float=parse_float)
-                        except Exception as exc:
-                            self._log("SOURCE_PAYLOAD_INVALID", response.status_code)
-                            raise SourceError("SOURCE_PAYLOAD_INVALID") from exc
+                        if decode_json:
+                            try:
+                                payload = json.loads(content, parse_constant=parse_constant,
+                                                     parse_float=parse_float)
+                            except Exception as exc:
+                                self._log("SOURCE_PAYLOAD_INVALID", response.status_code)
+                                raise SourceError("SOURCE_PAYLOAD_INVALID") from exc
+                        else:
+                            payload = bytes(content)
                         enforce_body_deadline()
                 except httpx.TimeoutException as exc:
                     if cancellation_errors:
