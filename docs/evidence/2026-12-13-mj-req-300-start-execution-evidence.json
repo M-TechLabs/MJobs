@@ -3,7 +3,7 @@
   "issue": 301,
   "title": "Start Execution",
   "result": "PARTIAL",
-  "recorded_at": "2026-12-13T21:51:28Z",
+  "initial_inspection_recorded_at_utc": "2026-12-13T21:51:28Z",
   "scope": "Historical execution evidence and current workspace inspection only; no product code, canonical acceptance, queue, or journal edits.",
   "inspection": {
     "workspace": {
@@ -67,12 +67,19 @@
     "protected_execution": "docs/evidence/2026-09-30-ci-370.json records 67 Python tests, catalogue validation, frontend checks, Compose startup, connected Chromium, mock workflow, and outage/restart recovery on the PR candidate. Local Docker was blocked at that time; hosted execution covered those CI checks.",
     "limitations": ["The evidence is historical and refers to the 2026-09-30 candidate, not the current HEAD.", "The PR explicitly records full-spec and release readiness as PARTIAL; real external application submission remained disabled."]
   },
-  "current_execution_checkpoint": {
+  "initial_execution_checkpoint": {
     "milestone_id": "20261213-deliverables-and-start-execution-local-proof",
     "evidence": "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json",
     "finding": "The current journal connects protected implementation to the local mock journey results and its exact remaining blocker. Full deployment and runtime acceptance remain partial."
   },
-  "worker_scope_contract_gaps": [
+  "current_execution_checkpoint": {
+    "addendum_recorded_at_utc": "2026-12-14T00:35:34Z",
+    "milestone_id": "20261214-guarded-synthetic-confirmation",
+    "evidence": "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json",
+    "protected_revision": "6dc46ff2617cb938aca7f0500cd1012d9f18e3a9",
+    "finding": "Current protected execution includes one locally verified consented synthetic confirmation and durable receipt readback. Full deployment and broader runtime remain PARTIAL."
+  },
+  "original_inspection_worker_scope_contract_gaps": [
     "The requirement index remains NOT_RUN for MJ-REQ-300; this evidence does not change canonical acceptance.",
     "No issue-specific journal entry exists. Creating one requires the shared journal owner; this worker is restricted from editing it.",
     "This read-only inspection did not select and execute a new product vertical slice, run the application, validate Docker, or run the full local mock end-to-end workflow; those checks are NOT_RUN in this task.",
