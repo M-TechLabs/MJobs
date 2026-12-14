@@ -572,6 +572,35 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         self.assertEqual(evidence["pages_consumed"], 1)
         self.assertEqual(evidence["collection_result"]["observed_count"], 1)
 
+    def test_next_link_to_first_page_stops_without_revisiting_it(self):
+        self.fixture_pages[f"{ORIGIN}/"]["next"] = "/"
+        operation_id = self._queued_operation()
+
+        result = self._execute(operation_id)
+
+        self.assertNotEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(self.fetched_documents, [f"{ORIGIN}/"])
+        _operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+        self.assertEqual(jobs, [])
+        evidence = terminal["payload"]["collection_budget"]
+        self.assertEqual(evidence["stop_reason"], "SOURCE_CHANGED")
+        self.assertEqual(evidence["pages_consumed"], 1)
+
+    def test_next_page_fragments_do_not_hide_a_return_to_first_page(self):
+        self.fixture_pages[f"{ORIGIN}/"]["next"] = "/page/2#jobs"
+        self.fixture_pages[f"{ORIGIN}/page/2"]["next"] = "/#jobs"
+        operation_id = self._queued_operation(max_pages=3)
+
+        result = self._execute(operation_id)
+
+        self.assertNotEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(self.fetched_documents, [f"{ORIGIN}/", f"{ORIGIN}/page/2"])
+        _operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+        self.assertEqual(jobs, [])
+        evidence = terminal["payload"]["collection_budget"]
+        self.assertEqual(evidence["stop_reason"], "SOURCE_CHANGED")
+        self.assertEqual(evidence["pages_consumed"], 2)
+
     def test_multiple_next_links_fail_closed_without_fetching_either_target(self):
         self.fixture_pages[f"{ORIGIN}/"]["next"] = ["/page/2", "/page/3"]
         operation_id = self._queued_operation()
@@ -925,6 +954,24 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
             self.assertEqual(terminal["payload"]["collection_budget"]["pages_consumed"], 1)
             self.assertEqual(primary["requests"].get("/"), 1)
             self.assertEqual(primary["requests"].get("/next", 0), 0)
+
+            primary["root"] = posting_html(
+                "fixture-live-cycle-first", primary_origin, next_href="/next#jobs",
+            )
+            primary["next"] = posting_html(
+                "fixture-live-cycle-next", primary_origin, next_href="/#jobs",
+            )
+            operation_id, result = run_default_registry_case(
+                "fixture-cycle", primary_origin,
+                expected_count=2, expected_tail="fixture-live-cycle-next", max_pages=3,
+            )
+            self.assertNotEqual(result["status"], "COMPLETED", result)
+            _operation, terminal, jobs = self._reopen_and_read_terminal(operation_id)
+            self.assertEqual(len(jobs), 1)
+            self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                             "SOURCE_CHANGED")
+            self.assertEqual(terminal["payload"]["collection_budget"]["pages_consumed"], 2)
+            self.assertEqual(primary["requests"], {"/": 1, "/next": 1})
 
             primary["root"] = posting_html("fixture-live-count", primary_origin)
             operation_id, result = run_default_registry_case(
