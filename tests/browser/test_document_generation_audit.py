@@ -39,8 +39,10 @@ class DocumentGenerationAuditBrowserTests(unittest.TestCase):
                 discover(store, fixture_origin, "fixture")
             job_id = store.jobs("fixture")[0]["id"]
             application_id = prepare(store, job_id, "fixture", root)
+            store.transition(application_id, ['PREPARED'], 'SUBMITTING', 'SUBMIT')
             record_mock_application_submitted(store, application_id)
-            store.transition(application_id, ['PREPARED'], 'CONFIRMED',
+            store.transition(application_id, ['SUBMITTING'], 'CONFIRMED',
+                             'VERIFY_CONFIRMATION',
                              confirmation={"receipt": f"MOCK-{application_id}"})
             with store.engine.begin() as connection:
                 connection.execute(update(m.jobs).where(m.jobs.c.id == job_id).values(
