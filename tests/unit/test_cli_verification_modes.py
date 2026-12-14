@@ -330,3 +330,28 @@ def test_invalid_mode_admission_cannot_touch_live_or_fixture_services(monkeypatc
     with pytest.raises(SystemExit) as result:
         cli.main(args)
     assert result.value.code == 2
+
+
+@pytest.mark.parametrize(("failure", "expected_status"), (("FAIL", 1), ("NOT_RUN", 2)))
+def test_main_dry_run_json_forwards_admission_and_maps_mocked_status(
+        monkeypatch, capsys, failure, expected_status):
+    report = new_report("synthetic-dry-run", REVISION, "inputs", mode="DRY_RUN")
+    for row in report["checks"].values():
+        row.update(status="PASS", reason="synthetic unit contract")
+    report["cleanup"] = {"status": "PASS", "reason": "synthetic unit contract"}
+    next(iter(report["checks"].values())).update(
+        status=failure, reason="synthetic unit contract")
+    calls = []
+
+    def execute(**kwargs):
+        calls.append(kwargs)
+        return report
+
+    monkeypatch.setattr("cli.verification_checks.run_connected", execute)
+    status = cli.main(["--dry-run", "--fixture", "--json"])
+
+    assert calls == [{"fixture": True, "timeout": 120, "mode": "DRY_RUN"}]
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == report
+    assert report["execution_mode"] == "DRY_RUN"
+    assert status == expected_status
