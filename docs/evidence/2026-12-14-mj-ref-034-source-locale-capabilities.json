@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-12-14T06:48:12Z",
+  "reference_id": "MJ-REF-034",
+  "github_issue": 404,
+  "result": "PASS",
+  "protected_pr": 1489,
+  "protected_merge": "9c3fb86d90e490af9a35e6885c3510c52d7d9898",
+  "candidate": "f76f8da712d37d2f5fe1772d4bba7ef5984f7772",
+  "tree": "5cd702417dc6053f74c92ee860bcce0f008a8953",
+  "tested_head": "6cb25698089b5a979ab2a9718149d7b12fbb0696",
+  "lineage": "The final replay adds only the already-protected #919 evidence document to the tested tree.",
+  "criteria": [
+    "Source metadata explicitly describes country, locale, currency and remote-region capability. Undeclared providers stay unknown.",
+    "Normalization retains raw source location and distinguishes normalized country and remote-region values.",
+    "Unsupported source/country or region selections return 422 on create, scope change or reactivation without mutating saved state. Prior values remain readable; rename and disable still work.",
+    "A UK fixture retains its United Kingdom location and GBP text without assigning a USD salary or implying a normalized currency absent supported extraction.",
+    "Supported GB and CA examples are backed by fixtures. Source claims remain restricted to declared evidence."
+  ],
+  "validation": {
+    "command": "python -m pytest -q -ra --tb=short -p no:cacheprovider",
+    "selectors": [
+      "tests/integration/test_source_locale_capabilities_404.py",
+      "tests/unit/test_search_locale_admission_404.py",
+      "tests/integration/test_saved_search_filters.py",
+      "tests/integration/test_saved_search_schedule_validation_api.py",
+      "tests/integration/test_arbeitnow.py",
+      "tests/integration/test_remoteok.py"
+    ],
+    "passed": 88,
+    "subtests_passed": 469,
+    "failed": 0,
+    "skipped": 1,
+    "junit_sha256": "323E43521A36E69DAFD4C02A6936F0CE4B916127A91F7AC243B12718F84E80CF",
+    "skipped_scope": "Bounded live Remote OK provider check. Live provider mode was not enabled.",
+    "independent_review": "Final source and receipt lineage verified locally."
+  },
+  "limits": [
+    "Live providers and deployed runtime were not run. Local fixture acceptance does not establish provider availability outside the recorded support definitions."
+  ]
+}

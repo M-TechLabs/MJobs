@@ -84,6 +84,18 @@ describe('application review queue',()=>{
     expect(html.match(/<strong>Review category:<\/strong>/g)).toBeNull();
   });
 
+  it('shows an unavailable elevated status and no review action for an empty unread queue',()=>{
+    const onReview=vi.fn();
+    const html=renderToStaticMarkup(<ApplicationReviewQueue profileId="profile-a" applications={[]} onReview={onReview} loadError/>);
+
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('No successfully read applications currently need review; the queue is incomplete, and unread applications may still need review.');
+    expect(html).toContain('0 known blockers');
+    expect(html).not.toContain('Review application');
+    expect(html).not.toContain('No saved applications currently need review.');
+    expect(onReview).not.toHaveBeenCalled();
+  });
+
   it('requires an explicit current marker for specialized persisted categories',()=>{
     const html=renderToStaticMarkup(<ApplicationReviewQueue profileId="profile-a" applications={[
       application({id:'legacy-sensitive',question_preflight:{
@@ -97,5 +109,96 @@ describe('application review queue',()=>{
     expect(html).toContain('UNEXPECTED_SENSITIVE_REQUIRED_QUESTION');
     expect(html).toContain('UNSUPPORTED_ATS');
     expect(html.match(/<strong>Review category:<\/strong>/g)).toBeNull();
+  });
+
+  it('renders all eight typed persisted blockers with their exact explanation and supported action, scoped to this profile',()=>{
+    const categories = ['CAPTCHA','LOGIN','UNKNOWN_QUESTION','SENSITIVE_QUESTION','LOW_CONFIDENCE_FIELD','UNSUPPORTED_ATS','AMBIGUOUS_SUBMISSION','DOCUMENT_VALIDATION'] as const;
+    const labels = ['CAPTCHA needs your attention','Login required','Unknown question','Sensitive question','Low-confidence field','Unsupported ATS','Submission result is unconfirmed','Document validation'];
+    const blockers = labels.map((label,index)=>({
+      category:categories[index],
+      label,
+      explanation:`Persisted record ${index} explains exactly what is needed.`,
+      action:`Supported action ${index} opens the saved application review only.`,
+      source:'application_state',
+      persisted_codes:[`CODE_${index}`],
+    }));
+    const html=renderToStaticMarkup(<ApplicationReviewQueue profileId="profile-a" applications={[
+      application({id:'typed',title:'Typed role',question_preflight:{result:'PASS',reason:null,is_current:true,missing:[]},review_blockers:blockers}),
+      application({id:'other-profile',profile_id:'profile-b',title:'PRIVATE_OTHER',review_blockers:blockers}),
+    ]} onReview={vi.fn()}/>);
+
+    expect(html).toContain('1 known blocker');
+    for(const [index,label] of labels.entries()){
+      const prefix=categories[index]==='LOGIN'||categories[index]==='UNKNOWN_QUESTION'?'Typed review':'Review category';
+      expect(html).toContain(`${prefix}:</strong> ${label}`);
+      expect(html).toContain(`Persisted record ${index} explains exactly what is needed.`);
+      expect(html).toContain(`Supported action ${index} opens the saved application review only.`);
+    }
+    expect(html).toContain('Typed review blockers for Typed role');
+    expect(html).not.toContain('PRIVATE_OTHER');
+    expect(html).not.toContain('Submit');
+    expect(html).not.toContain('Continue');
+    expect(html).not.toContain('Save answer');
+  });
+
+  it('treats an authoritative empty typed list as no blocker and keeps load errors distinct from empty',()=>{
+    const html=renderToStaticMarkup(<ApplicationReviewQueue profileId="profile-a" applications={[
+      application({id:'clean',title:'Clean role',state:'PREPARED',review_blockers:[]}),
+    ]} onReview={vi.fn()} loadError/>);
+    expect(html).toContain('0 known blockers');
+    expect(html).toContain('Some saved application details could not be read.');
+    expect(html).toContain('No successfully read applications currently need review; the queue is incomplete');
+    expect(html).not.toContain('Clean role');
+    expect(html).not.toContain('No saved applications currently need review.');
+  });
+
+  it('shows typed question and field details for unknown-question and low-confidence records',()=>{
+    const html=renderToStaticMarkup(<ApplicationReviewQueue profileId="profile-a" applications={[
+      application({id:'typed-detail',question_preflight:{result:'UNKNOWN',reason:'QUESTION_METADATA_UNAVAILABLE',is_current:true,missing:[]},review_blockers:[{
+        category:'UNKNOWN_QUESTION',label:'Unknown question',
+        explanation:'Persisted question preflight result UNKNOWN with reason QUESTION_METADATA_UNAVAILABLE.',
+        action:'Open the saved application review and review each persisted question.',
+        questions:[{question_id:'q-1',question:'Describe your lab work.',missing:'answers: lab-answer'}],
+      },{
+        category:'LOW_CONFIDENCE_FIELD',label:'Low-confidence field',
+        explanation:'Persisted dynamic form metadata marks a field for manual review.',
+        action:'Confirm the field yourself before any automation.',
+        questions:[{field_id:'f-1',label:'Sensitive or ambiguous question requires manual review'}],
+      }]}),
+    ]} onReview={vi.fn()}/>);
+    expect(html).toContain('Describe your lab work.');
+    expect(html).toContain('Question ID:</strong> q-1');
+    expect(html).toContain('What needs review:</strong> answers: lab-answer');
+    expect(html).toContain('Field ID:</strong> f-1');
+    expect(html).toContain('Sensitive or ambiguous question requires manual review');
+  });
+
+  it('keeps the retained legacy labels and exact wording inside typed records',()=>{
+    const html=renderToStaticMarkup(<ApplicationReviewQueue profileId="profile-a" applications={[
+      application({id:'captcha',state:'USER_INTERVENTION_REQUIRED',target:'MOCK',trace:['CAPTCHA_REQUIRED'],review_blockers:[{
+        category:'CAPTCHA',label:'CAPTCHA needs your attention',
+        explanation:'Persisted application state USER_INTERVENTION_REQUIRED with the CAPTCHA_REQUIRED marker: Simulated CAPTCHA stopped the run.',
+        action:'Open the saved application review to inspect the recorded stop.',
+      }]}),
+      application({id:'sensitive',review_blockers:[{
+        category:'SENSITIVE_QUESTION',label:'Sensitive question',
+        explanation:'UNEXPECTED_SENSITIVE_REQUIRED_QUESTION: a required question is sensitive.',
+        action:'Review the flagged required question manually.',
+        preflight:{result:'UNKNOWN',reason:'UNEXPECTED_SENSITIVE_REQUIRED_QUESTION'},
+        questions:[{question_id:'authorization',question:'Are you legally authorized to work?',missing:'answers: work_authorization'}],
+      }]}),
+      application({id:'real-login',state:'AUTH_REQUIRED',target:'REAL',review_blockers:[{
+        category:'LOGIN',label:'Login required',
+        explanation:"Persisted application state AUTH_REQUIRED: The saved application is waiting for provider sign-in. Open the saved application review. Sign in yourself through the provider's normal login flow, then check its saved status.",
+        action:'Open the saved application review and check the recorded sign-in status.',
+      }]}),
+    ]} onReview={vi.fn()}/>);
+
+    expect(html).toContain('Simulated CAPTCHA stopped the run');
+    expect(html).toContain('Sign in yourself through the provider');
+    expect(html).toContain('Reason:</strong> UNEXPECTED_SENSITIVE_REQUIRED_QUESTION:');
+    expect(html).toContain('Question preflight:</strong> UNKNOWN');
+    expect(html).toContain('answers: work_authorization');
+    expect(html).not.toContain('Review category:</strong> Login required');
   });
 });

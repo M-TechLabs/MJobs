@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-13T21:20:59Z",
+  "generated_at": "2026-12-14T06:48:12Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -269,8 +269,11 @@
       "note": "2026-12-13 protected PR #1409. Queued default BrowserCollection receipts show two-page success and one-page budget exhaustion after SQLite reopen and mounted Activity reload. The exhausted run makes no next-page request and imports no partial output. A true diagnostic rerun needs immutable source scope and a separate diagnostic result. Broader hard-preemption behavior remains separate.\n\nProtected PR #1444 verified direct and fragment-bearing returns to the first page against SQLite and guarded Chromium. The fixture recorded exactly one GET each for the first and next pages, durable SOURCE_CHANGED, and zero partial imports."
     },
     "MJ-REF-034": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-034-source-locale-capabilities.json"
+      ],
+      "note": "Protected local evidence verifies explicit provider locale and remote-region capabilities, raw location retention, supported and denied saved-search selections, and a non-US currency fixture. Live-provider and deployed behavior remain unverified."
     },
     "MJ-REF-035": {
       "result": "PARTIAL",

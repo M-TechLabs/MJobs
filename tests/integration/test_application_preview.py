@@ -53,6 +53,13 @@ class ApplicationPreviewIntegrationTests(unittest.TestCase):
             stored = documents.json()["documents"]
             answer_export = next(row for row in stored if row["kind"] == "application-answer-export")
             answer_text = client.get(f"/profiles/fixture/documents/{answer_export['id']}/txt")
+            # Preview evidence stays inside the owning profile: another profile
+            # cannot read the application or its documents, so the review cannot
+            # assemble cross-profile confidence evidence.
+            other_application = client.get(
+                f"/profiles/other-profile/applications/{application_id}")
+            other_documents = client.get(
+                f"/profiles/other-profile/applications/{application_id}/documents")
 
         self.assertEqual(application.status_code, 200)
         readback = application.json()
@@ -100,8 +107,11 @@ class ApplicationPreviewIntegrationTests(unittest.TestCase):
         self.assertEqual(answer_export["version"], 1)
         self.assertIn("Describe a fictional project.", answer_text.text)
         self.assertIn("I built a small synthetic Python project.", answer_text.text)
+        self.assertEqual(other_application.status_code, 404)
+        self.assertEqual(other_application.json()["detail"], "Entity not found")
+        self.assertEqual(other_documents.status_code, 404)
         # No calibrated application-automation confidence is persisted anywhere, so
-        # the review screen must keep reporting UNKNOWN instead of inventing a score.
+        # the review reports reviewed-input evidence only and never invents a score.
         self.assertNotIn("automation_confidence", readback)
         self.assertEqual(self.store.application(application_id), state_before)
         self.assertEqual(self.store.count("documents"), documents_before)
