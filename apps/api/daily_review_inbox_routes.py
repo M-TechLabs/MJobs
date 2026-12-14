@@ -1,0 +1,390 @@
+"""Profile-scoped daily review batches and durable review decisions."""
+
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select
+from sqlalchemy.exc import NoResultFound
+
+from packages.persistence import models as m
+from packages.persistence.store import ProfileVersionConflict, identity
+from apps.api.daily_review_inbox import (
+    build_daily_review_batch,
+    read_review_decisions,
+    record_review_decision,
+)
+from services.applications.review_queue import _state_blockers
+
+
+_ATTENTION_STATES = frozenset({
+    "AUTH_REQUIRED", "USER_INTERVENTION_REQUIRED", "SUBMISSION_UNCONFIRMED",
+})
+
+
+class DailyReviewDecisionInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    status: Literal["REVIEWED", "SNOOZED"]
+    request_id: str = Field(min_length=1, max_length=128)
+    expected_profile_version: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    day: str = Field(min_length=10, max_length=10, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    timezone: str = Field(min_length=1, max_length=128)
+    snooze_until: str | None = Field(default=None, max_length=64)
+
+
+def _source_evidence(store, row: dict, profile_id: str) -> list[dict]:
+    """Project original posting source/date evidence from a canonical job."""
+    try:
+        detail = store.job(row["id"], profile_id)
+    except (NoResultFound, ValueError):
+        return []
+    result = []
+    for posting in detail.get("postings", []):
+        raw = posting.get("raw")
+        raw = raw if isinstance(raw, dict) else {}
+        posted_at = (raw.get("posted_at") or raw.get("date_posted") or raw.get("datePosted")
+                     or detail.get("reported_posted_at"))
+        source = posting.get("source")
+        if isinstance(source, str) and source.strip():
+            result.append({
+                "source": source,
+                "url": posting.get("source_url"),
+                "posted_at": posted_at if isinstance(posted_at, str) else None,
+            })
+    return result
+
+
+def _event_time(value) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.astimezone(timezone.utc) if parsed.tzinfo is not None else None
+
+
+def _is_sha256(value) -> bool:
+    return (isinstance(value, str) and len(value) == 64
+            and all(character in "0123456789abcdef" for character in value))
+
+
+def _current_match_times(store, profile_id: str, profile_version: str,
+                         job_ids: list[str]) -> dict[str, datetime]:
+    """Read only exact, current-version MATCH_SCORED audit events for these jobs."""
+    if not job_ids:
+        return {}
+    expected_ids = {
+        identity("profile-audit", "MATCH_SCORED", profile_id, job_id, profile_version): job_id
+        for job_id in job_ids
+    }
+    with store.engine.connect() as connection:
+        rows = connection.execute(select(
+            m.audit.c.id, m.audit.c.entity_id, m.audit.c.action,
+            m.audit.c.payload, m.audit.c.timestamp,
+        ).where(
+            m.audit.c.id.in_(list(expected_ids)),
+            m.audit.c.entity_id == profile_id,
+            m.audit.c.action == "MATCH_SCORED",
+        ).limit(len(expected_ids))).mappings().all()
+    result = {}
+    for row in rows:
+        job_id = expected_ids.get(row["id"])
+        payload = row["payload"]
+        if (job_id and row["entity_id"] == profile_id and row["action"] == "MATCH_SCORED"
+                and isinstance(payload, dict) and payload.get("job_id") == job_id
+                and payload.get("profile_version") == profile_version):
+            occurred = _event_time(row["timestamp"])
+            if occurred is not None:
+                result[job_id] = occurred
+    return result
+
+
+def _material_change_times(store, job_ids: list[str], *, start: datetime,
+                           end: datetime, matched_at: dict[str, datetime]) -> dict[str, datetime]:
+    """Read latest in-window durable revisions and verify their exact predecessor."""
+    if not job_ids or not matched_at or end <= start:
+        return {}
+    revisions = m.job_description_revisions
+    rank = func.row_number().over(
+        partition_by=revisions.c.job_id,
+        order_by=(revisions.c.recorded_at.desc(), revisions.c.sequence.desc()),
+    ).label("window_rank")
+    ranked = select(
+        revisions.c.id, revisions.c.job_id, revisions.c.sequence,
+        revisions.c.material_hash, revisions.c.recorded_at, rank,
+    ).where(
+        revisions.c.job_id.in_(job_ids),
+        revisions.c.recorded_at >= start.isoformat(),
+        revisions.c.recorded_at < end.isoformat(),
+        revisions.c.sequence >= 2,
+    ).subquery()
+    with store.engine.connect() as connection:
+        current_rows = connection.execute(select(
+            ranked.c.id, ranked.c.job_id, ranked.c.sequence,
+            ranked.c.material_hash, ranked.c.recorded_at,
+        ).where(ranked.c.window_rank == 1).limit(len(job_ids))).mappings().all()
+        expected_previous_ids = [
+            identity("job-description", row["job_id"], row["sequence"] - 1)
+            for row in current_rows
+            if row["job_id"] in matched_at and type(row["sequence"]) is int and row["sequence"] >= 2
+        ]
+        previous_rows = connection.execute(select(
+            revisions.c.id, revisions.c.job_id, revisions.c.sequence,
+            revisions.c.material_hash, revisions.c.recorded_at,
+        ).where(revisions.c.id.in_(expected_previous_ids)).limit(len(expected_previous_ids))).mappings().all() if expected_previous_ids else []
+    previous_by_id = {row["id"]: row for row in previous_rows}
+    result = {}
+    for row in current_rows:
+        job_id, sequence = row["job_id"], row["sequence"]
+        if type(sequence) is not int or sequence < 2 or job_id not in matched_at:
+            continue
+        if row["id"] != identity("job-description", job_id, sequence):
+            continue
+        previous_id = identity("job-description", job_id, sequence - 1)
+        previous = previous_by_id.get(previous_id)
+        if (previous is None or previous["job_id"] != job_id
+                or type(previous["sequence"]) is not int
+                or previous["sequence"] != sequence - 1
+                or not _is_sha256(row["material_hash"])
+                or not _is_sha256(previous["material_hash"])
+                or row["material_hash"] == previous["material_hash"]):
+            continue
+        occurred = _event_time(row["recorded_at"])
+        previous_at = _event_time(previous["recorded_at"])
+        if (occurred is not None and previous_at is not None and occurred > previous_at
+                and occurred > matched_at[job_id] and start <= occurred < end):
+            result[job_id] = occurred
+    return result
+
+
+def _current_application_attention_times(store, profile_id: str,
+                                         job_ids: list[str]) -> dict[str, datetime]:
+    """Return timestamps for current, typed application blockers only.
+
+    Store.transition writes its state-named audit row in the same transaction
+    as the application update. Rank all state transitions first so a later
+    non-blocking state suppresses an older blocker instead of resurrecting it.
+    The current application row supplies the authoritative profile/job scope.
+    """
+    if not job_ids:
+        return {}
+    applications = m.applications
+    application_ids = select(applications.c.id).where(
+        applications.c.profile_id == profile_id,
+        applications.c.job_id.in_(job_ids),
+    )
+    state_rank = func.row_number().over(
+        partition_by=m.audit.c.entity_id,
+        order_by=(m.audit.c.timestamp.desc(), m.audit.c.id.desc()),
+    ).label("state_rank")
+    latest_states = select(
+        m.audit.c.entity_id.label("application_id"),
+        m.audit.c.action,
+        m.audit.c.timestamp,
+        m.audit.c.id,
+        state_rank,
+    ).where(
+        m.audit.c.entity_id.in_(application_ids),
+        m.audit.c.action.in_(m.APPLICATION_STATES),
+    ).subquery()
+    with store.engine.connect() as connection:
+        rows = connection.execute(select(
+            applications.c.id,
+            applications.c.job_id,
+            applications.c.profile_id,
+            applications.c.state,
+            applications.c.target,
+            applications.c.trace,
+            latest_states.c.action,
+            latest_states.c.timestamp,
+        ).select_from(applications.join(
+            latest_states, latest_states.c.application_id == applications.c.id,
+        )).where(
+            applications.c.profile_id == profile_id,
+            applications.c.job_id.in_(job_ids),
+            applications.c.state == latest_states.c.action,
+            latest_states.c.state_rank == 1,
+        ).limit(len(job_ids))).mappings().all()
+
+    result = {}
+    for row in rows:
+        state = row["state"]
+        if (row["profile_id"] != profile_id or row["job_id"] not in job_ids
+                or state not in _ATTENTION_STATES):
+            continue
+        # Reuse the application's existing typed blocker contract. In
+        # particular, USER_INTERVENTION_REQUIRED is attention only when its
+        # persisted trace ends in the exact CAPTCHA_REQUIRED marker.
+        blocker = _state_blockers({
+            "state": state,
+            "target": row["target"],
+            "trace": row["trace"],
+        }, None)
+        occurred = _event_time(row["timestamp"])
+        if blocker and occurred is not None:
+            result[row["job_id"]] = occurred
+    return result
+
+
+def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
+                    as_of: datetime) -> tuple[dict, list[dict], bool]:
+    """Use a bounded current profile-scoped canonical-job scan."""
+    profile = store.profile(profile_id)
+    scan_rows = store.jobs(profile_id=profile_id, sort="score", limit=501)
+    # Store.jobs sorts scored rows ahead of null scores. One extra scored row
+    # proves the scan was truncated; an unscored tail does not. Never treat the
+    # probe row as a candidate or as proof that an eligible item exists.
+    candidate_scan_truncated = (
+        len(scan_rows) > 500 and scan_rows[500].get("match_score") is not None
+    )
+    rows = scan_rows[:500]
+    selected = []
+    seen = set()
+    for source_row in rows:
+        row = dict(source_row)
+        job_id = row.get("id")
+        if (not isinstance(job_id, str) or not job_id or job_id in seen
+                or row.get("match_score") is None):
+            continue
+        seen.add(job_id)
+        evidence = _source_evidence(store, row, profile_id)
+        components = row.get("match_components")
+        components = components if isinstance(components, dict) else {}
+        rationale = components.get("matched")
+        if not isinstance(rationale, list):
+            rationale = []
+        missing = row.get("missing")
+        unknowns = [value for value in missing if isinstance(value, str)] if isinstance(missing, list) else []
+        if not evidence:
+            unknowns.append("Source posting evidence is unavailable.")
+        elif not any(item.get("posted_at") for item in evidence):
+            unknowns.append("The source-reported posted date is unknown.")
+        selected.append({
+            "id": job_id,
+            "title": row.get("title") or "",
+            "company": row.get("company") or "",
+            "match_rationale": [value for value in rationale if isinstance(value, str)],
+            "source_evidence": evidence,
+            "unknowns": unknowns,
+            "first_matched_at": None,
+            "material_changed_at": None,
+            "attention_at": None,
+        })
+    matched_at = _current_match_times(store, profile_id, profile["version"], [row["id"] for row in selected])
+    try:
+        zone = ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, TypeError) as error:
+        raise ValueError("A valid IANA timezone is required") from error
+    if as_of.tzinfo is None or as_of.utcoffset() is None:
+        raise ValueError("as_of must include a timezone")
+    start = datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc)
+    end = min(datetime.combine(day + timedelta(days=1), time.min,
+                               tzinfo=zone).astimezone(timezone.utc),
+              as_of.astimezone(timezone.utc))
+    material_times = _material_change_times(store, [row["id"] for row in selected],
+                                            start=start, end=end, matched_at=matched_at)
+    attention_times = _current_application_attention_times(
+        store, profile_id, [row["id"] for row in selected],
+    )
+    for row in selected:
+        first_matched_at = matched_at.get(row["id"])
+        material_changed_at = material_times.get(row["id"])
+        attention_at = attention_times.get(row["id"])
+        row["first_matched_at"] = first_matched_at.isoformat() if first_matched_at else None
+        row["material_changed_at"] = material_changed_at.isoformat() if material_changed_at else None
+        row["attention_at"] = attention_at.isoformat() if attention_at else None
+    return profile, selected, candidate_scan_truncated
+
+
+def _build_batch(store, profile_id: str, *, day: date, timezone_name: str,
+                 limit: int, as_of: datetime | None = None) -> tuple[dict, dict]:
+    as_of = as_of or datetime.now(timezone.utc)
+    profile, candidates, candidate_scan_truncated = _candidate_rows(
+        store, profile_id, day=day, timezone_name=timezone_name, as_of=as_of,
+    )
+    decisions = read_review_decisions(store, profile_id, [row["id"] for row in candidates])
+    options = {"day": day, "timezone_name": timezone_name, "limit": limit,
+               "decisions": decisions, "as_of": as_of}
+    batch = build_daily_review_batch(candidates, **options)
+    batch["profile_version"] = profile["version"]
+    batch["candidate_scan_truncated"] = candidate_scan_truncated
+    return batch, {row["id"] for row in candidates}
+
+
+def _request_exists(store, profile_id: str, job_id: str, request_id: str) -> bool:
+    event_id = identity("daily-review-decision", profile_id, job_id, request_id)
+    with store.engine.connect() as connection:
+        return connection.execute(select(m.audit.c.id).where(
+            m.audit.c.id == event_id,
+            m.audit.c.entity_id == identity("daily-review-inbox", profile_id, job_id),
+            m.audit.c.action == "DAILY_REVIEW_DECISION",
+        )).first() is not None
+
+
+def create_daily_review_inbox_router(store, *, clock=None) -> APIRouter:
+    """Build the inbox router for a single Store."""
+    router = APIRouter()
+    request_clock = clock or (lambda: datetime.now(timezone.utc))
+
+    @router.get("/profiles/{profile_id}/daily-review-inbox")
+    def daily_review_inbox(
+        profile_id: str,
+        day: date,
+        timezone: str = Query(min_length=1, max_length=128),
+        limit: int = Query(default=25, ge=1, le=100),
+    ):
+        try:
+            batch, _ = _build_batch(store, profile_id, day=day, timezone_name=timezone,
+                                    limit=limit, as_of=request_clock())
+            return batch
+        except NoResultFound:
+            raise HTTPException(404, detail={"code": "DAILY_REVIEW_PROFILE_NOT_FOUND"}) from None
+        except ValueError as error:
+            raise HTTPException(422, detail={"code": "DAILY_REVIEW_REQUEST_INVALID", "message": str(error)}) from None
+
+    @router.put("/profiles/{profile_id}/daily-review-inbox/{job_id}/decision")
+    def daily_review_decision(profile_id: str, job_id: str, value: DailyReviewDecisionInput):
+        try:
+            day = date.fromisoformat(value.day)
+        except ValueError:
+            raise HTTPException(422, detail={"code": "DAILY_REVIEW_REQUEST_INVALID"}) from None
+        try:
+            profile = store.profile(profile_id)
+            if profile["version"] != value.expected_profile_version:
+                raise HTTPException(409, detail={"code": "DAILY_REVIEW_PROFILE_STALE"})
+            batch, eligible_ids = _build_batch(store, profile_id, day=day,
+                                               timezone_name=value.timezone, limit=25,
+                                               as_of=request_clock())
+            if job_id not in eligible_ids:
+                raise HTTPException(404, detail={"code": "DAILY_REVIEW_JOB_NOT_ELIGIBLE"})
+            selected_now = any(item["job_id"] == job_id for item in batch["items"])
+            replay = _request_exists(store, profile_id, job_id, value.request_id)
+            if not selected_now and not replay:
+                raise HTTPException(404, detail={"code": "DAILY_REVIEW_JOB_NOT_SELECTED"})
+            if value.status == "SNOOZED" and not value.snooze_until:
+                raise HTTPException(422, detail={"code": "DAILY_REVIEW_SNOOZE_REQUIRED"})
+            if value.status == "REVIEWED" and value.snooze_until is not None:
+                raise HTTPException(422, detail={"code": "DAILY_REVIEW_SNOOZE_NOT_ALLOWED"})
+            current_profile = store.profile(profile_id)
+            if current_profile["version"] != value.expected_profile_version:
+                raise HTTPException(409, detail={"code": "DAILY_REVIEW_PROFILE_STALE"})
+            try:
+                return record_review_decision(store, profile_id, job_id, value.status,
+                                              value.request_id, snooze_until=value.snooze_until,
+                                              expected_profile_version=value.expected_profile_version)
+            except ProfileVersionConflict:
+                raise HTTPException(409, detail={"code": "DAILY_REVIEW_PROFILE_STALE"}) from None
+            except ValueError as error:
+                if "already used" in str(error):
+                    raise HTTPException(409, detail={"code": "DAILY_REVIEW_REQUEST_CONFLICT"}) from None
+                raise HTTPException(422, detail={"code": "DAILY_REVIEW_REQUEST_INVALID"}) from None
+        except NoResultFound:
+            raise HTTPException(404, detail={"code": "DAILY_REVIEW_PROFILE_OR_JOB_NOT_FOUND"}) from None
+        except ValueError as error:
+            raise HTTPException(422, detail={"code": "DAILY_REVIEW_REQUEST_INVALID", "message": str(error)}) from None
+
+    return router

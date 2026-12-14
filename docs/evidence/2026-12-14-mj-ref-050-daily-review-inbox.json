@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REF-050",
+  "github_issue": 461,
+  "result": "PARTIAL",
+  "tested": {
+    "revision": "431571ef24ff4838df5e3317073229e7d677cd16",
+    "tree": "5ac60d2b762b40102d0de0c63c9888e85f6b5636",
+    "protected_base": "9d17a5b92631570961d24e739ed521e25e0afaf6",
+    "web_tree": "6533334511b13c23e3c53b573924b4e98b91d876",
+    "source_sha256": {
+      "apps/api/daily_review_inbox_routes.py": "AD0CECB37394CEDF094C1F2066DBF9CA1D7BCE1F6D22A1E30AD634904322483E",
+      "apps/api/daily_review_inbox.py": "A0A660A9FF840D8335986507C838DC26E98D8059684D0EEB4CE5BA18E478A16E",
+      "apps/api/main.py": "2E4FA3CE158D399AD86017C5B3286C814347C6606113518F14A59B5F7A49A63A",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "apps/web/src/daily-review-inbox-connected.test.tsx": "44E621488677457B372712144E8A740DC5D83D4D7A830D0E2884357ADE58EFB4",
+      "apps/web/src/daily-review-inbox-connected.tsx": "D71D2BDA26225607BFC06C39573B0347793F119A0D67A55B201F932FB0ACD62D",
+      "apps/web/src/daily-review-inbox.test.tsx": "B00AD00A1FAFAB4FF0843E7296FAE9508D13D325A85281654C3DCF82542D978E",
+      "apps/web/src/daily-review-inbox.tsx": "26A83765C97D8D5C50B9A4B9C068BD9ADCAA3A9F9C2B6E7DF3C0D89FEEE2681F",
+      "apps/web/src/main.tsx": "C4A551313E5DF06C06582547AE92BC447944CB5FDB04AE70B95349A1BB8C4E9B",
+      "tests/browser/test_daily_review_inbox_connected_461.py": "30145AB07C026CDAC25D425687F59480A367E6A57AB59B6C7BB79F483B1C6AEB",
+      "tests/integration/test_daily_review_inbox_routes_461.py": "ABBEF9EADC66E764CCC03E0A77EF1B26225D81D08D9E5FCD1BA048DA8732AA64",
+      "tests/unit/test_daily_review_inbox.py": "FFAB906865F354CA98BB9169B34D445528698E56226548B94D461081149D8F43"
+    }
+  },
+  "criteria": [
+    "The ordinary Review Queue mounts the current profile's bounded daily inbox with an explicit IANA timezone and local day. It uses current match audits, exact material revision lineage, and typed current application blockers for attention.",
+    "Canonical job IDs deduplicate the batch. Candidate-scan truncation describes the bounded input separately from additional eligible items. Rationale, source/date evidence and unknowns remain visible.",
+    "The mounted workflow marks one item reviewed and snoozes another through two exact profile-scoped PUTs. The snooze ends at the next UTC midnight in the frozen UTC fixture. Both decisions survive reload and reopened SQLite.",
+    "Foreign scope remains empty. Browser controls reject unrelated writes and non-loopback requests. The fixture compares application and operation state before and after both decisions."
+  ],
+  "runs": [
+    {
+      "name": "daily-review-inbox-browser-junit.xml",
+      "sha": "BCAAEF3B630008BAE9D935183FB1CBA3A6AAA2488FBD3CC25E26C1F32225CFC5",
+      "cases": 1,
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0
+    },
+    {
+      "name": "daily-review-inbox-junit.xml",
+      "sha": "AE1A9B88C25BD7A3F5822EF0B984D20C68E099ED73CE4D43FF8977BADE9D641C",
+      "cases": 20,
+      "tests": 20,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0
+    },
+    {
+      "name": "daily-review-inbox-web-junit.xml",
+      "sha": "175364913FF72DA49A0FDCCE853B68F4659BC619CF8622053D7C5F346F9180FF",
+      "cases": 14,
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0
+    }
+  ],
+  "selectors": {
+    "python": [
+      "tests/unit/test_daily_review_inbox.py",
+      "tests/integration/test_daily_review_inbox_routes_461.py"
+    ],
+    "web": [
+      "src/daily-review-inbox.test.tsx",
+      "src/daily-review-inbox-connected.test.tsx"
+    ],
+    "browser": "tests/browser/test_daily_review_inbox_connected_461.py::DailyReviewInboxConnectedBrowserTests::test_profile_scoped_review_decision_persists_after_reload_without_application_effects"
+  },
+  "build": {
+    "typecheck": "PASS",
+    "vite": "PASS",
+    "assets_sha256": {
+      "index.html": "4B94EDA0CB723378E9F4CEBC01F6D485C6223887FDD8F33057ADCEB1D79925E2",
+      "assets/index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "assets/index-eE80JhRJ.js": "0E5FA02DB04185C0249C0C43A5B7296F91D8C3F5DBB9177C88E4F1F2DE63EDB4"
+    }
+  },
+  "guard": {
+    "admitted_at_utc": "2026-12-14T13:51:21.4328395Z",
+    "cpu_samples": 10,
+    "mean_cpu_percent": 20.63,
+    "free_memory_gib": 19.86,
+    "competing_runtimes": 0,
+    "parent_python_non_loopback_attempts": 0,
+    "owned_runtime_remaining": 0,
+    "cleanup_verified_at_utc": "2026-12-14T13:51:58.4509808Z"
+  },
+  "review": "Independent local review verified the exact scoped review and snooze writes, both reopened SQLite decisions, and resource cleanup.",
+  "open_scope": [
+    "MJ-REQ-112 matching remains PARTIAL and is a declared prerequisite.",
+    "PostgreSQL, hosted verification, and release checks remain open."
+  ],
+  "recorded_at_utc": "2026-12-14T13:52:20Z"
+}
