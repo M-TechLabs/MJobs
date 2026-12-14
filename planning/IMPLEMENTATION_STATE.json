@@ -133,7 +133,8 @@
     "2026-11-02T16:31:30.298740+00:00 MJ-REQ-267 PASS: Direct Employer Route Discovery Before Apply; exact literal acceptance and limitations: docs/evidence/2026-11-02-pro-resume/delivery.json.",
     "2026-11-02T16:31:30.298740+00:00 MJ-REQ-275 PASS: Configuration; exact literal acceptance and limitations: docs/evidence/2026-11-02-pro-resume/delivery.json.",
     "2026-11-02T16:31:30.298740+00:00 MJ-REQ-288 PASS: Verification Utility; exact literal acceptance and limitations: docs/evidence/2026-11-02-pro-resume/delivery.json.",
-    "2026-12-12 MJ-REQ-063.D22 (#339) scoped PASS: NEOGOV/GovernmentJobs detection-only typed declaration and unchanged protected source inputs; 29 tests, 89 subtests, bounded public hostname HTTP 200 typed MATCH. Evidence: docs/evidence/2026-12-12-neogov-detection-acceptance.json. Tenant-specific behavior, enumeration, application support, hosted checks, publication, and release remain unverified."
+    "2026-12-12 MJ-REQ-063.D22 (#339) scoped PASS: NEOGOV/GovernmentJobs detection-only typed declaration and unchanged protected source inputs; 29 tests, 89 subtests, bounded public hostname HTTP 200 typed MATCH. Evidence: docs/evidence/2026-12-12-neogov-detection-acceptance.json. Tenant-specific behavior, enumeration, application support, hosted checks, publication, and release remain unverified.",
+    "Application priority is distinct from match score, with advisory explanations for supported structured inputs and honest UNKNOWN values. Protected local evidence docs/evidence/2026-12-14-mj-req-118-application-priority.json."
   ],
   "partially_completed_capabilities": [
     "Single-user localhost profile and connected screens verified; broader UI, authentication and API requirements remain open",
