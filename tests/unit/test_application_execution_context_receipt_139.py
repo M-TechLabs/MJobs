@@ -89,3 +89,17 @@ class ExecutionContextReceiptTests(unittest.TestCase):
         history = read_attempt_history(self.store, "profile", "application")["attempts"]
         self.assertIsNone(history[0]["execution_context_ref"])
         self.assertEqual(len(history), 1)
+
+    def test_terminal_attempt_without_receipt_cannot_insert_one(self):
+        attempt = self.start("terminal-without-context")
+        finish_attempt(self.store, attempt["id"], self.application())
+        before = read_attempt_history(self.store, "profile", "application")["attempts"]
+        audit_count = self.store.count("audit_events")
+
+        with self.assertRaisesRegex(AttemptConflict, "APPLICATION_ATTEMPT_NOT_RUNNING"):
+            record_execution_context_opened(self.store, attempt["id"], "application")
+
+        self.assertEqual(self.store.count("audit_events"), audit_count)
+        self.assertEqual(
+            read_attempt_history(self.store, "profile", "application")["attempts"], before)
+        self.assertIsNone(before[0]["execution_context_ref"])

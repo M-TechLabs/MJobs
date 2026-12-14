@@ -368,10 +368,28 @@ def record_execution_context_opened(store, attempt_id, application_id):
         if row is None or row["application_id"] != application_id:
             raise AttemptConflict("APPLICATION_ATTEMPT_SCOPE_MISMATCH")
         event_id = _event_id(EXECUTION_CONTEXT_OPENED, attempt_id)
-        existing = connection.execute(select(m.audit.c.payload).where(
-            m.audit.c.id == event_id)).scalar_one_or_none()
+        existing = connection.execute(select(m.audit).where(
+            m.audit.c.id == event_id)).mappings().one_or_none()
         if existing is not None:
-            return existing["execution_context_ref"]
+            payload = existing["payload"]
+            if (existing["entity_id"] != application_id
+                    or existing["action"] != EXECUTION_CONTEXT_OPENED
+                    or not isinstance(payload, dict)
+                    or payload.get("schema_version") != 1
+                    or payload.get("attempt_id") != attempt_id
+                    or not isinstance(payload.get("execution_context_ref"), str)
+                    or not re.fullmatch(r"[0-9a-f]{32}", payload["execution_context_ref"])):
+                raise AttemptConflict("APPLICATION_EXECUTION_CONTEXT_RECEIPT_INVALID")
+            return payload["execution_context_ref"]
+        started = connection.execute(select(m.audit).where(
+            m.audit.c.id == _event_id(STARTED, attempt_id))).mappings().one_or_none()
+        started_payload = started["payload"] if started is not None else None
+        if (row["state"] != "RUNNING" or started is None
+                or started["entity_id"] != application_id or started["action"] != STARTED
+                or not isinstance(started_payload, dict)
+                or started_payload.get("schema_version") != 1
+                or started_payload.get("attempt_id") != attempt_id):
+            raise AttemptConflict("APPLICATION_ATTEMPT_NOT_RUNNING")
         receipt = {"schema_version": 1, "attempt_id": attempt_id,
                    "execution_context_ref": uuid4().hex}
         connection.execute(m.audit.insert().values(
