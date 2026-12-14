@@ -888,6 +888,132 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
             )).mappings())
         self.assertEqual(future, [])
 
+    def test_safe_rmtree_preserves_aliased_or_outside_target(self):
+        target = self.root / "synthetic-preserved-target"
+        target.mkdir(parents=True, exist_ok=True)
+        sentinel = target / "sentinel.txt"
+        sentinel.write_bytes(b"synthetic preserved bytes")
+        application_root = self.output / self.application_id
+        application_root.mkdir(parents=True, exist_ok=True)
+        alias = application_root / "aliased-dir"
+        try:
+            if os.name == "nt":
+                linked = subprocess.run(
+                    ["cmd", "/d", "/c", "mklink", "/J", str(alias), str(target)],
+                    check=False, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(linked.returncode, 0,
+                                 "Synthetic directory junction could not be created")
+            else:
+                alias.symlink_to(target, target_is_directory=True)
+            with self.assertRaises(reviewed_cover_letter.ReviewedCoverLetterError) as caught:
+                reviewed_cover_letter._safe_rmtree(
+                    alias, boundary_root=application_root, ignore_errors=False,
+                )
+            self.assertEqual(caught.exception.code, "COVER_LETTER_REVIEW_PATH_INVALID")
+            reviewed_cover_letter._safe_rmtree(
+                alias, boundary_root=application_root, ignore_errors=True,
+            )
+            self.assertEqual(sentinel.read_bytes(), b"synthetic preserved bytes")
+            with self.assertRaises(reviewed_cover_letter.ReviewedCoverLetterError) as outside:
+                reviewed_cover_letter._safe_rmtree(
+                    target, boundary_root=application_root, ignore_errors=False,
+                )
+            self.assertEqual(outside.exception.code, "COVER_LETTER_REVIEW_PATH_INVALID")
+            self.assertEqual(sentinel.read_bytes(), b"synthetic preserved bytes")
+        finally:
+            if os.name == "nt" and alias.is_junction():
+                alias.rmdir()
+            elif alias.is_symlink():
+                alias.unlink()
+            shutil.rmtree(target, ignore_errors=True)
+
+    def test_orphan_reconcile_rejects_destination_alias_and_preserves_target(self):
+        profile = self.store.profile("fixture")
+        base = self.store.application(self.application_id)
+        document_id = identity(
+            "reviewed-cover-letter", self.application_id,
+            base["document_version"], base["document_version"] + 1,
+        )
+        version_root = self.output / self.application_id / str(profile["version"])
+        version_root.mkdir(parents=True, exist_ok=True)
+        destination = version_root / f"reviewed-{document_id}"
+        target = version_root / "synthetic-orphan-alias-target"
+        target.mkdir(parents=True, exist_ok=True)
+        sentinel = target / "sentinel.txt"
+        sentinel.write_bytes(b"synthetic target")
+        try:
+            if os.name == "nt":
+                linked = subprocess.run(
+                    ["cmd", "/d", "/c", "mklink", "/J", str(destination), str(target)],
+                    check=False, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(linked.returncode, 0,
+                                 "Synthetic directory junction could not be created")
+            else:
+                destination.symlink_to(target, target_is_directory=True)
+            with patch.object(reviewed_cover_letter, "_read_confined_artifact_windows") as reader:
+                with self.assertRaises(reviewed_cover_letter.ReviewedCoverLetterError) as caught:
+                    reviewed_cover_letter._reconcile_matching_orphan(
+                        destination,
+                        {"files": {"docx": "cover-letter.docx", "pdf": "cover-letter.pdf",
+                                   "txt": "cover-letter.txt"}},
+                        ["Synthetic"],
+                        configured_application_root=self.output / self.application_id,
+                        relative=f"{profile['version']}/reviewed-{document_id}",
+                    )
+            self.assertEqual(caught.exception.code, "COVER_LETTER_REVIEW_ORPHAN_MISMATCH")
+            reader.assert_not_called()
+            self.assertEqual(sentinel.read_bytes(), b"synthetic target")
+        finally:
+            if os.name == "nt" and destination.is_junction():
+                destination.rmdir()
+            elif destination.is_symlink():
+                destination.unlink()
+            shutil.rmtree(target, ignore_errors=True)
+
+    @unittest.skipUnless(os.name == "nt", "Windows confined orphan read check")
+    def test_crash_orphan_reconcile_uses_windows_confined_reader(self):
+        self._crash_after_review_directory_publish()
+        with patch.object(
+                reviewed_cover_letter,
+                "_read_confined_artifact_windows",
+                wraps=reviewed_cover_letter._read_confined_artifact_windows,
+        ) as reader:
+            retry, _base, _profile = self._approve(
+                request_id="reviewed-cover-letter-crash-window",
+            )
+        self.assertEqual(retry.status_code, 201, retry.text)
+        self.assertEqual(reader.call_count, 4)
+
+    def test_pre_publish_alias_refuses_publish_and_cleanup_deletion(self):
+        real_check = reviewed_cover_letter._has_reparse_component
+        calls = {"count": 0}
+
+        def alias_appears_before_publish(path):
+            calls["count"] += 1
+            if calls["count"] >= 3:
+                return True
+            return real_check(path)
+
+        with (patch.object(reviewed_cover_letter, "_has_reparse_component",
+                           side_effect=alias_appears_before_publish),
+              patch.object(reviewed_cover_letter, "publish_directory") as publish,
+              patch.object(reviewed_cover_letter.shutil, "rmtree") as rmtree):
+            approved, base, _profile = self._approve(
+                request_id="reviewed-cover-letter-pre-publish-alias",
+            )
+        self.assertEqual(approved.status_code, 422, approved.text)
+        self.assertEqual(approved.json()["detail"]["code"], "COVER_LETTER_REVIEW_PATH_INVALID")
+        publish.assert_not_called()
+        rmtree.assert_not_called()
+        with self.store.engine.connect() as connection:
+            future = list(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.application_id,
+                m.documents.c.version == base["document_version"] + 1,
+            )).mappings())
+        self.assertEqual(future, [])
+
 
 if __name__ == "__main__":
     unittest.main()
