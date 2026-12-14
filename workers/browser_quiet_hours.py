@@ -21,8 +21,14 @@ from services.notifications.quiet_hours import QuietHoursPolicy
 
 
 CONFIG_ENV = "MJOBS_BROWSER_COLLECTION_QUIET_HOURS"
+DOCUMENT_CONFIG_ENV = "MJOBS_DOCUMENT_WORKER_QUIET_HOURS"
 MAX_CONFIG_BYTES = 1024
 SCHEDULE_MARKERS = frozenset({"source-policy-v1", "saved-search-v1"})
+DOCUMENT_WORKER_KINDS = frozenset({
+    "PREPARE",
+    "RESUME_EXTRACT_QUEUED",
+    "UPLOADED_RESUME_COMPARE_QUEUED",
+})
 
 
 def _unique_object(pairs):
@@ -49,11 +55,11 @@ def _instant(value):
     return value
 
 
-def quiet_hours_policy(environ=None):
-    """Read the single bounded opt-in setting without exposing its value."""
+def _load_policy(env_name, invalid_error, environ=None, *, allow_empty=False):
+    """Read one bounded opt-in setting without exposing its value."""
     environment = os.environ if environ is None else environ
-    raw = environment.get(CONFIG_ENV)
-    if raw is None:
+    raw = environment.get(env_name)
+    if raw is None or (allow_empty and raw == ""):
         return QuietHoursPolicy()
     try:
         if (not isinstance(raw, str) or len(raw.encode("utf-8")) > MAX_CONFIG_BYTES):
@@ -61,16 +67,50 @@ def quiet_hours_policy(environ=None):
         value = json.loads(raw, object_pairs_hook=_unique_object)
         return QuietHoursPolicy.from_mapping(value)
     except (UnicodeError, TypeError, ValueError, json.JSONDecodeError):
-        raise ValueError("BROWSER_QUIET_HOURS_CONFIG_INVALID") from None
+        raise ValueError(invalid_error) from None
+
+
+def _is_policy_quiet(env_name, invalid_error, *, at=None, environ=None, allow_empty=False):
+    try:
+        policy = _load_policy(
+            env_name, invalid_error, environ=environ, allow_empty=allow_empty,
+        )
+        return policy.is_quiet(_instant(at))
+    except (TypeError, ValueError, OverflowError):
+        return True
+
+
+def quiet_hours_policy(environ=None):
+    """Read the single bounded opt-in setting without exposing its value."""
+    return _load_policy(CONFIG_ENV, "BROWSER_QUIET_HOURS_CONFIG_INVALID", environ=environ)
 
 
 def is_quiet(at=None, environ=None):
     """Return true in the configured window; malformed opt-in fails closed."""
-    try:
-        policy = quiet_hours_policy(environ)
-        return policy.is_quiet(_instant(at))
-    except (TypeError, ValueError, OverflowError):
-        return True
+    return _is_policy_quiet(CONFIG_ENV, "BROWSER_QUIET_HOURS_CONFIG_INVALID", at=at, environ=environ)
+
+
+def is_document_quiet(at=None, environ=None):
+    """Return true in the configured document window; empty disables, malformed fails closed."""
+    return _is_policy_quiet(
+        DOCUMENT_CONFIG_ENV,
+        "DOCUMENT_QUIET_HOURS_CONFIG_INVALID",
+        at=at,
+        environ=environ,
+        allow_empty=True,
+    )
+
+
+def document_worker_clause():
+    """SQL predicate matching only durable document-worker kinds."""
+    return m.operations.c.kind.in_(tuple(sorted(DOCUMENT_WORKER_KINDS)))
+
+
+def should_defer_document_worker(operation, *, at=None, environ=None):
+    """Return true when a durable document operation is inside document quiet hours."""
+    return (isinstance(operation, Mapping)
+            and operation.get("kind") in DOCUMENT_WORKER_KINDS
+            and is_document_quiet(at=at, environ=environ))
 
 
 def is_scheduled_browser_discovery(operation):

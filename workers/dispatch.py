@@ -96,11 +96,18 @@ def _pending_operations(connection):
         m.operations.c.state == "QUEUED",
         or_(m.operations.c.next_attempt_at.is_(None), m.operations.c.next_attempt_at <= now()),
     )
-    from workers.browser_quiet_hours import is_quiet, scheduled_browser_discovery_clause
+    from workers.browser_quiet_hours import (
+        document_worker_clause,
+        is_document_quiet,
+        is_quiet,
+        scheduled_browser_discovery_clause,
+    )
     if is_quiet():
         # Leave due browser work durable and unclaimed. The outbox can dispatch
         # it on the first post-window pass without creating RQ delivery churn.
         statement = statement.where(~scheduled_browser_discovery_clause())
+    if is_document_quiet():
+        statement = statement.where(~document_worker_clause())
     rows = list(connection.execute(
         statement.order_by(priority, m.operations.c.updated_at, m.operations.c.id),
     ).mappings())

@@ -1,17 +1,23 @@
 """Durable quiet-hours admission for scheduled browser discovery; SQLite only."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.sources.collect import configure_source
-from workers.browser_quiet_hours import CONFIG_ENV, is_quiet, quiet_hours_policy
+from workers.browser_quiet_hours import (
+    CONFIG_ENV,
+    DOCUMENT_CONFIG_ENV,
+    is_document_quiet,
+    is_quiet,
+    quiet_hours_policy,
+)
 from workers.dispatch import _pending_operations, enqueue_operation
 from workers.operations import claim
 from tests.integration.test_spine import PROFILE
@@ -205,6 +211,213 @@ class BrowserQuietHours155Tests(unittest.TestCase):
             self.assertNotIn("Private/Value", str(error.exception))
             self.assertEqual(claim(self.store, manual_browser_id)["id"], manual_browser_id)
             self.assertEqual(claim(self.store, scheduled_feed_id)["id"], scheduled_feed_id)
+
+    def test_overnight_iana_and_same_day_boundary_equality(self):
+        overnight_env = {
+            CONFIG_ENV: '{"enabled":true,"time_zone":"America/Chicago","start_local":"22:00","end_local":"07:00"}',
+        }
+        # In December (CST = UTC-6): 22:00 CST = 04:00Z next day, 07:00 CST = 13:00Z.
+        overnight_cases = [
+            (datetime(2026, 12, 14, 3, 59, 59, tzinfo=timezone.utc), False),
+            (datetime(2026, 12, 14, 4, 0, 0, tzinfo=timezone.utc), True),
+            (datetime(2026, 12, 14, 6, 0, 0, tzinfo=timezone.utc), True),
+            (datetime(2026, 12, 14, 12, 59, 59, tzinfo=timezone.utc), True),
+            (datetime(2026, 12, 14, 13, 0, 0, tzinfo=timezone.utc), False),
+        ]
+        for instant, expected in overnight_cases:
+            with self.subTest(window="overnight-chicago", instant=instant.isoformat()):
+                self.assertEqual(is_quiet(at=instant, environ=overnight_env), expected)
+
+        same_day_env = {
+            CONFIG_ENV: '{"enabled":true,"time_zone":"UTC","start_local":"09:00","end_local":"17:00"}',
+        }
+        same_day_cases = [
+            (datetime(2026, 12, 14, 8, 59, 59, tzinfo=timezone.utc), False),
+            (datetime(2026, 12, 14, 9, 0, 0, tzinfo=timezone.utc), True),
+            (datetime(2026, 12, 14, 16, 59, 59, tzinfo=timezone.utc), True),
+            (datetime(2026, 12, 14, 17, 0, 0, tzinfo=timezone.utc), False),
+        ]
+        for instant, expected in same_day_cases:
+            with self.subTest(window="same-day-utc", instant=instant.isoformat()):
+                self.assertEqual(is_quiet(at=instant, environ=same_day_env), expected)
+
+    def test_future_next_attempt_at_defers_across_quiet_hours_and_replays_after_end(self):
+        due_in_quiet = _QUIET_START + timedelta(minutes=30)
+        due_after_quiet = _QUIET_END + timedelta(minutes=30)
+
+        in_quiet_id = self.enqueue(
+            self.browser_source_id, scheduler="source-policy-v1", task_key="future-in-quiet",
+        )
+        after_quiet_id = self.enqueue(
+            self.browser_source_id, scheduler="saved-search-v1", task_key="future-after-quiet",
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == in_quiet_id,
+            ).values(next_attempt_at=due_in_quiet.isoformat()))
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == after_quiet_id,
+            ).values(next_attempt_at=due_after_quiet.isoformat()))
+
+        before_quiet = _QUIET_START - timedelta(minutes=5)
+        with patch.dict(os.environ, {CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=before_quiet), \
+                patch("workers.dispatch.now", return_value=before_quiet.isoformat()), \
+                patch("workers.operations.now", return_value=before_quiet.isoformat()):
+            self.assertFalse(is_quiet())
+            with self.store.engine.connect() as connection:
+                self.assertEqual(_pending_operations(connection), [])
+            self.assertIsNone(claim(self.store, in_quiet_id))
+            self.assertIsNone(claim(self.store, after_quiet_id))
+
+        # First operation becomes due during quiet hours, so quiet hours holds it.
+        with patch.dict(os.environ, {CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=due_in_quiet), \
+                patch("workers.dispatch.now", return_value=due_in_quiet.isoformat()), \
+                patch("workers.operations.now", return_value=due_in_quiet.isoformat()):
+            self.assertTrue(is_quiet())
+            with self.store.engine.connect() as connection:
+                self.assertEqual(_pending_operations(connection), [])
+            self.assertIsNone(claim(self.store, in_quiet_id))
+
+        # At _QUIET_END, only the operation whose next_attempt_at has passed replays;
+        # the future-scheduled operation remains deferred until due_after_quiet.
+        with patch.dict(os.environ, {CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_END), \
+                patch("workers.dispatch.now", return_value=_QUIET_END.isoformat()), \
+                patch("workers.operations.now", return_value=_QUIET_END.isoformat()):
+            self.assertFalse(is_quiet())
+            with self.store.engine.connect() as connection:
+                self.assertEqual(
+                    [row["id"] for row in _pending_operations(connection)],
+                    [in_quiet_id],
+                )
+            self.assertIsNone(claim(self.store, after_quiet_id))
+            claimed = claim(self.store, in_quiet_id)
+            self.assertEqual(claimed["id"], in_quiet_id)
+            self.assertEqual(claimed["attempt_count"], 1)
+
+    def test_document_worker_quiet_hours_gates_only_queued_document_kinds(self):
+        prepare_id = enqueue_operation(
+            self.store, "PREPARE", "fixture", {}, task_key="doc-quiet-prepare",
+        )
+        extract_id = enqueue_operation(
+            self.store, "RESUME_EXTRACT_QUEUED", "fixture", {"resume_id": "r1"},
+            task_key="doc-quiet-extract",
+        )
+        compare_id = enqueue_operation(
+            self.store, "UPLOADED_RESUME_COMPARE_QUEUED", "fixture", {"resume_id": "r1"},
+            task_key="doc-quiet-compare",
+        )
+        unrelated_id = self.enqueue(
+            self.browser_source_id, task_key="doc-quiet-unrelated-discover",
+        )
+        document_ids = [prepare_id, extract_id, compare_id]
+        initial_rows = {op_id: self.operation(op_id) for op_id in document_ids}
+
+        # Unconfigured, truly empty (Compose default), and explicitly disabled
+        # policies leave document work eligible.
+        for environment in ({}, {DOCUMENT_CONFIG_ENV: ""}, {DOCUMENT_CONFIG_ENV: '{"enabled":false}'}):
+            with self.subTest(environment=environment), patch.dict(os.environ):
+                os.environ.pop(DOCUMENT_CONFIG_ENV, None)
+                os.environ.update(environment)
+                with patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+                    self.assertFalse(is_document_quiet())
+                    with self.store.engine.connect() as connection:
+                        self.assertCountEqual(
+                            [row["id"] for row in _pending_operations(connection)],
+                            [*document_ids, unrelated_id],
+                        )
+        # Browser quiet hours retains its existing fail-closed behavior on empty string.
+        self.assertTrue(is_quiet(at=_QUIET_START, environ={CONFIG_ENV: ""}))
+
+        before_window = _QUIET_START - timedelta(minutes=1)
+        with patch.dict(os.environ, {DOCUMENT_CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=before_window):
+            self.assertFalse(is_document_quiet())
+            with self.store.engine.connect() as connection:
+                self.assertCountEqual(
+                    [row["id"] for row in _pending_operations(connection)],
+                    [*document_ids, unrelated_id],
+                )
+
+        # Inside the configured window, only the 3 queued document kinds are deferred;
+        # unrelated operations remain dispatchable and claimable.
+        for instant in (_QUIET_START, _QUIET_MIDDLE):
+            with patch.dict(os.environ, {DOCUMENT_CONFIG_ENV: _WINDOW}), \
+                    patch("workers.browser_quiet_hours._utc_now", return_value=instant):
+                self.assertTrue(is_document_quiet())
+                self.assertFalse(is_quiet())
+                with self.store.engine.connect() as connection:
+                    self.assertEqual(
+                        [row["id"] for row in _pending_operations(connection)],
+                        [unrelated_id],
+                    )
+                for op_id in document_ids:
+                    self.assertIsNone(claim(self.store, op_id))
+
+        for op_id in document_ids:
+            row = self.operation(op_id)
+            self.assertEqual(row["state"], "QUEUED")
+            self.assertEqual(row["attempt_count"], 0)
+            self.assertIsNone(row["lease_expires_at"])
+            self.assertIsNone(row["last_attempt_at"])
+            self.assertEqual(row["updated_at"], initial_rows[op_id]["updated_at"])
+
+        # After the window ends, all 3 durable document operations resume and claim once.
+        with patch.dict(os.environ, {DOCUMENT_CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_END):
+            self.assertFalse(is_document_quiet())
+            with self.store.engine.connect() as connection:
+                self.assertCountEqual(
+                    [row["id"] for row in _pending_operations(connection)],
+                    [*document_ids, unrelated_id],
+                )
+            for op_id in document_ids:
+                claimed = claim(self.store, op_id)
+                self.assertEqual(claimed["id"], op_id)
+                self.assertEqual(claimed["attempt_count"], 1)
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.operations).where(
+                        m.operations.c.id == op_id,
+                    ).values(state="COMPLETED"))
+            self.assertEqual(claim(self.store, unrelated_id)["id"], unrelated_id)
+
+    def test_document_worker_malformed_opt_in_fails_closed_for_document_kinds_only(self):
+        prepare_id = enqueue_operation(
+            self.store, "PREPARE", "fixture", {}, task_key="doc-malformed-prepare",
+        )
+        extract_id = enqueue_operation(
+            self.store, "RESUME_EXTRACT_QUEUED", "fixture", {"resume_id": "r2"},
+            task_key="doc-malformed-extract",
+        )
+        compare_id = enqueue_operation(
+            self.store, "UPLOADED_RESUME_COMPARE_QUEUED", "fixture", {"resume_id": "r2"},
+            task_key="doc-malformed-compare",
+        )
+        scheduled_browser_id = self.enqueue(
+            self.browser_source_id, scheduler="source-policy-v1", task_key="doc-malformed-browser",
+        )
+        malformed_inputs = (
+            " ",
+            '{"enabled":true,"time_zone":"Private/Value","start_local":"22:00","end_local":"07:00"}',
+        )
+        for malformed in malformed_inputs:
+            with self.subTest(malformed=malformed), \
+                    patch.dict(os.environ, {DOCUMENT_CONFIG_ENV: malformed}), \
+                    patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+                self.assertTrue(is_document_quiet())
+                self.assertFalse(is_quiet())
+                with self.store.engine.connect() as connection:
+                    self.assertEqual(
+                        [row["id"] for row in _pending_operations(connection)],
+                        [scheduled_browser_id],
+                    )
+                for op_id in (prepare_id, extract_id, compare_id):
+                    self.assertIsNone(claim(self.store, op_id))
+        with patch.dict(os.environ, {DOCUMENT_CONFIG_ENV: malformed_inputs[1]}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+            self.assertEqual(claim(self.store, scheduled_browser_id)["id"], scheduled_browser_id)
 
 
 if __name__ == "__main__":
