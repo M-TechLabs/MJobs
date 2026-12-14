@@ -83,7 +83,7 @@ describe('campaign configuration editor', () => {
     expect(getByRole(container, 'checkbox', { name: /Allow scheduled discovery/ })).toBeTruthy();
     expect(getByText(container, /External submission is always off/)).toBeTruthy();
     expect(queryByRole(container, 'checkbox', { name: /submission/i })).toBeNull();
-    expect(getByText(container, /Blank values inherit current global limits/)).toBeTruthy();
+    expect(getByText(container, /Leave a limit blank to save no campaign-specific limit/)).toBeTruthy();
   });
 
   it('emits user-requested reviewed drafts and scheduled-discovery intent without relaxing safety fields', async () => {
@@ -132,8 +132,8 @@ describe('campaign configuration editor', () => {
   it('disables every editable control when the parent is saving', async () => {
     await renderEditor(draft(), () => {}, true);
 
-    expect(getByRole(container, 'combobox', { name: 'Campaign document policy' }).hasAttribute('disabled')).toBe(true);
-    expect(getByRole(container, 'checkbox', { name: /Allow scheduled discovery/ }).hasAttribute('disabled')).toBe(true);
-    expect(getByRole(container, 'spinbutton', { name: 'Campaign hourly limit' }).hasAttribute('disabled')).toBe(true);
+    expect(getByRole(container, 'combobox', { name: 'Campaign document policy' }).matches(':disabled')).toBe(true);
+    expect(getByRole(container, 'checkbox', { name: /Allow scheduled discovery/ }).matches(':disabled')).toBe(true);
+    expect(getByRole(container, 'spinbutton', { name: 'Campaign hourly limit' }).matches(':disabled')).toBe(true);
   });
 });
