@@ -7,6 +7,8 @@ use; ACLs are never changed here.
 from __future__ import annotations
 
 import ctypes
+import hashlib
+import hmac
 import os
 from pathlib import Path
 
@@ -444,13 +446,49 @@ def require_private_file_path(path: str | Path, *, expected_root: str | Path) ->
         raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE") from None
 
 
+def read_private_file_bytes(path: str | Path, *, expected_root: str | Path,
+                            max_bytes: int, expected_sha256: str) -> bytes:
+    """Return a bounded digest-verified snapshot from one admitted Windows handle."""
+    try:
+        if (os.name != "nt" or type(max_bytes) is not int or max_bytes < 0
+                or not isinstance(expected_sha256, str)
+                or len(expected_sha256) != 64
+                or any(char not in "0123456789abcdef" for char in expected_sha256)):
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        content = _read_private_file_windows(
+            path, expected_root=expected_root, max_bytes=max_bytes)
+        if not hmac.compare_digest(hashlib.sha256(content).hexdigest(), expected_sha256):
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        return content
+    except PrivateStorageError:
+        raise
+    except Exception:
+        raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE") from None
+
+
 def _final_child_matches(parent_final: str, component: str, child_final: str) -> bool:
     expected = parent_final.rstrip("\\") + "\\" + component
     return child_final.casefold() == expected.casefold()
 
 
 def _require_private_file_path_windows(path: str | Path, *, expected_root: str | Path) -> None:
-    """Verify each path component and the file on the same no-follow handles."""
+    """Verify each path component and the file on no-follow handles."""
+    _, kernel, wintypes = _win32()
+    handle = _open_private_file_path_windows(
+        path, expected_root=expected_root, desired_access=0x00020080,
+        share_mode=0x7)
+    try:
+        return None
+    finally:
+        close_handle = kernel.CloseHandle
+        close_handle.argtypes = [wintypes.HANDLE]
+        close_handle.restype = wintypes.BOOL
+        close_handle(handle)
+
+
+def _open_private_file_path_windows(path: str | Path, *, expected_root: str | Path,
+                                    desired_access: int, share_mode: int):
+    """Open and admit a confined file, returning its still-open verified handle."""
     _, kernel, wintypes = _win32()
     create_file = kernel.CreateFileW
     create_file.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
@@ -459,11 +497,13 @@ def _require_private_file_path_windows(path: str | Path, *, expected_root: str |
     create_file.restype = wintypes.HANDLE
     invalid = ctypes.c_void_p(-1).value
     handles = []
+    retained_handle = None
 
     def open_component(target: Path, *, directory: bool,
-                       check_acl: bool = False) -> tuple[object, str]:
+                       check_acl: bool = False, access: int = 0x00020080,
+                       share: int = 0x7) -> tuple[object, str]:
         flags = 0x00200000 | (0x02000000 if directory else 0)
-        handle = create_file(str(target), 0x00020080, 0x7, None, 3, flags, None)
+        handle = create_file(str(target), access, share, None, 3, flags, None)
         handle_value = getattr(handle, "value", handle)
         if handle_value is None or handle_value == invalid:
             raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
@@ -525,17 +565,64 @@ def _require_private_file_path_windows(path: str | Path, *, expected_root: str |
             final_path = child_final
 
         current = current / relative.parts[-1]
-        handle, file_final = open_component(current, directory=False, check_acl=True)
+        handle, file_final = open_component(
+            current, directory=False, check_acl=True,
+            access=desired_access, share=share_mode)
         if (not _final_child_matches(final_path, str(relative.parts[-1]), file_final)
                 or not file_final.casefold().startswith(
                     (trusted_root_final.rstrip("\\") + "\\").casefold())):
             raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        retained_handle = handle
+        return handle
     finally:
         close_handle = kernel.CloseHandle
         close_handle.argtypes = [wintypes.HANDLE]
         close_handle.restype = wintypes.BOOL
         for handle in reversed(handles):
-            close_handle(handle)
+            if handle != retained_handle:
+                close_handle(handle)
+
+
+def _read_private_file_windows(path: str | Path, *, expected_root: str | Path,
+                               max_bytes: int) -> bytes:
+    _, kernel, wintypes = _win32()
+    handle = _open_private_file_path_windows(
+        path, expected_root=expected_root,
+        desired_access=0x80020080,  # GENERIC_READ | READ_CONTROL | FILE_READ_ATTRIBUTES
+        share_mode=0x1,  # allow readers; prevent concurrent write/delete opens
+    )
+    try:
+        size = ctypes.c_longlong()
+        get_size = kernel.GetFileSizeEx
+        get_size.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_longlong)]
+        get_size.restype = wintypes.BOOL
+        if not get_size(handle, ctypes.byref(size)) or size.value < 0 or size.value > max_bytes:
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        read_file = kernel.ReadFile
+        read_file.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+                              ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+        read_file.restype = wintypes.BOOL
+        content = bytearray()
+        while True:
+            remaining = max_bytes - len(content)
+            request = min(64 * 1024, remaining + 1)
+            buffer = ctypes.create_string_buffer(request)
+            received = wintypes.DWORD()
+            if not read_file(handle, buffer, request, ctypes.byref(received), None):
+                raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+            if received.value == 0:
+                break
+            if received.value > remaining:
+                raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+            content.extend(buffer.raw[:received.value])
+        if len(content) != size.value:
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        return bytes(content)
+    finally:
+        close_handle = kernel.CloseHandle
+        close_handle.argtypes = [wintypes.HANDLE]
+        close_handle.restype = wintypes.BOOL
+        close_handle(handle)
 
 
 def _require_private_file_descriptor_windows(descriptor: int) -> None:
