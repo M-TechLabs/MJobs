@@ -31,13 +31,17 @@ used. The web dependency cache was copied locally after the
 `apps/web/package-lock.json` SHA-256 `C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980`
 matched the donor copy; no global package was changed.
 
-| Check | Command | Result | Receipt (path metadata only) |
+| Check | Command | Result | Receipt (filename and digest only) |
 | --- | --- | --- | --- |
 | Merge ancestry | `git merge-base --is-ancestor 6be9decb5520c9a4827bcee5aad5b89d97c80f38 HEAD` | exit 0 | worktree Git state |
-| SQLite API/migration acceptance | `python -m pytest -q -p no:cacheprovider --junitxml=<receipt> tests/integration/test_recently_viewed.py tests/integration/test_recently_viewed_migration.py` | 8 passed, 10 subtests passed, 0 failed/errored/skipped, 10.84 s | `C:\Users\Dylan\orca\receipts\mjobs-919-cca468ed\recently-viewed-sqlite-junit.xml`, SHA-256 `6F3A4C41CE8008C35EB5B1B4F07DB9CF10845F57117E6479DD4E67B8657BFD79` |
-| Frontend unit acceptance | `npm --prefix apps/web test -- --coverage.enabled=false src/recently-viewed-panel.test.tsx src/recently-viewed-client.test.ts` | 2 files, 10 tests passed | `C:\Users\Dylan\orca\receipts\mjobs-919-cca468ed\recently-viewed-vitest.txt`, SHA-256 `1EFB8DF41A5BC2A2D632398CC54D5EFD6EB98796DEDB4DE4EEDA30A77B691C81` |
-| TypeScript | `npm --prefix apps/web run typecheck` | exit 0 | `C:\Users\Dylan\orca\receipts\mjobs-919-cca468ed\typecheck.txt`, SHA-256 `D6B13BB502010D299572BECB6CC0DB8F6022C2D35EE152BDB1738EB52C7E9277` |
+| SQLite API/migration acceptance | `python -m pytest -q -p no:cacheprovider --junitxml=<receipt> tests/integration/test_recently_viewed.py tests/integration/test_recently_viewed_migration.py` | 8 passed, 10 subtests passed, 0 failed/errored/skipped, 10.84 s | `<private-root>/recently-viewed-sqlite-junit.xml`, SHA-256 `6F3A4C41CE8008C35EB5B1B4F07DB9CF10845F57117E6479DD4E67B8657BFD79` |
+| Frontend unit acceptance | `npm --prefix apps/web test -- --coverage.enabled=false src/recently-viewed-panel.test.tsx src/recently-viewed-client.test.ts` | 2 files, 10 tests passed | `<private-root>/recently-viewed-vitest.txt`, SHA-256 `1EFB8DF41A5BC2A2D632398CC54D5EFD6EB98796DEDB4DE4EEDA30A77B691C81` |
+| TypeScript | `npm --prefix apps/web run typecheck` | exit 0 | `<private-root>/typecheck.txt`, SHA-256 `D6B13BB502010D299572BECB6CC0DB8F6022C2D35EE152BDB1738EB52C7E9277` |
+
 | Whitespace | `git diff --check` | exit 0 | worktree Git state |
+
+`<private-root>` is a private receipt root outside the repository; only the
+receipt filenames and digests are recorded here, not the private root path.
 
 The SQLite selection covers the whole `RecentlyViewedTests` class and both
 migration tests: `test_explicit_open_only_separate_from_tracking_and_applications`,
