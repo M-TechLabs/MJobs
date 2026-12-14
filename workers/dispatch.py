@@ -98,6 +98,7 @@ def _pending_operations(connection):
     )
     from workers.browser_quiet_hours import (
         application_browser_clause,
+        browser_diagnostic_clause,
         document_worker_clause,
         is_application_browser_quiet,
         is_document_quiet,
@@ -105,9 +106,12 @@ def _pending_operations(connection):
         scheduled_browser_discovery_clause,
     )
     if is_quiet():
-        # Leave due browser work durable and unclaimed. The outbox can dispatch
-        # it on the first post-window pass without creating RQ delivery churn.
-        statement = statement.where(~scheduled_browser_discovery_clause())
+        # Leave scheduled BrowserCollection work and its diagnostic reruns
+        # durable and unclaimed until the first post-window pass.
+        statement = statement.where(~or_(
+            scheduled_browser_discovery_clause(),
+            browser_diagnostic_clause(),
+        ))
     if is_document_quiet():
         statement = statement.where(~document_worker_clause())
     if is_application_browser_quiet():

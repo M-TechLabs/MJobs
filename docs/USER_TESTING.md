@@ -301,7 +301,8 @@ import does not change these deployment settings or existing session selections.
 ### Optional worker quiet hours
 
 Set `MJOBS_DOCUMENT_WORKER_QUIET_HOURS` in `.env` (or
-`MJOBS_BROWSER_COLLECTION_QUIET_HOURS` for scheduled browser discovery) to a
+`MJOBS_BROWSER_COLLECTION_QUIET_HOURS` for scheduled browser discovery and
+queued browser-collection diagnostic reruns) to a
 JSON object with `enabled`, `time_zone` (IANA name), `start_local` (`HH:MM`),
 and `end_local` (`HH:MM`), for example
 `{"enabled":true,"time_zone":"America/Chicago","start_local":"22:00","end_local":"07:00"}`.
@@ -311,7 +312,11 @@ anchor (`worker`, `source-worker`, `ai-worker`, `document-worker`, and
 `scheduler`), defaulting omitted variables to an empty string (`""`) so every
 outbox dispatcher and worker claimer shares the same policy.
 Unset, empty (`""`), or `{"enabled":false}` keeps immediate dispatch; during an
-active `MJOBS_DOCUMENT_WORKER_QUIET_HOURS` window `PREPARE`,
+active `MJOBS_BROWSER_COLLECTION_QUIET_HOURS` window configured scheduled browser
+discovery and queued `BROWSER_COLLECTION_DIAGNOSTIC` reruns remain `QUEUED` without
+spending an attempt or lease. A diagnostic rerun revalidates its parent and source
+when claimed after the window; manual `DISCOVER` and interactive `MANUAL_AUTH` stay
+eligible. During an active `MJOBS_DOCUMENT_WORKER_QUIET_HOURS` window `PREPARE`,
 `RESUME_EXTRACT_QUEUED`, and `UPLOADED_RESUME_COMPARE_QUEUED` remain `QUEUED`
 until the window ends, while during an active
 `MJOBS_APPLICATION_BROWSER_QUIET_HOURS` window Chromium-backed

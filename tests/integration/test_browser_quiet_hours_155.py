@@ -10,7 +10,12 @@ from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.discovery.browser_diagnostic import (
+    bind_browser_collection_admission,
+    queue_browser_collection_diagnostic,
+)
 from services.discovery.sources.collect import configure_source
+from services.discovery.sources.registry import DEFAULT_SOURCE_ADAPTER_REGISTRY
 from workers.browser_quiet_hours import (
     APPLICATION_BROWSER_CONFIG_ENV,
     CONFIG_ENV,
@@ -76,6 +81,103 @@ class BrowserQuietHours155Tests(unittest.TestCase):
             return dict(connection.execute(select(m.operations).where(
                 m.operations.c.id == operation_id,
             )).mappings().one())
+
+    def _authorized_browser_diagnostic(self, task_key):
+        """Build a terminal parent with the real source admission binding, then queue a child."""
+        with self.store.engine.connect() as connection:
+            profile = dict(connection.execute(select(
+                m.profiles.c.id, m.profiles.c.version,
+            ).where(m.profiles.c.id == "fixture")).mappings().one())
+            source = dict(connection.execute(select(m.job_sources).where(
+                m.job_sources.c.id == self.browser_source_id,
+            )).mappings().one())
+        collection_contract = {
+            "expected_count": 0,
+            "tail_key": "id",
+            "expected_tail": None,
+            "required_item_fields": ["id"],
+        }
+        binding = bind_browser_collection_admission(
+            profile=profile,
+            source=source,
+            max_pages=1,
+            collection_contract=collection_contract,
+            search_profile=None,
+            source_registry=DEFAULT_SOURCE_ADAPTER_REGISTRY,
+        )
+        self.assertIsNotNone(binding)
+        parent_id = enqueue_operation(
+            self.store,
+            "DISCOVER",
+            "fixture",
+            {
+                "source_id": self.browser_source_id,
+                "profile_version": profile["version"],
+                "max_pages": 1,
+                "collection_contract": collection_contract,
+                "browser_admission_binding": binding,
+            },
+            task_key=task_key,
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == parent_id,
+            ).values(state="COMPLETED", attempt_count=1, completed_at="2026-12-13T21:00:00+00:00"))
+        child = queue_browser_collection_diagnostic(
+            self.store,
+            profile_id="fixture",
+            parent_operation_id=parent_id,
+            source_registry=DEFAULT_SOURCE_ADAPTER_REGISTRY,
+        )
+        return parent_id, child["operation_id"]
+
+    def test_queued_diagnostic_obeys_browser_quiet_hours_and_revalidates_after_window(self):
+        parent_id, diagnostic_id = self._authorized_browser_diagnostic("quiet-diagnostic-parent")
+        stale_parent_id, stale_diagnostic_id = self._authorized_browser_diagnostic(
+            "quiet-stale-diagnostic-parent",
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == stale_parent_id,
+            ).values(attempt_count=2))
+
+        with patch.dict(os.environ, {CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+            with self.store.engine.connect() as connection:
+                pending = {row["id"] for row in _pending_operations(connection)}
+            self.assertNotIn(diagnostic_id, pending)
+            self.assertNotIn(stale_diagnostic_id, pending)
+            self.assertIsNone(claim(self.store, diagnostic_id))
+            self.assertIsNone(claim(self.store, stale_diagnostic_id))
+            for operation_id in (diagnostic_id, stale_diagnostic_id):
+                row = self.operation(operation_id)
+                self.assertEqual(row["state"], "QUEUED")
+                self.assertEqual(row["attempt_count"], 0)
+                self.assertIsNone(row["lease_expires_at"])
+                self.assertIsNone(row["next_attempt_at"])
+
+        with patch.dict(os.environ, {CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_END):
+            with self.store.engine.connect() as connection:
+                pending = {row["id"] for row in _pending_operations(connection)}
+            self.assertIn(diagnostic_id, pending)
+            self.assertIn(stale_diagnostic_id, pending)
+            self.assertIsNone(claim(self.store, stale_diagnostic_id))
+            self.assertEqual(self.operation(stale_diagnostic_id)["state"], "BLOCKED")
+            self.assertEqual(
+                self.operation(stale_diagnostic_id)["error"],
+                "BROWSER_DIAGNOSTIC_PARENT_ATTEMPT_MISMATCH",
+            )
+            with self.store.engine.connect() as connection:
+                refusal_audit = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == stale_diagnostic_id,
+                    m.audit.c.action == "BROWSER_COLLECTION_DIAGNOSTIC_REFUSED",
+                )).scalar_one()
+            self.assertEqual(refusal_audit["reason"], "BROWSER_DIAGNOSTIC_PARENT_ATTEMPT_MISMATCH")
+            claimed = claim(self.store, diagnostic_id)
+            self.assertEqual(claimed["id"], diagnostic_id)
+            self.assertEqual(claimed["attempt_count"], 1)
+            self.assertEqual(claimed["params"]["parent_operation_id"], parent_id)
 
     def test_scheduled_browser_markers_stay_queued_and_resume_after_restart(self):
         source_policy_id = self.enqueue(
