@@ -34,6 +34,43 @@ AGGREGATOR_BOOTSTRAP_OPERATION_MARKER = 'AGGREGATOR_BOOTSTRAP_PENDING_V1'
 FIXTURE_AGGREGATOR_BOOTSTRAP = 'fixture-aggregator-bootstrap-v1'
 AGGREGATOR_BOOTSTRAP_HINT_SCHEMA = 'AGGREGATOR_BOOTSTRAP_HINT_V1'
 AGGREGATOR_NATIVE_BOOTSTRAP_SCHEMA = 'AGGREGATOR_NATIVE_BOOTSTRAP_V1'
+_INTERNAL_ATS_HINT_TOKEN = object()
+_GREENHOUSE_HINT_HOSTS = {'boards.greenhouse.io', 'job-boards.greenhouse.io'}
+_GREENHOUSE_HINT_PATH_RE = re.compile(r'/([A-Za-z0-9][A-Za-z0-9_-]{0,79})(?:/jobs/[0-9]+)?/?')
+
+
+def _validate_blocked_ats_hint(hint):
+    if not isinstance(hint, dict):
+        raise ValueError('DISCOVERY_TRIGGER_INVALID')
+    if set(hint) != {'provider', 'tenant', 'host', 'candidate_url', 'verified'}:
+        raise ValueError('DISCOVERY_TRIGGER_INVALID')
+    if hint.get('provider') != 'greenhouse' or hint.get('verified') is not False:
+        raise ValueError('DISCOVERY_TRIGGER_INVALID')
+    host = hint.get('host')
+    tenant = hint.get('tenant')
+    candidate_url = hint.get('candidate_url')
+    if (not isinstance(host, str) or host not in _GREENHOUSE_HINT_HOSTS
+            or not isinstance(tenant, str)
+            or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,79}', tenant)
+            or tenant == 'embed'):
+        raise ValueError('DISCOVERY_TRIGGER_INVALID')
+    parsed = _parse_url(candidate_url)
+    if parsed is None:
+        raise ValueError('DISCOVERY_TRIGGER_INVALID')
+    value, parsed_host, port = parsed
+    if (parsed_host != host or port != 443 or value.netloc != host
+            or value.query or value.fragment):
+        raise ValueError('DISCOVERY_TRIGGER_INVALID')
+    match = _GREENHOUSE_HINT_PATH_RE.fullmatch(value.path)
+    if not match or match[1].casefold() != tenant:
+        raise ValueError('DISCOVERY_TRIGGER_INVALID')
+    return {
+        'provider': 'greenhouse',
+        'tenant': tenant,
+        'host': host,
+        'candidate_url': candidate_url,
+        'verified': False,
+    }
 
 
 def _audit(connection, request, action, **payload):
@@ -894,13 +931,34 @@ def record_discovery_requests(connection, job_ids, profile=None, *, new_company_
             parent_operation_attempt=parent_operation_attempt)
 
 
+def record_blocked_ats_discovery_request(connection, job_id, profile, *, expected_candidate_id,
+                                         blocked_ats_hint):
+    """Internal evidence path for recording a NEEDS_ORIGIN_REVIEW NEW_ATS_TENANT intent."""
+    if not profile or not expected_candidate_id:
+        raise ValueError('DISCOVERY_TRIGGER_INVALID')
+    validated = _validate_blocked_ats_hint(blocked_ats_hint)
+    return record_discovery_request(
+        connection,
+        job_id,
+        profile,
+        expected_candidate_id=expected_candidate_id,
+        _blocked_ats_hint=validated,
+        _ats_hint_token=_INTERNAL_ATS_HINT_TOKEN,
+    )
+
+
 def record_discovery_request(connection, job_id, profile=None, *, is_new_company=False,
                              expected_candidate_id=None, explicit_reason=None,
                              aggregator_bootstrap_candidate=None, parent_operation_id=None,
-                             parent_operation_attempt=None):
+                             parent_operation_attempt=None, _blocked_ats_hint=None,
+                             _ats_hint_token=None):
     """No network or separate transaction: callers commit jobs, matches and intent together."""
     if explicit_reason not in {None, 'USER_PREFERRED_COMPANY', 'USER_SAVED_COMPANY'}:
         raise ValueError('DISCOVERY_TRIGGER_INVALID')
+    if _blocked_ats_hint is not None:
+        if _ats_hint_token is not _INTERNAL_ATS_HINT_TOKEN:
+            raise ValueError('DISCOVERY_TRIGGER_INVALID')
+        _validate_blocked_ats_hint(_blocked_ats_hint)
     fixture = _fixture(connection)
     if not _personal(connection) and not fixture:
         return None
@@ -928,7 +986,8 @@ def record_discovery_request(connection, job_id, profile=None, *, is_new_company
             return None
     existing_request = connection.execute(select(m.company_discovery_requests.c.id).where(
         m.company_discovery_requests.c.id == request_id)).scalar_one_or_none()
-    if (not fixture and website and explicit_reason is None and existing_request is None
+    if (not fixture and website and explicit_reason is None and _blocked_ats_hint is None
+            and existing_request is None
             and _has_healthy_direct_source(connection, job['company_id'], website,
                                            exclude_source_id=source['id'])):
         # A distinct direct source satisfies automatic discovery. Existing
@@ -958,6 +1017,8 @@ def record_discovery_request(connection, job_id, profile=None, *, is_new_company
     reasons = ['PREVIOUSLY_UNSEEN_COMPANY'] if is_new_company else []
     if explicit_reason:
         reasons.append(explicit_reason)
+    if _blocked_ats_hint is not None:
+        reasons.append('NEW_ATS_TENANT')
     if score is not None and score >= minimum_match:
         reasons.append('MATCH_ELIGIBLE_JOB')
     if score is not None and score >= priority_match:
@@ -969,10 +1030,11 @@ def record_discovery_request(connection, job_id, profile=None, *, is_new_company
         # Reject stale caller snapshots before an upsert can create a stale
         # company-discovery intent. Recheck after the request lock as well.
         return None
-    if fixture and not aggregator_bootstrap_candidate and not _fixture_native_proof(connection, dict(company_id=job['company_id'],
+    if (fixture and not aggregator_bootstrap_candidate and _blocked_ats_hint is None
+            and not _fixture_native_proof(connection, dict(company_id=job['company_id'],
             company_source_id=source['id'], candidate_id=selected, trigger_job_id=job_id,
             profile_id=profile['id'] if profile else None,
-            profile_version=profile['version'] if profile else None)):
+            profile_version=profile['version'] if profile else None))):
         return None
     timestamp = now()
     if profile and connection.execute(select(m.company_discovery_requests.c.id).where(
@@ -1001,6 +1063,14 @@ def record_discovery_request(connection, job_id, profile=None, *, is_new_company
     # preferences or high-score reasons into its existing authority.
     if request['profile_id'] != incoming_profile_id:
         return None
+    if _blocked_ats_hint is not None and (
+            request['state'] != 'NEEDS_ORIGIN_REVIEW'
+            or request['selected_website'] is not None
+            or request['authorization'] is not None
+            or request['operation_id'] is not None
+            or request['domain_evidence'] != []):
+        # Never overwrite or downgrade reviewed, active, dismissed, or authorized intents.
+        return request_id
     if aggregator_bootstrap_manual_review and (
             request['state'] != 'NEEDS_ORIGIN_REVIEW'
             or request['selected_website'] is not None
@@ -1081,6 +1151,8 @@ def record_discovery_request(connection, job_id, profile=None, *, is_new_company
     scores = [value for value in (score, request['highest_match_score']) if value is not None]
     connection.execute(update(m.company_discovery_requests).where(m.company_discovery_requests.c.id == request_id)
         .values(reasons=request['reasons'], highest_match_score=max(scores) if scores else None, last_seen_at=timestamp))
+    if _blocked_ats_hint is not None:
+        return request_id
     if request['state'] == 'NEEDS_ORIGIN_REVIEW':
         website, evidence = _origin(connection, request['company_id'])
         if website:

@@ -362,8 +362,7 @@ class PublicCompanyClient:
                     raise PublicFetchError('RESPONSE_LENGTH_INVALID')
                 if cancellation_error:
                     raise cancellation_error[0]
-                headers = {key: value for key, value in raw_headers}
-                return httpx.Response(response.status, headers=headers, content=bytes(body), request=request)
+                return httpx.Response(response.status, headers=raw_headers, content=bytes(body), request=request)
             except PublicFetchError:
                 if cancellation_error:
                     raise cancellation_error[0]
@@ -464,6 +463,10 @@ class PublicCompanyClient:
         finally:
             self._capacity.release()
 
+    def _record_blocked_redirect(self, current, location, *, target=None, duplicate_location=False):
+        """Hook for subclasses that opt into bounded, sanitized blocked-redirect diagnostics."""
+        return None
+
     def _get(self, url):
         self._check()
         if not self.allowed(url):
@@ -488,13 +491,24 @@ class PublicCompanyClient:
                                       response_sha256=hashlib.sha256(response.content).hexdigest(),
                                       redirect_count=len(history))
                 return response
-            location = response.headers.get("location")
-            if not location:
+            locations = (
+                response.headers.get_list("location", split_commas=False)
+                if hasattr(response.headers, "get_list")
+                else ([response.headers["location"]] if "location" in response.headers else [])
+            )
+            if not locations or not any(locations):
                 raise PublicFetchError("REDIRECT_LOCATION_MISSING")
             if redirects >= MAX_REDIRECTS:
                 raise PublicFetchError("REDIRECT_LIMIT")
+            if len(locations) > 1:
+                self._record_blocked_redirect(current, None, duplicate_location=True)
+                raise PublicFetchError("REDIRECT_BLOCKED")
+            location = locations[0]
+            if not isinstance(location, str) or not location:
+                raise PublicFetchError("REDIRECT_LOCATION_MISSING")
             target = urljoin(current, location)
             if not self.allowed(target):
+                self._record_blocked_redirect(current, location, target=target)
                 raise PublicFetchError("REDIRECT_BLOCKED")
             history.append(response)
             current = target

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { fireEvent, getByRole, queryByRole, queryByText } from '@testing-library/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApplicationRouteDiscovery, safeCandidateUrl,
-  type ApplicationRouteDiscoveryResult } from './application-route-discovery';
+  type ApplicationRouteDiscoveryResult, type BlockedAtsDiscoveryReceipt } from './application-route-discovery';
 
 type Props = Parameters<typeof ApplicationRouteDiscovery>[0];
 const destinationA: ApplicationRouteDiscoveryResult = {
@@ -218,5 +218,127 @@ describe('application route discovery', () => {
     expect(button(checkLabel).disabled).toBe(true);
     await act(async () => pending.resolve(undefined));
     expect(snapshot().saved).toBe(true);
+  });
+
+  it('offers blocked-ATS discovery only after a blocked check and validates typed receipts', async () => {
+    const blockedResult: ApplicationRouteDiscoveryResult = {
+      source_route_id: destinationA.source_route_id,
+      status: 'BLOCKED',
+    };
+    const pending = deferred<BlockedAtsDiscoveryReceipt>();
+    const onDiscoverBlockedAts = vi.fn(() => pending.promise);
+    const discoverLabel = 'Request ATS discovery review';
+
+    // Without onDiscoverBlockedAts (e.g., stale/missing profile version), no button is offered.
+    await render(props({onCheck: vi.fn(async () => blockedResult)}));
+    await click(checkLabel);
+    expect(queryByRole(container, 'button', {name: discoverLabel})).toBeNull();
+
+    // With onDiscoverBlockedAts, button appears only on BLOCKED and prevents duplicate clicks.
+    await render(props({
+      profileId: 'prof-1',
+      jobId: 'job-1',
+      onCheck: vi.fn(async () => blockedResult),
+      onDiscoverBlockedAts,
+    }));
+    await click(checkLabel);
+    const discoverBtn = button(discoverLabel);
+    await act(async () => { fireEvent.click(discoverBtn); fireEvent.click(discoverBtn); });
+    expect(onDiscoverBlockedAts).toHaveBeenCalledTimes(1);
+    expect(button('Requesting ATS discovery review…').disabled).toBe(true);
+
+    await act(async () => pending.resolve({
+      profile_id: 'prof-1',
+      job_id: 'job-1',
+      route_id: destinationA.source_route_id,
+      status: 'BLOCKED',
+      ats_hint: {
+        provider: 'greenhouse',
+        tenant: 'newco',
+        verified: false,
+      },
+      discovery_request: {
+        id: 'req-1',
+        state: 'NEEDS_ORIGIN_REVIEW',
+        status: 'NEEDS_ORIGIN_REVIEW',
+        revision: 1,
+        reasons: ['NEW_ATS_TENANT'],
+      },
+    }));
+    expect(container.textContent).toContain('ATS discovery review requested');
+    expect(container.textContent).toContain('still requires origin review');
+    expect(container.textContent).toContain('newco');
+    expect(container.textContent).not.toContain('NEEDS_ORIGIN_REVIEW');
+    expect(queryByRole(container, 'link')).toBeNull();
+  });
+
+  it('rejects foreign or incoherent blocked-ATS receipts and handles unavailable/existing statuses', async () => {
+    const blockedResult: ApplicationRouteDiscoveryResult = {
+      source_route_id: destinationA.source_route_id,
+      status: 'BLOCKED',
+    };
+    const discoverLabel = 'Request ATS discovery review';
+    const onDiscoverBlockedAts = vi.fn<NonNullable<Props['onDiscoverBlockedAts']>>()
+      .mockResolvedValueOnce({
+        profile_id: 'foreign-profile',
+        job_id: 'job-1',
+        route_id: destinationA.source_route_id,
+        status: 'BLOCKED',
+        discovery_request: null,
+      })
+      .mockResolvedValueOnce({
+        profile_id: 'prof-1',
+        job_id: 'job-1',
+        route_id: destinationA.source_route_id,
+        status: 'BLOCKED',
+        discovery_request: {
+          id: 'req-1',
+          state: 'NEEDS_ORIGIN_REVIEW',
+          status: 'NEEDS_ORIGIN_REVIEW',
+          revision: 1,
+          reasons: ['NEW_ATS_TENANT'],
+        },
+      })
+      .mockResolvedValueOnce({
+        profile_id: 'prof-1',
+        job_id: 'job-1',
+        route_id: destinationA.source_route_id,
+        status: 'BLOCKED',
+        discovery_request: {
+          id: 'req-1',
+          state: 'DISMISSED',
+          status: 'DISMISSED',
+          revision: 2,
+          reasons: ['USER_SAVED_COMPANY'],
+        },
+      })
+      .mockResolvedValueOnce({
+        profile_id: 'prof-1',
+        job_id: 'job-1',
+        route_id: destinationA.source_route_id,
+        status: 'BLOCKED',
+        discovery_request: null,
+      });
+
+    await render(props({
+      profileId: 'prof-1',
+      jobId: 'job-1',
+      onCheck: vi.fn(async () => blockedResult),
+      onDiscoverBlockedAts,
+    }));
+    await click(checkLabel);
+    await click(discoverLabel);
+    expect(getByRole(container, 'alert').textContent).toContain('ATS discovery review could not be requested.');
+
+    // NEEDS_ORIGIN_REVIEW without validated ats_hint is incoherent and rejected.
+    await click(discoverLabel);
+    expect(getByRole(container, 'alert').textContent).toContain('ATS discovery review could not be requested.');
+
+    await click(discoverLabel);
+    expect(container.textContent).toContain('An existing discovery review is already recorded.');
+    expect(container.textContent).not.toContain('DISMISSED');
+
+    await click(discoverLabel);
+    expect(container.textContent).toContain('ATS discovery review is unavailable for this route.');
   });
 });

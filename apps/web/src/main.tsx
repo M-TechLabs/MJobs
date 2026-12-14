@@ -130,7 +130,7 @@ import {
   profileDraftFingerprint,
   type FactRejections,
 } from './career-fact-rejection';
-import { ApplicationRouteDiscovery, type ApplicationRouteDiscoveryResult } from './application-route-discovery';
+import { ApplicationRouteDiscovery, type ApplicationRouteDiscoveryResult, type BlockedAtsDiscoveryReceipt } from './application-route-discovery';
 import { ApplicationMultipageWorkspace, type ApplicationMultipagePage } from './application-multipage-workspace';
 import { DynamicApplicationFormConnected } from './dynamic-application-form-connected';
 import { MatchingExplanationWorkflow } from './matching-explanation-workflow';
@@ -2568,9 +2568,23 @@ function App() {
           })}>{(detail.routes||[]).some(route=>route.id===selectedApplicationRouteId&&route.preferred_by_profile)?'Clear employer route preference':'Prefer this route for this employer'}</button>
           </>}
           {(detail.routes||[]).filter(route=>route.authority==='AGGREGATOR').map(route=><ApplicationRouteDiscovery
-            key={`${detail.id}:${route.id}`} routeId={route.id} routeLabel={`${route.provider} · ${route.tenant||'tenant unknown'}`}
+            key={`${detail.id}:${route.id}:${profileId||''}:${editor.version||''}`} routeId={route.id} routeLabel={`${route.provider} · ${route.tenant||'tenant unknown'}`}
+            profileId={profileId||undefined} jobId={detail.id}
             disabled={!!busy} onCheck={routeId=>api<ApplicationRouteDiscoveryResult>(
               `/jobs/${encodeURIComponent(detail.id)}/routes/${encodeURIComponent(routeId)}/resolve`, {method:'POST'})}
+            onDiscoverBlockedAts={profileId&&editor.id===profileId&&editor.version?async routeId=>{
+              const selectedProfile=profileId, selectedVersion=editor.version!, selectedJobId=detail.id, sequence=detailSequence.current;
+              const isCurrent=()=>selectedProfile===profileRef.current&&sequence===detailSequence.current;
+              if(!isCurrent())throw new Error('STALE_SCOPE');
+              const receipt=await api<BlockedAtsDiscoveryReceipt>(
+                `/profiles/${encodeURIComponent(selectedProfile)}/jobs/${encodeURIComponent(selectedJobId)}/routes/${encodeURIComponent(routeId)}/discover-blocked-ats`,
+                {method:'POST', body:JSON.stringify({expected_profile_version:selectedVersion})},
+              );
+              if(!isCurrent()||receipt.profile_id!==selectedProfile||receipt.job_id!==selectedJobId||receipt.route_id!==routeId){
+                throw new Error('STALE_OR_FOREIGN_RECEIPT');
+              }
+              return receipt;
+            }:undefined}
             onSaveDestination={async routeId=>{
               const selectedProfile=profileId, selectedJobId=detail.id, sequence=detailSequence.current;
               const isCurrent=()=>selectedProfile===profileRef.current&&sequence===detailSequence.current;
