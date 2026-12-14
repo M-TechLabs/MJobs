@@ -69,7 +69,8 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
             with store.engine.begin() as connection:
                 connection.execute(update(m.routes).where(
                     m.routes.c.id == application["route_id"],
-                ).values(provider="greenhouse", tenant="example", url=GREENHOUSE_URL))
+                ).values(provider="greenhouse", tenant="example", requisition="1234567",
+                         url=GREENHOUSE_URL))
                 connection.execute(update(m.applications).where(
                     m.applications.c.id == application_id,
                 ).values(target="REAL"))
@@ -114,6 +115,9 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                 rehearsal_review_posts = []
                 mock_run_submissions = []
                 rehearsal_gets = []
+                capability_path = (
+                    f"/profiles/fixture/applications/{application_id}/form-review-capabilities"
+                )
                 with sync_playwright() as playwright, ExitStack() as cleanup:
                     browser = playwright.chromium.launch(headless=True)
                     cleanup.callback(browser.close)
@@ -156,7 +160,7 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                                 response.request.method == "PUT"
                                 and urlsplit(response.url).path == "/profiles") as saved_profile:
                             page.get_by_role("button", name="Save profile", exact=True).click()
-                        self.assertEqual(saved_profile.value.status, 200, saved_profile.value.text())
+                        self.assertEqual(saved_profile.value.status, 200)
                         page.reload(wait_until="domcontentloaded")
                         navigate_to_tab(page, "Profile")
                         expect(page.get_by_label(
@@ -168,7 +172,20 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                         "button", name=job["title"], exact=False,
                     )
                     expect(card).to_be_visible()
-                    card.click()
+                    with page.expect_response(lambda response:
+                            response.request.method == "GET"
+                            and urlsplit(response.url).path == capability_path) as capability_readback:
+                        card.click()
+                    self.assertEqual(capability_readback.value.status, 200)
+                    self.assertEqual(capability_readback.value.json(), {
+                        "schema_version": 1,
+                        "profile_id": "fixture",
+                        "application_id": application_id,
+                        "provider": "greenhouse",
+                        "review_supported": True,
+                        "read_only": True,
+                        "submission_supported": False,
+                    })
 
                     rehearsal = page.get_by_role("region", name="Local application rehearsal", exact=True)
                     if enabled:
@@ -189,7 +206,7 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                             rehearsal.get_by_role(
                                 "button", name="Prepare local rehearsal", exact=True,
                             ).click()
-                        self.assertEqual(prepared_local.value.status, 200, prepared_local.value.text())
+                        self.assertEqual(prepared_local.value.status, 200)
                         self.assertEqual(len(rehearsal_gets), 1)
                         self.assertEqual(rehearsal_review_posts, [])
                         expect(rehearsal).to_contain_text("External submission is disabled")
@@ -210,7 +227,7 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                                 response.request.method == "POST"
                                 and response.url.endswith("/rehearsal/reviews")) as saved_review:
                             record.click()
-                        self.assertEqual(saved_review.value.status, 200, saved_review.value.text())
+                        self.assertEqual(saved_review.value.status, 200)
                         expect(rehearsal).to_contain_text("Review receipt recorded locally")
                         self.assertEqual(len(rehearsal_review_posts), 1)
 
@@ -243,7 +260,7 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                             rehearsal.get_by_role(
                                 "button", name="Prepare local rehearsal", exact=True,
                             ).click()
-                        self.assertEqual(reloaded_preview.value.status, 200, reloaded_preview.value.text())
+                        self.assertEqual(reloaded_preview.value.status, 200)
                         expect(rehearsal).to_contain_text("Review receipt recorded locally")
                         expect(rehearsal.get_by_label(
                             "I have reviewed these rehearsal values locally", exact=True,
