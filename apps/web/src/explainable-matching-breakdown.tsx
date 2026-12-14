@@ -109,7 +109,7 @@ export const ExplainableMatchingBreakdown: React.FC<ExplainableMatchingBreakdown
             Explainable Match Breakdown
           </h3>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Line-item factor attribution showing positive bonuses, missing preferred deductions and explicit unknowns.
+            Line-item factor attribution showing signed persisted contributions and explicit unknowns.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -140,7 +140,7 @@ export const ExplainableMatchingBreakdown: React.FC<ExplainableMatchingBreakdown
             {/* Positive Factors */}
             <div>
               <div className="mb-2 flex items-center justify-between text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                <span>POSITIVE MATCH FACTORS ({positiveFactors.length})</span>
+                <span>POSITIVE SIGNED CONTRIBUTIONS ({positiveFactors.length})</span>
                 <span>+{formatPoints(positiveFactors.reduce((sum, f) => sum + f.points, 0))} pts</span>
               </div>
               <div className="space-y-1.5" data-testid="positive-factors-list">
@@ -170,9 +170,16 @@ export const ExplainableMatchingBreakdown: React.FC<ExplainableMatchingBreakdown
             {negativeFactors.length > 0 && (
               <div>
                 <div className="mb-2 flex items-center justify-between text-xs font-semibold text-rose-700 dark:text-rose-400">
-                  <span>MISSING PREFERRED &amp; DEDUCTIONS ({negativeFactors.length})</span>
+                  <span>NEGATIVE SIGNED CONTRIBUTIONS ({negativeFactors.length})</span>
                   <span>-{formatPoints(negativeFactors.reduce((sum, f) => sum + Math.abs(f.points), 0))} pts</span>
                 </div>
+                <p
+                  data-testid="negative-contribution-note"
+                  className="mb-1.5 text-[10px] text-slate-500 dark:text-slate-400"
+                >
+                  Negative rows require an explicitly persisted negative signed value; the standard
+                  scoring producer emits nonnegative contributions.
+                </p>
                 <div className="space-y-1.5" data-testid="negative-factors-list">
                   {negativeFactors.map((factor, idx) => (
                     <div
