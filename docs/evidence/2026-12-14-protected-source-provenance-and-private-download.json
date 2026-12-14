@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-12-14T07:22:38Z",
+  "protected_snapshot": "e5142134cc6715a88e8c6a01db746f5b850583cc",
+  "scopes": {
+    "MJ-REQ-060": {
+      "issue": 61,
+      "pr": 1491,
+      "protected_merge": "57d9e2156f97c5fb9b064b31bb5271bf845f718a",
+      "accepted_scope": "The normal supplied-homepage worker persists a candidate-only observation. Only the associated workspace profile can read it after reopen, and the verified-domain resolver does not acquire it.",
+      "remaining": "Ordinary configured search, public metadata and other source-bound evidence tiers are not produced by this path.",
+      "tests": 58,
+      "subtests": 60,
+      "skips": 0,
+      "junit_sha256": "FF314B670FBA41D90C5C839ED80F3ABA1D2FEFDA8EB79E6C15FF47AE54968BFD",
+      "result": "PARTIAL"
+    },
+    "MJ-REQ-064": {
+      "issue": 65,
+      "pr": 1492,
+      "protected_merge": "9589ef52bebdf5a5557f17c096739e04c961e0c8",
+      "accepted_scope": "Captured HTML signatures and resource hints corroborate ATS detection. Synthetic flywheel controls preserve a supported advertised feed and the handoff of exact native tenant evidence.",
+      "remaining": "A trusted normal producer for dynamically observed public request evidence remains absent. The native handoff test substitutes fixture enrollment.",
+      "tests": 61,
+      "subtests": 10,
+      "skips": 0,
+      "junit_sha256": "9301E49F41B16D8A390A99C06D31823BF8B522CF5A6FAD4DE1C9D51931B0443E",
+      "result": "PARTIAL"
+    },
+    "MJ-REQ-079": {
+      "issue": 80,
+      "pr": 1495,
+      "protected_merge": "226b5d22dfb5c1f37987a6ded34ff6363fac6467",
+      "accepted_scope": "Confirmed ATS board source provenance binds the reviewed request, operation, revision, origin candidate, source and owning profile, with saved readback after reopen.",
+      "remaining": "The remaining acquisition families and disposable PostgreSQL verification were not established.",
+      "tests": 53,
+      "subtests": 5,
+      "skips": 4,
+      "junit_sha256": "855D6A0BB57EBDF2B70C43D164354089ABBE79E1DCBE53057286E703BE4DA602",
+      "result": "PARTIAL"
+    },
+    "MJ-REQ-171": {
+      "issue": 172,
+      "pr": 1497,
+      "protected_merge": "c2f7f44a26af79df40b25a3231911ac9c7d98782",
+      "accepted_scope": "Windows answer-export TXT downloads return the same bounded private bytes checked by the handle policy, hash and avoid-list validation. Profile refusal and storage refusal remain scoped, and the full snapshot retains its attachment metadata.",
+      "remaining": "The POSIX-only cases, broader document and session protection and post-close browser profile readmission remain outside this proof.",
+      "tests": 12,
+      "subtests": 3,
+      "skips": 6,
+      "junit_sha256": "B86803FD4EB80BED5EBA7A54B762734CE66565F4231C28211146D644348605E1",
+      "result": "PARTIAL"
+    },
+    "MJ-REQ-234": {
+      "issue": 235,
+      "pr": 1498,
+      "protected_merge": "e5142134cc6715a88e8c6a01db746f5b850583cc",
+      "accepted_scope": "Remotive uses the shared bounded source HTTP request helper while preserving one request, request deadlines, cancellation, redirect rejection, body bounds, and existing durable rate and retry behavior.",
+      "remaining": "Broader adopters, conditional caching, and external provider behavior remain outside this scoped local proof.",
+      "tests": 26,
+      "subtests": 4,
+      "skips": 0,
+      "junit_sha256": "F632792686129177C4AD38783ED939DD72904177DAA4DC040D58B83885DC2775",
+      "result": "PARTIAL"
+    }
+  }
+}
