@@ -53,6 +53,8 @@ from services.documents.answers import (
 )
 from services.dedupe.reviews import list_duplicate_reviews, record_review_decision
 from services.dedupe.routes import (load_job_routes, list_route_choices, plan_application_routes,
+                                    project_route_canonical_ats_identity,
+                                    project_route_plan_canonical_ats_identity,
                                     qualify_route_authority, route_authority, save_verified_redirect_destination,
                                     source_provenance_inventory)
 from services.dedupe.route_redirects import resolve_aggregator_redirect
@@ -2308,7 +2310,10 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         plan = plan_application_routes(routes, "ALL_DISTINCT")
         with store.engine.connect() as connection:
             postings = [dict(row) for row in connection.execute(select(m.postings).where(m.postings.c.job_id == job_id).order_by(m.postings.c.id)).mappings()]
-        return {**plan, "source_records": source_provenance_inventory(postings)}
+        return {
+            **project_route_plan_canonical_ats_identity(plan),
+            "source_records": source_provenance_inventory(postings),
+        }
 
     @app.put("/profiles/{profile_id}/companies/{company_id}/preferred-application-route")
     def preferred_application_route(profile_id: str, company_id: str,
@@ -2437,6 +2442,10 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if profile_id:
             from services.tracking.jobs import read_job_tracking
             result["tracking"] = read_job_tracking(store, profile_id, job_id)
+        result["routes"] = [
+            project_route_canonical_ats_identity(route)
+            for route in result["routes"]
+        ]
         return result
 
     class ResumeAlignmentPreviewInput(BaseModel):
