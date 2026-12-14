@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -49,6 +50,10 @@ def _company_feed_source_ids(connection, job_id: str, *, lock_postings=False) ->
 _ORPHAN_MANIFEST = ".reviewed-cover-letter.json"
 
 
+def _is_reparse(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
 def _has_reparse_component(path: Path) -> bool:
     """Return true when a configured path crosses a filesystem alias."""
     try:
@@ -56,12 +61,30 @@ def _has_reparse_component(path: Path) -> bool:
         current = Path(absolute.anchor)
         for part in absolute.parts[1:]:
             current = current / part
-            if (current.is_symlink()
-                    or (hasattr(current, "is_junction") and current.is_junction())):
+            if _is_reparse(current):
                 return True
         return False
     except (OSError, RuntimeError, ValueError):
         return True
+
+
+def _safe_rmtree(path: Path, *, boundary_root: Path, ignore_errors: bool = False) -> None:
+    """Remove a directory only while it remains unaliased inside boundary_root."""
+    try:
+        if _has_reparse_component(path):
+            raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+        resolved = path.resolve(strict=False)
+        if not resolved.is_relative_to(boundary_root):
+            raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+    except ReviewedCoverLetterError:
+        if ignore_errors:
+            return
+        raise
+    except (OSError, RuntimeError, ValueError):
+        if ignore_errors:
+            return
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID") from None
+    shutil.rmtree(path, ignore_errors=ignore_errors)
 
 
 def _saved_artifact_path(application_root: Path, relative: object) -> Path:
@@ -272,19 +295,39 @@ def _write_orphan_manifest(staging: Path, record: dict) -> None:
     )
 
 
-def _reconcile_matching_orphan(destination: Path, record: dict, paragraphs: list[str]) -> dict:
+def _reconcile_matching_orphan(
+    destination: Path,
+    record: dict,
+    paragraphs: list[str],
+    *,
+    configured_application_root: Path | None = None,
+    relative: str | None = None,
+) -> dict:
     try:
-        if destination.is_symlink() or not destination.is_dir():
+        if (_has_reparse_component(destination)
+                or _is_reparse(destination)
+                or not destination.is_dir()):
             raise ValueError("review directory is unavailable")
         expected_names = {
-            *(Path(relative).name for relative in record["files"].values()),
+            *(Path(relative_path).name for relative_path in record["files"].values()),
             _ORPHAN_MANIFEST,
         }
         children = list(destination.iterdir())
         if ({child.name for child in children} != expected_names
-                or any(child.is_symlink() or not child.is_file() for child in children)):
+                or any(_is_reparse(child) or not child.is_file() for child in children)):
             raise ValueError("review directory contents differ")
-        manifest = json.loads((destination / _ORPHAN_MANIFEST).read_text(encoding="utf-8"))
+        windows_reader = (
+            _uses_windows_confined_reader()
+            and configured_application_root is not None
+            and relative is not None
+        )
+        if windows_reader:
+            manifest_bytes = _read_confined_artifact_windows(
+                configured_application_root, f"{relative}/{_ORPHAN_MANIFEST}",
+            )
+            manifest = json.loads(manifest_bytes.decode("utf-8"))
+        else:
+            manifest = json.loads((destination / _ORPHAN_MANIFEST).read_text(encoding="utf-8"))
         context = record["generation_context"]
         expected = {
             "schema_version": 1,
@@ -306,14 +349,32 @@ def _reconcile_matching_orphan(destination: Path, record: dict, paragraphs: list
             extension: destination / Path(record["files"][extension]).name
             for extension in ("docx", "pdf", "txt")
         }
+        data_by_ext: dict[str, bytes] = {}
         for extension, path in paths.items():
             expected_hash = manifest["sha256"].get(extension)
+            if windows_reader:
+                data = _read_confined_artifact_windows(
+                    configured_application_root, record["files"][extension],
+                )
+            else:
+                data = path.read_bytes()
             if (not isinstance(expected_hash, str) or len(expected_hash) != 64
-                    or hashlib.sha256(path.read_bytes()).hexdigest() != expected_hash):
+                    or hashlib.sha256(data).hexdigest() != expected_hash):
                 raise ValueError("review artifact hash differs")
-        if paths["txt"].read_text(encoding="utf-8") != "\n".join(paragraphs) + "\n":
+            data_by_ext[extension] = data
+        txt_content = (
+            data_by_ext["txt"].decode("utf-8")
+            if windows_reader
+            else paths["txt"].read_text(encoding="utf-8")
+        )
+        if txt_content != "\n".join(paragraphs) + "\n":
             raise ValueError("review text differs")
-        if [paragraph.text for paragraph in Document(paths["docx"]).paragraphs] != paragraphs:
+        docx_source = (
+            io.BytesIO(data_by_ext["docx"])
+            if windows_reader
+            else paths["docx"]
+        )
+        if [paragraph.text for paragraph in Document(docx_source).paragraphs] != paragraphs:
             raise ValueError("review document differs")
         validate_generated_outputs(paths)
         return {**record, "sha256": dict(manifest["sha256"])}
@@ -397,6 +458,8 @@ def materialize_reviewed_preview(
             or not destination.is_relative_to(application_root)):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
     staging = destination.with_name(f".{destination.name}.staging-{uuid4().hex}")
+    if _has_reparse_component(staging):
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
     staging.mkdir(parents=True, exist_ok=False)
     published = False
     try:
@@ -502,10 +565,19 @@ def materialize_reviewed_preview(
                         or saved_context.get("reviewed_preview_sha256") != preview_sha256):
                     raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_VERSION_CONFLICT")
                 _validate_saved_artifacts(output_dir, application_id, saved)
-                shutil.rmtree(staging)
+                _safe_rmtree(staging, boundary_root=application_root)
                 return _result(saved, replayed=True)
-            if destination.exists() or destination.is_symlink():
-                record = _reconcile_matching_orphan(destination, record, paragraphs)
+            if (_has_reparse_component(configured_destination)
+                    or _has_reparse_component(staging)):
+                raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+            if destination.exists() or _is_reparse(destination):
+                record = _reconcile_matching_orphan(
+                    destination,
+                    record,
+                    paragraphs,
+                    configured_application_root=configured_application_root.absolute(),
+                    relative=relative,
+                )
             else:
                 publish_directory(staging, destination)
                 published = True
@@ -513,10 +585,10 @@ def materialize_reviewed_preview(
         return _result(record, replayed=False)
     except Exception:
         if published:
-            shutil.rmtree(destination, ignore_errors=True)
+            _safe_rmtree(destination, boundary_root=application_root, ignore_errors=True)
         raise
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        _safe_rmtree(staging, boundary_root=application_root, ignore_errors=True)
 
 
 def _result(record: dict, *, replayed: bool) -> dict:
