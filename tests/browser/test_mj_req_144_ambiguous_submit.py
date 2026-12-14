@@ -1,0 +1,149 @@
+"""MJ-REQ-144: a lost mock Submit acknowledgement never authorizes retry."""
+from pathlib import Path
+import tempfile
+import unittest
+from contextlib import contextmanager
+from unittest.mock import patch
+
+import httpx
+from sqlalchemy import select
+
+from fixtures.mock_server import fixture_server
+from packages.persistence import models as m
+from packages.persistence.store import Store
+from services.applications.confirmation_recovery import reconcile_confirmation
+from services.applications.mock_adapter import apply_mock
+from services.discovery.pipeline import discover
+from services.documents.generate import prepare
+from tests.integration.test_spine import PROFILE
+
+
+class AmbiguousSubmitTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="mjobs-mjreq-144-")
+        self.root = Path(self.temp.name)
+        self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        self.store.save_profile(dict(PROFILE))
+        self.fixture = fixture_server()
+        self.origin = self.fixture.__enter__()
+        discover(self.store, self.origin, "fixture")
+        job = next(row for row in self.store.jobs("fixture") if row["requisition"] == "B")
+        self.application_id = prepare(self.store, job["id"], "fixture", self.root)
+        self.route_id = self.store.application(self.application_id)["route_id"]
+
+    def tearDown(self):
+        self.store.engine.dispose()
+        self.fixture.__exit__(None, None, None)
+        self.temp.cleanup()
+
+    def _attempts(self, store=None):
+        store = store or self.store
+        with store.engine.connect() as connection:
+            return list(connection.execute(select(m.attempts).where(
+                m.attempts.c.application_id == self.application_id)).mappings())
+
+    def test_submit_acknowledgement_loss_is_durable_and_recovered_read_only(self):
+        from playwright.sync_api import sync_playwright
+
+        submit_requests = []
+        original_sync_playwright = sync_playwright
+
+        # Intercept only the exact synthetic Submit request. Forward its raw
+        # multipart body once to the existing fixture so it records the receipt,
+        # then drop the browser response as a connection failure.
+        @contextmanager
+        def run_with_lost_ack(*args, **kwargs):
+            with original_sync_playwright() as playwright:
+                original_launch = playwright.chromium.launch
+
+                def launch(*launch_args, **launch_kwargs):
+                    browser = original_launch(*launch_args, **launch_kwargs)
+                    original_new_context = browser.new_context
+
+                    def new_context(*context_args, **context_kwargs):
+                        context = original_new_context(*context_args, **context_kwargs)
+                        original_new_page = context.new_page
+
+                        def new_page(*page_args, **page_kwargs):
+                            page = original_new_page(*page_args, **page_kwargs)
+
+                            def lose_ack(route):
+                                request = route.request
+                                submit_requests.append(request.url)
+                                response = httpx.post(
+                                    request.url,
+                                    content=request.post_data_buffer,
+                                    headers={"content-type": request.headers["content-type"]},
+                                    timeout=5,
+                                    trust_env=False,
+                                )
+                                if response.status_code != 200:
+                                    raise AssertionError(f"fixture submit failed: {response.status_code}")
+                                route.abort("failed")
+
+                            page.route("**/ats/submit/B", lose_ack)
+                            return page
+
+                        context.new_page = new_page
+                        return context
+
+                    browser.new_context = new_context
+                    return browser
+
+                playwright.chromium.launch = launch
+                try:
+                    yield playwright
+                finally:
+                    playwright.chromium.launch = original_launch
+
+        with patch("services.applications.mock_adapter.sync_playwright", side_effect=run_with_lost_ack):
+            with self.assertRaises(Exception):
+                apply_mock(self.store, self.application_id, self.origin, self.root, submit=True)
+
+        self.assertEqual(len(submit_requests), 1)
+        self.assertTrue(submit_requests[0].endswith("/ats/submit/B"))
+        self.assertEqual(httpx.get(self.origin + "/_test/request-counts", trust_env=False).json(),
+                         {"review": 0, "submit": 1})
+
+        reopened = Store(self.store.url)
+        try:
+            saved = reopened.application(self.application_id)
+            self.assertEqual(saved["state"], "SUBMISSION_UNCONFIRMED")
+            self.assertEqual(saved["route_id"], self.route_id)
+            first_attempts = self._attempts(reopened)
+            self.assertEqual(len(first_attempts), 1)
+            first_attempt_id = first_attempts[0]["id"]
+
+            # A repeated submit request is refused without opening a browser or
+            # changing attempt identity.
+            with patch("services.applications.mock_adapter.sync_playwright",
+                       side_effect=AssertionError("blind retry started browser")):
+                repeated = apply_mock(reopened, self.application_id, self.origin,
+                                      self.root, submit=True)
+            self.assertEqual(repeated["state"], "SUBMISSION_UNCONFIRMED")
+            self.assertEqual([row["id"] for row in self._attempts(reopened)], [first_attempt_id])
+            self.assertEqual(httpx.get(self.origin + "/_test/request-counts", trust_env=False).json(),
+                             {"review": 0, "submit": 1})
+
+            # Explicit recovery performs a receipt GET only and confirms from
+            # that validated receipt, with no browser or second POST.
+            with patch("services.applications.mock_adapter.sync_playwright",
+                       side_effect=AssertionError("recovery started browser")):
+                result = reconcile_confirmation(
+                    reopened, "fixture", self.application_id, self.origin,
+                    "mjreq144-recovery", operation_mode="FIXTURE")
+            self.assertEqual(result["status"], "CONFIRMED")
+            self.assertTrue(result["provider_receipt_verified"])
+            self.assertEqual(result["provider_method"], "GET")
+            self.assertFalse(result["browser_started"])
+            self.assertFalse(result["submission_attempted"])
+            confirmed = reopened.application(self.application_id)
+            self.assertEqual(confirmed["state"], "CONFIRMED")
+            self.assertEqual(confirmed["route_id"], self.route_id)
+            self.assertEqual([row["id"] for row in self._attempts(reopened)], [first_attempt_id])
+            self.assertEqual(httpx.get(self.origin + "/_test/request-counts", trust_env=False).json(),
+                             {"review": 0, "submit": 1})
+        finally:
+            reopened.engine.dispose()
