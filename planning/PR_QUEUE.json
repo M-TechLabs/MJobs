@@ -1281,6 +1281,15 @@
             "Base weighted skill evidence is now explained; remaining original additive match dimensions are not complete.",
             "PostgreSQL, full repository suite, hosted checks and hosted review NOT_RUN_BY_POLICY; external application submission OFF."
           ]
+        },
+        {
+          "issue_number": 113,
+          "requirement_id": "MJ-REQ-112",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "Matching preserves unavailable evidence as null and distinguishes it from a measured zero. Scoring, comparison, priority, explanatory detail, learning, analytics and submission admissions retain that distinction. The SQLite migration only converts rows whose numeric zero, explicit denominator and stored percentage support the legacy no-evidence interpretation. The mounted Jobs flow keeps measured scores and their transparent explanations. Broader matching, PostgreSQL and release acceptance remain open.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-112-match-score-availability.json"
+          ]
         }
       ]
     },

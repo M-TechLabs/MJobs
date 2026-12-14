@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store
@@ -207,7 +207,7 @@ class ExplainableMatchingTests(unittest.TestCase):
             if row["id"].startswith("certification:")
         }
 
-        self.assertEqual(result["score"], 0)
+        self.assertIsNone(result["score"])
         self.assertEqual(
             {row["id"]: row["strength"] for row in captured["attributes"]["certifications"]},
             {"CCNA": "REQUIRED", "COMPTIA_SECURITY_PLUS": "PREFERRED",
@@ -254,7 +254,7 @@ class ExplainableMatchingTests(unittest.TestCase):
         self.assertEqual(required["status"], "ALIGNS")
         self.assertIn("REQUIRED", required["label"])
         self.assertEqual(required["score_effect"], "NONE")
-        self.assertEqual(result["score"], 0)
+        self.assertIsNone(result["score"])
 
         _, preferred = factor("BACHELORS_PREFERRED", [approved_bachelors])
         self.assertEqual(preferred["status"], "ALIGNS")
@@ -335,7 +335,7 @@ class ExplainableMatchingTests(unittest.TestCase):
         self.assertEqual(factor["status"], "UNKNOWN")
         self.assertIn("conflict", factor["explanation"].lower())
         self.assertEqual(factor["score_effect"], "NONE")
-        self.assertEqual(result["score"], 0)
+        self.assertIsNone(result["score"])
 
     def test_education_fit_is_durably_rescored_and_isolated_by_profile(self):
         from services.discovery.matching import recalculate
@@ -1027,7 +1027,7 @@ class ExplainableMatchingTests(unittest.TestCase):
         from services.discovery.matching import build_explanation
 
         empty_job = build_explanation({"skills": [], "attributes": {}}, self.profile)
-        self.assertEqual(empty_job["score"], 0)
+        self.assertIsNone(empty_job["score"])
         self.assertEqual(empty_job["missing"], [])
         self.assertEqual(empty_job["components"]["matched"], [])
         self.assertEqual(empty_job["components"]["detected"], [])
@@ -1035,7 +1035,7 @@ class ExplainableMatchingTests(unittest.TestCase):
         self.assertEqual(empty_job["components"]["skill_evidence_coverage"], {
             "covered_weight": 0.0,
             "possible_weight": 0.0,
-            "percentage": 0,
+            "percentage": None,
         })
         self.assertTrue(all(row["score_effect"] == "NONE" for row in empty_job["components"]["fit_factors"]))
 
@@ -1077,6 +1077,89 @@ class ExplainableMatchingTests(unittest.TestCase):
             self.assertEqual(fresh_match["score"], 0.0)
         finally:
             client.close()
+
+    def test_zero_denominator_is_unknown_after_reopen_and_not_a_measured_zero(self):
+        from fastapi.testclient import TestClient
+        from apps.api.main import create_app
+
+        unknown_job = capture_manual_job(self.store, {
+            "request_id": "zero-denominator-unknown-test",
+            "title": "General Position", "company": "Synthetic Example",
+            "description": "Role details are not available in this fixture.",
+            "reference_url": "https://jobs.example.invalid/unknown-score",
+            "profile_id": "fixture",
+        })["job"]
+        measured_zero_job = capture_manual_job(self.store, {
+            "request_id": "positive-denominator-zero-test",
+            "title": "Systems Administrator", "company": "Synthetic Example",
+            "description": "Windows Server is used in this synthetic role.",
+            "reference_url": "https://jobs.example.invalid/measured-zero",
+            "profile_id": "fixture",
+        })["job"]
+        self.assertEqual(unknown_job["skills"], [])
+        self.assertEqual(measured_zero_job["skills"], ["Windows Server"])
+        recalculate(self.store, "fixture")
+
+        unknown_id, measured_zero_id = unknown_job["id"], measured_zero_job["id"]
+        self.store.engine.dispose()
+        reopened = Store(self.store.url)
+        client = TestClient(create_app(reopened, "http://127.0.0.1:1", self.temp.name,
+                                       operation_mode="FIXTURE"))
+        try:
+            unknown = reopened.job(unknown_id, profile_id="fixture")["match"]
+            measured_zero = reopened.job(measured_zero_id, profile_id="fixture")["match"]
+            self.assertIsNotNone(unknown)
+            self.assertIsNone(unknown["score"])
+            self.assertEqual(unknown["missing"], [])
+            self.assertEqual(unknown["components"]["detected"], [])
+            self.assertEqual(unknown["components"]["requirements"], [])
+            self.assertEqual(unknown["components"]["skill_evidence_coverage"], {
+                "covered_weight": 0.0, "possible_weight": 0.0, "percentage": None,
+            })
+            self.assertIn("not qualification", unknown["components"]["limitation"].lower())
+
+            self.assertIsNotNone(measured_zero)
+            self.assertEqual(measured_zero["score"], 0.0)
+            self.assertEqual(measured_zero["components"]["skill_evidence_coverage"], {
+                "covered_weight": 0.0, "possible_weight": 0.25, "percentage": 0.0,
+            })
+
+            unknown_detail = client.get(f"/jobs/{unknown_id}?profile_id=fixture")
+            self.assertEqual(unknown_detail.status_code, 200, unknown_detail.text)
+            self.assertIsNone(unknown_detail.json()["match"]["score"])
+            self.assertEqual(
+                unknown_detail.json()["match"]["components"]["skill_evidence_coverage"]["percentage"],
+                None,
+            )
+            measured_zero_detail = client.get(f"/jobs/{measured_zero_id}?profile_id=fixture")
+            self.assertEqual(measured_zero_detail.status_code, 200, measured_zero_detail.text)
+            self.assertEqual(measured_zero_detail.json()["match"]["score"], 0.0)
+
+            all_jobs = client.get("/jobs", params={"profile_id": "fixture"})
+            self.assertEqual(all_jobs.status_code, 200, all_jobs.text)
+            by_id = {row["id"]: row for row in all_jobs.json()["jobs"]}
+            self.assertIsNone(by_id[unknown_id]["match_score"])
+            self.assertEqual(by_id[measured_zero_id]["match_score"], 0.0)
+
+            scored_only = client.get("/jobs", params={
+                "profile_id": "fixture", "min_match_score": 0,
+            })
+            self.assertEqual(scored_only.status_code, 200, scored_only.text)
+            scored_ids = {row["id"] for row in scored_only.json()["jobs"]}
+            self.assertNotIn(unknown_id, scored_ids)
+            self.assertIn(measured_zero_id, scored_ids)
+
+            with reopened.engine.connect() as connection:
+                audit_rows = list(connection.execute(select(
+                    m.audit.c.action, m.audit.c.payload,
+                ).where(m.audit.c.entity_id == "fixture",
+                        m.audit.c.action == "MATCH_SCORED")).mappings())
+            scored_job_ids = {row["payload"].get("job_id") for row in audit_rows}
+            self.assertNotIn(unknown_id, scored_job_ids)
+            self.assertIn(measured_zero_id, scored_job_ids)
+        finally:
+            client.close()
+            reopened.engine.dispose()
 
     def test_zero_coverage_and_preferred_penalty_contract_against_current_explanation(self):
         from services.discovery.matching import build_explanation

@@ -31,6 +31,25 @@ class CompanySourceLearningTests(unittest.TestCase):
         self.assertEqual(result["effective_seconds"], 7200)
         self.assertIn("six months", result["reason"])
 
+    def test_unknown_scores_do_not_count_as_negative_six_month_evidence(self):
+        result = derive_schedule(
+            baseline_seconds=3600, sampled_jobs_90d=5, strong_matches_90d=0,
+            strong_matches_180d=0, successful_refreshes_180d=24,
+            history_span_days=179, unscored_jobs_180d=1,
+        )
+        self.assertEqual(result["mode"], "BASELINE")
+        self.assertEqual(result["effective_seconds"], 3600)
+        self.assertEqual(result["unscored_jobs_180d"], 1)
+
+    def test_measured_zero_scores_can_still_support_six_month_slowdown(self):
+        result = derive_schedule(
+            baseline_seconds=3600, sampled_jobs_90d=5, strong_matches_90d=0,
+            strong_matches_180d=0, successful_refreshes_180d=24,
+            history_span_days=179, unscored_jobs_180d=0,
+        )
+        self.assertEqual(result["mode"], "UNPRODUCTIVE")
+        self.assertEqual(result["effective_seconds"], 7200)
+
     def test_insufficient_history_keeps_user_configured_baseline(self):
         result = derive_schedule(
             baseline_seconds=3600,

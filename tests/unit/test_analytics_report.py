@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.tracking.applications import set_application_pipeline_status
+from services.analytics.report import _measured_match_scores
 from apps.api.analytics import create_analytics_router
 from apps.api.main import create_app
 
@@ -143,6 +144,14 @@ class AnalyticsReportTests(unittest.TestCase):
         set_application_pipeline_status(self.store, "profile-a", "application-1", "INTERVIEW", "status-1")
         set_application_pipeline_status(self.store, "profile-a", "application-2", "REJECTED", "status-2")
         set_application_pipeline_status(self.store, "profile-a", "application-3", "APPLIED", "status-3")
+
+    def test_average_match_helper_excludes_unknown_and_deduplicates_per_job(self):
+        scores = _measured_match_scores([
+            {"job_id": "job-a", "score": None},
+            {"job_id": "job-a", "score": 0},
+            {"job_id": "job-b", "score": 80},
+        ])
+        self.assertEqual(scores, [0.0, 80.0])
 
     def test_report_aggregates_profile_metrics_and_does_not_inflate_or_guess(self):
         response = self.client.get("/profiles/profile-a/analytics", params={"days": 30})

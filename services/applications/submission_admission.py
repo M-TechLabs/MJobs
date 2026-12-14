@@ -839,6 +839,8 @@ def _authorize_transaction(
             m.matches.c.profile_id == application["profile_id"],
             m.matches.c.profile_version == application["profile_version"],
         )).mappings().one())
+        if match.get("score") is None:
+            return Decision(False, ("MATCH_SCORE_UNAVAILABLE",))
         submitted = select(func.count()).select_from(
             m.applications.join(m.jobs, m.jobs.c.id == m.applications.c.job_id)
         ).where(

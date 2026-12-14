@@ -562,7 +562,10 @@ def create_application_priority_router(
         )
         match_score = match.get("score")
         if not _number(match_score):
-            _error(409, "APPLICATION_PRIORITY_STALE_CONTEXT")
+            from apps.api.matching_explanations import _has_confirmed_zero_denominator_coverage
+
+            if not _has_confirmed_zero_denominator_coverage(match, job, profile):
+                _error(409, "APPLICATION_PRIORITY_STALE_CONTEXT")
         try:
             reviewed = list_feedback_preferences(store, profile_id)["items"]
             from services.matching.company_preferences import list_company_preferences
@@ -585,7 +588,7 @@ def create_application_priority_router(
         return {
             "profile_id": profile_id,
             "job_id": job_id,
-            "match_score": float(match_score),
+            "match_score": float(match_score) if _number(match_score) else None,
             "posting_dates": posting_dates,
             **priority,
         }

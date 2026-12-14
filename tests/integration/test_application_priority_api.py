@@ -442,6 +442,84 @@ class ApplicationPriorityApiTests(unittest.TestCase):
                 self.assertEqual(factor["score"], expected_score)
                 self.assertEqual(result.json()["match_score"], 80.0)
 
+    def test_confirmed_zero_denominator_match_keeps_priority_factor_unknown(self):
+        from services.discovery.matching import build_explanation
+
+        self._set_job_signals(attributes={}, components=self._components())
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(m.jobs.c.id == "job").values(
+                skills=[], attributes={},
+            ))
+            current_job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == "job",
+            )).mappings().one())
+        current_evidence = build_explanation(current_job, self.store.profile("fixture"))
+        self.assertIsNone(current_evidence["score"])
+        self.assertEqual(current_evidence["missing"], [])
+        self.assertEqual(current_evidence["components"]["matched"], [])
+        self.assertEqual(current_evidence["components"]["skill_evidence_coverage"]["possible_weight"], 0)
+        coverage = current_evidence["components"] | {
+            "fit_factors": self._components()["fit_factors"],
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.update().where(
+                m.matches.c.job_id == "job", m.matches.c.profile_id == "fixture",
+            ).values(score=None, components=coverage, missing=current_evidence["missing"]))
+        before = self._snapshot()
+
+        response = self.client.get(self._url())
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertIsNone(body["match_score"])
+        self.assertIsInstance(body["priority_score"], float)
+        factors = {factor["key"]: factor for factor in body["factors"]}
+        self.assertEqual(factors["match"]["status"], "UNKNOWN")
+        self.assertIsNone(factors["match"]["score"])
+        self.assertEqual(factors["salary"]["status"], "KNOWN")
+        self.assertEqual(factors["salary"]["score"], 100.0)
+        self.assertIn("match", body["unknowns"])
+        self.assertEqual(self._snapshot(), before)
+
+        inconsistent = coverage | {"matched": ["PYTHON"]}
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.update().where(
+                m.matches.c.job_id == "job", m.matches.c.profile_id == "fixture",
+            ).values(components=inconsistent, missing=["PYTHON"]))
+        before_inconsistent = self._snapshot()
+        inconsistent_response = self.client.get(self._url())
+        self.assertEqual(inconsistent_response.status_code, 409, inconsistent_response.text)
+        self.assertEqual(inconsistent_response.json()["detail"]["code"], "APPLICATION_PRIORITY_STALE_CONTEXT")
+        self.assertEqual(self._snapshot(), before_inconsistent)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.update().where(
+                m.matches.c.job_id == "job", m.matches.c.profile_id == "fixture",
+            ).values(components=coverage | {"fit_factors": self._components()["fit_factors"]}, missing=[]))
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(m.jobs.c.id == "job").values(
+                skills=["PYTHON"],
+            ))
+        before_changed_evidence = self._snapshot()
+        changed_evidence = self.client.get(self._url())
+        self.assertEqual(changed_evidence.status_code, 409, changed_evidence.text)
+        self.assertEqual(changed_evidence.json()["detail"]["code"], "APPLICATION_PRIORITY_STALE_CONTEXT")
+        self.assertEqual(self._snapshot(), before_changed_evidence)
+
+        malformed = coverage | {"skill_evidence_coverage": {
+            "covered_weight": 0, "possible_weight": 1, "percentage": None,
+        }}
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.update().where(
+                m.matches.c.job_id == "job", m.matches.c.profile_id == "fixture",
+            ).values(components=malformed))
+        before_rejected = self._snapshot()
+        rejected = self.client.get(self._url())
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertEqual(rejected.json()["detail"]["code"], "APPLICATION_PRIORITY_STALE_CONTEXT")
+        self.assertEqual(self._snapshot(), before_rejected)
+
     def test_profile_job_binding_and_stale_matches_fail_closed_without_writes(self):
         self._seed_job(job_id="other-job", profile_id="other")
         self._seed_job(job_id="unmatched-job", profile_id="other")

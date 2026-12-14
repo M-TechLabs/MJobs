@@ -203,6 +203,52 @@ class MatchingExplanationsApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(self._url(profile="other")).status_code, 404)
         self.assertEqual(self.client.get(self._url(search="other-search")).status_code, 404)
 
+    def test_zero_denominator_score_is_typed_unavailable_without_masquerading_as_stale(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(
+                m.jobs.c.id == "job",
+            ).values(skills=[], attributes={}))
+            job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == "job",
+            )).mappings().one())
+        profile = self.store.profile("fixture")
+        current = build_explanation(job, profile)
+        self.assertIsNone(current["score"])
+        self.assertEqual(current["missing"], [])
+        self.assertEqual(current["components"]["matched"], [])
+        self.assertEqual(current["components"]["skill_evidence_coverage"]["possible_weight"], 0)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.update().where(
+                m.matches.c.id == "match",
+            ).values(score=None, missing=current["missing"], components=current["components"]))
+        before = self._snapshot()
+
+        response = self.client.get(self._url())
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {
+            "profile_id": "fixture", "search_profile_id": "selected-search", "job_id": "job",
+            "state": "UNAVAILABLE", "reason": "SKILL_COVERAGE_UNAVAILABLE",
+        })
+        self.assertEqual(self._snapshot(), before)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.update().where(
+                m.matches.c.id == "match",
+            ).values(score=None, components={
+                "detected": ["linux"],
+                "requirements": [{"skill": "linux"}],
+                "skill_evidence_coverage": {
+                    "covered_weight": 0.0, "possible_weight": 0.25, "percentage": 0.0,
+                },
+            }))
+        before_inconsistent = self._snapshot()
+        inconsistent = self.client.get(self._url())
+        self.assertEqual(inconsistent.status_code, 409, inconsistent.text)
+        self.assertEqual(inconsistent.json()["detail"]["code"],
+                         "MATCH_EXPLANATION_STALE_CONTEXT")
+        self.assertEqual(self._snapshot(), before_inconsistent)
+
     def test_stale_scoring_and_career_profile_versions_fail_without_writes(self):
         self._save_scoring_profile(version="version-new")
         self._replace_match_components({

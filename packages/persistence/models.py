@@ -731,7 +731,7 @@ APPLICATION_STATE_CHECK = (
 )
 matches = table("job_matches", Column("job_id", ForeignKey("canonical_jobs.id"), nullable=False),
                 Column("profile_id", ForeignKey("career_profiles.id"), nullable=False), Column("profile_version", String(64), nullable=False),
-                Column("score", Float, nullable=False), Column("missing", JSON, nullable=False), Column("components", JSON, nullable=False),
+                Column("score", Float, nullable=True), Column("missing", JSON, nullable=False), Column("components", JSON, nullable=False),
                 constraints=(CheckConstraint("score >= 0 AND score <= 100",
                                              name="ck_job_matches_score_range"),))
 Index("ix_job_matches_job_profile_version", matches.c.job_id, matches.c.profile_id,

@@ -32,6 +32,16 @@ def _timestamp(value: object) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
+def _measured_match_scores(match_rows) -> list[float]:
+    """Return one measured score per job, excluding unavailable evidence."""
+    scores_by_job = {}
+    for row in sorted(match_rows, key=lambda item: item["job_id"]):
+        score = row["score"]
+        if score is not None:
+            scores_by_job.setdefault(row["job_id"], float(score))
+    return list(scores_by_job.values())
+
+
 def _number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -229,10 +239,7 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
     manual_denominator = len(attempt_application_ids)
     manual_count = sum(row["id"] in attempt_application_ids and row["state"] in _MANUAL_STATES
                        for row in applications)
-    scores_by_job = {}
-    for row in sorted(match_rows, key=lambda item: item["job_id"]):
-        scores_by_job.setdefault(row["job_id"], float(row["score"]))
-    score_values = list(scores_by_job.values())
+    score_values = _measured_match_scores(match_rows)
     globally_attributed_jobs = set().union(*source_job_ids.values()) if source_job_ids else set()
     company_attributed_jobs = (
         set().union(*company_source_job_ids.values()) if company_source_job_ids else set()

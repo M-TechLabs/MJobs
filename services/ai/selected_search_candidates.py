@@ -41,13 +41,13 @@ def build_inputs(store, profile_id, policy, configuration, search_profile_id=Non
     unscored = 0
     from services.ai.input_freshness import job_fingerprint
     for row in rows:
+        baseline = build_explanation(row, profile)
+        components = baseline['components']
+        coverage = components['skill_evidence_coverage']
+        if coverage['possible_weight'] <= 0 or baseline['score'] is None:
+            unscored += 1
+            continue
         if criteria is None:
-            baseline = build_explanation(row, profile)
-            components = baseline['components']
-            coverage = components['skill_evidence_coverage']
-            if coverage['possible_weight'] <= 0:
-                unscored += 1
-                continue
             score = baseline['score']
             evidence[row['id']] = {
                 'basis': 'APPROVED_SKILL_COVERAGE', 'base_score': score, 'score': score,
@@ -63,7 +63,6 @@ def build_inputs(store, profile_id, policy, configuration, search_profile_id=Non
                 } for item in components['requirements']],
             }
         else:
-            baseline = build_explanation(row, profile)
             composed = compose_selected_search_match(row, {'score': baseline['score']}, criteria,
                                                      candidate_profile=profile)
             score = composed['score']

@@ -611,7 +611,7 @@ def build_explanation(job, profile):
         })
     matched = sorted(row["skill"] for row in rows if row["profile_evidence"] == "APPROVED")
     missing = sorted(row["skill"] for row in rows if row["profile_evidence"] != "APPROVED")
-    score = round(100 * weighted_covered / weighted_total, 2) if weighted_total else 0
+    score = round(100 * weighted_covered / weighted_total, 2) if weighted_total else None
     has_classified_skills = bool(required or preferred or nice_to_have)
     structured_full = all_are_required and not preferred and not nice_to_have
     method = ("structured_required_skills" if structured_full else
@@ -679,10 +679,15 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
         for job in _candidate_jobs(connection, candidate_job_ids):
             check()
             explanation = build_explanation(job, profile)
-            if scoring_criteria is not None:
+            baseline_score = explanation["score"]
+            has_numeric_baseline = (type(baseline_score) in (int, float)
+                                    and isfinite(baseline_score))
+            selected_search_unavailable = (scoring_criteria is not None
+                                           and not has_numeric_baseline)
+            if scoring_criteria is not None and has_numeric_baseline:
                 from services.matching.selected_search_scoring import compose_selected_search_match
                 composed = compose_selected_search_match(
-                    job, {"score": explanation["score"]}, scoring_criteria,
+                    job, {"score": baseline_score}, scoring_criteria,
                     candidate_profile=profile,
                 )
                 explanation["score"] = composed["score"]
@@ -697,9 +702,12 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
             ).limit(1)).first() is not None
             if not had_profile_match:
                 record_job_discovered(connection, profile_id, job["id"])
-            record_match_scored(connection, profile_id, job["id"], profile["version"])
+            score = explanation["score"]
+            if type(score) in (int, float) and isfinite(score):
+                record_match_scored(connection, profile_id, job["id"], profile["version"])
             upsert(connection, m.matches, {"id": identity(job["id"], profile_id, profile["version"]), "job_id": job["id"],
                 "profile_id": profile_id, "profile_version": profile["version"], **explanation}, replace=True)
-            job_ids.append(job['id'])
+            if not selected_search_unavailable:
+                job_ids.append(job['id'])
         record_discovery_requests(connection, job_ids, profile)
         store._audit(connection, profile_id, "MATCHES_RECALCULATED", {"profile_version": profile["version"]})

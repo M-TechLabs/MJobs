@@ -68,6 +68,13 @@ const response: MatchingExplanation = {
   ],
   state: 'UNKNOWN',
 };
+const unavailable: MatchingExplanation = {
+  profile_id: scope.profileId,
+  search_profile_id: scope.searchProfileId,
+  job_id: scope.jobId,
+  state: 'UNAVAILABLE',
+  reason: 'SKILL_COVERAGE_UNAVAILABLE',
+};
 
 type Reducer = (state: MatchingExplanationWorkflowState, event: unknown) => MatchingExplanationWorkflowState;
 let workflowState: MatchingExplanationWorkflowState | undefined;
@@ -373,5 +380,22 @@ describe('MatchingExplanationWorkflow', () => {
     expect(markup).toContain('fact:skill-17');
     expect(markup).toContain('<td>UNKNOWN</td><td>UNKNOWN</td>');
     expect(markup).not.toMatch(/\b(Submit application|Generate|Apply now)\b/);
+  });
+
+  it('shows a current unavailable score without suggesting a stale refresh', async () => {
+    const client = { load: vi.fn(async () => unavailable) } satisfies MatchingExplanationClient;
+    const refreshMatches = vi.fn(async () => undefined);
+    renderWorkflow(client, scope, refreshMatches);
+    runEffect();
+    await flushPromises();
+
+    expect(workflowState).toMatchObject({
+      state: 'unavailable', explanation: unavailable, recovery: 'NONE',
+    });
+    const markup = renderWorkflow(client, scope, refreshMatches);
+    expect(markup).toContain('This saved match is unscored because no skill evidence was detected');
+    expect(markup).not.toContain('Refresh profile matches');
+    expect(markup).not.toContain('Retry explanation');
+    expect(refreshMatches).not.toHaveBeenCalled();
   });
 });
