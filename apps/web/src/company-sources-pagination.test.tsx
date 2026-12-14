@@ -35,6 +35,7 @@ function makeSource(id: string, companyName: string, profileId: string, pinned =
 
 let container: HTMLDivElement;
 let root: Root;
+let originalScrollIntoView: typeof HTMLElement.prototype.scrollIntoView | undefined;
 let activeFetch: typeof fetch = async () => { throw new Error('Test transport is not configured.'); };
 const dispatchFetch: typeof fetch = (input, init) => activeFetch(input, init);
 
@@ -51,6 +52,8 @@ beforeEach(async () => {
   vi.stubGlobal('TextEncoder', TextEncoder);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
+  originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, writable: true, value: vi.fn() });
   localStorage.clear();
   container = document.createElement('div');
   document.body.append(container);
@@ -61,6 +64,13 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  if (originalScrollIntoView === undefined) {
+    delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  } else {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true, writable: true, value: originalScrollIntoView,
+    });
+  }
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();

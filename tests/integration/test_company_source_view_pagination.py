@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -168,6 +168,39 @@ class CompanySourceViewPaginationTests(unittest.TestCase):
             after_sources = c.execute(select(func.count()).select_from(m.company_sources)).scalar_one()
         self.assertEqual(after_audit, before_audit)
         self.assertEqual(after_sources, before_sources)
+
+        from services.audit_history import record_company_source_enrolled
+        with self.store.engine.begin() as c:
+            record_company_source_enrolled(c, "fixture", "acme-1", s_a1["id"])
+            record_company_source_enrolled(c, "fixture", "zeta", s_z["id"])
+
+        bound_audit_params = []
+
+        def capture_params(_conn, _cursor, statement, parameters, _context, _executemany):
+            if "audit" in statement and isinstance(parameters, (tuple, list)):
+                bound_audit_params.append(list(parameters))
+
+        event.listen(self.store.engine, "before_cursor_execute", capture_params)
+        try:
+            page1_resp = client.get("/company-sources/view", params={"profile_id": "fixture", "limit": 2})
+        finally:
+            event.remove(self.store.engine, "before_cursor_execute", capture_params)
+
+        self.assertEqual(page1_resp.status_code, 200)
+        page1_rows = page1_resp.json()["company_sources"]
+        self.assertTrue(any("acme-1" in params for params in bound_audit_params))
+        self.assertFalse(any("zeta" in params for params in bound_audit_params))
+        self.assertTrue(all(
+            row["profile_company_associated"] == (row["company_id"] == "acme-1")
+            for row in page1_rows
+        ))
+
+        legacy_rows = client.get("/company-sources/view", params={"profile_id": "fixture"}).json()["company_sources"]
+        self.assertEqual(
+            [row["profile_company_associated"] for row in legacy_rows[:2]],
+            [row["profile_company_associated"] for row in page1_rows],
+        )
+        self.assertTrue(next(row for row in legacy_rows if row["company_id"] == "zeta")["profile_company_associated"])
 
     def test_cursor_scope_validation_and_bounds(self):
         self._add_source("acme-1", "eng")

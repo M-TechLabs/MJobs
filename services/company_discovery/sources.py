@@ -778,13 +778,6 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
     from services.company_discovery.quality import company_source_quality
     profile = store.profile(profile_id, connection=connection) if profile_id is not None else None
     with store.engine.connect() if connection is None else nullcontext(connection) as c:
-        profile_company_ids = None
-        if profile_id is not None:
-            profile_company_ids = set(c.execute(select(
-                m.audit.c.payload["company_id"].as_string()).where(
-                    m.audit.c.entity_id == profile_id,
-                    m.audit.c.action.in_(("COMPANY_DISCOVERED", "COMPANY_SOURCE_ENROLLED")),
-                )).scalars())
         rows_query = select(m.company_sources, m.companies.c.name.label("company_name")) \
             .join(m.companies, m.company_sources.c.company_id == m.companies.c.id)
         if company_id is not None:
@@ -806,6 +799,14 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
         ids = [row["id"] for row in rows]
         rows_by_id = {row["id"]: row for row in rows}
         company_ids = {row["company_id"] for row in rows}
+        profile_company_ids = None
+        if profile_id is not None:
+            profile_company_ids = set(c.execute(select(
+                m.audit.c.payload["company_id"].as_string()).where(
+                    m.audit.c.entity_id == profile_id,
+                    m.audit.c.action.in_(("COMPANY_DISCOVERED", "COMPANY_SOURCE_ENROLLED")),
+                    m.audit.c.payload["company_id"].as_string().in_(company_ids),
+                )).scalars())
         domains = {}
         for domain in c.execute(select(m.company_domains).where(
                 m.company_domains.c.company_id.in_(company_ids), m.company_domains.c.verified.is_(True))
