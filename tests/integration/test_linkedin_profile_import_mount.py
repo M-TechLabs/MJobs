@@ -286,21 +286,9 @@ class LinkedInProfileImportMountTests(unittest.TestCase):
     def test_pending_linkedin_claim_is_excluded_from_trusted_document_preparation(self):
         """Pending import text stays out of documents made from approved profile facts."""
         from services.documents.generate import prepare
+        from services.documents.errors import PreparationError
 
-        owner_profile = self.store.profile("linkedin-owner")
-        owner_profile["facts"] = [{
-            "id": "approved-baseline-python",
-            "kind": "skill",
-            "text": "Trusted baseline Python experience",
-            "source": "synthetic user-approved fixture",
-            "verified": True,
-            "user_approved": True,
-            "confidence": 100,
-        }]
-        self.store.save_profile(
-            owner_profile, expected_version=owner_profile["version"],
-            require_expected_version=True,
-        )
+        from tests.integration.test_spine import PROFILE
 
         owner_collection = self._collection("linkedin-owner")
         uploaded = self.client.post(
@@ -328,9 +316,25 @@ class LinkedInProfileImportMountTests(unittest.TestCase):
         self.assertEqual(captured.status_code, 201, captured.text)
         job_id = captured.json()["job"]["id"]
 
-        # Exercise the deterministic production document generator against the
-        # profile saved through the mounted application, without provider calls.
-        application_id = prepare(self.store, job_id, "linkedin-owner", self.root)
+        # With no saved approved facts, a pending import is insufficient for
+        # document generation; refusal is the normal named preparation result.
+        with self.assertRaises(PreparationError) as refusal:
+            prepare(self.store, job_id, "linkedin-owner", self.output)
+        self.assertEqual(refusal.exception.code, "DOCUMENT_NO_APPROVED_FACTS")
+        self.assertEqual(self.store.count("applications"), 0)
+
+        # Add the repository's known-good synthetic approved-fact fixture, then
+        # exercise the production deterministic generator and signed read path.
+        owner_profile = dict(PROFILE, id="linkedin-owner",
+                             facts=[dict(PROFILE["facts"][0])])
+        current = self.store.profile("linkedin-owner")
+        self.store.save_profile(
+            owner_profile, expected_version=current["version"],
+            require_expected_version=True,
+        )
+        # create_app validates documents under self.output, so generation and
+        # the mounted integrity-checked read must share that exact root.
+        application_id = prepare(self.store, job_id, "linkedin-owner", self.output)
         documents_response = self.client.get(
             f"/profiles/linkedin-owner/applications/{application_id}/documents"
         )
@@ -341,14 +345,13 @@ class LinkedInProfileImportMountTests(unittest.TestCase):
         resume = next(row for row in documents if row["kind"] == "resume")
         self.assertEqual(resume["fact_ids"], [approved_fact_id])
         self.assertEqual([fact["fact_id"] for fact in resume["facts_used"]], [approved_fact_id])
-        self.assertEqual([fact["text"] for fact in resume["facts_used"]],
-                         ["Trusted baseline Python experience"])
+        self.assertEqual([fact["text"] for fact in resume["facts_used"]], ["Python"])
         text_response = self.client.get(
             f"/profiles/linkedin-owner/documents/{resume['id']}/txt"
         )
         self.assertEqual(text_response.status_code, 200, text_response.text)
         generated_text = text_response.content.decode("utf-8")
-        self.assertIn("Trusted baseline Python experience", generated_text)
+        self.assertIn("Python", generated_text)
         self.assertNotIn(pending["original_text"], generated_text)
 
         durable_import = self.client.get(
