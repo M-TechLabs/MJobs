@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from cli import contract
 from services.ai.providers import AIProviderError
 from services.ai.providers.transport import request_guard
 
@@ -23,8 +24,18 @@ _QUEUE_LABELS = (
     ("mjobs-discovery", "Discovery worker"),
     ("mjobs-document", "Document worker"),
 )
+DEFAULT_API = "http://127.0.0.1:18700"
 MAX_TIMEOUT_SECONDS = 30.0
 MAX_RESPONSE_BYTES = 64 * 1024
+
+# Mutually exclusive execution modes, refused with one stable code before any
+# work when more than one is selected.
+_MODE_FLAGS = ("--full", "--connected", "--dry-run")
+_ARGUMENT_CODES = (
+    ("--connected-timeout", contract.ERROR_CODE_CONNECTED_TIMEOUT_INVALID),
+    ("--timeout", contract.ERROR_CODE_TIMEOUT_INVALID),
+    ("--api", contract.ERROR_CODE_API_INVALID),
+)
 
 
 def validate_timeout(value):
@@ -143,9 +154,25 @@ def collect_readiness(base_url, *, timeout=5.0, include_identity=False):
     return result
 
 
-def run(base_url="http://127.0.0.1:18700", *, timeout=5.0):
+def readiness_document(result):
+    """Wrap one observed readiness result in the versioned agent contract."""
+    return contract.verification_envelope(
+        status="PASS" if result["ready"] else "FAIL",
+        exit_code=contract.EXIT_SUCCESS if result["ready"] else contract.EXIT_FAILURE,
+        observed_at=result["observed_at"],
+        api_origin=result["api_origin"],
+        scope=result["scope"],
+        checks=result["checks"],
+    )
+
+
+def run(base_url=DEFAULT_API, *, timeout=5.0, json_output=False):
     """Print a bounded readiness report; return nonzero unless all checks pass."""
     result = collect_readiness(base_url, timeout=timeout)
+    if json_output:
+        document = readiness_document(result)
+        print(json.dumps(document, indent=2))
+        return document["exit_code"]
     print("Job Platform Verification")
     for name, status in result["checks"].items():
         print(f"[{status}] {name}")
@@ -216,11 +243,63 @@ def print_functional(result):
     print(f"[{cleanup['status']}] Isolated cleanup: {cleanup['reason']}")
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--api", type=validate_api_origin, default="http://127.0.0.1:18700")
+class _ArgumentParser(argparse.ArgumentParser):
+    """Refuse with a stable code instead of exiting inside argparse itself."""
+
+    def error(self, message):
+        code = _code_for_argument_error(message)
+        # Never repeat argparse's rendering: it can echo a caller-supplied
+        # --api value, including embedded credentials.
+        raise contract.AdmissionError(code, contract.CANONICAL_MESSAGES[code])
+
+
+def _code_for_argument_error(message):
+    text = message if isinstance(message, str) else ""
+    for option, code in _ARGUMENT_CODES:
+        if f"argument {option}:" in text:
+            return code
+    if "not allowed with argument" in text:
+        return contract.ERROR_CODE_MODE_CONFLICT
+    return contract.ERROR_CODE_USAGE
+
+
+def _select_modes(argv):
+    selected = [flag for flag in argv if flag in _MODE_FLAGS]
+    if len(selected) > 1:
+        raise contract.AdmissionError(
+            contract.ERROR_CODE_MODE_CONFLICT,
+            contract.CANONICAL_MESSAGES[contract.ERROR_CODE_MODE_CONFLICT])
+
+
+def _admit_command(args):
+    """Fail closed before any probe or child process, with a stable code."""
+    if args.full:
+        if not args.fixture:
+            raise contract.AdmissionError(
+                contract.ERROR_CODE_FIXTURE_REQUIRED,
+                contract.CANONICAL_MESSAGES[contract.ERROR_CODE_FIXTURE_REQUIRED])
+        return
+    if args.connected or args.dry_run:
+        if not args.fixture:
+            raise contract.AdmissionError(
+                contract.ERROR_CODE_FIXTURE_REQUIRED,
+                contract.CANONICAL_MESSAGES[contract.ERROR_CODE_FIXTURE_REQUIRED])
+        if args.api != DEFAULT_API:
+            raise contract.AdmissionError(
+                contract.ERROR_CODE_API_NOT_ALLOWED,
+                contract.CANONICAL_MESSAGES[contract.ERROR_CODE_API_NOT_ALLOWED])
+        return
+    if args.fixture or args.connected_timeout != 120:
+        raise contract.AdmissionError(
+            contract.ERROR_CODE_FLAG_REQUIRES_MODE,
+            contract.CANONICAL_MESSAGES[contract.ERROR_CODE_FLAG_REQUIRES_MODE])
+
+
+def _parser():
+    parser = _ArgumentParser(description=__doc__)
+    parser.add_argument("--api", type=validate_api_origin, default=DEFAULT_API)
     parser.add_argument("--timeout", type=validate_timeout, default=5.0)
-    from cli.verification_checks import run_connected, exit_status, validate_connected_timeout
+    from cli.verification_checks import validate_connected_timeout
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--connected", action="store_true", help="Execute isolated synthetic flows, including one mock confirmation")
     modes.add_argument("--dry-run", action="store_true", help="Execute the full isolated pipeline and stop after form validation with zero submissions")
@@ -228,11 +307,30 @@ def main(argv=None):
     parser.add_argument("--fixture", action="store_true", help="Explicitly admit a newly owned temporary FIXTURE/API/database")
     parser.add_argument("--connected-timeout", type=validate_connected_timeout, default=120,
                         help="Total connected child deadline, 1..120 seconds")
-    parser.add_argument("--json", action="store_true", help="Emit the current full, dry-run or connected report as JSON")
-    args = parser.parse_args(argv)
+    parser.add_argument("--json", action="store_true",
+                        help="Emit one versioned JSON document instead of human-oriented text")
+    return parser
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    json_requested = "--json" in argv
+    wants_help = any(flag in argv for flag in ("-h", "--help"))
+    try:
+        if not wants_help:
+            _select_modes(argv)
+        args = _parser().parse_args(argv)
+        _admit_command(args)
+    except contract.AdmissionError as error:
+        if json_requested:
+            print(json.dumps(contract.error_envelope(
+                mode="READINESS", code=error.code, message=error.message), indent=2),
+                file=sys.stderr)
+        else:
+            print(f"verify_readiness.py: error: {error.message}", file=sys.stderr)
+        raise SystemExit(contract.EXIT_REFUSED) from None
+    from cli.verification_checks import run_connected, exit_status
     if args.full:
-        if not args.fixture:
-            parser.error("--full requires explicit --fixture admission")
         result = run_full(args.api, fixture=True, timeout=args.timeout,
                           connected_timeout=args.connected_timeout)
         if args.json:
@@ -252,10 +350,6 @@ def main(argv=None):
             print(f"[{result['status']}] Complete verification")
         return result["exit_code"]
     if args.connected or args.dry_run:
-        if not args.fixture:
-            parser.error("--connected and --dry-run require explicit --fixture admission")
-        if args.api != "http://127.0.0.1:18700":
-            parser.error("isolated execution owns its fixture target; --api cannot be used")
         result = run_connected(fixture=True, timeout=args.connected_timeout,
                                mode="DRY_RUN" if args.dry_run else "CONNECTED")
         if args.json:
@@ -264,9 +358,7 @@ def main(argv=None):
             print("Job Platform Verification — isolated synthetic FIXTURE (not deployment readiness)")
             print_functional(result)
         return exit_status(result)
-    if args.fixture or args.json or args.connected_timeout != 120:
-        parser.error("--fixture, --json and --connected-timeout require --connected, --dry-run or --full")
-    return run(args.api, timeout=args.timeout)
+    return run(args.api, timeout=args.timeout, json_output=args.json)
 
 
 if __name__ == "__main__":

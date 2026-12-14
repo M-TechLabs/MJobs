@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mjobs.invalid/schemas/cli-machine-contract.schema.json",
+  "title": "MJobs agent-facing CLI document",
+  "description": "One document per refused invocation (kind 'error', stderr) or per read-only readiness probe (kind 'verification', stdout). Read-only commands keep no partial state and are never resumable.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/verification"
+    },
+    {
+      "$ref": "#/$defs/error"
+    }
+  ],
+  "$defs": {
+    "status": {
+      "enum": [
+        "PASS",
+        "FAIL",
+        "NOT_RUN",
+        "BLOCKED"
+      ]
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "document",
+        "mode",
+        "status",
+        "exit_code",
+        "resumable",
+        "observed_at",
+        "api_origin",
+        "scope",
+        "provenance",
+        "checks"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "document": {
+          "const": "verification"
+        },
+        "mode": {
+          "const": "READINESS"
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "exit_code": {
+          "type": "integer",
+          "enum": [
+            0,
+            1
+          ]
+        },
+        "resumable": {
+          "type": "boolean",
+          "const": false
+        },
+        "observed_at": {
+          "type": "string",
+          "minLength": 1
+        },
+        "api_origin": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "const": "observed API runtime readiness"
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "read_only",
+            "verified_facts_only"
+          ],
+          "properties": {
+            "source": {
+              "const": "live_api_runtime_probe"
+            },
+            "read_only": {
+              "type": "boolean",
+              "const": true
+            },
+            "verified_facts_only": {
+              "type": "boolean",
+              "const": true
+            }
+          }
+        },
+        "checks": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/status"
+          }
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "document",
+        "mode",
+        "status",
+        "exit_code",
+        "resumable",
+        "error"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "document": {
+          "const": "error"
+        },
+        "mode": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "const": "ERROR"
+        },
+        "exit_code": {
+          "type": "integer",
+          "enum": [
+            2
+          ]
+        },
+        "resumable": {
+          "type": "boolean",
+          "const": false
+        },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "message"
+          ],
+          "properties": {
+            "code": {
+              "type": "string",
+              "pattern": "CLI_[A-Z0-9_]{1,59}"
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 360
+            }
+          }
+        }
+      }
+    }
+  }
+}
