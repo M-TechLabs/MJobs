@@ -840,7 +840,11 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     expect(unsupported_item).to_contain_text("Question preflight: UNKNOWN")
                     expect(unsupported_item).to_contain_text("Review category: Unsupported ATS")
                     expect(unsupported_item).to_contain_text(
-                        "This ATS has no supported question preflight; do not proceed with automated answers or submission."
+                        "this employer ATS has no supported question preflight for this route."
+                    )
+                    expect(unsupported_item).to_contain_text(
+                        "Open the saved application review to inspect its route and available manual options. "
+                        "Do not proceed with automated answers or submission."
                     )
                     expect(unsupported_item).not_to_contain_text("Sensitive question")
 
@@ -930,6 +934,283 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     self.assertEqual(store.applications("fixture"), before_fixture)
                     self.assertEqual(store.applications("other-profile"), before_other)
                     self.assertEqual(store.count("application_attempts"), 0)
+                    context.close()
+                    browser.close()
+            finally:
+                server.should_exit = True
+                thread.join(timeout=10)
+                sock.close()
+                store.engine.dispose()
+                self.assertFalse(thread.is_alive())
+
+    def test_all_typed_review_categories_persist_across_reload_and_profile_switch(self):
+        with tempfile.TemporaryDirectory(prefix="mjobs-typed-review-queue-") as directory:
+            root = Path(directory)
+            store = Store(f"sqlite:///{(root / 'browser.db').as_posix()}")
+            store.migrate()
+            store.bind_workspace_mode("FIXTURE")
+            store.save_profile(dict(PROFILE))
+            store.save_profile(dict(
+                PROFILE, id="other-profile", name="Other synthetic applicant",
+                email="other@example.invalid",
+            ))
+            fixture_profile_version = store.profile("fixture")["version"]
+            other_profile_version = store.profile("other-profile")["version"]
+
+            def add_application(application_id, title, *, state="PREPARED",
+                                trace=None, target="REAL", profile_id="fixture",
+                                profile_version=None):
+                with store.engine.begin() as connection:
+                    upsert(connection, m.companies, {
+                        "id": f"company-{application_id}",
+                        "name": "Synthetic Company",
+                        "domain": "example.invalid",
+                    })
+                    upsert(connection, m.jobs, {
+                        "id": f"job-{application_id}",
+                        "company_id": f"company-{application_id}",
+                        "requisition": application_id,
+                        "title": title,
+                        "description": "Synthetic role",
+                        "skills": [],
+                        "location": "Remote",
+                        "remote_type": "REMOTE",
+                    })
+                    upsert(connection, m.routes, {
+                        "id": f"route-{application_id}",
+                        "job_id": f"job-{application_id}",
+                        "company_id": f"company-{application_id}",
+                        "provider": "workday",
+                        "tenant": "synthetic",
+                        "requisition": application_id,
+                        "url": f"https://jobs.example.invalid/{application_id}",
+                    })
+                    connection.execute(m.applications.insert().values(
+                        id=application_id,
+                        job_id=f"job-{application_id}",
+                        route_id=f"route-{application_id}",
+                        profile_id=profile_id,
+                        profile_version=profile_version or fixture_profile_version,
+                        state=state,
+                        target=target,
+                        fact_ids=[],
+                        trace=trace or [],
+                        created_at="2026-12-14T00:00:00Z",
+                    ))
+                return store.application(application_id)
+
+            def persist_typed_preflight(application, *, result, reason,
+                                        dynamic_fields=None, missing=None):
+                payload = {
+                    "result": result,
+                    "reason": reason,
+                    "observed_at": "2026-12-14T00:00:00Z",
+                    "profile_version": application["profile_version"],
+                    "document_version": application["document_version"],
+                    "route_id": application["route_id"],
+                    "provider": "workday",
+                    "tenant": "synthetic",
+                    "requisition": application["id"],
+                    "metadata_fingerprint": "a" * 64,
+                    "mappings": [],
+                    "missing": missing or [],
+                }
+                if dynamic_fields is not None:
+                    payload["dynamic_fields"] = dynamic_fields
+                with store.engine.begin() as connection:
+                    store._audit(
+                        connection,
+                        application["id"],
+                        "APPLICATION_QUESTION_PREFLIGHT",
+                        payload,
+                    )
+
+            login = add_application(
+                "typed-login", "Typed login role", state="AUTH_REQUIRED")
+            captcha = add_application(
+                "typed-captcha", "Typed CAPTCHA role",
+                state="USER_INTERVENTION_REQUIRED",
+                trace=["CHALLENGE_DETECTED", "CAPTCHA_REQUIRED"],
+            )
+            unknown = add_application("typed-unknown", "Typed unknown question role")
+            sensitive = add_application("typed-sensitive", "Typed sensitive role")
+            low = add_application("typed-low", "Typed low-confidence role")
+            unsupported = add_application(
+                "typed-unsupported", "Typed unsupported ATS role")
+            ambiguous = add_application(
+                "typed-ambiguous", "Typed ambiguous submission role",
+                state="SUBMISSION_UNCONFIRMED",
+            )
+            document = add_application(
+                "typed-document", "Typed document validation role")
+            add_application(
+                "other-typed", "Other profile typed role",
+                state="AUTH_REQUIRED", profile_id="other-profile",
+                profile_version=other_profile_version,
+            )
+            persist_typed_preflight(
+                unknown, result="UNKNOWN", reason="QUESTION_METADATA_UNAVAILABLE")
+            persist_typed_preflight(
+                sensitive, result="UNKNOWN",
+                reason="UNEXPECTED_SENSITIVE_REQUIRED_QUESTION",
+                missing=[{
+                    "question_id": "authorization",
+                    "question": "Are you legally authorized to work?",
+                }],
+            )
+            persist_typed_preflight(
+                low, result="PASS", reason=None,
+                dynamic_fields=[{
+                    "field_id": "gender",
+                    "label": "Synthetic ambiguous field",
+                    "supported": False,
+                    "manual_review_required": True,
+                    "ambiguous": True,
+                    "sensitivity": "SENSITIVE",
+                }],
+            )
+            persist_typed_preflight(
+                unsupported, result="UNKNOWN", reason="UNSUPPORTED_ATS")
+            with store.engine.begin() as connection:
+                upsert(connection, m.documents, {
+                    "id": "typed-document-resume-1",
+                    "application_id": document["id"],
+                    "kind": "resume",
+                    "version": document["document_version"],
+                    "profile_version": document["profile_version"],
+                    "files": {},
+                    "fact_ids": [],
+                    "sha256": {},
+                    "template": "verified-facts-v1",
+                    "created_at": "2026-12-14T00:00:00Z",
+                    "generation_model": None,
+                    "generation_context": {},
+                })
+
+            before_fixture = store.applications("fixture")
+            before_other = store.applications("other-profile")
+            before_attempts = store.count("application_attempts")
+            app = create_app(
+                store,
+                "http://127.0.0.1:1",
+                root,
+                "redis://127.0.0.1:1/0",
+                operation_mode="FIXTURE",
+            )
+            sock = bound_browser_socket()
+            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+            server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+            thread = threading.Thread(
+                target=run_owned_browser_server,
+                args=(server,),
+                kwargs={"sockets": [sock]},
+                daemon=True,
+            )
+            thread.start()
+            try:
+                deadline = time.monotonic() + 10
+                while not server.started:
+                    if not thread.is_alive() or time.monotonic() > deadline:
+                        self.fail("Typed review queue fixture API did not start")
+                    time.sleep(0.02)
+
+                unexpected, errors = [], []
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(headless=True)
+                    context = browser.new_context(service_workers="block")
+
+                    def reads_only(route):
+                        request = route.request
+                        if (
+                            urlsplit(request.url).netloc != urlsplit(origin).netloc
+                            or request.method not in {"GET", "HEAD", "OPTIONS"}
+                        ):
+                            unexpected.append((request.method, request.url))
+                            route.abort()
+                        else:
+                            route.continue_()
+
+                    context.route("**/*", reads_only)
+                    page = context.new_page()
+                    page.set_default_timeout(8000)
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.goto(origin, wait_until="domcontentloaded")
+                    page.get_by_label("Active profile").select_option("fixture")
+                    page.get_by_role("button", name="Review Queue", exact=False).click()
+                    queue = page.get_by_role(
+                        "region", name="Application review queue")
+                    expect(queue).to_contain_text("8 known blockers")
+                    expectations = {
+                        "Typed login role": ("Login required", "AUTH_REQUIRED"),
+                        "Typed CAPTCHA role": (
+                            "CAPTCHA needs your attention", "CAPTCHA_REQUIRED"),
+                        "Typed unknown question role": (
+                            "Unknown question", "QUESTION_METADATA_UNAVAILABLE"),
+                        "Typed sensitive role": (
+                            "Sensitive question",
+                            "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION",
+                        ),
+                        "Typed low-confidence role": (
+                            "Low-confidence field", "Synthetic ambiguous field"),
+                        "Typed unsupported ATS role": (
+                            "Unsupported ATS", "UNSUPPORTED_ATS"),
+                        "Typed ambiguous submission role": (
+                            "Submission result is unconfirmed",
+                            "SUBMISSION_UNCONFIRMED",
+                        ),
+                        "Typed document validation role": (
+                            "Document validation", "no validated claim record"),
+                    }
+                    for title, (category, explanation) in expectations.items():
+                        item = queue.get_by_role("listitem").filter(
+                            has_text=f"Synthetic Company — {title}")
+                        prefix = (
+                            "Typed review"
+                            if category in {"Login required", "Unknown question"}
+                            else "Review category"
+                        )
+                        expect(item).to_contain_text(f"{prefix}: {category}")
+                        expect(item).to_contain_text(explanation)
+                        expect(item.get_by_role(
+                            "button", name="Review application", exact=False
+                        )).to_have_count(1)
+                    expect(queue.get_by_role(
+                        "button", name="Submit", exact=False)).to_have_count(0)
+                    expect(queue.get_by_role(
+                        "button", name="Continue", exact=False)).to_have_count(0)
+                    expect(queue).not_to_contain_text("Other profile typed role")
+
+                    queue.get_by_role("listitem").filter(
+                        has_text="Synthetic Company — Typed sensitive role"
+                    ).get_by_role(
+                        "button", name="Review application", exact=False
+                    ).click()
+                    expect(page.get_by_role(
+                        "region", name="Application review", exact=True
+                    )).to_contain_text("Typed sensitive role")
+
+                    page.reload(wait_until="domcontentloaded")
+                    page.get_by_role(
+                        "button", name="Review Queue", exact=False).click()
+                    persisted = page.get_by_role(
+                        "region", name="Application review queue")
+                    expect(persisted).to_contain_text("8 known blockers")
+                    expect(persisted).to_contain_text("Low-confidence field")
+                    expect(persisted).to_contain_text("Document validation")
+
+                    page.get_by_label("Active profile").select_option("other-profile")
+                    isolated = page.get_by_role(
+                        "region", name="Application review queue")
+                    expect(isolated).to_contain_text("1 known blocker")
+                    expect(isolated).to_contain_text("Other profile typed role")
+                    expect(isolated).not_to_contain_text("Typed sensitive role")
+                    expect(isolated).not_to_contain_text("Synthetic Company — Typed")
+
+                    self.assertEqual(unexpected, [])
+                    self.assertEqual(errors, [])
+                    self.assertEqual(store.applications("fixture"), before_fixture)
+                    self.assertEqual(store.applications("other-profile"), before_other)
+                    self.assertEqual(store.count("application_attempts"), before_attempts)
                     context.close()
                     browser.close()
             finally:
