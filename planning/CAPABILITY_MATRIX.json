@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T09:29:47Z",
+  "timestamp": "2026-12-14T10:19:43Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -3900,14 +3900,15 @@
     },
     {
       "requirement_id": "MJ-REQ-296",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
         "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
         "docs/evidence/2026-12-13-protected-source-and-operation-verification.json",
-        "docs/evidence/2026-12-13-mj-req-296-json-rotation-review.json"
+        "docs/evidence/2026-12-13-mj-req-296-json-rotation-review.json",
+        "docs/evidence/2026-12-14-mj-req-296-source-failure-rule-acceptance.json"
       ],
-      "note": "The same-source JSON rotation yields honest manual review. Supported RSS and structured HTML approval flows remain verified. Broader provider recovery stays partial.",
+      "note": "Protected local evidence covers verified ATS/API choices, public endpoints, HTML, structured data and owned browser collection. Stable alternatives are chosen within the supported policy. Unavailable paths retain source and job history, surface review and leave healthy sources eligible. Live-provider and deployment verification remain outside this evidence.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
