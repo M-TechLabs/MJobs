@@ -173,29 +173,33 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
             self.assertNotIn(forbidden, serialized)
         self.assertNotIn("ats_observation", result)
 
-    def test_unvisited_greenhouse_markup_link_has_no_observation(self):
-        _, result, receipt = self.run_verify("ats-observation-unvisited-link")
+    def _assert_no_observation_for_markup(self, request_id, html):
+        self.career_html = html
+        _, result, receipt = self.run_verify(request_id)
         self.assertEqual(result["status"], "COMPLETED", result)
         self.assertIsNotNone(receipt)
-        self.assertIn("boards.greenhouse.io", self.career_html)
+        self.assertEqual(receipt["result"], "ENDPOINT_AVAILABLE")
         self.assertEqual(self.fixture_clients[0].urls, [self.career_url, self.feed_url])
         self.assertNotIn("ats_observation", receipt)
-        self.assertNotIn("boards.greenhouse.io", self.fixture_clients[0].urls)
         self.assertNotIn("ats_observation", result)
 
-    def test_generic_or_ambiguous_career_markup_has_no_observation(self):
-        for label, html in (
-            ("generic", '<h1>Careers</h1><link rel="alternate" type="application/feed+json" href="/jobs.json">'),
-            ("ambiguous", '<link rel="preconnect" href="https://boards.greenhouse.io">'
-             '<link rel="preconnect" href="https://jobs.lever.co">'
-             '<link rel="alternate" type="application/feed+json" href="/jobs.json">'),
-        ):
-            with self.subTest(label=label):
-                self.career_html = html
-                _, result, receipt = self.run_verify("ats-observation-" + label)
-                self.assertEqual(result["status"], "COMPLETED", result)
-                self.assertIsNotNone(receipt)
-                self.assertNotIn("ats_observation", receipt)
+    def test_unvisited_greenhouse_markup_link_has_no_observation(self):
+        self.assertIn("boards.greenhouse.io", self.career_html)
+        self._assert_no_observation_for_markup(
+            "ats-observation-unvisited-link", self.career_html)
+        self.assertNotIn("boards.greenhouse.io", self.fixture_clients[0].urls)
+
+    def test_generic_career_markup_has_no_observation(self):
+        self._assert_no_observation_for_markup(
+            "ats-observation-generic",
+            '<h1>Careers</h1><link rel="alternate" type="application/feed+json" href="/jobs.json">')
+
+    def test_ambiguous_career_markup_reaches_verify_without_observation(self):
+        self._assert_no_observation_for_markup(
+            "ats-observation-ambiguous",
+            '<link rel="preconnect" href="https://boards.greenhouse.io">'
+            '<link rel="preconnect" href="https://jobs.lever.co">'
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">')
 
     def test_failed_career_get_has_no_observation(self):
         self.career_status = 503
@@ -255,7 +259,7 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
                 "services.company_discovery.monitoring.PublicCompanyClient",
                 side_effect=lambda *args, **kwargs: self._make_fixture_client(*args, **kwargs)):
             result = execute_operation(queued["operation_id"])
-        self.assertIn(result["status"], {"BLOCKED", "FAILED"})
+        self.assertEqual(result["status"], "OWNERSHIP_EXPIRED")
         self.assertEqual(self.fixture_clients[0].urls, [self.career_url, self.feed_url])
         with self.store.engine.connect() as connection:
             self.assertIsNone(connection.execute(select(m.audit.c.id).where(
