@@ -204,6 +204,8 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         self.network = []
         self.saw_unconfigured_source_before_first_fetch = None
         self.first_party_inventory = None
+        self.ordinary_career_route = '/careers'
+        self.include_ordinary_board_link = False
 
     def test_queued_v1_without_employer_verification_consent_blocks_before_egress(self):
         from services.company_discovery.aggregator_bootstrap import canonical_digest
@@ -407,7 +409,9 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         if parsed.path == '/robots.txt':
             return httpx.Response(200, text='User-agent: *\nAllow: /', request=request)
         if url == 'https://acme.example/':
-            return httpx.Response(200, text='<a href="/careers">Careers</a>', request=request)
+            return httpx.Response(200, text=(
+                f'<a href="{self.ordinary_career_route}">Careers</a>'
+            ), request=request)
         if url == 'https://acme.example/careers':
             return httpx.Response(200, text=(
                 '<h1>Acme Careers</h1><a href="https://boards.greenhouse.io/acme">Open jobs</a>'
@@ -415,7 +419,10 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         if parsed.host == 'boards-api.greenhouse.io' and parsed.path == '/v1/boards/acme/jobs/1001':
             return httpx.Response(200, json=self.native_job, request=request)
         if url == self.job_url:
-            return httpx.Response(200, text=self.job_html, request=request)
+            text = self.job_html
+            if self.include_ordinary_board_link:
+                text += '<a href="https://boards.greenhouse.io/acme">Acme jobs</a>'
+            return httpx.Response(200, text=text, request=request)
         if url == self.apply_url:
             return httpx.Response(200, text=self.apply_html, request=request)
         return httpx.Response(404, request=request)
@@ -627,10 +634,7 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
             reopened.engine.dispose()
         self.assertEqual((self.network, self.case.http_requests), requests_before_readback)
 
-    def test_verified_domain_ordinary_second_operation_source_lineage_survives_reopen(self):
-        from fastapi.testclient import TestClient
-
-        from apps.api.main import create_app
+    def _prepare_verified_domain_ordinary_second_operation(self):
         from services.discovery.sources.collect import collect_source
 
         first = self._execute()
@@ -650,8 +654,11 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
                 m.company_sources.c.tenant == 'acme',
             )).mappings().one())
         original_payload = deepcopy(original_event['payload'])
+        original_domain_evidence = deepcopy(original_request['domain_evidence'])
         original_source_id = greenhouse_source['id']
         self.assertEqual(original_request['authorization'], 'AGGREGATOR_BOOTSTRAP_VERIFIED')
+        self.assertEqual(greenhouse_source['career_url'], self.job_url)
+        self.assertEqual(original_payload['careers_url'], self.job_url)
 
         # Reuse the acquired company and exact Greenhouse source. The ordinary
         # fresh item is a new board posting, not a transplanted bootstrap receipt.
@@ -702,9 +709,40 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         self.assertFalse(any(isinstance(row, dict) and row.get('schema') == 'AGGREGATOR_BOOTSTRAP_PENDING_V2'
                              for row in second_request['domain_evidence']))
 
-        # Fail only after the real event insert, while it is still inside the
-        # enrollment transaction. The ordinary worker owns the resulting
-        # dead letter; recovery below uses its normal retry admission.
+        return {
+            'original_request': original_request,
+            'original_event': original_event,
+            'original_payload': original_payload,
+            'original_domain_evidence': original_domain_evidence,
+            'original_source_id': original_source_id,
+            'greenhouse_source': greenhouse_source,
+            'second_job': second_job,
+            'second_request': second_request,
+            'second_operation': second_operation,
+            'source_before_second_attempt': source_before_second_attempt,
+        }
+
+    def test_verified_domain_ordinary_second_operation_source_lineage_survives_reopen(self):
+        from fastapi.testclient import TestClient
+
+        from apps.api.main import create_app
+
+        lineage = self._prepare_verified_domain_ordinary_second_operation()
+        original_request = lineage['original_request']
+        original_event = lineage['original_event']
+        original_payload = lineage['original_payload']
+        original_domain_evidence = lineage['original_domain_evidence']
+        original_source_id = lineage['original_source_id']
+        greenhouse_source = lineage['greenhouse_source']
+        second_request = lineage['second_request']
+        second_operation = lineage['second_operation']
+        source_before_second_attempt = lineage['source_before_second_attempt']
+
+        # Retry the same ordinary request on the exact employer URL accepted by
+        # bootstrap, then inject a post-append rollback inside its transaction.
+        self.ordinary_career_route = self.job_url
+        self.include_ordinary_board_link = True
+        from workers.operations import retry_dead_letter
         real_audit = Store._audit
         injected = {'raised': False}
 
@@ -734,8 +772,18 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         self.assertEqual(rolled_back_events, [])
         self.assertEqual(source_after_rollback, source_before_second_attempt)
         self.assertEqual(first_event_after_rollback['payload'], original_payload)
+        with self.case.store.engine.connect() as connection:
+            first_request_after_rollback = dict(connection.execute(select(
+                m.company_discovery_requests).where(
+                    m.company_discovery_requests.c.id == original_request['id'])).mappings().one())
+            sources_after_rollback = list(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == self.request['company_id'],
+                m.company_sources.c.provider == 'greenhouse',
+                m.company_sources.c.tenant == 'acme',
+            )).mappings())
+        self.assertEqual(first_request_after_rollback['domain_evidence'], original_domain_evidence)
+        self.assertEqual([row['id'] for row in sources_after_rollback], [original_source_id])
 
-        from workers.operations import retry_dead_letter
         self.assertEqual(retry_dead_letter(self.case.store, second_operation['id'])['state'], 'QUEUED')
         second = self._execute(operation_id=second_operation['id'], operation_mode='PERSONAL')
         self.assertEqual(second['status'], 'COMPLETED', second)
@@ -766,6 +814,7 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         self.assertEqual(second_event['payload']['discovery_request_id'], second_request['id'])
         self.assertEqual(second_event['payload']['discovery_operation_id'], second_operation['id'])
         self.assertNotIn('aggregator_receipt_sha256', second_event['payload'])
+        self.assertEqual(second_event['payload']['careers_url'], self.job_url)
         self.assertEqual(original_after['payload'], original_payload)
         self.assertEqual([row['id'] for row in same_company_sources], [original_source_id])
 
@@ -821,6 +870,55 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         finally:
             reopened.engine.dispose()
         self.assertEqual((self.network, self.case.http_requests), requests_before_readback)
+
+    def test_verified_domain_distinct_career_route_refuses_second_automatic_binding(self):
+        lineage = self._prepare_verified_domain_ordinary_second_operation()
+        original_request = lineage['original_request']
+        original_event = lineage['original_event']
+        original_payload = lineage['original_payload']
+        original_domain_evidence = lineage['original_domain_evidence']
+        original_source_id = lineage['original_source_id']
+        second_request = lineage['second_request']
+        second_operation = lineage['second_operation']
+        source_before_attempt = lineage['source_before_second_attempt']
+
+        # This independent control keeps the established different-route case
+        # on the real PERSONAL worker and its ordinary request/operation pair.
+        self.assertEqual(self.ordinary_career_route, '/careers')
+        self.assertNotEqual(self.ordinary_career_route, lineage['greenhouse_source']['career_url'])
+        refusal = self._execute(
+            operation_id=second_operation['id'], operation_mode='PERSONAL')
+        self.assertEqual(refusal['status'], 'DEAD_LETTERED', refusal)
+        self.assertEqual(refusal['error_category'], 'COMPANY_ATS_BINDING_REVIEW_REQUIRED')
+        self.assertIn('https://acme.example/careers', self.network)
+
+        with self.case.store.engine.connect() as connection:
+            request_events = list(connection.execute(select(m.audit).where(
+                m.audit.c.action == 'COMPANY_SOURCE_DISCOVERED',
+                m.audit.c.payload['discovery_request_id'].as_string() == second_request['id'],
+                m.audit.c.payload['discovery_operation_id'].as_string() == second_operation['id'],
+            )).mappings())
+            same_company_sources = list(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == self.request['company_id'],
+                m.company_sources.c.provider == 'greenhouse',
+                m.company_sources.c.tenant == 'acme',
+            )).mappings())
+            original_source_after = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == original_source_id)).mappings().one())
+            original_event_after = dict(connection.execute(select(m.audit).where(
+                m.audit.c.id == original_event['id'])).mappings().one())
+            original_request_after = dict(connection.execute(select(
+                m.company_discovery_requests).where(
+                    m.company_discovery_requests.c.id == original_request['id'])).mappings().one())
+            operation_after = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == second_operation['id'])).mappings().one())
+        self.assertEqual(request_events, [])
+        self.assertEqual([row['id'] for row in same_company_sources], [original_source_id])
+        self.assertEqual(original_source_after, source_before_attempt)
+        self.assertEqual(original_event_after['payload'], original_payload)
+        self.assertEqual(original_request_after['domain_evidence'], original_domain_evidence)
+        self.assertEqual(operation_after['state'], 'DEAD_LETTERED')
+        self.assertEqual(operation_after['error'], 'COMPANY_ATS_BINDING_REVIEW_REQUIRED')
 
     def test_aggregator_trigger_immediately_imports_employer_only_jobs_through_api_after_reopen(self):
         """The actual aggregator worker must import employer-only inventory on enrollment."""
