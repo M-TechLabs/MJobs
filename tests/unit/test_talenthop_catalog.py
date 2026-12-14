@@ -90,11 +90,11 @@ class TalentHopCatalogTests(unittest.TestCase):
         verification["acceptance_evidence"] = ["TH-AUTH-002"]
         self.assertIn("FEATURE_ACCEPTANCE_EVIDENCE_INVALID", validate_catalog(data, ROOT))
 
-        data["delivery_evidence"] = [{
+        data["delivery_evidence"].append({
             "id": "TEST-RUN-001",
             "kind": "TEST_RUN",
             "reference": "https://github.com/MulattoTech/MJobs/actions/runs/123",
-        }]
+        })
         verification["acceptance_evidence"] = ["TEST-RUN-001"]
         self.assertEqual(validate_catalog(data, ROOT), [])
 
