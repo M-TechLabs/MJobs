@@ -22,12 +22,17 @@ from services.notifications.quiet_hours import QuietHoursPolicy
 
 CONFIG_ENV = "MJOBS_BROWSER_COLLECTION_QUIET_HOURS"
 DOCUMENT_CONFIG_ENV = "MJOBS_DOCUMENT_WORKER_QUIET_HOURS"
+APPLICATION_BROWSER_CONFIG_ENV = "MJOBS_APPLICATION_BROWSER_QUIET_HOURS"
 MAX_CONFIG_BYTES = 1024
 SCHEDULE_MARKERS = frozenset({"source-policy-v1", "saved-search-v1"})
 DOCUMENT_WORKER_KINDS = frozenset({
     "PREPARE",
     "RESUME_EXTRACT_QUEUED",
     "UPLOADED_RESUME_COMPARE_QUEUED",
+})
+APPLICATION_BROWSER_KINDS = frozenset({
+    "APPLICATION_DRY_RUN",
+    "APPLY_MOCK",
 })
 
 
@@ -111,6 +116,29 @@ def should_defer_document_worker(operation, *, at=None, environ=None):
     return (isinstance(operation, Mapping)
             and operation.get("kind") in DOCUMENT_WORKER_KINDS
             and is_document_quiet(at=at, environ=environ))
+
+
+def is_application_browser_quiet(at=None, environ=None):
+    """Return true in the configured application-browser window; empty disables, malformed fails closed."""
+    return _is_policy_quiet(
+        APPLICATION_BROWSER_CONFIG_ENV,
+        "APPLICATION_BROWSER_QUIET_HOURS_CONFIG_INVALID",
+        at=at,
+        environ=environ,
+        allow_empty=True,
+    )
+
+
+def application_browser_clause():
+    """SQL predicate matching only queued application-browser kinds."""
+    return m.operations.c.kind.in_(tuple(sorted(APPLICATION_BROWSER_KINDS)))
+
+
+def should_defer_application_browser(operation, *, at=None, environ=None):
+    """Return true when a durable application-browser operation is inside its quiet window."""
+    return (isinstance(operation, Mapping)
+            and operation.get("kind") in APPLICATION_BROWSER_KINDS
+            and is_application_browser_quiet(at=at, environ=environ))
 
 
 def is_scheduled_browser_discovery(operation):
