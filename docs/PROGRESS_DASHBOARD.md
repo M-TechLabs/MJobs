@@ -7,7 +7,7 @@ Original requirements: **271 PASS / 58 PARTIAL / 37 NOT_RUN** (366 total; 74.0% 
 Additional reference gaps: **29 PASS / 8 PARTIAL / 22 NOT_RUN** (59 total; 49.2% fully accepted).
 Full-spec release readiness: **UNKNOWN** (separate from local slice tests).
 
-Original matrix as of: `2026-12-14T10:52:20Z`. Reference matrix as of: `2026-12-14T11:41:00Z`.
+Original matrix as of: `2026-12-14T10:52:20Z`. Reference matrix as of: `2026-12-14T12:21:23Z`.
 Latest recorded implementation milestone: `20261214-guarded-synthetic-confirmation`.
 
 PASS requires evidence for the whole acceptance contract of that ID. PARTIAL is not a percentage. NOT_RUN does not necessarily mean no code exists. Local PASS is not hosted CI or full release acceptance.

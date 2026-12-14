@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
-  "recorded_at_utc": "2026-12-14T11:41:00Z",
+  "recorded_at_utc": "2026-12-14T12:21:23Z",
   "requirement_id": "MJ-REF-055",
   "issue": 466,
   "result": "PARTIAL",
   "scope": "Mounted local resume-version outcome analytics with profile-scoped user-reported observations.",
   "backend_migration": "20261106ro01",
-  "tested_revision": "1dd60e1927494b44db266b130191305e2f732121",
-  "tested_tree": "b59f8d632a1eb3eccf69e5148f0c304b1097ed01",
-  "web_tree": "568ffa0cc32c9d3e2541a169482757158cae54ab",
-  "protected_replay": "f85829ef079e715eab1e9b19de76d2bec2df2d07",
-  "source_equivalence": "All four scoped Git blobs and the web tree match. Intervening protected changes cover YubHub transport, separate tests and acceptance records.",
+  "tested_revision": "9f0867cd66df97d7d4da3dbbffb77eb35f7f2ce2",
+  "tested_tree": "cd737ebc7e4c3e2371ac5663ca3a0942c0fe7c90",
+  "web_tree": "8c847b070355b5b1873fccb5a863fd233e0bcac8",
+  "protected_base": "8d6ff8e452a8aedc3f4123dcd1842d6c0b828dbd",
+  "source_equivalence": "The corrected source, connected fixture and exact frontend tree were tested together. This receipt commit changes documentation and planning projections only.",
   "runtime": "Windows local Chromium, SQLite and Node 24.21.0",
   "verification": [
     {
@@ -20,16 +20,16 @@
       "tests": 10,
       "failures": 0,
       "skipped": 0,
-      "junit_sha256": "8FC057789A997D2C99CA16771CAEC2C4365A02F83B47C99DFC78FE2564CDD0CF"
+      "junit_sha256": "45EECABF6C4A4DDF399BDDA5778CC66DFF782421B4953B2F4C90AA851EAF45C2"
     },
     {
       "selectors": [
         "apps/web/src/resume-outcome-analytics.test.tsx"
       ],
-      "tests": 3,
+      "tests": 6,
       "failures": 0,
       "skipped": 0,
-      "junit_sha256": "97156A49D21FDF43182EF6CE330A92FF54AC61B52A3DA5B5D5E1EB7FA34A90AB"
+      "junit_sha256": "151B8A5AB650566649083E9341C8E804309C5EE54313F6AFC7210369C1E0F535"
     },
     {
       "selectors": [
@@ -38,20 +38,21 @@
       "tests": 1,
       "failures": 0,
       "skipped": 0,
-      "junit_sha256": "F9CB7ED68A5E4F6F2F78E046C397D1C1F46C13F2DF0634971522448776614248"
+      "junit_sha256": "96806CB0A91777B7165CC4A1CBFB770030E357ED2BDE33222006A6AC924A49D9"
     }
   ],
   "typecheck": "PASS",
   "build": "PASS",
   "assets": {
-    "index.html": "2B86E511EAADF2ACF11CB0DED3310ADBFDBA30F0E7E34359AB1C59578AE8FD13",
+    "index.html": "B61AC416D610C52DC488F06A9DF26DC35A8CA7FAB94B1A35B27122C0B2400821",
     "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
-    "index-CoYJM2Ne.js": "225A98CC77D2DC81C8FECF366996F752A0F40F9AFEE0F10B1115B0CDEA7B01DC"
+    "index-AqaOoaj0.js": "10607EAA77165A9C720E0F1A8EFCA9F2E6BF0919EC2D0C51CF634FE8A7A3BB4C"
   },
   "criteria": [
     "A locally prepared immutable resume revision binds to an exact application and timestamped synthetic user observations.",
     "The mounted Analytics view reports period controls, counts and unknowns with observational wording. SQLite reopen and time-exclusion coverage come from the integration suite.",
-    "Repreparation, exact version attribution, idempotency and profile isolation are verified in local fixtures."
+    "Repreparation, exact version attribution, idempotency and profile isolation are verified in local fixtures.",
+    "The mounted date filter includes the final UTC microsecond and excludes the following midnight. Browserless controls verify stale profile, window and request completions cannot replace current data."
   ],
   "prerequisites": {
     "MJ-REQ-094": "PASS",
@@ -61,11 +62,55 @@
   },
   "runtime_guard": {
     "python_non_loopback_attempts": 0,
-    "owned_runtime_remaining": 0
+    "owned_runtime_remaining": 0,
+    "cpu_mean_percent": 20.79,
+    "free_memory_gib": 18.11,
+    "cpu_samples": 10,
+    "admitted_at_utc": "2026-12-14T12:16:20.0209553Z"
   },
   "not_run": [
     "PostgreSQL retry suite",
     "Live submissions or outcome verification",
     "Hosted and release-wide gates"
-  ]
+  ],
+  "source_sha256": {
+    "apps/web/src/resume-outcome-analytics.tsx": "77C96BB312E04E4A4782D6D3A5609B5D861E8A8BD9776903550F1A12E567AECE",
+    "apps/web/src/resume-outcome-analytics.test.tsx": "54E02F07B78643C1023167367F5DDB2751401BAEE31CE6D915C86BAB84AD4CD5",
+    "tests/browser/test_resume_outcome_analytics_connected.py": "8AE9FC151EF2EAB9B78CA4E9944F016BCCA3D5D9D6AA653FB6339E53EB2DCB63"
+  },
+  "review": "Independent local review verified the corrected source and exact reports. User-reported observations entered through the local API; the mounted view displays and filters saved observations.",
+  "historical_receipt": {
+    "tested_revision": "1dd60e1927494b44db266b130191305e2f732121",
+    "web_tree": "568ffa0cc32c9d3e2541a169482757158cae54ab",
+    "verification": [
+      {
+        "selectors": [
+          "tests/integration/test_resume_outcome_observations.py"
+        ],
+        "tests": 10,
+        "failures": 0,
+        "skipped": 0,
+        "junit_sha256": "45EECABF6C4A4DDF399BDDA5778CC66DFF782421B4953B2F4C90AA851EAF45C2"
+      },
+      {
+        "selectors": [
+          "apps/web/src/resume-outcome-analytics.test.tsx"
+        ],
+        "tests": 6,
+        "failures": 0,
+        "skipped": 0,
+        "junit_sha256": "151B8A5AB650566649083E9341C8E804309C5EE54313F6AFC7210369C1E0F535"
+      },
+      {
+        "selectors": [
+          "tests/browser/test_resume_outcome_analytics_connected.py::ResumeOutcomeAnalyticsBrowserTests::test_user_reported_resume_outcome_is_durable_windowed_and_profile_scoped"
+        ],
+        "tests": 1,
+        "failures": 0,
+        "skipped": 0,
+        "junit_sha256": "96806CB0A91777B7165CC4A1CBFB770030E357ED2BDE33222006A6AC924A49D9"
+      }
+    ],
+    "note": "Historical precursor receipt preserved at its original source. The current run revalidates the changed scope and window behavior."
+  }
 }
