@@ -854,7 +854,7 @@ class SignedMatchEvidenceBrowserTests(unittest.TestCase):
                     expect(panel).to_be_visible()
                     # Corrupt persisted evidence is explicit, never invented.
                     expect(panel).to_contain_text("Signed match evidence is unavailable")
-                    expect(panel).to_contain_text("Saved score: 91")
+                    expect(panel.get_by_role("status")).to_contain_text("The saved score 91/100 is preserved; no factors are inferred.")
                     expect(panel).not_to_contain_text("POSITIVE SIGNED CONTRIBUTIONS")
                     expect(panel).not_to_contain_text("+96")
                     expect(panel).not_to_contain_text("Difference")
