@@ -781,6 +781,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
     observed_endpoint = None
     enumerated = accepted = completeness_sum = salary_known = None
     authority_rejected = False
+    deferred_public_failure = None
     try:
         if capabilities.strategy == CollectionStrategy.BROWSER:
             if not callable(getattr(check, "consume_page", None)):
@@ -1256,6 +1257,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
         if public_failure is failure:
             raise
         deferred_public_failure = public_failure
-        raise deferred_public_failure from None
     finally:
         _close_source_adapter(adapter)
+    if deferred_public_failure is not None:
+        raise deferred_public_failure from None
