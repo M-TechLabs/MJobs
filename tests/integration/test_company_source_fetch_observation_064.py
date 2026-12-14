@@ -1,0 +1,285 @@
+"""A completed Verify career-page GET yields only source-scoped ATS advice.
+
+The controlled in-process fixture client serves only the already-admitted career
+page and configured feed. The positive source is itself a recognized public ATS
+URL; no additional ATS endpoint or external provider is fetched.
+"""
+import copy
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from sqlalchemy import select, update
+
+from packages.persistence import models as m
+from packages.persistence.store import Store, identity, upsert
+from services.audit_history import record_company_source_enrolled
+from services.company_discovery.monitoring import (
+    configure_monitoring, queue_verify, source_version,
+)
+from services.company_discovery.public_client import HTTPStatusError
+from services.company_discovery.sources import upsert_company_job_source
+from services.discovery.search_profiles import save_search_profile
+from tests.integration.test_spine import PROFILE
+from workers.tasks import execute_operation
+
+
+_FIXTURE_ORIGIN = "https://verify.example"
+
+
+class _LoopbackFixtureClient:
+    """Source-only synthetic transport with an exact page allowlist."""
+
+    fixture_only = True
+    bounded_redirects = True
+
+    def __init__(self, website, check, total_timeout, *, policy=None, reserve_rate=None):
+        self.website = website
+        self.check = check
+        self.urls = []
+        self.pages = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return None
+
+    def close(self):
+        if callable(getattr(self, "close_action", None)):
+            self.close_action()
+        return None
+
+    def get(self, url):
+        self.check()
+        if url not in {self.career_url, self.feed_url}:
+            raise AssertionError("unselected URL requested")
+        self.urls.append(url)
+        status, content_type, body = self.pages[url]
+        request = httpx.Request("GET", url)
+        if status >= 400:
+            raise HTTPStatusError(status, final_url=url, redirect_count=0)
+        return httpx.Response(status, text=body, headers={"content-type": content_type},
+                              request=request, history=())
+
+
+class CompanySourceFetchObservation064Tests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
+        self.store.migrate()
+        self.store.bind_workspace_mode("PERSONAL")
+        self.store.save_profile(copy.deepcopy(PROFILE))
+        save_search_profile(self.store, dict(id="verify-search", profile_id="fixture",
+            name="Verification fixture", enabled=True, source_ids=[]))
+        self._configure_source(_FIXTURE_ORIGIN)
+        self.env = dict(MJOBS_DATABASE_URL=self.store.url,
+            MJOBS_OPERATION_MODE="PERSONAL",
+            MJOBS_REDIS_URL="redis://127.0.0.1:1/0",
+            MJOBS_OUTPUT_DIR=str(self.root / "out"))
+        self.career_html = (
+            '<link rel="preconnect" href="https://boards.greenhouse.io">'
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+        )
+        self.fixture_clients = []
+
+    def _configure_source(self, origin, career_path="/careers", feed_path="/jobs.json"):
+        self.origin = origin
+        self.career_url = origin + career_path
+        self.feed_url = origin + feed_path
+        self.company_id = identity("public-company-origin", origin)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies,
+                   dict(id=self.company_id, name="Verify Employer", domain=""))
+        self.source = upsert_company_job_source(self.store, company_id=self.company_id,
+            provider="json_feed", tenant_identifier=self.company_id,
+            career_url=self.career_url, public_api_url=self.feed_url,
+            collection_strategy="PUBLIC_JSON", enabled=True,
+            discovered_automatically=True, confidence=.45)
+        with self.store.engine.begin() as connection:
+            record_company_source_enrolled(connection, "fixture", self.company_id,
+                                           self.source["id"])
+        configure_monitoring(self.store, self.source["id"], source_version(self.source), 0, 3600)
+
+    def tearDown(self):
+        self.store.engine.dispose()
+        self.temp.cleanup()
+
+    def queue(self, request_id):
+        return queue_verify(self.store, self.source["id"], "fixture",
+            source_version(self.source), 1, request_id)
+
+    def run_verify(self, request_id):
+        queued = self.queue(request_id)
+
+        def make_client(*args, **kwargs):
+            client = _LoopbackFixtureClient(*args, **kwargs)
+            career_status = getattr(self, "career_status", 200)
+            feed_json = json.dumps({"version": "https://jsonfeed.org/version/1.1", "items": [
+                {"id": "fixture-job", "title": "Fixture Engineer",
+                 "content_text": "Synthetic source fixture posting",
+                 "url": self.career_url + "/jobs/1"},
+            ]})
+            client.pages = {
+                self.career_url: (career_status, "text/html", self.career_html),
+                self.feed_url: (200, "application/feed+json", feed_json),
+            }
+            client.career_url = self.career_url
+            client.feed_url = self.feed_url
+            client.close_action = getattr(self, "close_action", None)
+            self.fixture_clients.append(client)
+            return client
+
+        with patch.dict(os.environ, self.env), patch(
+                "services.company_discovery.monitoring.PublicCompanyClient", side_effect=make_client):
+            result = execute_operation(queued["operation_id"])
+        with self.store.engine.connect() as connection:
+            receipt = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == self.source["id"],
+                m.audit.c.action == "COMPANY_SOURCE_VERIFIED",
+                m.audit.c.payload["request_id"].as_string() == request_id)).scalar_one_or_none()
+        return queued, result, receipt
+
+    def test_actual_workable_response_url_produces_exact_scoped_advisory(self):
+        self._configure_source("https://apply.workable.com", "/acme", "/acme/jobs.json")
+        self.assertEqual(self.career_url, "https://apply.workable.com/acme")
+        self.career_html = '<link rel="alternate" type="application/feed+json" href="/acme/jobs.json">'
+        queued, result, receipt = self.run_verify("ats-observation-workable-final-url")
+        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertIsNotNone(receipt)
+        observation = receipt["ats_observation"]
+        self.assertEqual(observation, {
+            "version": 1,
+            "role": "VERIFY_CAREER_PAGE",
+            "company_source_id": self.source["id"],
+            "company_id": self.company_id,
+            "profile_id": "fixture",
+            "operation_id": queued["operation_id"],
+            "source_version": source_version(self.source),
+            "monitoring_revision": 1,
+            "provider": "workable",
+            "signal": "FETCHED_URL",
+            "advisory": True,
+        })
+        self.assertEqual(self.fixture_clients[0].urls, [self.career_url, self.feed_url])
+        serialized = json.dumps(observation).casefold()
+        for forbidden in ("cookie", "authorization", "headers", "body", "query", "userinfo",
+                          "careers_url", "response_text", "tenant", "enrollment"):
+            self.assertNotIn(forbidden, serialized)
+        self.assertNotIn("ats_observation", result)
+
+    def test_unvisited_greenhouse_markup_link_has_no_observation(self):
+        _, result, receipt = self.run_verify("ats-observation-unvisited-link")
+        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertIsNotNone(receipt)
+        self.assertIn("boards.greenhouse.io", self.career_html)
+        self.assertEqual(self.fixture_clients[0].urls, [self.career_url, self.feed_url])
+        self.assertNotIn("ats_observation", receipt)
+        self.assertNotIn("boards.greenhouse.io", self.fixture_clients[0].urls)
+        self.assertNotIn("ats_observation", result)
+
+    def test_generic_or_ambiguous_career_markup_has_no_observation(self):
+        for label, html in (
+            ("generic", '<h1>Careers</h1><link rel="alternate" type="application/feed+json" href="/jobs.json">'),
+            ("ambiguous", '<link rel="preconnect" href="https://boards.greenhouse.io">'
+             '<link rel="preconnect" href="https://jobs.lever.co">'
+             '<link rel="alternate" type="application/feed+json" href="/jobs.json">'),
+        ):
+            with self.subTest(label=label):
+                self.career_html = html
+                _, result, receipt = self.run_verify("ats-observation-" + label)
+                self.assertEqual(result["status"], "COMPLETED", result)
+                self.assertIsNotNone(receipt)
+                self.assertNotIn("ats_observation", receipt)
+
+    def test_failed_career_get_has_no_observation(self):
+        self.career_status = 503
+        _, result, receipt = self.run_verify("ats-observation-failed")
+        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(receipt["result"], "ENDPOINT_UNAVAILABLE")
+        self.assertNotIn("ats_observation", receipt)
+        self.assertEqual(self.fixture_clients[0].urls, [self.career_url])
+
+    def test_foreign_profile_scope_is_blocked_without_observation(self):
+        queued = self.queue("ats-observation-foreign")
+        with self.store.engine.begin() as connection:
+            operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == queued["operation_id"])).mappings().one())
+            params = dict(operation["params"])
+            params["profile_ids"] = ["foreign-profile"]
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == queued["operation_id"]).values(params=params))
+        with patch.dict(os.environ, self.env), patch(
+                "services.company_discovery.monitoring.PublicCompanyClient",
+                side_effect=AssertionError("foreign scope fetched")):
+            result = execute_operation(queued["operation_id"])
+        self.assertIn(result["status"], {"BLOCKED", "FAILED"})
+        self.assertEqual(self.fixture_clients, [])
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id == self.source["id"],
+                m.audit.c.action == "COMPANY_SOURCE_VERIFIED")).all(), [])
+
+    def test_stale_source_snapshot_is_blocked_before_fixture_selection(self):
+        queued = self.queue("ats-observation-stale")
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_sources).where(
+                m.company_sources.c.id == self.source["id"]).values(
+                    endpoint=self.origin + "/stale.json"))
+        with patch.dict(os.environ, self.env), patch(
+                "services.company_discovery.monitoring.PublicCompanyClient",
+                side_effect=AssertionError("stale source fetched")):
+            result = execute_operation(queued["operation_id"])
+        self.assertIn(result["status"], {"BLOCKED", "FAILED"})
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id == self.source["id"],
+                m.audit.c.action == "COMPANY_SOURCE_VERIFIED")).all(), [])
+
+    def test_expired_operation_lease_after_fetch_has_no_observation(self):
+        queued = self.queue("ats-observation-lease-expired")
+
+        def expire_lease():
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.operations).where(
+                    m.operations.c.id == queued["operation_id"]).values(
+                        lease_expires_at="2000-01-01T00:00:00+00:00"))
+
+        self.close_action = expire_lease
+        with patch.dict(os.environ, self.env), patch(
+                "services.company_discovery.monitoring.PublicCompanyClient",
+                side_effect=lambda *args, **kwargs: self._make_fixture_client(*args, **kwargs)):
+            result = execute_operation(queued["operation_id"])
+        self.assertIn(result["status"], {"BLOCKED", "FAILED"})
+        self.assertEqual(self.fixture_clients[0].urls, [self.career_url, self.feed_url])
+        with self.store.engine.connect() as connection:
+            self.assertIsNone(connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id == self.source["id"],
+                m.audit.c.action == "COMPANY_SOURCE_VERIFIED")).scalar_one_or_none())
+
+    def _make_fixture_client(self, *args, **kwargs):
+        client = _LoopbackFixtureClient(*args, **kwargs)
+        career_status = getattr(self, "career_status", 200)
+        feed_json = json.dumps({"version": "https://jsonfeed.org/version/1.1", "items": [
+            {"id": "fixture-job", "title": "Fixture Engineer",
+             "content_text": "Synthetic source fixture posting",
+             "url": self.career_url + "/jobs/1"},
+        ]})
+        client.pages = {
+            self.career_url: (career_status, "text/html", self.career_html),
+            self.feed_url: (200, "application/feed+json", feed_json),
+        }
+        client.career_url = self.career_url
+        client.feed_url = self.feed_url
+        client.close_action = getattr(self, "close_action", None)
+        self.fixture_clients.append(client)
+        return client
+
+
+if __name__ == "__main__":
+    unittest.main()
