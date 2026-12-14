@@ -19,6 +19,7 @@ also retains its real global posting and first-party posting on the selected
 canonical job throughout the application and tracking path.
 """
 from copy import deepcopy
+import json
 import os
 import unittest
 from unittest.mock import patch
@@ -94,6 +95,240 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         return self._api_json(
             f"/profiles/fixture/applications/{self.app_id}/mock-runs/{request_id}"
         )
+
+    def _assert_aggregator_v2_receipts(
+        self, request_row, parent_id, parent_attempt, source
+    ):
+        """Verify the persisted V2 chain and V2-bound native import manifest."""
+        from packages.domain.employer_verification import verification_policy_snapshot
+        from services.company_discovery.aggregator_bootstrap import (
+            bootstrap_schemas,
+            canonical_digest,
+        )
+
+        pending_schema, native_schema, envelope_schema, fixture_marker = bootstrap_schemas(2)
+        pending = request_row["domain_evidence"][0]
+        binding = pending["binding"]
+        policy = verification_policy_snapshot(self.store.profile("fixture"))
+        self.assertEqual(pending["schema"], pending_schema)
+        self.assertEqual(pending["version"], 2)
+        self.assertEqual(binding["verification_policy"], policy)
+        self.assertEqual(binding["verification_policy_sha256"], canonical_digest(policy))
+        self.assertIsNotNone(binding["verification_policy"]["activation_id"])
+        self.assertEqual(policy["profile_id"], binding["profile_id"])
+        self.assertEqual(policy["profile_version"], binding["profile_version"])
+        self.assertEqual(binding["request_id"], request_row["id"])
+        self.assertEqual(binding["candidate_id"], request_row["candidate_id"])
+        self.assertEqual(binding["trigger_job_id"], request_row["trigger_job_id"])
+        self.assertEqual(binding["company_id"], request_row["company_id"])
+        self.assertEqual(binding["request_revision"], request_row["revision"])
+        self.assertEqual(binding["parent_operation_id"], parent_id)
+        self.assertEqual(binding["parent_operation_attempt"], parent_attempt)
+
+        with self.store.engine.connect() as connection:
+            candidate = connection.execute(
+                select(m.posting_value_candidates).where(
+                    m.posting_value_candidates.c.id == binding["candidate_id"]
+                )
+            ).mappings().one()
+            snapshot = connection.execute(
+                select(m.posting_snapshots).where(
+                    m.posting_snapshots.c.id == binding["posting_snapshot_id"]
+                )
+            ).mappings().one()
+            quality = connection.execute(
+                select(m.source_quality_observations).where(
+                    m.source_quality_observations.c.id
+                    == binding["quality_observation_id"]
+                )
+            ).mappings().one()
+            trigger_posting = connection.execute(
+                select(m.postings).where(m.postings.c.id == candidate["posting_id"])
+            ).mappings().one()
+            parent_operation = connection.execute(
+                select(m.operations).where(m.operations.c.id == parent_id)
+            ).mappings().one()
+            current_request = connection.execute(
+                select(m.company_discovery_requests).where(
+                    m.company_discovery_requests.c.id == request_row["id"]
+                )
+            ).mappings().one()
+            child_operation = connection.execute(
+                select(m.operations).where(
+                    m.operations.c.id == request_row["operation_id"]
+                )
+            ).mappings().one()
+            bound_source = connection.execute(
+                select(m.company_sources).where(m.company_sources.c.id == source["id"])
+            ).mappings().one()
+            domain_proof = current_request["domain_evidence"][2]
+            verified_domain = connection.execute(
+                select(m.company_domains).where(
+                    m.company_domains.c.id == domain_proof["domain_id"]
+                )
+            ).mappings().one()
+
+        self.assertEqual(candidate["posting_id"], trigger_posting["id"])
+        self.assertEqual(candidate["posting_snapshot_id"], snapshot["id"])
+        self.assertEqual(candidate["quality_observation_id"], quality["id"])
+        self.assertEqual(candidate["company_source_id"], binding["company_source_id"])
+        self.assertEqual(snapshot["posting_id"], trigger_posting["id"])
+        self.assertEqual(snapshot["sha256"], binding["raw_sha256"])
+        self.assertEqual(quality["configured_source_id"], binding["source_id"])
+        self.assertIsNone(quality["company_source_id"])
+        self.assertEqual(quality["source_endpoint"], binding["source_snapshot"]["endpoint"])
+        self.assertTrue(quality["succeeded"])
+        self.assertEqual(trigger_posting["source"], "remotive")
+        self.assertEqual(trigger_posting["source_job_id"], "1001")
+        self.assertEqual(trigger_posting["job_id"], request_row["trigger_job_id"])
+        self.assertEqual(parent_operation["kind"], "DISCOVER")
+        self.assertEqual(parent_operation["params"]["source_id"], binding["source_id"])
+        self.assertEqual(parent_operation["attempt_count"], parent_attempt)
+        self.assertEqual(parent_operation["params"]["request_id"], binding["parent_request_id"])
+
+        params = child_operation["params"]
+        self.assertEqual(params["aggregator_bootstrap"], pending_schema)
+        self.assertEqual(params["aggregator_bootstrap_version"], 2)
+        self.assertEqual(params["fixture_aggregator_bootstrap"], fixture_marker)
+        self.assertEqual(params["discovery_request_id"], request_row["id"])
+        self.assertEqual(params["aggregator_bootstrap_pending_sha256"], pending["sha256"])
+        self.assertEqual(child_operation["state"], "COMPLETED")
+        self.assertEqual(current_request["authorization"], "AGGREGATOR_BOOTSTRAP_VERIFIED")
+        self.assertEqual(current_request["domain_evidence"][0], pending)
+        self.assertEqual(len(current_request["domain_evidence"]), 3)
+        envelope = current_request["domain_evidence"][1]
+        receipt = envelope["receipt"]
+        self.assertEqual(envelope["schema"], envelope_schema)
+        self.assertEqual(envelope["version"], 2)
+        self.assertEqual(envelope["binding"], binding)
+        self.assertEqual(envelope["pending_sha256"], pending["sha256"])
+        self.assertEqual(
+            envelope["sha256"],
+            canonical_digest({key: value for key, value in envelope.items() if key != "sha256"}),
+        )
+        self.assertEqual(receipt["schema"], native_schema)
+        self.assertEqual(receipt["version"], 2)
+        self.assertEqual(receipt["execution_scope"], "CONTROLLED_TRANSPORT")
+        self.assertEqual(receipt["pending_sha256"], pending["sha256"])
+        self.assertEqual(receipt["verification_policy_sha256"], binding["verification_policy_sha256"])
+        self.assertEqual(
+            receipt["sha256"],
+            canonical_digest({key: value for key, value in receipt.items() if key != "sha256"}),
+        )
+        self.assertEqual(receipt["selected_requisition"], binding["selected_requisition"])
+        self.assertEqual(receipt["native"]["provider"], "greenhouse")
+        self.assertEqual(receipt["native"]["tenant"], "acme")
+        self.assertEqual(receipt["native"]["job_id"], "1001")
+        self.assertEqual(receipt["native"]["absolute_url"], receipt["employer_url"])
+        self.assertTrue(receipt["discovery_chain"])
+        self.assertTrue(receipt["origin_policies"])
+        self.assertEqual(domain_proof["domain"], "acme.example")
+        self.assertEqual(current_request["revision"], request_row["revision"])
+        self.assertEqual(verified_domain["verification_method"], "FIRST_PARTY_JOB_LINK")
+        proof_record = json.loads(verified_domain["evidence"][1])
+        self.assertEqual(proof_record["method"], native_schema)
+        self.assertEqual(proof_record["request_id"], request_row["id"])
+        self.assertEqual(proof_record["native_job_id"], "1001")
+        self.assertEqual(
+            proof_record["verification_policy_sha256"],
+            binding["verification_policy_sha256"],
+        )
+
+        with self.store.engine.connect() as connection:
+            verified_audit = connection.execute(
+                select(m.audit).where(
+                    m.audit.c.entity_id == request_row["id"],
+                    m.audit.c.action == "COMPANY_DISCOVERY_AGGREGATOR_BOOTSTRAP_VERIFIED",
+                )
+            ).mappings().one()
+            acquired_audit = connection.execute(
+                select(m.audit).where(
+                    m.audit.c.entity_id == request_row["company_id"],
+                    m.audit.c.action == "COMPANY_DOMAIN_ACQUIRED",
+                )
+            ).mappings().one()
+            source_audit = connection.execute(
+                select(m.audit).where(
+                    m.audit.c.entity_id == request_row["company_id"],
+                    m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+                )
+            ).mappings().one()
+            native_import_audit = connection.execute(
+                select(m.audit).where(
+                    m.audit.c.entity_id == bound_source["collector_source_id"],
+                    m.audit.c.action == "SOURCE_COLLECTION_COMPLETE",
+                )
+            ).mappings().one()
+            import_quality = connection.execute(
+                select(m.source_quality_observations).where(
+                    m.source_quality_observations.c.id
+                    == native_import_audit["payload"]["native_inventory"]["quality_observation_id"]
+                )
+            ).mappings().one()
+            native_manifest = native_import_audit["payload"]["native_inventory"]
+            native_entry = next(
+                item for item in native_manifest["manifest"]
+                if item["source_job_id"] == "1001"
+            )
+            imported_candidate = connection.execute(
+                select(m.posting_value_candidates).where(
+                    m.posting_value_candidates.c.id == native_entry["candidate_id"]
+                )
+            ).mappings().one()
+            imported_snapshot = connection.execute(
+                select(m.posting_snapshots).where(
+                    m.posting_snapshots.c.id == native_entry["snapshot_id"]
+                )
+            ).mappings().one()
+            imported_posting = connection.execute(
+                select(m.postings).where(m.postings.c.id == native_entry["posting_id"])
+            ).mappings().one()
+
+        self.assertEqual(verified_audit["payload"]["native_job_id"], "1001")
+        self.assertEqual(verified_audit["payload"]["candidate_id"], binding["candidate_id"])
+        self.assertEqual(verified_audit["payload"]["receipt_sha256"], receipt["sha256"])
+        self.assertEqual(verified_audit["payload"]["verification_policy_sha256"], binding["verification_policy_sha256"])
+        self.assertEqual(acquired_audit["payload"]["method"], native_schema)
+        self.assertEqual(acquired_audit["payload"]["request_id"], request_row["id"])
+        self.assertEqual(acquired_audit["payload"]["receipt_sha256"], receipt["sha256"])
+        self.assertEqual(source_audit["payload"]["discovery_request_id"], request_row["id"])
+        self.assertEqual(source_audit["payload"]["discovery_operation_id"], request_row["operation_id"])
+        self.assertEqual(source_audit["payload"]["aggregator_envelope_sha256"], envelope["sha256"])
+        self.assertEqual(source_audit["payload"]["verification_policy_sha256"], binding["verification_policy_sha256"])
+
+        # The inventory receipt has its own schema_version=1; it is bound to
+        # the durable V2 bootstrap receipt and exact triggering lineage.
+        self.assertEqual(native_manifest["schema_version"], 1)
+        self.assertEqual(native_manifest["status"], "AVAILABLE")
+        self.assertEqual(native_manifest["discovery_request_id"], request_row["id"])
+        self.assertEqual(native_manifest["child_operation_id"], request_row["operation_id"])
+        self.assertEqual(
+            native_manifest["child_operation_attempt"], child_operation["attempt_count"]
+        )
+        self.assertEqual(native_manifest["parent_operation_id"], parent_id)
+        self.assertEqual(native_manifest["parent_operation_attempt"], parent_attempt)
+        self.assertEqual(
+            native_manifest["sha256"],
+            canonical_digest({key: value for key, value in native_manifest.items() if key != "sha256"}),
+        )
+        self.assertEqual(native_manifest["pending_sha256"], pending["sha256"])
+        self.assertEqual(native_manifest["bootstrap_receipt_sha256"], receipt["sha256"])
+        self.assertEqual(native_manifest["quality_observation_id"], import_quality["id"])
+        self.assertEqual(imported_candidate["posting_id"], imported_posting["id"])
+        self.assertEqual(imported_candidate["posting_snapshot_id"], imported_snapshot["id"])
+        self.assertEqual(imported_candidate["company_source_id"], bound_source["id"])
+        self.assertEqual(imported_candidate["quality_observation_id"], import_quality["id"])
+        self.assertEqual(imported_snapshot["posting_id"], imported_posting["id"])
+        self.assertEqual(imported_snapshot["sha256"], native_entry["snapshot_sha256"])
+        self.assertEqual(imported_snapshot["raw"]["id"], 1001)
+        self.assertEqual(imported_candidate["normalized"]["requisition"], "1001")
+        self.assertEqual(imported_posting["source_job_id"], "1001")
+        self.assertEqual(imported_posting["job_id"], request_row["trigger_job_id"])
+        self.assertEqual(native_entry["canonical_job_id"], request_row["trigger_job_id"])
+        self.assertEqual(import_quality["configured_source_id"], bound_source["collector_source_id"])
+        self.assertIsNone(import_quality["company_source_id"])
+        self.assertTrue(import_quality["succeeded"])
+        self.assertEqual(import_quality["source_endpoint"], bound_source["endpoint"])
 
     def _import_aggregator_trigger_through_verified_bootstrap(self):
         """Create one local-only aggregator-to-employer causal lineage.
@@ -311,6 +546,9 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         self.assertEqual(source["tenant"], "acme")
         self.assertEqual(source["company_id"], request_row["company_id"])
         self.assertTrue(source["enabled"])
+        self._assert_aggregator_v2_receipts(
+            request_row, parent_id, parent["attempt_count"], source
+        )
 
         # The source-native 1001 posting must dedupe onto the exact same
         # canonical job selected from the imported aggregator trigger.
