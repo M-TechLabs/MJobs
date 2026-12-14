@@ -1,14 +1,18 @@
 """Synthetic, offline regression tests for Project-first Ready intake."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 from tools.verification.project_ready_queue import (
     KNOWN_PILOT_TOOLING_PATHS, OwnershipRace, SourceError, _active_worker_rows,
-    _field_value, classify_task_scope, evaluate, live_owners, orca_json,
+    _field_value, _load_reviewed_ownership, _owners_from_rows, _pilot_path_issue,
+    _live_owners_once, _reviewed_ownership_path, _reviewed_task_scope,
+    classify_task_scope, evaluate, live_owners, orca_json,
     project_items_query, reconcile_owner_inventory,
 )
 from unittest.mock import patch
@@ -251,6 +255,174 @@ class ProjectReadyQueueTests(unittest.TestCase):
                    subprocess.CompletedProcess(argv, 0, stdout='{"ok":true,"result":{}}', stderr="")):
             orca_json("worker-list", "--terminal-state", "active", "--limit", "100")
         self.assertNotIn("claim", observed["argv"])
+
+    def test_reviewed_scope_schema_accepts_only_typed_scopes(self):
+        spec = "Legacy scope requiring exact reviewed ownership."
+        workspace = "worktree-id::C:/Users/Dylan/orca/workspaces/MJobs/legacy"
+        record_base = {
+            "dispatch_id": "ctx_123456789abc", "task_id": "task_123456789abc",
+            "spec_sha256": hashlib.sha256(spec.encode("utf-8")).hexdigest(),
+            "workspace": workspace, "expires_at": (NOW + timedelta(minutes=5)).isoformat(),
+            "issues": [], "paths": [],
+        }
+        cases = (
+            ({**record_base, "kind": "issues", "issues": [134]}, "issue_scoped", [134]),
+            ({**record_base, "kind": "paths", "paths": ["packages/persistence/profile_restore.py"]},
+             "path_scoped_nonoverlap", []),
+            ({**record_base, "kind": "read_only"}, "read_only", []),
+        )
+        for record, expected_kind, expected_issues in cases:
+            with self.subTest(kind=record["kind"]), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "reviewed.json"
+                record.setdefault("issues", [])
+                record.setdefault("paths", [])
+                path.write_text(json.dumps({"version": 1, "records": [record]}), encoding="utf-8")
+                parsed = _load_reviewed_ownership(str(path), now=NOW)
+                scope = _reviewed_task_scope(parsed[(record["dispatch_id"], record["task_id"])],
+                    dispatch_id=record["dispatch_id"], task_id=record["task_id"], spec=spec,
+                    workspace=workspace, now=NOW)
+                self.assertEqual(scope["kind"], expected_kind)
+                self.assertEqual(scope["issue_numbers"], expected_issues)
+
+    def test_reviewed_scope_binding_expiry_and_invalid_paths_fail_closed(self):
+        spec = "Legacy scope requiring exact reviewed ownership."
+        workspace = "worktree-id::C:/Users/Dylan/orca/workspaces/MJobs/legacy"
+        record = {"dispatch_id": "ctx_123456789abc", "task_id": "task_123456789abc",
+                  "spec_sha256": hashlib.sha256(spec.encode("utf-8")).hexdigest(),
+                  "workspace": workspace, "expires_at": (NOW + timedelta(minutes=5)).isoformat(),
+                  "kind": "paths", "issues": [],
+                  "paths": ["packages/persistence/profile_restore.py"]}
+        valid = _reviewed_task_scope(record, dispatch_id=record["dispatch_id"],
+            task_id=record["task_id"], spec=spec, workspace=workspace, now=NOW)
+        self.assertEqual(valid["kind"], "path_scoped_nonoverlap")
+        for change, message in (
+            ({"spec_sha256": "0" * 64}, "spec SHA-256"),
+            ({"workspace": "different"}, "workspace"),
+            ({"expires_at": (NOW - timedelta(seconds=1)).isoformat()}, "expired"),
+            ({"expires_at": (NOW + timedelta(minutes=11)).isoformat()}, "10-minute"),
+            ({"paths": ["apps/browser-companion/../outside.py"]}, "canonical relative"),
+            ({"paths": ["apps/browser-companion/src/*.ts"]}, "canonical relative"),
+        ):
+            with self.subTest(message=message):
+                invalid = {**record, **change}
+                if "paths" in change:
+                    with tempfile.TemporaryDirectory() as directory:
+                        path = Path(directory) / "reviewed.json"
+                        path.write_text(json.dumps({"version": 1, "records": [invalid]}), encoding="utf-8")
+                        with self.assertRaisesRegex(SourceError, message):
+                            _load_reviewed_ownership(str(path), now=NOW)
+                else:
+                    with self.assertRaisesRegex(SourceError, message):
+                        _reviewed_task_scope(invalid, dispatch_id=record["dispatch_id"],
+                            task_id=record["task_id"], spec=spec, workspace=workspace, now=NOW)
+
+    def test_reviewed_issue_or_path_overlap_blocks_candidate_and_unknown_is_not_waived(self):
+        record = {"dispatch_id": "ctx_123456789abc", "task_id": "task_123456789abc",
+                  "spec_sha256": hashlib.sha256(b"x").hexdigest(), "workspace": "worktree::C:/MJobs/legacy",
+                  "expires_at": (NOW + timedelta(minutes=5)).isoformat(),
+                  "kind": "issues", "issues": [389], "paths": []}
+        issue_scope = _reviewed_task_scope(record, dispatch_id=record["dispatch_id"],
+            task_id=record["task_id"], spec="x", workspace=record["workspace"], now=NOW)
+        self.assertEqual(issue_scope["issue_numbers"], [389])
+        path_scope = {**record, "kind": "paths", "issues": [],
+                      "paths": ["apps/browser-companion/tests/selector.test.ts"]}
+        actual_path_scope = _reviewed_task_scope(path_scope, dispatch_id=record["dispatch_id"],
+            task_id=record["task_id"], spec="x", workspace=record["workspace"], now=NOW)
+        self.assertEqual(actual_path_scope["issue_numbers"], [389])
+        with self.assertRaisesRegex(SourceError, "mixes paths inside and outside"):
+            _pilot_path_issue(["apps/browser-companion/src/a.ts", "tests/other/b.py"])
+        unknown = classify_task_scope("ctx", "task", "legacy", "Legacy writer with no scope.", "dispatched")
+        self.assertEqual(unknown["kind"], "unknown_write_scope")
+
+    def test_reviewed_ownership_file_selection_is_local_and_conflict_fails(self):
+        self.assertEqual(_reviewed_ownership_path("C:/private/review.json", None), "C:/private/review.json")
+        self.assertEqual(_reviewed_ownership_path(None, "C:/private/review.json"), "C:/private/review.json")
+        with self.assertRaisesRegex(SourceError, "conflicts"):
+            _reviewed_ownership_path("C:/one.json", "C:/two.json")
+
+    def test_reviewed_record_for_absent_task_is_stale_and_blocks(self):
+        record = {"dispatch_id": "ctx_123456789abc", "task_id": "task_123456789abc",
+                  "spec_sha256": hashlib.sha256(b"legacy").hexdigest(),
+                  "workspace": "worktree::C:/MJobs/legacy",
+                  "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+                  "kind": "issues", "issues": [134], "paths": []}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reviewed.json"
+            path.write_text(json.dumps({"version": 1, "records": [record]}), encoding="utf-8")
+            with self.assertRaisesRegex(SourceError, "stale or different"):
+                _owners_from_rows([], {389}, str(path))
+
+    def test_reviewed_schema_rejects_duplicate_and_untyped_records(self):
+        record = {"dispatch_id": "ctx_123456789abc", "task_id": "task_123456789abc",
+                  "spec_sha256": hashlib.sha256(b"legacy").hexdigest(),
+                  "workspace": "worktree::C:/MJobs/legacy",
+                  "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+                  "kind": "issues", "issues": [134], "paths": []}
+        for document, reason in (
+            ({"version": 1, "records": [record, record]}, "duplicate"),
+            ({"version": 1, "records": [{**record, "kind": "branch"}]}, "kind"),
+            ({"version": 1, "records": [{**record, "unexpected": True}]}, "unknown fields"),
+        ):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "reviewed.json"
+                path.write_text(json.dumps(document), encoding="utf-8")
+                with self.assertRaisesRegex(SourceError, reason):
+                    _load_reviewed_ownership(str(path))
+
+    def test_unknown_live_writer_without_reviewed_record_still_blocks(self):
+        row = {"workspace": "worktree-id::C:/Users/Dylan/orca/workspaces/MJobs/legacy",
+               "dispatchId": "ctx_123456789abc", "taskId": "task_123456789abc",
+               "liveness": "live", "terminalState": "active"}
+        show = {"result": {"dispatch": {"taskId": row["taskId"], "runId": "run-1",
+                                          "status": "dispatched"},
+                           "observation": {"status": "live", "exactWorker": True}}}
+        tasks = {"result": {"tasks": [{"id": row["taskId"], "spec": "Unclassified writable work.",
+                                         "task_title": "Unknown task", "status": "dispatched"}]}}
+        with patch("tools.verification.project_ready_queue.orca_json",
+                   side_effect=lambda *args: show if args[0] == "worker-show" else tasks):
+            with self.assertRaisesRegex(SourceError, "unknown writable scope"):
+                _owners_from_rows([row], {389})
+
+    def test_reviewed_file_and_live_spec_are_revalidated_on_both_inventory_passes(self):
+        spec = "Legacy writer without recognized scope."
+        workspace = "worktree-id::C:/Users/Dylan/orca/workspaces/MJobs/legacy"
+        row = {"workspace": workspace, "dispatchId": "ctx_123456789abc",
+               "taskId": "task_123456789abc", "liveness": "live", "terminalState": "active"}
+        now = datetime.now(timezone.utc)
+        record = {"dispatch_id": row["dispatchId"], "task_id": row["taskId"],
+                  "spec_sha256": hashlib.sha256(spec.encode("utf-8")).hexdigest(),
+                  "workspace": workspace, "expires_at": (now + timedelta(minutes=5)).isoformat(),
+                  "kind": "issues", "issues": [134], "paths": []}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reviewed.json"
+            path.write_text(json.dumps({"version": 1, "records": [record]}), encoding="utf-8")
+            original_loader = _load_reviewed_ownership
+            loads = 0
+
+            def changing_loader(review_path):
+                nonlocal loads
+                loads += 1
+                if loads == 2:
+                    changed = {**record, "spec_sha256": "0" * 64}
+                    path.write_text(json.dumps({"version": 1, "records": [changed]}), encoding="utf-8")
+                return original_loader(review_path)
+
+            show = {"result": {"dispatch": {"taskId": row["taskId"], "runId": "run-1",
+                                              "status": "dispatched"},
+                               "observation": {"status": "live", "exactWorker": True}}}
+            tasks = {"result": {"tasks": [{"id": row["taskId"], "spec": spec,
+                                             "task_title": "Legacy writer", "status": "dispatched"}]}}
+            def fake_orca_json(*args):
+                return show if args[0] == "worker-show" else tasks
+
+            with patch("tools.verification.project_ready_queue._active_worker_rows",
+                       side_effect=[[row], [row]]), \
+                 patch("tools.verification.project_ready_queue._load_reviewed_ownership",
+                       side_effect=changing_loader), \
+                 patch("tools.verification.project_ready_queue.orca_json", side_effect=fake_orca_json):
+                with self.assertRaisesRegex(SourceError, "spec SHA-256"):
+                    _live_owners_once({389}, str(path))
+            self.assertEqual(loads, 2)
 
     def test_settled_historical_dispatch_has_no_active_claim(self):
         self.assertEqual(classify_task_scope("ctx", "task", "old", "", "completed")["kind"], "settled")

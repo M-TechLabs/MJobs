@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -22,6 +23,8 @@ MAX_ORCA_WORKERS = 100
 MAX_READY_TO_INSPECT = 25
 MAX_NATIVE_ISSUE_GRAPH = 100
 MAX_LIVE_CALLS = 250
+MAX_REVIEWED_OWNERSHIP_BYTES = 64 * 1024
+MAX_REVIEWED_OWNERSHIP_TTL_SECONDS = 600
 PRIORITY_ORDER = {f"P{i}": i for i in range(7)}
 _LIVE_DEADLINE: float | None = None
 _LIVE_CALLS = 0
@@ -381,7 +384,7 @@ def _pilot_path_issue(paths: list[str]) -> int | None:
     """Map paths under the coordinator-approved #389 slice boundary."""
     matches: set[int] = set()
     for issue, boundary in PILOT_AUTHORIZED_PATH_BOUNDARIES.items():
-        overlaps = [path.startswith(boundary) for path in paths]
+        overlaps = [path.casefold().startswith(boundary.casefold()) for path in paths]
         if any(overlaps) and not all(overlaps):
             raise SourceError("active Orca task mixes paths inside and outside the authorized pilot boundary")
         if overlaps and all(overlaps):
@@ -389,6 +392,123 @@ def _pilot_path_issue(paths: list[str]) -> int | None:
     if len(matches) > 1:
         raise SourceError("active Orca task path scope overlaps multiple pilot issues")
     return next(iter(matches), None)
+
+
+def _validate_reviewed_path(value: Any) -> str:
+    if (not isinstance(value, str) or not value or len(value) > 512 or "\\" in value
+            or any(c in value for c in "*?[]{}")):
+        raise SourceError("reviewed ownership path is not a canonical relative file path")
+    clause = f"Own only {value}."
+    paths, invalid = _owner_clause_paths(clause)
+    if invalid or paths != [value]:
+        raise SourceError("reviewed ownership path is not a canonical relative file path")
+    return value
+
+
+def _load_reviewed_ownership(path: str | None, *, now: datetime | None = None) -> dict[tuple[str, str], dict[str, Any]]:
+    if path is None:
+        return {}
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    try:
+        with open(path, "rb") as stream:
+            raw = stream.read(MAX_REVIEWED_OWNERSHIP_BYTES + 1)
+    except OSError as exc:
+        raise SourceError("reviewed ownership file is unavailable") from exc
+    if len(raw) > MAX_REVIEWED_OWNERSHIP_BYTES:
+        raise SourceError("reviewed ownership file exceeds its 64 KiB bound")
+    try:
+        document = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_json_object)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SourceError("reviewed ownership file is not valid UTF-8 JSON") from exc
+    if (not isinstance(document, dict) or set(document) != {"version", "records"}
+            or type(document.get("version")) is not int or document["version"] != 1
+            or not isinstance(document.get("records"), list)):
+        raise SourceError("reviewed ownership file must match schema version 1")
+    if len(document["records"]) > MAX_ORCA_WORKERS:
+        raise SourceError("reviewed ownership file exceeds the 100-record roster bound")
+    records: dict[tuple[str, str], dict[str, Any]] = {}
+    required = {"dispatch_id", "task_id", "spec_sha256", "workspace", "expires_at",
+                "kind", "issues", "paths"}
+    for record in document["records"]:
+        if not isinstance(record, dict) or set(record) != required:
+            raise SourceError("reviewed ownership record has missing or unknown fields")
+        dispatch_id, task_id = record["dispatch_id"], record["task_id"]
+        spec_hash, workspace = record["spec_sha256"], record["workspace"]
+        if (not isinstance(dispatch_id, str) or len(dispatch_id) > 128 or not dispatch_id.startswith("ctx_")
+                or not isinstance(task_id, str) or len(task_id) > 128 or not task_id.startswith("task_")
+                or not isinstance(spec_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", spec_hash)
+                or not isinstance(workspace, str) or not workspace or len(workspace) > 4096):
+            raise SourceError("reviewed ownership record has invalid dispatch, task, spec hash, or workspace")
+        expires = _time(record["expires_at"])
+        ttl = (expires - now).total_seconds()
+        if ttl <= 0 or ttl > MAX_REVIEWED_OWNERSHIP_TTL_SECONDS:
+            raise SourceError("reviewed ownership record is expired or exceeds its 10-minute lifetime")
+        issues, paths, kind = record["issues"], record["paths"], record["kind"]
+        if not isinstance(issues, list) or not isinstance(paths, list):
+            raise SourceError("reviewed ownership issues and paths must be lists")
+        if (len(issues) > MAX_ORCA_WORKERS or len(paths) > MAX_ORCA_WORKERS
+                or any(type(issue) is not int or issue <= 0 or issue > 1_000_000_000 for issue in issues)
+                or issues != sorted(set(issues))):
+            raise SourceError("reviewed ownership issue numbers must be positive, unique, sorted integers")
+        normalized_paths = [_validate_reviewed_path(value) for value in paths]
+        if normalized_paths != sorted(set(normalized_paths)):
+            raise SourceError("reviewed ownership paths must be unique and sorted")
+        if kind == "issues":
+            valid_scope = bool(issues) and not paths
+        elif kind == "paths":
+            valid_scope = bool(paths) and not issues
+            if valid_scope:
+                _pilot_path_issue(normalized_paths)
+        elif kind == "read_only":
+            valid_scope = not issues and not paths
+        else:
+            valid_scope = False
+        if not valid_scope:
+            raise SourceError("reviewed ownership kind must be issues, paths, or read_only with matching data")
+        key = (dispatch_id, task_id)
+        if key in records:
+            raise SourceError("reviewed ownership file contains duplicate dispatch/task records")
+        records[key] = {**record, "paths": normalized_paths}
+    return records
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise SourceError("reviewed ownership JSON contains a duplicate object key")
+        result[key] = value
+    return result
+
+
+def _reviewed_task_scope(record: dict[str, Any], *, dispatch_id: str, task_id: str,
+                         spec: str, workspace: str, now: datetime | None = None) -> dict[str, Any]:
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if record["dispatch_id"] != dispatch_id or record["task_id"] != task_id:
+        raise SourceError("reviewed ownership binding does not match the active dispatch/task")
+    if record["workspace"] != workspace:
+        raise SourceError("reviewed ownership workspace does not match the live Orca row")
+    actual_hash = hashlib.sha256(spec.encode("utf-8")).hexdigest()
+    if record["spec_sha256"] != actual_hash:
+        raise SourceError("reviewed ownership spec SHA-256 does not match the live task contract")
+    ttl = (_time(record["expires_at"]) - now).total_seconds()
+    if ttl <= 0 or ttl > MAX_REVIEWED_OWNERSHIP_TTL_SECONDS:
+        raise SourceError("reviewed ownership record expired or exceeds its 10-minute lifetime")
+    if record["kind"] == "read_only":
+        return {"kind": "read_only", "issue_numbers": [], "owned_paths": []}
+    if record["kind"] == "issues":
+        return {"kind": "issue_scoped", "issue_numbers": list(record["issues"]), "owned_paths": []}
+    paths = list(record["paths"])
+    path_issue = _pilot_path_issue(paths)
+    if path_issue is not None:
+        return {"kind": "issue_scoped", "issue_numbers": [path_issue], "owned_paths": paths}
+    return {"kind": "path_scoped_nonoverlap", "issue_numbers": [], "owned_paths": paths}
+
+
+def _reviewed_ownership_path(argument: str | None, environment: str | None) -> str | None:
+    if argument and environment and argument != environment:
+        raise SourceError("--reviewed-ownership conflicts with MJOBS_REVIEWED_OWNERSHIP_FILE")
+    return argument or environment
 
 
 def _is_explicit_read_only(spec: str) -> bool:
@@ -498,11 +618,16 @@ def reconcile_owner_inventory(initial: dict[str, set[int]], final: dict[str, set
             raise OwnershipRace("candidate issue ownership changed during the scan")
 
 
-def _owners_from_rows(rows: list[dict[str, Any]], candidate_numbers: set[int]) -> list[dict[str, Any]]:
+def _owners_from_rows(rows: list[dict[str, Any]], candidate_numbers: set[int],
+                      reviewed_ownership_file: str | None = None) -> list[dict[str, Any]]:
     owners: list[dict[str, Any]] = []
-    for row in rows:
-        if not _is_mjobs_workspace(row):
-            continue
+    mjobs_rows = [row for row in rows if _is_mjobs_workspace(row)]
+    reviewed = _load_reviewed_ownership(reviewed_ownership_file)
+    live_pairs = {(str(row.get("dispatchId") or ""), str(row.get("taskId") or ""))
+                  for row in mjobs_rows}
+    if set(reviewed) - live_pairs:
+        raise SourceError("reviewed ownership file contains a stale or different dispatch/task reference")
+    for row in mjobs_rows:
         dispatch_id, task_id = str(row.get("dispatchId") or ""), str(row.get("taskId") or "")
         show = orca_json("worker-show", "--dispatch", dispatch_id, "--full")
         result = show.get("result") or {}
@@ -518,6 +643,16 @@ def _owners_from_rows(rows: list[dict[str, Any]], candidate_numbers: set[int]) -
             raise SourceError(f"Orca task contract missing for active dispatch {dispatch_id}/{task_id}")
         scope = classify_task_scope(dispatch_id, task_id, str(task.get("task_title") or ""),
                                     task["spec"], str(task.get("status") or ""))
+        reviewed_record = reviewed.get((dispatch_id, task_id))
+        if reviewed_record is not None:
+            if scope["kind"] != "unknown_write_scope":
+                raise SourceError("reviewed ownership records may only resolve matching legacy unknown scopes")
+            workspace = str(row.get("workspace") or "")
+            scope = _reviewed_task_scope(reviewed_record, dispatch_id=dispatch_id, task_id=task_id,
+                                         spec=task["spec"], workspace=workspace)
+        elif scope["kind"] == "unknown_write_scope":
+            raise SourceError(f"active Orca task {dispatch_id}/{task_id} has unknown writable scope; "
+                              f"owned paths: {', '.join(scope.get('owned_paths', [])) or 'none declared'}")
         if scope["kind"] in {"settled", "read_only", "tooling_only"}:
             continue
         if scope["kind"] not in {"issue_scoped", "path_scoped_nonoverlap"}:
@@ -538,21 +673,22 @@ def _owners_from_rows(rows: list[dict[str, Any]], candidate_numbers: set[int]) -
     return owners
 
 
-def _live_owners_once(candidate_numbers: set[int]) -> list[dict[str, Any]]:
-    first = _owners_from_rows(_active_worker_rows(), candidate_numbers)
-    second = _owners_from_rows(_active_worker_rows(), candidate_numbers)
+def _live_owners_once(candidate_numbers: set[int],
+                      reviewed_ownership_file: str | None = None) -> list[dict[str, Any]]:
+    first = _owners_from_rows(_active_worker_rows(), candidate_numbers, reviewed_ownership_file)
+    second = _owners_from_rows(_active_worker_rows(), candidate_numbers, reviewed_ownership_file)
     first_map = {owner["dispatch_id"]: set(owner["issue_numbers"]) for owner in first}
     second_map = {owner["dispatch_id"]: set(owner["issue_numbers"]) for owner in second}
     reconcile_owner_inventory(first_map, second_map, candidate_numbers)
     return second
 
 
-def live_owners(candidate_numbers: set[int]) -> list[dict[str, Any]]:
+def live_owners(candidate_numbers: set[int], reviewed_ownership_file: str | None = None) -> list[dict[str, Any]]:
     """Read/reconcile active owners with two bounded retries for fleet churn."""
     last_race = "Orca ownership inventory changed during the scan"
     for attempt in range(3):
         try:
-            return _live_owners_once(candidate_numbers)
+            return _live_owners_once(candidate_numbers, reviewed_ownership_file)
         except OwnershipRace as exc:
             last_race = str(exc)
             if attempt == 2:
@@ -594,7 +730,8 @@ def _related_open_prs(number: int, open_pr_numbers: set[int]) -> list[dict[str, 
     return [{"number": pr, "issue_numbers": [number]} for pr in sorted(related)]
 
 
-def live_snapshot(*, pilot: bool = False, pilot_issues: set[int] | None = None) -> dict[str, Any]:
+def live_snapshot(*, pilot: bool = False, pilot_issues: set[int] | None = None,
+                  reviewed_ownership_file: str | None = None) -> dict[str, Any]:
     """Fetch paginated Project items and bounded current GitHub/Orca evidence."""
     global _LIVE_DEADLINE, _LIVE_CALLS
     _LIVE_DEADLINE = time.monotonic() + 180
@@ -711,7 +848,8 @@ def live_snapshot(*, pilot: bool = False, pilot_issues: set[int] | None = None) 
         linked_prs.extend(_related_open_prs(number, pr_numbers))
     unique_links = {(row["number"], tuple(row["issue_numbers"])): row for row in linked_prs}
     linked_prs = list(unique_links.values())
-    owners = live_owners(set(inspect_ready)) if inspect_ready else []
+    owners = (live_owners(set(inspect_ready), reviewed_ownership_file)
+              if inspect_ready else [])
     return {"schema_version": 1, "generated_at": datetime.now(timezone.utc).isoformat(),
             "project_complete": True, "issues_complete": True, "owners_complete": True,
             "project_items": open_cards, "issues": list(issues.values()),
@@ -756,15 +894,21 @@ def main(argv: list[str] | None = None) -> int:
                         help="issue number in the authorized pilot membership (repeatable)")
     parser.add_argument("--limit", type=int, default=MAX_CANDIDATES)
     parser.add_argument("--now", help="fixed UTC clock for a synthetic --snapshot only")
+    parser.add_argument("--reviewed-ownership", help="local coordinator-reviewed ownership JSON for exact legacy task scopes")
     parser.add_argument("--dry-run", action="store_true", help="explicitly affirm read-only queue inspection")
     args = parser.parse_args(argv)
     try:
+        env_reviewed = os.environ.get("MJOBS_REVIEWED_OWNERSHIP_FILE")
+        reviewed_ownership_file = _reviewed_ownership_path(args.reviewed_ownership, env_reviewed)
         if args.pilot and not args.pilot_issue:
             raise SourceError("pilot mode requires an explicit authorized issue membership list")
         if args.now and not args.snapshot:
             raise SourceError("--now is only allowed with a synthetic snapshot")
+        if args.snapshot and reviewed_ownership_file:
+            raise SourceError("reviewed ownership applies only to a fresh live inventory, not snapshots")
         snapshot = (json.load(open(args.snapshot, encoding="utf-8")) if args.snapshot
-                    else live_snapshot(pilot=args.pilot, pilot_issues=set(args.pilot_issue)))
+                    else live_snapshot(pilot=args.pilot, pilot_issues=set(args.pilot_issue),
+                                       reviewed_ownership_file=reviewed_ownership_file))
         now = _time(args.now) if args.now else None
         report = evaluate(snapshot, now=now, pilot=args.pilot,
                           pilot_issues=set(args.pilot_issue), limit=args.limit)
