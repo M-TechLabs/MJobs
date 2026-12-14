@@ -221,6 +221,47 @@ class JobComparisonApiTests(unittest.TestCase):
         self.assertEqual(response.json()["detail"]["code"], "JOB_COMPARISON_STALE_CONTEXT")
         self.assertEqual(self.service_calls, [])
 
+    def test_confirmed_zero_denominator_match_flows_to_comparison_as_unknown(self):
+        unavailable = {
+            "detected": [], "requirements": [],
+            "skill_evidence_coverage": {
+                "covered_weight": 0, "possible_weight": 0, "percentage": None,
+            },
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.update().where(
+                m.matches.c.id == "match-job-two",
+            ).values(score=None, components=unavailable))
+        before = self._snapshot()
+
+        response = self.client.post(self._url(), json={"job_ids": ["job-one", "job-two"]})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        missing = next(row for row in result["unknowns"]
+                       if row["category"] == "match_score" and row["job_ids"] == ["job-two"])
+        self.assertEqual(missing["reason"], "MATCH_SCORE_MISSING")
+        self.assertIsNone(next(row for row in result["jobs"]
+                               if row["job_id"] == "job-two")["match_score"])
+        self.assertEqual(next(row for row in self.service_calls[-1]["snapshots"]
+                              if row["job_id"] == "job-two")["scoring_contributions"], [])
+        self.assertEqual(self._snapshot(), before)
+
+        malformed = {**unavailable, "skill_evidence_coverage": {
+            "covered_weight": 0, "possible_weight": 1, "percentage": None,
+        }}
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.update().where(
+                m.matches.c.id == "match-job-two",
+            ).values(components=malformed))
+        before_rejected = self._snapshot()
+        service_count = len(self.service_calls)
+        rejected = self.client.post(self._url(), json={"job_ids": ["job-one", "job-two"]})
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertEqual(rejected.json()["detail"]["code"], "JOB_COMPARISON_STALE_CONTEXT")
+        self.assertEqual(len(self.service_calls), service_count)
+        self.assertEqual(self._snapshot(), before_rejected)
+
     def test_comparison_uses_persisted_visibility_opt_in(self):
         from apps.api.main import create_app
         from services.matching.company_preferences import set_company_preference

@@ -1,5 +1,6 @@
 """Read-only projection of the saved match score and profile attribution."""
 
+from collections.abc import Mapping
 from math import isfinite
 from typing import Any
 
@@ -197,6 +198,28 @@ def _validate_contribution_score(score: float, contributions: list[dict], resolu
         _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
 
 
+def _has_confirmed_zero_denominator_coverage(match: Mapping[str, Any]) -> bool:
+    """Recognize only the persisted fresh-match shape for unavailable skill coverage."""
+    if not isinstance(match, Mapping) or match.get("score", object()) is not None:
+        return False
+    components = match.get("components")
+    coverage = (
+        components.get("skill_evidence_coverage")
+        if isinstance(components, Mapping) else None
+    )
+    possible_weight = coverage.get("possible_weight") if isinstance(coverage, Mapping) else None
+    covered_weight = coverage.get("covered_weight") if isinstance(coverage, Mapping) else None
+    return bool(
+        isinstance(components, Mapping)
+        and components.get("detected") == []
+        and components.get("requirements") == []
+        and isinstance(coverage, Mapping)
+        and type(possible_weight) in (int, float) and possible_weight == 0
+        and type(covered_weight) in (int, float) and covered_weight == 0
+        and coverage.get("percentage", object()) is None
+    )
+
+
 def _validate_current_evidence(job: Any, profile: dict, criteria: Any, match: Any) -> None:
     """Reject saved component reasons that no longer describe current source evidence."""
     stored = match["components"].get("scoring_contributions", [])
@@ -290,17 +313,7 @@ def create_matching_explanations_router(store) -> APIRouter:
         if match["profile_version"] != profile["version"]:
             _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
         if match["score"] is None:
-            components = match["components"]
-            coverage = components.get("skill_evidence_coverage") if isinstance(components, dict) else None
-            possible_weight = coverage.get("possible_weight") if isinstance(coverage, dict) else None
-            covered_weight = coverage.get("covered_weight") if isinstance(coverage, dict) else None
-            if (isinstance(components, dict)
-                    and components.get("detected") == []
-                    and components.get("requirements") == []
-                    and isinstance(coverage, dict)
-                    and type(possible_weight) in (int, float) and possible_weight == 0
-                    and type(covered_weight) in (int, float) and covered_weight == 0
-                    and coverage.get("percentage", object()) is None):
+            if _has_confirmed_zero_denominator_coverage(match):
                 return {
                     "profile_id": profile_id,
                     "search_profile_id": search_profile_id,

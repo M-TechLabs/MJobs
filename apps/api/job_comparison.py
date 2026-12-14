@@ -222,12 +222,19 @@ def create_job_comparison_router(
                         _error(409, "JOB_COMPARISON_STALE_CONTEXT")
                     _error(409, "JOB_COMPARISON_SCOPE_MISMATCH")
                 match = current[0]
-                try:
-                    contributions = _scoring_snapshot(search["criteria"], match)
-                except HTTPException as exc:
-                    if exc.status_code == 409:
+                if match.get("score") is None:
+                    from apps.api.matching_explanations import _has_confirmed_zero_denominator_coverage
+
+                    if not _has_confirmed_zero_denominator_coverage(match):
                         _error(409, "JOB_COMPARISON_STALE_CONTEXT")
-                    raise
+                    contributions = []
+                else:
+                    try:
+                        contributions = _scoring_snapshot(search["criteria"], match)
+                    except HTTPException as exc:
+                        if exc.status_code == 409:
+                            _error(409, "JOB_COMPARISON_STALE_CONTEXT")
+                        raise
 
                 job = by_job[job_id]
                 snapshot = {
