@@ -239,11 +239,13 @@ def test_saved_snapshot_signed_breakdown_reloads_through_jobs_entry(tmp_path):
         assert unknown["points"] == 0
         assert "UNKNOWN Ai Intensity" in breakdown["formatted_text"]
         assert "Score: 91" in breakdown["formatted_text"]
+        assert reloaded["match_explanation"] == breakdown
 
         # Profile scoping is enforced by the existing jobs entrypoint: another
         # profile sees no saved match, and the read performs no writes.
         other = _reload_job(tmp_path, store, profile_id="other")
         assert other["match"] is None
+        assert "match_explanation" not in other
         assert _snapshot(store) == before_reads
 
         # A fresh Store proves the snapshot and the projection both persist.
@@ -283,6 +285,7 @@ def test_saved_snapshot_breakdown_discloses_mismatch_and_unavailable_after_reloa
         assert len(breakdown["positive_factors"]) == 1
         assert breakdown["negative_factors"] == []
         assert "difference -5" in breakdown["formatted_text"]
+        assert reloaded["match_explanation"]["state"] == "MISMATCH"
 
         with store.engine.begin() as db:
             db.execute(m.matches.update().values(components={}))
@@ -295,5 +298,6 @@ def test_saved_snapshot_breakdown_discloses_mismatch_and_unavailable_after_reloa
         assert unavailable["positive_factors"] == []
         assert unavailable["negative_factors"] == []
         assert "Score: 91" in unavailable["formatted_text"]
+        assert reloaded["match_explanation"]["state"] == "UNAVAILABLE"
     finally:
         store.engine.dispose()
