@@ -1589,6 +1589,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         for optional in ('contact', 'preferences'):
             if optional not in value.model_fields_set:
                 payload.pop(optional)
+        if ('preferences' in payload
+                and 'form_preparation_enabled' not in value.preferences.model_fields_set):
+            payload['preferences'].pop('form_preparation_enabled')
         try:
             version = store.save_profile(payload, expected_version=value.expected_version,
                                          require_expected_version=True)

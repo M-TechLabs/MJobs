@@ -312,17 +312,38 @@ function loadMessage(error: unknown): string {
   return 'The local rehearsal could not be loaded or recorded. Try again.';
 }
 
-export function ApplicationRehearsal({
-  profileId,
-  applicationId,
-  fetcher,
-  requestIdFactory = () => globalThis.crypto.randomUUID(),
-}: {
+type ApplicationRehearsalProps = {
   profileId: string | null;
   applicationId: string | null;
   fetcher?: typeof fetch;
   requestIdFactory?: () => string;
-}) {
+};
+
+type RehearsalPreparationProps = ApplicationRehearsalProps & { autoPrepare: boolean };
+
+export function ApplicationRehearsal(
+  { autoPrepare = true, ...props }: ApplicationRehearsalProps & { autoPrepare?: boolean },
+) {
+  const key = JSON.stringify([props.profileId, props.applicationId, autoPrepare]);
+  return <RehearsalPreparation key={key} autoPrepare={autoPrepare} {...props}/>;
+}
+
+function RehearsalPreparation({ autoPrepare, ...props }: RehearsalPreparationProps) {
+  const [requested, setRequested] = useState(false);
+  if (autoPrepare || requested) return <PreparedRehearsal {...props}/>;
+  return <section className="panel" aria-label="Local application rehearsal">
+    <h2>Local application rehearsal</h2>
+    <button type="button" disabled={!props.profileId || !props.applicationId}
+      onClick={() => setRequested(true)}>Prepare local rehearsal</button>
+  </section>;
+}
+
+function PreparedRehearsal({
+  profileId,
+  applicationId,
+  fetcher,
+  requestIdFactory = () => globalThis.crypto.randomUUID(),
+}: ApplicationRehearsalProps) {
   const scopeKey = JSON.stringify([profileId, applicationId]);
   const selectedScope = useRef(scopeKey);
   selectedScope.current = scopeKey;
