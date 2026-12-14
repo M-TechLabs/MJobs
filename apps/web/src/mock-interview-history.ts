@@ -1,0 +1,95 @@
+export type InterviewResponse = { questionId: string; text: string; updatedAt: string };
+export type MockInterviewSession = {
+  id: string;
+  profileId: string;
+  jobId: string;
+  packId: string;
+  packVersion: number;
+  startedAt: string;
+  stoppedAt: string | null;
+  retentionDays: number | null;
+  questions: Array<{id: string; prompt: string}>;
+  responses: InterviewResponse[];
+};
+
+export type SessionStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+const PREFIX = 'mjobs.mock-interview.v1';
+const MAX_SESSIONS = 100;
+const MAX_COLLECTION_CHARS = 1_000_000;
+const MAX_RESPONSE_CHARS = 20_000;
+
+function key(profileId: string, jobId: string) {
+  return `${PREFIX}:${encodeURIComponent(profileId)}:${encodeURIComponent(jobId)}`;
+}
+
+function validSession(value: unknown, profileId: string, jobId: string): value is MockInterviewSession {
+  if (!value || typeof value !== 'object') return false;
+  const row = value as MockInterviewSession;
+  if (!Array.isArray(row.questions) || row.questions.length < 1 || row.questions.length > 50
+      || !row.questions.every(q => q && typeof q.id === 'string' && q.id.length > 0 && typeof q.prompt === 'string')
+      || !Array.isArray(row.responses)
+      || !row.responses.every(r => r && typeof r.questionId === 'string' && typeof r.text === 'string'
+        && r.text.length > 0 && r.text.length <= MAX_RESPONSE_CHARS
+        && typeof r.updatedAt === 'string' && Number.isFinite(Date.parse(r.updatedAt)))) return false;
+  return row.profileId === profileId && row.jobId === jobId
+    && typeof row.id === 'string' && typeof row.packId === 'string'
+    && Number.isSafeInteger(row.packVersion) && row.packVersion > 0
+    && typeof row.startedAt === 'string' && Number.isFinite(Date.parse(row.startedAt))
+    && (row.stoppedAt === null || (typeof row.stoppedAt === 'string' && Number.isFinite(Date.parse(row.stoppedAt))))
+    && (row.retentionDays === null || [30, 90, 365].includes(row.retentionDays))
+    && new Set(row.questions.map(q => q.id)).size === row.questions.length
+    && new Set(row.responses.map(r => r.questionId)).size === row.responses.length
+    && row.responses.every(r => row.questions.some(q => q.id === r.questionId));
+}
+
+export function loadMockInterviewSessions(
+  profileId: string, jobId: string, storage: SessionStorage = window.localStorage, now = Date.now(),
+): MockInterviewSession[] {
+  const raw = storage.getItem(key(profileId, jobId));
+  if (raw === null) return [];
+  if (raw.length > MAX_COLLECTION_CHARS) throw new Error('Private interview history exceeds the local storage limit; export or delete sessions.');
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { throw new Error('Saved interview sessions could not be read.'); }
+  if (!Array.isArray(parsed) || parsed.length > MAX_SESSIONS
+      || !parsed.every(row => validSession(row, profileId, jobId))) {
+    throw new Error('Saved interview sessions have invalid or mismatched data.');
+  }
+  const sessions = parsed as MockInterviewSession[];
+  if (new Set(sessions.map(session => session.id)).size !== sessions.length) {
+    throw new Error('Saved interview sessions contain duplicate IDs.');
+  }
+  const retained = sessions.filter(session => session.retentionDays === null
+    || now - Date.parse(session.startedAt) < session.retentionDays * 86400000);
+  if (retained.length !== sessions.length) storage.setItem(key(profileId, jobId), JSON.stringify(retained));
+  return retained;
+}
+
+export function saveMockInterviewSession(
+  session: MockInterviewSession, storage: SessionStorage = window.localStorage,
+): MockInterviewSession[] {
+  if (session.responses.some(response => response.text.length > MAX_RESPONSE_CHARS)) {
+    throw new Error('An interview response exceeds the 20,000 character local limit.');
+  }
+  if (!validSession(session, session.profileId, session.jobId)) throw new Error('Interview session is invalid.');
+  const sessions = loadMockInterviewSessions(session.profileId, session.jobId, storage)
+    .filter(row => row.id !== session.id);
+  sessions.unshift(session);
+  if (sessions.length > MAX_SESSIONS) sessions.length = MAX_SESSIONS;
+  const serialized = JSON.stringify(sessions);
+  if (serialized.length > MAX_COLLECTION_CHARS) throw new Error('Private interview history reached its local storage limit; export or delete sessions.');
+  storage.setItem(key(session.profileId, session.jobId), serialized);
+  return sessions;
+}
+
+export function deleteMockInterviewSession(
+  profileId: string, jobId: string, sessionId: string, storage: SessionStorage = window.localStorage,
+): MockInterviewSession[] {
+  const sessions = loadMockInterviewSessions(profileId, jobId, storage).filter(row => row.id !== sessionId);
+  if (sessions.length) storage.setItem(key(profileId, jobId), JSON.stringify(sessions));
+  else storage.removeItem(key(profileId, jobId));
+  return sessions;
+}
+
+export function mockInterviewExportFilename(session: MockInterviewSession) {
+  return `mock-interview-${session.startedAt.slice(0, 10)}.json`;
+}

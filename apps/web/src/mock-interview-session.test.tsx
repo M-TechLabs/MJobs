@@ -1,0 +1,479 @@
+// @vitest-environment jsdom
+import React, {act} from 'react';
+import {createRoot} from 'react-dom/client';
+import {fireEvent, getAllByRole, getByRole, queryByRole, waitFor} from '@testing-library/dom';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {InterviewPreparation, type InterviewPrepPack} from './interview-preparation';
+
+const pack: InterviewPrepPack = {
+  schema_version: 1, pack_id: 'pack-1', pack_version: 1, profile_id: 'profile', profile_version: 'v1',
+  job_id: 'job', job_fingerprint: 'fingerprint', created_at: '2026-12-14T12:00:00Z',
+  questions: [{id: 'q1', prompt: 'Describe a challenge.', source_refs: []}], talking_points: [], star_prompts: [],
+  missing_evidence: [], selected_story_revision_ids: [], export_text: 'Practice prompt',
+};
+const fetcher = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => String(input).endsWith('/pack-1')
+  ? Response.json(pack)
+  : Response.json({schema_version: 1, profile_id: 'profile', job_id: 'job', packs: [pack]}));
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return {promise, resolve, reject};
+}
+
+function syntheticStream(trackCount = 1) {
+  const tracks = Array.from({length: trackCount}, () => {
+    const track = new EventTarget() as MediaStreamTrack;
+    Object.assign(track, {stop: vi.fn()});
+    return track;
+  });
+  return {stream: {getTracks: () => tracks} as unknown as MediaStream, track: tracks[0], tracks};
+}
+
+function installSyntheticRecorder() {
+  const instances: Array<{stream: MediaStream; state: RecordingState; ondataavailable: ((event: BlobEvent) => void) | null; onerror: ((event: Event) => void) | null; onstop: (() => void) | null}> = [];
+  class SyntheticRecorder extends EventTarget {
+    state: RecordingState = 'inactive';
+    mimeType = 'audio/webm';
+    ondataavailable: ((event: BlobEvent) => void) | null = null;
+    onerror: ((event: Event) => void) | null = null;
+    onstop: (() => void) | null = null;
+    constructor(readonly stream: MediaStream) { super(); instances.push(this); }
+    start() { this.state = 'recording'; }
+    stop() {
+      this.ondataavailable?.({data: new Blob(['synthetic-only'], {type: this.mimeType})} as BlobEvent);
+      this.state = 'inactive'; this.onstop?.();
+    }
+  }
+  vi.stubGlobal('MediaRecorder', SyntheticRecorder);
+  return instances;
+}
+
+function scopedFetcher(profileId: string, jobId: string, scopedPack: InterviewPrepPack) {
+  return vi.fn(async (input: RequestInfo | URL) => String(input).endsWith(`/${scopedPack.pack_id}`)
+    ? Response.json(scopedPack)
+    : Response.json({schema_version: 1, profile_id: profileId, job_id: jobId, packs: [scopedPack]}));
+}
+
+async function startTextSession(container: HTMLElement) {
+  await waitFor(() => getByRole(container, 'checkbox', {name: 'Describe a challenge.'}));
+  await act(async () => fireEvent.click(getByRole(container, 'checkbox', {name: 'Describe a challenge.'})));
+  await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Start text-only practice session'})));
+  await waitFor(() => getByRole(container, 'textbox', {name: 'Describe a challenge.'}));
+}
+
+beforeEach(() => vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true));
+afterEach(() => { document.body.innerHTML = ''; localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe('mock interview session UI', () => {
+  it('starts, autosaves text, stops, and reloads a private selected-question session', async () => {
+    const container = document.createElement('div'); document.body.append(container);
+    let root = createRoot(container);
+    const storage = localStorage;
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={storage} fetcher={fetcher}/>));
+      await act(async () => fireEvent.click(getByRole(container, 'checkbox', {name: 'Describe a challenge.'})));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Start text-only practice session'})));
+      const answer = await waitFor(() => getByRole(container, 'textbox', {name: 'Describe a challenge.'}) as HTMLTextAreaElement);
+      await act(async () => fireEvent.change(answer, {target: {value: 'I resolved a deployment issue.'}}));
+      let saved = JSON.parse(storage.getItem('mjobs.mock-interview.v1:profile:job') || '[]');
+      expect(saved[0].responses[0].text).toBe('I resolved a deployment issue.');
+      expect(saved[0].stoppedAt).toBeNull();
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Stop practice session'})));
+      saved = JSON.parse(storage.getItem('mjobs.mock-interview.v1:profile:job') || '[]');
+      expect(saved[0].stoppedAt).toEqual(expect.any(String));
+      expect(container.textContent).toContain('Audio is never requested unless you explicitly start it');
+      expect(fetcher.mock.calls.every(([, init]) => !init?.body)).toBe(true);
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={storage} fetcher={fetcher}/>));
+      expect((await waitFor(() => getByRole(container, 'textbox')) as HTMLTextAreaElement).value)
+        .toBe('I resolved a deployment issue.');
+    } finally { if (root) await act(async () => root.unmount()); container.remove(); }
+  });
+
+  it('keeps the session visibly unstarted when local persistence fails', async () => {
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    const brokenStorage = {getItem: () => null, setItem: () => {throw new Error('quota exceeded');}, removeItem: () => undefined};
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={brokenStorage} fetcher={fetcher}/>));
+      await act(async () => fireEvent.click(getByRole(container, 'checkbox', {name: 'Describe a challenge.'})));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Start text-only practice session'})));
+      expect(getByRole(container, 'alert').textContent).toContain('quota exceeded');
+      expect(container.textContent).not.toContain('Session in progress');
+    } finally { await act(async () => root.unmount()); container.remove(); }
+  });
+
+  it('keeps an unsaved draft in memory and on screen after a later storage failure', async () => {
+    let writeCount = 0;
+    const failingStorage = {
+      getItem: (key: string) => localStorage.getItem(key),
+      setItem: (key: string, value: string) => {
+        if (writeCount++ > 0) throw new Error('quota exceeded');
+        localStorage.setItem(key, value);
+      },
+      removeItem: (key: string) => localStorage.removeItem(key),
+    };
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={failingStorage} fetcher={fetcher}/>));
+      await act(async () => fireEvent.click(getByRole(container, 'checkbox', {name: 'Describe a challenge.'})));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Start text-only practice session'})));
+      const answer = getByRole(container, 'textbox', {name: 'Describe a challenge.'}) as HTMLTextAreaElement;
+      await act(async () => fireEvent.change(answer, {target: {value: 'Keep this visible while storage is unavailable.'}}));
+      expect(getByRole(container, 'alert').textContent).toContain('quota exceeded');
+      expect(answer.value).toBe('Keep this visible while storage is unavailable.');
+      expect(JSON.parse(localStorage.getItem('mjobs.mock-interview.v1:profile:job') || '[]')[0].responses).toEqual([]);
+    } finally { await act(async () => root.unmount()); container.remove(); }
+  });
+
+  it('keeps saved text when microphone permission is denied', async () => {
+    const original = navigator.mediaDevices;
+    const getUserMedia = vi.fn().mockRejectedValue(new DOMException('denied', 'NotAllowedError'));
+    vi.stubGlobal('MediaRecorder', class {});
+    Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: {
+      getUserMedia,
+    }});
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={fetcher}/>));
+      expect(getUserMedia).not.toHaveBeenCalled();
+      await act(async () => fireEvent.click(getByRole(container, 'checkbox', {name: 'Describe a challenge.'})));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Start text-only practice session'})));
+      await act(async () => fireEvent.change(getByRole(container, 'textbox', {name: 'Describe a challenge.'}), {target: {value: 'Text survives.'}}));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+      await waitFor(() => expect(getAllByRole(container, 'status').some(node => node.textContent?.includes('permission was denied'))).toBe(true));
+      expect(getUserMedia).toHaveBeenCalledWith({audio: true, video: false});
+      expect(JSON.parse(localStorage.getItem('mjobs.mock-interview.v1:profile:job') || '[]')[0].responses[0].text).toBe('Text survives.');
+    } finally {
+      await act(async () => root.unmount()); container.remove();
+      Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: original});
+    }
+  });
+
+  it('reports absent media APIs without requesting permission or altering text history', async () => {
+    const original = navigator.mediaDevices;
+    Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: undefined});
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={fetcher}/>));
+      await act(async () => fireEvent.click(getByRole(container, 'checkbox', {name: 'Describe a challenge.'})));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Start text-only practice session'})));
+      await act(async () => fireEvent.change(getByRole(container, 'textbox', {name: 'Describe a challenge.'}), {target: {value: 'Still saved.'}}));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+      expect(getAllByRole(container, 'status').some(node => node.textContent?.includes('unavailable in this browser'))).toBe(true);
+      expect(JSON.parse(localStorage.getItem('mjobs.mock-interview.v1:profile:job') || '[]')[0].responses[0].text).toBe('Still saved.');
+    } finally {
+      await act(async () => root.unmount()); container.remove();
+      Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: original});
+    }
+  });
+
+  it('records synthetic audio only after opt-in and exposes a local export on stop', async () => {
+    const original = navigator.mediaDevices;
+    const track = new EventTarget() as MediaStreamTrack;
+    Object.assign(track, {stop: vi.fn()});
+    const stream = {getTracks: () => [track]} as unknown as MediaStream;
+    const getUserMedia = vi.fn().mockResolvedValue(stream);
+    Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: {getUserMedia}});
+    class SyntheticRecorder extends EventTarget {
+      state: RecordingState = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((event: BlobEvent) => void) | null = null;
+      onerror: ((event: Event) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start() { this.state = 'recording'; }
+      stop() {
+        this.ondataavailable?.({data: new Blob(['synthetic-only'], {type: this.mimeType})} as BlobEvent);
+        this.state = 'inactive'; this.onstop?.();
+      }
+    }
+    vi.stubGlobal('MediaRecorder', SyntheticRecorder);
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={fetcher}/>));
+      expect(getUserMedia).not.toHaveBeenCalled();
+      await act(async () => fireEvent.click(getByRole(container, 'checkbox', {name: 'Describe a challenge.'})));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Start text-only practice session'})));
+      await act(async () => fireEvent.change(getByRole(container, 'textbox', {name: 'Describe a challenge.'}), {target: {value: 'Saved text.'}}));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+      await waitFor(() => expect(getAllByRole(container, 'status').some(node => node.textContent?.includes('Microphone recording is active'))).toBe(true));
+      expect(getUserMedia).toHaveBeenCalledWith({audio: true, video: false});
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Stop audio recording'})));
+      expect(getAllByRole(container, 'status').some(node => node.textContent?.includes('not been uploaded or saved in interview history'))).toBe(true);
+      expect(getByRole(container, 'button', {name: 'Export audio recording'})).toBeTruthy();
+      const saved = localStorage.getItem('mjobs.mock-interview.v1:profile:job') || '';
+      expect(saved).toContain('Saved text.');
+      expect(saved).not.toContain('synthetic-only');
+    } finally {
+      await act(async () => root.unmount()); container.remove();
+      Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: original});
+    }
+  });
+
+  it('retains a synthetic interrupted clip for explicit local export while preserving text', async () => {
+    const original = navigator.mediaDevices;
+    const track = new EventTarget() as MediaStreamTrack;
+    Object.assign(track, {stop: vi.fn(), addEventListener: EventTarget.prototype.addEventListener});
+    const stream = {getTracks: () => [track]} as unknown as MediaStream;
+    Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: {getUserMedia: vi.fn().mockResolvedValue(stream)}});
+    class SyntheticRecorder extends EventTarget {
+      state: RecordingState = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((event: BlobEvent) => void) | null = null;
+      onerror: ((event: Event) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start() { this.state = 'recording'; }
+      stop() {
+        this.ondataavailable?.({data: new Blob(['synthetic-audio'], {type: this.mimeType})} as BlobEvent);
+        this.state = 'inactive'; this.onstop?.();
+      }
+    }
+    vi.stubGlobal('MediaRecorder', SyntheticRecorder);
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={fetcher}/>));
+      await act(async () => fireEvent.click(getByRole(container, 'checkbox', {name: 'Describe a challenge.'})));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Start text-only practice session'})));
+      await act(async () => fireEvent.change(getByRole(container, 'textbox', {name: 'Describe a challenge.'}), {target: {value: 'Text is durable.'}}));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+      await waitFor(() => expect(getAllByRole(container, 'status').some(node => node.textContent?.includes('Microphone recording is active'))).toBe(true));
+      await act(async () => track.dispatchEvent(new Event('ended')));
+      await waitFor(() => expect(getAllByRole(container, 'status').some(node => node.textContent?.includes('stopped unexpectedly'))).toBe(true));
+      expect(getByRole(container, 'button', {name: 'Export audio recording'})).toBeTruthy();
+      expect(JSON.parse(localStorage.getItem('mjobs.mock-interview.v1:profile:job') || '[]')[0].responses[0].text).toBe('Text is durable.');
+    } finally {
+      await act(async () => root.unmount()); container.remove();
+      Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: original});
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('allows only one pending microphone grant after two synchronous clicks', async () => {
+    const original = navigator.mediaDevices;
+    const permission = deferred<MediaStream>();
+    const {stream} = syntheticStream();
+    const getUserMedia = vi.fn(() => permission.promise);
+    Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: {getUserMedia}});
+    const recorderInstances = installSyntheticRecorder();
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={fetcher}/>));
+      await startTextSession(container);
+      const start = getByRole(container, 'button', {name: 'Request microphone and start audio recording'});
+      await act(async () => { fireEvent.click(start); fireEvent.click(start); });
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+      expect((getByRole(container, 'button', {name: 'Waiting for microphone permission…'}) as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => permission.resolve(stream));
+      await waitFor(() => expect(getAllByRole(container, 'status').some(node => node.textContent?.includes('Microphone recording is active'))).toBe(true));
+      expect(recorderInstances).toHaveLength(1);
+      expect(recorderInstances[0].stream).toBe(stream);
+    } finally {
+      await act(async () => root.unmount()); container.remove();
+      Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: original});
+    }
+  });
+
+  it('switches scope while permission is pending, stops the stale grant, and records in the new scope', async () => {
+    const original = navigator.mediaDevices;
+    const firstPermission = deferred<MediaStream>();
+    const secondPermission = deferred<MediaStream>();
+    const stale = syntheticStream(2);
+    const current = syntheticStream();
+    const getUserMedia = vi.fn().mockImplementationOnce(() => firstPermission.promise)
+      .mockImplementationOnce(() => secondPermission.promise);
+    Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: {getUserMedia}});
+    const recorderInstances = installSyntheticRecorder();
+    const otherPack = {...pack, pack_id: 'pack-b', profile_id: 'profile-b', job_id: 'job-b'};
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={scopedFetcher('profile', 'job', pack)}/>));
+      await startTextSession(container);
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+
+      await act(async () => root.render(<InterviewPreparation profileId="profile-b" jobId="job-b" packs={[otherPack]} sessionStorage={localStorage} fetcher={scopedFetcher('profile-b', 'job-b', otherPack)}/>));
+      await startTextSession(container);
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+      expect(getUserMedia).toHaveBeenCalledTimes(2);
+      await act(async () => secondPermission.resolve(current.stream));
+      await waitFor(() => expect(getAllByRole(container, 'status').some(node => node.textContent?.includes('Microphone recording is active'))).toBe(true));
+
+      await act(async () => firstPermission.resolve(stale.stream));
+      stale.tracks.forEach(track => expect(track.stop).toHaveBeenCalledTimes(1));
+      expect(current.track.stop).not.toHaveBeenCalled();
+      expect(recorderInstances).toHaveLength(1);
+      expect(recorderInstances[0].stream).toBe(current.stream);
+      expect(getAllByRole(container, 'status').some(node => node.textContent?.includes('The session ended before microphone permission completed'))).toBe(false);
+      expect(getByRole(container, 'button', {name: 'Stop audio recording'})).toBeTruthy();
+    } finally {
+      await act(async () => root.unmount()); container.remove();
+      Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: original});
+    }
+  });
+
+  it('stops a grant that arrives after component unmount without showing stale state', async () => {
+    const original = navigator.mediaDevices;
+    const permission = deferred<MediaStream>();
+    const stale = syntheticStream();
+    Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: {getUserMedia: vi.fn(() => permission.promise)}});
+    installSyntheticRecorder();
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={fetcher}/>));
+      await startTextSession(container);
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+      await act(async () => root.unmount());
+      await act(async () => permission.resolve(stale.stream));
+      expect(stale.track.stop).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toBe('');
+    } finally {
+      container.remove();
+      Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: original});
+    }
+  });
+
+  it('ignores a stale permission rejection while a new profile recording is active', async () => {
+    const original = navigator.mediaDevices;
+    const firstPermission = deferred<MediaStream>();
+    const secondPermission = deferred<MediaStream>();
+    const current = syntheticStream();
+    const getUserMedia = vi.fn().mockImplementationOnce(() => firstPermission.promise)
+      .mockImplementationOnce(() => secondPermission.promise);
+    Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: {getUserMedia}});
+    installSyntheticRecorder();
+    const otherPack = {...pack, pack_id: 'pack-b', profile_id: 'profile-b', job_id: 'job-b'};
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={scopedFetcher('profile', 'job', pack)}/>));
+      await startTextSession(container);
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+
+      await act(async () => root.render(<InterviewPreparation profileId="profile-b" jobId="job-b" packs={[otherPack]} sessionStorage={localStorage} fetcher={scopedFetcher('profile-b', 'job-b', otherPack)}/>));
+      await startTextSession(container);
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+      await act(async () => secondPermission.resolve(current.stream));
+      await waitFor(() => expect(getAllByRole(container, 'status').some(node => node.textContent?.includes('Microphone recording is active'))).toBe(true));
+
+      await act(async () => firstPermission.reject(new DOMException('denied', 'NotAllowedError')));
+      expect(getAllByRole(container, 'status').some(node => node.textContent?.includes('permission was denied'))).toBe(false);
+      expect(getAllByRole(container, 'status').some(node => node.textContent?.includes('Microphone recording is active'))).toBe(true);
+      expect(current.track.stop).not.toHaveBeenCalled();
+      expect(getByRole(container, 'button', {name: 'Stop audio recording'})).toBeTruthy();
+    } finally {
+      await act(async () => root.unmount()); container.remove();
+      Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: original});
+    }
+  });
+
+  it('binds synthetic audio to one profile/job/session through A-B-A and deletion', async () => {
+    const original = navigator.mediaDevices;
+    const {stream, track} = syntheticStream();
+    const getUserMedia = vi.fn().mockResolvedValue(stream);
+    Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: {getUserMedia}});
+    const recorderInstances = installSyntheticRecorder();
+    const createObjectURL = vi.fn(() => 'blob:synthetic-interview');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(class SyntheticURL extends URL {}, {createObjectURL, revokeObjectURL}) as typeof URL);
+    const linkClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const otherPack = {...pack, pack_id: 'pack-b', profile_id: 'profile-b', job_id: 'job-b'};
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={scopedFetcher('profile', 'job', pack)}/>));
+      await startTextSession(container);
+      await act(async () => fireEvent.change(getByRole(container, 'textbox', {name: 'Describe a challenge.'}), {target: {value: 'Recovered after the profile round-trip.'}}));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+      await waitFor(() => expect(getAllByRole(container, 'status').some(node => node.textContent?.includes('Microphone recording is active'))).toBe(true));
+      const lateData = recorderInstances[0].ondataavailable!;
+      const lateStop = recorderInstances[0].onstop!;
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Stop audio recording'})));
+      expect(getByRole(container, 'button', {name: 'Export audio recording'})).toBeTruthy();
+      await act(async () => {
+        fireEvent.click(getByRole(container, 'button', {name: 'Export audio recording'}));
+        root.render(<InterviewPreparation profileId="profile-b" jobId="job-b" packs={[otherPack]} sessionStorage={localStorage} fetcher={scopedFetcher('profile-b', 'job-b', otherPack)}/>);
+      });
+      expect(linkClick).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:synthetic-interview');
+      expect(track.stop).toHaveBeenCalled();
+      expect(queryByRole(container, 'button', {name: 'Export audio recording'})).toBeNull();
+      await act(async () => {
+        lateData({data: new Blob(['late-synthetic'], {type: 'audio/webm'})} as BlobEvent);
+        lateStop();
+      });
+      expect(queryByRole(container, 'button', {name: 'Export audio recording'})).toBeNull();
+
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={scopedFetcher('profile', 'job', pack)}/>));
+      const recoveredAnswer = await waitFor(() => getByRole(
+        container, 'textbox', {name: /Describe a challenge\./},
+      ) as HTMLTextAreaElement);
+      expect(recoveredAnswer.value).toBe('Recovered after the profile round-trip.');
+      expect(queryByRole(container, 'button', {name: 'Export audio recording'})).toBeNull();
+      const historyKey = 'mjobs.mock-interview.v1:profile:job';
+      expect(localStorage.getItem(historyKey)).not.toContain('late-synthetic');
+      expect(localStorage.getItem(historyKey)).not.toContain('synthetic-only');
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Delete session'})));
+      expect(localStorage.getItem(historyKey)).toBeNull();
+    } finally {
+      await act(async () => root.unmount()); container.remove();
+      Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: original});
+    }
+  });
+
+  it('stops a late grant from a replaced session without disturbing its successor text', async () => {
+    const original = navigator.mediaDevices;
+    const permission = deferred<MediaStream>();
+    const stale = syntheticStream();
+    const getUserMedia = vi.fn(() => permission.promise);
+    Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: {getUserMedia}});
+    const recorderInstances = installSyntheticRecorder();
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={fetcher}/>));
+      await startTextSession(container);
+      const predecessorText = 'Predecessor session text remains read only.';
+      await act(async () => fireEvent.change(
+        getByRole(container, 'textbox', {name: 'Describe a challenge.'}),
+        {target: {value: predecessorText}},
+      ));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Stop practice session'})));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Start text-only practice session'})));
+      const answer = getByRole(container, 'textbox', {name: 'Describe a challenge.'}) as HTMLTextAreaElement;
+      await act(async () => fireEvent.change(answer, {target: {value: 'Successor session text remains available.'}}));
+      await act(async () => permission.resolve(stale.stream));
+      const sessions = getAllByRole(container, 'article', {name: /^Practice session /});
+      expect(sessions).toHaveLength(2);
+      const predecessor = sessions.find(session => session.textContent?.includes('Stopped '))!;
+      const successor = sessions.find(session => session.textContent?.includes('Session in progress'))!;
+      const predecessorAnswer = getByRole(predecessor, 'textbox') as HTMLTextAreaElement;
+      expect(predecessorAnswer.readOnly).toBe(true);
+      expect(predecessorAnswer.value).toBe(predecessorText);
+      const successorAnswer = getByRole(successor, 'textbox') as HTMLTextAreaElement;
+      expect(successorAnswer.readOnly).toBe(false);
+      expect(successorAnswer.value).toBe('Successor session text remains available.');
+      expect(stale.track.stop).toHaveBeenCalledTimes(1);
+      expect(recorderInstances).toHaveLength(0);
+      expect(getAllByRole(container, 'status').some(node => node.textContent?.includes('Microphone recording is active'))).toBe(false);
+      expect(queryByRole(container, 'button', {name: 'Export audio recording'})).toBeNull();
+      const saved = JSON.parse(localStorage.getItem('mjobs.mock-interview.v1:profile:job') || '[]');
+      expect(saved).toHaveLength(2);
+      expect(saved.find((session: {stoppedAt: string | null}) => session.stoppedAt === null).responses[0].text)
+        .toBe('Successor session text remains available.');
+    } finally {
+      await act(async () => root.unmount()); container.remove();
+      Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: original});
+    }
+  });
+});

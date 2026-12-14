@@ -268,7 +268,8 @@
     "MJ-REQ-133 #134 records the mounted value-free dynamic shape review as PARTIAL. Evidence docs/evidence/2026-12-14-mj-req-133-mounted-dynamic-shapes.json.",
     "MJ-REQ-122 #123 records the ordinary generic HTML structural review as PARTIAL. Evidence docs/evidence/2026-12-14-mj-req-122-generic-html-structural-review.json.",
     "MJ-REQ-112 separates measured zero from unavailable match evidence in mounted Jobs Evidence docs/evidence/2026-12-14-mj-req-112-match-score-availability.json.",
-    "MJ-REF-057 verified a scoped normal resume editor preview revision fence Evidence docs/evidence/2026-12-14-mj-ref-057-resume-editor-preview-version.json."
+    "MJ-REF-057 verified a scoped normal resume editor preview revision fence Evidence docs/evidence/2026-12-14-mj-ref-057-resume-editor-preview-version.json.",
+    "MJ-REF-058 verified scoped private text practice and explicit volatile recording consent Evidence docs/evidence/2026-12-14-mj-ref-058-private-interview-practice.json."
   ],
   "blocked_capabilities": [],
   "active_requirements": [
@@ -610,7 +611,8 @@
     "Guarded generic HTML provider dispatch and durable review passed 12 Python cases plus 23 subtests. Evidence docs/evidence/2026-12-14-mj-req-122-generic-html-structural-review.json.",
     "MJ-REF-042 exact guarded local validation passed 5 Python cases and 6 subtests, 13 Node 24 cases, TypeScript, production build and one mounted Chromium case Evidence docs/evidence/2026-12-14-mj-ref-042-data-flow-disclosure.json.",
     "MJ-REQ-112 guarded targeted checks yielded 207 Python passes and 135 passing subtests, 30 PostgreSQL skips, 85 Node 24 component passes, TypeScript and production build, and one Chromium pass Evidence docs/evidence/2026-12-14-mj-req-112-match-score-availability.json.",
-    "MJ-REF-057 exact guarded local checks passed 3 API cases, 46 Node 24 tests, TypeScript, production build and one normal mounted Chromium selector Evidence docs/evidence/2026-12-14-mj-ref-057-resume-editor-preview-version.json."
+    "MJ-REF-057 exact guarded local checks passed 3 API cases, 46 Node 24 tests, TypeScript, production build and one normal mounted Chromium selector Evidence docs/evidence/2026-12-14-mj-ref-057-resume-editor-preview-version.json.",
+    "MJ-REF-058 exact guarded local checks passed 19 Node 24 component and storage tests, TypeScript, production build and one mounted Chromium privacy selector Evidence docs/evidence/2026-12-14-mj-ref-058-private-interview-practice.json."
   ],
   "tests_failed": [
     "MJ-REQ-004 clean-tree guard full local suite: 661 tests, 1 failure, 0 skips. Existing timing-sensitive application-pipeline browser test failed its server-thread shutdown assertion; isolated rerun passed. See docs/evidence/2026-10-06-fact-review-clean-tree.json and %TEMP%\\mjobs-req004-clean-tree-full-suite.log.",
