@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T06:37:06Z",
+  "timestamp": "2026-12-14T07:22:38Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -829,9 +829,10 @@
         "docs/evidence/2026-10-01-company-alias-domain-career-discovery.json",
         "docs/evidence/2026-10-03-public-company-discovery.json",
         "docs/evidence/2026-10-03-company-discovery-requests.json",
-        "docs/evidence/2026-10-09-official-domain-evidence-order.json"
+        "docs/evidence/2026-10-09-official-domain-evidence-order.json",
+        "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json"
       ],
-      "note": "Discovery without a supplied website now reuses a uniquely resolved existing company’s persisted VERIFIED domain only when its verification method is approved and evidence is present; first-party job-link evidence outranks stored-domain evidence, and same-tier conflicts remain ambiguous. Automatic acquisition across all original evidence sources and supported discovery paths remains incomplete.",
+      "note": "Discovery without a supplied website now reuses a uniquely resolved existing company’s persisted VERIFIED domain only when its verification method is approved and evidence is present; first-party job-link evidence outranks stored-domain evidence, and same-tier conflicts remain ambiguous. Automatic acquisition across all original evidence sources and supported discovery paths remains incomplete.\n\n2026-12-14. The normal supplied-homepage worker persists a candidate-only observation. Only the associated workspace profile can read it after reopen, and the verified-domain resolver does not acquire it. Ordinary configured search, public metadata and other source-bound evidence tiers are not produced by this path.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -875,9 +876,10 @@
       "requirement_id": "MJ-REQ-064",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-10-01-ats-detection-search.json"
+        "docs/evidence/2026-10-01-ats-detection-search.json",
+        "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json"
       ],
-      "note": "Hostname, redirect, URL structure, script/public API URL patterns, form actions, explicit widget configuration and structured JSON-LD are covered. HTML-signature and network-observed public endpoint detection remain unimplemented. See docs/evidence/2026-10-01-ats-detection-search.json.",
+      "note": "Hostname, redirect, URL structure, script/public API URL patterns, form actions, explicit widget configuration and structured JSON-LD are covered. At the original checkpoint HTML-signature and dynamically observed public endpoint detection were unverified. See docs/evidence/2026-10-01-ats-detection-search.json.\n\n2026-12-14. Captured HTML signatures and resource hints corroborate ATS detection. Synthetic flywheel controls preserve a supported advertised feed and the handoff of exact native tenant evidence. A trusted normal producer for dynamically observed public request evidence remains absent. The native handoff test substitutes fixture enrollment.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1055,9 +1057,10 @@
       "evidence": [
         "docs/evidence/2026-10-02-company-source-confidence-and-view.json",
         "docs/evidence/2026-12-13-protected-partial-workflow-slices.json",
-        "docs/evidence/2026-12-13-protected-local-continuation.json"
+        "docs/evidence/2026-12-13-protected-local-continuation.json",
+        "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json"
       ],
-      "note": "PARTIAL: new fixture/feed discovery events carry explicit source IDs and the view exposes bounded source-linked evidence; historic unlinked events are not inferred or backfilled.\n\n2026-12-13, protected PR #1308. Company Sources now exposes a scoped public job ID and allowlisted collection origin from exact durable enrollment/request/operation/profile/candidate evidence. Duplicate and malformed evidence fails closed. Older unlinked history and unsupported learned origins remain unknown.\n\n2026-12-13. Protected PR #1394 verified a bounded scope. Normal feed and ATS enrollment preserve an exact site-only web-search origin. The actual aggregator worker retains the separately bound originating job, and associated profiles can read it after reopening storage. Legacy unlinked records and unsupported origins remain unknown. The receipt covers locally supported, synthetic discovery and mounted evidence readback.",
+      "note": "PARTIAL: new fixture/feed discovery events carry explicit source IDs and the view exposes bounded source-linked evidence; historic unlinked events are not inferred or backfilled.\n\n2026-12-13, protected PR #1308. Company Sources now exposes a scoped public job ID and allowlisted collection origin from exact durable enrollment/request/operation/profile/candidate evidence. Duplicate and malformed evidence fails closed. Older unlinked history and unsupported learned origins remain unknown.\n\n2026-12-13. Protected PR #1394 verified a bounded scope. Normal feed and ATS enrollment preserve an exact site-only web-search origin. The actual aggregator worker retains the separately bound originating job, and associated profiles can read it after reopening storage. Legacy unlinked records and unsupported origins remain unknown. The receipt covers locally supported, synthetic discovery and mounted evidence readback.\n\n2026-12-14. Confirmed ATS board source provenance binds the reviewed request, operation, revision, origin candidate, source and owning profile, with saved readback after reopen. The remaining acquisition families and disposable PostgreSQL verification were not established.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -2262,9 +2265,10 @@
         "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json",
         "docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json",
         "docs/evidence/2026-12-13-verified-cookie-acls-and-source-sandbox.json",
-        "docs/evidence/2026-12-13-mj-req-171-browser-profile-refusal.json"
+        "docs/evidence/2026-12-13-mj-req-171-browser-profile-refusal.json",
+        "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json"
       ],
-      "note": "Unsafe browser-profile refusal is durably blocked before launch. The Windows post-close ACL readmission issue and broader PII acceptance are open.",
+      "note": "Unsafe browser-profile refusal is durably blocked before launch. The Windows post-close ACL readmission issue and broader PII acceptance are open.\n\n2026-12-14. Windows answer-export TXT downloads return the same bounded private bytes checked by the handle policy, hash and avoid-list validation. Profile refusal and storage refusal remain scoped, and the full snapshot retains its attachment metadata. The POSIX-only cases, broader document and session protection and post-close browser profile readmission remain outside this proof.",
       "priority": "P1",
       "area": "orchestration_data_security",
       "category": "major-feature"
@@ -3099,9 +3103,10 @@
       "requirement_id": "MJ-REQ-234",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-12-13-verified-source-counts-and-pooling.json"
+        "docs/evidence/2026-12-13-verified-source-counts-and-pooling.json",
+        "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json"
       ],
-      "note": "Protected #1344 verifies stateless sequential Greenhouse connection reuse and exact cleanup on success and HTTP 503. Broader shared HTTP contract remains open.",
+      "note": "Protected #1344 verifies stateless sequential Greenhouse connection reuse and exact cleanup on success and HTTP 503. Broader shared HTTP contract remains open.\n\n2026-12-14. Remotive uses the shared bounded source HTTP request helper while preserving one request, request deadlines, cancellation, redirect rejection, body bounds, and existing durable rate and retry behavior. Broader adopters, conditional caching, and external provider behavior remain outside this scoped local proof.",
       "priority": "P2",
       "area": "performance_learning_history",
       "category": "major-feature"

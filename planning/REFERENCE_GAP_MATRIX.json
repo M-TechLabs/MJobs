@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-14T06:48:12Z",
+  "generated_at": "2026-12-14T07:22:38Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -307,8 +307,11 @@
       ]
     },
     "MJ-REF-040": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-040-cli-contract-acceptance.json"
+      ],
+      "note": "Protected local CLI and mounted API evidence verifies versioned readiness and resumable read-only observation by durable operation ID, with strict outcome codes, profile scope, and no mutation."
     },
     "MJ-REF-041": {
       "result": "PARTIAL",
