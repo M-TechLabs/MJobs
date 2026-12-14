@@ -2,7 +2,7 @@
 
 import re
 
-from sqlalchemy import or_, select
+from sqlalchemy import literal, or_, select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.sql import Executable
@@ -95,9 +95,43 @@ def record_mock_application_submitted(store, application_id: str) -> None:
         connection.execute(statement)
 
 
-def record_job_discovered(connection, profile_id: str, job_id: str) -> None:
-    _append_once(connection, profile_id, "JOB_DISCOVERED", job_id,
-                 {"job_id": job_id})
+def record_job_discovered(connection, profile_id: str, job_id: str,
+                          profile_version: str | None = None) -> bool | None:
+    if profile_version is None:
+        _append_once(connection, profile_id, "JOB_DISCOVERED", job_id,
+                     {"job_id": job_id})
+        return None
+    # Source imports can finish with an older profile snapshot after a user edit.
+    # Guard the append in the INSERT statement itself, without taking a profile
+    # lock after source/company/job locks and creating an inverted lock order.
+    action = "JOB_DISCOVERED"
+    event_id = identity("profile-audit", action, profile_id, job_id, "")
+    payload = _snapshot_payload(connection, action, {"job_id": job_id})
+    values = select(
+        literal(event_id), literal(profile_id), literal(action),
+        literal(payload, type_=m.audit.c.payload.type), literal(now()),
+    ).select_from(m.profiles).where(
+        m.profiles.c.id == profile_id,
+        m.profiles.c.version == profile_version,
+    )
+    columns = [m.audit.c.id, m.audit.c.entity_id, m.audit.c.action,
+               m.audit.c.payload, m.audit.c.timestamp]
+    dialect = connection.dialect.name
+    if dialect == "sqlite":
+        statement = sqlite_insert(m.audit).from_select(columns, values).on_conflict_do_nothing(
+            index_elements=[m.audit.c.id])
+    elif dialect == "postgresql":
+        statement = postgres_insert(m.audit).from_select(columns, values).on_conflict_do_nothing(
+            index_elements=[m.audit.c.id])
+    else:
+        current_version = connection.execute(select(m.profiles.c.version).where(
+            m.profiles.c.id == profile_id)).scalar_one_or_none()
+        if current_version != profile_version:
+            return False
+        _append_once(connection, profile_id, action, job_id, {"job_id": job_id})
+        return True
+    result = connection.execute(statement)
+    return result.rowcount > 0
 
 
 def record_job_merged(connection, profile_id: str, job_id: str, posting_id: str) -> None:
