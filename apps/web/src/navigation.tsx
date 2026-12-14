@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type Tab = 'Dashboard'|'Jobs'|'Saved Searches'|'Companies'|'Applications'|'Review Queue'|'Documents'|'Automation'|'Sources'|'Analytics'|'Settings'|'Diagnostics'|'Pipeline'|'Profile'|'Career Stories'|'Learning'|'AI Settings'|'Activity';
+export type Tab = 'Dashboard'|'Jobs'|'Saved Searches'|'Companies'|'Applications'|'Review Queue'|'Documents'|'Automation'|'Sources'|'Analytics'|'Settings'|'Diagnostics'|'Pipeline'|'Profile'|'Career Stories'|'Contacts'|'Learning'|'AI Settings'|'Activity';
 
 export const MAIN_TABS: Tab[] = [
   'Dashboard',
@@ -21,6 +21,7 @@ export const WORKSPACE_TABS: Tab[] = [
   'Pipeline',
   'Profile',
   'Career Stories',
+  'Contacts',
   'Learning',
   'AI Settings',
   'Activity',
@@ -67,6 +68,7 @@ export function tabTitle(tab: Tab): string {
   if(tab==='Pipeline')return 'Move opportunities forward.';
   if(tab==='Profile')return 'Your experience, in your words.';
   if(tab==='Career Stories')return 'Build reusable career stories.';
+  if(tab==='Contacts')return 'Manage your professional contacts.';
   if(tab==='Learning')return 'Understand your matches.';
   if(tab==='AI Settings')return 'Choose models by task.';
   return 'See what is happening.';
