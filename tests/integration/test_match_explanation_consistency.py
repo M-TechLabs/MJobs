@@ -11,7 +11,7 @@ from apps.api.main import create_app
 from apps.api.matching_explanations import create_matching_explanations_router
 from packages.persistence import models as m
 from packages.persistence.store import Store
-from services.discovery.matching import build_explanation
+from services.discovery.matching import build_explanation, recalculate
 from services.matching.explainable_breakdown import build_saved_match_breakdown
 from services.matching.selected_search_scoring import compose_selected_search_match
 from tests.integration.test_spine import PROFILE
@@ -376,5 +376,95 @@ def test_supported_boundary_contributions_project_ready_through_jobs_entry(tmp_p
         assert [row["points"] for row in projection["positive_factors"]] == [100.0]
         assert [row["points"] for row in projection["negative_factors"]] == [-100.0]
         assert _snapshot(store) == before_read
+    finally:
+        store.engine.dispose()
+
+
+def test_normal_producer_signed_breakdown_reloads_with_exact_score(tmp_path):
+    store = Store(f"sqlite:///{(tmp_path / 'producer.db').as_posix()}")
+    try:
+        store.migrate()
+        store.bind_workspace_mode("FIXTURE")
+        store.save_profile(deepcopy(PROFILE))
+        with store.engine.begin() as db:
+            db.execute(m.companies.insert().values(
+                id="producer-company", name="Producer Fixture",
+                domain="producer.example.test",
+            ))
+            db.execute(m.jobs.insert().values(
+                id="producer-job", company_id="producer-company",
+                requisition="producer-req", title="Signed Producer Engineer",
+                description="Synthetic producer evidence role", skills=["Python"],
+                location="Remote", remote_type="REMOTE",
+                attributes={"specialized_signals": {
+                    "ai_intensity": {
+                        "score": 80,
+                        "provenance": {
+                            "source": "EMPLOYER_POSTING_METADATA",
+                            "evidence_ref": "posting:producer-ai-intensity",
+                        },
+                    },
+                }},
+            ))
+            db.execute(m.routes.insert().values(
+                id="producer-route", job_id="producer-job",
+                company_id="producer-company", provider="GREENHOUSE",
+                tenant="synthetic-producer", requisition="producer-req",
+                url="https://producer.example.test/apply/producer-job",
+            ))
+
+        criteria = {"role_scoring_profile": {
+            "id": "producer-profile", "version": "producer-v1",
+            "schema_version": 1, "role_family": "Producer",
+            "weights": {"skills": 50, "ai_intensity": 50}, "thresholds": {},
+        }}
+        recalculate(store, "fixture", candidate_job_ids=["producer-job"],
+                    scoring_criteria=criteria)
+        with store.engine.connect() as db:
+            saved = dict(db.execute(select(m.matches).where(
+                m.matches.c.job_id == "producer-job",
+                m.matches.c.profile_id == "fixture",
+            )).mappings().one())
+
+        # Real producer contributions: 50% skills baseline (100) + 50% AI (80).
+        saved_score = saved["score"]
+        assert saved_score == 90.0
+        contributions = {
+            row["dimension"]: row["weighted_contribution"]
+            for row in saved["components"]["scoring_contributions"]
+        }
+        assert contributions == {"ai_intensity": 40.0, "skills": 50.0}
+
+        before_read = _snapshot(store)
+        reloaded = _reload_job(tmp_path, store, job_id="producer-job")
+        assert reloaded["match"]["score"] == 90.0
+        projection = reloaded["match_explanation"]
+        assert projection["total_score"] == 90.0
+        assert projection["signed_subtotal"] == 90.0
+        assert projection["state"] == "READY"
+        assert projection["reconciliation"] is None
+        # Deterministic user-visible order: larger contribution first.
+        assert [row["dimension"] for row in projection["positive_factors"]] == [
+            "skills", "ai_intensity",
+        ]
+        assert [row["points"] for row in projection["positive_factors"]] == [50.0, 40.0]
+        assert projection["negative_factors"] == []
+        assert projection["unknown_factors"] == []
+        assert projection["formatted_text"] == (
+            "+50 Skills\n+40 Ai Intensity\n\nScore: 90"
+        )
+        assert _snapshot(store) == before_read
+
+        # The same persisted producer snapshot and ordering survive a fresh Store.
+        store.engine.dispose()
+        reopened = Store(store.url)
+        try:
+            persisted = reopened.job("producer-job", profile_id="fixture")
+        finally:
+            reopened.engine.dispose()
+        again = build_saved_match_breakdown(
+            persisted["match"]["score"], persisted["match"]["components"],
+        )
+        assert again == projection
     finally:
         store.engine.dispose()

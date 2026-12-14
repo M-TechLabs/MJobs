@@ -1,4 +1,6 @@
-import React from 'react';
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -177,19 +179,39 @@ Reconciliation: signed subtotal 71; saved score 91; difference 20 (signed contri
     expect(html).not.toContain('score-reconciliation');
   });
 
-  it('copies the canonical summary text on success', () => {
-    const writeText = vi.fn();
+  it('copies the exact deterministic canonical text from the signed panel', async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('navigator', { clipboard: { writeText } });
-    const html = renderToStaticMarkup(
-      <ExplainableMatchingBreakdown
-        positiveFactors={canonicalPositiveFactors}
-        negativeFactors={canonicalNegativeFactors}
-        totalScore={91}
-        categoryLabel="Excellent Match"
-        formattedText={canonicalFormattedText}
-      />
-    );
-    expect(html).toContain('copy-breakdown-btn');
-    vi.unstubAllGlobals();
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(
+          <ExplainableMatchingBreakdown
+            positiveFactors={canonicalPositiveFactors}
+            negativeFactors={canonicalNegativeFactors}
+            totalScore={91}
+            categoryLabel="Excellent Match"
+            formattedText={canonicalFormattedText}
+          />,
+        );
+      });
+      const copyBtn = Array.from(container.querySelectorAll('button')).find(
+        element => element.textContent === 'Copy Summary',
+      );
+      expect(copyBtn).toBeDefined();
+      await act(async () => {
+        copyBtn?.click();
+      });
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(writeText).toHaveBeenCalledWith(canonicalFormattedText);
+      expect(container.textContent).toContain('Copied!');
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      vi.unstubAllGlobals();
+    }
   });
 });
