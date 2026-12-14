@@ -121,6 +121,9 @@ def _visible_form_controls(page):
             repeatable: Boolean(control.closest('[data-mjobs-repeatable]')),
             repeatable_group: control.closest('[data-mjobs-repeatable]') ?
               (control.closest('[data-mjobs-repeatable]').getAttribute('data-mjobs-repeatable') || 'group') : null,
+            optional: Boolean(control.closest('[data-mjobs-optional-section]')),
+            optional_section_id: control.closest('[data-mjobs-optional-section]') ?
+              control.closest('[data-mjobs-optional-section]').getAttribute('data-mjobs-optional-section') : null,
             conditional: Boolean(control.closest('[data-mjobs-conditional]') ||
               control.hasAttribute('data-mjobs-dynamic-field'))
           }))""")
@@ -133,11 +136,18 @@ def _visible_form_controls(page):
                 or control.get("tag") not in {"input", "select", "textarea"}
                 or type(control.get("required")) is not bool
                 or type(control.get("repeatable")) is not bool
+                or type(control.get("optional")) is not bool
                 or type(control.get("conditional")) is not bool
                 or any(value is not None and (not isinstance(value, str) or len(value) > 100)
                        for value in (control.get("question_id"), control.get("id"),
                                      control.get("name"), control.get("input_type"),
-                                     control.get("repeatable_group")))):
+                                     control.get("repeatable_group"),
+                                     control.get("optional_section_id")))
+                or (control.get("optional") is True and
+                    (not isinstance(control.get("optional_section_id"), str)
+                     or not _DYNAMIC_QUESTION_ID.fullmatch(control["optional_section_id"])))
+                or (control.get("optional") is False and
+                    control.get("optional_section_id") is not None)):
             return None
     return controls
 
