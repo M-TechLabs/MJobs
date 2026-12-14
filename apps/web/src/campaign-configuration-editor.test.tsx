@@ -1,6 +1,8 @@
-import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { fireEvent, getByRole, getByText, queryByRole } from '@testing-library/dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CampaignConfigurationEditor,
   DEFAULT_CAMPAIGN_CONFIGURATION,
@@ -13,6 +15,32 @@ const draft = (): CampaignConfigurationDraft => ({
   automation_policy: { ...DEFAULT_CAMPAIGN_CONFIGURATION.automation_policy },
   limits: { ...DEFAULT_CAMPAIGN_CONFIGURATION.limits },
 });
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+
+async function renderEditor(
+  value: CampaignConfigurationDraft,
+  onChange: (value: CampaignConfigurationDraft) => void,
+  disabled = false,
+) {
+  await act(async () => {
+    root.render(<CampaignConfigurationEditor value={value} disabled={disabled} onChange={onChange} />);
+  });
+}
 
 describe('campaign configuration editor', () => {
   it('loads versioned and legacy policy values but fails closed on expanded authority', () => {
@@ -47,32 +75,35 @@ describe('campaign configuration editor', () => {
     })).toBeNull();
   });
 
-  it('shows restrictive document and automation policy controls with fixed safety rules', () => {
-    render(<CampaignConfigurationEditor value={draft()} onChange={() => {}} />);
-
-    expect(screen.getByRole('region', { name: 'Campaign configuration' })).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: 'Campaign document policy' }).querySelectorAll('option'))
+  it('shows restrictive document and automation policy controls with fixed safety rules', async () => {
+    await renderEditor(draft(), () => {});
+    expect(getByRole(container, 'region', { name: 'Campaign configuration' })).toBeTruthy();
+    expect(getByRole(container, 'combobox', { name: 'Campaign document policy' }).querySelectorAll('option'))
       .toHaveLength(2);
-    expect(screen.getByRole('checkbox', { name: /Allow scheduled discovery/ })).toBeTruthy();
-    expect(screen.getByText(/External submission is always off/)).toBeTruthy();
-    expect(screen.queryByRole('checkbox', { name: /submission/i })).toBeNull();
-    expect(screen.getByText(/Blank values inherit current global limits/)).toBeTruthy();
+    expect(getByRole(container, 'checkbox', { name: /Allow scheduled discovery/ })).toBeTruthy();
+    expect(getByText(container, /External submission is always off/)).toBeTruthy();
+    expect(queryByRole(container, 'checkbox', { name: /submission/i })).toBeNull();
+    expect(getByText(container, /Blank values inherit current global limits/)).toBeTruthy();
   });
 
-  it('emits user-requested reviewed drafts and scheduled-discovery intent without relaxing safety fields', () => {
+  it('emits user-requested reviewed drafts and scheduled-discovery intent without relaxing safety fields', async () => {
     const onChange = vi.fn();
     const value = draft();
-    render(<CampaignConfigurationEditor value={value} onChange={onChange} />);
+    await renderEditor(value, onChange);
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Campaign document policy' }), {
-      target: { value: 'USER_REQUESTED_REVIEWED_DRAFTS' },
+    await act(async () => {
+      fireEvent.change(getByRole(container, 'combobox', { name: 'Campaign document policy' }), {
+        target: { value: 'USER_REQUESTED_REVIEWED_DRAFTS' },
+      });
     });
     expect(onChange).toHaveBeenLastCalledWith({
       ...value,
       document_policy: { mode: 'USER_REQUESTED_REVIEWED_DRAFTS', require_user_review: true },
     });
 
-    fireEvent.click(screen.getByRole('checkbox', { name: /Allow scheduled discovery/ }));
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'checkbox', { name: /Allow scheduled discovery/ }));
+    });
     expect(onChange).toHaveBeenLastCalledWith({
       ...value,
       automation_policy: {
@@ -83,26 +114,26 @@ describe('campaign configuration editor', () => {
     });
   });
 
-  it('accepts bounded whole-number limits and ignores invalid values', () => {
+  it('accepts bounded whole-number limits and ignores invalid values', async () => {
     const onChange = vi.fn();
     const value = draft();
-    render(<CampaignConfigurationEditor value={value} onChange={onChange} />);
-    const input = screen.getByRole('spinbutton', { name: 'Campaign daily limit' });
+    await renderEditor(value, onChange);
+    const input = getByRole(container, 'spinbutton', { name: 'Campaign daily limit' });
 
-    fireEvent.change(input, { target: { value: '5' } });
+    await act(async () => fireEvent.change(input, { target: { value: '5' } }));
     expect(onChange).toHaveBeenLastCalledWith({
       ...value, limits: { ...value.limits, daily: 5 },
     });
     onChange.mockClear();
-    fireEvent.change(input, { target: { value: '101' } });
+    await act(async () => fireEvent.change(input, { target: { value: '101' } }));
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it('disables every editable control when the parent is saving', () => {
-    render(<CampaignConfigurationEditor value={draft()} disabled onChange={() => {}} />);
+  it('disables every editable control when the parent is saving', async () => {
+    await renderEditor(draft(), () => {}, true);
 
-    expect(screen.getByRole('combobox', { name: 'Campaign document policy' }).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByRole('checkbox', { name: /Allow scheduled discovery/ }).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByRole('spinbutton', { name: 'Campaign hourly limit' }).hasAttribute('disabled')).toBe(true);
+    expect(getByRole(container, 'combobox', { name: 'Campaign document policy' }).hasAttribute('disabled')).toBe(true);
+    expect(getByRole(container, 'checkbox', { name: /Allow scheduled discovery/ }).hasAttribute('disabled')).toBe(true);
+    expect(getByRole(container, 'spinbutton', { name: 'Campaign hourly limit' }).hasAttribute('disabled')).toBe(true);
   });
 });
