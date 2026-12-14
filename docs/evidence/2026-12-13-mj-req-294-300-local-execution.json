@@ -55,6 +55,37 @@
     "compose_validation": "NOT_RUN",
     "remaining": "Windows cookie-profile readmission (#156/#172), mounted confirmation and recovery for this workflow, and applicable Compose and hosted validation."
   },
+  "guarded_confirmation_retest": {
+    "completed_at_utc": "2026-12-13T23:57:53Z",
+    "revision": "5928fc367eb82134d92206ee32966da4a00d382e",
+    "protected_merge": "6dc46ff2617cb938aca7f0500cd1012d9f18e3a9",
+    "pull_request": 1431,
+    "tree": "0358ec6cccba9f766b09338c752766e9ef024bba",
+    "web_tree": "ef818250c3a05e845f005bc0d801a6a791db87e0",
+    "build_index_sha256": "B7353AE52AEEA7566C30C1E3056B923738AEB17F95FBF6F1B0DC813F99A442D6",
+    "source_sha256": {
+      "tests/browser/test_full_application_e2e_encrypted_session_295.py": "4B3E430B2BAF543A3C985096FE9E30A64F41D288C72E328127DBE80F77BDCDF3",
+      "tests/browser/test_full_application_e2e_213.py": "CE0F7FE0746505EACB5F7C5A2668525EC9C030552BDC369A671BDFA71166101A",
+      "tests/integration/test_mock_fixture_context_boundary_295.py": "45148778CAD8438C1A9633CD435AD22BA3AF7B3E8D75631E571BE5DD5985EE68",
+      "services/applications/mock_adapter.py": "D3E68C2069B8484B6D47A1A78E54C6EEA409A1C9505198F4A70842B383B01BD1",
+      "workers/tasks.py": "687050603D02113E3C2A4419A8FD6192388E906D4E5150D4EBE162A5E9345F87"
+    },
+    "execution_mode": "encrypted_fixture_ephemeral",
+    "activation": "MJOBS_RUN_ENCRYPTED_MOCK_JOURNEY_295=1",
+    "command": "python -m pytest -q -ra --tb=short -o faulthandler_timeout=50 --junitxml=<private-receipt> tests/integration/test_mock_fixture_context_boundary_295.py tests/integration/test_mock_browser_profile_refusal_172.py tests/integration/test_product_outcome_sustain_300.py tests/integration/test_source_ats_failure_continuity.py tests/browser/test_full_application_e2e_encrypted_session_295.py",
+    "junit_sha256": "D4D7DA92C718B07C05907DDAB514063BEFDC0FA6E12731E87297B8C83F3489A5",
+    "passed": 16,
+    "subtests_passed": 8,
+    "failed": 0,
+    "skipped": 0,
+    "result": "PASS",
+    "scope": "Owned Windows Chromium, SQLite, and a loopback synthetic employer with explicit consent. A short-lived, exact-operation encrypted empty session reached one mock submission confirmation and reopened the saved receipt.",
+    "default_profile_control": "The ordinary unsafe persistent-profile path still refused and preserved owner readback.",
+    "persistent_profile_readmission_repair": "NOT_RUN",
+    "hosted_workflow": "NOT_RUN",
+    "compose_validation": "NOT_RUN",
+    "remaining": "Windows persistent-profile compatibility, full recovery, applicable Compose and hosted CI, and broad delivery acceptance remain open."
+  },
   "protected_implementation": [
     {
       "pull_request": 1425,

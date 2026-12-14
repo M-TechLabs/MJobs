@@ -3833,7 +3833,7 @@
         "docs/evidence/2026-12-13-mj-req-294-deliverable-crosswalk.json",
         "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json"
       ],
-      "note": "The 70-deliverable crosswalk is recorded. The local mounted workflow reached a validated dry run and then stopped on Windows browser-profile readmission. Complete end-to-end Compose and CI evidence remains open.",
+      "note": "The 70-deliverable crosswalk is recorded. A guarded ephemeral Windows retest reached one consented synthetic confirmation and reopened its receipt. Default persistent-profile compatibility and complete end-to-end Compose and CI evidence remain open.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
@@ -3907,7 +3907,7 @@
         "docs/evidence/2026-12-13-mj-req-300-start-execution-evidence.json",
         "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json"
       ],
-      "note": "Workspace inspection, protected implementation and local verification are linked in the implementation journal. Full deployment, live-provider execution and the mounted confirmation remainder stay open.",
+      "note": "Workspace inspection, protected implementation and guarded local synthetic confirmation are linked in the implementation journal. Full deployment, live-provider execution and broader product recovery stay open.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
