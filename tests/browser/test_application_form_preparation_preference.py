@@ -13,6 +13,7 @@ from sqlalchemy import func, select, update
 import uvicorn
 
 from apps.api.main import create_app
+from cli.ui_navigation import navigate_to_tab
 from fixtures.browser_ports import bound_browser_socket
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now
@@ -144,8 +145,7 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                     page.goto(origin, wait_until="domcontentloaded")
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     page.reload(wait_until="domcontentloaded")
-                    navigation = page.get_by_role("navigation", name="Main navigation")
-                    navigation.get_by_role("button", name="Profile", exact=False).click()
+                    navigate_to_tab(page, "Profile")
                     automatic_preparation = page.get_by_label(
                         "Prepare local rehearsal automatically", exact=True,
                     )
@@ -158,13 +158,11 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                             page.get_by_role("button", name="Save profile", exact=True).click()
                         self.assertEqual(saved_profile.value.status, 200, saved_profile.value.text())
                         page.reload(wait_until="domcontentloaded")
-                        navigation = page.get_by_role("navigation", name="Main navigation")
-                        navigation.get_by_role("button", name="Profile", exact=False).click()
+                        navigate_to_tab(page, "Profile")
                         expect(page.get_by_label(
                             "Prepare local rehearsal automatically", exact=True,
                         )).not_to_be_checked()
-                    navigation = page.get_by_role("navigation", name="Main navigation")
-                    navigation.get_by_role("button", name="Applications", exact=False).click()
+                    navigate_to_tab(page, "Applications")
                     board = page.get_by_role("region", name="Application pipeline")
                     card = board.get_by_role("region", name="Not tracked", exact=True).get_by_role(
                         "button", name=job["title"], exact=False,
@@ -225,9 +223,7 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                     self.assertEqual(form_review_posts, [])
 
                     page.reload(wait_until="domcontentloaded")
-                    page.get_by_role("navigation", name="Main navigation").get_by_role(
-                        "button", name="Applications", exact=False,
-                    ).click()
+                    navigate_to_tab(page, "Applications")
                     board = page.get_by_role("region", name="Application pipeline")
                     board.get_by_role("button", name=job["title"], exact=False).click()
                     rehearsal = page.get_by_role("region", name="Local application rehearsal", exact=True)
@@ -253,9 +249,7 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                             "I have reviewed these rehearsal values locally", exact=True,
                         )).not_to_be_checked()
 
-                    page.get_by_role("navigation", name="Main navigation").get_by_role(
-                        "button", name="Jobs", exact=False,
-                    ).click()
+                    navigate_to_tab(page, "Jobs")
                     page.locator(".job-grid .job-list .job-card").first.click()
                     page.get_by_label("Order approved skills for this job", exact=True).uncheck()
                     expect(page.get_by_role(
