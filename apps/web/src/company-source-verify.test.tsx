@@ -31,11 +31,12 @@ function status(requestId: string, profileId = 'profile-1', operationStatus = 'Q
 }
 
 beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   localStorage.clear(); apiMock.mockReset();
   vi.spyOn(crypto, 'randomUUID').mockReturnValue('a8098c1a-f86e-41da-bd1a-00112444be1e');
 });
-afterEach(() => {act(() => root.unmount()); container.remove(); vi.restoreAllMocks();});
+afterEach(() => {act(() => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals();});
 
 describe('Company source verification', () => {
   it('queues only after an explicit click and reads the exact scoped request', async () => {
@@ -99,11 +100,12 @@ describe('Company source verification', () => {
 
   it('gates mismatched or incomplete rows and uses fixed result copy', async () => {
     render('profile-2');
-    expect(button('Verify').disabled).toBe(true);
+    expect(button('Verify — unavailable').disabled).toBe(true);
     expect(apiMock).not.toHaveBeenCalled();
-    apiMock.mockImplementationOnce(async () => status('stored-id', 'profile-1', 'COMPLETED', 'ENDPOINT_AVAILABLE') as never);
+    const requestId = crypto.randomUUID();
+    apiMock.mockImplementationOnce(async () => status(requestId, 'profile-1', 'COMPLETED', 'ENDPOINT_AVAILABLE') as never);
     const key = `mjobs:company-source-verify:v1:profile-1:source-1:${version}:4`;
-    localStorage.setItem(key, 'stored-id');
+    localStorage.setItem(key, requestId);
     render();
     await act(async () => Promise.resolve());
     expect(container.textContent).toContain('The saved endpoint is available.');
