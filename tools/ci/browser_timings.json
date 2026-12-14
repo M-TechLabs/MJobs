@@ -79,7 +79,6 @@
     "tests/browser/test_email_status.py": 3.507,
     "tests/browser/test_external_application_capture.py": 1.814,
     "tests/browser/test_fact_review.py": 43.232,
-    "tests/browser/test_feature_studio_browser.py": 0.84,
     "tests/browser/test_feedback_gui.py": 8.997,
     "tests/browser/test_first_run_wizard.py": 33.374,
     "tests/browser/test_fixture_profile_discovery.py": 3.461,

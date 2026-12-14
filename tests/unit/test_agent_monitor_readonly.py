@@ -245,7 +245,7 @@ class LiveMonitorTests(unittest.TestCase):
         self.assertFalse(self.sessions.exists())
 
     def test_observer_factory_never_constructs_any_mutating_service_and_blocks_all_writes(self):
-        targets = ("AgentSupervisor", "MissionControl", "ProgressHistory", "WorkHistory", "DeliveryLedger", "StudioStore", "PublishedAcceptance")
+        targets = ("AgentSupervisor", "MissionControl", "ProgressHistory", "WorkHistory", "DeliveryLedger", "PublishedAcceptance")
         from contextlib import ExitStack
         before = {str(p.relative_to(self.root)): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         with ExitStack() as stack:
@@ -260,7 +260,7 @@ class LiveMonitorTests(unittest.TestCase):
                 self.assertEqual(client.get("/fleet/").status_code, 404)
                 self.assertEqual(client.get("/", headers={"Host": "outside.invalid"}).status_code, 400)
                 for verb in ("POST", "PATCH", "PUT", "DELETE"):
-                    for route in ("/api/launcher/launch", "/api/progress/checkpoint", "/fleet/control", "/api/feature-studio/specs"):
+                    for route in ("/api/launcher/launch", "/api/progress/checkpoint", "/fleet/control"):
                         self.assertEqual(client.request(verb, route).status_code, 403)
                 html = client.get("/")
                 self.assertIn("Read-only observer", html.text)

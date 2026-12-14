@@ -133,7 +133,6 @@ def published_history_app(tmp_path, monkeypatch):
 
     supervisor = SimpleNamespace(root=root, bus=tmp_path, mission_instance=True)
     monkeypatch.setattr(server, "AgentSupervisor", lambda *_args, **_kwargs: supervisor)
-    monkeypatch.setattr(server, "StudioStore", lambda: None)
     monkeypatch.setattr(server, "published_origin", lambda _root: "owned-test-publication")
     monkeypatch.setattr(server, "PublishedAcceptance", OwnedPublication)
     app = server.create_app(

@@ -40,7 +40,7 @@ def test_observer_renders_actual_metadata_without_controls_or_external_requests(
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "docs: synthetic observer")
     before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
     with ExitStack() as stack:
-        for target in ("AgentSupervisor", "MissionControl", "ProgressHistory", "WorkHistory", "DeliveryLedger", "StudioStore", "PublishedAcceptance"):
+        for target in ("AgentSupervisor", "MissionControl", "ProgressHistory", "WorkHistory", "DeliveryLedger", "PublishedAcceptance"):
             stack.enter_context(patch.object(server, target, side_effect=AssertionError(target + " constructed")))
         stack.enter_context(patch("tools.agent_dashboard.live_monitor.windows_gpu_snapshot", return_value={"available": False}))
         app = server.create_app(root, monitor_only=True, monitor_session_root=tmp_path / "sessions")
