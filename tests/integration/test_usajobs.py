@@ -1,8 +1,12 @@
 """Synthetic USAJOBS collection exercises durable joins and manual-only authority."""
 from copy import deepcopy
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import sys
+import threading
+import time
 
 import httpx
 import pytest
@@ -109,6 +113,140 @@ def make_poll_due(store, source_id):
 
 def domain_snapshot(store):
     return {table.name: rows(store, table) for table in DOMAIN_TABLES}
+
+
+def test_sequential_search_reuses_stateless_connection_and_closes_on_failure(monkeypatch):
+    bodies = feed(990000101)
+    requests = []
+    accepted_ports = []
+    closed_ports = []
+    fail_text = [False]
+    redirect_metadata = [False]
+
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+
+        def get_request(self):
+            connection, address = super().get_request()
+            accepted_ports.append(address[1])
+            return connection, address
+
+        def handle_error(self, request, client_address):
+            # Closing an HTTPX keep-alive client wakes the next-request read;
+            # Windows can report that owned close as an aborted connection.
+            if isinstance(sys.exc_info()[1],
+                          (ConnectionAbortedError, ConnectionResetError)):
+                return
+            super().handle_error(request, client_address)
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            path, _separator, query = self.path.partition("?")
+            requests.append((path, query, self.client_address[1],
+                             self.headers.get("Cookie"),
+                             self.headers.get("User-Agent")))
+            if path == "/metadata" and redirect_metadata[0]:
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{server.server_port}/unexpected")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if path == "/metadata":
+                status, payload = 200, bodies[0]
+            elif path == "/announcementtext" and fail_text[0]:
+                status, payload = 503, {"error": "synthetic failure"}
+            else:
+                status, payload = 200, bodies[1]
+            content = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(content)))
+            if path == "/metadata":
+                self.send_header("Set-Cookie", "session=synthetic; Path=/; HttpOnly")
+            if status == 503:
+                self.send_header("Retry-After", "120")
+            self.end_headers()
+            self.wfile.write(content)
+
+        def finish(self):
+            try:
+                super().finish()
+            finally:
+                closed_ports.append(self.client_address[1])
+
+        def log_message(self, _format, *_args):
+            return
+
+    server = Server(("127.0.0.1", 0), Handler)
+    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    monkeypatch.setattr(usajobs, "METADATA_URL", base_url + "/metadata")
+    monkeypatch.setattr(usajobs, "ANNOUNCEMENT_TEXT_URL", base_url + "/announcementtext")
+    adapter = usajobs.USAJobs(rate_limit=600, concurrency=1)
+
+    def wait_for_close(port):
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            if port in closed_ports:
+                return True
+            time.sleep(0.01)
+        return port in closed_ports
+
+    try:
+        result = adapter.search()
+        assert len(result.items) == 1
+        assert [request[0] for request in requests] == [
+            "/metadata", "/announcementtext",
+        ]
+        expected_query = (
+            "PositionSeries=2210&StartPositionOpenDate=11-07-2026&"
+            "EndPositionOpenDate=11-13-2026"
+        )
+        assert [request[1] for request in requests] == [expected_query, expected_query]
+        first_port = requests[0][2]
+        assert requests[1][2] == first_port
+        assert requests[1][3] is None
+        assert [request[4] for request in requests] == [
+            "MJobs-Discovery/1.0", "MJobs-Discovery/1.0",
+        ]
+        assert len(accepted_ports) == 1
+        assert wait_for_close(first_port)
+
+        fail_text[0] = True
+        start = len(requests)
+        with pytest.raises(SourceError) as raised:
+            adapter.search()
+        assert raised.value.code == "SOURCE_SERVER_ERROR"
+        failed_requests = requests[start:]
+        assert [request[0] for request in failed_requests] == [
+            "/metadata", "/announcementtext",
+        ]
+        failed_port = failed_requests[0][2]
+        assert failed_requests[1][2] == failed_port
+        assert failed_port != first_port
+        assert failed_requests[1][3] is None
+        assert len(accepted_ports) == 2
+        assert wait_for_close(failed_port)
+
+        fail_text[0] = False
+        redirect_metadata[0] = True
+        start = len(requests)
+        with pytest.raises(SourceError) as raised:
+            adapter.search()
+        assert raised.value.code == "SOURCE_REDIRECT_BLOCKED"
+        redirect_requests = requests[start:]
+        assert [request[0] for request in redirect_requests] == ["/metadata"]
+        redirect_port = redirect_requests[0][2]
+        assert redirect_port != failed_port
+        assert len(accepted_ports) == 3
+        assert wait_for_close(redirect_port)
+    finally:
+        server.shutdown()
+        server_thread.join(timeout=2)
+        server.server_close()
 
 
 def test_joined_source_reopens_with_raw_snapshots_native_agencies_and_manual_routes(store):

@@ -7,6 +7,7 @@ live qualification. A provider observation never establishes employer ATS trust.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
 import hashlib
@@ -251,6 +252,7 @@ class USAJobs:
         self._status_lock = threading.Lock()
         self._last_request = None
         self.status = "NOT_CHECKED"
+        self._request_scope_state = threading.local()
 
     def capabilities(self):
         return SourceCapabilities(CollectionStrategy.PUBLIC_JSON, frozenset({
@@ -289,6 +291,59 @@ class USAJobs:
                 return
             time.sleep(min(delay, POLL_INTERVAL))
 
+    def _scoped_transport_check(self):
+        self.check()
+        deadline = getattr(self._request_scope_state, "deadline", None)
+        if deadline is not None and time.monotonic() >= deadline:
+            raise SourceError("SOURCE_TIME_LIMIT")
+
+    @contextmanager
+    def _request_client_scope(self):
+        """Own one stateless connection pool for a sequential search only."""
+        state = self._request_scope_state
+        if getattr(state, "active", False):
+            raise RuntimeError("SOURCE_REQUEST_CLIENT_ALREADY_SCOPED")
+        state.active = True
+        state.client = None
+        state.deadline = None
+        try:
+            yield
+        finally:
+            client = state.client
+            state.client = None
+            state.deadline = None
+            state.active = False
+            if client is not None:
+                client.close()
+
+    def _new_request_client(self, timeout, transport):
+        return httpx.Client(transport=transport, timeout=timeout, follow_redirects=False,
+                            trust_env=False, headers={
+                                "User-Agent": "MJobs-Discovery/1.0",
+                                "Accept": "application/json", "Accept-Encoding": "identity",
+                            })
+
+    @contextmanager
+    def _request_client(self, timeout, bounded_check, deadline):
+        state = self._request_scope_state
+        if self.transport is None and getattr(state, "active", False):
+            previous_deadline = state.deadline
+            state.deadline = deadline
+            try:
+                if state.client is None:
+                    state.client = self._new_request_client(
+                        timeout, SourceTransport(self._scoped_transport_check))
+                else:
+                    # Keep the existing per-request-client stateless behavior.
+                    state.client.cookies.clear()
+                yield state.client
+            finally:
+                state.deadline = previous_deadline
+        else:
+            transport = self.transport if self.transport is not None else SourceTransport(bounded_check)
+            with self._new_request_client(timeout, transport) as client:
+                yield client
+
     def _request(self, endpoint, parameters):
         if endpoint not in (METADATA_URL, ANNOUNCEMENT_TEXT_URL):
             raise SourceError("SOURCE_INVALID_ENDPOINT")
@@ -310,14 +365,10 @@ class USAJobs:
                     raise SourceError("SOURCE_TIME_LIMIT")
 
             bounded_check()
-            transport = self.transport if self.transport is not None else SourceTransport(bounded_check)
-            with httpx.Client(transport=transport, timeout=budget, follow_redirects=False,
-                              trust_env=False, headers={
-                                  "User-Agent": "MJobs-Discovery/1.0",
-                                  "Accept": "application/json", "Accept-Encoding": "identity",
-                              }) as client:
+            with self._request_client(budget, bounded_check, deadline) as client:
                 bounded_check()
-                with client.stream("GET", endpoint, params=parameters) as response:
+                with client.stream("GET", endpoint, params=parameters,
+                                   timeout=budget) as response:
                     bounded_check()
                     if response.is_redirect:
                         raise SourceError("SOURCE_REDIRECT_BLOCKED")
@@ -367,6 +418,12 @@ class USAJobs:
         return payload["data"]
 
     def search(self):
+        if self.transport is None:
+            with self._request_client_scope():
+                return self._search_inventory()
+        return self._search_inventory()
+
+    def _search_inventory(self):
         """Two fixed reads at most; atomic enrichment or a stable source error."""
         self.check()
         first, last = self._window()
