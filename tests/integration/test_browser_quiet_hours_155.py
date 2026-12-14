@@ -14,7 +14,6 @@ from services.discovery.sources.collect import configure_source
 from workers.browser_quiet_hours import (
     CONFIG_ENV,
     DOCUMENT_CONFIG_ENV,
-    document_quiet_hours_policy,
     is_document_quiet,
     is_quiet,
     quiet_hours_policy,
@@ -316,8 +315,9 @@ class BrowserQuietHours155Tests(unittest.TestCase):
         document_ids = [prepare_id, extract_id, compare_id]
         initial_rows = {op_id: self.operation(op_id) for op_id in document_ids}
 
-        # Unconfigured and explicitly disabled policies leave document work eligible.
-        for environment in ({}, {DOCUMENT_CONFIG_ENV: '{"enabled":false}'}):
+        # Unconfigured, truly empty (Compose default), and explicitly disabled
+        # policies leave document work eligible.
+        for environment in ({}, {DOCUMENT_CONFIG_ENV: ""}, {DOCUMENT_CONFIG_ENV: '{"enabled":false}'}):
             with self.subTest(environment=environment), patch.dict(os.environ):
                 os.environ.pop(DOCUMENT_CONFIG_ENV, None)
                 os.environ.update(environment)
@@ -328,6 +328,8 @@ class BrowserQuietHours155Tests(unittest.TestCase):
                             [row["id"] for row in _pending_operations(connection)],
                             [*document_ids, unrelated_id],
                         )
+        # Browser quiet hours retains its existing fail-closed behavior on empty string.
+        self.assertTrue(is_quiet(at=_QUIET_START, environ={CONFIG_ENV: ""}))
 
         before_window = _QUIET_START - timedelta(minutes=1)
         with patch.dict(os.environ, {DOCUMENT_CONFIG_ENV: _WINDOW}), \
@@ -396,22 +398,25 @@ class BrowserQuietHours155Tests(unittest.TestCase):
         scheduled_browser_id = self.enqueue(
             self.browser_source_id, scheduler="source-policy-v1", task_key="doc-malformed-browser",
         )
-        malformed = '{"enabled":true,"time_zone":"Private/Value","start_local":"22:00","end_local":"07:00"}'
-
-        with patch.dict(os.environ, {DOCUMENT_CONFIG_ENV: malformed}), \
+        malformed_inputs = (
+            " ",
+            '{"enabled":true,"time_zone":"Private/Value","start_local":"22:00","end_local":"07:00"}',
+        )
+        for malformed in malformed_inputs:
+            with self.subTest(malformed=malformed), \
+                    patch.dict(os.environ, {DOCUMENT_CONFIG_ENV: malformed}), \
+                    patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+                self.assertTrue(is_document_quiet())
+                self.assertFalse(is_quiet())
+                with self.store.engine.connect() as connection:
+                    self.assertEqual(
+                        [row["id"] for row in _pending_operations(connection)],
+                        [scheduled_browser_id],
+                    )
+                for op_id in (prepare_id, extract_id, compare_id):
+                    self.assertIsNone(claim(self.store, op_id))
+        with patch.dict(os.environ, {DOCUMENT_CONFIG_ENV: malformed_inputs[1]}), \
                 patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
-            self.assertTrue(is_document_quiet())
-            self.assertFalse(is_quiet())
-            with self.assertRaisesRegex(ValueError, "^DOCUMENT_QUIET_HOURS_CONFIG_INVALID$") as error:
-                document_quiet_hours_policy({DOCUMENT_CONFIG_ENV: malformed})
-            self.assertNotIn("Private/Value", str(error.exception))
-            with self.store.engine.connect() as connection:
-                self.assertEqual(
-                    [row["id"] for row in _pending_operations(connection)],
-                    [scheduled_browser_id],
-                )
-            for op_id in (prepare_id, extract_id, compare_id):
-                self.assertIsNone(claim(self.store, op_id))
             self.assertEqual(claim(self.store, scheduled_browser_id)["id"], scheduled_browser_id)
 
 

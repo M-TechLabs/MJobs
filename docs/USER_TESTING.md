@@ -300,11 +300,15 @@ import does not change these deployment settings or existing session selections.
 
 ### Optional worker quiet hours
 
-Set `MJOBS_DOCUMENT_WORKER_QUIET_HOURS` (or `MJOBS_BROWSER_COLLECTION_QUIET_HOURS`
-for scheduled browser discovery) to a JSON object with `enabled`, `time_zone`
-(IANA name), `start_local` (`HH:MM`), and `end_local` (`HH:MM`), for example
+Set `MJOBS_DOCUMENT_WORKER_QUIET_HOURS` in `.env` (or
+`MJOBS_BROWSER_COLLECTION_QUIET_HOURS` for scheduled browser discovery) to a
+JSON object with `enabled`, `time_zone` (IANA name), `start_local` (`HH:MM`),
+and `end_local` (`HH:MM`), for example
 `{"enabled":true,"time_zone":"America/Chicago","start_local":"22:00","end_local":"07:00"}`.
-Unset or `{"enabled":false}` keeps immediate dispatch; during an active window
-`PREPARE`, `RESUME_EXTRACT_QUEUED`, and `UPLOADED_RESUME_COMPARE_QUEUED` remain
-`QUEUED` until the window ends, and malformed values fail closed only for those
-queued kinds.
+Compose passes `MJOBS_DOCUMENT_WORKER_QUIET_HOURS` to `scheduler` and
+`document-worker`, defaulting an omitted variable to an empty string (`""`).
+Unset, empty (`""`), or `{"enabled":false}` keeps immediate dispatch for
+document workers; during an active window `PREPARE`, `RESUME_EXTRACT_QUEUED`,
+and `UPLOADED_RESUME_COMPARE_QUEUED` remain `QUEUED` until the window ends, and
+nonempty malformed values fail closed only for those queued kinds. Recreate
+`scheduler` and `document-worker` after changing `.env`.

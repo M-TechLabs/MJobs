@@ -55,11 +55,11 @@ def _instant(value):
     return value
 
 
-def _load_policy(env_name, invalid_error, environ=None):
+def _load_policy(env_name, invalid_error, environ=None, *, allow_empty=False):
     """Read one bounded opt-in setting without exposing its value."""
     environment = os.environ if environ is None else environ
     raw = environment.get(env_name)
-    if raw is None:
+    if raw is None or (allow_empty and raw == ""):
         return QuietHoursPolicy()
     try:
         if (not isinstance(raw, str) or len(raw.encode("utf-8")) > MAX_CONFIG_BYTES):
@@ -70,9 +70,11 @@ def _load_policy(env_name, invalid_error, environ=None):
         raise ValueError(invalid_error) from None
 
 
-def _is_policy_quiet(env_name, invalid_error, *, at=None, environ=None):
+def _is_policy_quiet(env_name, invalid_error, *, at=None, environ=None, allow_empty=False):
     try:
-        policy = _load_policy(env_name, invalid_error, environ=environ)
+        policy = _load_policy(
+            env_name, invalid_error, environ=environ, allow_empty=allow_empty,
+        )
         return policy.is_quiet(_instant(at))
     except (TypeError, ValueError, OverflowError):
         return True
@@ -88,22 +90,15 @@ def is_quiet(at=None, environ=None):
     return _is_policy_quiet(CONFIG_ENV, "BROWSER_QUIET_HOURS_CONFIG_INVALID", at=at, environ=environ)
 
 
-def document_quiet_hours_policy(environ=None):
-    """Read the bounded opt-in document-worker setting without exposing its value."""
-    return _load_policy(DOCUMENT_CONFIG_ENV, "DOCUMENT_QUIET_HOURS_CONFIG_INVALID", environ=environ)
-
-
 def is_document_quiet(at=None, environ=None):
-    """Return true in the configured document window; malformed opt-in fails closed."""
+    """Return true in the configured document window; empty disables, malformed fails closed."""
     return _is_policy_quiet(
-        DOCUMENT_CONFIG_ENV, "DOCUMENT_QUIET_HOURS_CONFIG_INVALID", at=at, environ=environ,
+        DOCUMENT_CONFIG_ENV,
+        "DOCUMENT_QUIET_HOURS_CONFIG_INVALID",
+        at=at,
+        environ=environ,
+        allow_empty=True,
     )
-
-
-def is_document_worker_operation(operation):
-    """Match only durable document-worker operation kinds."""
-    return (isinstance(operation, Mapping)
-            and operation.get("kind") in DOCUMENT_WORKER_KINDS)
 
 
 def document_worker_clause():
@@ -113,7 +108,8 @@ def document_worker_clause():
 
 def should_defer_document_worker(operation, *, at=None, environ=None):
     """Return true when a durable document operation is inside document quiet hours."""
-    return (is_document_worker_operation(operation)
+    return (isinstance(operation, Mapping)
+            and operation.get("kind") in DOCUMENT_WORKER_KINDS
             and is_document_quiet(at=at, environ=environ))
 
 
