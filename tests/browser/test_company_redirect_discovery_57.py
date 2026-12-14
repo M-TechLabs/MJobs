@@ -97,6 +97,7 @@ class CompanyRedirectDiscovery57BrowserTests(unittest.TestCase):
                     "location": "Remote",
                     "remote_type": "REMOTE",
                     "attributes": {
+                        "provider": "job-board",
                         "source_resolution": {
                             "selected_candidate_id": "redirect-57-cand",
                             "selected_posting_id": "redirect-57-post",
