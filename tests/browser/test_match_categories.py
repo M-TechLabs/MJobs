@@ -8,6 +8,7 @@ import unittest
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+from sqlalchemy import select
 import uvicorn
 
 from apps.api.main import create_app
@@ -60,6 +61,24 @@ class MatchCategoriesBrowserTests(unittest.TestCase):
                 "application_url": "https://apply.example.test/unscored",
                 "source_details": {},
             })["job"]
+            measured_zero = capture_manual_job(store, {
+                "request_id": "match-category-measured-zero",
+                "title": "Synthetic measured zero role",
+                "company": "Synthetic Company",
+                "description": "Kubernetes experience is required.",
+                "reference_url": "https://jobs.example.test/measured-zero",
+                "application_url": "https://apply.example.test/measured-zero",
+                "source_details": {},
+            })["job"]
+            unavailable = capture_manual_job(store, {
+                "request_id": "match-category-zero-weight",
+                "title": "Synthetic zero-weight role",
+                "company": "Synthetic Company",
+                "description": "No detected skills are available for comparison.",
+                "reference_url": "https://jobs.example.test/zero-weight",
+                "application_url": "https://apply.example.test/zero-weight",
+                "source_details": {},
+            })["job"]
             with store.engine.begin() as connection:
                 connection.execute(m.jobs.update().where(m.jobs.c.id == scored["id"]).values(
                     attributes={**scored["attributes"], "salary_min": 100000,
@@ -77,6 +96,34 @@ class MatchCategoriesBrowserTests(unittest.TestCase):
                 connection.execute(m.matches.delete().where(
                     m.matches.c.job_id == unscored["id"],
                 ))
+                # This current match has no possible skill weight. The API
+                # projects it with score=null; the separate positive-denominator
+                # row below proves an actual zero remains 0%.
+                unavailable_match = connection.execute(select(m.matches.c.components).where(
+                    m.matches.c.job_id == unavailable["id"],
+                    m.matches.c.profile_id == "fixture",
+                )).scalar_one()
+                unavailable_components = dict(unavailable_match)
+                unavailable_coverage = dict(unavailable_components["skill_evidence_coverage"])
+                self.assertEqual(unavailable_coverage["possible_weight"], 0)
+                unavailable_coverage["percentage"] = None
+                unavailable_components["skill_evidence_coverage"] = unavailable_coverage
+                connection.execute(m.matches.update().where(
+                    m.matches.c.job_id == unavailable["id"],
+                    m.matches.c.profile_id == "fixture",
+                ).values(components=unavailable_components))
+                zero_match = connection.execute(select(m.matches.c.components).where(
+                    m.matches.c.job_id == measured_zero["id"],
+                    m.matches.c.profile_id == "fixture",
+                )).scalar_one()
+                zero_components = dict(zero_match)
+                zero_coverage = dict(zero_components["skill_evidence_coverage"])
+                zero_coverage.update(covered_weight=0, possible_weight=1, percentage=0)
+                zero_components["skill_evidence_coverage"] = zero_coverage
+                connection.execute(m.matches.update().where(
+                    m.matches.c.job_id == measured_zero["id"],
+                    m.matches.c.profile_id == "fixture",
+                ).values(score=0, components=zero_components))
 
             app = create_app(store, "http://127.0.0.1:1", root,
                              "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
@@ -116,6 +163,10 @@ class MatchCategoriesBrowserTests(unittest.TestCase):
                         has_text="Synthetic scored role")
                     unscored_card = page.locator(".job-card").filter(
                         has_text="Synthetic unscored role")
+                    zero_card = page.locator(".job-card").filter(
+                        has_text="Synthetic measured zero role")
+                    unavailable_card = page.locator(".job-card").filter(
+                        has_text="Synthetic zero-weight role")
                     expect(scored_card).to_contain_text("94%")
                     expect(scored_card).to_contain_text("Excellent")
                     expect(unscored_card).to_contain_text("Unscored")
@@ -126,6 +177,28 @@ class MatchCategoriesBrowserTests(unittest.TestCase):
                     expect(detail).to_contain_text("Unscored")
                     for category in ("Exceptional", "Excellent", "Strong", "Possible", "Weak", "Poor"):
                         expect(detail).not_to_contain_text(category)
+                    unavailable_card.click()
+                    expect(detail.locator(".big-score")).to_have_text("Unscored")
+                    expect(detail.get_by_label("Base skill evidence coverage")).to_contain_text(
+                        "No detected skills are available to compare")
+                    for category in ("Exceptional", "Excellent", "Strong", "Possible", "Weak", "Poor"):
+                        expect(detail).not_to_contain_text(category)
+                    page.reload(wait_until="domcontentloaded")
+                    expect(page.get_by_label("Active profile", exact=True)).to_have_value(
+                        "fixture")
+                    unavailable_card = page.locator(".job-card").filter(
+                        has_text="Synthetic zero-weight role")
+                    unavailable_card.click()
+                    expect(page.locator(".job-detail .big-score")).to_have_text("Unscored")
+                    zero_card = page.locator(".job-card").filter(
+                        has_text="Synthetic measured zero role")
+                    expect(zero_card).to_contain_text("0%")
+                    zero_card.click()
+                    expect(page.locator(".job-detail .big-score")).to_contain_text("0%")
+                    expect(page.locator(".job-detail .big-score")).not_to_contain_text(
+                        "Unscored")
+                    expect(page.locator(".job-detail").get_by_label(
+                        "Base skill evidence coverage")).to_contain_text("0.00 / 1.00")
                     scored_card.click()
                     expect(detail.locator(".big-score")).to_contain_text("94%")
                     expect(detail.locator(".big-score")).to_contain_text("Excellent")
@@ -155,6 +228,9 @@ class MatchCategoriesBrowserTests(unittest.TestCase):
                     self.assertEqual(
                         store.job(scored["id"], "second-profile")["match"]["score"], 95)
                     self.assertIsNone(store.job(unscored["id"], "fixture")["match"])
+                    self.assertEqual(
+                        store.job(unavailable["id"], "fixture")["match"]["components"]
+                        ["skill_evidence_coverage"]["possible_weight"], 0)
                     self.assertEqual(external, [])
                     browser.close()
             finally:
