@@ -156,9 +156,12 @@ def collect_readiness(base_url, *, timeout=5.0, include_identity=False):
 
 def readiness_document(result):
     """Wrap one observed readiness result in the versioned agent contract."""
+    status, exit_code, evidence = contract.readiness_document_status(
+        result["checks"], ready=result["ready"])
     return contract.verification_envelope(
-        status="PASS" if result["ready"] else "FAIL",
-        exit_code=contract.EXIT_SUCCESS if result["ready"] else contract.EXIT_FAILURE,
+        status=status,
+        exit_code=exit_code,
+        evidence=evidence,
         observed_at=result["observed_at"],
         api_origin=result["api_origin"],
         scope=result["scope"],
@@ -173,10 +176,12 @@ def run(base_url=DEFAULT_API, *, timeout=5.0, json_output=False):
         document = readiness_document(result)
         print(json.dumps(document, indent=2))
         return document["exit_code"]
+    _, exit_code, _ = contract.readiness_document_status(
+        result["checks"], ready=result["ready"])
     print("Job Platform Verification")
     for name, status in result["checks"].items():
         print(f"[{status}] {name}")
-    return 0 if result["ready"] else 1
+    return exit_code
 
 
 def working_tree_clean():

@@ -46,6 +46,7 @@
         "mode",
         "status",
         "exit_code",
+        "evidence",
         "resumable",
         "observed_at",
         "api_origin",
@@ -71,7 +72,16 @@
           "type": "integer",
           "enum": [
             0,
-            1
+            1,
+            2
+          ]
+        },
+        "evidence": {
+          "enum": [
+            "READY",
+            "CONFIRMED_NOT_READY",
+            "INCOMPLETE",
+            "UNAVAILABLE"
           ]
         },
         "resumable": {

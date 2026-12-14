@@ -45,13 +45,15 @@ fields; refusal messages are canonical strings that never echo caller input.
 | Code | Meaning |
 | --- | --- |
 | `0` | readiness probe completed and every required check is `PASS`, or an execution mode passed |
-| `1` | readiness probe completed and at least one required check is not `PASS`, or an execution mode failed |
-| `2` | `NOT_RUN` evidence, refused admission/usage, or an unavailable local dependency |
+| `1` | confirmed blocking evidence only: at least one required check explicitly `FAIL`, or the service answered yet did not declare readiness; also an execution-mode failure |
+| `2` | `NOT_RUN` evidence: the probe was absent, unreachable, malformed or incomplete; also refused admission/usage and an unavailable local dependency |
 | `3` | `status` observed a non-terminal operation when its bounded wait ended; re-run the same command for the same id |
 | `130` | interrupted (maintenance client only) |
 
 `2` is the fail-closed result: it is what an agent must treat as "no admissible
-evidence", never as success.
+evidence", never as success. `1` never means "we could not tell"; it is reserved
+for evidence that positively confirms a blocker, so a caller can distinguish a
+broken deployment from an unreachable one.
 
 ## `verification` document
 
@@ -62,6 +64,7 @@ evidence", never as success.
   "mode": "READINESS",
   "status": "PASS",
   "exit_code": 0,
+  "evidence": "READY",
   "resumable": false,
   "observed_at": "2026-12-14T05:34:10.915730+00:00",
   "api_origin": "http://127.0.0.1:18700",
@@ -79,6 +82,24 @@ evidence", never as success.
 `provenance` is constant and truthful: the document comes from a live, read-only
 API probe whose check values are derived only from explicit observed facts. It is
 not a deployment, functional, browser, or acceptance claim.
+
+### Evidence and outcome
+
+`evidence` states how much the probe actually observed, and it is derived
+deterministically from the observed check values so a caller never has to infer
+it from prose:
+
+| `evidence` | `status` | exit | Rule |
+| --- | --- | --- | --- |
+| `READY` | `PASS` | `0` | the service answered `200` with `status: ready` and every required check is `PASS` |
+| `CONFIRMED_NOT_READY` | `FAIL` | `1` | at least one required check is explicitly `FAIL`, or a validated body has every check `PASS` yet the service did not declare readiness (for example `status: degraded`) |
+| `INCOMPLETE` | `NOT_RUN` | `2` | the service answered, some checks are `PASS`, and the rest are absent `NOT_RUN`, with no explicit `FAIL` |
+| `UNAVAILABLE` | `NOT_RUN` | `2` | no usable probe evidence at all: transport failure, timeout, non-`200` (whose body is not validated), malformed body, or every required check absent |
+
+A confirmed failure always wins over unavailable siblings, so a mixed response
+with one explicit `FAIL` and several absent checks is `FAIL`/`1`. The reverse is
+never done: absent evidence is never promoted to `FAIL`, and an unreachable API
+is never reported as a confirmed broken one.
 
 ## `error` document
 
@@ -216,6 +237,14 @@ pairing are all validated first. A refused command performs no I/O and returns
 `2`. Timeout and origin bounds are the same guards already used by the runtime
 probe, so an agent cannot trade them for a longer wait.
 
+The readiness probe keeps its existing origin contract: `--api` accepts an
+explicit credential-free `http`/`https` origin with no user info, query,
+fragment or path, and `http://127.0.0.1:18700` is the documented default. It is
+deliberately not restricted to loopback, so an explicit self-hosted origin still
+works; `trust_env` proxying and redirects stay disabled and the body is capped at
+64 KiB. `cli.operation_progress` is the stricter surface and accepts loopback
+origins only.
+
 `status` additionally validates the operation id and the `--max-wait`/`--timeout`
 relationship before any request, accepts only loopback origins, reads at most
 64 KiB under one absolute deadline, and is profile-scoped on the server. A
@@ -239,3 +268,12 @@ fixed allowlist, and an unchanged list contract. The pre-existing CLI suites
 `test_cli_main.py`, `test_cli_operation_progress.py`) remain the behavior
 baseline and are not modified; `list`/`watch` output and error bytes are
 untouched.
+
+`tests/unit/test_cli_verify_readiness_outcomes.py` covers the evidence-to-status
+mapping, including the mixed confirmed-`FAIL`-plus-unavailable case, and
+`tests/unit/test_cli_verify_readiness_subprocess.py` binds readiness receipts to
+real fresh-subprocess outcomes for ready, confirmed failure, incomplete and
+unavailable, each with its own exact command, exit code, schema-validated
+document and a content digest. Readiness receipts are kept separate from the
+status-by-operation-id receipts and from mocked unit collection; no receipt is
+treated as evidence for the other surface.

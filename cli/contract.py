@@ -60,6 +60,10 @@ TERMINAL_OPERATION_STATES = (
 )
 OPERATION_SUCCESS_STATES = ("COMPLETED",)
 
+# How much the probe actually observed. ``READY`` and ``CONFIRMED_NOT_READY``
+# both come from positive evidence; the other two mean evidence is absent.
+READINESS_OUTCOMES = ("READY", "CONFIRMED_NOT_READY", "INCOMPLETE", "UNAVAILABLE")
+
 # --- cli.verify_readiness admission and usage gates -------------------------
 ERROR_CODE_USAGE = "CLI_USAGE_INVALID"
 ERROR_CODE_MODE_CONFLICT = "CLI_MODE_CONFLICT"
@@ -151,7 +155,31 @@ def _safe_message(message):
     return (cleaned or "command refused")[:360]
 
 
-def verification_envelope(*, status, exit_code, observed_at, api_origin, scope, checks):
+def readiness_document_status(checks, *, ready):
+    """Map observed readiness evidence to a truthful status, exit code and outcome.
+
+    ``FAIL``/``1`` is reserved for confirmed blocking evidence: at least one
+    required check explicitly failed, or the service answered yet did not
+    declare readiness. Absent or unreachable evidence is ``NOT_RUN``/``2``, so an
+    operator never reads "no evidence" as "confirmed failure". A confirmed
+    failure always wins over unavailable siblings.
+    """
+    values = set(checks.values())
+    if ready and values == {"PASS"}:
+        return "PASS", EXIT_SUCCESS, "READY"
+    if "FAIL" in values:
+        return "FAIL", EXIT_FAILURE, "CONFIRMED_NOT_READY"
+    if values and values <= {"PASS"}:
+        # Every check passed, yet the service did not declare readiness: that is
+        # an explicit negative answer, not missing evidence.
+        return "FAIL", EXIT_FAILURE, "CONFIRMED_NOT_READY"
+    if "PASS" in values:
+        return "NOT_RUN", EXIT_REFUSED, "INCOMPLETE"
+    return "NOT_RUN", EXIT_REFUSED, "UNAVAILABLE"
+
+
+def verification_envelope(*, status, exit_code, evidence, observed_at, api_origin, scope,
+                          checks):
     """Build the versioned read-only readiness document."""
     document = {
         "schema_version": SCHEMA_VERSION,
@@ -159,6 +187,7 @@ def verification_envelope(*, status, exit_code, observed_at, api_origin, scope, 
         "mode": "READINESS",
         "status": status,
         "exit_code": exit_code,
+        "evidence": evidence,
         "resumable": False,
         "observed_at": observed_at,
         "api_origin": api_origin,
@@ -267,15 +296,16 @@ REPORT_SCHEMA = {
             "additionalProperties": False,
             "required": [
                 "schema_version", "document", "mode", "status", "exit_code",
-                "resumable", "observed_at", "api_origin", "scope", "provenance",
-                "checks",
+                "evidence", "resumable", "observed_at", "api_origin", "scope",
+                "provenance", "checks",
             ],
             "properties": {
                 "schema_version": {"type": "integer", "const": SCHEMA_VERSION},
                 "document": {"const": "verification"},
                 "mode": {"const": "READINESS"},
                 "status": {"$ref": "#/$defs/status"},
-                "exit_code": {"type": "integer", "enum": [0, 1]},
+                "exit_code": {"type": "integer", "enum": [0, 1, 2]},
+                "evidence": {"enum": list(READINESS_OUTCOMES)},
                 "resumable": {"type": "boolean", "const": False},
                 "observed_at": {"type": "string", "minLength": 1},
                 "api_origin": {"type": "string", "minLength": 1},
