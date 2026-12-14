@@ -35,7 +35,9 @@ def _backfilled_components(components):
     if type(coverage) is not dict:
         return None
     value = coverage.get("possible_weight")
-    if type(value) not in (int, float) or value != 0:
+    percentage = coverage.get("percentage")
+    if (type(value) not in (int, float) or value != 0
+            or type(percentage) not in (int, float) or percentage != 0):
         return None
     updated = dict(components)
     updated_coverage = dict(coverage)
