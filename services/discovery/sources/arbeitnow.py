@@ -43,6 +43,9 @@ MAX_RESPONSE_BYTES = 5_000_000
 MAX_PAGE_ITEMS = 1000
 POLL_INTERVAL = 0.05
 _SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+# Placeholder location text already means "no location" to the collection
+# completeness metric; it is preserved as raw text but never a projected city.
+_PLACEHOLDER_LOCATIONS = frozenset({"unknown", "not specified", "n/a"})
 
 
 def _label(value, *, limit):
@@ -291,6 +294,8 @@ class Arbeitnow:
         # Only the source's location field supplies geography. Incidental "us"
         # or "global" in a description must not become US/worldwide eligibility.
         facts = classify_location(location, "Remote" if remote is True else "")
+        if location.strip().casefold() in _PLACEHOLDER_LOCATIONS:
+            facts = {**facts, "city": None}
         remote_type = "REMOTE" if remote is True else (
             facts["remote_type"] if facts["remote_type"] in {"HYBRID", "ONSITE"} else "UNKNOWN")
         tags = _strings(raw.get("tags"))
