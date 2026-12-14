@@ -10,12 +10,12 @@
     "as_of": "2026-12-14T12:29:56Z"
   },
   "reference": {
-    "pass": 29,
+    "pass": 30,
     "partial": 8,
-    "not_run": 22,
+    "not_run": 21,
     "total": 59,
-    "accepted_percent": 49.2,
-    "as_of": "2026-12-14T12:21:23Z"
+    "accepted_percent": 50.8,
+    "as_of": "2026-12-14T12:37:50Z"
   },
   "milestone": "20261214-guarded-synthetic-confirmation",
   "release_readiness": "UNKNOWN"

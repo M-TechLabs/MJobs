@@ -43,6 +43,7 @@ import {
 } from './bulk-actions';
 import { DocumentHistory, type GeneratedDocument } from './document-history';
 import { DocumentLibrary } from './document-library';
+import { LinkedInProfileImport } from './linkedin-profile-import';
 import { DocumentArchive, type ArchivableDocument } from './document-archive';
 import { ResumeFactSelection,type ResumeFactChoice } from './resume-fact-selection';
 import { matchCategory } from './match-category';
@@ -2680,6 +2681,8 @@ function App() {
             baseResumes={resumes} busy={!!busy} action={action}
             onBaseStored={async()=>{const rows=await api<{resumes:Resume[]}>('/profiles/'+encodeURIComponent(profileId)+'/resumes');if(profileId===profileRef.current)setResumes(rows.resumes);}}
             onEditApplication={editApplicationDocuments}/>
+          <LinkedInProfileImport key={'linkedin-import-'+profileId} profileId={profileId}
+            saved={profiles.some(profile=>profile.id===profileId)} busy={!!busy}/>
           {documentArchiveLoading&&<p role="status">Loading active and archived document revisions…</p>}
           {documentArchiveError&&<div role="alert" className="alert"><p>{documentArchiveError}</p><button type="button" disabled={documentArchiveLoading||documentArchiveBusy} onClick={()=>void loadDocumentArchive(profileId)}>Refresh document archive</button></div>}
           {(documentArchive.length>0||(!documentArchiveLoading&&!documentArchiveError))&&<DocumentArchive documents={documentArchive} busy={!!busy||documentArchiveBusy}
