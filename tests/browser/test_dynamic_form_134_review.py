@@ -276,7 +276,7 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
             self.assertNotIn("United States", repr(payload))
             self.assertNotIn("Engineer", repr(payload))
             changed_profile = copy.deepcopy(PROFILE)
-            changed_profile["answers"][0]["text"] = "Canada"
+            changed_profile["name"] += " Changed"
             self.store.save_profile(changed_profile)
             stale = mock_dynamic_review.read(self.store, "fixture", application_id)
             self.assertIs(stale["ready"], False)
