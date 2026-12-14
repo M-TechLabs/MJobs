@@ -840,7 +840,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     application_id=application["id"],
                 )
             )
-            context = normalize_application_context(
+            application_context = normalize_application_context(
                 application=application,
                 operation_id=native_operation_id,
                 profile=profile,
@@ -855,15 +855,15 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             )
             # Both owned mock execution paths consume this same normalized view;
             # the existing provider and private-profile gates remain below.
-            profile = context.profile
-            route = context.route
-            documents = [context.resume, context.cover_letter]
-            answer_bindings = context.answer_bank
+            profile = application_context.profile
+            route = application_context.route
+            documents = [application_context.resume, application_context.cover_letter]
+            answer_bindings = application_context.answer_bank
             answers = [answer_bindings[slot_id] for slot_id in MOCK_ANSWER_SLOTS]
             answer = {slot_id: answer_bindings[slot_id].text for slot_id in MOCK_ANSWER_SLOTS}
             if native is not None:
                 return execute_native(
-                    context=context, store=store, application=application, route=route,
+                    context=application_context, store=store, application=application, route=route,
                     client=client, root=root,
                     profile=profile, documents=documents, upload_snapshots=upload_snapshots,
                     preflight=preflight, attempt_id=attempt_id, request_id=request_id, submit=submit,
@@ -872,7 +872,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 )
             with sync_playwright() as playwright:
                 browser_profile = None
-                if context.browser_profile.scope == "OPERATION_EPHEMERAL_FIXTURE":
+                if application_context.browser_profile.scope == "OPERATION_EPHEMERAL_FIXTURE":
                     browser = playwright.chromium.launch(
                         headless=True, args=["--disable-gpu"],
                         timeout=_playwright_action_timeout_ms(check, 15000))
@@ -1079,7 +1079,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     decision = _authorize(
                         store, application_id,
                         min(fact.confidence for fact in (*facts, *answers)),
-                        policy=context.automation_policy.resolve_for_submission(),
+                        policy=application_context.automation_policy.resolve_for_submission(),
                         check=check, active_attempt_id=attempt_id)
                     if not decision.allowed:
                         store.transition(application_id, ["READY_TO_SUBMIT"], "REVIEW_REQUIRED", "POLICY_GATE")
