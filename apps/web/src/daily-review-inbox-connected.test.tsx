@@ -128,11 +128,16 @@ describe('connected daily review inbox', () => {
     await render('other', request);
     expect(writeSignal?.aborted).toBe(true);
     await act(async () => resolveWrite({ status: 'REVIEWED', snooze_until: null, timestamp: new Date().toISOString() }));
-    expect(request.mock.calls.filter(([path, init]) => path.includes('daily-review-inbox') && !init?.method))
-      .toHaveLength(2);
-    expect(getByRole(container, 'region', { name: 'Daily matched jobs inbox' }).textContent)
-      .toContain('Loading daily matched jobs');
-    expect(request.mock.calls.some(([path]) => path.startsWith('/profiles/other/'))).toBe(true);
+    const currentRegion = getByRole(container, 'region', { name: 'Daily matched jobs inbox' });
+    expect(currentRegion.textContent).toContain(`Profile other · Batch version ${'b'.repeat(64)}`);
+    expect(currentRegion.textContent).toContain('No new matched jobs or review items in this daily window.');
+    expect(queryByText(currentRegion, 'Fixture engineer')).toBeNull();
+    expect(request.mock.calls).toHaveLength(3);
+    expect(request.mock.calls.filter(([path, init]) => path.startsWith('/profiles/profile-a/') && !init?.method))
+      .toHaveLength(1);
+    expect(request.mock.calls.filter(([path, init]) => path.startsWith('/profiles/other/') && !init?.method))
+      .toHaveLength(1);
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
   });
 
   it('aborts an owned pending decision on unmount and performs no post-write readback', async () => {

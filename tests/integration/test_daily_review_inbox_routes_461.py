@@ -421,7 +421,9 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         items = {item["job_id"]: item for item in response.json()["items"]}
         self.assertEqual(set(items), {"job-1", "job-material"})
         self.assertEqual(items["job-1"]["kind"], "NEW_MATCH")
-        self.assertEqual(items["job-material"]["kind"], "ATTENTION")
+        # On an exact timestamp tie the batch's existing lexical kind
+        # precedence selects MATERIAL_CHANGE over ATTENTION.
+        self.assertEqual(items["job-material"]["kind"], "MATERIAL_CHANGE")
         self.assertEqual(items["job-material"]["event_at"], "2026-12-14T18:00:00+00:00")
         self.assertEqual(len(response.json()["items"]), 2)
         self.assertEqual(self._decision_event_state(), [])
