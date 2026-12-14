@@ -205,15 +205,22 @@ class MatchingExplanationsApiTests(unittest.TestCase):
 
     def test_zero_denominator_score_is_typed_unavailable_without_masquerading_as_stale(self):
         with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(
+                m.jobs.c.id == "job",
+            ).values(skills=[], attributes={}))
+            job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == "job",
+            )).mappings().one())
+        profile = self.store.profile("fixture")
+        current = build_explanation(job, profile)
+        self.assertIsNone(current["score"])
+        self.assertEqual(current["missing"], [])
+        self.assertEqual(current["components"]["matched"], [])
+        self.assertEqual(current["components"]["skill_evidence_coverage"]["possible_weight"], 0)
+        with self.store.engine.begin() as connection:
             connection.execute(m.matches.update().where(
                 m.matches.c.id == "match",
-            ).values(score=None, components={
-                "detected": [],
-                "requirements": [],
-                "skill_evidence_coverage": {
-                    "covered_weight": 0.0, "possible_weight": 0.0, "percentage": None,
-                },
-            }))
+            ).values(score=None, missing=current["missing"], components=current["components"]))
         before = self._snapshot()
 
         response = self.client.get(self._url())
