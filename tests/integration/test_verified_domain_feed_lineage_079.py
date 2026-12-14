@@ -79,8 +79,12 @@ class VerifiedDomainFeedLineageTests(unittest.TestCase):
 
         with patch.object(Store, '_audit', new=append_then_fail):
             failed = worker._execute(operation_id=operation['id'], operation_mode='PERSONAL')
-        self.assertTrue(injected['raised'])
-        self.assertEqual(failed['status'], 'DEAD_LETTERED', failed)
+        self.assertTrue(injected['raised'],
+            f"fixture_stage=feed_source_audit_append status={failed.get('status')} "
+            f"error_code={failed.get('error_category')}")
+        self.assertEqual(failed.get('status'), 'DEAD_LETTERED',
+            f"fixture_stage=feed_source_audit_rollback status={failed.get('status')} "
+            f"error_code={failed.get('error_category')}")
         with worker.case.store.engine.connect() as connection:
             rolled_back = list(connection.execute(select(m.audit).where(
                 m.audit.c.action == 'COMPANY_SOURCE_DISCOVERED',
@@ -243,8 +247,12 @@ class VerifiedDomainFeedLineageTests(unittest.TestCase):
 
         with patch.object(worker_tasks, 'discover_company_source', new=commit_then_fail):
             failed = worker._execute(operation_id=operation['id'], operation_mode='PERSONAL')
-        self.assertTrue(failed_after_receipt['value'])
-        self.assertEqual(failed['status'], 'DEAD_LETTERED', failed)
+        self.assertTrue(failed_after_receipt['value'],
+            f"fixture_stage=feed_discovery_return status={failed.get('status')} "
+            f"error_code={failed.get('error_category')}")
+        self.assertEqual(failed.get('status'), 'DEAD_LETTERED',
+            f"fixture_stage=feed_receipt_committed_before_retry status={failed.get('status')} "
+            f"error_code={failed.get('error_category')}")
 
         with worker.case.store.engine.connect() as connection:
             committed_event = dict(connection.execute(select(m.audit).where(
