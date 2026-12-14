@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-12-14T07:37:50Z",
+  "requirement_id": "MJ-REQ-146",
+  "github_issue": 147,
+  "result": "PASS",
+  "tested_protected_revision": "a15ca24eae0fda24ab889aa06563a2321b0c2e22",
+  "projection_pr": 1457,
+  "projection_merge": "565441c524da37bbd0c42c0ca4d0429056682c72",
+  "criteria": {
+    "identity": "Authorized company, provider, tenant and native requisition define the verified ATS projection. URL spelling variants converge and distinct tenant, provider or requisition values remain distinguishable.",
+    "persistence": "Two imported sources for one verified requisition share a canonical job and route. A distinct requisition has a separate destination. The prepared application retains its exact route through replay and SQLite reopen.",
+    "boundary": "Malformed, opaque, unknown and unsupported route metadata remain honest. The read projection preserves persisted rows, input fingerprints and existing admission digests."
+  },
+  "local_validation": {
+    "passed": 6,
+    "subtests": 3,
+    "failed": 0,
+    "skipped": 0,
+    "junit_sha256": "2A67155E330302EE9D13942D4DDC6EF0006C2D3FB9A48120948B6272EC391B4E",
+    "selectors": [
+      "tests/unit/test_route_identity_147.py",
+      "tests/integration/test_route_identity_projection_147.py",
+      "tests/integration/test_imported_destination_147.py",
+      "tests/integration/test_application_destination_147.py"
+    ],
+    "independent_review": "Local source-to-criterion and protected test crosswalk."
+  },
+  "earlier_mounted_projection": {
+    "tested_candidate": "da7bb19ed74747f2ffd1b477e47655b057bb636d",
+    "junit_sha256": "75B5612676E26A3086530706C6FC2B6EE84B5CCB37B2AE1D6FCF41F1F019F588",
+    "scope": "Verified route option shows the native requisition in guarded Chromium."
+  },
+  "limits": [
+    "Existing underlying keys and legacy submission-history digests remain in use. The evidence concerns canonical identity and persisted route choice, with no external submission.",
+    "The current test run uses synthetic SQLite fixtures. Hosted, deployed and live-provider verification were not run."
+  ]
+}
