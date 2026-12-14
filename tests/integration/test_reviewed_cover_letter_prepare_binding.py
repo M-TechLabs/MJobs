@@ -5,6 +5,7 @@ Browser and adapter upload remain outside this precursor test surface.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -985,6 +986,109 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
             )
         self.assertEqual(retry.status_code, 201, retry.text)
         self.assertEqual(reader.call_count, 4)
+
+    def test_orphan_reconcile_validates_in_memory_without_second_content_read(self):
+        self._crash_after_review_directory_publish()
+        application = self.store.application(self.application_id)
+        review_root = self.output / self.application_id / application["profile_version"]
+        orphan = next(review_root.glob("reviewed-*"))
+
+        read_bytes_calls: list[Path] = []
+        read_text_calls: list[Path] = []
+        orig_read_bytes = Path.read_bytes
+        orig_read_text = Path.read_text
+
+        def tracked_read_bytes(path_self: Path, *args, **kwargs):
+            if path_self.parent == orphan:
+                read_bytes_calls.append(path_self)
+            return orig_read_bytes(path_self, *args, **kwargs)
+
+        def tracked_read_text(path_self: Path, *args, **kwargs):
+            if path_self.parent == orphan:
+                read_text_calls.append(path_self)
+            return orig_read_text(path_self, *args, **kwargs)
+
+        with (patch.object(
+                reviewed_cover_letter,
+                "validate_generated_outputs",
+                wraps=reviewed_cover_letter.validate_generated_outputs,
+              ) as path_validator,
+              patch.object(Path, "read_bytes", tracked_read_bytes),
+              patch.object(Path, "read_text", tracked_read_text)):
+            retry, _base, _profile = self._approve(
+                request_id="reviewed-cover-letter-crash-window",
+            )
+        self.assertEqual(retry.status_code, 201, retry.text)
+        # Only staging is validated by path; orphan reconciliation validates bytes in memory.
+        self.assertEqual(path_validator.call_count, 1)
+        validated_paths = path_validator.call_args.args[0]
+        self.assertFalse(any(Path(p).parent == orphan for p in validated_paths.values()))
+        self.assertEqual(read_text_calls, [])
+        if reviewed_cover_letter._uses_windows_confined_reader():
+            self.assertEqual(read_bytes_calls, [])
+        else:
+            self.assertEqual(len(read_bytes_calls), 3)
+
+    def test_orphan_reconcile_refuses_malformed_or_mismatched_format_with_matching_hash(self):
+        self._crash_after_review_directory_publish()
+        application = self.store.application(self.application_id)
+        review_root = self.output / self.application_id / application["profile_version"]
+        orphan = next(review_root.glob("reviewed-*"))
+        manifest_path = orphan / reviewed_cover_letter._ORPHAN_MANIFEST
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        pdf_path = orphan / "cover-letter.pdf"
+        malformed_pdf = b"%PDF-1.4\nmalformed-synthetic-body"
+        pdf_path.write_bytes(malformed_pdf)
+        manifest["sha256"]["pdf"] = hashlib.sha256(malformed_pdf).hexdigest()
+        manifest_path.write_text(
+            json.dumps(manifest, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        retry, _base, _profile = self._approve(
+            request_id="reviewed-cover-letter-crash-window",
+        )
+        self.assertEqual(retry.status_code, 422, retry.text)
+        self.assertEqual(retry.json()["detail"]["code"],
+                         "COVER_LETTER_REVIEW_ORPHAN_MISMATCH")
+
+    def test_orphan_reconcile_preserves_windows_crlf_refusal_and_posix_newline_compat(self):
+        self._crash_after_review_directory_publish()
+        application = self.store.application(self.application_id)
+        review_root = self.output / self.application_id / application["profile_version"]
+        orphan = next(review_root.glob("reviewed-*"))
+        manifest_path = orphan / reviewed_cover_letter._ORPHAN_MANIFEST
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        txt_path = orphan / "cover-letter.txt"
+        crlf_txt = (
+            txt_path.read_bytes()
+            .decode("utf-8")
+            .replace("\r\n", "\n")
+            .replace("\n", "\r\n")
+            .encode("utf-8")
+        )
+        txt_path.write_bytes(crlf_txt)
+        manifest["sha256"]["txt"] = hashlib.sha256(crlf_txt).hexdigest()
+        manifest_path.write_text(
+            json.dumps(manifest, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        if os.name == "nt":
+            win_retry, _base, _profile = self._approve(
+                request_id="reviewed-cover-letter-crash-window",
+            )
+            self.assertEqual(win_retry.status_code, 422, win_retry.text)
+            self.assertEqual(win_retry.json()["detail"]["code"],
+                             "COVER_LETTER_REVIEW_ORPHAN_MISMATCH")
+
+        with patch.object(reviewed_cover_letter, "_uses_windows_confined_reader", return_value=False):
+            posix_retry, _base, _profile = self._approve(
+                request_id="reviewed-cover-letter-crash-window",
+            )
+        self.assertEqual(posix_retry.status_code, 201, posix_retry.text)
 
     def test_pre_publish_alias_refuses_publish_and_cleanup_deletion(self):
         real_check = reviewed_cover_letter._has_reparse_component

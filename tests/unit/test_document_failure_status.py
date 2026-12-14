@@ -10,6 +10,7 @@ from docx import Document
 from services.documents.failure_status import (
     DOCUMENT_GENERATION_FAILED,
     failure_status,
+    validate_generated_output_bytes,
     validate_generated_outputs,
 )
 from services.documents import generate
@@ -115,6 +116,29 @@ class DocumentFailureStatusTests(unittest.TestCase):
                         generate._generate_document_artifact(Path(directory) / "resume.pdf", lambda _path: None)
 
                 self.assertIs(caught.exception, error)
+
+    def test_validate_generated_output_bytes_accepts_crlf_txt_and_refuses_mismatched_pdf(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self._valid_outputs(Path(directory))
+            raw = {name: path.read_bytes() for name, path in paths.items()}
+            crlf_txt = (
+                raw["txt"].decode("utf-8")
+                .replace("\r\n", "\n")
+                .replace("\n", "\r\n")
+                .encode("utf-8")
+            )
+            raw_crlf = {**raw, "txt": crlf_txt}
+            hashes = {name: hashlib.sha256(data).hexdigest() for name, data in raw_crlf.items()}
+
+            result = validate_generated_output_bytes(raw_crlf, hashes)
+            self.assertEqual(result["status"], "READY")
+
+            other_pdf = Path(directory) / "other.pdf"
+            render_pdf(other_pdf, ["Synthetic resume", "Different unapproved text"])
+            mismatched = {**raw, "pdf": other_pdf.read_bytes()}
+            with self.assertRaises(PreparationError) as caught:
+                validate_generated_output_bytes(mismatched)
+            self.assertEqual(caught.exception.code, DOCUMENT_GENERATION_FAILED)
 
 
 if __name__ == "__main__":
