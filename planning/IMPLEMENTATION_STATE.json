@@ -256,7 +256,8 @@
     "2026-12-14. Protected follow-ups record the scoped company context restore, Arbeitnow transport reuse, signed saved-score explanation and two-stage mock classifier receipt. Whole requirements remain partial. Evidence docs/evidence/2026-12-14-protected-match-source-review-receipts.json.",
     "2026-12-14. MJ-REQ-297 protected guard regression passed 67 tests and 35 subtests. Operator/manual adherence remains unverified. Evidence docs/evidence/2026-12-14-mj-req-297-protected-autonomy-recheck.json.",
     "2026-12-14. MJ-REQ-008 verifies actual Codex turn interruption after durable publication and recovery by a fresh Codex turn from the isolated journal. Physical host restart remains unverified. Evidence docs/evidence/2026-12-14-mj-req-008-codex-turn-recovery.json.",
-    "2026-12-14. MJ-REQ-140 / #141 consumes the current mock classification receipt before submission admission, with separate native reviewed-packet authority. Exact synthetic gate, scope and refusal checks passed. Evidence docs/evidence/2026-12-14-mj-req-140-final-classification-admission.json."
+    "2026-12-14. MJ-REQ-140 / #141 consumes the current mock classification receipt before submission admission, with separate native reviewed-packet authority. Exact synthetic gate, scope and refusal checks passed. Evidence docs/evidence/2026-12-14-mj-req-140-final-classification-admission.json.",
+    "2026-12-14. MJ-REQ-234 adds shared bounded HTTP for the fixed WWR feed while keeping source pacing, RSS interpretation, Retry-After handling and Remotive fragment cancellation. Evidence docs/evidence/2026-12-14-mj-req-234-wwr-shared-http.json."
   ],
   "blocked_capabilities": [],
   "active_requirements": [
@@ -586,7 +587,8 @@
     "2026-12-14. MJ-REQ-121 passed six guarded SQLite and loopback checks on b17796af1bd10f638ba151feadb8994f4289293a. Evidence docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json.",
     "2026-12-14. MJ-REQ-121 ordinary submission repair passed seven exact guarded checks, including one allowed owned submit, durable confirmation, dry-run and native controls. Evidence docs/evidence/2026-12-14-mj-req-121-ordinary-submit-recovery.json.",
     "2026-12-14. MJ-REF-025 passed 24 Python cases plus 5 subtests, 9 Node 24 component cases and one mounted Chromium test at 62d7ea3051d061bcbd0e00962b0c4c0aee6d6a98. Evidence docs/evidence/2026-12-14-mj-ref-025-networking-outreach-drafts.json.",
-    "2026-12-14. MJ-REQ-140 passed 46 guarded cases plus 28 subtests, with 39 PostgreSQL selectors skipped, on 4593deebfe7ec8dc28e83f22774306b40bfcb4c5. Evidence docs/evidence/2026-12-14-mj-req-140-final-classification-admission.json."
+    "2026-12-14. MJ-REQ-140 passed 46 guarded cases plus 28 subtests, with 39 PostgreSQL selectors skipped, on 4593deebfe7ec8dc28e83f22774306b40bfcb4c5. Evidence docs/evidence/2026-12-14-mj-req-140-final-classification-admission.json.",
+    "2026-12-14. Shared WWR transport passed 59 guarded cases and 79 subtests with one opted-out live-source skip. Evidence docs/evidence/2026-12-14-mj-req-234-wwr-shared-http.json."
   ],
   "tests_failed": [
     "MJ-REQ-004 clean-tree guard full local suite: 661 tests, 1 failure, 0 skips. Existing timing-sensitive application-pipeline browser test failed its server-thread shutdown assertion; isolated rerun passed. See docs/evidence/2026-10-06-fact-review-clean-tree.json and %TEMP%\\mjobs-req004-clean-tree-full-suite.log.",
