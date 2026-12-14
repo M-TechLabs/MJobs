@@ -923,6 +923,50 @@ def _authorize_transaction(
         timestamp = _utc_now()
         if intent is not None and not intent["granted_at"] <= timestamp < intent["expires_at"]:
             return Decision(False, ("STALE_JOB_INTENT",))
+        if application["target"] == "MOCK" and active_attempt_id is None:
+            return Decision(False, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
+        if active_attempt_id is not None and application["target"] == "MOCK":
+            # The ordinary mock form needs its own exact two-stage structural
+            # PASS at the last point before reservation/intent consumption.
+            # Native fixture ATS execution has a different reviewed action and
+            # must continue through its existing gate, never as classifier PASS.
+            route = connection.execute(select(m.routes).where(
+                m.routes.c.id == application["route_id"],
+                m.routes.c.job_id == job["id"],
+                m.routes.c.company_id == job["company_id"],
+            ).with_for_update()).mappings().one_or_none()
+            if route is None:
+                return Decision(False, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
+            from urllib.parse import urlsplit
+            from services.applications.owned_ats_execution import native_route
+            from services.applications.owned_ats_fixture import OwnedATSFixtureError
+            try:
+                parts = urlsplit(route.get("url", ""))
+                route_origin = (f"{parts.scheme}://{parts.netloc}"
+                                if parts.scheme and parts.netloc else "")
+            except (TypeError, ValueError):
+                route_origin = ""
+            try:
+                native = native_route(route, route_origin) if route_origin else None
+            except OwnedATSFixtureError:
+                return Decision(False, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
+            from services.applications.form_classification_receipts import (
+                has_current_mock_pass,
+                has_current_native_review,
+            )
+            if native is not None:
+                current_profile = store.profile(
+                    application["profile_id"], application["profile_version"],
+                    connection=connection)
+                if not has_current_native_review(
+                        connection, application, route, current_profile,
+                        active_attempt_id, native):
+                    return Decision(False, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
+            else:
+                if (route.get("provider") != "mock-ats"
+                        or not has_current_mock_pass(
+                            connection, application, route, active_attempt_id)):
+                    return Decision(False, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
         if intent is not None and not _consume_intent(
                 connection, intent, application, timestamp):
             return Decision(False, ("JOB_INTENT_ALREADY_CONSUMED",))
