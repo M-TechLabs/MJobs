@@ -34,7 +34,7 @@ KNOWN_PILOT_TOOLING_PATHS = {
     "tests/fixtures/project_ready_queue_positive.expected.json",
     "docs/AI_AGENT_CONTINUITY.md",
 }
-KNOWN_SAME_OWNER_SELECTOR_PATH = "tests/integration/test_company_workspace_structured_observation_060.py"
+PILOT_AUTHORIZED_PATH_BOUNDARIES = {389: "apps/browser-companion/"}
 
 
 class SourceError(RuntimeError):
@@ -315,47 +315,67 @@ def _is_mjobs_workspace(row: dict[str, Any]) -> bool:
 
 
 def _task_issue_refs(spec: str) -> set[int]:
-    """Read explicit owned Issue anchors, never bare title/PR/prerequisite numbers."""
-    refs = {int(value) for value in re.findall(
+    """Read explicit coordinator task Issue anchors, never incidental references."""
+    return {int(value) for value in re.findall(
         r"(?im)^\s*(?:owned issue|issue scope|target issue)\s*[:=]\s*#?(\d{1,5})\b", spec)}
-    refs.update(int(value) for value in re.findall(
-        r"(?i)\bdedicated\s+#(\d{1,5})\s+test paths\b", spec))
-    refs.update(int(value) for value in re.findall(
-        r"(?i)\bexisting\s+#(\d{1,5})\s+(?:owner|isolated lane)\b", spec))
-    return refs
 
 
-def _owned_path_tokens(spec: str) -> list[str]:
-    tokens: list[str] = []
-    denied_text = "no commit/runtime/tests/imports/setup/providers/publication"
-    folded_spec = spec.casefold()
-    denied_operations: list[tuple[int, int]] = []
-    search_from = 0
-    while (start := folded_spec.find(denied_text, search_from)) >= 0:
-        denied_operations.append((start, start + len(denied_text)))
-        search_from = start + len(denied_text)
-    for match in re.finditer(
-            r"(?i)(?:\.agents|apps|services|tests|tools|docs|planning|fixtures|workers|packages)/[\w./-]+",
-            spec):
-        path_end = match.end() - (len(match.group()) - len(match.group().rstrip(".,;:")))
-        if any(start <= match.start() and path_end <= end for start, end in denied_operations):
-            continue
-        tokens.append(match.group().rstrip(".,;:").replace("\\", "/"))
-    return sorted(set(tokens))
+def _owner_clause_paths(spec: str) -> tuple[list[str], bool]:
+    """Extract relative file paths only from one explicit owner clause."""
+    clauses = list(re.finditer(r"(?i)\b(?:own only|sole owned paths?)\b", spec))
+    if len(clauses) != 1:
+        return [], bool(clauses)
+    marker = clauses[0]
+    tail = spec[marker.end():]
+    stop = re.search(r"\.\s+[A-Z]|\n", tail)
+    clause = tail[:stop.start()] if stop else tail
+    if any(char in clause for char in "*?[]{}"):
+        return [], True
+    matches = list(re.finditer(
+        r"(?i)(?:\.agents|apps|services|tests|tools|docs|planning|fixtures|workers|packages)/[\w./-]+",
+        clause))
+    paths: set[str] = set()
+    unmatched = list(clause)
+    for match in matches:
+        raw = match.group().rstrip(".,;:").replace("\\", "/")
+        for index in range(match.start(), match.end()):
+            unmatched[index] = " "
+        if match.start() > 0 and clause[match.start() - 1] in "/\\":
+            return [], True
+        parts = raw.split("/")
+        if (any(part in {"", ".", ".."} for part in parts)
+                or "." not in parts[-1] or parts[-1].startswith(".")):
+            return [], True
+        paths.add(raw)
+    if not paths or "/" in unmatched or "\\" in unmatched:
+        return [], True
+    return sorted(paths), False
 
 
 def _same_owner_issue_scope(spec: str) -> tuple[int | None, list[str], bool]:
-    """Accept Same #N only for the exact bounded selector path in this pilot."""
+    """Accept Same #N only when paired with one valid explicit owner clause."""
     anchors = [int(value) for value in re.findall(r"(?i)\bSame\s+#(\d{1,5})\s+owner\b", spec)]
     if not anchors:
         return None, [], False
-    paths = _owned_path_tokens(spec)
-    bounded = re.search(
-        r"(?is)\bOwn only one new selector in (tests/integration/test_company_workspace_structured_observation_060\.py)\b",
-        spec)
-    valid = (len(anchors) == 1 and bounded is not None and paths == [KNOWN_SAME_OWNER_SELECTOR_PATH]
-             and not _task_issue_refs(spec))
+    paths, invalid = _owner_clause_paths(spec)
+    opening = re.match(r"(?is)^\s*Use mjobs-delivery\.\s*Same\s+#(\d{1,5})\s+owner\b", spec)
+    valid = (len(anchors) == 1 and opening is not None and int(opening.group(1)) == anchors[0]
+             and bool(paths) and not invalid)
     return (anchors[0] if valid else None), paths, True
+
+
+def _pilot_path_issue(paths: list[str]) -> int | None:
+    """Map paths under the coordinator-approved #389 slice boundary."""
+    matches: set[int] = set()
+    for issue, boundary in PILOT_AUTHORIZED_PATH_BOUNDARIES.items():
+        overlaps = [path.startswith(boundary) for path in paths]
+        if any(overlaps) and not all(overlaps):
+            raise SourceError("active Orca task mixes paths inside and outside the authorized pilot boundary")
+        if overlaps and all(overlaps):
+            matches.add(issue)
+    if len(matches) > 1:
+        raise SourceError("active Orca task path scope overlaps multiple pilot issues")
+    return next(iter(matches), None)
 
 
 def _is_explicit_read_only(spec: str) -> bool:
@@ -415,8 +435,12 @@ def classify_task_scope(dispatch_id: str, task_id: str, title: str, spec: str,
     if readonly:
         return {"kind": "read_only", "issue_numbers": issue_numbers, "owned_paths": []}
     if has_same_owner:
-        if same_owner_issue is not None and not issue_numbers:
-            return {"kind": "issue_scoped", "issue_numbers": [same_owner_issue],
+        if same_owner_issue is not None and (not issue_numbers or issue_numbers == [same_owner_issue]):
+            refs = set(issue_numbers) | {same_owner_issue}
+            path_issue = _pilot_path_issue(same_owner_paths)
+            if path_issue is not None:
+                refs.add(path_issue)
+            return {"kind": "issue_scoped", "issue_numbers": sorted(refs),
                     "owned_paths": same_owner_paths}
         return {"kind": "unknown_write_scope", "issue_numbers": [],
                 "owned_paths": same_owner_paths}
@@ -427,10 +451,21 @@ def classify_task_scope(dispatch_id: str, task_id: str, title: str, spec: str,
     if _is_known_pilot_tooling_task(dispatch_id, task_id, spec):
         return {"kind": "tooling_only", "issue_numbers": [],
                 "owned_paths": sorted(KNOWN_PILOT_TOOLING_PATHS)}
-    owned_paths = _owned_path_tokens(spec)
+    owned_paths, invalid_owner_clause = _owner_clause_paths(spec)
+    if invalid_owner_clause:
+        return {"kind": "unknown_write_scope", "issue_numbers": [],
+                "owned_paths": owned_paths}
     if issue_numbers:
-        return {"kind": "issue_scoped", "issue_numbers": issue_numbers, "owned_paths": owned_paths}
+        refs = set(issue_numbers)
+        path_issue = _pilot_path_issue(owned_paths) if owned_paths else None
+        if path_issue is not None:
+            refs.add(path_issue)
+        return {"kind": "issue_scoped", "issue_numbers": sorted(refs), "owned_paths": owned_paths}
     if owned_paths:
+        path_issue = _pilot_path_issue(owned_paths)
+        if path_issue is not None:
+            return {"kind": "issue_scoped", "issue_numbers": [path_issue],
+                    "owned_paths": owned_paths}
         return {"kind": "path_scoped_unmapped", "issue_numbers": [], "owned_paths": owned_paths}
     return {"kind": "unknown_write_scope", "issue_numbers": [], "owned_paths": owned_paths}
 

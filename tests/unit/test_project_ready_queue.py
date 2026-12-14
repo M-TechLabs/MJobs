@@ -159,18 +159,63 @@ class ProjectReadyQueueTests(unittest.TestCase):
                                     "dispatched")
         self.assertEqual(prose["kind"], "unknown_write_scope")
         cited = classify_task_scope("ctx", "task", "selector",
-            "Same #61 owner. Implement after prerequisite PR #389 merges.", "dispatched")
+            "A reference to Same #61 owner. Own only apps/browser-companion/src/a.ts.", "dispatched")
         self.assertEqual(cited["kind"], "unknown_write_scope")
 
-    def test_same_owner_mixed_or_different_writable_paths_block(self):
-        prefix = "Same #61 owner. Own only one new selector in "
-        mixed = classify_task_scope("ctx", "task", "selector", prefix +
-            "tests/integration/test_company_workspace_structured_observation_060.py and "
-            "services/api/extra.py.", "dispatched")
-        self.assertEqual(mixed["kind"], "unknown_write_scope")
+    def test_explicit_nonoverlapping_owner_clause_paths_do_not_block_pilot(self):
+        spec = ("Use mjobs-delivery. Same #134 owner. Fresh registered worktree. Sole owned paths "
+                "fixtures/mock_server.py and tests/browser/test_dynamic_form_134_review.py. "
+                "No tests/imports/runtime/setup/provider/network.")
+        result = classify_task_scope("ctx", "task", "fixture variants", spec, "dispatched")
+        self.assertEqual(result["kind"], "issue_scoped")
+        self.assertEqual(result["issue_numbers"], [134])
+        self.assertEqual(result["owned_paths"], [
+            "fixtures/mock_server.py", "tests/browser/test_dynamic_form_134_review.py"])
+
+    def test_path_overlap_and_issue_overlap_both_claim_pilot_scope(self):
+        path_claim = classify_task_scope("ctx", "task", "browser selector",
+            "Own only apps/browser-companion/tests/selector.test.ts. No commit/tests.", "dispatched")
+        self.assertEqual(path_claim["issue_numbers"], [389])
+        mixed_issue_and_path = classify_task_scope("ctx", "task", "other issue",
+            "Use mjobs-delivery. Same #134 owner. Own only apps/browser-companion/tests/selector.test.ts.",
+            "dispatched")
+        self.assertEqual(mixed_issue_and_path["issue_numbers"], [134, 389])
+        explicit_issue = classify_task_scope("ctx", "task", "browser",
+            "Owned issue: #389\nOwn only tests/other/unrelated.test.ts.", "dispatched")
+        self.assertEqual(explicit_issue["issue_numbers"], [389])
+
+    def test_mixed_boundary_and_unmapped_writers_block(self):
+        with self.assertRaisesRegex(SourceError, "mixes paths inside and outside"):
+            classify_task_scope("ctx", "task", "selector",
+                "Own only apps/browser-companion/src/a.ts and tests/other/b.test.ts.", "dispatched")
         unknown = classify_task_scope("ctx", "task", "selector",
-            "Same #61 owner. Own only services/discovery/sources/remoteok.py.", "dispatched")
-        self.assertEqual(unknown["kind"], "unknown_write_scope")
+            "Own only services/discovery/sources/remoteok.py.", "dispatched")
+        self.assertEqual(unknown["kind"], "path_scoped_unmapped")
+
+    def test_unsafe_or_ambiguous_owned_paths_block(self):
+        for clause in (
+            "Own only apps/browser-companion/../services/a.py.",
+            "Own only apps/browser-companion/src/*.ts.",
+            "Own only apps/browser-companion/src/a.ts. Sole owned paths apps/browser-companion/src/b.ts.",
+        ):
+            with self.subTest(clause=clause):
+                result = classify_task_scope("ctx", "task", "browser", clause, "dispatched")
+                self.assertEqual(result["kind"], "unknown_write_scope")
+
+    def test_free_text_paths_and_denied_operations_do_not_create_scope(self):
+        result = classify_task_scope("ctx", "task", "mentions",
+            "Review apps/browser-companion/src/selector.ts. No commit/runtime/tests/imports/setup/providers/publication.",
+            "dispatched")
+        self.assertEqual(result["kind"], "unknown_write_scope")
+        self.assertEqual(result["owned_paths"], [])
+
+    def test_ownership_reader_has_no_claim_command(self):
+        observed = {}
+        with patch("tools.verification.project_ready_queue._live_run",
+                   side_effect=lambda argv, timeout, **kwargs: observed.update(argv=argv) or
+                   subprocess.CompletedProcess(argv, 0, stdout='{"ok":true,"result":{}}', stderr="")):
+            orca_json("worker-list", "--terminal-state", "active", "--limit", "100")
+        self.assertNotIn("claim", observed["argv"])
 
     def test_settled_historical_dispatch_has_no_active_claim(self):
         self.assertEqual(classify_task_scope("ctx", "task", "old", "", "completed")["kind"], "settled")
