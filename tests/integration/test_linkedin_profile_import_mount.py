@@ -283,6 +283,83 @@ class LinkedInProfileImportMountTests(unittest.TestCase):
                              "Synthetic systems testing, edited later")
             self.assertEqual(reopened_client.get(self._collection("linkedin-other")).json()["imports"], [])
 
+    def test_pending_linkedin_claim_is_excluded_from_trusted_document_preparation(self):
+        """Pending import text stays out of documents made from approved profile facts."""
+        from services.documents.generate import prepare
+
+        owner_profile = self.store.profile("linkedin-owner")
+        owner_profile["facts"] = [{
+            "id": "approved-baseline-python",
+            "kind": "skill",
+            "text": "Trusted baseline Python experience",
+            "source": "synthetic user-approved fixture",
+            "verified": True,
+            "user_approved": True,
+            "confidence": 100,
+        }]
+        self.store.save_profile(
+            owner_profile, expected_version=owner_profile["version"],
+            require_expected_version=True,
+        )
+
+        owner_collection = self._collection("linkedin-owner")
+        uploaded = self.client.post(
+            owner_collection, content=self.raw,
+            headers={"content-type": "application/zip", "x-filename": "synthetic-profile.zip"},
+        )
+        self.assertEqual(uploaded.status_code, 201, uploaded.text)
+        imported = uploaded.json()
+        pending = imported["claims"][0]
+        self.assertEqual(pending["state"], "PENDING")
+        self.assertEqual(pending["original_text"], "Synthetic systems testing")
+        self.assertNotIn(
+            pending["original_text"],
+            "\n".join(row["text"] for row in self.store.profile("linkedin-owner")["facts"]),
+        )
+
+        captured = self.client.post("/jobs/manual", json={
+            "request_id": "linkedin-pending-document-fixture",
+            "title": "Synthetic Python Engineer",
+            "company": "Synthetic Employer",
+            "description": "Maintain Python systems with documented quality checks.",
+            "application_url": "https://employer.example.test/jobs/synthetic-python",
+            "profile_id": "linkedin-owner",
+        })
+        self.assertEqual(captured.status_code, 201, captured.text)
+        job_id = captured.json()["job"]["id"]
+
+        # Exercise the deterministic production document generator against the
+        # profile saved through the mounted application, without provider calls.
+        application_id = prepare(self.store, job_id, "linkedin-owner", self.root)
+        documents_response = self.client.get(
+            f"/profiles/linkedin-owner/applications/{application_id}/documents"
+        )
+        self.assertEqual(documents_response.status_code, 200, documents_response.text)
+        documents = documents_response.json()["documents"]
+        self.assertTrue(documents)
+        approved_fact_id = self.store.profile("linkedin-owner")["facts"][0]["fact_id"]
+        resume = next(row for row in documents if row["kind"] == "resume")
+        self.assertEqual(resume["fact_ids"], [approved_fact_id])
+        self.assertEqual([fact["fact_id"] for fact in resume["facts_used"]], [approved_fact_id])
+        self.assertEqual([fact["text"] for fact in resume["facts_used"]],
+                         ["Trusted baseline Python experience"])
+        text_response = self.client.get(
+            f"/profiles/linkedin-owner/documents/{resume['id']}/txt"
+        )
+        self.assertEqual(text_response.status_code, 200, text_response.text)
+        generated_text = text_response.content.decode("utf-8")
+        self.assertIn("Trusted baseline Python experience", generated_text)
+        self.assertNotIn(pending["original_text"], generated_text)
+
+        durable_import = self.client.get(
+            f"{owner_collection}/{imported['import']['id']}"
+        )
+        self.assertEqual(durable_import.status_code, 200, durable_import.text)
+        self.assertEqual(durable_import.json()["claims"][0]["state"], "PENDING")
+        self.assertEqual(
+            self.store.profile("linkedin-owner")["facts"][0]["fact_id"], approved_fact_id,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
