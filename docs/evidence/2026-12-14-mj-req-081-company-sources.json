@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T05:12:29Z",
+  "requirement_id": "MJ-REQ-081",
+  "issue": 82,
+  "result": "PASS",
+  "protected_revision": "7dd4711caec757f77023bc3c1711b515acba67a7",
+  "source_prs": [
+    1395,
+    1413,
+    1437,
+    1460,
+    1464,
+    1474
+  ],
+  "authored_fields": [
+    "Company",
+    "Official Domain",
+    "Careers URL",
+    "ATS",
+    "Source Type",
+    "Confidence",
+    "Priority",
+    "Status",
+    "Jobs Found",
+    "Relevant Jobs",
+    "Last Checked",
+    "Next Check"
+  ],
+  "actions": {
+    "Run Now": "The selected, reviewed source executes a bounded refresh. The same fixture proves a subsequent ordinary due scheduler refresh.",
+    "Rediscover": "The mounted user action queues the authorized source with durable profile/source binding. A separate failed-source fixture verifies saved readback after reload.",
+    "Verify": "A profile and source scoped check follows the explicit action, with durable readback and purpose disclosure before public fixture requests.",
+    "Edit": "The connected source control edits a supported monitor check interval with revision checks and persisted readback.",
+    "Pin": "The selected source preference persists and is present on reload.",
+    "Disable": "The selected source is disabled and its enable control is visible after reload.",
+    "View Evidence": "Source history opens with the saved, scoped monitoring and collection evidence."
+  },
+  "criterion_scope": "The authored Companies/Sources projection and actions on supported configured sources. Edit covers monitoring cadence. Changes to source identity and authority follow separately reviewed routes.",
+  "run": {
+    "kind": "Windows Chromium with owned local API, worker transport and SQLite",
+    "revision": "b05a31869b0ed2d1d7780c688f1ddbbe8a654448",
+    "tree": "c2f154ec7c7f46537d8f31a6c10bb6cdc06be927",
+    "testcases": 6,
+    "subtests": 0,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "junit_sha256": "8DA423803AA7F95C730006F635DC6402D4D4CE5450560EE9401352F10524B1BA",
+    "selectors": [
+      "tests/browser/test_company_source_view.py::CompanySourceBrowserTests::test_personal_source_controls_persist_and_feedback_layout_remains_usable",
+      "tests/browser/test_company_source_monitoring.py::CompanySourceMonitoringBrowserTests::test_edit_existing_monitoring_interval_is_revision_gated_and_persists_without_provider_requests",
+      "tests/browser/test_company_source_monitoring.py::CompanySourceMonitoringBrowserTests::test_manual_rediscover_queues_for_owned_source_and_leaves_source_unchanged",
+      "tests/browser/test_company_source_monitoring.py::CompanySourceMonitoringBrowserTests::test_review_run_and_due_scheduler_refresh_real_source",
+      "tests/browser/test_company_source_verify_82.py::CompanySourceVerify82BrowserTests::test_verify_is_explicit_profile_scoped_read_only_and_durable_after_reload",
+      "tests/browser/test_company_source_failure_rediscovery.py::FailedCompanySourceRediscoveryBrowserTests::test_failed_source_and_queued_rediscovery_read_back_after_reload"
+    ],
+    "command": "MJOBS_COMPANY_SOURCE_VERIFY_82_BROWSER_SLOT=1 python -m pytest -q -ra --tb=short -o faulthandler_timeout=55 --junitxml <private receipt> <recorded selectors>",
+    "runtime_admission": {
+      "mean_cpu_percent": 19.41,
+      "free_ram_gib": 25.0,
+      "other_owned_heavy_processes": 0
+    }
+  },
+  "git_blobs": {
+    "apps/api/main.py": "b6f888d284d849d1c69a402cd75eda59d1939193",
+    "services/company_discovery/sources.py": "f25db265a729f1934be37fb805b5b2a7488faf9f",
+    "services/company_discovery/monitoring.py": "c93d328938fb087c0c776ca4dfb51ded3161a048",
+    "apps/web/src/main.tsx": "94699cdf4edb7332f3802477ed5fbf40dd40686a",
+    "apps/web/src/company-sources.tsx": "7446b753d96b44ea8ab3a95840038f10cc459be4",
+    "apps/web/src/company-source-monitoring.tsx": "798f8407849e283e2225a5d500cf788b9ebe967a",
+    "apps/web/src/company-source-verify.tsx": "5cf290ab062090a477cafa3c2e46f7c71dc8bb83",
+    "apps/web/package-lock.json": "2c71a747e40d2d25a2f5abfa039ae7dd1efc0f37",
+    "tests/browser/test_company_source_failure_rediscovery.py": "3f72c4163d8996efc782f51dd04cbc874e8b247b",
+    "tests/browser/test_company_source_monitoring.py": "d818c55d8fbb1b04cd1b36f987e94598b542e169",
+    "tests/browser/test_company_source_verify_82.py": "b44455221c107a5644d90bbc057c6e4735ea173a",
+    "tests/browser/test_company_source_view.py": "66ae7cb319c4bd404ee57d95b3ed3386c09acaef"
+  },
+  "web_build": {
+    "revision": "b28b7b1b1882da0fdad92470c91bac090ce02ce8",
+    "tree": "f70d3b6b3c04db7da5f75fb72a754f18d23d1c23",
+    "method": "Reused previously tested TypeScript/Vite output with identical web inputs.",
+    "index_sha256": "2161DB1E6089F1885438733C0C29BDA844ECDEF0B02D6B8A2F461045C366566F",
+    "css_sha256": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+    "js_sha256": "767A96C2B4117AF6A32B9D6AB3766FECB94D8127A27E94FADE8232CA05B0D06B"
+  },
+  "review": "Independent local review checked the authored scope, exact test paths, connected controls and the verified Chromium receipt.",
+  "live_provider": "NOT_RUN",
+  "postgresql": "NOT_RUN",
+  "hosted_execution": "NOT_RUN",
+  "production_deployment": "NOT_RUN"
+}
