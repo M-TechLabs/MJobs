@@ -1063,14 +1063,24 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
             })
             self.assertEqual(primary["requests"], {"/": 1})
             source_id = operation["params"]["source_id"]
+            endpoint = f"{primary_origin}/"
+            application_url = f"{primary_origin}/jobs/{microdata_id}"
             with self.store.engine.connect() as connection:
                 persisted_postings = list(connection.execute(select(m.postings).where(
-                    m.postings.c.source == source_id,
+                    m.postings.c.source == endpoint,
+                    m.postings.c.source_url == endpoint,
+                    m.postings.c.source_job_id == microdata_id,
+                    m.postings.c.application_url == application_url,
                 )).mappings())
                 persisted_jobs = list(connection.execute(
                     select(m.jobs).select_from(m.jobs.join(
                         m.postings, m.jobs.c.id == m.postings.c.job_id,
-                    )).where(m.postings.c.source == source_id)
+                    )).where(
+                        m.postings.c.source == endpoint,
+                        m.postings.c.source_url == endpoint,
+                        m.postings.c.source_job_id == microdata_id,
+                        m.postings.c.application_url == application_url,
+                    )
                 ).mappings())
             self.assertEqual(len(persisted_postings), 1)
             self.assertEqual(len(persisted_jobs), 1)
@@ -1084,6 +1094,11 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
             self.assertEqual(persisted_jobs[0]["title"], "Synthetic Microdata Engineer")
             self.assertEqual(persisted_jobs[0]["location"], "Fixture City")
             self.assertEqual(persisted_jobs[0]["remote_type"], "UNKNOWN")
+            self.assertEqual(persisted_jobs[0]["attributes"]["source_id"], source_id)
+            self.assertEqual(persisted_jobs[0]["attributes"]["source_endpoint"], endpoint)
+            self.assertEqual(persisted_jobs[0]["attributes"]["provider"], "browser")
+            self.assertEqual(persisted_jobs[0]["attributes"]["tenant"],
+                             "fixture-rendered-microdata")
         finally:
             cleanup.close()
 
