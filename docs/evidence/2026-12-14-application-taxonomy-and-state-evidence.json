@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T04:32:22Z",
+  "platform": "Windows",
+  "protected_base": "e0b3c5e77f1a97e4ee062ad50dafa8984dfe126a",
+  "results": [
+    {
+      "issue": 130,
+      "requirement_id": "MJ-REQ-129",
+      "result": "PASS",
+      "source_pr": 1467,
+      "protected_revision": "e0b3c5e77f1a97e4ee062ad50dafa8984dfe126a",
+      "runs": [
+        {
+          "kind": "Python unit and SQLite API form metadata",
+          "revision": "b28b7b1b1882da0fdad92470c91bac090ce02ce8",
+          "tree": "893414440a4497361e975c2bd32526ef8f6c57d7",
+          "testcases": 22,
+          "subtests": 67,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "junit_sha256": "26EEB5EEE6FDDE469C5CDB93FC5555C7AC136F58556BB1AA7245848735F36DD5",
+          "selectors": [
+            "tests/unit/test_semantic_form_taxonomy.py",
+            "tests/unit/test_application_form_analysis.py",
+            "tests/unit/test_application_form_review.py",
+            "tests/integration/test_application_form_analysis.py"
+          ],
+          "command": "python -m pytest -q -ra --tb=short --junitxml <private receipt> <recorded selectors>"
+        },
+        {
+          "kind": "Vitest shared taxonomy mapper",
+          "revision": "b28b7b1b1882da0fdad92470c91bac090ce02ce8",
+          "tree": "893414440a4497361e975c2bd32526ef8f6c57d7",
+          "testcases": 29,
+          "subtests": 0,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "junit_sha256": "F0D04CC5DE072D1C42C49FCA36D7F8F1355FB3F2ECDF9FA567181276265D9D66",
+          "selectors": [
+            "apps/web/src/semantic-form-mapper.test.ts"
+          ],
+          "command": "node ./node_modules/vitest/vitest.mjs run --no-cache --coverage.enabled=false --maxWorkers=1 --no-file-parallelism --reporter=default --reporter=junit --outputFile <private receipt> src/semantic-form-mapper.test.ts"
+        }
+      ],
+      "build": {
+        "command": "npm --prefix apps/web run build",
+        "result": "PASS",
+        "log_sha256": "96981D9CFC1B2B5058AB958B01EE45C2521966EC1A89E781B419F0F33E3F354F",
+        "web_tree": "f70d3b6b3c04db7da5f75fb72a754f18d23d1c23",
+        "contract_tree": "f620f2827ca2e5f8c785b26c1d9aa4bb3a245988",
+        "runtime_admission": {
+          "mean_cpu_percent": 23.35,
+          "free_ram_gib": 24.44,
+          "other_owned_heavy_processes": 0
+        },
+        "note": "TypeScript and Vite completed. Vite emitted its existing advisory for a bundle chunk above 500 kB."
+      },
+      "git_blobs": {
+        "contracts/semantic_field_taxonomy.v1.json": "b0a94996be98746d585f069327bd4ff4e291ae52",
+        "services/applications/semantic_fields.py": "328178a763663a0bd178f834001f52ab8d9f49ab",
+        "services/applications/form_analysis.py": "8b5e13215e5d329e1c0d7d92d6d40ff042c695fa",
+        "apps/web/package-lock.json": "2c71a747e40d2d25a2f5abfa039ae7dd1efc0f37",
+        "apps/web/src/semantic-form-mapper.ts": "93a9786e6dd6925e298957d553e54638e0c672a2",
+        "apps/web/src/semantic-form-mapper.test.ts": "0088514583a886b208f1f7b0e100f49ec02e11f3",
+        "tests/unit/test_semantic_form_taxonomy.py": "3baa9915f1caac443da7c5bbccc36c3c79380f96",
+        "tests/unit/test_application_form_analysis.py": "d61d33948c277b9a1de8a6e07afe375fafa42ece",
+        "tests/unit/test_application_form_review.py": "4b7d089e5ec9906afbf091d4c1cfdfec95e66c05",
+        "tests/integration/test_application_form_analysis.py": "7d4279096dbe1ea1d633c6d35f5df5d9aa1eb0ac"
+      },
+      "verified": "The production form metadata analyzer classified all 26 authored field IDs from explicit labels, with dedicated LinkedIn and generic professional URL distinctions. Sensitive questions and document upload controls were classified without collecting values or making them eligible for the offline cache. Ambiguous metadata was withheld.",
+      "scope": "Acceptance covers the authored field classification contract. Live browser/provider form interactions, autofill, uploads and submission were not exercised here."
+    },
+    {
+      "issue": 138,
+      "requirement_id": "MJ-REQ-137",
+      "result": "PARTIAL",
+      "source_pr": 1466,
+      "protected_revision": "3f893df0dea62a2edcf85b07c72f5d6cbb575f91",
+      "runs": [
+        {
+          "kind": "Python SQLite application state and owned-loopback confirmation recovery",
+          "revision": "8aaa4f4b94fffe81ed6b5211f5083f71f5dce629",
+          "tree": "cac94ae49d384ff01f4075934af94168c62b7bf1",
+          "testcases": 27,
+          "subtests": 27,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "junit_sha256": "511EDCE0D641B7F84EFF5D2A02CE3E778B61721FD605AB6FCF85F2C6E9039A8A",
+          "selectors": [
+            "tests/unit/test_application_state_contract.py",
+            "tests/integration/test_application_confirmation_recovery.py"
+          ],
+          "command": "python -m pytest -q -ra --tb=short --junitxml <private receipt> <recorded selectors>"
+        }
+      ],
+      "git_blobs": {
+        "packages/persistence/store.py": "f42e5bbca2869beb29bf28abc0337e1b394a9347",
+        "tests/unit/test_application_state_contract.py": "2fbf29a7135ea68d8d38c3cead07af73a877c67a",
+        "tests/integration/test_application_confirmation_recovery.py": "f7798a18c413997d2bb78b7f91a41654f5d02af2"
+      },
+      "verified": "A DRAFT application cannot enter CONFIRMED even with a receipt. The rejected transition leaves the stored application and audit unchanged. Existing PREPARED confirmation with a receipt and SUBMISSION_UNCONFIRMED recovery continue to work in tested paths.",
+      "remaining": "The record does not exhaustively validate every persisted application-state writer and from/to transition. PostgreSQL and the full worker lifecycle were not run in this slice."
+    }
+  ],
+  "review_scope": "Independent local source review checked the literal field taxonomy, scoped application state guard and exact replay. Independent reviewers and the coordinator checked the recorded receipts.",
+  "live_provider": "NOT_RUN",
+  "hosted_execution": "NOT_RUN",
+  "postgresql": "NOT_RUN",
+  "production_deployment": "NOT_RUN"
+}
