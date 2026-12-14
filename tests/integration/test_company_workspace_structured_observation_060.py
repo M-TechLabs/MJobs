@@ -63,13 +63,6 @@ class StructuredObservationWorkspaceTests(unittest.TestCase):
             source_row = connection.execute(select(m.company_sources).where(
                 m.company_sources.c.id == self.source["id"])).mappings().one()
             snapshot = monitor_source_snapshot(source_row)
-            upsert(connection, m.company_source_monitoring, {
-                "id": "monitor-structured-source", "source_id": self.source["id"],
-                "source_snapshot": snapshot,
-                "authorization": "VERIFIED_DOMAIN", "domain_evidence": [], "revision": 4,
-                "enabled": True, "rediscovery_operation_id": operation_id,
-                "created_at": "2026-12-14T10:00:00Z", "updated_at": "2026-12-14T10:00:00Z",
-            })
             upsert(connection, m.operations, {
                 "id": operation_id, "kind": "COMPANY_DISCOVER", "entity_id": "acme",
                 "params": {
@@ -78,6 +71,13 @@ class StructuredObservationWorkspaceTests(unittest.TestCase):
                 }, "state": "COMPLETED", "error": None, "completed_at": "2026-12-14T10:05:00Z",
                 "cancel_requested": False, "updated_at": "2026-12-14T10:05:00Z",
                 "attempt_count": 3,
+            })
+            upsert(connection, m.company_source_monitoring, {
+                "id": "monitor-structured-source", "source_id": self.source["id"],
+                "source_snapshot": snapshot,
+                "authorization": "VERIFIED_DOMAIN", "domain_evidence": [], "revision": 4,
+                "enabled": True, "rediscovery_operation_id": operation_id,
+                "created_at": "2026-12-14T10:00:00Z", "updated_at": "2026-12-14T10:00:00Z",
             })
             connection.execute(update(m.company_sources).where(
                 m.company_sources.c.id == self.source["id"]).values(
