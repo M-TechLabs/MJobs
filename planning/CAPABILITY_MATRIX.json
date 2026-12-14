@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T07:22:38Z",
+  "timestamp": "2026-12-14T07:37:50Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1926,11 +1926,12 @@
     },
     {
       "requirement_id": "MJ-REQ-146",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-09-29-mock-spine.md"
+        "docs/evidence/2026-09-29-mock-spine.md",
+        "docs/evidence/2026-12-14-mj-req-146-canonical-route-identity.json"
       ],
-      "note": "Initial scoped behavior only; full requirement remains open",
+      "note": "Initial scoped behavior only; full requirement remains open\n\n2026-12-14. Protected local tests verify that a canonical identity combines company, ATS provider, tenant and native requisition. Equivalent verified source URLs converge at import and readback, different identities stay separate, and the prepared route survives reopening storage. Existing admission and fingerprint keys remain stable.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"

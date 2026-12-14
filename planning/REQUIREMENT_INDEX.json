@@ -2170,7 +2170,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-147",
@@ -3446,8 +3446,8 @@
     }
   ],
   "summary": {
-    "PARTIAL": 70,
-    "PASS": 292,
+    "PARTIAL": 69,
+    "PASS": 293,
     "NOT_RUN": 63
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
