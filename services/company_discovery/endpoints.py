@@ -168,8 +168,6 @@ def parse_structured_html_jobs(html, page_url, company_name):
     page_origin = _origin(page_url)
     if page_origin is None or page_origin[0] != "https":
         raise ValueError("COMPANY_STRUCTURED_HTML_ORIGIN_INVALID")
-    normalize_origin = lambda origin: (origin[0], origin[1],
-        None if origin[2] == (80 if origin[0] == "http" else 443) else origin[2])
     from services.company_discovery.application_links import _jsonld_postings
     from services.company_discovery.resolution import normalize_company_name
     from services.company_discovery.sources import _url
@@ -222,7 +220,7 @@ def parse_structured_html_jobs(html, page_url, company_name):
         title = one_text(posting.get("title"), "COMPANY_STRUCTURED_HTML_INVALID", 500)
         raw_url = one_text(posting.get("url"), "COMPANY_STRUCTURED_HTML_INVALID", 2000)
         detail_url = _url(urljoin(page_url, raw_url), "JOB_URL", required=True)
-        if normalize_origin(_origin(detail_url)) != normalize_origin(page_origin):
+        if _origin(detail_url) != page_origin:
             raise ValueError("COMPANY_STRUCTURED_HTML_CROSS_ORIGIN")
 
         organization = posting.get("hiringOrganization")
@@ -237,7 +235,7 @@ def parse_structured_html_jobs(html, page_url, company_name):
                 raise ValueError("COMPANY_STRUCTURED_HTML_EMPLOYER_INVALID")
             canonical_organization_url = _url(
                 urljoin(page_url, organization_url), "EMPLOYER_URL", required=True)
-            if normalize_origin(_origin(canonical_organization_url)) != normalize_origin(page_origin):
+            if _origin(canonical_organization_url) != page_origin:
                 raise ValueError("COMPANY_STRUCTURED_HTML_EMPLOYER_INVALID")
 
         # JobPosting.url identifies the detail page, not an application route.
@@ -262,7 +260,7 @@ def parse_structured_html_jobs(html, page_url, company_name):
         if len(targets) != 1:
             raise ValueError("COMPANY_STRUCTURED_HTML_APPLY_ROUTE_REQUIRED")
         application_url = _url(urljoin(detail_url, targets[0]), "APPLICATION_URL", required=True)
-        if normalize_origin(_origin(application_url)) != normalize_origin(page_origin):
+        if _origin(application_url) != page_origin:
             raise ValueError("COMPANY_STRUCTURED_HTML_APPLY_ROUTE_INVALID")
 
         identifier = posting.get("identifier")
@@ -310,7 +308,7 @@ def parse_structured_html_jobs(html, page_url, company_name):
 def structured_employer_observations(postings, page_url, company_name):
     """Project validated JobPosting employer assertions without source payloads."""
     page_origin = _origin(page_url)
-    if not page_origin or not page_origin.startswith("https://"):
+    if page_origin is None or page_origin[0] != "https":
         return []
     from services.company_discovery.resolution import normalize_company_name
     from services.company_discovery.sources import _url
