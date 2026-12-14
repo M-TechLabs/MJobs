@@ -113,9 +113,29 @@ class RetentionPolicyBrowserTests(unittest.TestCase):
                             expect(disclosure).to_contain_text(
                                 "The server determines which files match when it evaluates those rules.")
                             expect(disclosure).to_contain_text(
-                                "Whether data leaves the local workspace depends on your active deployment and integration settings.")
+                                "Employer-source Verify cards show the saved HTTPS origin before you choose Verify; collection can contact configured source endpoints when you run it or scheduled monitoring runs.")
                             expect(disclosure).to_contain_text(
-                                "optional remote AI providers, mailbox verification, or external job sources when configured and triggered")
+                                "A saved OpenAI credential sends requests to https://api.openai.com only when an OpenAI evaluation is explicitly requested.")
+                            expect(disclosure).to_contain_text(
+                                "The AI plan shows its selected provider.")
+                            expect(disclosure).to_contain_text(
+                                "A disabled AI provider makes no model calls during preview.")
+                            expect(disclosure).to_contain_text(
+                                "Runtime-configured AI plans identify the provider but do not record its destination, so review the configured service before evaluation.")
+                            expect(disclosure).to_contain_text(
+                                "Gmail verification uses Google’s Gmail service only after a read-only connection is configured and you choose Scan.")
+                            expect(disclosure).to_contain_text(
+                                "A scan checks up to 10 recent message headers and may fetch matching message bodies.")
+                            expect(disclosure).to_contain_text(
+                                "A local fictional-job fixture does not contact an employer.")
+                            expect(disclosure).to_contain_text(
+                                "Local retention rules cover only the configured transient files. For AI scoring, provider retention and deletion are unknown. MJobs cleanup does not establish deletion of data sent to a provider.")
+                            expect(disclosure).to_contain_text(
+                                "Chromium session data is kept in an MJobs-managed browser profile isolated by application.")
+                            expect(disclosure).to_contain_text(
+                                "Transient cleanup rules reject protected path components such as \"tokens\" and \"sessions\", so this cleanup setting does not manage browser sessions or credentials.")
+                            expect(disclosure).to_contain_text(
+                                "This panel does not describe operator or system backup settings.")
                             expect(disclosure).to_contain_text(
                                 "Viewing or saving retention settings uses the MJobs settings API.")
                             expect(disclosure).to_contain_text(
