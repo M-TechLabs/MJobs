@@ -146,8 +146,10 @@ class NetworkingOutreachConnectedBrowserTests(unittest.TestCase):
             page_errors = []
             page.on("pageerror", lambda error: page_errors.append(str(error)))
             page.goto(origin, wait_until="domcontentloaded")
-            jobs_tab = page.get_by_role("navigation", name="Main navigation").get_by_role(
-                "button", name="Jobs", exact=True)
+            active_profile = page.get_by_label("Active profile", exact=True)
+            expect(active_profile).to_have_value("outreach-owner")
+            jobs_tab = page.get_by_role("navigation", name="Main navigation").locator(
+                'button[data-navigation-destination="Jobs"]')
             jobs_tab.click()
             card = page.locator(".job-card").filter(has_text="Synthetic Software Engineer")
             expect(card).to_be_visible()
@@ -192,8 +194,9 @@ class NetworkingOutreachConnectedBrowserTests(unittest.TestCase):
             expect(article.get_by_role("button", name="Send", exact=True)).to_have_count(0)
 
             page.reload(wait_until="domcontentloaded")
-            jobs_tab = page.get_by_role("navigation", name="Main navigation").get_by_role(
-                "button", name="Jobs", exact=True)
+            expect(active_profile).to_have_value("outreach-owner")
+            jobs_tab = page.get_by_role("navigation", name="Main navigation").locator(
+                'button[data-navigation-destination="Jobs"]')
             jobs_tab.click()
             card = page.locator(".job-card").filter(has_text="Synthetic Software Engineer")
             expect(card).to_be_visible()
