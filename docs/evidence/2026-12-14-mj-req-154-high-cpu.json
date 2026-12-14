@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T06:03:04Z",
+  "protected_base": "cca468edeecbc44ffded077dd667efcc82fffc2d",
+  "scope": "Scoped local Windows verification on the exact candidate revision. SQLite and Python unit tests only. No Docker, Chromium, web build, external inference, provider traffic or hosted execution.",
+  "hosted_execution": "NOT_RUN",
+  "production_deployment": "NOT_RUN",
+  "compose_runtime": "NOT_RUN; the standard Compose interpolation is verified by YAML inspection only",
+  "receipts": [
+    {
+      "requirement_id": "MJ-REQ-154",
+      "issue": 155,
+      "candidate_commits": [
+        "3717b1ef52364aaa8b5acd527d052b87ce8b4239",
+        "fe6a6f4affa0f29f39d24e702c07109e699f7d93"
+      ],
+      "tested_revision": "fe6a6f4affa0f29f39d24e702c07109e699f7d93",
+      "protected_base": "cca468edeecbc44ffded077dd667efcc82fffc2d",
+      "tree": "0fe443e27142150ea26d04fdb7df6e8562f5b6ee",
+      "runs": [
+        {
+          "kind": "SQLite and Python unit",
+          "passed": 34,
+          "subtests": 46,
+          "skipped": 0,
+          "sha256": "ED85650334DB47C48E6D4C1C0E470E43690D1E3B6712D3CEC422AB6A6A8A2FEE",
+          "artifact": "Private session JUnit XML deleted after digest; path C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-155-high-cpu-1304841df91848b099f44e6ccccfb184.xml (path metadata only, not committed).",
+          "command": "python -m pytest -q -p no:cacheprovider --junitxml=<private> tests/integration/test_browser_quiet_hours_155.py tests/unit/test_notification_quiet_hours.py tests/unit/test_worker_queue_binding.py tests/unit/test_dispatch_connection_recovery_160.py"
+        },
+        {
+          "kind": "Red run without dispatch/claim wiring",
+          "failed": 3,
+          "note": "The three new dispatch/claim integration tests failed on the policy-only commit and passed after the wiring commit, establishing the red/green boundary."
+        },
+        {
+          "kind": "Repository checks",
+          "commands": [
+            "python -m tools.verification.catalogue -> PASS",
+            "python -m tools.verification.progress validate -> PASS",
+            "python -m tools.verification.commit_provenance --commit 3717b1ef -> PASS",
+            "python -m tools.verification.commit_provenance --commit fe6a6f4a -> PASS",
+            "git diff --check -> clean"
+          ]
+        }
+      ],
+      "verified": "An optional MJOBS_HIGH_CPU_QUIET_HOURS policy defers the declared compute-bound worker class (PREPARE, RESUME_EXTRACT_QUEUED, UPLOADED_RESUME_COMPARE_QUEUED, AI_EVALUATE_QUEUED) in both outbox dispatch and worker claim. Deferral consumes no attempt, lease, due time, timestamp or cancellation; future due times are preserved and replay after the window. Unset, empty and explicitly disabled values keep immediate dispatch; nonempty malformed values fail closed only for the target class. Manual discovery, HTTP-only, browser and application-browser controls remain eligible, and the document policy remains an independent deferral. The standard Compose x-runtime anchor forwards the setting with an empty default while the protected browser pass-through is unchanged.",
+      "remaining": "Live Compose, PostgreSQL and Redis runtime verification, independent non-author review and integration through the protected process. No Docker, Chromium, web build or provider execution.",
+      "result": "PARTIAL"
+    }
+  ]
+}
