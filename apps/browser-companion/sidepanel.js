@@ -14,6 +14,13 @@ const loadContactButton = byId('load-contact-button');
 const autofillFields = byId('autofill-fields');
 const fillContactButton = byId('fill-contact-button');
 const autofillStatus = byId('autofill-status');
+const offlineOptIn = byId('offline-opt-in');
+const offlineSaveButton = byId('offline-save-button');
+const offlineLoadButton = byId('offline-load-button');
+const offlineClearButton = byId('offline-clear-button');
+const offlineStatus = byId('offline-status');
+const MAX_RESCANS = 2;
+const RESCAN_DELAY_MS = 250;
 
 const CONTACT_FIELD_CONTROLS = [
   { token: 'name', input: 'profile-name', check: 'use-name', limit: 200 },
@@ -39,6 +46,11 @@ let connectionRevision = 0;
 let contactRevision = 0;
 let contactScope = null;
 let captureRevision = 0;
+let loadedContactValues = null;
+
+function sharedTaxonomy() {
+  return window.MJobsSemanticTaxonomy;
+}
 
 function setStatus(message) {
   status.textContent = message;
@@ -51,10 +63,12 @@ function selectedProfileId() {
 function resetContactReview() {
   contactRevision += 1;
   contactScope = null;
+  loadedContactValues = null;
   autofillFields.hidden = true;
   fillContactButton.disabled = false;
   for (const field of CONTACT_FIELD_CONTROLS) {
     byId(field.input).value = '';
+    byId(field.input).readOnly = false;
     byId(field.check).checked = false;
   }
   autofillStatus.textContent = 'Review each value and choose which fields to fill.';
@@ -252,6 +266,7 @@ async function loadContactProfile() {
     for (const field of CONTACT_FIELD_CONTROLS) {
       byId(field.input).value = values[field.token] || '';
     }
+    loadedContactValues = values;
     contactScope = scope;
     autofillFields.hidden = false;
     autofillStatus.textContent = 'Profile contact values loaded for review. Saved answers, career facts, and documents are ignored and are never filled.';
@@ -340,7 +355,9 @@ async function fillSelectedContactFields() {
   const values = {};
   for (const field of CONTACT_FIELD_CONTROLS) {
     if (!byId(field.check).checked) continue;
-    const value = byId(field.input).value.trim().slice(0, field.limit);
+    // Offline values come only from the validated cache, never from edits.
+    const source = scope.offlineValues ? scope.offlineValues[field.token] : byId(field.input).value;
+    const value = typeof source === 'string' ? source.trim().slice(0, field.limit) : '';
     if (value) values[field.token] = value;
   }
   if (!Object.keys(values).length) {
@@ -378,15 +395,124 @@ async function fillSelectedContactFields() {
     if (!contactScopeIsCurrent(scope)) return;
     const outcome = result && result[0] && result[0].result;
     if (!outcome || !Array.isArray(outcome.filled) || outcome.stalePage) throw new Error('The page did not return fill results.');
-    const count = outcome.filled.length;
+    const filled = new Set(outcome.filled);
+    const handled = new Set([...outcome.filled, ...(Array.isArray(outcome.skipped) ? outcome.skipped : [])]);
+    let rescans = 0;
+    let revealed = 0;
+    // A fill can reveal dependent fields. Rescan the same pinned document a
+    // bounded number of times, only for selected values that had no input yet,
+    // with the same blank-field and sensitive-prompt rules.
+    while (filled.size && rescans < MAX_RESCANS) {
+      const pending = {};
+      for (const [token, value] of Object.entries(values)) if (!handled.has(token)) pending[token] = value;
+      if (!Object.keys(pending).length) break;
+      await new Promise(resolve => setTimeout(resolve, RESCAN_DELAY_MS));
+      if (!contactScopeIsCurrent(scope)) return;
+      const [rescanTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!contactScopeIsCurrent(scope)) return;
+      if (!rescanTab || rescanTab.id !== tab.id || rescanTab.url !== tab.url) break;
+      const rescan = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, documentIds: [page.documentId] },
+        world: 'ISOLATED',
+        func: pageFillFunction,
+        args: [pending, tab.url],
+      });
+      if (!contactScopeIsCurrent(scope)) return;
+      rescans += 1;
+      const next = rescan && rescan[0] && rescan[0].result;
+      if (!next || !Array.isArray(next.filled) || next.stalePage) break;
+      for (const token of next.filled) { filled.add(token); handled.add(token); revealed += 1; }
+      for (const token of Array.isArray(next.skipped) ? next.skipped : []) handled.add(token);
+      if (!next.filled.length) break;
+    }
+    const count = filled.size;
+    const rescanNote = rescans
+      ? ` Rescanned the page ${rescans} time${rescans === 1 ? '' : 's'} after filling; ${revealed} newly shown field${revealed === 1 ? ' was' : 's were'} filled.`
+      : '';
     autofillStatus.textContent = count
-      ? `Filled ${count} blank contact field${count === 1 ? '' : 's'}. Review them on the page. The companion did not click any controls.`
+      ? `Filled ${count} blank contact field${count === 1 ? '' : 's'}.${rescanNote} Review them on the page. The companion did not click any controls.`
       : 'No eligible blank fields were filled. Existing, unsupported, hidden, unlabeled, and sensitive fields stay unchanged.';
   } catch {
     if (contactScopeIsCurrent(scope)) autofillStatus.textContent = 'Assisted fill was unavailable or the page changed. Review the page before trying again.';
   } finally {
     if (contactScopeIsCurrent(scope)) fillContactButton.disabled = false;
   }
+}
+
+const OFFLINE_MESSAGES = {
+  CONTRACT_UNAVAILABLE: 'Offline fill is unavailable: the shared field contract is not loaded. Use the built extension.',
+  NOT_OPTED_IN: 'Offline fill is not turned on. Opt in first; nothing is cached until you do.',
+  ABSENT: 'No offline values are saved. Connect to MJobs, load and review your profile, then save name fields for offline use.',
+  EXPIRED: 'The offline values expired and were removed. Connect to MJobs and review your profile again.',
+  UNSAFE_CACHE: 'Review required: the offline cache failed validation and was removed. Nothing was filled.',
+};
+
+async function setOfflineOptIn() {
+  if (offlineOptIn.checked) {
+    await chrome.storage.local.set({ offlineOptIn: true });
+    offlineStatus.textContent = 'Offline name fill is on. Only reviewed, unedited name fields you select are kept, for up to 24 hours.';
+  } else {
+    await chrome.storage.local.remove(['offlineOptIn', 'offlineFieldCache']);
+    offlineStatus.textContent = 'Offline name fill is off. Any offline values were removed.';
+  }
+}
+
+async function saveOfflineFieldCache() {
+  const scope = contactScope;
+  if (!contactScopeIsCurrent(scope) || scope.offlineValues || !loadedContactValues) {
+    offlineStatus.textContent = 'Load and review profile contact details from MJobs before saving offline values.';
+    return;
+  }
+  const { offlineOptIn: optedIn } = await chrome.storage.local.get('offlineOptIn');
+  if (!contactScopeIsCurrent(scope)) return;
+  if (optedIn !== true || !offlineOptIn.checked) {
+    offlineStatus.textContent = 'Opt in to offline name fill before saving. Nothing was stored.';
+    return;
+  }
+  const approved = {};
+  for (const field of CONTACT_FIELD_CONTROLS) {
+    // Only selected values still equal to the MJobs profile value count as verified.
+    const value = byId(field.input).value.trim();
+    if (byId(field.check).checked && value && value === loadedContactValues[field.token]) approved[field.token] = value;
+  }
+  const cache = core.createOfflineFieldCache(approved, sharedTaxonomy(), Date.now());
+  if (!cache) {
+    offlineStatus.textContent = 'No selected, unedited name field can be kept offline. Email, phone, address and sensitive fields are never cached.';
+    return;
+  }
+  await chrome.storage.local.set({ offlineFieldCache: cache });
+  if (!contactScopeIsCurrent(scope)) return;
+  offlineStatus.textContent = `Saved ${cache.entries.length} reviewed name field${cache.entries.length === 1 ? '' : 's'} for offline use for up to 24 hours.`;
+}
+
+async function loadOfflineFieldCache() {
+  resetContactReview();
+  const scope = { revision: contactRevision, connection: connectionRevision, origin: backendOrigin, profileId: selectedProfileId() };
+  const stored = await chrome.storage.local.get('offlineOptIn');
+  const cached = await chrome.storage.local.get('offlineFieldCache');
+  if (!contactScopeIsCurrent(scope)) return;
+  const resolved = core.resolveOfflineFieldCache(cached.offlineFieldCache, stored.offlineOptIn === true, Date.now(), sharedTaxonomy());
+  if (resolved.status !== 'AVAILABLE') {
+    if (resolved.reason === 'EXPIRED' || resolved.reason === 'UNSAFE_CACHE') {
+      await chrome.storage.local.remove('offlineFieldCache');
+    }
+    offlineStatus.textContent = OFFLINE_MESSAGES[resolved.reason] || OFFLINE_MESSAGES.UNSAFE_CACHE;
+    return;
+  }
+  for (const field of CONTACT_FIELD_CONTROLS) {
+    byId(field.input).value = resolved.values[field.token] || '';
+    byId(field.input).readOnly = true;
+  }
+  contactScope = { ...scope, offlineValues: { ...resolved.values } };
+  autofillFields.hidden = false;
+  offlineStatus.textContent = 'Offline name values loaded from this device. Choose fields, then fill blank fields on the page.';
+  autofillStatus.textContent = 'Offline values are read-only. Email, phone, address and sensitive fields are not available offline.';
+}
+
+async function clearOfflineFieldCache() {
+  await chrome.storage.local.remove('offlineFieldCache');
+  if (contactScope && contactScope.offlineValues) resetContactReview();
+  offlineStatus.textContent = 'Offline values were removed from this device.';
 }
 
 async function connect() {
@@ -537,6 +663,10 @@ async function saveCapture() {
 connectButton.addEventListener('click', () => { void connect(); });
 loadContactButton.addEventListener('click', () => { void loadContactProfile(); });
 fillContactButton.addEventListener('click', () => { void fillSelectedContactFields(); });
+offlineOptIn.addEventListener('change', () => { void setOfflineOptIn(); });
+offlineSaveButton.addEventListener('click', () => { void saveOfflineFieldCache(); });
+offlineLoadButton.addEventListener('click', () => { void loadOfflineFieldCache(); });
+offlineClearButton.addEventListener('click', () => { void clearOfflineFieldCache(); });
 byId('capture-button').addEventListener('click', () => { void captureCurrentPage(); });
 matchButton.addEventListener('click', () => { void findExistingJob(); });
 saveButton.addEventListener('click', () => { void saveCapture(); });
@@ -553,4 +683,7 @@ for (const id of ['job-title', 'job-company', 'job-location', 'job-description',
 
 void chrome.storage.local.get('backendOrigin').then(saved => {
   if (typeof saved.backendOrigin === 'string') originInput.value = saved.backendOrigin;
+});
+void chrome.storage.local.get('offlineOptIn').then(saved => {
+  offlineOptIn.checked = saved.offlineOptIn === true;
 });

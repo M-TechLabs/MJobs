@@ -8,7 +8,7 @@ const core = require('../core.js');
 
 const script = fs.readFileSync(path.join(__dirname, '..', 'sidepanel.js'), 'utf8');
 
-function createHarness({ fetchResponse, description = '<p>Build durable services</p><script>hidden token</script>', pageInputs = [], queryTabs, beforeInjection } = {}) {
+function createHarness({ fetchResponse, description = '<p>Build durable services</p><script>hidden token</script>', pageInputs = [], queryTabs, beforeInjection, localStore, taxonomy, now } = {}) {
   const elements = new Map();
   for (const id of [
     'backend-origin', 'connect-button', 'profile-select', 'capture-fields', 'match-button',
@@ -21,6 +21,7 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
     'use-name', 'use-given-name', 'use-additional-name', 'use-family-name', 'use-email', 'use-tel',
     'use-address-line1', 'use-address-line2', 'use-address-level2', 'use-address-level1',
     'use-postal-code', 'use-country-name',
+    'offline-opt-in', 'offline-save-button', 'offline-load-button', 'offline-clear-button', 'offline-status',
   ]) {
     elements.set(id, {
       id,
@@ -48,8 +49,10 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
   const pageContext = {
     document: {
       title: 'Example job',
+      // A real NodeList from querySelectorAll is static: inputs revealed
+      // during a pass are only visible to a later scan.
       querySelectorAll: selector => selector === 'input[autocomplete]'
-        ? pageInputs
+        ? [...pageInputs]
         : [{ textContent: pageJson }],
       querySelector: () => null,
       getElementById: () => null,
@@ -58,7 +61,9 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
     Event: class { constructor(type, options) { this.type = type; this.bubbles = options.bubbles; } },
   };
   const context = {
-    window: { MJobsCompanionCore: core },
+    window: { MJobsCompanionCore: core, MJobsSemanticTaxonomy: taxonomy },
+    Date: now === undefined ? Date : { now: () => now },
+    setTimeout: (callback) => setImmediate(callback),
     document: { getElementById: id => elements.get(id) },
     chrome: {
       permissions: { request: async value => { calls.permission.push(value); return true; } },
@@ -70,7 +75,11 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
         return [{ frameId: 0, documentId: 'fixture-document-1', result: vm.runInNewContext(`(${value.func.toString()})(...${args})`, pageContext) }];
       } },
       storage: {
-        local: { get: async () => ({}), set: async () => {} },
+        local: localStore ? {
+          get: async key => (Object.hasOwn(localStore, key) ? { [key]: localStore[key] } : {}),
+          set: async values => { Object.assign(localStore, values); },
+          remove: async keys => { for (const key of [].concat(keys)) delete localStore[key]; },
+        } : { get: async () => ({}), set: async () => {}, remove: async () => {} },
         session: {
           get: async key => ({ [key]: sessionData[key] }),
           set: async values => Object.assign(sessionData, values),
@@ -489,4 +498,156 @@ test('a profile change while preparing a capture save cannot change its POST des
   await pending;
   assert.equal(harness.calls.fetch.some(([url]) => String(url).endsWith('/jobs/manual')), false);
   assert.equal(harness.elements.get('save-button').disabled, true);
+});
+
+// MJ-REF-019 / #389: opt-in bounded offline name fill and post-fill rescanning.
+const sharedTaxonomy = JSON.parse(fs.readFileSync(
+  path.join(__dirname, '..', '..', '..', 'contracts', 'semantic_field_taxonomy.v1.json'), 'utf8'));
+const OFFLINE_NOW = 1_800_000_000_000;
+
+function pageInput({ autocomplete, type = 'text', label = 'Field', value = '' }) {
+  return {
+    tagName: 'INPUT', type, value, id: '', disabled: false, readOnly: false,
+    labels: label ? [{ textContent: label }] : [],
+    getAttribute(attribute) { return attribute === 'autocomplete' ? autocomplete : null; },
+    getClientRects() { return [{}]; },
+    events: [],
+    dispatchEvent(event) { this.events.push(event.type); },
+  };
+}
+
+function nameProfileResponse() {
+  return contactResponse({
+    id: 'profile-1', name: 'Example Applicant', email: 'applicant@example.test',
+    contact: { first_name: 'Example', last_name: 'Applicant', phones: ['555-0100'], city: 'Example City' },
+  });
+}
+
+test('opted-in reviewed name fields fill a page later while disconnected; contact data is never cached', async () => {
+  const localStore = {};
+  const online = createHarness({ fetchResponse: nameProfileResponse(), localStore, taxonomy: sharedTaxonomy, now: OFFLINE_NOW });
+  await connectAndSelect(online);
+  await online.context.loadContactProfile();
+  for (const id of ['use-name', 'use-given-name', 'use-family-name', 'use-email', 'use-tel', 'use-address-level2']) {
+    online.elements.get(id).checked = true;
+  }
+  await online.context.saveOfflineFieldCache();
+  assert.equal(localStore.offlineFieldCache, undefined, 'saving without opt-in stores nothing');
+  assert.match(online.elements.get('offline-status').textContent, /opt in/i);
+
+  online.elements.get('offline-opt-in').checked = true;
+  await online.context.setOfflineOptIn();
+  online.elements.get('profile-family-name').value = 'Edited Surname';
+  await online.context.saveOfflineFieldCache();
+  assert.equal(localStore.offlineOptIn, true);
+  assert.deepEqual(localStore.offlineFieldCache.entries.map(entry => entry.field_id).sort(), ['first_name', 'full_name']);
+  const stored = JSON.stringify(localStore);
+  for (const secret of ['applicant@example.test', '555-0100', 'Example City', 'Edited Surname']) {
+    assert.equal(stored.includes(secret), false, secret);
+  }
+
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const email = pageInput({ autocomplete: 'email', type: 'email', label: 'Email address' });
+  const offline = createHarness({ pageInputs: [given, email], localStore, taxonomy: sharedTaxonomy, now: OFFLINE_NOW + 60_000,
+    fetchResponse: async () => { throw new Error('disconnected'); } });
+  await offline.context.loadOfflineFieldCache();
+  assert.equal(offline.calls.fetch.length, 0);
+  assert.equal(offline.elements.get('autofill-fields').hidden, false);
+  assert.equal(offline.elements.get('profile-given-name').value, 'Example');
+  assert.equal(offline.elements.get('profile-email').value, '');
+  offline.elements.get('use-given-name').checked = true;
+  offline.elements.get('use-email').checked = true;
+  offline.elements.get('profile-email').value = 'typed@example.test';
+  offline.elements.get('profile-given-name').value = 'Tampered';
+  await offline.context.fillSelectedContactFields();
+  assert.equal(given.value, 'Example');
+  assert.equal(email.value, '');
+  assert.equal(offline.calls.injection.some(call => JSON.stringify(call.args || []).includes('typed@example.test')), false);
+  assert.equal(offline.calls.fetch.length, 0);
+});
+
+for (const [label, store, now, expected] of [
+  ['not approved', { offlineFieldCache: { contract: 'mjobs.semantic-field-taxonomy', contract_version: 1,
+    entries: [{ field_id: 'first_name', value: 'Example', verified: true, captured_at_ms: OFFLINE_NOW }] } }, OFFLINE_NOW, /not turned on/i],
+  ['absent', { offlineOptIn: true }, OFFLINE_NOW, /no offline values/i],
+  ['expired', { offlineOptIn: true, offlineFieldCache: { contract: 'mjobs.semantic-field-taxonomy', contract_version: 1,
+    entries: [{ field_id: 'first_name', value: 'Example', verified: true, captured_at_ms: OFFLINE_NOW }] } },
+  OFFLINE_NOW + 86_400_001, /expired/i],
+  ['unsafe', { offlineOptIn: true, offlineFieldCache: { contract: 'mjobs.semantic-field-taxonomy', contract_version: 1,
+    entries: [{ field_id: 'first_name', value: 'Example', verified: true, captured_at_ms: OFFLINE_NOW },
+      { field_id: 'email', value: 'applicant@example.test', verified: true, captured_at_ms: OFFLINE_NOW }] } },
+  OFFLINE_NOW, /review required/i],
+]) {
+  test(`an offline cache that is ${label} is reported and fills nothing`, async () => {
+    const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+    const harness = createHarness({ pageInputs: [given], localStore: store, taxonomy: sharedTaxonomy, now });
+    await harness.context.loadOfflineFieldCache();
+    assert.match(harness.elements.get('offline-status').textContent, expected);
+    assert.equal(harness.elements.get('autofill-fields').hidden, true);
+    harness.elements.get('use-given-name').checked = true;
+    await harness.context.fillSelectedContactFields();
+    assert.equal(harness.calls.injection.length, 0);
+    assert.equal(given.value, '');
+    if (label === 'expired' || label === 'unsafe') assert.equal(store.offlineFieldCache, undefined);
+  });
+}
+
+test('without the shared contract the offline cache is unavailable', async () => {
+  const harness = createHarness({ localStore: { offlineOptIn: true }, now: OFFLINE_NOW });
+  await harness.context.loadOfflineFieldCache();
+  assert.match(harness.elements.get('offline-status').textContent, /unavailable/i);
+  assert.equal(harness.elements.get('autofill-fields').hidden, true);
+});
+
+test('turning offline use off clears the cache', async () => {
+  const localStore = { offlineOptIn: true, offlineFieldCache: { contract: 'x' } };
+  const harness = createHarness({ localStore, taxonomy: sharedTaxonomy, now: OFFLINE_NOW });
+  harness.elements.get('offline-opt-in').checked = false;
+  await harness.context.setOfflineOptIn();
+  assert.deepEqual(localStore, {});
+});
+
+test('fields revealed after a fill are rescanned within the same document and safety rules', async () => {
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const family = pageInput({ autocomplete: 'family-name', label: 'Last name' });
+  const conditionalSensitive = pageInput({ autocomplete: 'name', label: 'Name as shown on citizenship document' });
+  const inputs = [given];
+  given.dispatchEvent = function dispatch(event) {
+    this.events.push(event.type);
+    if (event.type === 'change' && !inputs.includes(family)) inputs.push(family, conditionalSensitive);
+  };
+  const harness = createHarness({ fetchResponse: nameProfileResponse(), pageInputs: inputs });
+  await connectAndSelect(harness);
+  await harness.context.loadContactProfile();
+  for (const id of ['use-name', 'use-given-name', 'use-family-name']) harness.elements.get(id).checked = true;
+  await harness.context.fillSelectedContactFields();
+  assert.equal(given.value, 'Example');
+  assert.equal(family.value, 'Applicant');
+  assert.equal(conditionalSensitive.value, '');
+  const writes = harness.calls.injection.filter(call => call.args);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(Array.from(writes[1].target.documentIds), ['fixture-document-1']);
+  assert.deepEqual(Object.keys(writes[1].args[0]).sort(), ['family-name', 'name']);
+  assert.match(harness.elements.get('autofill-status').textContent, /Filled 2/);
+  assert.match(harness.elements.get('autofill-status').textContent, /rescan/i);
+});
+
+test('rescanning stops when the active tab changes after the first fill', async () => {
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const family = pageInput({ autocomplete: 'family-name', label: 'Last name' });
+  const inputs = [given];
+  given.dispatchEvent = function dispatch(event) {
+    this.events.push(event.type);
+    if (event.type === 'change' && !inputs.includes(family)) inputs.push(family);
+  };
+  let queries = 0;
+  const harness = createHarness({ fetchResponse: nameProfileResponse(), pageInputs: inputs,
+    queryTabs: async () => [{ id: ++queries <= 2 ? 7 : 8, url: 'https://jobs.example.test/role?job=42' }] });
+  await connectAndSelect(harness);
+  await harness.context.loadContactProfile();
+  for (const id of ['use-given-name', 'use-family-name']) harness.elements.get(id).checked = true;
+  await harness.context.fillSelectedContactFields();
+  assert.equal(given.value, 'Example');
+  assert.equal(family.value, '');
+  assert.equal(harness.calls.injection.filter(call => call.args).length, 1);
 });

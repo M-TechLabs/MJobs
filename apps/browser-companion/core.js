@@ -135,11 +135,135 @@
     return values;
   }
 
+  // Companion contact tokens and the shared taxonomy field they represent.
+  // The shared contract alone decides which of these may be kept offline.
+  const TOKEN_FIELD_IDS = Object.freeze({
+    name: 'full_name',
+    'given-name': 'first_name',
+    'additional-name': 'middle_name',
+    'family-name': 'last_name',
+    email: 'email',
+    tel: 'phone',
+    'address-line1': 'address',
+    'address-level2': 'city',
+    'address-level1': 'state',
+    'postal-code': 'postal_code',
+    'country-name': 'country',
+  });
+  const TAXONOMY_SCHEMA = 'mjobs.semantic-field-taxonomy';
+  const CACHE_KEYS = ['contract', 'contract_version', 'entries'];
+  const ENTRY_KEYS = ['field_id', 'value', 'verified', 'captured_at_ms'];
+
+  function plainRecordWithKeys(value, keys) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) return false;
+    const own = Object.keys(value);
+    return own.length === keys.length && keys.every(key => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      return !!descriptor && Object.hasOwn(descriptor, 'value');
+    });
+  }
+
+  function offlinePolicy(taxonomy) {
+    const policy = taxonomy && taxonomy.offline_policy;
+    if (!taxonomy || taxonomy.schema !== TAXONOMY_SCHEMA || taxonomy.version !== 1
+        || !Array.isArray(taxonomy.fields) || !policy
+        || policy.opt_in_required !== true || policy.verified_entries_only !== true) return null;
+    for (const key of ['max_cache_entries', 'max_cache_bytes', 'max_value_characters', 'max_age_seconds']) {
+      if (!Number.isInteger(policy[key]) || policy[key] < 1) return null;
+    }
+    return policy;
+  }
+
+  function offlineFieldIds(taxonomy) {
+    if (!offlinePolicy(taxonomy)) return new Set();
+    return new Set(taxonomy.fields
+      .filter(field => field && typeof field.id === 'string' && field.offline_allowed === true
+        && field.classification === 'standard')
+      .map(field => field.id));
+  }
+
+  function offlineEligibleTokens(taxonomy) {
+    const allowed = offlineFieldIds(taxonomy);
+    return new Set(Object.keys(TOKEN_FIELD_IDS).filter(token => allowed.has(TOKEN_FIELD_IDS[token])));
+  }
+
+  // Build the shared mapper's cache shape from values the user reviewed and
+  // approved. Fields the contract does not allow offline are never stored.
+  function createOfflineFieldCache(reviewedValues, taxonomy, nowMs) {
+    const policy = offlinePolicy(taxonomy);
+    if (!policy || !reviewedValues || typeof reviewedValues !== 'object'
+        || !Number.isFinite(nowMs) || nowMs < 0) return null;
+    const tokens = offlineEligibleTokens(taxonomy);
+    const entries = [];
+    for (const [token, raw] of Object.entries(reviewedValues)) {
+      if (!tokens.has(token) || typeof raw !== 'string' || !raw.trim()) continue;
+      const value = raw.trim();
+      if (value.length > policy.max_value_characters) return null;
+      entries.push({ field_id: TOKEN_FIELD_IDS[token], value, verified: true, captured_at_ms: nowMs });
+    }
+    if (!entries.length || entries.length > policy.max_cache_entries) return null;
+    const cache = { contract: TAXONOMY_SCHEMA, contract_version: 1, entries };
+    if (new TextEncoder().encode(JSON.stringify(cache)).byteLength > policy.max_cache_bytes) return null;
+    return cache;
+  }
+
+  function offlineResult(status, reason, values = {}) {
+    return { status, reason, values };
+  }
+
+  // Fail closed: anything not provably current, verified and offline-allowed
+  // is unavailable or needs review, and then no cached value is used at all.
+  function resolveOfflineFieldCache(cache, optedIn, nowMs, taxonomy) {
+    const policy = offlinePolicy(taxonomy);
+    if (!policy) return offlineResult('UNAVAILABLE', 'CONTRACT_UNAVAILABLE');
+    if (optedIn !== true) return offlineResult('UNAVAILABLE', 'NOT_OPTED_IN');
+    if (cache === undefined || cache === null) return offlineResult('UNAVAILABLE', 'ABSENT');
+    const unsafe = offlineResult('REVIEW_REQUIRED', 'UNSAFE_CACHE');
+    if (!Number.isFinite(nowMs) || nowMs < 0) return unsafe;
+    try {
+      if (!plainRecordWithKeys(cache, CACHE_KEYS) || cache.contract !== TAXONOMY_SCHEMA
+          || cache.contract_version !== 1 || !Array.isArray(cache.entries)
+          || !cache.entries.length || cache.entries.length > policy.max_cache_entries) return unsafe;
+      const allowed = offlineFieldIds(taxonomy);
+      const tokenFor = new Map(Object.entries(TOKEN_FIELD_IDS).map(([token, id]) => [id, token]));
+      const values = {};
+      const seen = new Set();
+      let expired = false;
+      let bytes = 0;
+      for (let index = 0; index < cache.entries.length; index += 1) {
+        const descriptor = Object.getOwnPropertyDescriptor(cache.entries, String(index));
+        const item = descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : null;
+        if (!plainRecordWithKeys(item, ENTRY_KEYS) || typeof item.field_id !== 'string'
+            || typeof item.value !== 'string' || item.verified !== true
+            || typeof item.captured_at_ms !== 'number' || !Number.isFinite(item.captured_at_ms)
+            || item.value.length > policy.max_value_characters || !item.value.trim()
+            || seen.has(item.field_id) || !allowed.has(item.field_id) || !tokenFor.has(item.field_id)
+            || item.captured_at_ms < 0 || item.captured_at_ms > nowMs) return unsafe;
+        seen.add(item.field_id);
+        bytes += new TextEncoder().encode(JSON.stringify({
+          field_id: item.field_id, value: item.value, verified: true, captured_at_ms: item.captured_at_ms,
+        })).byteLength;
+        if (bytes > policy.max_cache_bytes) return unsafe;
+        if (nowMs - item.captured_at_ms > policy.max_age_seconds * 1000) expired = true;
+        values[tokenFor.get(item.field_id)] = item.value.trim();
+      }
+      if (expired) return offlineResult('UNAVAILABLE', 'EXPIRED');
+      return offlineResult('AVAILABLE', 'CACHE_CURRENT', values);
+    } catch {
+      return unsafe;
+    }
+  }
+
   const api = {
     cleanPageUrl,
     createManualCapturePayload,
+    createOfflineFieldCache,
     createSafeAutofillValues,
+    offlineEligibleTokens,
     resolveCanonicalJob,
+    resolveOfflineFieldCache,
     validateBackendOrigin,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
