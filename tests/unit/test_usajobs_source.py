@@ -956,7 +956,8 @@ def test_real_request_path_reserves_both_starts_on_one_rate_schedule(payloads):
     adapter = source.USAJobs(clock=lambda: NOW, rate_limit=600)
     with patch.object(source.time, "monotonic", side_effect=lambda: instant[0]), \
             patch.object(source.time, "sleep", side_effect=sleep), \
-            patch.object(source, "SourceTransport", side_effect=lambda _check: httpx.MockTransport(respond)):
+            patch("services.discovery.sources.http_client.SourceTransport",
+                  side_effect=lambda _check: httpx.MockTransport(respond)):
         assert len(adapter.search().items) == 3
     assert starts == pytest.approx([0.0, 0.1])
     assert sleeps and all(0 < delay <= source.POLL_INTERVAL for delay in sleeps)
