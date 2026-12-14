@@ -26,6 +26,7 @@ MAX_LIVE_CALLS = 250
 MAX_REVIEWED_OWNERSHIP_BYTES = 64 * 1024
 MAX_REVIEWED_OWNERSHIP_TTL_SECONDS = 600
 PRIORITY_ORDER = {f"P{i}": i for i in range(7)}
+PROJECT_STATUSES = {"Todo", "Ready", "In Progress", "Done", "Verification", "Blocked", "In Review"}
 _LIVE_DEADLINE: float | None = None
 _LIVE_CALLS = 0
 KNOWN_PILOT_TOOLING_PATHS = {
@@ -139,22 +140,42 @@ def evaluate(snapshot: dict[str, Any], *, now: datetime | None = None,
            or any(type(number) is not int for number in pr["issue_numbers"]) for pr in prs):
         raise SourceError("incomplete open pull request linkage data")
     owners = snapshot["owners"]
-    if any(not isinstance(owner, dict) or not isinstance(owner.get("issue_numbers"), list)
-           or not owner["issue_numbers"] or any(type(number) is not int for number in owner["issue_numbers"])
-           or type(owner.get("active")) is not bool or type(owner.get("fresh")) is not bool
-           or type(owner.get("ambiguous")) is not bool or owner["ambiguous"]
-           for owner in owners):
-        raise SourceError("incomplete or ambiguous Orca owner record")
+    bounded_pilot = pilot and pilot_issues == {389}
+    owner_path_issues: dict[int, int | None] = {}
+    for index, owner in enumerate(owners):
+        if (not isinstance(owner, dict) or not isinstance(owner.get("issue_numbers"), list)
+                or any(type(number) is not int for number in owner["issue_numbers"])
+                or type(owner.get("active")) is not bool or type(owner.get("fresh")) is not bool
+                or type(owner.get("ambiguous")) is not bool or owner["ambiguous"]):
+            raise SourceError("incomplete or ambiguous Orca owner record")
+        paths = owner.get("owned_paths", [])
+        if not isinstance(paths, list):
+            raise SourceError("incomplete or ambiguous Orca owner path evidence")
+        normalized_paths = [_validate_reviewed_path(path) for path in paths]
+        if normalized_paths != sorted(set(normalized_paths)):
+            raise SourceError("Orca owner paths must be unique and sorted")
+        path_issue = _pilot_path_issue(normalized_paths) if normalized_paths else None
+        if path_issue is not None and not bounded_pilot:
+            raise SourceError("#389 path ownership requires the explicitly bounded #389 pilot")
+        if not owner["issue_numbers"] and (not bounded_pilot or not normalized_paths):
+            raise SourceError("empty Orca issue scope requires exact paths in the bounded #389 pilot")
+        owner_path_issues[index] = path_issue
 
     candidates: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
     for n, item in items.items():
+        archived_at = item.get("archived_at")
+        if archived_at is not None:
+            if not isinstance(archived_at, str):
+                raise SourceError(f"invalid archived_at value for Project card #{n}")
+            if archived_at.strip():
+                continue
         issue = by_number.get(n)
         if item.get("repository") != REPOSITORY:
             continue
         if issue is None:
             raise SourceError(f"Project card #{n} has no matching repository issue")
-        if item.get("status") not in {"Todo", "Ready", "In Progress", "Done"}:
+        if item.get("status") not in PROJECT_STATUSES:
             raise SourceError(f"missing or ambiguous Project Status field for #{n}")
         if issue.get("state") != "open" or item.get("status") != "Ready":
             continue
@@ -220,8 +241,9 @@ def evaluate(snapshot: dict[str, Any], *, now: datetime | None = None,
         for pr in prs:
             if n in pr["issue_numbers"]:
                 reasons.append(f"related open PR #{pr['number']}")
-        for owner in owners:
-            if n in owner["issue_numbers"]:
+        for owner_index, owner in enumerate(owners):
+            owner_path_overlap = bounded_pilot and n == 389 and owner_path_issues[owner_index] == 389
+            if n in owner["issue_numbers"] or owner_path_overlap:
                 if not owner["fresh"]:
                     reasons.append("stale ownership evidence")
                 elif owner["active"]:
@@ -764,6 +786,7 @@ def live_snapshot(*, pilot: bool = False, pilot_issues: set[int] | None = None,
     query = project_items_query(field_ids)
     items = gh_pages(project_path + "/items?" + query)
     issue_cards = [row for row in items if row.get("content_type") == "Issue"
+                   and not row.get("archived_at")
                    and (row.get("content") or {}).get("repository_url", "").endswith("/repos/" + REPOSITORY)]
     missing = [str(row.get("content", {}).get("number", "?")) for row in issue_cards
                if not isinstance(row.get("fields"), list)
@@ -797,6 +820,7 @@ def live_snapshot(*, pilot: bool = False, pilot_issues: set[int] | None = None,
     inspect_ready = [number for number in ready
                      if not pilot or number in (pilot_issues or set())]
     needed: set[int] = set(inspect_ready)
+    reachable: set[int] = set(inspect_ready)
     pending = list(inspect_ready)
     parent_field_id = field_by_name.get("Parent issue", {}).get("id")
     if inspect_ready and type(parent_field_id) is not int:
@@ -812,6 +836,9 @@ def live_snapshot(*, pilot: bool = False, pilot_issues: set[int] | None = None,
             card["parent_issue"] = _parent_number(_field_value(parent_fields, "Parent issue"))
         if card["issue_number"] in inspect_ready and card["parent_issue"] is not None:
             pending.append(card["parent_issue"])
+            reachable.add(card["parent_issue"])
+            if len(reachable) > MAX_NATIVE_ISSUE_GRAPH:
+                raise SourceError("native dependency/hierarchy graph exceeded 100 reachable issue records")
             if card["parent_issue"] not in issues:
                 issues[card["parent_issue"]] = _normalize_issue(_api_issue(card["parent_issue"]))
             issues[card["issue_number"]]["parent_issue"] = card["parent_issue"]
@@ -835,6 +862,9 @@ def live_snapshot(*, pilot: bool = False, pilot_issues: set[int] | None = None,
         issues[number]["sub_issues"] = [item["number"] for item in subissues if isinstance(item, dict)]
         issues[number]["hierarchy_complete"] = True
         for related in issues[number]["blocked_by"] + issues[number]["sub_issues"]:
+            reachable.add(related)
+            if len(reachable) > MAX_NATIVE_ISSUE_GRAPH:
+                raise SourceError("native dependency/hierarchy graph exceeded 100 reachable issue records")
             if related not in issues:
                 issues[related] = _normalize_issue(_api_issue(related))
             if related in issues[number]["blocked_by"] and related not in needed:
@@ -842,10 +872,12 @@ def live_snapshot(*, pilot: bool = False, pilot_issues: set[int] | None = None,
                 pending.append(related)
             if related in issues[number]["blocked_by"] and issues[related].get("duplicate") is True:
                 replacement = issues[related].get("replacement")
-                if type(replacement) is int and replacement not in issues:
-                    issues[replacement] = _normalize_issue(_api_issue(replacement))
-            if len(issues) > MAX_NATIVE_ISSUE_GRAPH:
-                raise SourceError("native dependency/hierarchy graph exceeded 100 issue records")
+                if type(replacement) is int:
+                    reachable.add(replacement)
+                    if len(reachable) > MAX_NATIVE_ISSUE_GRAPH:
+                        raise SourceError("native dependency/hierarchy graph exceeded 100 reachable issue records")
+                    if replacement not in issues:
+                        issues[replacement] = _normalize_issue(_api_issue(replacement))
     open_prs = gh_pages(f"/repos/{REPOSITORY}/pulls?state=open&per_page=100",
                         jq_filter=".[] | {number} | @json")
     if len(open_prs) > 1000:

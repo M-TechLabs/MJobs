@@ -1,5 +1,6 @@
 """Synthetic, offline regression tests for Project-first Ready intake."""
 from datetime import datetime, timedelta, timezone
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -12,7 +13,7 @@ from tools.verification.project_ready_queue import (
     KNOWN_PILOT_TOOLING_PATHS, OwnershipRace, SourceError, _active_worker_rows,
     _field_value, _load_reviewed_ownership, _owners_from_rows, _pilot_path_issue,
     _live_owners_once, _reviewed_ownership_path, _reviewed_task_scope,
-    classify_task_scope, evaluate, live_owners, orca_json,
+    classify_task_scope, evaluate, live_owners, live_snapshot, orca_json,
     project_items_query, reconcile_owner_inventory,
 )
 from unittest.mock import patch
@@ -76,6 +77,92 @@ class ProjectReadyQueueTests(unittest.TestCase):
         self.assertEqual(query, "per_page=100&fields%5B%5D=424527177&fields%5B%5D=424528328")
         self.assertEqual(_field_value([{"name": "Status", "value": {"name": {"raw": "Ready"}}}], "Status"), "Ready")
         self.assertEqual(_field_value([{"name": "Area", "value": {"raw": "matching"}}], "Area"), "matching")
+
+    def test_mocked_465_card_live_pilot_snapshot_handles_archived_status_and_path_owner(self):
+        status_names = ["Todo", "Ready", "In Progress", "Done", "Verification", "Blocked", "In Review"]
+        nonready = ["Todo", "In Progress", "Done", "Verification", "Blocked", "In Review"]
+        numbers = [389, 919, *(1000 + i for i in range(463))]
+        archived_number = numbers[-1]
+        blockers = []
+        project_fields = [
+            {"id": 10, "name": "Status"}, {"id": 11, "name": "Priority"},
+            {"id": 12, "name": "Area"}, {"id": 13, "name": "Category"},
+            {"id": 14, "name": "Acceptance"}, {"id": 15, "name": "Parent issue"},
+        ]
+        rest_items = []
+        for index, number in enumerate(numbers):
+            status = ("Ready" if number == 389 or number == archived_number
+                      else "Verification" if number == 919 else nonready[index % len(nonready)])
+            fields = [] if number == archived_number else [
+                {"name": "Status", "value": {"name": {"raw": status}}},
+                {"name": "Priority", "value": {"name": {"raw": "P2"}}},
+                {"name": "Area", "value": {"raw": "matching"}},
+                {"name": "Category", "value": {"raw": "feature"}},
+            ]
+            content = {"number": number, "repository_url": "https://api.github.com/repos/MulattoTech/MJobs",
+                       "state": "open", "title": f"Issue {number}", "body": "",
+                       "labels": [{"name": "priority:P2"}]}
+            item = {"id": f"PVTI_{number}", "content_type": "Issue", "content": content, "fields": fields}
+            if number == archived_number:
+                item["archived_at"] = "2026-12-14T18:00:00Z"
+            rest_items.append(item)
+
+        def fake_gh_json(path):
+            if path == "/users/MulattoTech/projectsV2/1":
+                return {"public": True, "number": 1}
+            if path == "/users/MulattoTech/projectsV2/1/fields":
+                return project_fields
+            if path.startswith("/users/MulattoTech/projectsV2/1/items/"):
+                return {"fields": [{"name": "Parent issue", "value": None}]}
+            raise AssertionError(f"unexpected gh_json path {path}")
+
+        def fake_gh_pages(path, **kwargs):
+            if path.startswith("/users/MulattoTech/projectsV2/1/items?"):
+                return rest_items
+            if "/dependencies/blocked_by?" in path:
+                return blockers
+            if "/sub_issues?" in path:
+                return []
+            if "/pulls?state=open" in path or "/timeline?" in path:
+                return []
+            raise AssertionError(f"unexpected gh_pages path {path}")
+
+        outside_owner = {"issue_numbers": [], "owned_paths": ["packages/persistence/profile_restore.py"],
+                         "active": True, "fresh": True, "ambiguous": False}
+        with patch("tools.verification.project_ready_queue.gh_json", side_effect=fake_gh_json), \
+             patch("tools.verification.project_ready_queue.gh_pages", side_effect=fake_gh_pages), \
+             patch("tools.verification.project_ready_queue.live_owners", return_value=[outside_owner]):
+            data = live_snapshot(pilot=True, pilot_issues={389})
+
+        self.assertEqual(len(data["project_items"]), 464)
+        self.assertNotIn(archived_number, {item["issue_number"] for item in data["project_items"]})
+        self.assertIn("Verification", {item["status"] for item in data["project_items"]})
+        self.assertTrue(set(status_names).issubset({item["status"] for item in data["project_items"]}))
+        blockers[:] = [{"number": number} for number in numbers[2:102]]
+        with patch("tools.verification.project_ready_queue.gh_json", side_effect=fake_gh_json), \
+             patch("tools.verification.project_ready_queue.gh_pages", side_effect=fake_gh_pages), \
+             patch("tools.verification.project_ready_queue.live_owners", return_value=[outside_owner]):
+            with self.assertRaisesRegex(SourceError, "100 reachable issue records"):
+                live_snapshot(pilot=True, pilot_issues={389})
+        blockers.clear()
+        data["project_items"].append({"issue_number": archived_number, "repository": "MulattoTech/MJobs",
+            "status": "Ready", "archived_at": "2026-12-14T18:00:00Z"})
+        result = evaluate(data, now=datetime.now(timezone.utc), pilot=True, pilot_issues={389})
+        self.assertEqual([candidate["issue"] for candidate in result["candidates"]], [389])
+        self.assertNotIn(919, [candidate["issue"] for candidate in result["candidates"]])
+
+        overlap = copy.deepcopy(data)
+        overlap["owners"] = [{**outside_owner, "owned_paths": ["apps/browser-companion/src/selector.ts"]}]
+        blocked = evaluate(overlap, now=datetime.now(timezone.utc), pilot=True, pilot_issues={389})
+        self.assertEqual(blocked["candidates"], [])
+        self.assertIn("overlapping active owner", blocked["rejected_ready_cards"][0]["reasons"])
+
+        unknown = copy.deepcopy(data)
+        unknown["owners"] = [{**outside_owner, "owned_paths": []}]
+        with self.assertRaisesRegex(SourceError, "empty Orca issue scope"):
+            evaluate(unknown, now=datetime.now(timezone.utc), pilot=True, pilot_issues={389})
+        with self.assertRaisesRegex(SourceError, "empty Orca issue scope"):
+            evaluate(copy.deepcopy(data), now=datetime.now(timezone.utc))
 
     def test_candidate_specific_inventory_ignores_known_unrelated_fleet_churn(self):
         reconcile_owner_inventory({"old": {701}}, {"new": {702}}, {389})
