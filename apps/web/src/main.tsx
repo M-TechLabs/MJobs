@@ -515,7 +515,7 @@ function App() {
   const [applicationRoutePlan,setApplicationRoutePlan]=useState<{scope:string;plan:JobRoutePlan}|null>(null);
   const [applicationRouteSelection,setApplicationRouteSelection]=useState<{profileId:string;jobId:string;routeId:string}|null>(null);
   const [roleLensSelection,setRoleLensSelection]=useState<(RoleLensChoice & {profileId:string;jobId:string})|null>(null);
-  const [tailorResume,setTailorResume]=useState(false);
+  const [tailorResume,setTailorResume]=useState(true);
   const [includeResumeContact,setIncludeResumeContact]=useState(false);
   const [coverLetterLength,setCoverLetterLength]=useState<'VERY_SHORT'|'CONCISE'|'NORMAL'|'DETAILED'>('NORMAL');
   const [coverLetterStyle,setCoverLetterStyle]=useState<'professional'|'warm'|'technical'|'direct'|'conversational'|'formal'>('professional');
@@ -526,7 +526,7 @@ function App() {
   const [pageFitPreview,setPageFitPreview]=useState<ResumePageFitPreview|null>(null);
   const [pageFitGenerated,setPageFitGenerated]=useState<ResumePageFitGenerated|null>(null);
   const [pageFitError,setPageFitError]=useState('');
-  useEffect(()=>{setTailorResume(false);setIncludeResumeContact(false);setResumeSelection(null);setResumeAlignmentPreview(null);setPageFitPreview(null);setPageFitGenerated(null);setPageFitError('');setRoleLensSelection(null);setCoverLetterStorySelection(null);setResumeStorySelection(null);setJobNoteDraft('');setJobNoteRequestId(crypto.randomUUID());jobDispositionRequestIds.current.clear();},[detail?.id,profileId,editor.version]);
+  useEffect(()=>{setTailorResume(true);setIncludeResumeContact(false);setResumeSelection(null);setResumeAlignmentPreview(null);setPageFitPreview(null);setPageFitGenerated(null);setPageFitError('');setRoleLensSelection(null);setCoverLetterStorySelection(null);setResumeStorySelection(null);setJobNoteDraft('');setJobNoteRequestId(crypto.randomUUID());jobDispositionRequestIds.current.clear();},[detail?.id,profileId,editor.version]);
   useEffect(()=>{setSourceCandidates([]);setExternalOrigin('');setExternalSourceUrl('');},[profileId]);
   const [selectedApp,setSelectedApp]=useState<Application|null>(null);
   const [requestedApplicationReadback,setRequestedApplicationReadbackState]=useState<ApplicationFollowUpReadbackIdentity|null>(null);
