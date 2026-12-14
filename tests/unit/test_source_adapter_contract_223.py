@@ -3,7 +3,8 @@
 All responses are in-memory fixtures. No public request or provider call is made.
 HTTP-transport adapters use in-memory transport fixtures. The browser adapter
 has a separately scoped synthetic normalization fixture and no network or
-browser construction. Both paths exercise capability and identity contracts.
+browser construction. The Remote Rocketship adapter is registered separately
+as an opt-in fictional sandbox preview, not a production source.
 """
 from copy import deepcopy
 from datetime import datetime
@@ -71,8 +72,12 @@ MINIMAL_FIELDS = {
     'wwr': ('title', 'guid'),
     'yubhub': ('id', 'company', 'title', 'source_url'),
 }
-HTTP_TRANSPORT_FIXTURE_PROVIDERS = frozenset(FIXTURES)
+HTTP_TRANSPORT_FIXTURE_PROVIDERS = frozenset({
+    "arbeitnow", "greenhouse", "lever", "remotive", "remoteok",
+    "testedrecruits", "usajobs", "wwr", "yubhub",
+})
 BROWSER_SOURCE_PROVIDERS = frozenset({"browser"})
+SANDBOX_PREVIEW_SOURCE_PROVIDERS = frozenset({"remoterocketship"})
 
 
 def adapter(provider, requests):
@@ -118,10 +123,12 @@ def adapter(provider, requests):
     return result
 
 
-def test_contract_inventory_distinguishes_http_and_browser_adapters():
+def test_contract_inventory_distinguishes_http_browser_and_sandbox_adapters():
     assert set(FIXTURES) == HTTP_TRANSPORT_FIXTURE_PROVIDERS
-    assert set(FIXTURES) == set(DEFAULT_SOURCE_ADAPTER_REGISTRY.providers()) - BROWSER_SOURCE_PROVIDERS
-    assert set(FIXTURES) | BROWSER_SOURCE_PROVIDERS == set(DEFAULT_SOURCE_ADAPTER_REGISTRY.providers())
+    registered = set(DEFAULT_SOURCE_ADAPTER_REGISTRY.providers())
+    assert set(FIXTURES) == registered - BROWSER_SOURCE_PROVIDERS - SANDBOX_PREVIEW_SOURCE_PROVIDERS
+    assert (set(FIXTURES) | BROWSER_SOURCE_PROVIDERS | SANDBOX_PREVIEW_SOURCE_PROVIDERS
+            == registered)
 
 
 def test_browser_synthetic_normalization_contract_uses_configured_registry():
