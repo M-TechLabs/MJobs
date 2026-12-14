@@ -840,7 +840,11 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     expect(unsupported_item).to_contain_text("Question preflight: UNKNOWN")
                     expect(unsupported_item).to_contain_text("Review category: Unsupported ATS")
                     expect(unsupported_item).to_contain_text(
-                        "This ATS has no supported question preflight; do not proceed with automated answers or submission."
+                        "this employer ATS has no supported question preflight for this route."
+                    )
+                    expect(unsupported_item).to_contain_text(
+                        "Open the saved application review to inspect its route and available manual options. "
+                        "Do not proceed with automated answers or submission."
                     )
                     expect(unsupported_item).not_to_contain_text("Sensitive question")
 
