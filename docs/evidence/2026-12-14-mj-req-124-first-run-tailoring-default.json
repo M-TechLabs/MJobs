@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-124",
+  "github_issue": 125,
+  "result": "PARTIAL",
+  "tested": {
+    "revision": "9850db312ed5a01cb38e85963630b70e401e14aa",
+    "tree": "33893796dec8a543405bacc4643bfe4cea346394",
+    "protected_base": "2be560a4c7bf51d50d425790497e0af4125b4b9e",
+    "web_tree": "ba013114a649ec70fdc06a98cb0af44fc3be2fec",
+    "source_sha256": {
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "apps/web/src/main.tsx": "FCC330E8E0AA9A033EDBBB3FD86B940CA29EE943C6FC29D13A71DDA1CCA18F72",
+      "tests/browser/test_first_run_automation_defaults_124.py": "E037E9812C29D113AE990A41C317ED9C74641F369213A0C929109375E96D0EC6"
+    }
+  },
+  "criteria": [
+    "A newly selected job retains the initial enabled tailoring preference and passes it into the normal Prepare Application API call.",
+    "The owned fixture generates a prepared resume and cover letter with approved evidence and excludes an unapproved marker.",
+    "A later explicit opt-out submits tailor_resume=false and uses the base resume template. External unattended submission remains off in the local fixture."
+  ],
+  "runs": [
+    {
+      "name": "first-run-automation-default-browser-junit.xml",
+      "sha": "ED30FBC81177A2A960E554DA7073540E1C12455A35C76217A9E1B61982AF4DAD",
+      "cases": 1,
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0
+    },
+    {
+      "name": "first-run-automation-default-junit.xml",
+      "sha": "F0C9924AF6AD85F87D80EA60E87CCECA99C81147CA0B3A8BB9090D4922060C81",
+      "cases": 1,
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0
+    },
+    {
+      "name": "first-run-automation-default-web-junit.xml",
+      "sha": "5809C26DB5C36158A75CB1A87259DFF6D77D76C0FBDF5DE7D01BB3E545C53213",
+      "cases": 4,
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0
+    }
+  ],
+  "selectors": {
+    "python": [
+      "tests/integration/test_application_prepare_route_binding.py::ApplicationPrepareRouteBindingTests::test_prepare_replay_keeps_saved_tailoring_default_and_rejects_explicit_mismatch"
+    ],
+    "web": "src/job-application-actions.test.tsx",
+    "browser": "tests/browser/test_first_run_automation_defaults_124.py::FirstRunAutomationDefaults124Tests::test_mounted_prepare_defaults_to_tailoring_and_preserves_explicit_off"
+  },
+  "build": {
+    "typecheck": "PASS",
+    "vite": "PASS",
+    "assets_sha256": {
+      "index.html": "D0AE88A06CDA1CE97B2786899FD1664C6861EC1FDFE73B0FBB607E91C7F11ED2",
+      "assets/index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "assets/index-CpY9cXbj.js": "25B365647BF17D187A648409A808B78FD5E27B0558C77DC75C4D9F8307B39D39"
+    }
+  },
+  "guard": {
+    "admitted_at_utc": "2026-12-14T13:57:06.2466454Z",
+    "cpu_samples": 10,
+    "mean_cpu_percent": 21.84,
+    "free_memory_gib": 19.69,
+    "competing_runtimes": 0,
+    "parent_python_non_loopback_attempts": 0,
+    "owned_runtime_remaining": 0,
+    "cleanup_verified_at_utc": "2026-12-14T13:58:11.9958704Z"
+  },
+  "review": "Independent source and earlier exact mounted proof review confirmed the default correction and explicit opt-out. The protected-base replay repeats those checks on the current web asset tree.",
+  "open_scope": [
+    "The complete first-run policy across every named automatic operation",
+    "User enablement of real unattended submission",
+    "PostgreSQL, hosted and deployment checks"
+  ],
+  "recorded_at_utc": "2026-12-14T13:58:58Z"
+}
