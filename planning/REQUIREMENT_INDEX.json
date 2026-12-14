@@ -222,10 +222,9 @@
       "id": "MJ-REF-025",
       "issue": 395,
       "priority": "P3",
-      "area": "untriaged",
+      "area": "operations_ux_ci",
       "category": "subfeature",
-      "status": "NOT_RUN",
-      "triage_required": true
+      "status": "PASS"
     },
     {
       "id": "MJ-REF-026",
@@ -386,7 +385,7 @@
       "priority": "P3",
       "area": "career_profile_documents",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REF-044",
@@ -426,7 +425,7 @@
       "priority": "P4",
       "area": "orchestration_data_security",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REF-049",
@@ -442,7 +441,7 @@
       "priority": "P4",
       "area": "web_api_analytics",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REF-051",
@@ -482,7 +481,7 @@
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REF-056",
@@ -1842,7 +1841,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-122",
@@ -1986,7 +1985,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REQ-124",
@@ -2506,7 +2505,7 @@
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-189",
@@ -2626,7 +2625,7 @@
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-204",
@@ -3446,9 +3445,9 @@
     }
   ],
   "summary": {
-    "PASS": 300,
-    "NOT_RUN": 60,
-    "PARTIAL": 65
+    "PASS": 305,
+    "NOT_RUN": 53,
+    "PARTIAL": 67
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

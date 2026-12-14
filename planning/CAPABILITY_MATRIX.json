@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T10:52:20Z",
+  "timestamp": "2026-12-14T12:29:56Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1660,11 +1660,13 @@
     },
     {
       "requirement_id": "MJ-REQ-121",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-09-29-mock-spine.md"
+        "docs/evidence/2026-09-29-mock-spine.md",
+        "docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json",
+        "docs/evidence/2026-12-14-mj-req-121-ordinary-submit-recovery.json"
       ],
-      "note": "Initial scoped behavior only; full requirement remains open",
+      "note": "The first-class adapter context binds all eight normalized inputs in executable owned native and ordinary mock flows. Six guarded checks verify scoped readback, policy timing and refusal of unsupported submission. The ordinary submit regression is repaired and verified through one consented loopback submission, durable confirmation, and guarded controls.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -1682,9 +1684,11 @@
     },
     {
       "requirement_id": "MJ-REQ-123",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-req-123-application-mode-preferences.json"
+      ],
+      "note": "The normal Application Pipeline persists a profile/application-scoped automation preference with explicit save, revision checks, and idempotent replay. The SQLite migration and mounted UI/route are verified. AUTO_SUBMIT is unavailable under current policy. The preference has no execution or submission effect, and execution semantics across modes remain open.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -1694,9 +1698,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-09-29-mock-spine.md",
-        "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json"
+        "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json",
+        "docs/evidence/2026-12-14-mj-req-124-first-run-tailoring-default.json"
       ],
-      "note": "Initial scoped behavior only; full requirement remains open\n\n2026-12-14. Protected PR #1503. New API requests that omit resume tailoring use ON. Explicit OFF survives, an omitted replay uses its saved value, and explicit or direct-queue conflicts are refused. Mounted reviewed-facts default and the full set of first-run helper defaults remain open. External submission remains OFF. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
+      "note": "The selected job and profile now retain the first-run tailoring default on. The normal Prepare Application action produces the requested resume and cover letter from approved facts, while an explicit opt-out remains honored. Whole automation defaults and explicit unattended enablement remain partial.",
       "priority": "P4",
       "area": "application_automation",
       "category": "bookkeeping"
@@ -1869,9 +1874,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json",
-        "docs/evidence/2026-12-14-protected-match-source-review-receipts.json"
+        "docs/evidence/2026-12-14-protected-match-source-review-receipts.json",
+        "docs/evidence/2026-12-14-mj-req-140-final-classification-admission.json"
       ],
-      "note": "2026-12-14. Protected PR #1502 verifies refusal of low confidence, disallowed source and missing durable intent before effects. Protected PR #1511 verifies the ordinary two-stage owned mock producer and negative rendered-shape control. Final admission consumption of this receipt remains open.",
+      "note": "The earlier refusal and ordinary producer proofs now have an exact guarded final consumer. Ordinary MOCK requires the current categorical receipt, and native owned execution requires its separately reviewed current packet. Local SQLite and Chromium verification passed. PostgreSQL and broader provider scope remain open.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -2517,13 +2523,14 @@
     },
     {
       "requirement_id": "MJ-REQ-188",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-09-30-user-testing.md",
         "docs/evidence/2026-10-05-manual-job-capture.json",
-        "docs/evidence/2026-10-05-core-workflow-trial-combined.json"
+        "docs/evidence/2026-10-05-core-workflow-trial-combined.json",
+        "docs/evidence/2026-12-14-mj-req-188-job-detail-acceptance.json"
       ],
-      "note": "Manual-capture readback and preparation handoff pass in the combined synthetic journey; broader acceptance remains PARTIAL.",
+      "note": "Exact mounted Job Detail verification covers all thirteen requested fields, including profile-scoped documents, history and notes for a linked application outside the newest 200.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
@@ -2717,9 +2724,11 @@
     },
     {
       "requirement_id": "MJ-REQ-203",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-req-203-first-party-freshness.json"
+      ],
+      "note": "The earliest observed time overall, earliest first-party time, and per-source earliest times survive synthetic ingestion and SQLite reopen and are returned by the normal Jobs API. Capture-time authority, legacy unknown values and UTC ordering are covered. The additional Source Attribution display has separate scope.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
@@ -3120,9 +3129,10 @@
       "evidence": [
         "docs/evidence/2026-12-13-verified-source-counts-and-pooling.json",
         "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json",
-        "docs/evidence/2026-12-14-protected-match-source-review-receipts.json"
+        "docs/evidence/2026-12-14-protected-match-source-review-receipts.json",
+        "docs/evidence/2026-12-14-mj-req-234-wwr-shared-http.json"
       ],
-      "note": "Protected #1344 verifies stateless sequential Greenhouse connection reuse and exact cleanup on success and HTTP 503. Broader shared HTTP contract remains open.\n\n2026-12-14. Remotive uses the shared bounded source HTTP request helper while preserving one request, request deadlines, cancellation, redirect rejection, body bounds, and existing durable rate and retry behavior. Broader adopters, conditional caching, and external provider behavior remain outside this scoped local proof.\n\n2026-12-14. Protected PR #1509 extends the bounded shared client to Arbeitnow with its post-pace deadline, existing response bounds and rate and retry policy. Broader cross-adapter and caching acceptance remains open.",
+      "note": "We Work Remotely now uses the shared bounded response path for its fixed RSS feed. The replay checks response size, deadlines, per-fragment cancellation, retry classification, redirects, XML safety and unchanged collector audit. Broader adapter, pooling and cache acceptance remains partial.",
       "priority": "P2",
       "area": "performance_learning_history",
       "category": "major-feature"

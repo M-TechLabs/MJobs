@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-14T09:03:19Z",
+  "generated_at": "2026-12-14T14:05:58Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -223,8 +223,10 @@
       ]
     },
     "MJ-REF-025": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-025-networking-outreach-drafts.json"
+      ]
     },
     "MJ-REF-026": {
       "result": "PASS",
@@ -334,8 +336,11 @@
       ]
     },
     "MJ-REF-043": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-043-linkedin-export-import.json"
+      ],
+      "note": "The Documents workflow imports a supported user-supplied ZIP locally, retains private original bytes and section/field lineage, and reuses the same import identity within its profile. Claims remain unverified through edits, require explicit approval, and cannot enter trusted document generation while pending. Scoped approval recovery and restart readback are verified."
     },
     "MJ-REF-044": {
       "result": "NOT_RUN",
@@ -357,16 +362,20 @@
       "evidence": []
     },
     "MJ-REF-048": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-048-campaign-configuration-lineage.json"
+      ]
     },
     "MJ-REF-049": {
       "result": "NOT_RUN",
       "evidence": []
     },
     "MJ-REF-050": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-050-daily-review-inbox.json"
+      ]
     },
     "MJ-REF-051": {
       "result": "NOT_RUN",
@@ -385,8 +394,11 @@
       "evidence": []
     },
     "MJ-REF-055": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-055-resume-outcome-analytics.json"
+      ],
+      "note": "Mounted local resume-version attribution and observation analytics verified. MJ-REQ-121 remains partial."
     },
     "MJ-REF-056": {
       "result": "PASS",

@@ -1,5 +1,5 @@
 """Relational authority for the initial product spine."""
-from sqlalchemy import Boolean, CheckConstraint, Column, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, MetaData, String, Table, Text, UniqueConstraint, false, true
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, MetaData, String, Table, Text, UniqueConstraint, false, true
 
 metadata = MetaData()
 
@@ -16,6 +16,60 @@ profiles = table("career_profiles", Column("name", String(200), nullable=False),
                  Column("email", String(320), nullable=False), Column("version", String(64), nullable=False))
 profile_versions = table("profile_versions", Column("profile_id", ForeignKey("career_profiles.id"), nullable=False),
                          Column("version", String(64), nullable=False), Column("contact", JSON, nullable=False), Column("answers", JSON, nullable=False))
+linkedin_profile_imports = table(
+    "linkedin_profile_imports",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("filename", String(200), nullable=False),
+    Column("size_bytes", Integer, nullable=False),
+    Column("sha256", String(64), nullable=False),
+    Column("storage_key", String(128), nullable=False),
+    Column("created_at", String(64), nullable=False),
+    constraints=(
+        UniqueConstraint("profile_id", "sha256", name="uq_linkedin_import_profile_digest"),
+        CheckConstraint("size_bytes BETWEEN 1 AND 10485760", name="ck_linkedin_import_size"),
+        CheckConstraint("length(sha256) = 64", name="ck_linkedin_import_digest"),
+    ),
+)
+Index("ix_linkedin_import_profile_created", linkedin_profile_imports.c.profile_id,
+      linkedin_profile_imports.c.created_at)
+
+linkedin_profile_import_claims = table(
+    "linkedin_profile_import_claims",
+    Column("import_id", ForeignKey("linkedin_profile_imports.id", ondelete="CASCADE"), nullable=False),
+    Column("section", String(64), nullable=False),
+    Column("source_file", String(200), nullable=False),
+    Column("source_field", String(128), nullable=False),
+    Column("source_row", Integer, nullable=False),
+    Column("kind", String(32), nullable=False),
+    Column("original_text", Text, nullable=False),
+    Column("reviewed_text", Text),
+    Column("state", String(16), nullable=False),
+    Column("fact_id", String(128)),
+    Column("decision_token", String(64)),
+    Column("expected_profile_version", String(64)),
+    Column("created_at", String(64), nullable=False),
+    Column("reviewed_at", String(64)),
+    constraints=(
+        UniqueConstraint("import_id", "source_file", "source_row", "source_field",
+                         name="uq_linkedin_claim_source"),
+        CheckConstraint("source_row >= 2", name="ck_linkedin_claim_source_row"),
+        CheckConstraint("length(trim(original_text)) BETWEEN 1 AND 4000",
+                        name="ck_linkedin_claim_original_text"),
+        CheckConstraint("reviewed_text IS NULL OR length(trim(reviewed_text)) BETWEEN 1 AND 4000",
+                        name="ck_linkedin_claim_reviewed_text"),
+        CheckConstraint(
+            "(state = 'PENDING' AND fact_id IS NULL AND decision_token IS NULL "
+            "AND expected_profile_version IS NULL AND reviewed_at IS NULL) OR "
+            "(state IN ('APPROVING', 'APPROVED') AND fact_id IS NOT NULL AND decision_token IS NOT NULL "
+            "AND expected_profile_version IS NOT NULL AND reviewed_text IS NOT NULL AND "
+            "((state = 'APPROVING' AND reviewed_at IS NULL) OR "
+            "(state = 'APPROVED' AND reviewed_at IS NOT NULL))) OR "
+            "(state = 'REJECTED' AND fact_id IS NULL AND decision_token IS NULL "
+            "AND expected_profile_version IS NULL AND reviewed_at IS NOT NULL)",
+            name="ck_linkedin_claim_review_state",
+        ),
+    ),
+)
 ai_task_settings = table(
     "profile_ai_task_settings",
     Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
@@ -188,6 +242,25 @@ interview_prep_packs = table(
         UniqueConstraint("profile_id", "job_id", "pack_version",
                          name="uq_interview_prep_pack_profile_job_version"),
         CheckConstraint("pack_version >= 1", name="ck_interview_prep_pack_version_positive"),
+    ),
+)
+networking_outreach_drafts = table(
+    "networking_outreach_drafts",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("job_id", ForeignKey("canonical_jobs.id", ondelete="CASCADE"), nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("profile_version", String(64), nullable=False),
+    Column("job_fingerprint", String(64), nullable=False),
+    Column("request_id", String(128), nullable=False),
+    Column("payload_fingerprint", String(64), nullable=False),
+    Column("content", JSON, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    constraints=(
+        UniqueConstraint("profile_id", "job_id", "version",
+                         name="uq_networking_outreach_profile_job_version"),
+        UniqueConstraint("profile_id", "job_id", "request_id",
+                         name="uq_networking_outreach_profile_job_request"),
+        CheckConstraint("version > 0", name="ck_networking_outreach_version_positive"),
     ),
 )
 uploaded_resumes = table("uploaded_resumes", Column("profile_id", ForeignKey("career_profiles.id"), nullable=False),
@@ -714,6 +787,33 @@ applications = table("applications", Column("job_id", ForeignKey("canonical_jobs
                                                   name="ck_applications_state_valid")))
 Index("ix_applications_profile_created_id", applications.c.profile_id,
       applications.c.created_at.desc(), applications.c.id.desc())
+application_automation_mode_changes = table(
+    "application_automation_mode_changes",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("application_id", ForeignKey("applications.id", ondelete="CASCADE"), nullable=False),
+    Column("mode", String(32), nullable=False),
+    Column("expected_revision", Integer, nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("request_id", String(128), nullable=False),
+    Column("created_at", String(64), nullable=False),
+    constraints=(
+        UniqueConstraint("profile_id", "application_id", "request_id",
+                         name="uq_app_automation_mode_request"),
+        UniqueConstraint("application_id", "revision",
+                         name="uq_app_automation_mode_revision"),
+        CheckConstraint(
+            "mode IN ('MANUAL', 'ASSISTED', 'REVIEW_BEFORE_SUBMIT', 'AUTO_SUBMIT')",
+            name="ck_app_automation_mode_valid"),
+        CheckConstraint("expected_revision >= 0", name="ck_app_automation_expected_revision"),
+        CheckConstraint("revision >= 1", name="ck_app_automation_revision"),
+        CheckConstraint("length(trim(request_id)) BETWEEN 1 AND 128",
+                        name="ck_app_automation_request_id"),
+    ),
+)
+Index("ix_app_automation_mode_scope_revision",
+      application_automation_mode_changes.c.profile_id,
+      application_automation_mode_changes.c.application_id,
+      application_automation_mode_changes.c.revision)
 professional_contacts = table(
     "professional_contacts",
     Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE",

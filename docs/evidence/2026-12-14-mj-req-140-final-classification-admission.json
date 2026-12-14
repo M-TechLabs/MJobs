@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T13:42:16Z",
+  "requirement_id": "MJ-REQ-140",
+  "github_issue": 141,
+  "result": "PARTIAL",
+  "tested": {
+    "revision": "4593deebfe7ec8dc28e83f22774306b40bfcb4c5",
+    "tree": "f884777bda9e26c19b77e72922b7d5910f7c1695",
+    "protected_base": "f61f460f5401be9445a370088ce9c99f318ff235",
+    "web_tree": "19f03dc990f1add5c7e6fa7cf830136c86809e60",
+    "source_sha256": {
+      "services/applications/form_classification_receipts.py": "712D99B58D95B74416840BFC16C1DC670B4E01CE7E905B1717613BA629B61FBA",
+      "services/applications/submission_admission.py": "7FBEF20DFE1FF2E5A9C1208E8CA1C4D32FFE7472E1F729C4CD3B37C2BDA9A62A",
+      "tests/browser/test_mj_req_140_form_classification.py": "089561D65DAA593FB9ABF86F65B574C34566C45EAEF8C5B87DEC93A39DEFB547",
+      "tests/integration/mock_admission_review_fixture.py": "DFFCC32F7ADF6777F3E5650DC89D0A7BDC598899BF97414252AC5FFB3C7CE223",
+      "tests/integration/test_company_submission_window_152.py": "55E397857F8DEBC1752C775B717F8DF857C077A6D83CCEF3957D63CD25388AF2",
+      "tests/integration/test_configured_submission_limits.py": "1C2231814529CA75C45A0E5F1DF27D286B6E28D1B8A32D94F280009C1AB17685",
+      "tests/integration/test_form_classification_admission_141.py": "D3D0E59BBE61ED9CB44DA92471BB63DBC7E5E9861A10DF11E76FC2E9B9B81747"
+    }
+  },
+  "criteria": [
+    "Ordinary owned mock final admission accepts only a valid two-stage PASS receipt bound to the current application, route/profile/document revisions, immutable STARTED attempt and latest matching questionnaire.",
+    "Missing, superseded and malformed classification evidence refuses before intent consumption, submission reservation, operation changes or browser submission.",
+    "Native owned review uses its own provider-bound reviewed packet and latest preflight. Its categorical analysis requires the exact supported field set and re-derives the fingerprint, while its confidence still passes through the common final policy.",
+    "Existing document, duplicate, current source, user intent, selected-scope and route/company capacity checks remain enforced. Simultaneously active ambiguous attempts fail closed."
+  ],
+  "run": {
+    "selectors": [
+      "tests/integration/test_form_classification_admission_141.py",
+      "tests/integration/test_configured_submission_limits.py",
+      "tests/integration/test_company_submission_window_152.py",
+      "tests/browser/test_mj_req_140_form_classification.py",
+      "tests/integration/test_owned_ats_execution.py::test_public_mock_run_uses_real_native_adapter_and_server_receipt"
+    ],
+    "passed": 46,
+    "subtests_passed": 28,
+    "failures": 0,
+    "errors": 0,
+    "skips": 39,
+    "skip_reason": "An isolated PostgreSQL fixture URL was unavailable.",
+    "junit_sha256": "2F62134747F89D98C0EDA72A7F488F25D55D1C0BAD66E2A8328F08729EA53415"
+  },
+  "earlier_guarded_object": {
+    "junit_sha256": "05C4D3681110B2EC0CA5262F0C1118429DEF4FA949C3482459A15CAA0844351D",
+    "scope": "Same corrected local gates on the earlier protected base."
+  },
+  "review": "Independent local review confirmed the literal current-receipt checks and native review content/authority mapping. A native-specific numeric threshold boundary remains unmeasured.",
+  "guard": {
+    "admitted_at_utc": "2026-12-14T13:38:57.2229726Z",
+    "cpu_samples": 10,
+    "mean_cpu_percent": 14,
+    "free_memory_gib": 19.62,
+    "competing_runtimes": 0,
+    "parent_python_non_loopback_attempts": 0,
+    "owned_runtime_remaining": 0,
+    "cleanup_verified_at_utc": "2026-12-14T13:41:13.6409783Z"
+  },
+  "open_scope": [
+    "PostgreSQL integration and cross-worker execution on that backend",
+    "A native-specific numeric confidence boundary",
+    "External provider submission and broader operator/release acceptance"
+  ],
+  "tracker_note": "The current local gate advances the issue. The canonical disposition remains PARTIAL."
+}

@@ -861,6 +861,7 @@ class SearchProfileInput(BaseModel):
     enabled: bool = True
     job_filters: dict[str, object] | None = None
     scheduler: dict[str, object] | None = None
+    campaign_configuration: dict[str, object] | None = None
     include_titles: list[str] = Field(default_factory=list, max_length=100)
     exclude_titles: list[str] = Field(default_factory=list, max_length=100)
     required_keywords: list[str] = Field(default_factory=list, max_length=100)
@@ -1078,6 +1079,10 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_application_supporting_documents_router(store))
     from apps.api.application_attempt_history import create_application_attempt_history_router
     app.include_router(create_application_attempt_history_router(store))
+    from apps.api.application_automation_modes import create_application_automation_modes_router
+    app.include_router(create_application_automation_modes_router(store))
+    from apps.api.daily_review_inbox_routes import create_daily_review_inbox_router
+    app.include_router(create_daily_review_inbox_router(store))
     from apps.api.resume_outcomes import create_resume_outcomes_router
     app.include_router(create_resume_outcomes_router(store))
     from apps.api.application_confirmation_recovery import create_application_confirmation_recovery_router
@@ -1114,6 +1119,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_resume_page_fit_router(store, output_dir))
     from apps.api.resume_rewrite_review import create_resume_rewrite_review_router
     app.include_router(create_resume_rewrite_review_router(store))
+    from apps.api.linkedin_profile_import import create_linkedin_profile_import_router
+    app.include_router(create_linkedin_profile_import_router(store, output_dir))
     from apps.api.career_story_bank import create_career_story_bank_router
     app.include_router(create_career_story_bank_router(store))
     from apps.api.career_story_selection import create_career_story_selection_router
@@ -1122,6 +1129,13 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_cover_letter_preview_router(store, output_dir))
     from apps.api.interview_preparation import create_interview_preparation_router
     app.include_router(create_interview_preparation_router(store))
+    from functools import partial
+    from apps.api.networking_outreach import create_networking_outreach_router
+    from packages.persistence.job_selection_authority import selected_job_authority
+    from packages.persistence.networking_outreach import NetworkingOutreachRepository
+    app.include_router(create_networking_outreach_router(
+        store, NetworkingOutreachRepository(store, partial(selected_job_authority, store)),
+    ))
     from apps.api.professional_contacts import create_professional_contacts_router
     app.include_router(create_professional_contacts_router(store))
     from apps.api.role_lenses import create_role_lenses_router
@@ -2518,6 +2532,15 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if profile_id:
             from services.tracking.jobs import read_job_tracking
             result["tracking"] = read_job_tracking(store, profile_id, job_id)
+            application = store.job_application_summary(profile_id, job_id)
+            result["application"] = application
+            if application:
+                from services.tracking.applications import list_application_tracking
+                tracking = list_application_tracking(
+                    store, profile_id, [application["id"]],
+                )[application["id"]]
+                application["pipeline_status"] = tracking["status"]
+                application["pipeline_attribution"] = tracking["attribution"]
         result["routes"] = [
             project_route_canonical_ats_identity(route)
             for route in result["routes"]

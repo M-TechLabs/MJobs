@@ -2,20 +2,20 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 271,
-    "partial": 58,
-    "not_run": 37,
+    "pass": 274,
+    "partial": 57,
+    "not_run": 35,
     "total": 366,
-    "accepted_percent": 74.0,
-    "as_of": "2026-12-14T10:52:20Z"
+    "accepted_percent": 74.9,
+    "as_of": "2026-12-14T12:29:56Z"
   },
   "reference": {
-    "pass": 29,
-    "partial": 7,
-    "not_run": 23,
+    "pass": 31,
+    "partial": 10,
+    "not_run": 18,
     "total": 59,
-    "accepted_percent": 49.2,
-    "as_of": "2026-12-14T09:03:19Z"
+    "accepted_percent": 52.5,
+    "as_of": "2026-12-14T14:05:58Z"
   },
   "milestone": "20261214-guarded-synthetic-confirmation",
   "release_readiness": "UNKNOWN"
