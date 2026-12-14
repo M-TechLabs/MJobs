@@ -307,8 +307,11 @@ def claim(store, operation_id, *, _return_diagnostic_refusal=False):
                 if _return_diagnostic_refusal:
                     return {"_claim_refused": True, "id": operation_id, "error": refusal_code}
                 return None
-        from workers.browser_quiet_hours import should_defer_browser_discovery
-        if should_defer_browser_discovery(connection, row):
+        from workers.browser_quiet_hours import (
+            should_defer_browser_discovery,
+            should_defer_document_worker,
+        )
+        if should_defer_browser_discovery(connection, row) or should_defer_document_worker(row):
             # A task may already have reached RQ before quiet hours began.
             # Keep its durable operation queued for the outbox to redispatch;
             # consume no attempt, lease, due timestamp, or cancellation state.
