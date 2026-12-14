@@ -679,24 +679,15 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
         for job in _candidate_jobs(connection, candidate_job_ids):
             check()
             explanation = build_explanation(job, profile)
-            # A selected-search profile cannot turn an unsupported baseline into
-            # a numeric score. Clear a prior mutable current score while leaving
-            # the unscored job out of this selected-search result batch.
-            if scoring_criteria is not None and explanation["score"] is None:
-                had_profile_match = connection.execute(select(m.matches.c.id).where(
-                    m.matches.c.job_id == job["id"],
-                    m.matches.c.profile_id == profile_id,
-                ).limit(1)).first() is not None
-                if not had_profile_match:
-                    record_job_discovered(connection, profile_id, job["id"])
-                upsert(connection, m.matches, {"id": identity(job["id"], profile_id, profile["version"]),
-                    "job_id": job["id"], "profile_id": profile_id,
-                    "profile_version": profile["version"], **explanation}, replace=True)
-                continue
-            if scoring_criteria is not None:
+            baseline_score = explanation["score"]
+            has_numeric_baseline = (type(baseline_score) in (int, float)
+                                    and isfinite(baseline_score))
+            selected_search_unavailable = (scoring_criteria is not None
+                                           and not has_numeric_baseline)
+            if scoring_criteria is not None and has_numeric_baseline:
                 from services.matching.selected_search_scoring import compose_selected_search_match
                 composed = compose_selected_search_match(
-                    job, {"score": explanation["score"]}, scoring_criteria,
+                    job, {"score": baseline_score}, scoring_criteria,
                     candidate_profile=profile,
                 )
                 explanation["score"] = composed["score"]
@@ -716,6 +707,7 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
                 record_match_scored(connection, profile_id, job["id"], profile["version"])
             upsert(connection, m.matches, {"id": identity(job["id"], profile_id, profile["version"]), "job_id": job["id"],
                 "profile_id": profile_id, "profile_version": profile["version"], **explanation}, replace=True)
-            job_ids.append(job['id'])
+            if not selected_search_unavailable:
+                job_ids.append(job['id'])
         record_discovery_requests(connection, job_ids, profile)
         store._audit(connection, profile_id, "MATCHES_RECALCULATED", {"profile_version": profile["version"]})
