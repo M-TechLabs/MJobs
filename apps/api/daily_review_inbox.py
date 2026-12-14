@@ -8,9 +8,10 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
+from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import models as m
-from packages.persistence.store import identity, now, upsert
+from packages.persistence.store import ProfileVersionConflict, identity, now, upsert
 
 DECISIONS = {"REVIEWED", "SNOOZED"}
 MAX_BATCH_SIZE = 100
@@ -123,8 +124,9 @@ def read_review_decisions(store, profile_id: str, job_ids: list[str]) -> dict:
 
 
 def record_review_decision(store, profile_id: str, job_id: str, status: str,
-                           request_id: str, *, snooze_until: str | None = None) -> dict:
-    """Append an idempotent REVIEWED/SNOOZED decision; never submits an application."""
+                           request_id: str, *, snooze_until: str | None = None,
+                           expected_profile_version: str | None = None) -> dict:
+    """Append a decision; when version-bound, lock and validate it atomically."""
     if status not in DECISIONS:
         raise ValueError("Unsupported daily inbox decision")
     if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
@@ -138,14 +140,36 @@ def record_review_decision(store, profile_id: str, job_id: str, status: str,
     elif snooze_until is not None:
         raise ValueError("Reviewed decisions cannot include a snooze time")
 
-    store.profile(profile_id)
-    store.job(job_id)
+    if expected_profile_version is None:
+        # Preserve the original internal service call shape for local helpers.
+        # Route writes always supply the selected profile version below.
+        store.profile(profile_id)
+        store.job(job_id)
+    elif (not isinstance(expected_profile_version, str)
+          or len(expected_profile_version) != 64
+          or any(character not in "0123456789abcdef" for character in expected_profile_version)):
+        raise ValueError("A current 64-character profile version is required")
     entity = identity("daily-review-inbox", profile_id, job_id)
     event_id = identity("daily-review-decision", profile_id, job_id, request_id)
     expected = {"status": status, "snooze_until": normalized_snooze}
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
+        elif connection.dialect.name != "postgresql":
+            raise ValueError("Daily review decisions require SQLite or PostgreSQL")
+        if expected_profile_version is not None:
+            current_version = connection.execute(select(m.profiles.c.version).where(
+                m.profiles.c.id == profile_id,
+            ).with_for_update()).scalar_one_or_none()
+            if current_version is None:
+                raise NoResultFound()
+            if current_version != expected_profile_version:
+                raise ProfileVersionConflict("Profile changed after the daily inbox was selected")
+            current_job = connection.execute(select(m.jobs.c.id).where(
+                m.jobs.c.id == job_id,
+            ).with_for_update()).scalar_one_or_none()
+            if current_job is None:
+                raise NoResultFound()
         existing = connection.execute(select(m.audit).where(m.audit.c.id == event_id)).mappings().one_or_none()
         if existing is not None:
             if existing["entity_id"] != entity or existing["action"] != "DAILY_REVIEW_DECISION" or any(
