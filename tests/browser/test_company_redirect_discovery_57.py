@@ -99,8 +99,30 @@ class CompanyRedirectDiscovery57BrowserTests(unittest.TestCase):
                     "attributes": {
                         "source_resolution": {
                             "selected_candidate_id": "redirect-57-cand",
+                            "selected_posting_id": "redirect-57-post",
+                            "field_provenance_schema_version": 1,
+                            "field_provenance": {},
+                            "freshness_metrics_version": 1,
                             "authority": "AGGREGATOR",
-                        }
+                            "authority_evidence": ["Synthetic aggregator source; employer origin is unverified."],
+                            "quality": {"score": None, "coverage": 0},
+                            "effective_quality": None,
+                            "evaluated_at": "2026-12-13T00:00:00+00:00",
+                            "candidate_count": 1,
+                            "conflicts": [],
+                            "selected_application_url": source_url,
+                            "route_review_required": False,
+                            "preserved_route_id": None,
+                            "preserved_route_url": None,
+                            "candidates": [{
+                                "id": "redirect-57-cand",
+                                "posting_id": "redirect-57-post",
+                                "company_source_id": source_id,
+                                "authority": "AGGREGATOR",
+                                "quality": {"score": None, "coverage": 0},
+                                "observed_at": "2026-12-13T00:00:00+00:00",
+                            }],
+                        },
                     },
                 })
                 for prof in (owner_profile, foreign_profile):
@@ -207,6 +229,8 @@ class CompanyRedirectDiscovery57BrowserTests(unittest.TestCase):
 
                         context.route("**/*", local_only)
                         page = context.new_page()
+                        page_errors = []
+                        page.on("pageerror", lambda _error: page_errors.append("pageerror"))
 
                         def capture_discover_post(request):
                             path = urlsplit(request.url).path
@@ -230,6 +254,19 @@ class CompanyRedirectDiscovery57BrowserTests(unittest.TestCase):
                             ) as scoped_detail:
                                 card.click()
                             self.assertEqual(scoped_detail.value.status, 200)
+                            mounted_detail = scoped_detail.value.json()
+                            resolution = mounted_detail["attributes"]["source_resolution"]
+                            self.assertEqual(resolution["selected_candidate_id"], "redirect-57-cand")
+                            self.assertEqual(resolution["selected_posting_id"], "redirect-57-post")
+                            self.assertEqual(resolution["authority"], "AGGREGATOR")
+                            self.assertEqual(resolution["selected_application_url"], source_url)
+                            self.assertIsNone(resolution["quality"]["score"])
+                            self.assertEqual(resolution["quality"]["coverage"], 0)
+                            self.assertIsNone(resolution["effective_quality"])
+                            route = next(item for item in mounted_detail["routes"] if item["id"] == route_id)
+                            self.assertEqual(route["url"], source_url)
+                            self.assertEqual(route["provider"], "job-board")
+                            self.assertEqual(route["authority"], "AGGREGATOR")
 
                         page.on("request", capture_discover_post)
                         page.goto(origin, wait_until="domcontentloaded")
@@ -308,6 +345,7 @@ class CompanyRedirectDiscovery57BrowserTests(unittest.TestCase):
                             self.assertEqual(connection.execute(select(func.count()).select_from(m.routes)).scalar_one(), 1)
                             self.assertEqual(connection.execute(select(func.count()).select_from(m.company_sources)).scalar_one(), 1)
                         self.assertEqual(external, [])
+                        self.assertEqual(page_errors, [], "Mounted fixture must not produce a page error")
             finally:
                 server.should_exit = True
                 thread.join(timeout=10)
