@@ -339,6 +339,8 @@ def test_yubhub_search_closes_operation_pools_after_failure_or_cancellation(
     else:
         assert [pool for _maximum, pool, _client in clients] == [False, True]
     assert all(client.is_closed for _maximum, _pool, client in clients)
+    assert [record[2] for record in records] == [None] * len(records)
+    assert [record[3] for record in records] == [None] * len(records)
     assert state["all_connections_closed"].wait(timeout=2)
 
 

@@ -13,6 +13,7 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
+from http.cookiejar import CookieJar, CookiePolicy
 
 import httpx
 
@@ -29,14 +30,20 @@ _MAX_HEADER_VALUE_CHARS = 200
 _POOL_MAX_ACTIVE_REQUESTS = 8
 
 
-class _DiscardingCookies(httpx.Cookies):
-    """Do not retain or replay response cookies on an owned shared pool."""
+class _RejectAllCookiePolicy(CookiePolicy):
+    """Reject response cookies and refuse to return any stored cookie."""
 
-    def extract_cookies(self, response):
-        return None
+    def set_ok(self, cookie, request):
+        return False
 
-    def set_cookie_header(self, request):
-        return None
+    def return_ok(self, cookie, request):
+        return False
+
+
+def _reject_all_cookies():
+    # CookieJar synchronizes extraction and header generation with its own
+    # lock; the stateless policy makes the shared jar safe across pool calls.
+    return CookieJar(policy=_RejectAllCookiePolicy())
 
 
 class _RequestCheckContext:
@@ -121,7 +128,7 @@ class SourceHttpClient:
                     transport=transport, timeout=self.request_timeout,
                     follow_redirects=False, trust_env=False,
                     headers={"User-Agent": self.user_agent, "Accept": self.accept},
-                    cookies=_DiscardingCookies())
+                    cookies=_reject_all_cookies())
             return self._pool_client
 
     def _acquire_pool_slot(self, check):
@@ -151,7 +158,7 @@ class SourceHttpClient:
         with httpx.Client(transport=request_transport, timeout=request_timeout,
                           follow_redirects=False, trust_env=False,
                           headers={"User-Agent": self.user_agent, "Accept": self.accept},
-                          cookies=_DiscardingCookies()) as client:
+                          cookies=_reject_all_cookies()) as client:
             yield client
 
     @property
