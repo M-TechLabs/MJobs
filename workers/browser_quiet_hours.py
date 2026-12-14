@@ -6,6 +6,11 @@ notification ``QuietHoursPolicy`` shape, for example
 The setting is opt-in: unset means disabled; ``{"enabled":false}`` explicitly
 disables it. Malformed values fail closed only for scheduled browser discovery
 operations and are never copied into logs, operation rows, or errors.
+
+``MJOBS_DOCUMENT_WORKER_QUIET_HOURS``, ``MJOBS_APPLICATION_BROWSER_QUIET_HOURS``
+and ``MJOBS_HIGH_CPU_QUIET_HOURS`` use the same shape but treat an explicitly
+empty value as disabled. The high-CPU policy defers the declared compute-bound
+worker kinds; the document policy remains an independent, narrower deferral.
 """
 from __future__ import annotations
 
@@ -23,6 +28,7 @@ from services.notifications.quiet_hours import QuietHoursPolicy
 CONFIG_ENV = "MJOBS_BROWSER_COLLECTION_QUIET_HOURS"
 DOCUMENT_CONFIG_ENV = "MJOBS_DOCUMENT_WORKER_QUIET_HOURS"
 APPLICATION_BROWSER_CONFIG_ENV = "MJOBS_APPLICATION_BROWSER_QUIET_HOURS"
+HIGH_CPU_CONFIG_ENV = "MJOBS_HIGH_CPU_QUIET_HOURS"
 MAX_CONFIG_BYTES = 1024
 SCHEDULE_MARKERS = frozenset({"source-policy-v1", "saved-search-v1"})
 DOCUMENT_WORKER_KINDS = frozenset({
@@ -33,6 +39,15 @@ DOCUMENT_WORKER_KINDS = frozenset({
 APPLICATION_BROWSER_KINDS = frozenset({
     "APPLICATION_DRY_RUN",
     "APPLY_MOCK",
+})
+# Local compute-bound worker kinds: document rendering, extraction and
+# comparison plus local-model evaluation. Browser-backed work has its own
+# policies, and HTTP-only, manual or interactive kinds are never in this class.
+HIGH_CPU_KINDS = frozenset({
+    "PREPARE",
+    "RESUME_EXTRACT_QUEUED",
+    "UPLOADED_RESUME_COMPARE_QUEUED",
+    "AI_EVALUATE_QUEUED",
 })
 BROWSER_DIAGNOSTIC_KIND = "BROWSER_COLLECTION_DIAGNOSTIC"
 
@@ -140,6 +155,29 @@ def should_defer_application_browser(operation, *, at=None, environ=None):
     return (isinstance(operation, Mapping)
             and operation.get("kind") in APPLICATION_BROWSER_KINDS
             and is_application_browser_quiet(at=at, environ=environ))
+
+
+def is_high_cpu_quiet(at=None, environ=None):
+    """Return true in the configured high-CPU window; empty disables, malformed fails closed."""
+    return _is_policy_quiet(
+        HIGH_CPU_CONFIG_ENV,
+        "HIGH_CPU_QUIET_HOURS_CONFIG_INVALID",
+        at=at,
+        environ=environ,
+        allow_empty=True,
+    )
+
+
+def high_cpu_clause():
+    """SQL predicate matching only the declared compute-bound worker kinds."""
+    return m.operations.c.kind.in_(tuple(sorted(HIGH_CPU_KINDS)))
+
+
+def should_defer_high_cpu(operation, *, at=None, environ=None):
+    """Return true when a durable compute-bound operation is inside high-CPU quiet hours."""
+    return (isinstance(operation, Mapping)
+            and operation.get("kind") in HIGH_CPU_KINDS
+            and is_high_cpu_quiet(at=at, environ=environ))
 
 
 def is_scheduled_browser_discovery(operation):

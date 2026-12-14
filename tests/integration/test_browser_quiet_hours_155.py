@@ -20,10 +20,15 @@ from workers.browser_quiet_hours import (
     APPLICATION_BROWSER_CONFIG_ENV,
     CONFIG_ENV,
     DOCUMENT_CONFIG_ENV,
+    HIGH_CPU_CONFIG_ENV,
+    HIGH_CPU_KINDS,
+    high_cpu_clause,
     is_application_browser_quiet,
     is_document_quiet,
+    is_high_cpu_quiet,
     is_quiet,
     quiet_hours_policy,
+    should_defer_high_cpu,
 )
 from workers.dispatch import _pending_operations, enqueue_operation
 from workers.operations import claim
@@ -31,6 +36,10 @@ from tests.integration.test_spine import PROFILE
 
 
 _WINDOW = '{"enabled":true,"time_zone":"UTC","start_local":"22:00","end_local":"07:00"}'
+_CHICAGO_WINDOW = (
+    '{"enabled":true,"time_zone":"America/Chicago",'
+    '"start_local":"22:00","end_local":"07:00"}'
+)
 _QUIET_START = datetime(2026, 12, 13, 22, tzinfo=timezone.utc)
 _QUIET_MIDDLE = datetime(2026, 12, 14, 6, 59, tzinfo=timezone.utc)
 _QUIET_END = datetime(2026, 12, 14, 7, tzinfo=timezone.utc)
@@ -671,6 +680,127 @@ class BrowserQuietHours155Tests(unittest.TestCase):
             self.assertEqual(claim(self.store, form_review_id)["id"], form_review_id)
             self.assertEqual(claim(self.store, prepare_id)["id"], prepare_id)
             self.assertEqual(claim(self.store, scheduled_browser_id)["id"], scheduled_browser_id)
+
+    def test_high_cpu_quiet_hours_is_opt_in_and_kind_scoped(self):
+        target_kinds = sorted(HIGH_CPU_KINDS)
+        non_target_queued = [
+            "DISCOVER",
+            "COMPANY_DISCOVER",
+            "COMPANY_SOURCE_REFRESH",
+            "BROWSER_COLLECTION_DIAGNOSTIC",
+            "APPLICATION_DRY_RUN",
+            "APPLICATION_FORM_REVIEW",
+        ]
+        non_target_inline = [
+            "AI_EVALUATE",
+            "RESUME_EXTRACT",
+            "UPLOADED_RESUME_COMPARE",
+            "MANUAL_AUTH",
+        ]
+        target_rows = [{"kind": kind} for kind in target_kinds]
+        non_target_rows = [{"kind": kind} for kind in non_target_queued + non_target_inline]
+
+        # Unset, explicit Compose-style empty, and explicitly disabled keep the
+        # declared kinds eligible; they also do not affect the other policies.
+        for environment in (
+            {},
+            {HIGH_CPU_CONFIG_ENV: ""},
+            {HIGH_CPU_CONFIG_ENV: '{"enabled":false}'},
+        ):
+            with self.subTest(environment=environment), patch.dict(os.environ):
+                os.environ.pop(HIGH_CPU_CONFIG_ENV, None)
+                os.environ.update(environment)
+                with patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+                    self.assertFalse(is_high_cpu_quiet())
+                    for row in target_rows:
+                        self.assertFalse(should_defer_high_cpu(row))
+
+        # Inside the configured window only the declared compute-bound kinds are
+        # deferred; manual, HTTP-only, browser and discovery paths are untouched.
+        for instant in (_QUIET_START, _QUIET_MIDDLE):
+            with patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: _WINDOW}), \
+                    patch("workers.browser_quiet_hours._utc_now", return_value=instant):
+                self.assertTrue(is_high_cpu_quiet())
+                self.assertFalse(is_document_quiet())
+                self.assertFalse(is_quiet())
+                self.assertFalse(is_application_browser_quiet())
+                for row in target_rows:
+                    self.assertTrue(should_defer_high_cpu(row), row["kind"])
+                for row in non_target_rows:
+                    self.assertFalse(should_defer_high_cpu(row), row["kind"])
+
+        # The exclusive end instant resumes work.
+        with patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_END):
+            self.assertFalse(is_high_cpu_quiet())
+            for row in target_rows:
+                self.assertFalse(should_defer_high_cpu(row))
+
+        # The document policy stays independent: enabling it does not enable the
+        # high-CPU class, and enabling high-CPU does not enable the document policy.
+        with patch.dict(os.environ, {DOCUMENT_CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+            self.assertTrue(is_document_quiet())
+            self.assertFalse(is_high_cpu_quiet())
+        with patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+            self.assertTrue(is_high_cpu_quiet())
+            self.assertFalse(is_document_quiet())
+
+        # The SQL clause selects exactly the declared class from persisted rows.
+        queued_ids = {}
+        for kind in target_kinds + non_target_queued:
+            queued_ids[kind] = enqueue_operation(
+                self.store, kind, "fixture", {}, task_key=f"high-cpu-clause-{kind.lower()}",
+            )
+        with self.store.engine.connect() as connection:
+            selected = {
+                row["kind"] for row in connection.execute(
+                    select(m.operations.c.kind).where(high_cpu_clause()),
+                ).mappings()
+            }
+        self.assertEqual(selected, set(target_kinds))
+
+    def test_high_cpu_malformed_opt_in_fails_closed_for_target_kinds_only(self):
+        target_rows = [{"kind": kind} for kind in sorted(HIGH_CPU_KINDS)]
+        safe_rows = [
+            {"kind": kind} for kind in (
+                "DISCOVER",
+                "MANUAL_AUTH",
+                "APPLICATION_FORM_REVIEW",
+                "APPLICATION_DRY_RUN",
+            )
+        ]
+        malformed_inputs = (
+            " ",
+            '{"enabled":true,"time_zone":"Private/Value","start_local":"22:00","end_local":"07:00"}',
+        )
+        for malformed in malformed_inputs:
+            with self.subTest(malformed=malformed), \
+                    patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: malformed}), \
+                    patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+                self.assertTrue(is_high_cpu_quiet())
+                for row in target_rows:
+                    self.assertTrue(should_defer_high_cpu(row), row["kind"])
+                for row in safe_rows:
+                    self.assertFalse(should_defer_high_cpu(row), row["kind"])
+
+    def test_high_cpu_quiet_hours_follows_iana_dst_boundary(self):
+        # America/Chicago springs forward at 2027-03-14 02:00 CST (08:00Z):
+        # 01:59 local jumps to 03:00 local. The 22:00-07:00 window remains
+        # quiet across the skipped hour and ends exactly at 07:00 CDT (12:00Z).
+        instants = (
+            (datetime(2027, 3, 14, 4, 0, tzinfo=timezone.utc), True),    # 22:00 CST start
+            (datetime(2027, 3, 14, 7, 30, tzinfo=timezone.utc), True),    # 01:30 CST
+            (datetime(2027, 3, 14, 8, 30, tzinfo=timezone.utc), True),    # 03:30 CDT
+            (datetime(2027, 3, 14, 11, 59, tzinfo=timezone.utc), True),   # 06:59 CDT
+            (datetime(2027, 3, 14, 12, 0, tzinfo=timezone.utc), False),   # 07:00 CDT end
+            (datetime(2027, 3, 14, 15, 0, tzinfo=timezone.utc), False),   # 10:00 CDT
+        )
+        with patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: _CHICAGO_WINDOW}):
+            for instant, expected in instants:
+                with self.subTest(instant=instant):
+                    self.assertEqual(is_high_cpu_quiet(at=instant), expected)
 
 
 if __name__ == "__main__":
