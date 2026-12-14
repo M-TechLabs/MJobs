@@ -8,9 +8,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import tools.verification.project_ready_queue as queue_module
 
 from tools.verification.project_ready_queue import (
-    KNOWN_PILOT_TOOLING_PATHS, OwnershipRace, SourceError, _active_worker_rows,
+    KNOWN_PILOT_TOOLING_PATHS, MAX_LIVE_CALLS, MAX_LIVE_GITHUB_CALLS,
+    MAX_LIVE_ORCA_CALLS, MAX_ORCA_CALLS_PER_OWNERSHIP_PASS, MAX_ORCA_WORKERS,
+    OwnershipRace, SourceError, _active_worker_rows,
     _field_value, _load_reviewed_ownership, _owners_from_rows, _pilot_path_issue,
     _live_owners_once, _reviewed_ownership_path, _reviewed_task_scope,
     classify_task_scope, evaluate, live_owners, live_snapshot, orca_json,
@@ -202,6 +205,84 @@ class ProjectReadyQueueTests(unittest.TestCase):
                 "scope": {"source": "all"}, "workers": [], "nextCursor": "more"}}):
             with self.assertRaisesRegex(SourceError, "incomplete"):
                 _active_worker_rows()
+
+    def test_two_fresh_passes_cover_maximum_worker_roster_within_derived_budget(self):
+        roster = [{"workspace": "worktree-id::C:/Users/Dylan/orca/workspaces/MJobs/worker",
+                   "dispatchId": f"ctx_{index:012d}", "taskId": f"task_{index:012d}",
+                   "liveness": "live", "terminalState": "active"}
+                  for index in range(MAX_ORCA_WORKERS)]
+        task_specs = {row["taskId"]: {"id": row["taskId"],
+            "spec": "mjobs-delivery read only. Inspect the assigned independent slice.",
+            "task_title": "Read-only bounded review", "status": "dispatched"} for row in roster}
+        roster_reads = 0
+        calls = []
+
+        def fake_run(args, **kwargs):
+            nonlocal roster_reads
+            calls.append(args)
+            command = args[2]
+            if command == "worker-list":
+                roster_reads += 1
+                payload = {"result": {"scope": {"source": "all"}, "workers": roster}}
+            elif command == "worker-show":
+                dispatch_id = args[args.index("--dispatch") + 1]
+                row = next(row for row in roster if row["dispatchId"] == dispatch_id)
+                payload = {"result": {
+                    "dispatch": {"taskId": row["taskId"], "runId": f"run-{row['taskId']}",
+                                 "status": "dispatched"},
+                    "observation": {"status": "live", "exactWorker": True}}}
+            elif command == "task-list":
+                run_id = args[args.index("--run") + 1]
+                task_id = run_id.removeprefix("run-")
+                payload = {"result": {"tasks": [task_specs[task_id]]}}
+            else:
+                self.fail(f"unexpected mocked command: {command}")
+            return subprocess.CompletedProcess(args, 0, json.dumps(payload), "")
+
+        with patch.object(queue_module, "_LIVE_CALLS", 0):
+            with patch.object(queue_module, "_LIVE_DEADLINE", None):
+                with patch("tools.verification.project_ready_queue.subprocess.run", side_effect=fake_run):
+                    self.assertEqual(queue_module._live_owners_once({389}), [])
+                self.assertEqual(roster_reads, 2)
+                self.assertEqual(len(calls), 2 * MAX_ORCA_CALLS_PER_OWNERSHIP_PASS)
+                self.assertEqual(queue_module._LIVE_CALLS, 402)
+        self.assertEqual(MAX_LIVE_CALLS, MAX_LIVE_GITHUB_CALLS + MAX_LIVE_ORCA_CALLS)
+        self.assertEqual(MAX_LIVE_ORCA_CALLS, 3 * 2 * (1 + 2 * MAX_ORCA_WORKERS))
+
+    def test_live_command_budget_is_a_hard_cap(self):
+        with patch.object(queue_module, "_LIVE_CALLS", MAX_LIVE_CALLS):
+            with patch.object(queue_module, "_LIVE_DEADLINE", None):
+                with patch("tools.verification.project_ready_queue.subprocess.run") as run:
+                    with self.assertRaisesRegex(SourceError, f"{MAX_LIVE_CALLS}-command safety bound"):
+                        queue_module._live_run(["unused"], 1)
+                    run.assert_not_called()
+
+    def test_oversize_and_candidate_changed_rosters_fail_closed(self):
+        roster = [{"workspace": "worktree-id::C:/Users/Dylan/orca/workspaces/MJobs/worker",
+                   "dispatchId": f"ctx_{index:012d}", "taskId": f"task_{index:012d}",
+                   "liveness": "live", "terminalState": "active"}
+                  for index in range(MAX_ORCA_WORKERS)]
+        with patch("tools.verification.project_ready_queue.orca_json", return_value={"result": {
+                "scope": {"source": "all"}, "workers": roster, "nextCursor": "more"}}) as read:
+            with self.assertRaisesRegex(SourceError, "exceeds its 100-worker bound"):
+                _active_worker_rows()
+        read.assert_called_once()
+
+        candidate_owner = {"workspace": "worktree-id::C:/Users/Dylan/orca/workspaces/MJobs/worker",
+            "dispatchId": "ctx_candidate", "taskId": "task_candidate",
+            "liveness": "live", "terminalState": "active"}
+        show = {"result": {"dispatch": {"taskId": "task_candidate", "runId": "run-candidate",
+                                           "status": "dispatched"},
+                           "observation": {"status": "live", "exactWorker": True}}}
+        tasks = {"result": {"tasks": [{"id": "task_candidate", "spec": "Owned issue: #389",
+            "task_title": "Candidate writer", "status": "dispatched"}]}}
+        with patch("tools.verification.project_ready_queue._active_worker_rows",
+                   side_effect=[[], [candidate_owner]]) as inventories:
+            with patch("tools.verification.project_ready_queue.orca_json",
+                       side_effect=lambda *args: show if args[0] == "worker-show" else tasks):
+                with self.assertRaisesRegex(OwnershipRace, "appeared during the ownership scan"):
+                    queue_module._live_owners_once({389})
+        self.assertEqual(inventories.call_count, 2)
 
     def test_contract_validates_exact_no_product_pilot_scope(self):
         spec = ("Implement Project #1 Ready-queue pilot. Own only root AGENTS.md, the repo-local "

@@ -22,7 +22,21 @@ MAX_AGE_SECONDS = 600
 MAX_ORCA_WORKERS = 100
 MAX_READY_TO_INSPECT = 25
 MAX_NATIVE_ISSUE_GRAPH = 100
-MAX_LIVE_CALLS = 250
+MAX_OWNERSHIP_RETRIES = 2
+MAX_OWNERSHIP_PASSES_PER_ATTEMPT = 2
+# Each GitHub helper invocation paginates internally. At the supported caps,
+# live_snapshot needs four fixed reads (Project, fields, items, open PRs), at
+# most one parent-field read per inspected Ready card, two issue reads per
+# reachable graph node (initial details plus a closed-prerequisite refresh),
+# two graph-edge reads per node, and one timeline read per Ready card.
+MAX_LIVE_GITHUB_CALLS = (4 + MAX_READY_TO_INSPECT + 2 * MAX_NATIVE_ISSUE_GRAPH
+                         + 2 * MAX_NATIVE_ISSUE_GRAPH + MAX_READY_TO_INSPECT)
+# A complete ownership pass costs one roster read plus, in the worst case,
+# one worker-show and one task-list for every worker (all distinct Runs).
+MAX_ORCA_CALLS_PER_OWNERSHIP_PASS = 1 + 2 * MAX_ORCA_WORKERS
+MAX_LIVE_ORCA_CALLS = (MAX_OWNERSHIP_RETRIES + 1) * MAX_OWNERSHIP_PASSES_PER_ATTEMPT * MAX_ORCA_CALLS_PER_OWNERSHIP_PASS
+# Hard process-command ceiling derived from all supported live-source bounds.
+MAX_LIVE_CALLS = MAX_LIVE_GITHUB_CALLS + MAX_LIVE_ORCA_CALLS
 MAX_REVIEWED_OWNERSHIP_BYTES = 64 * 1024
 MAX_REVIEWED_OWNERSHIP_TTL_SECONDS = 600
 PRIORITY_ORDER = {f"P{i}": i for i in range(7)}
@@ -291,7 +305,7 @@ def _live_run(argv: list[str], timeout: int, *, env: dict[str, str] | None = Non
     global _LIVE_CALLS
     _LIVE_CALLS += 1
     if _LIVE_CALLS > MAX_LIVE_CALLS:
-        raise SourceError("live source exceeded the 250-call safety bound")
+        raise SourceError(f"live source exceeded the {MAX_LIVE_CALLS}-command safety bound")
     if _LIVE_DEADLINE is not None:
         remaining = _LIVE_DEADLINE - time.monotonic()
         if remaining <= 0:
@@ -659,8 +673,10 @@ def _scope_candidate_claims(scope: dict[str, Any], candidate_numbers: set[int]) 
 
 
 def _owners_from_rows(rows: list[dict[str, Any]], candidate_numbers: set[int],
-                      reviewed_ownership_file: str | None = None) -> list[dict[str, Any]]:
+                      reviewed_ownership_file: str | None = None,
+                      task_cache: dict[str, list[dict[str, Any]]] | None = None) -> list[dict[str, Any]]:
     owners: list[dict[str, Any]] = []
+    task_cache = task_cache if task_cache is not None else {}
     mjobs_rows = [row for row in rows if _is_mjobs_workspace(row)]
     reviewed = _load_reviewed_ownership(reviewed_ownership_file)
     live_pairs = {(str(row.get("dispatchId") or ""), str(row.get("taskId") or ""))
@@ -676,8 +692,10 @@ def _owners_from_rows(rows: list[dict[str, Any]], candidate_numbers: set[int],
         run_id = dispatch.get("runId")
         if not run_id or dispatch.get("taskId") != task_id:
             raise SourceError(f"Orca active worker {dispatch_id} has no exact task binding")
-        tasks_payload = orca_json("task-list", "--run", str(run_id), "--full")
-        tasks = ((tasks_payload.get("result") or {}).get("tasks") or [])
+        if str(run_id) not in task_cache:
+            tasks_payload = orca_json("task-list", "--run", str(run_id), "--full")
+            task_cache[str(run_id)] = ((tasks_payload.get("result") or {}).get("tasks") or [])
+        tasks = task_cache[str(run_id)]
         task = next((candidate for candidate in tasks if candidate.get("id") == task_id), None)
         if not isinstance(task, dict) or not isinstance(task.get("spec"), str):
             raise SourceError(f"Orca task contract missing for active dispatch {dispatch_id}/{task_id}")
@@ -739,8 +757,10 @@ def _owners_from_rows(rows: list[dict[str, Any]], candidate_numbers: set[int],
 
 def _live_owners_once(candidate_numbers: set[int],
                       reviewed_ownership_file: str | None = None) -> list[dict[str, Any]]:
-    first = _owners_from_rows(_active_worker_rows(), candidate_numbers, reviewed_ownership_file)
-    second = _owners_from_rows(_active_worker_rows(), candidate_numbers, reviewed_ownership_file)
+    # Cache task-list only within a single roster pass; each pass gets fresh
+    # task specs and worker evidence, preserving mutable-fact revalidation.
+    first = _owners_from_rows(_active_worker_rows(), candidate_numbers, reviewed_ownership_file, {})
+    second = _owners_from_rows(_active_worker_rows(), candidate_numbers, reviewed_ownership_file, {})
     first_map = {owner["dispatch_id"]: set(owner["issue_numbers"]) for owner in first}
     second_map = {owner["dispatch_id"]: set(owner["issue_numbers"]) for owner in second}
     reconcile_owner_inventory(first_map, second_map, candidate_numbers)
@@ -750,12 +770,12 @@ def _live_owners_once(candidate_numbers: set[int],
 def live_owners(candidate_numbers: set[int], reviewed_ownership_file: str | None = None) -> list[dict[str, Any]]:
     """Read/reconcile active owners with two bounded retries for fleet churn."""
     last_race = "Orca ownership inventory changed during the scan"
-    for attempt in range(3):
+    for attempt in range(MAX_OWNERSHIP_RETRIES + 1):
         try:
             return _live_owners_once(candidate_numbers, reviewed_ownership_file)
         except OwnershipRace as exc:
             last_race = str(exc)
-            if attempt == 2:
+            if attempt == MAX_OWNERSHIP_RETRIES:
                 break
     raise SourceError("unstable Orca ownership after two retries: " + last_race)
 
