@@ -97,7 +97,7 @@ class CompanySourceVerify82BrowserTests(unittest.TestCase):
                     discovered_automatically=True, confidence=0.45,
                 )
                 with store.engine.begin() as connection:
-                    record_company_source_enrolled(connection, PROFILE_ID, company_id)
+                    record_company_source_enrolled(connection, PROFILE_ID, company_id, source["id"])
                 record_company_domain(
                     store, company_id, SOURCE_HOST, "VERIFIED_EXISTING_DOMAIN",
                     ["Synthetic browser verification authority"],
@@ -153,16 +153,9 @@ class CompanySourceVerify82BrowserTests(unittest.TestCase):
                 )
                 verify_route = "/company-sources/{source_id}/verify"
                 status_route = "/profiles/{profile_id}/company-sources/{source_id}/verifications/{request_id}"
-                if not any(getattr(route, "path", None) == verify_route for route in app.router.routes):
-                    self.skipTest(
-                        "API Verify route is absent; integrate contract commit "
-                        "d943038054bbbee25dbf13c024ae7118342cae73 first"
-                    )
-                if not any(getattr(route, "path", None) == status_route for route in app.router.routes):
-                    self.skipTest(
-                        "API Verify readback route is absent; integrate contract commit "
-                        "d943038054bbbee25dbf13c024ae7118342cae73 first"
-                    )
+                api_paths = {getattr(route, "path", None) for route in app.router.routes}
+                self.assertIn(verify_route, api_paths)
+                self.assertIn(status_route, api_paths)
 
                 sock = bound_browser_socket()
                 origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
@@ -221,6 +214,7 @@ class CompanySourceVerify82BrowserTests(unittest.TestCase):
 
                         page.on("request", track_request)
                         page.goto(origin, wait_until="domcontentloaded")
+                        page.locator("#active-profile").select_option(PROFILE_ID)
                         page.get_by_role("button", name="Sources", exact=True).click()
                         card = page.locator(f'.company-source-card[data-source-id="{source["id"]}"]')
                         expect(card).to_be_visible()
@@ -352,6 +346,8 @@ class CompanySourceVerify82BrowserTests(unittest.TestCase):
                             and "/verifications/" in urlsplit(response.url).path
                         ) as reload_readback:
                             page.reload(wait_until="domcontentloaded")
+                            expect(page.locator("#active-profile")).to_have_value(PROFILE_ID)
+                            page.get_by_role("button", name="Sources", exact=True).click()
                         reloaded = reload_readback.value.json()
                         self.assertEqual(reloaded, {
                             "profile_id": PROFILE_ID, "source_id": source["id"],
