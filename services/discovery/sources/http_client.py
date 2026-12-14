@@ -226,18 +226,24 @@ class SourceHttpClient:
 
     def get_bytes(self, url, *, params=None, poll_interval=CANCELLATION_POLL_INTERVAL,
                   content_type=None, absolute_deadline=None,
-                  redirect_error_code="SOURCE_REDIRECT_BLOCKED"):
+                  redirect_error_code="SOURCE_REDIRECT_BLOCKED",
+                  response_chunk_size=None):
         """Return bounded raw response bytes using the same request policy as JSON."""
         if redirect_error_code not in {"SOURCE_REDIRECT_BLOCKED", "SOURCE_UNAVAILABLE"}:
             raise ValueError("SOURCE_INVALID_REDIRECT_ERROR_CODE")
+        if response_chunk_size is not None and (type(response_chunk_size) is not int
+                                                 or response_chunk_size <= 0):
+            raise ValueError("SOURCE_INVALID_RESPONSE_CHUNK_SIZE")
         return self._request("GET", url, params=params, poll_interval=poll_interval,
                              content_type=content_type, decode_json=False,
                              absolute_deadline=absolute_deadline,
-                             redirect_error_code=redirect_error_code)
+                             redirect_error_code=redirect_error_code,
+                             response_chunk_size=response_chunk_size)
 
     def _request(self, method, url, *, params, poll_interval, content_type=None,
                  decode_json, parse_constant=None, parse_float=None,
-                 absolute_deadline=None, redirect_error_code="SOURCE_REDIRECT_BLOCKED"):
+                 absolute_deadline=None, redirect_error_code="SOURCE_REDIRECT_BLOCKED",
+                 response_chunk_size=None):
         if self.is_closed:
             raise SourceError("SOURCE_HTTP_CLIENT_CLOSED")
         self.check()
@@ -350,7 +356,7 @@ class SourceHttpClient:
 
                         # Check between every fragment: a slow-drip body must not
                         # postpone cancellation or the absolute body deadline.
-                        for chunk in response.iter_bytes(chunk_size=None):
+                        for chunk in response.iter_bytes(chunk_size=response_chunk_size):
                             enforce_body_deadline()
                             request_check()
                             enforce_body_deadline()

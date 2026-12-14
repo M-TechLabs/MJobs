@@ -3145,9 +3145,10 @@
         "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json",
         "docs/evidence/2026-12-14-protected-match-source-review-receipts.json",
         "docs/evidence/2026-12-14-mj-req-234-wwr-shared-http.json",
-        "docs/evidence/2026-12-14-mj-req-234-source-http-pooling.json"
+        "docs/evidence/2026-12-14-mj-req-234-source-http-pooling.json",
+        "docs/evidence/2026-12-14-mj-req-234-remoteok-shared-client.json"
       ],
-      "note": "We Work Remotely now uses the shared bounded response path for its fixed RSS feed. The replay checks response size, deadlines, per-fragment cancellation, retry classification, redirects, XML safety and unchanged collector audit. Broader adapter, pooling and cache acceptance remains partial.\n\nOrdinary YubHub detail reads reuse a bounded, operation-owned connection with cookie isolation and deterministic cleanup. Governed retry and consistent adoption across remaining adapter paths remain scoped separately.",
+      "note": "We Work Remotely now uses the shared bounded response path for its fixed RSS feed. The replay checks response size, deadlines, per-fragment cancellation, retry classification, redirects, XML safety and unchanged collector audit. Broader adapter, pooling and cache acceptance remains partial.\n\nOrdinary YubHub detail reads reuse a bounded, operation-owned connection with cookie isolation and deterministic cleanup. Governed retry and consistent adoption across remaining adapter paths remain scoped separately.\n\nOrdinary RemoteOK source reads now use the shared bounded client and retain existing observable deadlines, pacing, error categories and fresh response semantics. Broader adapter parity remains open.",
       "priority": "P2",
       "area": "performance_learning_history",
       "category": "major-feature"

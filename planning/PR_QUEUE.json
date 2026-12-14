@@ -3416,6 +3416,15 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-234-source-http-pooling.json"
           ]
+        },
+        {
+          "issue_number": 235,
+          "requirement_id": "MJ-REQ-234",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "Ordinary RemoteOK source reads now use the shared bounded client and retain existing observable deadlines, pacing, error categories and fresh response semantics. Broader adapter parity remains open.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-234-remoteok-shared-client.json"
+          ]
         }
       ]
     },

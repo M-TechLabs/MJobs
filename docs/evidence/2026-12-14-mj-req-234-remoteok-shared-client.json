@@ -1,0 +1,93 @@
+{
+  "requirement_id": "MJ-REQ-234",
+  "github_issue": 235,
+  "status": "PARTIAL",
+  "scope": "Migrate ordinary RemoteOK reads to the bounded shared source HTTP client, preserving existing data freshness, pacing and stable public failure behavior.",
+  "tested": {
+    "protected_base": "6702fb2b8bb07977df59f057ee21e36f7b58d4e3",
+    "commit": "7cef782a39dd441d888fc1d0d3f756345e7f1efa",
+    "tree": "c9ae9edb51bdd6ae2ad7b8960622007097e311a6",
+    "donor": "2ae1fc272c91f7c02d07f36e7070f222767975b8",
+    "source_sha256": {
+      "services/discovery/sources/http_client.py": "92F9ADA669973E610B75F67FAC09A941118BBA34E46FBBC15AEF3FB1A826F956",
+      "services/discovery/sources/remoteok.py": "325F8B3126E4FAD1501247A15D8F880B37B61DD9AB92483039D5E246CC454F44",
+      "tests/integration/test_remoteok.py": "58B19ED101762E5E8C6639A55585E6ED9CFE15E231BFF8D648BA1FDA26E5211D"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Ordinary RemoteOK source collection still issues one anonymous GET, preserves adapter pacing, deadlines, cancellation, redirect refusal, a 65,536-byte stream chunk and a 5 MB response limit."
+    },
+    {
+      "status": "PASS",
+      "scope": "Repeated requests read changed fresh responses, without conditional/cache reuse. Existing shared HTTP and loopback pool contracts remain green. The stored bounded redirect retry delay remains 60 seconds and never triggers an inline second request."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Other active source adapters and production provider variance remain outside this slice."
+    }
+  ],
+  "receipt": {
+    "python_version": "3.12.10",
+    "guard_sha256": "BDA15CA52072E28CEB55F459DBFE3DF98FE7F4AB151E71663E6BA3F608A91B17",
+    "start_utc": "2026-12-14T18:57:09.3657407Z",
+    "finish_utc": "2026-12-14T18:57:27.8776451Z",
+    "cleanup_utc": "2026-12-14T18:57:29.3907348Z",
+    "selectors": [
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_search_contract_and_multi_company_attribution",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_search_reads_fresh_body_without_conditional_headers_or_cache",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_normalize_maps_to_canonical_job_fields",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_search_preserves_remote_region_evidence_and_unknown_locations",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_structured_region_wins_conflicting_description_through_collection_and_filter",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_structured_location_regions_fail_closed_and_gate_profile_filters",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_multistate_residency_uses_remote_regions_in_saved_searches",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_ambiguous_country_codes_do_not_grant_state_eligibility",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_unmarked_all_country_collision_state_pairs_are_unknown",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_capabilities_and_unsupported_features",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_fetch_job_by_id",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_search_filtering_and_limits",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_salary_parsing_variations",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_error_handling_and_health_states",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_registry_integration",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_collect_source_persists_multi_company_jobs",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_malformed_optional_salary_does_not_abort_collection",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_payload_limit_rejected",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_budget_timeout_and_time_limit",
+      "tests/integration/test_remoteok.py::RemoteOKTests::test_cancellation_during_stream_preserves_error_and_source_health",
+      "tests/unit/test_source_http_client.py",
+      "tests/integration/test_source_http_pooling_loopback.py",
+      "tests/integration/test_source_collection_error_categories.py"
+    ],
+    "explicit_live_exclusion": "tests/integration/test_remoteok.py::RemoteOKTests::test_live_bounded_search_read_only",
+    "passing_cases": 45,
+    "passing_subtests": 404,
+    "junit": {
+      "name": "python-junit.xml",
+      "sha": "B1CCC62C1A42DBBB5E8723980133769E0F4E4A53980BD7FE3BE80CD501950E2A",
+      "cases": 45,
+      "tests": 449,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "failed": []
+    },
+    "scoped_non_loopback_attempts": 0,
+    "remaining_owned_runners": 0,
+    "previous_failed_junit_sha256": "2119EE334D0491F0D0E43798CACE1F23CBDADA8EC1E4BB32B4C3989C7B87A0BB",
+    "prior_guarded_junit_sha256": "0DB23073465E0AFD749355E90615E5FD443EAF98E5ED8F1543460235D44291D8",
+    "prior_same_tree_junit_sha256": "BEA01438D5BB58F2AAE9AAACFED7F6D8FE5D4A7116ED58DC19A510D4BB8DB400",
+    "provenance": "Strict commit provenance passes on the normal reconstructed source commit. Its complete executable tree matches the independently reviewed replay."
+  },
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "adapter_contract_gap",
+    "reviewed_commit": "7cef782a39dd441d888fc1d0d3f756345e7f1efa",
+    "reviewed_tree": "c9ae9edb51bdd6ae2ad7b8960622007097e311a6",
+    "result": "Scoped GO for exact source equivalence and controlled RemoteOK and shared HTTP receipts."
+  },
+  "limits": [
+    "Controlled source fixtures and local HTTP loopback only. The live provider selector was explicitly excluded."
+  ],
+  "recorded_at_utc": "2026-12-14T18:58:20Z"
+}

@@ -104,6 +104,34 @@ class RemoteOKTests(unittest.TestCase):
 
         self.assertIsNone(batch.source_company)
         self.assertEqual(adapter.health(), "HEALTHY")
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(self.requests[0].headers["user-agent"], "MJobs-Discovery/1.0")
+        self.assertEqual(self.requests[0].headers["accept"], "application/json")
+
+    def test_search_reads_fresh_body_without_conditional_headers_or_cache(self):
+        payloads = (
+            [{"id": "fresh-1", "position": "First Read", "company": "Fresh Co"}],
+            [{"id": "fresh-2", "position": "Second Read", "company": "Fresh Co"}],
+        )
+
+        def changing_transport(request):
+            self.requests.append(request)
+            self.assertEqual(request.method, "GET")
+            self.assertEqual(request.url, httpx.URL("https://remoteok.com/api"))
+            self.assertEqual(request.headers["user-agent"], "MJobs-Discovery/1.0")
+            self.assertEqual(request.headers["accept"], "application/json")
+            self.assertIsNone(request.headers.get("if-none-match"))
+            self.assertIsNone(request.headers.get("if-modified-since"))
+            self.assertIsNone(request.headers.get("cache-control"))
+            return httpx.Response(200, json=payloads[len(self.requests) - 1])
+
+        adapter = RemoteOK(transport=httpx.MockTransport(changing_transport))
+        first = adapter.search()
+        second = adapter.search()
+
+        self.assertEqual([item.raw["id"] for item in first.items], ["fresh-1"])
+        self.assertEqual([item.raw["id"] for item in second.items], ["fresh-2"])
+        self.assertEqual(len(self.requests), 2)
 
     def test_normalize_maps_to_canonical_job_fields(self):
         adapter = RemoteOK()
@@ -520,6 +548,8 @@ class RemoteOKTests(unittest.TestCase):
 
     def test_error_handling_and_health_states(self):
         def error_transport(request):
+            if "tag=redirect" in str(request.url):
+                return httpx.Response(302, headers={"location": "https://remoteok.com/api"})
             if "tag=status-500" in str(request.url):
                 return httpx.Response(500, text="Server Error")
             if "tag=status-429" in str(request.url):
@@ -532,6 +562,14 @@ class RemoteOKTests(unittest.TestCase):
 
         # 500 error
         adapter = RemoteOK(transport=httpx.MockTransport(error_transport))
+        with self.assertRaises(SourceError) as cm:
+            adapter.search(tag="redirect")
+        self.assertEqual(cm.exception.code, "SOURCE_REDIRECT_BLOCKED")
+        self.assertEqual(cm.exception.retry_seconds, 60)
+        self.assertIsNone(cm.exception.__cause__)
+        self.assertIsNone(cm.exception.__context__)
+        self.assertEqual(adapter.health(), "SOURCE_REDIRECT_BLOCKED")
+
         with self.assertRaises(SourceError) as cm:
             adapter.search(tag="status-500")
         self.assertEqual(cm.exception.code, "SOURCE_SERVER_ERROR")

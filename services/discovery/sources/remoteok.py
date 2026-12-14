@@ -12,12 +12,9 @@ import time
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
-import httpx
-
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.locale import REMOTEOK_LOCALE
-from services.discovery.sources.retry_after import retry_after_seconds
-from services.discovery.sources.http_transport import SourceTransport
+from services.discovery.sources.http_client import SourceHttpClient
 from services.discovery.sources.structured_text import structured_text
 
 from services.discovery.sources.contract import (
@@ -186,137 +183,50 @@ class RemoteOK:
         if self.transport is None:
             self._wait_for_rate_limit()
 
-        remaining_budget = getattr(self.check, "remaining_seconds", None)
-        request_timeout = float(self.request_timeout)
-        if callable(remaining_budget):
-            request_timeout = min(request_timeout, remaining_budget())
-
-        with httpx.Client(transport=self.transport if self.transport is not None else SourceTransport(self.check), timeout=request_timeout,
-                          follow_redirects=False, trust_env=False,
-                          headers={"User-Agent": "MJobs-Discovery/1.0", "Accept": "application/json"}) as client:
-            stop_watcher = threading.Event()
-            cancellation_errors = []
-            active_response = []
-
-            def interrupt_request():
-                if active_response:
-                    try:
-                        active_response[0].close()
-                    except Exception:
-                        pass
-                try:
-                    client.close()
-                except Exception:
-                    pass
-
-            def watch_cancellation():
-                while not stop_watcher.wait(CANCELLATION_POLL_INTERVAL):
-                    try:
-                        self.check()
-                    except BaseException as error:
-                        cancellation_errors.append(error)
-                        interrupt_request()
-                        return
-
-            watcher = threading.Thread(target=watch_cancellation,
-                                       name="mjobs-remoteok-cancellation", daemon=True)
-            watcher.start()
-            try:
-                try:
-                    with client.stream("GET", API_URL, params=params) as response:
-                        active_response.append(response)
-                        if response.is_redirect:
-                            with self._status_lock:
-                                self.status = "SOURCE_REDIRECT_BLOCKED"
-                                self._request_failed = True
-                            raise SourceError("SOURCE_REDIRECT_BLOCKED")
-
-                        if response.status_code == 429:
-                            retry_after = retry_after_seconds(response.headers.get("retry-after"))
-                            with self._status_lock:
-                                self.status = "SOURCE_RATE_LIMITED"
-                                self._request_failed = True
-                            raise SourceError("SOURCE_RATE_LIMITED", retry_seconds=retry_after)
-
-                        if response.status_code >= 500:
-                            with self._status_lock:
-                                self.status = "SOURCE_SERVER_ERROR"
-                                self._request_failed = True
-                            raise SourceError("SOURCE_SERVER_ERROR", retry_seconds=retry_after_seconds(
-                                response.headers.get("retry-after"), default=300, minimum=300))
-
-                        if response.status_code != 200:
-                            with self._status_lock:
-                                self.status = "SOURCE_UNAVAILABLE"
-                                self._request_failed = True
-                            raise SourceError("SOURCE_UNAVAILABLE", retry_seconds=300)
-
-                        content = bytearray()
-                        body_budget = max(5, min(120, self.request_timeout * 2))
-                        if callable(remaining_budget):
-                            body_budget = min(body_budget, remaining_budget())
-                        deadline = time.monotonic() + body_budget
-                        for chunk in response.iter_bytes(chunk_size=65536):
-                            self.check()
-                            content.extend(chunk)
-                            if len(content) > 5_000_000:
-                                with self._status_lock:
-                                    self.status = "SOURCE_PAYLOAD_LIMIT"
-                                    self._request_failed = True
-                                raise SourceError("SOURCE_PAYLOAD_LIMIT")
-                            if time.monotonic() > deadline:
-                                with self._status_lock:
-                                    self.status = "SOURCE_TIME_LIMIT"
-                                    self._request_failed = True
-                                raise SourceError("SOURCE_TIME_LIMIT")
-                        self.check()
-                        if cancellation_errors:
-                            raise cancellation_errors[0]
-                        try:
-                            payload = json.loads(content)
-                        except Exception as exc:
-                            with self._status_lock:
-                                self.status = "SOURCE_PAYLOAD_INVALID"
-                                self._request_failed = True
-                            raise SourceError("SOURCE_PAYLOAD_INVALID") from exc
-                except httpx.TimeoutException as exc:
-                    if cancellation_errors:
-                        raise cancellation_errors[0]
-                    with self._status_lock:
-                        self.status = "SOURCE_TIMEOUT"
-                        self._request_failed = True
-                    raise SourceError("SOURCE_TIMEOUT", retry_seconds=120) from exc
-                except httpx.HTTPError as exc:
-                    if cancellation_errors:
-                        raise cancellation_errors[0]
-                    with self._status_lock:
-                        self.status = "SOURCE_NETWORK_ERROR"
-                        self._request_failed = True
-                    raise SourceError("SOURCE_NETWORK_ERROR", retry_seconds=120) from exc
-            except BaseException:
-                if cancellation_errors:
-                    raise cancellation_errors[0]
-                raise
-            finally:
-                stop_watcher.set()
-                if watcher.is_alive():
-                    watcher.join(timeout=1)
-
-            if cancellation_errors:
-                raise cancellation_errors[0]
-            self.check()
-
-            if not isinstance(payload, list):
-                with self._status_lock:
-                    self.status = "SOURCE_PAYLOAD_INVALID"
-                    self._request_failed = True
-                raise SourceError("SOURCE_PAYLOAD_INVALID")
-
+        redirect_blocked = False
+        try:
+            with SourceHttpClient(
+                    check=self.check, transport=self.transport,
+                    request_timeout=self.request_timeout, rate_limit=self.rate_limit,
+                    user_agent="MJobs-Discovery/1.0", accept="application/json",
+                    max_body_bytes=5_000_000, watcher_name="mjobs-remoteok-cancellation",
+                    log_label="remoteok", admit_rate_limit=False) as client:
+                content = client.get_bytes(
+                    API_URL, params=params, response_chunk_size=65536)
+        except SourceError as error:
             with self._status_lock:
-                if not self._request_failed:
-                    self.status = "HEALTHY"
+                self.status = error.code
+                self._request_failed = True
+            if error.code == "SOURCE_REDIRECT_BLOCKED":
+                # Translate after leaving the handler to preserve the adapter's
+                # original default retry metadata and no-provider-context contract.
+                redirect_blocked = True
+            else:
+                raise
 
-            return payload
+        if redirect_blocked:
+            raise SourceError("SOURCE_REDIRECT_BLOCKED")
+
+        self.check()
+        try:
+            payload = json.loads(content)
+        except Exception as exc:
+            with self._status_lock:
+                self.status = "SOURCE_PAYLOAD_INVALID"
+                self._request_failed = True
+            raise SourceError("SOURCE_PAYLOAD_INVALID") from exc
+
+        if not isinstance(payload, list):
+            with self._status_lock:
+                self.status = "SOURCE_PAYLOAD_INVALID"
+                self._request_failed = True
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+
+        with self._status_lock:
+            if not self._request_failed:
+                self.status = "HEALTHY"
+
+        return payload
 
     def search(self, tag=None, search_term=None, limit=None):
         self._reset_request_status()
