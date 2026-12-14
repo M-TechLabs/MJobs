@@ -27,8 +27,8 @@ class ApplicationAuditSubjectHistoryTests(unittest.TestCase):
             'APPLICATION_STATUS_REPORTED', 'APPLICATION_NOTE_ADDED'}]
 
     def record_events(self):
-        record_mock_application_submitted(self.store, self.application_id)
         self.store.transition(self.application_id, ['PREPARED'], 'SUBMITTING', 'SUBMIT')
+        record_mock_application_submitted(self.store, self.application_id)
         self.store.transition(self.application_id, ['SUBMITTING'], 'CONFIRMED',
                               'VERIFY_CONFIRMATION',
                               confirmation={'receipt': 'synthetic-mock-confirmation'})
