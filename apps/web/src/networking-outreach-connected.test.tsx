@@ -8,9 +8,9 @@ import {networkingDraftPath, type NetworkingOutreachDraft} from './networking-ou
 
 const draft: NetworkingOutreachDraft = {
   schema_version: 1, draft_id: 'draft-1', draft_version: 1, profile_id: 'profile-a',
-  profile_version: 'profile-v1', job_id: 'job-a', job_fingerprint: 'job-hash',
+  profile_version: 'profile-v1', job_id: 'job-a', job_fingerprint: 'a'.repeat(64),
   created_at: '2026-12-14T12:00:00Z', selected_fact_ids: ['fact-1'],
-  source_refs: ['career_fact:fact-1', 'canonical_job:job-a:job-hash'],
+  source_refs: ['canonical_job:job-a:' + 'a'.repeat(64), 'career_fact:fact-1'],
   contact_role_suggestions: ['Recruiter', 'Talent acquisition partner', 'Hiring manager'],
   subject: 'Interest in Engineer at Example Co', body: 'Grounded message', draft_only: true, sent: false,
 };
@@ -25,13 +25,14 @@ function deferred<T>() {
 function scopedResponse(url: string) {
   const profile = url.match(/^\/profiles\/([^/]+)\/networking-outreach-facts$/)?.[1];
   const history = url.match(/^\/profiles\/([^/]+)\/jobs\/([^/]+)\/networking-outreach-drafts$/);
-  if (profile) return new Response(JSON.stringify({profile_id: profile, facts: [
+  if (profile) return new Response(JSON.stringify({profile_id: profile, profile_version: 'profile-v1', facts: [
     {fact_id: `fact-${profile}`, text: `Verified fact ${profile}`, source: 'reviewed resume'},
   ]}), {status: 200});
   if (history) {
     const [_, profileId, jobId] = history;
     const rows = profileId === 'profile-a' && jobId === 'job-a' ? [draft] : [];
-    return new Response(JSON.stringify({schema_version: 1, profile_id: profileId, job_id: jobId, drafts: rows}), {status: 200});
+    return new Response(JSON.stringify({schema_version: 1, profile_id: profileId, job_id: jobId,
+      profile_version: 'profile-v1', job_fingerprint: 'a'.repeat(64), drafts: rows}), {status: 200});
   }
   return new Response('{}', {status: 404});
 }
@@ -57,12 +58,13 @@ describe('networking outreach client', () => {
     const calls: Array<{url: string; init?: RequestInit}> = [];
     const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input); calls.push({url, init});
-      if (url === '/profiles/profile-a/networking-outreach-facts') return new Response(JSON.stringify({profile_id: 'profile-a', facts: [
+      if (url === '/profiles/profile-a/networking-outreach-facts') return new Response(JSON.stringify({profile_id: 'profile-a', profile_version: 'profile-v1', facts: [
         {fact_id: 'fact-1', text: 'Improved uptime', source: 'reviewed resume'},
       ]}), {status: 200});
       if (url === networkingDraftPath('profile-a', 'job-a') && init?.method === 'POST') return new Response(JSON.stringify(draft), {status: 201});
       if (url.endsWith('/draft-1')) return new Response(JSON.stringify(draft), {status: 200});
-      return new Response(JSON.stringify({schema_version: 1, profile_id: 'profile-a', job_id: 'job-a', drafts: [draft]}), {status: 200});
+      return new Response(JSON.stringify({schema_version: 1, profile_id: 'profile-a', job_id: 'job-a',
+        profile_version: 'profile-v1', job_fingerprint: 'a'.repeat(64), drafts: [draft]}), {status: 200});
     };
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
@@ -73,6 +75,11 @@ describe('networking outreach client', () => {
     await act(async () => { fireEvent.click(checkbox); });
     await act(async () => { fireEvent.click(getByRole(host, 'button', {name: 'Create networking draft'})); });
     await waitFor(() => expect(getByRole(host, 'heading', {name: 'Draft only · Version 1'})).toBeTruthy());
+    const post = calls.find(call => call.init?.method === 'POST')!;
+    const payload = JSON.parse(String(post.init?.body));
+    expect(payload).toMatchObject({selected_fact_ids: ['fact-1'], expected_profile_version: 'profile-v1',
+      expected_job_fingerprint: 'a'.repeat(64)});
+    expect(payload.request_id).toMatch(/^[0-9a-f-]{36}$/i);
     expect(calls.map(call => call.url)).toContain('/profiles/profile-a/jobs/job-a/networking-outreach-drafts/draft-1');
     expect(calls.some(call => call.init?.method === 'POST' && /send|email/i.test(call.url))).toBe(false);
     expect(queryByRole(host, 'button', {name: /send|email/i})).toBeNull();
@@ -170,6 +177,48 @@ describe('networking outreach client', () => {
     });
     await waitFor(() => expect(queryByRole(host, 'alert')).toBeNull());
     expect(queryByText(host, draft.subject)).toBeNull();
+    await act(async () => root.unmount()); host.remove();
+  });
+
+  it('reuses the request identity after an uncertain failure and creates a fresh identity for a new action', async () => {
+    const calls: Array<{url: string; init?: RequestInit}> = [];
+    let posts = 0;
+    const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input); calls.push({url, init});
+      if (url === '/profiles/profile-a/networking-outreach-facts') return new Response(JSON.stringify({
+        profile_id: 'profile-a', profile_version: 'profile-v1', facts: [{fact_id: 'fact-1', text: 'Verified', source: 'resume'}],
+      }), {status: 200});
+      if (url === networkingDraftPath('profile-a', 'job-a') && init?.method === 'POST') {
+        posts += 1;
+        if (posts === 1) throw new Error('synthetic lost response');
+        return new Response(JSON.stringify({...draft, draft_id: `draft-${posts}`, draft_version: posts}), {status: 201});
+      }
+      if (url.endsWith('/draft-2')) return new Response(JSON.stringify({...draft, draft_id: 'draft-2', draft_version: 2}), {status: 200});
+      if (url.endsWith('/draft-3')) return new Response(JSON.stringify({...draft, draft_id: 'draft-3', draft_version: 3}), {status: 200});
+      const rows = posts >= 3 ? [draft, {...draft, draft_id: 'draft-2', draft_version: 2}, {...draft, draft_id: 'draft-3', draft_version: 3}]
+        : posts >= 2 ? [draft, {...draft, draft_id: 'draft-2', draft_version: 2}] : [draft];
+      return new Response(JSON.stringify({schema_version: 1, profile_id: 'profile-a', job_id: 'job-a',
+        profile_version: 'profile-v1', job_fingerprint: 'a'.repeat(64), drafts: rows}), {status: 200});
+    };
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => { root.render(<NetworkingOutreachConnected profileId="profile-a" jobId="job-a"
+      jobTitle="Engineer" companyName="Example Co" fetcher={fetcher}/>); });
+    await waitFor(() => expect(getByRole(host, 'checkbox')).toBeTruthy());
+    await act(async () => { fireEvent.click(getByRole(host, 'checkbox')); });
+    const createButton = () => getByRole(host, 'button', {name: 'Create networking draft'});
+    await act(async () => { fireEvent.click(createButton()); });
+    await waitFor(() => expect(queryByRole(host, 'alert')).toBeTruthy());
+    await act(async () => { fireEvent.click(createButton()); });
+    await waitFor(() => expect(getByRole(host, 'heading', {name: 'Draft only · Version 2'})).toBeTruthy());
+    await act(async () => { fireEvent.click(createButton()); });
+    await waitFor(() => expect(getByRole(host, 'heading', {name: 'Draft only · Version 3'})).toBeTruthy());
+    const posted = calls.filter(call => call.init?.method === 'POST').map(call => JSON.parse(String(call.init?.body)));
+    expect(posted).toHaveLength(3);
+    expect(posted[0].request_id).toBe(posted[1].request_id);
+    expect(posted[2].request_id).not.toBe(posted[1].request_id);
+    expect(posted.every(value => value.expected_profile_version === 'profile-v1'
+      && value.expected_job_fingerprint === 'a'.repeat(64))).toBe(true);
     await act(async () => root.unmount()); host.remove();
   });
 });

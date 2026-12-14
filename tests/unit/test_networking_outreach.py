@@ -9,6 +9,7 @@ from services.career_profile.networking_outreach import (
     get_networking_outreach_draft,
     list_networking_outreach_facts,
     list_networking_outreach_drafts,
+    _job_fingerprint,
 )
 
 
@@ -43,11 +44,24 @@ class Store:
 class Repository:
     def __init__(self):
         self.rows = []
+        self.requests = {}
 
-    def create_version(self, content):
+    def create_version(self, content, *, request_id):
+        scope = (content["profile_id"], content["job_id"], request_id)
+        prior = self.requests.get(scope)
+        semantic = {key: value for key, value in content.items() if key != "created_at"}
+        if prior:
+            old = {key: value for key, value in prior.items() if key not in {"created_at", "draft_id", "draft_version"}}
+            if semantic != old:
+                error = ValueError("conflict")
+                error.code = "IDEMPOTENCY_CONFLICT"
+                raise error
+            return deepcopy(prior)
+        version = 1 + sum(row["profile_id"] == content["profile_id"] and row["job_id"] == content["job_id"] for row in self.rows)
         row = {**deepcopy(content), "draft_id": f"draft-{len(self.rows) + 1}",
-               "draft_version": len(self.rows) + 1}
+               "draft_version": version}
         self.rows.append(row)
+        self.requests[scope] = deepcopy(row)
         return deepcopy(row)
 
     def list_versions(self, profile_id, job_id):
@@ -70,10 +84,16 @@ class NetworkingOutreachTests(unittest.TestCase):
             "required_qualifications": [], "preferred_qualifications": [], "skills": [],
         }
 
-    def create(self, fact_ids=("fact-1",)):
-        with patch("services.career_profile.networking_outreach._job", return_value=self.job):
+    def create(self, fact_ids=("fact-1",), *, request_id=None, job=None,
+               expected_profile_version="profile-v1"):
+        from services.career_profile.networking_outreach import _job_fingerprint
+        job = job or self.job
+        with patch("services.career_profile.networking_outreach._job", return_value=job):
             return create_networking_outreach_draft(
-                self.store, self.repository, "profile-1", "job-1", list(fact_ids))
+                self.store, self.repository, "profile-1", "job-1", list(fact_ids),
+                request_id=request_id or f"request-{len(self.repository.rows) + 1}",
+                expected_profile_version=expected_profile_version,
+                expected_job_fingerprint=_job_fingerprint(job))
 
     def test_creates_grounded_draft_only_content_with_generic_contact_roles(self):
         draft = self.create()
@@ -92,7 +112,9 @@ class NetworkingOutreachTests(unittest.TestCase):
         with patch.object(self.store, "profile", return_value=profile), patch(
                 "services.career_profile.networking_outreach._job", return_value=self.job):
             draft = create_networking_outreach_draft(
-                self.store, self.repository, "profile-1", "job-1", ["fact-1"])
+                self.store, self.repository, "profile-1", "job-1", ["fact-1"], request_id="scrub",
+                expected_profile_version="profile-v1",
+                expected_job_fingerprint=_job_fingerprint(self.job))
         for unsafe in ("alice@example.test", "555-555-1212", "secret.example", "@alice"):
             self.assertNotIn(unsafe, draft["body"])
         self.assertIn("[redacted]", draft["body"])
@@ -103,7 +125,9 @@ class NetworkingOutreachTests(unittest.TestCase):
         with patch.object(self.store, "profile", return_value=profile), patch(
                 "services.career_profile.networking_outreach._job", return_value=self.job):
             with self.assertRaisesRegex(NetworkingOutreachError, "verified"):
-                create_networking_outreach_draft(self.store, self.repository, "profile-1", "job-1", ["fact-1"])
+                create_networking_outreach_draft(self.store, self.repository, "profile-1", "job-1", ["fact-1"],
+                    request_id="unverified", expected_profile_version="profile-v1",
+                    expected_job_fingerprint=_job_fingerprint(self.job))
         with self.assertRaises(NetworkingOutreachError):
             self.create(())
         with self.assertRaises(NetworkingOutreachError):
@@ -120,6 +144,24 @@ class NetworkingOutreachTests(unittest.TestCase):
         self.assertIsNone(get_networking_outreach_draft(
             self.store, self.repository, "profile-2", "job-1", first["draft_id"]))
         self.assertEqual(first["body"], self.repository.rows[0]["body"])
+
+    def test_same_intent_replays_and_conflicting_or_stale_scope_fails_closed(self):
+        first = self.create(request_id="stable-intent")
+        self.assertEqual(self.create(request_id="stable-intent"), first)
+        changed_job = {**self.job, "title": "Different displayed job"}
+        with self.assertRaises(NetworkingOutreachError) as caught:
+            self.create(request_id="stable-intent", job=changed_job)
+        self.assertEqual(caught.exception.code, "IDEMPOTENCY_CONFLICT")
+        self.assertEqual(len(self.repository.rows), 1)
+        with self.assertRaises(NetworkingOutreachError) as caught:
+            self.create(request_id="stale-intent", expected_profile_version="old-profile")
+        self.assertEqual(caught.exception.code, "STALE_CONTEXT")
+        self.assertEqual(len(self.repository.rows), 1)
+
+    def test_repository_reads_remain_confined_to_exact_profile_job_scope(self):
+        created = self.create(request_id="scope-control")
+        self.assertIsNone(self.repository.get_version("profile-2", "job-1", created["draft_id"]))
+        self.assertIsNone(self.repository.get_version("profile-1", "job-2", created["draft_id"]))
 
     def test_eligible_fact_list_omits_unapproved_and_duplicate_facts(self):
         profile = self.store.profile("profile-1")
@@ -140,7 +182,9 @@ class NetworkingOutreachTests(unittest.TestCase):
                 self.store.selection = state
                 with self.assertRaises(NetworkingOutreachError) as caught:
                     create_networking_outreach_draft(
-                        self.store, self.repository, "profile-1", "job-1", ["fact-1"])
+                        self.store, self.repository, "profile-1", "job-1", ["fact-1"], request_id=f"{state}",
+                        expected_profile_version="profile-v1",
+                        expected_job_fingerprint=_job_fingerprint(self.job))
                 self.assertEqual(caught.exception.code, code)
                 self.assertEqual(self.repository.rows, [])
         self.store.selection = "current"

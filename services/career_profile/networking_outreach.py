@@ -66,6 +66,26 @@ def _job_fingerprint(job: dict) -> str:
     return identity("networking-outreach-job-v1", projection)
 
 
+def networking_outreach_snapshot(store, repository, profile_id: str, job_id: str) -> dict:
+    """Return current selected scope and exact scoped history for UI intents."""
+    profile = _profile(store, profile_id)
+    job = _job(store, profile_id, profile["version"], job_id)
+    rows = repository.list_versions(profile_id, job_id)
+    return {"schema_version": 1, "profile_id": profile_id, "job_id": job_id,
+            "profile_version": profile["version"], "job_fingerprint": _job_fingerprint(job),
+            "drafts": [_draft_response(row) for row in rows]}
+
+
+def _draft_response(row: dict) -> dict:
+    """Flatten the durable repository envelope into the API draft contract."""
+    if not isinstance(row, dict):
+        _fail("DRAFT_READBACK_INVALID", "Saved draft could not be read back", 503)
+    content = row.get("content")
+    if isinstance(content, dict):
+        return {**content, "draft_id": row.get("id"), "draft_version": row.get("version")}
+    return row
+
+
 def _current_facts(profile: dict, selected_fact_ids: list[str]) -> list[dict]:
     facts = profile.get("facts", [])
     index: dict[str, list[dict]] = {}
@@ -123,12 +143,19 @@ def _job_evidence(job: dict) -> list[str]:
 
 
 def create_networking_outreach_draft(store, repository, profile_id: str, job_id: str,
-                                     selected_fact_ids: list[str]) -> dict:
+                                     selected_fact_ids: list[str], *, request_id: str,
+                                     expected_profile_version: str,
+                                     expected_job_fingerprint: str) -> dict:
     """Create one immutable, locally persisted draft version; never sends it."""
     if not isinstance(profile_id, str) or not profile_id.strip() or len(profile_id) > 128:
         _fail("INVALID_PROFILE", "A valid profile ID is required")
     if not isinstance(job_id, str) or not job_id.strip() or len(job_id) > 128:
         _fail("INVALID_JOB", "A valid job ID is required")
+    if (not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128):
+        _fail("INVALID_REQUEST_ID", "A stable request ID is required")
+    if (not isinstance(expected_profile_version, str) or not expected_profile_version
+            or not isinstance(expected_job_fingerprint, str) or len(expected_job_fingerprint) != 64):
+        _fail("INVALID_EXPECTED_SCOPE", "Displayed profile and job evidence is required")
     if (not isinstance(selected_fact_ids, list) or not selected_fact_ids
             or len(selected_fact_ids) > MAX_SELECTED_FACTS
             or any(not isinstance(value, str) or not value.strip() or len(value) > 128
@@ -136,8 +163,13 @@ def create_networking_outreach_draft(store, repository, profile_id: str, job_id:
             or len(set(selected_fact_ids)) != len(selected_fact_ids)):
         _fail("INVALID_FACT_SELECTION", "Select one to twenty unique career facts")
     profile = _profile(store, profile_id)
+    if profile.get("version") != expected_profile_version:
+        _fail("STALE_CONTEXT", "The profile changed; reload the selected job before creating a draft", 409)
     facts = _current_facts(profile, selected_fact_ids)
     job = _job(store, profile_id, profile["version"], job_id)
+    job_fingerprint = _job_fingerprint(job)
+    if job_fingerprint != expected_job_fingerprint:
+        _fail("STALE_CONTEXT", "The selected job changed; reload before creating a draft", 409)
     title = job.get("title")
     company = job.get("company_name")
     if not isinstance(title, str) or not title.strip() or not isinstance(company, str) or not company.strip():
@@ -166,7 +198,7 @@ def create_networking_outreach_draft(store, repository, profile_id: str, job_id:
         "profile_id": profile_id,
         "profile_version": profile["version"],
         "job_id": job_id,
-        "job_fingerprint": _job_fingerprint(job),
+        "job_fingerprint": job_fingerprint,
         "selected_fact_ids": list(selected_fact_ids),
         "source_refs": [job_ref, *refs],
         "contact_role_suggestions": list(_ROLES),
@@ -178,16 +210,38 @@ def create_networking_outreach_draft(store, repository, profile_id: str, job_id:
     }
     if len(body) > MAX_DRAFT_CHARS:
         _fail("DRAFT_TOO_LONG", "Draft exceeded the supported size")
-    return repository.create_version(content)
+    known_refusals = {
+        "INVALID_REQUEST_ID": (422, "The draft request ID is invalid"),
+        "INVALID_SCOPE": (422, "Draft scope is invalid"),
+        "SCOPE_MISMATCH": (409, "Draft evidence does not match the selected scope"),
+        "INVALID_EVIDENCE": (422, "Draft evidence is invalid"),
+        "INVALID_CONTENT": (422, "Draft content is invalid"),
+        "PROFILE_NOT_FOUND": (404, "Career profile was not found"),
+        "STALE_PROFILE": (409, "The profile changed; reload before creating a draft"),
+        "JOB_NOT_SELECTED": (404, "Selected job is unavailable"),
+        "STALE_JOB": (409, "Selected job changed; reload before creating a draft"),
+        "STALE_FACT": (409, "Selected facts changed; reload before creating a draft"),
+        "IDEMPOTENCY_CONFLICT": (409, "Request ID was already used for different draft content"),
+        "DRAFT_PERSISTENCE_FAILED": (503, "Networking draft persistence is unavailable"),
+        "UNSUPPORTED_BACKEND": (503, "Networking draft persistence is unavailable"),
+    }
+    try:
+        return _draft_response(repository.create_version(content, request_id=request_id))
+    except Exception as error:
+        refusal = known_refusals.get(getattr(error, "code", None))
+        if refusal is None:
+            _fail("DRAFT_PERSISTENCE_FAILED", "Networking draft persistence is unavailable", 503)
+        _fail(getattr(error, "code"), refusal[1], refusal[0])
 
 
 def list_networking_outreach_drafts(store, repository, profile_id: str, job_id: str) -> list[dict]:
     profile = _profile(store, profile_id)
     _job(store, profile_id, profile["version"], job_id)
-    return repository.list_versions(profile_id, job_id)
+    return [_draft_response(row) for row in repository.list_versions(profile_id, job_id)]
 
 
 def get_networking_outreach_draft(store, repository, profile_id: str, job_id: str, draft_id: str):
     profile = _profile(store, profile_id)
     _job(store, profile_id, profile["version"], job_id)
-    return repository.get_version(profile_id, job_id, draft_id)
+    row = repository.get_version(profile_id, job_id, draft_id)
+    return _draft_response(row) if row is not None else None

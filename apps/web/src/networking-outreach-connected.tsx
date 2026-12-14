@@ -4,9 +4,11 @@ import {NetworkingOutreach, networkingDraftPath, validDraft, type NetworkingFact
 
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 type NetworkingOutreachState = {
-  scope: string; facts: NetworkingFactOption[]; drafts: NetworkingOutreachDraft[];
+  scope: string; profileVersion: string; jobFingerprint: string;
+  facts: NetworkingFactOption[]; drafts: NetworkingOutreachDraft[];
   active: NetworkingOutreachDraft | null; busy: boolean; error: string;
 };
+type CreateIntent = {requestId: string; scope: string; profileVersion: string; jobFingerprint: string; factIds: string[]};
 function eligibleFacts(value: unknown, profileId: string): NetworkingFactOption[] {
   if (!value || typeof value !== 'object' || (value as {profile_id?: unknown}).profile_id !== profileId
       || !Array.isArray((value as {facts?: unknown}).facts)) throw new Error('Invalid verified fact response.');
@@ -28,14 +30,37 @@ function eligibleFacts(value: unknown, profileId: string): NetworkingFactOption[
   });
 }
 
+function sameDraftContent(left: NetworkingOutreachDraft, right: NetworkingOutreachDraft): boolean {
+  return left.draft_id === right.draft_id && left.draft_version === right.draft_version
+    && left.profile_id === right.profile_id && left.profile_version === right.profile_version
+    && left.job_id === right.job_id && left.job_fingerprint === right.job_fingerprint
+    && left.created_at === right.created_at && left.subject === right.subject && left.body === right.body
+    && left.draft_only === right.draft_only && left.sent === right.sent
+    && JSON.stringify(left.selected_fact_ids) === JSON.stringify(right.selected_fact_ids)
+    && JSON.stringify(left.source_refs) === JSON.stringify(right.source_refs)
+    && JSON.stringify(left.contact_role_suggestions) === JSON.stringify(right.contact_role_suggestions);
+}
+
+function newRequestId(): string | null {
+  if (typeof crypto === 'undefined') return null;
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  if (typeof crypto.getRandomValues !== 'function') return null;
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map(value => value.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export function NetworkingOutreachConnected({profileId, jobId, jobTitle, companyName, fetcher = fetch}: {
   profileId: string; jobId: string; jobTitle: string; companyName: string; fetcher?: Fetcher;
 }) {
   const bindingRef = React.useRef({profileId, jobId});
   bindingRef.current = {profileId, jobId};
   const [state, setState] = React.useState<NetworkingOutreachState>({
-    scope: '', facts: [], drafts: [], active: null, busy: true, error: '',
+    scope: '', profileVersion: '', jobFingerprint: '', facts: [], drafts: [], active: null, busy: true, error: '',
   });
+  const createIntentRef = React.useRef<CreateIntent | null>(null);
   const scope = `${profileId}\0${jobId}`;
   const isCurrentBinding = () => bindingRef.current.profileId === profileId && bindingRef.current.jobId === jobId;
   const setBoundState = (update: (previous: NetworkingOutreachState) => NetworkingOutreachState) => {
@@ -57,25 +82,53 @@ export function NetworkingOutreachConnected({profileId, jobId, jobTitle, company
       ]);
       const [profile, history] = await Promise.all([profileResponse.json(), historyResponse.json()]);
       if (!profileResponse.ok || !historyResponse.ok) throw new Error('Networking drafts could not be loaded.');
-      if (!profile || profile.profile_id !== profileId || !Array.isArray(profile.facts)) throw new Error('Invalid verified fact response.');
+      if (!profile || profile.profile_id !== profileId || !Array.isArray(profile.facts)
+          || profile.profile_version !== history.profile_version) throw new Error('Invalid verified fact response.');
       if (!history || history.profile_id !== profileId || history.job_id !== jobId || !Array.isArray(history.drafts)) throw new Error('Invalid networking draft history.');
+      if (typeof history.profile_version !== 'string' || !history.profile_version
+          || typeof history.job_fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(history.job_fingerprint)) {
+        throw new Error('Invalid selected profile/job snapshot.');
+      }
       const rows = history.drafts.filter((row: unknown) => validDraft(row, profileId, jobId));
-      return {facts: eligibleFacts(profile, profileId), drafts: rows};
+      return {profileVersion: history.profile_version, jobFingerprint: history.job_fingerprint,
+        facts: eligibleFacts(profile, profileId), drafts: rows};
     }, fetcher, {signal: controller.signal}).then(value => {
       if (current) setState({scope, ...value, active: value.drafts.at(-1) || null, busy: false, error: ''});
     }).catch(failure => {
-      if (current) setState({scope, facts: [], drafts: [], active: null, busy: false, error: failure instanceof Error ? failure.message : 'Request failed.'});
+      if (current) setState({scope, profileVersion: '', jobFingerprint: '', facts: [], drafts: [], active: null, busy: false, error: failure instanceof Error ? failure.message : 'Request failed.'});
     });
     return () => { current = false; controller.abort(); };
   }, [fetcher, jobId, profileId, scope]);
 
   async function create(factIds: string[]) {
-    if (!isCurrentBinding()) return;
+    if (!isCurrentBinding() || state.scope !== scope || !state.profileVersion || !state.jobFingerprint) return;
+    const normalizedFactIds = [...factIds];
+    const priorIntent = createIntentRef.current;
+    let intent = priorIntent;
+    if (!intent || intent.scope !== scope || intent.profileVersion !== state.profileVersion
+        || intent.jobFingerprint !== state.jobFingerprint
+        || intent.factIds.length !== normalizedFactIds.length
+        || intent.factIds.some((id, index) => id !== normalizedFactIds[index])) {
+      const requestId = newRequestId();
+      if (!requestId) {
+        setBoundState(previous => ({...previous, scope, busy: false, error: 'Secure request identity is unavailable.'}));
+        return;
+      }
+      intent = {requestId, scope, profileVersion: state.profileVersion,
+        jobFingerprint: state.jobFingerprint, factIds: normalizedFactIds};
+      createIntentRef.current = intent;
+    }
+    if (!intent) return;
+    const requestIntent = intent;
     setBoundState(previous => ({...previous, scope, busy: true, error: ''}));
     try {
       await withRequestDeadline(async request => {
         const path = networkingDraftPath(profileId, jobId);
-        const response = await request(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({selected_fact_ids: factIds})});
+        const response = await request(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
+          selected_fact_ids: normalizedFactIds, request_id: requestIntent.requestId,
+          expected_profile_version: requestIntent.profileVersion,
+          expected_job_fingerprint: requestIntent.jobFingerprint,
+        })});
         if (!isCurrentBinding()) return;
         const created = await response.json();
         if (!isCurrentBinding()) return;
@@ -84,15 +137,18 @@ export function NetworkingOutreachConnected({profileId, jobId, jobTitle, company
         if (!isCurrentBinding()) return;
         const saved = await exact.json();
         if (!isCurrentBinding()) return;
-        if (!exact.ok || !validDraft(saved, profileId, jobId) || saved.draft_id !== created.draft_id
-            || saved.draft_version !== created.draft_version || saved.body !== created.body) throw new Error('Saved networking draft did not match its readback.');
+        if (!exact.ok || !validDraft(saved, profileId, jobId) || !sameDraftContent(saved, created)) throw new Error('Saved networking draft did not match its readback.');
         const historyResponse = await request(path);
         if (!isCurrentBinding()) return;
         const history = await historyResponse.json();
         if (!isCurrentBinding()) return;
         if (!historyResponse.ok || history.profile_id !== profileId || history.job_id !== jobId || !Array.isArray(history.drafts)
+            || history.profile_version !== requestIntent.profileVersion
+            || history.job_fingerprint !== requestIntent.jobFingerprint
             || !history.drafts.some((row: unknown) => validDraft(row, profileId, jobId) && row.draft_id === saved.draft_id)) throw new Error('Saved networking draft was missing from version history.');
-        setBoundState(previous => ({...previous, scope, drafts: history.drafts.filter((row: unknown) => validDraft(row, profileId, jobId)), active: saved, busy: false, error: ''}));
+        if (createIntentRef.current === requestIntent) createIntentRef.current = null;
+        setBoundState(previous => ({...previous, scope, profileVersion: history.profile_version,
+          jobFingerprint: history.job_fingerprint, drafts: history.drafts.filter((row: unknown) => validDraft(row, profileId, jobId)), active: saved, busy: false, error: ''}));
       }, fetcher);
     } catch (failure) {
       setBoundState(previous => ({...previous, scope, busy: false, error: failure instanceof Error ? failure.message : 'Request failed.'}));
