@@ -107,9 +107,11 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         # supplying a caller-side match score. The argument is confidence only.
         reopened = Store(self.store.url)
         try:
-            attempt_id = self._prepare_mock_admission(identifier)
-            decision = _authorize(reopened, identifier, confidence,
-                                  active_attempt_id=attempt_id)
+            current = self.store.application(identifier)
+            attempt_id = (self._prepare_mock_admission(identifier)
+                          if current["target"] == "MOCK" else None)
+            decision = _authorize(
+                reopened, identifier, confidence, active_attempt_id=attempt_id)
             state = reopened.application(identifier)["state"]
             with reopened.engine.connect() as connection:
                 audits = connection.execute(select(func.count()).select_from(m.audit).where(
@@ -256,12 +258,10 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         application_id = self.applications[0]
         first = self.store.application(application_id)
         first_route = first["route_id"]
-        with self.store.engine.connect() as connection:
-            first_route_row = dict(connection.execute(select(m.routes).where(
-                m.routes.c.id == first_route)).mappings().one())
-        alias = self._insert_route(
-            "route-limit-alias", application_id, provider="mock-ats",
-            tenant="example", requisition=first_route_row["requisition"])
+        # The route table has a unique company/provider/tenant/requisition
+        # key, so a second row with the same underlying route cannot exist.
+        # Reopening the same route exercises the repeated-identity case.
+        alias = first_route
         second = self._insert_route(
             "route-limit-second", application_id, provider="mock-ats",
             tenant="example", requisition="distinct-second")
@@ -610,9 +610,10 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
                 action=STARTED, timestamp=attempt_time,
                 payload={"schema_version": 1, "attempt_id": attempt_id,
                          "input_fingerprint": fingerprint, "snapshot": snapshot}))
-        alias = self._insert_route(
-            "legacy-route-limit-alias", application_id, provider="mock-ats",
-            tenant="example", requisition=route["requisition"])
+        # This route identity already has its own unique row. Reuse it for the
+        # same-key legacy fallback check rather than inserting a forbidden
+        # duplicate company/provider/tenant/requisition tuple.
+        alias = first_route_id
         distinct = self._insert_route(
             "legacy-route-limit-distinct", application_id, provider="fixture-ats",
             tenant="fixture-tenant", requisition="legacy-distinct")
@@ -730,7 +731,6 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         self._set_match_score(first_id, 90)
         self._set_match_score(second_id, 90)
 
-        start = Barrier(2, timeout=5)
         attempt_ids = {
             identifier: self._prepare_mock_admission(identifier)
             for identifier in (first_id, second_id)
@@ -743,16 +743,37 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
 
         with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"),
                                      ROUTE_LIMIT_KEY: "1"}, clear=True):
+            # Both currently-running attempts are unresolved relative to the
+            # other's route history. The safe result is fail-closed, not a
+            # fabricated winner selected from ambiguous active work.
+            start = Barrier(2, timeout=5)
             with ThreadPoolExecutor(max_workers=2) as pool:
                 futures = {identifier: pool.submit(contend, identifier)
                            for identifier in (first_id, second_id)}
-                decisions = {identifier: future.result(timeout=30)
-                             for identifier, future in futures.items()}
+                racing = {identifier: future.result(timeout=30)
+                          for identifier, future in futures.items()}
+            self.assertTrue(all(not decision.allowed for decision in racing.values()))
+            self.assertTrue(all(decision.reasons == (
+                "APPLICATION_ROUTE_LIMIT_HISTORY_UNAVAILABLE",)
+                for decision in racing.values()))
+            self._finish_mock_admission(first_id)
+            self._finish_mock_admission(second_id)
 
-        self.assertEqual(sum(decision.allowed for decision in decisions.values()), 1)
-        loser = next(identifier for identifier, decision in decisions.items()
-                     if not decision.allowed)
-        self.assertEqual(decisions[loser].reasons,
+            # Once those attempts have durable terminal no-submit receipts, a
+            # new exact attempt can reserve the first distinct route. The
+            # second profile then observes that durable reservation and is
+            # denied by the actual per-canonical-job cap.
+            first_attempt = self._prepare_mock_admission(first_id)
+            first_decision = authorize_submission(
+                self.store, first_id, 100, active_attempt_id=first_attempt)
+            self.assertTrue(first_decision.allowed, first_decision.reasons)
+            self._finish_mock_admission(first_id)
+
+            second_attempt = self._prepare_mock_admission(second_id)
+            second_decision = authorize_submission(
+                self.store, second_id, 100, active_attempt_id=second_attempt)
+        self.assertFalse(second_decision.allowed)
+        self.assertEqual(second_decision.reasons,
                          ("APPLICATION_ROUTE_LIMIT_REACHED",))
         reopened = Store(self.store.url)
         try:
@@ -770,7 +791,7 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
             self.assertEqual({row[1] for row in rows}, {"READY_TO_SUBMIT", "SUBMITTING"})
             self.assertEqual(len({row[2] for row in rows}), 2)
             self.assertEqual(len(receipts), 1)
-            self.assertIn(receipts[0][0], {first_id, second_id})
+            self.assertEqual(receipts[0][0], first_id)
             self.assertEqual(receipts[0][1]["job_id"], first["job_id"])
             self.assertEqual(receipts[0][1]["profile_id"],
                              self.store.application(receipts[0][0])["profile_id"])

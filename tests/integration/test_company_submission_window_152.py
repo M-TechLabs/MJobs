@@ -107,7 +107,9 @@ class CompanySubmissionWindowTests(unittest.TestCase):
 
     def _admit(self, identifier=None, *, store=None, check=None):
         identifier = identifier if identifier is not None else self.second["id"]
-        self._admit_attempt(identifier)
+        current = self.store.application(identifier)
+        attempt_id = (self._admit_attempt(identifier)
+                      if current["target"] == "MOCK" else None)
         with patch("services.applications.submission_admission._utc_now",
                    return_value=EVALUATED_AT), \
                 patch("services.applications.submission_admission.now",
@@ -115,7 +117,7 @@ class CompanySubmissionWindowTests(unittest.TestCase):
             return authorize_submission(
                 store if store is not None else self.store,
                 identifier, 100, policy=self.policy, check=check,
-                active_attempt_id=self._mock_attempts[identifier],
+                active_attempt_id=attempt_id,
             )
 
     def _admit_attempt(self, identifier):
@@ -269,6 +271,10 @@ class CompanySubmissionWindowTests(unittest.TestCase):
         self._prior("CONFIRMED", old)
         historical = self._seed_application("history", state="CONFIRMED", submitted_at=old)
         self.applications.append(historical["id"])
+        # Prepare the real active MOCK validation evidence before taking the
+        # rollback snapshot. The cancellation comparison should contain the
+        # legitimate preflight/attempt rows, not fixture setup mutations.
+        self._admit_attempt(self.second["id"])
         before = [self.store.application(identifier) for identifier in self.applications]
         inspected = []
         real_window_check = admission_module.company_submission_reserves_capacity

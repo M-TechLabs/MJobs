@@ -10,13 +10,16 @@ from services.applications.form_classification_receipts import ACTION
 from services.applications.preflight import build_preflight_result, persist_preflight
 from services.applications.submission_admission import authorize_submission
 from tests.integration.mock_admission_review_fixture import _QUESTIONS
-from tests.integration.test_configured_submission_limits import (
-    ConfiguredSubmissionLimitTests,
-)
 
 
 class FormClassificationAdmission141Tests(unittest.TestCase):
     def setUp(self):
+        # Import the existing fixture class only at setup time. Keeping a
+        # TestCase subclass out of this module namespace prevents pytest from
+        # collecting the entire cap suite a second time under this module.
+        from tests.integration.test_configured_submission_limits import (
+            ConfiguredSubmissionLimitTests,
+        )
         self.support = ConfiguredSubmissionLimitTests()
         self.support.setUp()
         self.addCleanup(self.support.doCleanups)
