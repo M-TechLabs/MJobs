@@ -13,7 +13,7 @@ from sqlalchemy import select
 from apps.api.daily_review_inbox import record_review_decision as persist_daily_review_decision
 from apps.api.daily_review_inbox_routes import create_daily_review_inbox_router
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 
 
 NOW = datetime(2026, 12, 14, 20, 0, tzinfo=timezone.utc)
@@ -44,7 +44,7 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
                 "id": "job-1", "company_id": "company-1", "requisition": "req-1",
                 "title": "Systems Engineer", "description": "Synthetic role description",
                 "skills": ["Python"], "location": "Remote", "remote_type": "REMOTE",
-                "attributes": {"first_matched_at": "2026-12-14T15:00:00Z"},
+                "attributes": {},
             })
             connection.execute(m.routes.insert(), {
                 "id": "route-1", "job_id": "job-1", "company_id": "company-1",
@@ -64,6 +64,13 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
                     "profile_version": profile["version"], "score": 80,
                     "missing": ["salary not provided"],
                     "components": {"matched": ["Python matches approved evidence"]},
+                })
+                connection.execute(m.audit.insert(), {
+                    "id": identity("profile-audit", "MATCH_SCORED", profile_id,
+                                    "job-1", profile["version"]),
+                    "entity_id": profile_id, "action": "MATCH_SCORED",
+                    "payload": {"job_id": "job-1", "profile_version": profile["version"]},
+                    "timestamp": "2026-12-14T15:00:00+00:00",
                 })
         self._mount()
         self.before_state = self._application_and_operation_state()
@@ -98,6 +105,22 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
                     m.audit.c.action == "DAILY_REVIEW_DECISION",
                 ).order_by(m.audit.c.id))]
 
+    def _read_state(self):
+        with self.store.engine.connect() as connection:
+            return {
+                "audit": [dict(row) for row in connection.execute(
+                    select(m.audit).order_by(m.audit.c.id)).mappings()],
+                "matches": [dict(row) for row in connection.execute(
+                    select(m.matches).order_by(m.matches.c.id)).mappings()],
+                "revisions": [dict(row) for row in connection.execute(
+                    select(m.job_description_revisions).order_by(
+                        m.job_description_revisions.c.job_id,
+                        m.job_description_revisions.c.sequence)).mappings()],
+                "jobs": [dict(row) for row in connection.execute(
+                    select(m.jobs.c.id, m.jobs.c.attributes).order_by(m.jobs.c.id)).mappings()],
+                "applications_operations": self._application_and_operation_state(),
+            }
+
     def _get(self, profile_id):
         return self.client.get(f"/profiles/{profile_id}/daily-review-inbox", params={
             "day": DAY, "timezone": ZONE, "limit": 25,
@@ -125,6 +148,7 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(self.before_state, ([], []))
 
     def test_profile_scoped_get_and_empty_batch_are_stable(self):
+        read_state = self._read_state()
         first = self._get("profile-a")
         second = self._get("profile-a")
         self.assertEqual(first.status_code, 200, first.text)
@@ -145,6 +169,107 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(empty_first.json(), empty_second.json())
         self.assertEqual(empty_first.json()["items"], [])
         self.assertFalse(empty_first.json()["has_more"])
+        self._assert_no_application_or_operation_side_effect()
+        self.assertEqual(self._read_state(), read_state)
+
+    def test_selection_uses_current_match_audit_and_exact_later_material_revision(self):
+        profile_a = self.store.profile("profile-a")
+        profile_b = self.store.profile("profile-b")
+        with self.store.engine.begin() as connection:
+            for job_id, title, attributes in (
+                ("job-material", "Durable material update", {}),
+                ("job-revision-mismatch", "Mismatched revision only", {
+                    "material_changed_at": "2026-12-14T19:00:00Z",
+                }),
+                ("job-legacy", "Legacy hint only", {
+                    "first_matched_at": "2026-12-14T16:00:00Z",
+                    "material_changed_at": "2026-12-14T19:00:00Z",
+                }),
+                ("job-stale", "Stale version only", {"first_matched_at": "2026-12-14T17:00:00Z"}),
+                ("job-foreign", "Foreign profile only", {"first_matched_at": "2026-12-14T18:00:00Z"}),
+            ):
+                connection.execute(m.jobs.insert(), {
+                    "id": job_id, "company_id": "company-1", "requisition": job_id,
+                    "title": title, "description": "Synthetic job description",
+                    "skills": [], "location": "Remote", "remote_type": "REMOTE",
+                    "attributes": attributes,
+                })
+                connection.execute(m.routes.insert(), {
+                    "id": f"route-{job_id}", "job_id": job_id, "company_id": "company-1",
+                    "provider": "fixture", "tenant": "fixture", "requisition": job_id,
+                    "url": f"https://jobs.example.invalid/{job_id}",
+                })
+                connection.execute(m.matches.insert(), {
+                    "id": f"match-profile-a-{job_id}", "job_id": job_id,
+                    "profile_id": "profile-a", "profile_version": profile_a["version"],
+                    "score": 70, "missing": [], "components": {"matched": [title]},
+                })
+
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                "job-material", profile_a["version"]),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {"job_id": "job-material", "profile_version": profile_a["version"]},
+                "timestamp": "2026-12-13T12:00:00+00:00",
+            })
+            connection.execute(m.job_description_revisions.insert(), [{
+                "id": identity("job-description", "job-material", sequence),
+                "job_id": "job-material", "sequence": sequence, "candidate_id": None,
+                "description_hash": str(sequence) * 64, "material_hash": str(sequence) * 64,
+                "description": f"Synthetic revision {sequence}", "salary": {},
+                "location": None, "remote_policy": {}, "observed_at": None,
+                "recorded_at": recorded_at,
+            } for sequence, recorded_at in (
+                (1, "2026-12-13T11:00:00+00:00"),
+                (2, "2026-12-14T18:00:00+00:00"),
+            )])
+            for sequence, recorded_at in (
+                (1, "2026-12-13T11:00:00+00:00"),
+                (2, "2026-12-14T19:00:00+00:00"),
+            ):
+                connection.execute(m.job_description_revisions.insert(), {
+                    "id": (identity("job-description", "job-revision-mismatch", sequence)
+                           if sequence == 1 else "wrong-material-revision-id"),
+                    "job_id": "job-revision-mismatch", "sequence": sequence,
+                    "candidate_id": None, "description_hash": str(sequence + 2) * 64,
+                    "material_hash": str(sequence + 2) * 64,
+                    "description": f"Mismatched synthetic revision {sequence}", "salary": {},
+                    "location": None, "remote_policy": {}, "observed_at": None,
+                    "recorded_at": recorded_at,
+                })
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                "job-revision-mismatch", profile_a["version"]),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {"job_id": "job-revision-mismatch",
+                            "profile_version": profile_a["version"]},
+                "timestamp": "2026-12-13T12:00:00+00:00",
+            })
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                "job-stale", "0" * 64),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {"job_id": "job-stale", "profile_version": "0" * 64},
+                "timestamp": "2026-12-14T17:00:00+00:00",
+            })
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-b",
+                                "job-foreign", profile_b["version"]),
+                "entity_id": "profile-b", "action": "MATCH_SCORED",
+                "payload": {"job_id": "job-foreign", "profile_version": profile_a["version"]},
+                "timestamp": "2026-12-14T18:00:00+00:00",
+            })
+
+        before_read = self._read_state()
+        response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertEqual(set(items), {"job-1", "job-material"})
+        self.assertEqual(items["job-1"]["kind"], "NEW_MATCH")
+        self.assertEqual(items["job-material"]["kind"], "MATERIAL_CHANGE")
+        self.assertEqual(items["job-material"]["event_at"], "2026-12-14T18:00:00+00:00")
+        self.assertEqual(self._decision_event_state(), [])
+        self.assertEqual(self._read_state(), before_read)
         self._assert_no_application_or_operation_side_effect()
 
     def test_decision_replay_conflict_scope_and_database_reopen(self):
