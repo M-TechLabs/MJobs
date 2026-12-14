@@ -34,11 +34,18 @@ function isIdentifier(value:unknown):value is string{
 }
 export {isIdentifier as isCoverLetterPreviewIdentifier};
 
+function isProfileId(value:unknown):value is string{
+  if(typeof value!=='string'||!value.trim()||Array.from(value).length>128||
+    value==='.'||value==='..'||/[\\/\u0000-\u001f\u007f]/.test(value))return false;
+  try{encodeURIComponent(value);return true;}catch{return false;}
+}
+
+
 function isStringList(value:unknown):value is string[]{
   return Array.isArray(value)&&value.length<=200&&value.every(item=>typeof item==='string'&&!!item.trim()&&item.length<=1000);
 }
 function validateSelection(selection:CoverLetterPreviewSelection){
-  if(!isIdentifier(selection.profileId)||!isIdentifier(selection.jobId)||
+  if(!isProfileId(selection.profileId)||!isIdentifier(selection.jobId)||
     !/^[0-9a-f]{64}$/.test(selection.profileVersion)||
     !/^[0-9a-f]{64}$/.test(selection.jobFingerprint)){
     throw new CoverLetterPreviewError('INVALID_REQUEST','Select a current profile and saved job before previewing.');
@@ -164,7 +171,6 @@ export function CoverLetterReviewPreview({profileId,profileVersion,jobId,jobFing
   jobTitle:string;company:string;approvedFacts:readonly ApprovedCoverLetterFact[];api:CoverLetterPreviewApi;
 }){
   const selection=useMemo(()=>({profileId,profileVersion,jobId,jobFingerprint}),[profileId,profileVersion,jobId,jobFingerprint]);
-  const client=useMemo(()=>createCoverLetterPreviewClient({api,...selection}),[api,selection]);
   const scope=`${profileId}\u0000${profileVersion}\u0000${jobId}\u0000${jobFingerprint}`;
   const sequence=useRef(0),activeScope=useRef(scope);activeScope.current=scope;
   const [style,setStyle]=useState<CoverLetterPreviewStyle>('professional');
@@ -174,12 +180,12 @@ export function CoverLetterReviewPreview({profileId,profileVersion,jobId,jobFing
   useEffect(()=>{sequence.current+=1;setBusy(false);setState(null);},[scope]);
   const generate=useCallback(async()=>{
     const call=++sequence.current,requestedScope=scope;setBusy(true);setState(null);
-    try{const value=await client.generate({style,length});
+    try{const value=await createCoverLetterPreviewClient({api,...selection}).generate({style,length});
       if(sequence.current===call&&activeScope.current===requestedScope)setState({scope:requestedScope,preview:value});
     }catch(error){if(sequence.current===call&&activeScope.current===requestedScope)
       setState({scope:requestedScope,error:error instanceof Error?error.message:'The preview could not be loaded.'});
     }finally{if(sequence.current===call&&activeScope.current===requestedScope)setBusy(false);}
-  },[client,length,scope,style]);
+  },[api,length,scope,selection,style]);
   const current=state?.scope===scope?state:null;
   let evidenceError='';
   try{if(current?.preview)mapApprovedCoverLetterFactSources(current.preview,approvedFacts);}
