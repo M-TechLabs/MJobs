@@ -157,7 +157,8 @@
     "2026-12-14. MJ-REF-043 / #454 literal import acceptance. The Documents workflow imports a supported user-supplied ZIP locally, retains private original bytes and section/field lineage, and reuses the same import identity within its profile. Claims remain unverified through edits, require explicit approval, and cannot enter trusted document generation while pending. Scoped approval recovery and restart readback are verified. Evidence docs/evidence/2026-12-14-mj-ref-043-linkedin-export-import.json.",
     "2026-12-14. MJ-REQ-188 / #189 verifies all thirteen requested Job Detail fields through the normal Jobs UI and API. The exact linked application remains visible beyond the profile list cap and foreign document reads are refused. Evidence docs/evidence/2026-12-14-mj-req-188-job-detail-acceptance.json.",
     "2026-12-14. MJ-REQ-121 / #122 verifies the eight-field application adapter context in mounted native and ordinary owned flows with existing policy gates and scoped audit projection. Evidence docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json.",
-    "2026-12-14. MJ-REF-025 / #395 verifies local networking draft creation from selected approved facts and job/company evidence, generic role guidance, contact-detail scrubbing and durable private versions through the normal Jobs UI. Evidence docs/evidence/2026-12-14-mj-ref-025-networking-outreach-drafts.json."
+    "2026-12-14. MJ-REF-025 / #395 verifies local networking draft creation from selected approved facts and job/company evidence, generic role guidance, contact-detail scrubbing and durable private versions through the normal Jobs UI. Evidence docs/evidence/2026-12-14-mj-ref-025-networking-outreach-drafts.json.",
+    "MJ-REF-042 verified the bounded mounted user-facing data-flow disclosure Evidence docs/evidence/2026-12-14-mj-ref-042-data-flow-disclosure.json."
   ],
   "partially_completed_capabilities": [
     "Protected PRs #1500 and #1502 through #1506 add scoped Lever strategy, submission-denial, PREPARE default, durable iCIMS form review, connected pipeline and POSIX reader proof. Whole issue, hosted execution and scanner disposition remain open where recorded. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
@@ -604,7 +605,8 @@
     "Guarded exact protected diagnostic verified 10 Python cases plus 8 subtests, 19 Node 24 component cases, one mounted Chromium case, typecheck and build. Evidence docs/evidence/2026-12-14-mj-ref-033-explicit-browser-diagnostic.json.",
     "Protected Windows unit suite passed with 9,564 tests and 8,560 passing subtests, 60 skips, zero failures/errors, and no remaining owned process. Evidence docs/evidence/2026-12-14-mj-req-293-protected-windows-unit.json.",
     "Guarded dynamic-form proof passed 16 Python cases plus 21 subtests, six component cases, one mounted Chromium, typecheck and build. Evidence docs/evidence/2026-12-14-mj-req-133-mounted-dynamic-shapes.json.",
-    "Guarded generic HTML provider dispatch and durable review passed 12 Python cases plus 23 subtests. Evidence docs/evidence/2026-12-14-mj-req-122-generic-html-structural-review.json."
+    "Guarded generic HTML provider dispatch and durable review passed 12 Python cases plus 23 subtests. Evidence docs/evidence/2026-12-14-mj-req-122-generic-html-structural-review.json.",
+    "MJ-REF-042 exact guarded local validation passed 5 Python cases and 6 subtests, 13 Node 24 cases, TypeScript, production build and one mounted Chromium case Evidence docs/evidence/2026-12-14-mj-ref-042-data-flow-disclosure.json."
   ],
   "tests_failed": [
     "MJ-REQ-004 clean-tree guard full local suite: 661 tests, 1 failure, 0 skips. Existing timing-sensitive application-pipeline browser test failed its server-thread shutdown assertion; isolated rerun passed. See docs/evidence/2026-10-06-fact-review-clean-tree.json and %TEMP%\\mjobs-req004-clean-tree-full-suite.log.",
