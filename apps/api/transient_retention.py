@@ -153,7 +153,7 @@ def _public_data_flow() -> dict:
             },
             {
                 "action": "GMAIL_OAUTH",
-                "trigger": "AUTHORIZED_GMAIL_CONNECT_OR_SCAN",
+                "trigger": "AUTHORIZED_GMAIL_SCAN",
                 "destination": "GOOGLE_OAUTH",
                 "payload_codes": [
                     "OAUTH_CLIENT_AUTHENTICATION", "OAUTH_TOKEN_EXCHANGE",

@@ -51,7 +51,7 @@ const DATA_FLOW_ROWS = [
   { action: 'SOURCE_VERIFY', trigger: 'EXPLICIT_USER_ACTION', destination: 'SELECTED_VERIFIED_EMPLOYER_ORIGIN', payload_codes: ['PUBLIC_SOURCE_REQUEST'] },
   { action: 'SOURCE_COLLECTION', trigger: 'MANUAL_OR_CONFIGURED_SCHEDULE', destination: 'CONFIGURED_JOB_SOURCE', payload_codes: ['PUBLIC_SOURCE_REQUEST', 'CONFIGURED_SOURCE_REQUEST_PARAMETERS'] },
   { action: 'AI_EVALUATION', trigger: 'OPTIONAL_CONFIGURED_USER_ACTION', destination: 'SELECTED_CONFIGURED_PROVIDER', payload_codes: ['job_title', 'company', 'job_description', 'deterministic_match_score'], credential_route: 'SAVED_KEY_TO_OPENAI_PUBLIC_HOST_OR_PROVIDER_RUNTIME_UNKNOWN' },
-  { action: 'GMAIL_OAUTH', trigger: 'AUTHORIZED_GMAIL_CONNECT_OR_SCAN', destination: 'GOOGLE_OAUTH', payload_codes: ['OAUTH_CLIENT_AUTHENTICATION', 'OAUTH_TOKEN_EXCHANGE'] },
+  { action: 'GMAIL_OAUTH', trigger: 'AUTHORIZED_GMAIL_SCAN', destination: 'GOOGLE_OAUTH', payload_codes: ['OAUTH_CLIENT_AUTHENTICATION', 'OAUTH_TOKEN_EXCHANGE'] },
   { action: 'GMAIL_SCAN', trigger: 'EXPLICIT_USER_ACTION', destination: 'GOOGLE_GMAIL', payload_codes: ['GMAIL_METADATA', 'POSSIBLY_MATCHING_MESSAGE_BODIES'] },
   { action: 'GMAIL_DISCONNECT', trigger: 'EXPLICIT_USER_ACTION', destination: 'GOOGLE_OAUTH', payload_codes: ['OAUTH_TOKEN_REVOCATION'] },
 ] as const;
@@ -129,13 +129,13 @@ function RetentionDataFlowDisclosure({fetcher}: {fetcher: Fetcher}) {
     </button>
     {unavailable && <p role="alert">The data-flow policy is unavailable or could not be verified.</p>}
     {dataFlow && <div role="status" aria-label="Verified data-flow policy">
-      <p>Storage uses the configured workspace and database. Application browser sessions are isolated. Saved secrets remain server-side. This retention setting covers managed transient categories only. Provider retention is unknown.</p>
-      <p>This is a data-flow policy, not a readout of active settings. Review each workflow’s preview or selected settings for its current choices.</p>
+      <p>Storage uses the configured workspace and database. Application browser sessions are isolated. The server stores saved credentials in encrypted form. This retention setting covers managed transient categories only. Provider retention is unknown.</p>
+      <p>This policy describes available workflows. Review each workflow’s preview or selected settings for its current choices.</p>
       <ul>
         <li>Source verification is an explicit action. Review the saved origin on the source’s Verify card. The request is a public source request.</li>
         <li>Source collection can run manually or on a configured schedule. It contacts the configured job source with public-source requests and the configured source request parameters. Review the selected source settings for its destination and request choices.</li>
         <li>AI evaluation is an optional configured action. Review the selected provider in the AI plan. It can receive job title, company, job description, and deterministic match score. Saved OpenAI credentials route to the OpenAI public host; runtime provider destination may be unknown.</li>
-        <li>Connecting or scanning Gmail uses Google OAuth for client authentication and token exchange. This is the external OAuth flow; the saved credential itself remains under server-side encrypted storage.</li>
+        <li>A Gmail scan uses Google OAuth for client authentication and token exchange. The token exchange contacts Google. The server encrypts the refresh token it stores.</li>
         <li>Gmail scanning is an explicit action to Google Gmail. It can read Gmail metadata and possibly matching message bodies.</li>
         <li>Disconnecting Gmail is an explicit action that requests token revocation through Google OAuth.</li>
       </ul>
