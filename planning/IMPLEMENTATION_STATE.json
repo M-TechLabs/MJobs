@@ -154,7 +154,8 @@
     "2026-12-14. MJ-REQ-095 PASS for seven supported target-job tailoring actions, verified in mounted Chromium and SQLite using approved facts and explicit reviewed wording. Evidence docs/evidence/2026-12-14-mj-req-095-resume-tailoring-acceptance.json.",
     "2026-12-14. MJ-REF-055 PARTIAL. Mounted local resume outcome analytics shows immutable version attribution and scoped observations with time windows and unknowns. Chromium verified the final UTC microsecond and exclusion at the following midnight. SQLite, Node 24 scope controls, typecheck and build passed. MJ-REQ-121 remains partial. Evidence docs/evidence/2026-12-14-mj-ref-055-resume-outcome-analytics.json.",
     "2026-12-14. MJ-REQ-203 / #204 literal first-party freshness verified. The earliest observed time overall, earliest first-party time, and per-source earliest times survive synthetic ingestion and SQLite reopen and are returned by the normal Jobs API. Capture-time authority, legacy unknown values and UTC ordering are covered. The additional Source Attribution display has separate scope. Exact source e3b42033c3a58a2f110182ae87ea8f0f181add2c. Evidence docs/evidence/2026-12-14-mj-req-203-first-party-freshness.json.",
-    "2026-12-14. MJ-REF-043 / #454 literal import acceptance. The Documents workflow imports a supported user-supplied ZIP locally, retains private original bytes and section/field lineage, and reuses the same import identity within its profile. Claims remain unverified through edits, require explicit approval, and cannot enter trusted document generation while pending. Scoped approval recovery and restart readback are verified. Evidence docs/evidence/2026-12-14-mj-ref-043-linkedin-export-import.json."
+    "2026-12-14. MJ-REF-043 / #454 literal import acceptance. The Documents workflow imports a supported user-supplied ZIP locally, retains private original bytes and section/field lineage, and reuses the same import identity within its profile. Claims remain unverified through edits, require explicit approval, and cannot enter trusted document generation while pending. Scoped approval recovery and restart readback are verified. Evidence docs/evidence/2026-12-14-mj-ref-043-linkedin-export-import.json.",
+    "2026-12-14. MJ-REQ-188 / #189 verifies all thirteen requested Job Detail fields through the normal Jobs UI and API. The exact linked application remains visible beyond the profile list cap and foreign document reads are refused. Evidence docs/evidence/2026-12-14-mj-req-188-job-detail-acceptance.json."
   ],
   "partially_completed_capabilities": [
     "Protected PRs #1500 and #1502 through #1506 add scoped Lever strategy, submission-denial, PREPARE default, durable iCIMS form review, connected pipeline and POSIX reader proof. Whole issue, hosted execution and scanner disposition remain open where recorded. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
@@ -259,7 +260,6 @@
     "MJ-REQ-186",
     "MJ-REQ-201",
     "MJ-REQ-206",
-    "MJ-REQ-188",
     "MJ-REQ-192",
     "MJ-REQ-202"
   ],
@@ -578,7 +578,8 @@
     "PR #1131 CI recovery at 8a01f8f7ad44219f7fd35cd60dc8c81eb97a22a1: added a regression for profile validation reusing the supplied transaction; search-history unit suites 17 passed and 4 subtests; tests/integration/test_mock_discovery_request_bounds.py 19 passed; original failing deadline parameter 1 passed. Initial shard failure at 1a04ac8 was caused by record_search_history opening an independent profile connection after the durable timeout update; hosted rerun pending.",
     "2026-12-13. Protected local verification for Jobs paging, Recruitee review, mounted browser collection budgets and manual company-source rediscovery is recorded in docs/evidence/2026-12-13-protected-local-workflow-evidence.json. These four acceptance records remain PARTIAL.",
     "2026-12-14. Six exact synthetic source and mounted Jobs API checks passed for MJ-REQ-203; JUnit and guard details in docs/evidence/2026-12-14-mj-req-203-first-party-freshness.json.",
-    "2026-12-14. MJ-REF-043 exact local importer replay ca92bb82051b190f469e8c8ccd50bfc840885e9a passed 19 Python tests plus 5 subtests, 8 component tests and 1 mounted Chromium selector. Evidence docs/evidence/2026-12-14-mj-ref-043-linkedin-export-import.json."
+    "2026-12-14. MJ-REF-043 exact local importer replay ca92bb82051b190f469e8c8ccd50bfc840885e9a passed 19 Python tests plus 5 subtests, 8 component tests and 1 mounted Chromium selector. Evidence docs/evidence/2026-12-14-mj-ref-043-linkedin-export-import.json.",
+    "2026-12-14. MJ-REQ-188 exact source 1dd5bf2cd34feda9628f4903ca7ff12efb56e24a passed one guarded API test, two Node 24 component tests and one mounted Chromium test. Evidence docs/evidence/2026-12-14-mj-req-188-job-detail-acceptance.json."
   ],
   "tests_failed": [
     "MJ-REQ-004 clean-tree guard full local suite: 661 tests, 1 failure, 0 skips. Existing timing-sensitive application-pipeline browser test failed its server-thread shutdown assertion; isolated rerun passed. See docs/evidence/2026-10-06-fact-review-clean-tree.json and %TEMP%\\mjobs-req004-clean-tree-full-suite.log.",
