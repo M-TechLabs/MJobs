@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -13,7 +14,7 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications.confirmation_recovery import reconcile_confirmation
-from services.applications.mock_adapter import apply_mock
+from services.applications.mock_adapter import FixtureMockBrowserSession, apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
@@ -51,8 +52,18 @@ class AmbiguousSubmitTests(unittest.TestCase):
         submit_requests = []
         unexpected_external_requests = []
         recovery_gets = []
+        unavailable_receipt_gets = []
         original_sync_playwright = sync_playwright
         expected_submit_url = self.origin + "/ats/submit/B"
+        expected_receipt_url = self.origin + f"/ats/receipts/{self.application_id}"
+        request_id = "mjreq144-fixture-run"
+        browser_session = FixtureMockBrowserSession(
+            operation_id=request_id,
+            application_id=self.application_id,
+            profile_id="fixture",
+            origin=self.origin,
+            expires_at=datetime.now(timezone.utc) + timedelta(seconds=30),
+        )
 
         # Intercept only the exact synthetic Submit request. Forward its raw
         # multipart body once to the existing fixture so it records the receipt,
@@ -116,13 +127,29 @@ class AmbiguousSubmitTests(unittest.TestCase):
 
         with patch("services.applications.mock_adapter.sync_playwright", side_effect=run_with_lost_ack):
             from playwright.sync_api import Error as PlaywrightError
-            with self.assertRaises(PlaywrightError):
-                apply_mock(self.store, self.application_id, self.origin, self.root, submit=True)
+            original_receipt = __import__(
+                "services.applications.mock_adapter", fromlist=["_receipt"])._receipt
+
+            def temporarily_hide_owned_receipt(client, application, requisition, **kwargs):
+                url = self.origin + f"/ats/receipts/{application['id']}"
+                if client.origin != self.origin or requisition != "B" or url != expected_receipt_url:
+                    unexpected_external_requests.append(url)
+                    raise AssertionError("receipt reconciliation escaped its bound fixture URL")
+                unavailable_receipt_gets.append(url)
+                return None
+
+            with patch("services.applications.mock_adapter._receipt",
+                       side_effect=temporarily_hide_owned_receipt):
+                with self.assertRaises(PlaywrightError):
+                    apply_mock(self.store, self.application_id, self.origin, self.root, submit=True,
+                               request_id=request_id, fixture_browser_session=browser_session)
 
         self.assertEqual(submit_requests, [("POST", expected_submit_url)])
         self.assertEqual(unexpected_external_requests, [])
         self.assertEqual(httpx.get(self.origin + "/_test/request-counts", trust_env=False).json(),
-                         {"review": 0, "submit": 1})
+                         {"review": 1, "submit": 1})
+        self.assertEqual(unavailable_receipt_gets, [expected_receipt_url])
+        fixture_receipt = httpx.get(expected_receipt_url, trust_env=False).json()
 
         reopened = Store(self.store.url)
         try:
@@ -135,14 +162,26 @@ class AmbiguousSubmitTests(unittest.TestCase):
 
             # A repeated submit request is refused without opening a browser or
             # changing attempt identity.
+            from services.applications.mock_adapter import _receipt
+            def temporarily_hide_owned_retry_receipt(client, application, requisition, **kwargs):
+                url = self.origin + f"/ats/receipts/{application['id']}"
+                if client.origin != self.origin or requisition != "B" or url != expected_receipt_url:
+                    unexpected_external_requests.append(url)
+                    raise AssertionError("blind retry receipt lookup escaped its bound fixture URL")
+                unavailable_receipt_gets.append(url)
+                return None
+
             with patch("services.applications.mock_adapter.sync_playwright",
-                       side_effect=AssertionError("blind retry started browser")):
+                       side_effect=AssertionError("blind retry started browser")), \
+                    patch("services.applications.mock_adapter._receipt",
+                          side_effect=temporarily_hide_owned_retry_receipt):
                 repeated = apply_mock(reopened, self.application_id, self.origin,
                                       self.root, submit=True)
             self.assertEqual(repeated["state"], "SUBMISSION_UNCONFIRMED")
             self.assertEqual([row["id"] for row in self._attempts(reopened)], [first_attempt_id])
             self.assertEqual(httpx.get(self.origin + "/_test/request-counts", trust_env=False).json(),
-                             {"review": 0, "submit": 1})
+                             {"review": 1, "submit": 1})
+            self.assertEqual(unavailable_receipt_gets, [expected_receipt_url, expected_receipt_url])
 
             # Explicit recovery performs a receipt GET only and confirms from
             # that validated receipt, with no browser or second POST.
@@ -170,10 +209,11 @@ class AmbiguousSubmitTests(unittest.TestCase):
             confirmed = reopened.application(self.application_id)
             self.assertEqual(confirmed["state"], "CONFIRMED")
             self.assertEqual(confirmed["route_id"], self.route_id)
+            self.assertEqual(confirmed["confirmation"]["receipt"], fixture_receipt["receipt"])
             self.assertEqual([row["id"] for row in self._attempts(reopened)], [first_attempt_id])
             self.assertEqual(recovery_gets, [self.origin + f"/ats/receipts/{self.application_id}"])
             self.assertEqual(unexpected_external_requests, [])
             self.assertEqual(httpx.get(self.origin + "/_test/request-counts", trust_env=False).json(),
-                             {"review": 0, "submit": 1})
+                             {"review": 1, "submit": 1})
         finally:
             reopened.engine.dispose()
