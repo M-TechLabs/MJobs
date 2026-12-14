@@ -399,6 +399,7 @@ class LinkedInExportStagingTests(unittest.TestCase):
         approving = pending["claims"][0]
         self.assertEqual(approving["expected_profile_version"], base_version)
         changed_profile = self.store.profile("linkedin-owner")
+        changed_profile["facts"][0]["id"] = changed_profile["facts"][0]["fact_id"]
         changed_profile["facts"][0]["text"] = "Python, edited after approval write"
         current_version = self.store.save_profile(
             changed_profile, expected_version=changed_profile["version"],

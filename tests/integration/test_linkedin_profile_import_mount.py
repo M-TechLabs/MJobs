@@ -207,6 +207,7 @@ class LinkedInProfileImportMountTests(unittest.TestCase):
         # A later user edit creates a newer immutable fact version. Retry may
         # close the historical approval receipt, but must not rewrite this row.
         edited_profile = self.store.profile("linkedin-owner")
+        edited_profile["facts"][0]["id"] = edited_profile["facts"][0]["fact_id"]
         edited_profile["facts"][0]["text"] = "Synthetic systems testing, edited later"
         current_version = self.store.save_profile(
             edited_profile, expected_version=edited_profile["version"],

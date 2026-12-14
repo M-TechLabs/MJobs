@@ -193,8 +193,8 @@ class LinkedInProfileImportConnectedBrowserTests(unittest.TestCase):
                     page.get_by_role("button", name="Review claims", exact=True).click()
                     durable_region = page.get_by_role(
                         "region", name="Imported claim review", exact=True)
-                    expect(durable_region.locator('[data-claim-state="APPROVED"]')).to_contain_text(
-                        CLAIM_TEXT)
+                    expect(durable_region.locator('[data-claim-state="APPROVED"]')).to_be_visible()
+                    expect(durable_region).not_to_contain_text(CLAIM_TEXT)
                     expect(durable_region).to_contain_text("Approved and linked to a career fact.")
 
                     open_documents("linkedin-other")
@@ -209,7 +209,16 @@ class LinkedInProfileImportConnectedBrowserTests(unittest.TestCase):
                     final_region = page.get_by_role(
                         "region", name="Imported claim review", exact=True)
                     expect(final_region.locator('[data-claim-state="APPROVED"]')).to_be_visible()
-                    expect(final_region).to_contain_text(CLAIM_TEXT)
+                    expect(final_region).not_to_contain_text(CLAIM_TEXT)
+                    expect(final_region).to_contain_text("Approved and linked to a career fact.")
+                    durable_fact = page.evaluate("""async ([profileId, claimText]) => {
+                      const response=await fetch('/profiles/'+encodeURIComponent(profileId));
+                      if (!response.ok) return false;
+                      const {facts}=await response.json();
+                      return Array.isArray(facts) && facts.length===1 && facts.some(fact=>
+                        fact.text===claimText && fact.verified===true && fact.user_approved===true);
+                    }""", ["linkedin-owner", CLAIM_TEXT])
+                    self.assertTrue(durable_fact)
                     self.assertEqual(unexpected_requests, [])
 
 
