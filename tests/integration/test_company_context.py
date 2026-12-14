@@ -1,4 +1,5 @@
 """Company-context provenance gates use existing verified company/source records."""
+import copy
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ from fastapi.testclient import TestClient
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
+from services.audit_history import record_company_source_enrolled
 from services.company_discovery.domains import record_company_domain
 from services.company_discovery.sources import upsert_company_job_source
 from services.company_discovery.company_context import (
@@ -15,6 +17,7 @@ from services.company_discovery.company_context import (
     review_company_context,
     save_company_context,
 )
+from tests.integration.test_spine import PROFILE
 
 
 class CompanyContextTests(unittest.TestCase):
@@ -191,6 +194,127 @@ class CompanyContextTests(unittest.TestCase):
         self.assertTrue(readback["user_reviewed"])
         self.assertTrue(readback["user_approved"])
         self.assertEqual(readback["content_sha256"], context["content_sha256"])
+
+    def test_api_restores_selected_prior_snapshot_as_unapproved_source_revision(self):
+        self.store.save_profile(copy.deepcopy(PROFILE))
+        with self.store.engine.begin() as connection:
+            record_company_source_enrolled(
+                connection, "fixture", "acme", self.source["id"],
+            )
+        record_company_domain(self.store, "acme", "acme.example",
+                              "VERIFIED_EXISTING_DOMAIN", ["synthetic verified record"])
+
+        with TestClient(self.app) as client:
+            first_view = client.get("/company-sources/view", params={"profile_id": "fixture"})
+            self.assertEqual(first_view.status_code, 200, first_view.text)
+            first_source = next(
+                row for row in first_view.json()["company_sources"]
+                if row["id"] == self.source["id"]
+            )
+            self.assertTrue(first_source["profile_company_associated"])
+            self.assertEqual(first_source["company_contexts"], [])
+
+            old_response = client.post(f"/company-sources/{self.source['id']}/contexts", json={
+                "text": "Acme supports regional infrastructure operations.",
+                "source_url": "https://careers.acme.example/about",
+                "request_id": "ui-context-old-version",
+            })
+            self.assertEqual(old_response.status_code, 201, old_response.text)
+            old_version = old_response.json()
+            wrong_source_review = client.post(
+                f"/company-sources/other-source/contexts/{old_version['id']}/review",
+                json={"approved": True, "content_sha256": old_version["content_sha256"]},
+            )
+            self.assertEqual(wrong_source_review.status_code, 404, wrong_source_review.text)
+            approved_response = client.post(
+                f"/company-sources/{self.source['id']}/contexts/{old_version['id']}/review",
+                json={"approved": True, "content_sha256": old_version["content_sha256"]},
+            )
+            self.assertEqual(approved_response.status_code, 200, approved_response.text)
+            self.assertTrue(approved_response.json()["user_approved"])
+            self.assertEqual(
+                approved_company_context_for_job(self.store, "acme-job", "acme")["id"],
+                old_version["id"],
+            )
+
+            changed_response = client.post(f"/company-sources/{self.source['id']}/contexts", json={
+                "text": "Changed synthetic employer snapshot awaiting review.",
+                "source_url": "https://careers.acme.example/about",
+                "request_id": "ui-context-changed-version",
+            })
+            self.assertEqual(changed_response.status_code, 201, changed_response.text)
+            changed_version = changed_response.json()
+            self.assertEqual(changed_version["version"], old_version["version"] + 1)
+            self.assertFalse(changed_version["user_reviewed"])
+            self.assertFalse(changed_version["user_approved"])
+
+            changed_view = client.get("/company-sources/view", params={"profile_id": "fixture"})
+            self.assertEqual(changed_view.status_code, 200, changed_view.text)
+            visible_source = next(
+                row for row in changed_view.json()["company_sources"]
+                if row["id"] == self.source["id"]
+            )
+            selected_snapshot = next(
+                row for row in visible_source["company_contexts"]
+                if row["version"] == old_version["version"]
+            )
+            self.assertEqual(selected_snapshot["id"], old_version["id"])
+
+            # Match CompanyContextPanel.restore: submit the selected readback's
+            # text and source URL to its existing save route with a fresh request ID.
+            restored_response = client.post(
+                f"/company-sources/{self.source['id']}/contexts",
+                json={"text": selected_snapshot["content"],
+                      "source_url": selected_snapshot["source_url"],
+                      "request_id": "ui-context-restore-old-version"},
+            )
+            self.assertEqual(restored_response.status_code, 201, restored_response.text)
+            restored_version = restored_response.json()
+            self.assertEqual(restored_version["version"], changed_version["version"] + 1)
+            self.assertEqual(restored_version["content"], old_version["content"])
+            self.assertEqual(restored_version["content_sha256"], old_version["content_sha256"])
+            self.assertEqual(restored_version["company_source_id"], self.source["id"])
+            self.assertEqual(restored_version["identity_status"], "VERIFIED")
+            self.assertFalse(restored_version["user_reviewed"])
+            self.assertFalse(restored_version["user_approved"])
+
+        database_url = f"sqlite:///{(self.root / 'context.db').as_posix()}"
+        self.store.engine.dispose()
+        reopened = Store(database_url)
+        try:
+            reopened_app = create_app(
+                reopened, "http://127.0.0.1:8090", self.root, operation_mode="FIXTURE",
+            )
+            with TestClient(reopened_app) as client:
+                readback_response = client.get(
+                    "/company-sources/view", params={"profile_id": "fixture"},
+                )
+                self.assertEqual(readback_response.status_code, 200, readback_response.text)
+                sources = readback_response.json()["company_sources"]
+                self.assertEqual(len(sources), 1)
+                readback_source = sources[0]
+                self.assertEqual(readback_source["id"], self.source["id"])
+                self.assertTrue(readback_source["profile_company_associated"])
+                history = readback_source["company_contexts"]
+                self.assertEqual([row["version"] for row in history], [3, 2, 1])
+                self.assertTrue(all(
+                    row["company_source_id"] == self.source["id"] for row in history
+                ))
+                self.assertEqual(history[0]["id"], restored_version["id"])
+                self.assertEqual(history[0]["content"], old_version["content"])
+                self.assertFalse(history[0]["user_reviewed"])
+                self.assertFalse(history[0]["user_approved"])
+                self.assertEqual(history[1]["id"], changed_version["id"])
+                self.assertFalse(history[1]["user_reviewed"])
+                self.assertFalse(history[1]["user_approved"])
+                self.assertEqual(history[2]["id"], old_version["id"])
+                self.assertTrue(history[2]["user_reviewed"])
+                self.assertTrue(history[2]["user_approved"])
+                self.assertIsNone(approved_company_context_for_job(
+                    reopened, "acme-job", "acme",
+                ))
+        finally:
+            reopened.engine.dispose()
 
 
 if __name__ == "__main__":
