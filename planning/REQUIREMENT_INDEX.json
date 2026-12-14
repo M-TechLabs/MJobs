@@ -1985,7 +1985,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REQ-124",
@@ -3446,8 +3446,8 @@
   ],
   "summary": {
     "PASS": 305,
-    "NOT_RUN": 54,
-    "PARTIAL": 66
+    "NOT_RUN": 53,
+    "PARTIAL": 67
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

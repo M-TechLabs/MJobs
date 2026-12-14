@@ -1487,6 +1487,15 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-124-first-run-tailoring-default.json"
           ]
+        },
+        {
+          "issue_number": 124,
+          "requirement_id": "MJ-REQ-123",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "The normal Application Pipeline persists a profile/application-scoped automation preference with explicit save, revision checks, and idempotent replay. The SQLite migration and mounted UI/route are verified. AUTO_SUBMIT is unavailable under current policy. The preference has no execution or submission effect, and execution semantics across modes remain open.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-123-application-mode-preferences.json"
+          ]
         }
       ]
     },
