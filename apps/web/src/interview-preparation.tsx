@@ -1,5 +1,9 @@
 import { withRequestDeadline } from './api';
-import React, {useEffect, useRef, useState} from 'react';
+import {
+  deleteMockInterviewSession, loadMockInterviewSessions, mockInterviewExportFilename,
+  saveMockInterviewSession, type MockInterviewSession, type SessionStorage,
+} from './mock-interview-history';
+import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 
 export type InterviewPrepSource = string;
 
@@ -57,10 +61,21 @@ export type InterviewPreparationProps = {
   /** Optional preloaded values for a containing view or deterministic rendering. */
   packs?: readonly InterviewPrepPack[];
   fetcher?: typeof fetch;
+  /** Local-only storage override for deterministic tests; never sends session text to the server. */
+  sessionStorage?: SessionStorage;
 };
 
 type PackCollection = {schema_version: 1; profile_id: string; job_id: string; packs: InterviewPrepPack[]};
 type JsonFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+type RecordingRequest = {sessionId: string; profileId: string; jobId: string; generation: number};
+type OwnedAudioClip = RecordingRequest & {blob: Blob};
+type ActiveAudioRecording = {request: RecordingRequest; recorder: MediaRecorder; stream: MediaStream; chunks: Blob[]; interrupted: boolean};
+
+function stopMediaTracks(stream: MediaStream) {
+  for (const track of stream.getTracks()) {
+    try { track.stop(); } catch { /* Stop remaining tracks even if one browser track throws. */ }
+  }
+}
 
 function collectionPath(profileId: string, jobId: string) {
   return `/profiles/${encodeURIComponent(profileId)}/jobs/${encodeURIComponent(jobId)}/interview-prep-packs`;
@@ -214,7 +229,7 @@ export function InterviewPreparation(props: InterviewPreparationProps) {
   return <ScopedInterviewPreparation key={JSON.stringify([props.profileId, props.jobId])} {...props} />;
 }
 
-function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, availableStories = [], packs: initialPacks, fetcher = fetch}: InterviewPreparationProps) {
+function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, availableStories = [], packs: initialPacks, fetcher = fetch, sessionStorage}: InterviewPreparationProps) {
   const [initial] = useState(() => {
     const history = initialPacks === undefined ? [] : initialPacks;
     try {
@@ -229,8 +244,100 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
   const [loading, setLoading] = useState(!initialPacks);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState(initial.error);
+  const [sessions, setSessions] = useState<MockInterviewSession[]>([]);
+  const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [retentionDays, setRetentionDays] = useState<number | null>(90);
+  const [sessionClock, setSessionClock] = useState(Date.now());
+  const [recordingActive, setRecordingActive] = useState(false);
+  const [pendingRecording, setPendingRecording] = useState<RecordingRequest | null>(null);
+  const [recordingBlob, setRecordingBlob] = useState<OwnedAudioClip | null>(null);
+  const [recordingMessage, setRecordingMessage] = useState('');
   const scope = useRef<AbortController | null>(null);
   const action = useRef<AbortController | null>(null);
+  const recording = useRef<ActiveAudioRecording | null>(null);
+  const recordingRequest = useRef<RecordingRequest | null>(null);
+  const activeSessionIdRef = useRef<string | null>(null);
+  const transitionGeneration = useRef(0);
+  const scopeIdentity = useRef(`${profileId}\u0000${jobId}`);
+  const recordingMessageOwner = useRef<RecordingRequest | null>(null);
+  const exportObjectUrl = useRef<string | null>(null);
+  const mounted = useRef(false);
+
+  const currentScopeKey = `${profileId}\u0000${jobId}`;
+  if (scopeIdentity.current !== currentScopeKey) {
+    scopeIdentity.current = currentScopeKey;
+    transitionGeneration.current += 1;
+    activeSessionIdRef.current = null;
+    recordingRequest.current = null;
+  }
+
+  function currentRecordingIdentity(sessionId = activeSessionIdRef.current): RecordingRequest | null {
+    if (!sessionId) return null;
+    return {sessionId, profileId, jobId, generation: transitionGeneration.current};
+  }
+
+  function matchesCurrentIdentity(owner: RecordingRequest) {
+    return mounted.current && owner.profileId === profileId && owner.jobId === jobId
+      && owner.generation === transitionGeneration.current && owner.sessionId === activeSessionIdRef.current;
+  }
+
+  function revokeExportObjectUrl() {
+    if (exportObjectUrl.current) URL.revokeObjectURL(exportObjectUrl.current);
+    exportObjectUrl.current = null;
+  }
+
+  function clearAudioClip() {
+    revokeExportObjectUrl();
+    setRecordingBlob(null);
+  }
+
+  function setRecordingNotice(message: string, owner = currentRecordingIdentity()) {
+    recordingMessageOwner.current = owner;
+    setRecordingMessage(message);
+  }
+
+  function clearRecordingNotice() {
+    recordingMessageOwner.current = null;
+    setRecordingMessage('');
+  }
+
+  function disposeActiveRecording() {
+    const active = recording.current;
+    recording.current = null;
+    if (!active) return;
+    active.recorder.ondataavailable = null;
+    active.recorder.onerror = null;
+    active.recorder.onstop = null;
+    if (active.recorder.state === 'recording') {
+      try { active.recorder.stop(); } catch { /* Release every track even if recorder shutdown fails. */ }
+    }
+    stopMediaTracks(active.stream);
+  }
+
+  function advanceSessionIdentity(sessionId: string | null) {
+    transitionGeneration.current += 1;
+    activeSessionIdRef.current = sessionId;
+    recordingRequest.current = null;
+    setPendingRecording(null);
+    disposeActiveRecording();
+    clearAudioClip();
+    setRecordingActive(false);
+    clearRecordingNotice();
+  }
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      transitionGeneration.current += 1;
+      activeSessionIdRef.current = null;
+      recordingRequest.current = null;
+      disposeActiveRecording();
+      revokeExportObjectUrl();
+      recordingMessageOwner.current = null;
+    };
+  }, [currentScopeKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -257,6 +364,188 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     });
     return () => { cancelled = true; controller.abort(); action.current?.abort(); action.current = null; };
   }, [profileId, jobId, fetcher]);
+
+  useEffect(() => {
+    advanceSessionIdentity(null);
+    try {
+      const saved = loadMockInterviewSessions(profileId, jobId, sessionStorage);
+      setSessions(saved);
+      setActiveSessionId(saved.find(session => !session.stoppedAt)?.id ?? null);
+      activeSessionIdRef.current = saved.find(session => !session.stoppedAt)?.id ?? null;
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Private interview history is unavailable.');
+    }
+  }, [profileId, jobId, sessionStorage]);
+
+  useEffect(() => {
+    if (!activeSessionId) return;
+    const timer = window.setInterval(() => setSessionClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [activeSessionId]);
+
+  function saveSession(session: MockInterviewSession) {
+    const updated = saveMockInterviewSession(session, sessionStorage);
+    setSessions(updated);
+  }
+
+  function startMockSession() {
+    if (!activePack || !selectedQuestionIds.length) return;
+    const session: MockInterviewSession = {
+      id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      profileId, jobId, packId: activePack.pack_id, packVersion: activePack.pack_version,
+      startedAt: new Date().toISOString(), stoppedAt: null, retentionDays,
+      questions: activePack.questions.filter(question => selectedQuestionIds.includes(question.id))
+        .map(question => ({id: question.id, prompt: question.prompt})),
+      responses: [],
+    };
+    try {
+      saveSession(session);
+      advanceSessionIdentity(session.id);
+      setActiveSessionId(session.id);
+      setSessionClock(Date.now());
+      setError('');
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not save the private session.'); }
+  }
+
+  function updateResponse(session: MockInterviewSession, questionId: string, text: string) {
+    const responses = session.responses.filter(response => response.questionId !== questionId);
+    if (text.length) responses.push({questionId, text, updatedAt: new Date().toISOString()});
+    const updated = {...session, responses};
+    try { saveSession(updated); setError(''); }
+    catch (failure) {
+      // Keep the current draft in component memory so a transient storage error does not erase typing.
+      setSessions(current => current.map(item => item.id === session.id ? updated : item));
+      setError(failure instanceof Error ? failure.message : 'Could not save this response.');
+    }
+  }
+
+  function stopMockSession(session: MockInterviewSession) {
+    if (recording.current?.request.sessionId === session.id) {
+      setRecordingNotice('Stop audio recording first. Your text responses remain saved.', recording.current.request);
+      return;
+    }
+    try {
+      saveSession({...session, stoppedAt: new Date().toISOString()});
+      if (activeSessionIdRef.current === session.id || recordingRequest.current?.sessionId === session.id) advanceSessionIdentity(null);
+      setActiveSessionId(null);
+      setError('');
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not stop and save the session.'); }
+  }
+
+  function exportMockSession(session: MockInterviewSession) {
+    const blob = new Blob([JSON.stringify(session, null, 2)], {type: 'application/json'});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a'); link.href = url;
+    link.download = mockInterviewExportFilename(session); link.click(); URL.revokeObjectURL(url);
+  }
+
+  async function startAudioRecording(requestedSessionId: string) {
+    if (!mounted.current || activeSessionIdRef.current !== requestedSessionId
+        || recording.current || recordingRequest.current) return;
+    clearAudioClip();
+    clearRecordingNotice();
+    const request = currentRecordingIdentity(requestedSessionId);
+    if (!request) return;
+    const mediaDevices = navigator.mediaDevices;
+    if (!mediaDevices?.getUserMedia || typeof globalThis.MediaRecorder !== 'function') {
+      if (matchesCurrentIdentity(request)) {
+        setRecordingNotice('Audio recording is unavailable in this browser. Your text responses remain saved.', request);
+      }
+      return;
+    }
+    recordingRequest.current = request;
+    setPendingRecording(request);
+    let stream: MediaStream | null = null;
+    try {
+      // This is the only permission request, and it runs only from the explicit user action.
+      const grantedStream = await mediaDevices.getUserMedia({audio: true, video: false});
+      stream = grantedStream;
+      if (recordingRequest.current !== request || !matchesCurrentIdentity(request)) {
+        stopMediaTracks(grantedStream);
+        if (recordingRequest.current === request) recordingRequest.current = null;
+        return;
+      }
+      const recorder = new MediaRecorder(grantedStream);
+      const entry: ActiveAudioRecording = {request, recorder, stream: grantedStream, chunks: [], interrupted: false};
+      recording.current = entry;
+      recorder.ondataavailable = event => {
+        if (matchesCurrentIdentity(request) && recording.current === entry && event.data.size) entry.chunks.push(event.data);
+      };
+      recorder.onerror = () => {
+        if (!matchesCurrentIdentity(request) || recording.current !== entry) return;
+        entry.interrupted = true;
+        if (recorder.state === 'recording') recorder.stop();
+        setRecordingNotice('Audio recording stopped unexpectedly. Text responses remain saved.', request);
+      };
+      recorder.onstop = () => {
+        stopMediaTracks(grantedStream);
+        if (!matchesCurrentIdentity(request) || recording.current !== entry) return;
+        recording.current = null;
+        setRecordingActive(false);
+        const blob = entry.chunks.length ? new Blob(entry.chunks, {type: recorder.mimeType || 'audio/webm'}) : null;
+        setRecordingBlob(blob ? {...request, blob} : null);
+        if (entry.interrupted) setRecordingNotice(blob
+          ? 'Audio stopped unexpectedly. Export the partial recording if you want it; text responses remain saved.'
+          : 'Audio stopped before any data was captured. Text responses remain saved.', request);
+        else setRecordingNotice(blob
+          ? 'Audio is ready for local export. It has not been uploaded or saved in interview history.'
+          : 'No audio data was captured. Text responses remain saved.', request);
+      };
+      for (const track of grantedStream.getTracks()) track.addEventListener('ended', () => {
+        if (!matchesCurrentIdentity(request) || recording.current !== entry) return;
+        entry.interrupted = true;
+        if (recorder.state === 'recording') recorder.stop();
+      }, {once: true});
+      recorder.start();
+      recordingRequest.current = null;
+      setPendingRecording(null);
+      setRecordingActive(true);
+      setRecordingNotice('Microphone recording is active. Stop it to review and export the audio locally.', request);
+    } catch (failure) {
+      if (stream) stopMediaTracks(stream);
+      if (recording.current?.request === request) recording.current = null;
+      if (recordingRequest.current !== request || !matchesCurrentIdentity(request)) {
+        if (recordingRequest.current === request) recordingRequest.current = null;
+        return;
+      }
+      recordingRequest.current = null;
+      setPendingRecording(null);
+      setRecordingActive(false);
+      const denied = failure instanceof DOMException && ['NotAllowedError', 'PermissionDeniedError'].includes(failure.name);
+      setRecordingNotice(denied
+        ? 'Microphone permission was denied. No audio was recorded; text responses remain saved.'
+        : `Audio recording could not start. No text responses were changed. ${failure instanceof Error ? failure.message : ''}`, request);
+    }
+  }
+
+  function stopAudioRecording() {
+    const active = recording.current;
+    if (active && matchesCurrentIdentity(active.request) && active.recorder.state === 'recording') active.recorder.stop();
+  }
+
+  function exportAudioRecording(session: MockInterviewSession) {
+    if (!recordingBlob || recordingBlob.sessionId !== session.id || !matchesCurrentIdentity(recordingBlob)) return;
+    revokeExportObjectUrl();
+    const blobUrl = URL.createObjectURL(recordingBlob.blob);
+    exportObjectUrl.current = blobUrl;
+    const link = document.createElement('a');
+    link.href = blobUrl; link.download = 'mock-interview-audio.webm'; link.click();
+    window.setTimeout(() => { if (exportObjectUrl.current === blobUrl) revokeExportObjectUrl(); }, 0);
+  }
+
+  function removeMockSession(session: MockInterviewSession) {
+    if (recording.current?.request.sessionId === session.id) {
+      setRecordingNotice('Stop audio recording before deleting this session.', recording.current.request);
+      return;
+    }
+    try {
+      setSessions(deleteMockInterviewSession(profileId, jobId, session.id, sessionStorage));
+      if (recordingRequest.current?.sessionId === session.id || recordingBlob?.sessionId === session.id
+          || activeSessionIdRef.current === session.id) advanceSessionIdentity(null);
+      if (activeSessionId === session.id) setActiveSessionId(null);
+      setError('');
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not delete the private session.'); }
+  }
 
   async function openVersion(expected: InterviewPrepPack) {
     if (scope.current?.signal.aborted || creating) return;
@@ -344,7 +633,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
       </li>)}</ul>}
     </section>
 
-    {error && <p role="alert">Could not load or save the interview prep pack: {error}</p>}
+    {error && <p role="alert">Could not complete this interview preparation or private session action: {error}</p>}
     {activePack && <article aria-label={`Interview prep pack version ${activePack.pack_version}`}>
       <h3>Interview prep pack · Version {activePack.pack_version}</h3>
       <dl>
@@ -397,6 +686,52 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
         <p>The export is the saved structured pack text. It contains no generated answers.</p>
         <pre>{activePack.export_text}</pre>
         <button type="button" onClick={() => downloadInterviewPrepExport(activePack)}>Download deterministic export</button>
+      </section>
+      <section aria-label="Private mock interview sessions">
+        <h4>Private practice session</h4>
+        <p>Text answers are stored only in this browser for this profile and job. They are not encrypted and anyone with access to this browser profile can read them. Audio is never requested unless you explicitly start it; captured audio stays in memory until you export it and is not uploaded or added to interview history.</p>
+        {!activeSessionId && <>
+          <fieldset>
+            <legend>Select questions</legend>
+            {activePack.questions.map(question => <label key={question.id}>
+              <input type="checkbox" checked={selectedQuestionIds.includes(question.id)}
+                onChange={event => setSelectedQuestionIds(ids => event.target.checked ? [...new Set([...ids, question.id])] : ids.filter(id => id !== question.id))} />
+              {question.prompt}
+            </label>)}
+          </fieldset>
+          <label>Keep sessions
+            <select value={retentionDays ?? 'forever'} onChange={event => setRetentionDays(event.target.value === 'forever' ? null : Number(event.target.value))}>
+              <option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option><option value="forever">Until I delete them</option>
+            </select>
+          </label>
+          <button type="button" disabled={!selectedQuestionIds.length} onClick={startMockSession}>Start text-only practice session</button>
+        </>}
+        {sessions.map(session => <article key={session.id} aria-label={`Practice session ${session.startedAt}`}>
+          <h5>{shortDate(session.startedAt)} · prep version {session.packVersion}</h5>
+          {session.stoppedAt ? <p>Stopped {shortDate(session.stoppedAt)}</p> : <p role="status">Session in progress · {Math.max(0, Math.floor((sessionClock - Date.parse(session.startedAt)) / 1000))} seconds</p>}
+          {session.questions.map(question => {
+            const response = session.responses.find(item => item.questionId === question.id);
+            return <label key={question.id}>{question.prompt}
+              <textarea readOnly={Boolean(session.stoppedAt)} defaultValue={response?.text ?? ''}
+                onChange={event => updateResponse(session, question.id, event.target.value)} />
+              {response && <small>Saved {shortDate(response.updatedAt)}</small>}
+            </label>;
+          })}
+          {!session.stoppedAt && <button type="button" onClick={() => stopMockSession(session)}>Stop practice session</button>}
+          {!session.stoppedAt && session.id === activeSessionId && !recordingActive && <button type="button"
+            disabled={Boolean(pendingRecording && matchesCurrentIdentity(pendingRecording))}
+            onClick={() => void startAudioRecording(session.id)}>
+            {pendingRecording && matchesCurrentIdentity(pendingRecording) ? 'Waiting for microphone permission…' : 'Request microphone and start audio recording'}
+          </button>}
+          {!session.stoppedAt && recording.current?.request.sessionId === session.id
+            && matchesCurrentIdentity(recording.current.request) && <button type="button" onClick={stopAudioRecording}>Stop audio recording</button>}
+          {recordingMessage && recordingMessageOwner.current && matchesCurrentIdentity(recordingMessageOwner.current)
+            && recordingMessageOwner.current.sessionId === session.id && <p role="status">{recordingMessage}</p>}
+          {recordingBlob && recordingBlob.sessionId === session.id && matchesCurrentIdentity(recordingBlob)
+            && <button type="button" onClick={() => exportAudioRecording(session)}>Export audio recording</button>}
+          <button type="button" onClick={() => exportMockSession(session)}>Export private session</button>
+          <button type="button" onClick={() => removeMockSession(session)}>Delete session</button>
+        </article>)}
       </section>
     </article>}
   </section>;
