@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CompanySave, createCompanySaveClient, type CompanySaveClient, type CompanySaveReadback } from './company-save';
 import { createCompanyPreferenceClient } from './company-preferences-client';
 
-const binding = { profileId: 'profile/one', companyId: 'company one', jobId: 'job-1',
+const binding = { profileId: 'profile one', companyId: 'company one', jobId: 'job-1',
   postingId: 'posting-1', candidateId: 'candidate-1', profileVersion: 'a'.repeat(64), companyName: 'Example Co' };
 const empty: CompanySaveReadback = { profile_id: binding.profileId, company_id: binding.companyId,
   saved: false, profile_version: null, job_id: null, posting_id: null, candidate_id: null,
@@ -15,6 +15,7 @@ const saved: CompanySaveReadback = { ...empty, saved: true, profile_version: bin
   updated_at: '2026-12-13T12:00:00Z' };
 let root: Root | undefined;
 let host: HTMLDivElement | undefined;
+beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); });
 afterEach(async () => {
   if (root) await act(async () => root?.unmount());
   host?.remove(); root = undefined; host = undefined; vi.unstubAllGlobals();
@@ -48,13 +49,17 @@ describe('CompanySave', () => {
   it('sends the exact encoded scoped request and body on explicit click', async () => {
     let idCalls = 0;
     let calls = 0;
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify(++calls === 2 ? { ...empty, replayed: false } : empty), { status: 200 }));
+    const fetchMock = vi.fn(async (_path: RequestInfo | URL, _init?: RequestInit) => {
+      calls += 1;
+      const body = calls === 1 ? empty : calls === 2 ? { ...saved, replayed: false } : saved;
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
     vi.stubGlobal('fetch', fetchMock); vi.stubGlobal('crypto', { randomUUID: () => `request-${++idCalls}` });
     const client = createCompanySaveClient();
     const node = await mount(client);
     await act(async () => { node.querySelector('button')?.click(); });
     expect(fetchMock).toHaveBeenCalledTimes(3); // initial GET, explicit PUT, authoritative GET
-    expect(fetchMock.mock.calls[1][0]).toBe('/profiles/profile%2Fone/companies/company%20one/saved');
+    expect(fetchMock.mock.calls[1][0]).toBe('/profiles/profile%20one/companies/company%20one/saved');
     expect(JSON.parse((fetchMock.mock.calls[1][1] as RequestInit).body as string)).toEqual({
       profile_version: binding.profileVersion, job_id: binding.jobId, posting_id: binding.postingId,
       candidate_id: binding.candidateId, request_id: 'request-1', saved: true,
@@ -71,6 +76,14 @@ describe('CompanySave', () => {
       '/profiles/%20fixture%20/companies/%20company%20/saved',
       expect.objectContaining({ headers: expect.objectContaining({ 'Content-Type': 'application/json' }) }),
     );
+  });
+
+  it('disables a submission for identities that cannot round-trip as path segments', async () => {
+    const client: CompanySaveClient = { get: vi.fn(), set: vi.fn() };
+    const node = await mount(client, { ...binding, profileId: 'profile/one' });
+    expect(node.querySelector('button')?.disabled).toBe(true);
+    expect(client.get).not.toHaveBeenCalled();
+    expect(client.set).not.toHaveBeenCalled();
   });
 
   it('does not offer an action for stale or foreign read envelopes', async () => {
@@ -231,8 +244,8 @@ describe('CompanySave', () => {
     await createCompanyPreferenceClient().get(binding.profileId, binding.companyId);
     await createCompanySaveClient().get(binding.profileId, binding.companyId);
     expect(calls).toEqual([
-      '/profiles/profile%2Fone/company-preferences/company%20one',
-      '/profiles/profile%2Fone/companies/company%20one/saved',
+      '/profiles/profile%20one/company-preferences/company%20one',
+      '/profiles/profile%20one/companies/company%20one/saved',
     ]);
   });
 });

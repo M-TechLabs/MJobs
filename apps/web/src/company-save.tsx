@@ -38,6 +38,23 @@ const DISCOVERY_REASONS = new Set([
   'EMPLOYER_ORIGIN_UNVERIFIED', 'POLICY_OR_SOURCE_NOT_ELIGIBLE', 'DISCOVERY_REQUEST_UNAVAILABLE',
 ]);
 
+function routableId(value: string): boolean {
+  if (!value.trim() || Array.from(value).length > 128 || value === '.' || value === '..' || /[\\/]/.test(value)) {
+    return false;
+  }
+  try {
+    encodeURIComponent(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function companySavePath(profileId: string, companyId: string): string {
+  if (!routableId(profileId) || !routableId(companyId)) throw new Error(SAFE_ERROR);
+  return `/profiles/${encodeURIComponent(profileId)}/companies/${encodeURIComponent(companyId)}/saved`;
+}
+
 export function createCompanySaveClient(): CompanySaveClient {
   const pending = new Map<string, string>();
   const keyFor = (profileId: string, companyId: string, request: CompanySaveRequest) => [
@@ -45,15 +62,16 @@ export function createCompanySaveClient(): CompanySaveClient {
     request.candidate_id, request.saved,
   ].join('\u0000');
   return {
-    get: (profileId, companyId) => api<CompanySaveReadback>(
-      `/profiles/${encodeURIComponent(profileId)}/companies/${encodeURIComponent(companyId)}/saved`,
+    get: async (profileId, companyId) => api<CompanySaveReadback>(
+      companySavePath(profileId, companyId),
     ),
     set: async (profileId, companyId, request) => {
+      const path = companySavePath(profileId, companyId);
       const key = keyFor(profileId, companyId, request);
       const requestId = pending.get(key) || request.request_id;
       pending.set(key, requestId);
       const result = await api<CompanySaveReadback & { replayed: boolean }>(
-        `/profiles/${encodeURIComponent(profileId)}/companies/${encodeURIComponent(companyId)}/saved`,
+        path,
         { method: 'PUT', body: JSON.stringify({ ...request, request_id: requestId }) },
       );
       return result;
@@ -64,7 +82,7 @@ export function createCompanySaveClient(): CompanySaveClient {
 
 type Binding = { profileId: string; companyId: string; jobId: string; postingId: string; candidateId: string; profileVersion: string };
 function validBinding(binding: Binding): boolean {
-  return Boolean(binding.profileId.trim() && binding.companyId.trim() && binding.jobId.trim() &&
+  return Boolean(routableId(binding.profileId) && routableId(binding.companyId) && binding.jobId.trim() &&
     binding.postingId.trim() && binding.candidateId.trim() && VERSION.test(binding.profileVersion));
 }
 
