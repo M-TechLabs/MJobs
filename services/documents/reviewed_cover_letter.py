@@ -21,7 +21,10 @@ from services.documents.artifacts import atomic_generate, publish_directory
 from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter
 from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
 from services.company_discovery.company_context import approved_company_context_for_job
-from services.documents.failure_status import validate_generated_outputs
+from services.documents.failure_status import (
+    validate_generated_output_bytes,
+    validate_generated_outputs,
+)
 from services.documents.render import render_pdf
 from services.documents.validation import validate_assertions
 
@@ -364,19 +367,14 @@ def _reconcile_matching_orphan(
             data_by_ext[extension] = data
         txt_content = (
             data_by_ext["txt"].decode("utf-8")
-            if windows_reader
-            else paths["txt"].read_text(encoding="utf-8")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
         )
         if txt_content != "\n".join(paragraphs) + "\n":
             raise ValueError("review text differs")
-        docx_source = (
-            io.BytesIO(data_by_ext["docx"])
-            if windows_reader
-            else paths["docx"]
-        )
-        if [paragraph.text for paragraph in Document(docx_source).paragraphs] != paragraphs:
+        if [paragraph.text for paragraph in Document(io.BytesIO(data_by_ext["docx"])).paragraphs] != paragraphs:
             raise ValueError("review document differs")
-        validate_generated_outputs(paths)
+        validate_generated_output_bytes(data_by_ext, expected_sha256=manifest["sha256"])
         return {**record, "sha256": dict(manifest["sha256"])}
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_ORPHAN_MISMATCH") from None
