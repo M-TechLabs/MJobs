@@ -45,13 +45,24 @@ class AtsDetectionProviderDeclarationsD06D11Tests(unittest.TestCase):
              (("SCRIPT_URL", r"(?:career|jobs)\.teamtailor\.com"),), {"teamtailor"}),
             ("breezy", ("breezy.hr",), (("SCRIPT_URL", r"breezy\.hr"),), {"breezy", "breezyhr"}),
         )
+        expected_html = {
+            "workday": {"workday-candidate-experience", "myworkday-job-board"},
+            "jobvite": {"jobvite-careers", "jv-careersite"},
+            "bamboohr": {"bamboohr-careers", "bamboohr-job-board"},
+            "recruitee": {"recruitee-careers", "recruitee-job-board"},
+            "teamtailor": {"teamtailor-careers", "teamtailor-job-board"},
+            "breezy": {"breezy-careers", "breezy-job-board"},
+        }
         for adapter, (provider, hosts, patterns, aliases) in zip(ADAPTERS, expected):
             with self.subTest(provider=provider):
                 self.assertIsInstance(adapter, ProviderDetectionAdapter)
                 self.assertEqual(adapter.provider_id, provider)
                 self.assertEqual(adapter.host_suffixes, hosts)
                 self.assertEqual(adapter.url_patterns, patterns)
-                self.assertEqual(adapter.html_signature_tokens, frozenset())
+                self.assertEqual(adapter.html_signature_tokens,
+                                 frozenset(expected_html[provider]))
+                self.assertIn("HTML_SIGNATURE", adapter.detection_evidence)
+                self.assertIn("NETWORK_ENDPOINT", adapter.detection_evidence)
                 self.assertEqual(adapter.configuration_aliases, frozenset(aliases))
                 self.assertEqual(adapter.application_capabilities, frozenset())
                 self.assertTrue({"HOSTNAME", "REDIRECT_HOSTNAME", "FORM_ACTION",

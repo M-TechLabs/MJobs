@@ -23,7 +23,12 @@ class NeogovDetectionAdapterTests(unittest.TestCase):
             frozenset({
                 "HOSTNAME", "REDIRECT_HOSTNAME", "URL_STRUCTURE", "SCRIPT_URL",
                 "FORM_ACTION", "EMBEDDED_CONFIGURATION", "STRUCTURED_METADATA",
+                "HTML_SIGNATURE", "NETWORK_ENDPOINT",
             }),
+        )
+        self.assertEqual(
+            adapter.html_signature_tokens,
+            frozenset({"neogov-careers", "governmentjobs-careers"}),
         )
         self.assertEqual(adapter.application_capabilities, frozenset())
 

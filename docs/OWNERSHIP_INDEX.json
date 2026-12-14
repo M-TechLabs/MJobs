@@ -378,8 +378,10 @@
       "path": "services/ats_detection/AREA.md",
       "title": "ATS Detection Area",
       "summary": "Owns provider identification from public career-page evidence. Detection does not imply job enumeration, authentication, or application automation support.",
-      "requirements": [],
-      "sha256": "18a3b8214a120fe73f03b2be5a342471c1d2cb77401c38fa478bc384aca29b85"
+      "requirements": [
+        "MJ-REQ-064"
+      ],
+      "sha256": "75493f9975ac5595d6a03f461411fe2d6174f87622a7c322458607f971144b2f"
     },
     {
       "path": "services/career_profile/AREA.md",
@@ -402,7 +404,7 @@
         "MJ-REQ-077",
         "MJ-REQ-083"
       ],
-      "sha256": "46f4bd23eaf39fe3b4d96b449e804f1ed6a50e2f788190420c1f8b6cb03f414e"
+      "sha256": "c520e5a4b12ea270a901ddffc6fcf524415a24b38b25d1ce9d1799bce8569514"
     },
     {
       "path": "services/dedupe/AREA.md",
