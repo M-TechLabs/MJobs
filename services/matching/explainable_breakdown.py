@@ -648,22 +648,55 @@ def build_saved_match_breakdown(
             contribution_dimensions = set()
             for row in contributions:
                 if (not _valid_contribution(row)
-                        or row["dimension"] in contribution_dimensions):
+                        or row["dimension"].strip() in contribution_dimensions):
                     return _unavailable_breakdown(
                         saved_score, "the saved match contributions are invalid",
                     )
-                contribution_dimensions.add(row["dimension"])
+                contribution_dimensions.add(row["dimension"].strip())
 
-        positives = [MatchFactorItem(
-            points=float(baseline),
-            description=("Selected-search weighted baseline" if scope == "selected_search"
-                         else "Positive skill evidence coverage"),
-            factor_type="scoring_baseline",
-            dimension="skills",
-        )] if baseline else []
-        negatives.sort(key=lambda item: (item.dimension, item.description))
+        if scope == "selected_search":
+            positives: list[MatchFactorItem] = []
+            contribution_negatives: list[MatchFactorItem] = []
+            unknowns: list[MatchFactorItem] = []
+            for row in contributions:
+                dimension = row["dimension"].strip()
+                evidence = _evidence_text(row["provenance"])
+                if row["raw_score"] is None:
+                    unknowns.append(MatchFactorItem(
+                        points=0,
+                        description=_humanize(dimension),
+                        factor_type="unknown",
+                        dimension=dimension,
+                        evidence=evidence,
+                        unknown=True,
+                    ))
+                    continue
+                weighted = float(row["weighted_contribution"])
+                item = MatchFactorItem(
+                    points=weighted,
+                    description=_humanize(dimension),
+                    factor_type="contribution",
+                    dimension=dimension,
+                    evidence=evidence,
+                )
+                if weighted < 0:
+                    contribution_negatives.append(item)
+                else:
+                    positives.append(item)
+            positives.sort(key=lambda item: (-item.points, item.dimension))
+            contribution_negatives.sort(key=lambda item: (item.points, item.dimension))
+            unknowns.sort(key=lambda item: item.dimension)
+            negatives = contribution_negatives + negatives
+        else:
+            positives = [MatchFactorItem(
+                points=float(baseline),
+                description="Positive skill evidence coverage",
+                factor_type="scoring_baseline",
+                dimension="skills",
+            )] if baseline else []
+            unknowns = []
         return _assemble(
-            positives, negatives, [], explicit_score=saved_score,
+            positives, negatives, unknowns, explicit_score=saved_score,
         )
 
     contributions = components.get("scoring_contributions")

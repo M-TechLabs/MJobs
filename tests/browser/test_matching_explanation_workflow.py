@@ -882,11 +882,16 @@ class SignedMatchEvidenceBrowserTests(unittest.TestCase):
                     expect(page.locator(".job-detail")).to_contain_text(
                         "Unscored — select a profile and refresh matches to calculate a score.",
                     )
-                    with page.expect_request(lambda request:
-                        request.method == "POST" and urlsplit(request.url).path == "/matches"
+                    with page.expect_response(lambda response:
+                        response.request.method == "POST"
+                        and urlsplit(response.url).path == "/matches"
+                        and response.status == 202
                     ) as user_rescore:
                         page.get_by_role("button", name="Refresh matches", exact=True).click()
-                    self.assertEqual(user_rescore.value.post_data_json["profile_id"], "fixture")
+                    self.assertEqual(user_rescore.value.json()["state"], "QUEUED")
+                    self.assertEqual(
+                        user_rescore.value.request.post_data_json["profile_id"], "fixture",
+                    )
                     self.assertEqual(len(worker_results), 1)
                     self.assertEqual(worker_results[0]["status"], "COMPLETED", worker_results[0])
                     self.assertEqual(len(rescore_requests), 1)

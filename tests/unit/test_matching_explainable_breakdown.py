@@ -261,6 +261,67 @@ class ExplainableBreakdownUnitTests(unittest.TestCase):
         )
         self.assertIn("-2 Kubernetes preferred skill denial", breakdown["formatted_text"])
 
+    def test_selected_search_keeps_named_contributions_and_appends_preferred_denial(self):
+        components = {
+            "method": "weighted_skill_evidence_coverage",
+            "scoring_method_version": "preferred-denial-points-v1",
+            "scoring_method_scope": "selected_search",
+            "scoring_profile": {
+                "id": "systems-profile", "version": "systems-v1",
+                "role_family": "Systems",
+            },
+            "skill_evidence_coverage": {
+                "covered_weight": 1.0, "possible_weight": 1.5,
+                "percentage": 66.67,
+            },
+            "score_before_preferred_denial": 90.0,
+            "preferred_skill_deduction_points": 0.0,
+            "preferred_skill_deductions": [],
+            "requirements": [{"skill": "Kubernetes", "strength": "PREFERRED"}],
+            "scoring_contributions": [
+                _contribution("skills", 50.0, 100.0, 50.0,
+                              source="LEGACY_MATCH_BASELINE"),
+                _contribution("ai_intensity", 50.0, 80.0, 40.0,
+                              source="EMPLOYER_POSTING_METADATA"),
+            ],
+        }
+
+        historical = build_saved_match_breakdown(90.0, components)
+
+        self.assertEqual(historical["state"], "READY")
+        self.assertEqual(
+            [row["formatted_line"] for row in historical["positive_factors"]],
+            ["+50 Skills", "+40 Ai Intensity"],
+        )
+        self.assertEqual(historical["negative_factors"], [])
+        self.assertEqual(historical["formatted_text"],
+                         "+50 Skills\n+40 Ai Intensity\n\nScore: 90")
+
+        denied_components = {
+            **components,
+            "preferred_skill_deduction_points": 3.0,
+            "preferred_skill_deductions": [{
+                "canonical_id": "KUBERNETES", "skill": "Kubernetes",
+                "evidence_reason": "EXPLICIT_APPROVED_DENIAL",
+                "requested_points": 3.0, "applied_points": 3.0,
+            }],
+        }
+        denied = build_saved_match_breakdown(87.0, denied_components)
+
+        self.assertEqual(denied["state"], "READY")
+        self.assertEqual(
+            [row["formatted_line"] for row in denied["positive_factors"]],
+            ["+50 Skills", "+40 Ai Intensity"],
+        )
+        self.assertEqual(denied["negative_factors"][0]["formatted_line"],
+                         "-3 Kubernetes preferred skill denial")
+        self.assertEqual(denied["positive_points_sum"], 90.0)
+        self.assertEqual(denied["negative_points_deduction"], 3.0)
+        self.assertEqual(denied["signed_subtotal"], 87.0)
+        self.assertEqual(denied["formatted_text"],
+                         "+50 Skills\n+40 Ai Intensity\n\n"
+                         "-3 Kubernetes preferred skill denial\n\nScore: 87")
+
     def test_versioned_preferred_denial_receipt_rejects_unknown_or_contradictory_method(self):
         common = {
             "method": "weighted_skill_evidence_coverage",
