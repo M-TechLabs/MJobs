@@ -214,7 +214,7 @@ describe('mounted company sources pagination', () => {
 
     // Switch profile while page 2 for profile A is still pending.
     currentProfile = profileB;
-    const select = getByRole(container, 'combobox', { name: 'Active profile', exact: true });
+    const select = getByRole(container, 'combobox', { name: /^Active profile$/ });
     await act(async () => { fireEvent.change(select, { target: { value: profileB.id } }); });
     expect(region.textContent).toContain('Beta B');
 
