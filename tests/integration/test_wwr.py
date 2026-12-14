@@ -421,7 +421,7 @@ class WeWorkRemotelyTests(unittest.TestCase):
         self.assertEqual(
             {"operation": tuple(operation), "source": tuple(source), "quality": tuple(quality), "audit": audit},
             {"operation": ("COMPLETED", None), "source": ("PARTIAL", 1, None), "quality": (2, 1, True),
-             "audit": {"jobs_seen": 1, "rejected": 1, "provider": "wwr",
+             "audit": {"jobs_seen": 1, "duplicates": 0, "rejected": 1, "provider": "wwr",
                        "posting_activity": posting_activity}},
         )
 
