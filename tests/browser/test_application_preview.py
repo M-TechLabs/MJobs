@@ -65,6 +65,36 @@ class ApplicationPreviewBrowserTests(unittest.TestCase):
             time.sleep(0.02)
         return origin, sock, server, thread
 
+    def _open_review_page(self, browser, origin, methods, outside, errors):
+        """Open the review screen through one owned-loopback, read-only guard.
+
+        Both preview scenarios share this context policy: every request is
+        recorded, anything outside the isolated local origin is aborted, and
+        page errors are collected so a readback cannot silently reach the
+        network or script an automation step.
+        """
+        context = browser.new_context()
+        context.add_init_script("localStorage.setItem('mjobs-profile', 'fixture')")
+
+        def local_only(route):
+            methods.append((route.request.method, route.request.url))
+            if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
+                outside.append(route.request.url)
+                route.abort()
+            else:
+                route.continue_()
+
+        context.route("**/*", local_only)
+        page = context.new_page()
+        page.set_default_timeout(8000)
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(origin, wait_until="domcontentloaded")
+        page.get_by_role("navigation", name="Main navigation").get_by_role(
+            "button", name="Applications", exact=False).click()
+        page.get_by_role("region", name="Not tracked").get_by_role(
+            "button", name=self.job["title"], exact=False).click()
+        return page
+
     def test_selected_application_preview_survives_reload_without_starting_automation(self):
         stored_application = self.store.application(self.application_id)
         persist_preflight(self.store, self.application_id, {
@@ -83,26 +113,7 @@ class ApplicationPreviewBrowserTests(unittest.TestCase):
         try:
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
-                context = browser.new_context()
-                context.add_init_script("localStorage.setItem('mjobs-profile', 'fixture')")
-
-                def local_only(route):
-                    methods.append((route.request.method, route.request.url))
-                    if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
-                        outside.append(route.request.url)
-                        route.abort()
-                    else:
-                        route.continue_()
-
-                context.route("**/*", local_only)
-                page = context.new_page()
-                page.set_default_timeout(8000)
-                page.on("pageerror", lambda error: errors.append(str(error)))
-                page.goto(origin, wait_until="domcontentloaded")
-                page.get_by_role("navigation", name="Main navigation").get_by_role(
-                    "button", name="Applications", exact=False).click()
-                page.get_by_role("region", name="Not tracked").get_by_role(
-                    "button", name=self.job["title"], exact=False).click()
+                page = self._open_review_page(browser, origin, methods, outside, errors)
 
                 review = page.get_by_role("region", name="Application review", exact=True)
                 expect(review).to_contain_text(self.job["title"])
@@ -145,6 +156,7 @@ class ApplicationPreviewBrowserTests(unittest.TestCase):
                 expect(page.get_by_role("region", name="ATS question preflight")).to_contain_text("PASS")
                 expect(review.get_by_role("list", name="Outstanding application issues")).not_to_contain_text("supported preflight evidence")
                 expect(page.get_by_role("button", name="Run dry-run")).to_have_count(1)
+                self.assertTrue(methods, "the request guard observed no traffic")
                 self.assertTrue(all(method == "GET" for method, _ in methods), methods)
                 self.assertEqual(outside, [])
                 self.assertEqual(errors, [])
@@ -165,19 +177,16 @@ class ApplicationPreviewBrowserTests(unittest.TestCase):
                 m.documents.c.kind == "cover-letter"))
             connection.execute(delete(m.application_route_choices).where(
                 m.application_route_choices.c.application_id == self.application_id))
+        before = self.store.application(self.application_id)
+        before_documents = self.store.count("documents")
+        before_attempts = self.store.count("application_attempts")
+        before_choices = self.store.count("application_route_choices")
         origin, sock, server, thread = self._open()
+        methods, outside, errors = [], [], []
         try:
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
-                context = browser.new_context()
-                context.add_init_script("localStorage.setItem('mjobs-profile', 'fixture')")
-                page = context.new_page()
-                page.set_default_timeout(8000)
-                page.goto(origin, wait_until="domcontentloaded")
-                page.get_by_role("navigation", name="Main navigation").get_by_role(
-                    "button", name="Applications", exact=False).click()
-                page.get_by_role("region", name="Not tracked").get_by_role(
-                    "button", name=self.job["title"], exact=False).click()
+                page = self._open_review_page(browser, origin, methods, outside, errors)
                 review = page.get_by_role("region", name="Application review", exact=True)
                 expect(review).to_contain_text("UNKNOWN — no validated cover-letter preview is available.")
                 expect(review).to_contain_text("UNKNOWN — no saved route choice is available.")
@@ -193,12 +202,20 @@ class ApplicationPreviewBrowserTests(unittest.TestCase):
                 expect(issues).not_to_contain_text("Resume is missing from this application.")
                 expect(issues).not_to_contain_text(
                     "No blockers were returned by the saved application and document records.")
+                self.assertTrue(methods, "the request guard observed no traffic")
+                self.assertTrue(all(method == "GET" for method, _ in methods), methods)
+                self.assertEqual(outside, [])
+                self.assertEqual(errors, [])
                 browser.close()
         finally:
             server.should_exit = True
             thread.join(timeout=10)
             sock.close()
         self.assertFalse(thread.is_alive())
+        self.assertEqual(self.store.application(self.application_id), before)
+        self.assertEqual(self.store.count("documents"), before_documents)
+        self.assertEqual(self.store.count("application_attempts"), before_attempts)
+        self.assertEqual(self.store.count("application_route_choices"), before_choices)
 
 
 if __name__ == "__main__":
