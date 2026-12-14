@@ -26,6 +26,7 @@
     {"id": "state", "classification": "standard", "offline_allowed": false, "aliases": ["state", "province", "region"]},
     {"id": "postal_code", "classification": "standard", "offline_allowed": false, "aliases": ["postal code", "zip code", "postcode", "postal_code"]},
     {"id": "country", "classification": "standard", "offline_allowed": false, "aliases": ["country", "country of residence"]},
+    {"id": "linkedin", "classification": "standard", "offline_allowed": false, "aliases": ["linkedin", "linkedin profile", "linkedin url", "linkedin profile url"]},
     {"id": "professional_profile_url", "classification": "standard", "offline_allowed": true, "aliases": ["professional profile", "professional profile url", "professional network profile", "professional network url"]},
     {"id": "github", "classification": "standard", "offline_allowed": true, "aliases": ["github", "github profile", "github url"]},
     {"id": "portfolio", "classification": "standard", "offline_allowed": true, "aliases": ["portfolio", "portfolio url", "personal website", "website"]},
