@@ -253,7 +253,8 @@ def test_native_confidence_threshold_refuses_below_and_admits_equality(native_ap
                *args, **kwargs: authorize_at_fixture_boundary(
                    store, application_id, caller_confidence, *args,
                    confidence=80, **kwargs)):
-        admitted, _ = run_native(case, "native-confidence-equality", submit=True)
+        admitted, admitted_operation_id = run_native(
+            case, "native-confidence-equality", submit=True)
 
     assert admitted["state"] == "CONFIRMED", admitted["trace"]
     assert decisions[-1].allowed is True
@@ -261,7 +262,9 @@ def test_native_confidence_threshold_refuses_below_and_admits_equality(native_ap
     assert calls == [100, 100]
     assert case["faults"]["posts"] == 1
     receipt = httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json()
-    assert receipt["status"] == "received"
+    assert receipt == admitted["confirmation"]
+    assert receipt["native_provider"] == case["provider"]
+    assert receipt["request_id"] == admitted_operation_id
     assert receipt["submission_count"] == 1
 
 
