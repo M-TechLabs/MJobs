@@ -90,11 +90,28 @@ def test_mounted_ordinary_mock_dry_run_uses_the_shared_application_context():
             with store.engine.connect() as connection:
                 operation = dict(connection.execute(select(m.operations).where(
                     m.operations.c.id == operation_id)).mappings().one())
-                audit_payloads = list(connection.execute(select(m.audit.c.payload).where(
-                    m.audit.c.entity_id == application_id)).scalars())
+                audit_rows = list(connection.execute(select(
+                    m.audit.c.action, m.audit.c.payload).where(
+                    m.audit.c.entity_id == application_id)).all())
             assert operation["state"] == "COMPLETED"
             assert "application_context" not in operation["params"]
-            assert all("application_context" not in payload for payload in audit_payloads)
+            context_rows = [
+                (action, payload["application_context"])
+                for action, payload in audit_rows
+                if isinstance(payload, dict) and "application_context" in payload
+            ]
+            # The established DOCUMENTS_PREPARED audit schema adds this exact
+            # owner/category triple for audit-history scoping. The new normalized
+            # ApplicationContext itself remains in memory only.
+            assert context_rows
+            assert all(action == "DOCUMENTS_PREPARED" for action, _context in context_rows)
+            assert all(context == {
+                "profile_id": "fixture",
+                "application_id": application_id,
+                "target": "MOCK",
+            } for _action, context in context_rows)
+            assert all(set(context) == {"profile_id", "application_id", "target"}
+                       for _action, context in context_rows)
 
             database_url = store.url
             store.engine.dispose()
