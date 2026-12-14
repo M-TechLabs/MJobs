@@ -222,10 +222,9 @@
       "id": "MJ-REF-025",
       "issue": 395,
       "priority": "P3",
-      "area": "untriaged",
+      "area": "operations_ux_ci",
       "category": "subfeature",
-      "status": "NOT_RUN",
-      "triage_required": true
+      "status": "PASS"
     },
     {
       "id": "MJ-REF-026",
@@ -3446,8 +3445,8 @@
     }
   ],
   "summary": {
-    "PASS": 304,
-    "NOT_RUN": 57,
+    "PASS": 305,
+    "NOT_RUN": 56,
     "PARTIAL": 64
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."

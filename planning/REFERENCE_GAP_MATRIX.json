@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-14T12:37:50Z",
+  "generated_at": "2026-12-14T13:35:30Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -223,8 +223,10 @@
       ]
     },
     "MJ-REF-025": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-025-networking-outreach-drafts.json"
+      ]
     },
     "MJ-REF-026": {
       "result": "PASS",
