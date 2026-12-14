@@ -230,6 +230,58 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
         self.assertNotIn("collection_budget", progress)
         self.assertNotIn("PRIVATE_FORGED_CATEGORY_SENTINEL", repr(progress))
 
+    def test_progress_suppresses_validation_and_stop_reason_conflicts(self):
+        operation_id = self._operation()
+        self.assertEqual(self._execute(operation_id)["status"], "COMPLETED")
+        with self.store.engine.connect() as connection:
+            terminal = dict(connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == operation_id,
+                m.audit.c.action == "OPERATION_ATTEMPT_FINISHED",
+            )).mappings().one())
+
+        original = terminal["payload"]["collection_budget"]
+        contradictory_success = {
+            **original,
+            "stop_reason": "SUCCESS_ARTIFACT_VERIFIED",
+            "collection_result": {
+                "code": "COUNT_UNKNOWN", "observed_count": None, "tail_matches": None,
+            },
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(m.audit.c.id == terminal["id"]).values(
+                payload={**terminal["payload"], "collection_budget": contradictory_success},
+            ))
+        self.assertNotIn("collection_budget", self._progress_row(operation_id))
+
+        mismatched_failure = {
+            **original,
+            "stop_reason": "COUNT_MISMATCH",
+            "collection_result": {
+                "code": "TAIL_MISMATCH", "observed_count": 2, "tail_matches": False,
+            },
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(m.audit.c.id == terminal["id"]).values(
+                payload={**terminal["payload"], "collection_budget": mismatched_failure},
+            ))
+        self.assertNotIn("collection_budget", self._progress_row(operation_id))
+
+        # Keep the valid OUTPUT_VALID/zero receipt shape projectable; a declared
+        # expected-empty inventory may be a successful result.
+        valid_zero = {
+            **original,
+            "collection_result": {
+                "code": "OUTPUT_VALID", "observed_count": 0, "tail_matches": None,
+            },
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(m.audit.c.id == terminal["id"]).values(
+                payload={**terminal["payload"], "collection_budget": valid_zero},
+            ))
+        self.assertEqual(self._progress_row(operation_id)["collection_budget"]["collection_result"], {
+            "code": "OUTPUT_VALID", "observed_count": 0, "tail_matches": None,
+        })
+
     def test_explicit_count_and_tail_anchor_an_incomplete_batch(self):
         self.state.update(complete_inventory=False)
         operation_id = self._operation()
