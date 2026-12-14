@@ -1332,6 +1332,15 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-112-match-score-availability.json"
           ]
+        },
+        {
+          "issue_number": 115,
+          "requirement_id": "MJ-REQ-114",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "Verified PASS for saved score explanations from normal recompute through reopened readback and mounted UI, with actual named preferred-denial deductions and preserved positive contributions. Historical receipts retain their recorded method.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-114-signed-preferred-denial.json"
+          ]
         }
       ]
     },
