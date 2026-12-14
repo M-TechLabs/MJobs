@@ -2268,6 +2268,17 @@
             "Catalogue, progress, dashboard, and agent skill validators PASS.",
             "Full Python unit suite result unconfirmed in concurrent project-venv runs; host release deploy test requires POSIX fcntl and cannot collect on Windows."
           ]
+        },
+        {
+          "issue_number": 189,
+          "requirement_id": "MJ-REQ-188",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "branch": "codex/mjobs-189-job-detail-activity-8d6f",
+          "scope": "All thirteen literal fields, exact application scope beyond the list cap and foreign document denial.",
+          "validation": [
+            "1 guarded API test, 2 Node 24 component cases, 1 mounted Chromium test, typecheck and build passed.",
+            "docs/evidence/2026-12-14-mj-req-188-job-detail-acceptance.json"
+          ]
         }
       ]
     },

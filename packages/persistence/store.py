@@ -1482,6 +1482,27 @@ class Store:
                 data["postings"].append(posting)
             return data
 
+    def job_application_summary(self, profile_id, job_id):
+        """Return only the selected profile's bounded application summary for a job."""
+        self.profile(profile_id)
+        with self.engine.connect() as connection:
+            row = connection.execute(select(
+                m.applications.c.id,
+                m.applications.c.profile_id,
+                m.applications.c.job_id,
+                m.jobs.c.title,
+                m.companies.c.name.label("company"),
+                m.applications.c.state,
+                m.applications.c.target,
+                m.applications.c.document_version,
+            ).join(m.jobs, m.jobs.c.id == m.applications.c.job_id)
+             .join(m.companies, m.companies.c.id == m.jobs.c.company_id)
+             .where(
+                 m.applications.c.profile_id == profile_id,
+                 m.applications.c.job_id == job_id,
+             )).mappings().one_or_none()
+            return dict(row) if row else None
+
     def applications(self, profile_id=None):
         with self.engine.connect() as connection:
             statement = select(m.applications, m.jobs.c.title, m.companies.c.name.label("company"), m.routes.c.url.label("application_url")).join(m.jobs,
