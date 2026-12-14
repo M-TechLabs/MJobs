@@ -182,7 +182,8 @@ class JobSourceMetadataTests(unittest.TestCase):
     def test_oversized_optional_metadata_keeps_canonical_job_and_returns_explicit_state(self):
         from services.normalization.source_metadata import MAX_STRING_BYTES
 
-        raw = {"large_optional_field": "x" * (MAX_STRING_BYTES + 1)}
+        canary = "INTERNAL_DIAGNOSTIC_CANARY"
+        raw = {"large_optional_field": "x" * (MAX_STRING_BYTES + 1), "read_only": canary}
         with self.store.engine.begin() as connection:
             connection.execute(m.postings.update().where(m.postings.c.id == "posting-one").values(raw=raw))
         before = self._stored()
@@ -193,8 +194,14 @@ class JobSourceMetadataTests(unittest.TestCase):
                         if row["id"] == "posting-one")
         self.assertEqual(envelope["status"], "UNAVAILABLE")
         self.assertEqual(envelope["extensions"], {})
-        self.assertIn("METADATA_LIMIT_EXCEEDED", envelope["reason_codes"])
-        self.assertEqual(self._export().status_code, 200)
+        self.assertEqual(envelope["reason_codes"], ["METADATA_LIMIT_EXCEEDED"])
+        exported = self._export()
+        self.assertEqual(exported.status_code, 200)
+        self.assertNotIn(canary, exported.text)
+        exported_envelope = next(row["source_metadata"] for row in exported.json()["postings"]
+                                 if row["source_metadata"]["source"]["posting_id"] == "posting-one")
+        self.assertEqual(exported_envelope["reason_codes"], ["METADATA_LIMIT_EXCEEDED"])
+        self.assertEqual(exported_envelope["extensions"], {})
         self.assertEqual(self._stored(), before)
 
     def test_reopened_export_and_job_metadata_omit_unsafe_url_keys(self):

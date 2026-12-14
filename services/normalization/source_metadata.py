@@ -37,10 +37,24 @@ _URL_TOKEN = re.compile(
     r"(?:[a-z][a-z0-9+.\-]{0,31}://|(?:data|javascript|mailto|file):|//)[^\s<>\"']*", re.I,
 )
 _OMIT = object()
+_PUBLIC_METADATA_ERROR_CODES = {
+    "SOURCE_METADATA_NOT_OBJECT": "SOURCE_METADATA_NOT_OBJECT",
+    "METADATA_LIMIT_EXCEEDED": "METADATA_LIMIT_EXCEEDED",
+    "INVALID_METADATA_VALUE": "INVALID_METADATA_VALUE",
+    "INVALID_METADATA_KEY": "INVALID_METADATA_KEY",
+}
+_PUBLIC_METADATA_ERROR_FALLBACK = "INVALID_METADATA_VALUE"
 
 
 class _InvalidMetadata(ValueError):
     pass
+
+
+def _public_metadata_error_code(error: _InvalidMetadata) -> str:
+    """Map one recognized internal code to a fixed public reason code."""
+    if len(error.args) != 1 or type(error.args[0]) is not str:
+        return _PUBLIC_METADATA_ERROR_FALLBACK
+    return _PUBLIC_METADATA_ERROR_CODES.get(error.args[0], _PUBLIC_METADATA_ERROR_FALLBACK)
 
 
 def _private_key(value: str) -> bool:
@@ -214,7 +228,8 @@ retains source identity but returns no truncated subset of invalid/large data.
     except _InvalidMetadata as error:
         extensions = {}
         status = "UNAVAILABLE"
-        reason_codes.append(str(error))
+        # Exception text is internal diagnostic data; never project it publicly.
+        reason_codes.append(_public_metadata_error_code(error))
     if state["private_fields"]:
         reason_codes.append("PRIVATE_FIELDS_OMITTED")
     if state["unsafe_urls"]:

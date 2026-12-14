@@ -184,6 +184,15 @@ class SourceMetadataTests(unittest.TestCase):
                 self.assertTrue(envelope["reason_codes"])
                 json.dumps(envelope, allow_nan=False).encode("utf-8")
 
+    def test_unknown_internal_exception_text_uses_fixed_public_reason(self):
+        canary = "INTERNAL_DIAGNOSTIC_CANARY"
+        with unittest.mock.patch.object(metadata, "_project", side_effect=metadata._InvalidMetadata(canary)):
+            envelope = metadata.source_metadata_view(posting({"safe": "value"}))
+        self.assertEqual(envelope["status"], "UNAVAILABLE")
+        self.assertEqual(envelope["extensions"], {})
+        self.assertEqual(envelope["reason_codes"], ["INVALID_METADATA_VALUE"])
+        self.assertNotIn(canary, json.dumps(envelope))
+
     def test_depth_collection_and_string_limits_preserve_the_raw_input(self):
         deep = {}
         current = deep
