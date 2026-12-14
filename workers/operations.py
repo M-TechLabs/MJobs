@@ -310,9 +310,11 @@ def claim(store, operation_id, *, _return_diagnostic_refusal=False):
         from workers.browser_quiet_hours import (
             should_defer_application_browser,
             should_defer_browser_discovery,
+            should_defer_browser_diagnostic,
             should_defer_document_worker,
         )
         if (should_defer_browser_discovery(connection, row)
+                or should_defer_browser_diagnostic(row)
                 or should_defer_document_worker(row)
                 or should_defer_application_browser(row)):
             # A task may already have reached RQ before quiet hours began.

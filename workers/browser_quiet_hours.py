@@ -34,6 +34,7 @@ APPLICATION_BROWSER_KINDS = frozenset({
     "APPLICATION_DRY_RUN",
     "APPLY_MOCK",
 })
+BROWSER_DIAGNOSTIC_KIND = "BROWSER_COLLECTION_DIAGNOSTIC"
 
 
 def _unique_object(pairs):
@@ -174,6 +175,11 @@ def scheduled_browser_discovery_clause():
     )
 
 
+def browser_diagnostic_clause():
+    """Match only durable, queued browser collection diagnostic reruns."""
+    return m.operations.c.kind == BROWSER_DIAGNOSTIC_KIND
+
+
 def should_defer_browser_discovery(connection, operation, *, at=None, environ=None):
     """Check exact source ownership in the caller's current DB snapshot."""
     if (not is_scheduled_browser_discovery(operation)
@@ -185,3 +191,10 @@ def should_defer_browser_discovery(connection, operation, *, at=None, environ=No
     )).mappings().one_or_none()
     return (source is not None and source["provider"] == "browser"
             and source["strategy"] == "BROWSER")
+
+
+def should_defer_browser_diagnostic(operation, *, at=None, environ=None):
+    """Defer queued BrowserCollection diagnostic children during browser quiet hours."""
+    return (isinstance(operation, Mapping)
+            and operation.get("kind") == BROWSER_DIAGNOSTIC_KIND
+            and is_quiet(at=at, environ=environ))
