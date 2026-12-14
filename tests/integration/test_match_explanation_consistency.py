@@ -301,3 +301,80 @@ def test_saved_snapshot_breakdown_discloses_mismatch_and_unavailable_after_reloa
         assert reloaded["match_explanation"]["state"] == "UNAVAILABLE"
     finally:
         store.engine.dispose()
+
+
+def test_out_of_contract_contributions_return_unavailable_through_jobs_entry(tmp_path):
+    store = Store(f"sqlite:///{(tmp_path / 'numeric-bounds.db').as_posix()}")
+    try:
+        store.migrate()
+        store.bind_workspace_mode("FIXTURE")
+        store.save_profile(deepcopy(PROFILE))
+        store.save_profile({
+            **deepcopy(PROFILE), "id": "other", "email": "other@example.test",
+        })
+        _seed_saved_snapshot(store, score=91.0, components={"scoring_contributions": [
+            _saved_contribution("skills", weight=100, raw_score=96, weighted=10 ** 400,
+                                source="LEGACY_MATCH_BASELINE"),
+        ]})
+
+        # Huge integers, huge finite values and malformed/mismatched values are
+        # all outside the supported producer contract and must not overflow the
+        # read. Literal JSON inf/NaN are rejected earlier by the endpoint
+        # serializer and are covered directly by the unit-level arithmetic test.
+        for name, weighted in (
+            ("huge_integer", 10 ** 400),
+            ("huge_finite", 1e308),
+            ("huge_negative", -1e308),
+            ("out_of_contract_high", 101),
+            ("out_of_contract_low", -101),
+            ("malformed_string", "96"),
+            ("malformed_null", None),
+        ):
+            with store.engine.begin() as db:
+                db.execute(m.matches.update().values(components={
+                    "scoring_contributions": [_saved_contribution(
+                        "skills", weight=100, raw_score=96, weighted=weighted,
+                        source="LEGACY_MATCH_BASELINE",
+                    )],
+                }))
+            before_read = _snapshot(store)
+            reloaded = _reload_job(tmp_path, store)
+            assert reloaded["match"]["score"] == 91.0, name
+            projection = reloaded["match_explanation"]
+            assert projection["state"] == "UNAVAILABLE", name
+            assert projection["total_score"] == 91.0, name
+            assert projection["positive_factors"] == [], name
+            assert _snapshot(store) == before_read, name
+
+        other = _reload_job(tmp_path, store, profile_id="other")
+        assert other["match"] is None
+        assert "match_explanation" not in other
+    finally:
+        store.engine.dispose()
+
+
+def test_supported_boundary_contributions_project_ready_through_jobs_entry(tmp_path):
+    store = Store(f"sqlite:///{(tmp_path / 'numeric-boundary.db').as_posix()}")
+    try:
+        store.migrate()
+        store.bind_workspace_mode("FIXTURE")
+        store.save_profile(deepcopy(PROFILE))
+        _seed_saved_snapshot(store, score=0.0, components={"scoring_contributions": [
+            _saved_contribution("positive", weight=100, raw_score=100, weighted=100.0,
+                                source="LEGACY_MATCH_BASELINE"),
+            _saved_contribution("negative", weight=100, raw_score=0, weighted=-100.0,
+                                source="EDUCATION_RULES", evidence_ref="job:education"),
+        ]})
+
+        before_read = _snapshot(store)
+        reloaded = _reload_job(tmp_path, store)
+        assert reloaded["match"]["score"] == 0.0
+        projection = reloaded["match_explanation"]
+        assert projection["state"] == "READY"
+        assert projection["total_score"] == 0.0
+        assert projection["signed_subtotal"] == 0.0
+        assert [row["points"] for row in projection["positive_factors"]] == [100.0]
+        assert [row["points"] for row in projection["negative_factors"]] == [-100.0]
+        assert _snapshot(store) == before_read
+    finally:
+        store.engine.dispose()

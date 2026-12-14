@@ -295,6 +295,67 @@ class ExplainableBreakdownUnitTests(unittest.TestCase):
             self.assertEqual(row["points"], 0)
             self.assertTrue(row["formatted_line"].startswith("UNKNOWN "))
 
+    def test_saved_projection_rejects_out_of_contract_numbers_without_overflow(self):
+        for name, weighted in (
+            ("huge_integer", 10 ** 400),
+            ("huge_finite", 1e308),
+            ("huge_negative", -1e308),
+            ("infinite", float("inf")),
+            ("nan", float("nan")),
+        ):
+            with self.subTest(case=name):
+                breakdown = build_saved_match_breakdown(91.0, {"scoring_contributions": [
+                    _contribution("skills", 100, 96, weighted),
+                ]})
+                self.assertEqual(breakdown["state"], "UNAVAILABLE")
+                self.assertEqual(breakdown["total_score"], 91.0)
+                self.assertEqual(breakdown["positive_factors"], [])
+                self.assertNotIn("inf", breakdown["formatted_text"].lower())
+                self.assertNotIn("nan", breakdown["formatted_text"].lower())
+
+    def test_saved_projection_rejects_out_of_contract_weight_and_raw_bounds(self):
+        cases = (
+            ("weight_high", {"weight": 101, "raw_score": 96, "weighted_contribution": 96}),
+            ("weight_negative", {"weight": -1, "raw_score": 96, "weighted_contribution": 96}),
+            ("weight_huge_int", {"weight": 10 ** 400, "raw_score": 96, "weighted_contribution": 96}),
+            ("raw_high", {"weight": 100, "raw_score": 101, "weighted_contribution": 96}),
+            ("raw_negative", {"weight": 100, "raw_score": -1, "weighted_contribution": 96}),
+            ("weighted_high", {"weight": 100, "raw_score": 96, "weighted_contribution": 101}),
+            ("weighted_low", {"weight": 100, "raw_score": 96, "weighted_contribution": -101}),
+        )
+        for name, overrides in cases:
+            with self.subTest(case=name):
+                row = {**_contribution("skills", 100, 96, 96), **overrides}
+                breakdown = build_saved_match_breakdown(
+                    91.0, {"scoring_contributions": [row]},
+                )
+                self.assertEqual(breakdown["state"], "UNAVAILABLE")
+                self.assertEqual(breakdown["total_score"], 91.0)
+
+    def test_saved_projection_accepts_supported_boundary_values(self):
+        breakdown = build_saved_match_breakdown(0.0, {"scoring_contributions": [
+            _contribution("positive", 100, 100, 100.0),
+            _contribution("negative", 100, 0, -100.0),
+        ]})
+        self.assertEqual(breakdown["state"], "READY")
+        self.assertEqual(breakdown["signed_subtotal"], 0.0)
+        self.assertEqual(breakdown["total_score"], 0.0)
+        self.assertEqual([row["points"] for row in breakdown["positive_factors"]], [100.0])
+        self.assertEqual([row["points"] for row in breakdown["negative_factors"]], [-100.0])
+
+    def test_assembled_nonfinite_arithmetic_is_unavailable_and_preserves_score(self):
+        breakdown = build_explainable_match_breakdown(
+            positive_factors=[
+                MatchFactorItem(points=1e308, description="A"),
+                MatchFactorItem(points=1e308, description="B"),
+            ],
+            explicit_score=91.0,
+        )
+        self.assertEqual(breakdown["state"], "UNAVAILABLE")
+        self.assertEqual(breakdown["total_score"], 91.0)
+        self.assertEqual(breakdown["positive_factors"], [])
+        self.assertNotIn("inf", breakdown["formatted_text"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()

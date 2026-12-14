@@ -46,6 +46,9 @@ _UNKNOWN_RE = re.compile(r"^UNKNOWN\s+(.+)$", re.IGNORECASE)
 _SCORE_RE = re.compile(r"^Score:\s*(\d+(?:\.\d+)?)$", re.IGNORECASE)
 _RECONCILIATION_RE = re.compile(r"^Reconciliation:\s*(.+)$", re.IGNORECASE)
 _TOLERANCE = 0.005
+_MAX_WEIGHT = 100.0
+_MAX_RAW_SCORE = 100.0
+_MAX_SIGNED_CONTRIBUTION = 100.0
 
 BreakdownState = Literal["READY", "MISMATCH", "UNAVAILABLE"]
 
@@ -53,7 +56,14 @@ BreakdownState = Literal["READY", "MISMATCH", "UNAVAILABLE"]
 def _number(value: Any, *, nullable: bool = False) -> bool:
     if nullable and value is None:
         return True
-    return type(value) in (int, float) and isfinite(value)
+    if type(value) not in (int, float):
+        return False
+    try:
+        return isfinite(value)
+    except (OverflowError, TypeError, ValueError):
+        # Arbitrarily large JSON integers cannot be converted to a float and
+        # are outside the supported producer contract.
+        return False
 
 
 def _round(value: float) -> float:
@@ -61,9 +71,12 @@ def _round(value: float) -> float:
 
 
 def _format_number(value: float) -> str:
-    if float(value).is_integer():
+    value = float(value)
+    if not isfinite(value):
+        raise ValueError("cannot format a non-finite score value")
+    if value.is_integer():
         return str(int(value))
-    return f"{float(value):.2f}".rstrip("0").rstrip(".")
+    return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
 @dataclass(frozen=True)
@@ -177,7 +190,22 @@ def _reconcile(
     unavailable_reason: str | None,
     mismatch_reason: str | None = None,
 ) -> tuple[BreakdownState, ScoreReconciliation | None]:
+    if not isfinite(total_score) or not isfinite(signed_subtotal):
+        safe_total = _round(total_score) if isfinite(total_score) else 0.0
+        return "UNAVAILABLE", {
+            "saved_score": safe_total,
+            "signed_subtotal": 0.0,
+            "difference": safe_total,
+            "reason": "signed arithmetic is not finite; the saved score is preserved",
+        }
     difference = _round(total_score - signed_subtotal)
+    if not isfinite(difference):
+        return "UNAVAILABLE", {
+            "saved_score": _round(total_score),
+            "signed_subtotal": 0.0,
+            "difference": _round(total_score),
+            "reason": "signed arithmetic is not finite; the saved score is preserved",
+        }
     if unavailable_reason is not None:
         return "UNAVAILABLE", {
             "saved_score": _round(total_score),
@@ -198,6 +226,47 @@ def _reconcile(
     return "READY", None
 
 
+def _unavailable_breakdown(
+    total_score: float | None,
+    reason: str,
+    *,
+    signed_subtotal: float = 0.0,
+) -> ExplainableMatchBreakdown:
+    """Return an explicit UNAVAILABLE result with no invented factors."""
+    if total_score is not None and _number(total_score) and isfinite(float(total_score)):
+        safe_total = _round(total_score)
+    else:
+        safe_total = 0.0
+    safe_subtotal = _round(signed_subtotal) if isfinite(signed_subtotal) else 0.0
+    difference = _round(safe_total - safe_subtotal)
+    if not isfinite(difference):
+        difference = safe_total
+    reconciliation = {
+        "saved_score": safe_total,
+        "signed_subtotal": safe_subtotal,
+        "difference": difference,
+        "reason": reason,
+    }
+    category, category_label = classify_match_category(safe_total)
+    formatted = format_canonical_breakdown_text(
+        [], [], safe_total, reconciliation=reconciliation,
+    )
+    return {
+        "positive_factors": [],
+        "negative_factors": [],
+        "unknown_factors": [],
+        "total_score": safe_total,
+        "category": category,
+        "category_label": category_label,
+        "formatted_text": formatted,
+        "positive_points_sum": 0.0,
+        "negative_points_deduction": 0.0,
+        "signed_subtotal": safe_subtotal,
+        "state": "UNAVAILABLE",
+        "reconciliation": reconciliation,
+    }
+
+
 def _assemble(
     positive_factors: Sequence[MatchFactorItem],
     negative_factors: Sequence[MatchFactorItem],
@@ -206,15 +275,35 @@ def _assemble(
     explicit_score: float | None,
     unavailable_reason: str | None = None,
 ) -> ExplainableMatchBreakdown:
-    pos_sum = _round(sum(item.points for item in positive_factors))
-    neg_deduction = _round(sum(abs(item.points) for item in negative_factors))
-    signed_subtotal = _round(pos_sum - neg_deduction)
+    try:
+        pos_sum = _round(sum(item.points for item in positive_factors))
+        neg_deduction = _round(sum(abs(item.points) for item in negative_factors))
+        signed_subtotal = _round(pos_sum - neg_deduction)
+    except (OverflowError, ValueError):
+        return _unavailable_breakdown(
+            explicit_score,
+            "signed arithmetic is not finite; the saved score is preserved",
+        )
+    if not all(isfinite(value) for value in (pos_sum, neg_deduction, signed_subtotal)):
+        return _unavailable_breakdown(
+            explicit_score,
+            "signed arithmetic is not finite; the saved score is preserved",
+        )
     cap_applied = False
-    if explicit_score is None:
-        total_score = max(0.0, min(100.0, signed_subtotal))
-        cap_applied = total_score != signed_subtotal
-    else:
-        total_score = _round(explicit_score)
+    try:
+        if explicit_score is None:
+            total_score = max(0.0, min(100.0, signed_subtotal))
+            cap_applied = total_score != signed_subtotal
+        else:
+            total_score = _round(explicit_score)
+    except (OverflowError, ValueError):
+        return _unavailable_breakdown(
+            None, "the saved score is outside the supported numeric range",
+        )
+    if not isfinite(total_score):
+        return _unavailable_breakdown(
+            None, "the saved score is not finite",
+        )
 
     state, reconciliation = _reconcile(
         total_score,
@@ -373,13 +462,20 @@ def _valid_contribution(row: Any) -> bool:
     dimension = row.get("dimension")
     if not isinstance(dimension, str) or not dimension.strip() or len(dimension) > 100:
         return False
-    if not _number(row.get("weight")) or not 0 <= row["weight"] <= 100:
+    weight = row.get("weight")
+    if not _number(weight) or not 0 <= weight <= _MAX_WEIGHT:
         return False
     raw_score = row.get("raw_score")
     weighted = row.get("weighted_contribution")
     if not _number(raw_score, nullable=True) or not _number(weighted, nullable=True):
         return False
     if (raw_score is None) != (weighted is None):
+        return False
+    # Validate the supported producer bounds before aggregating, so an
+    # out-of-contract finite value can never overflow the subtotal or the read.
+    if raw_score is not None and not 0 <= raw_score <= _MAX_RAW_SCORE:
+        return False
+    if weighted is not None and not -_MAX_SIGNED_CONTRIBUTION <= weighted <= _MAX_SIGNED_CONTRIBUTION:
         return False
     if not isinstance(row.get("explanation"), str) or not row["explanation"].strip():
         return False
