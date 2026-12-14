@@ -146,6 +146,7 @@
     "2026-12-14. MJ-REQ-146 accepted locally. Protected local tests verify that a canonical identity combines company, ATS provider, tenant and native requisition. Equivalent verified source URLs converge at import and readback, different identities stay separate, and the prepared route survives reopening storage. Existing admission and fingerprint keys remain stable. Evidence docs/evidence/2026-12-14-mj-req-146-canonical-route-identity.json."
   ],
   "partially_completed_capabilities": [
+    "Protected PRs #1500 and #1502 through #1506 add scoped Lever strategy, submission-denial, PREPARE default, durable iCIMS form review, connected pipeline and POSIX reader proof. Whole issue, hosted execution and scanner disposition remain open where recorded. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
     "Protected PRs #1442–#1447 record local scoped ATS routing, document quiet hours, cyclic browser pagination, saved-resume audit, manual-job scoring and explanation-copy verification. Evidence docs/evidence/2026-12-14-protected-workflow-continuation.json. Whole-requirement and deployment status remain unchanged.",
     "Single-user localhost profile and connected screens verified; broader UI, authentication and API requirements remain open",
     "Configured Greenhouse boards support public GET; broader providers and broader automatic employer enrollment remain open",
