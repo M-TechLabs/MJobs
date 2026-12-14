@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T06:33:51Z",
+  "timestamp": "2026-12-14T06:37:06Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1809,11 +1809,12 @@
     },
     {
       "requirement_id": "MJ-REQ-136",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-10-08-application-preview.json"
+        "docs/evidence/2026-10-08-application-preview.json",
+        "docs/evidence/2026-12-14-mj-req-136-application-preview-acceptance.json"
       ],
-      "note": "Connected read-only application review screen reads persisted job, route, resume, validated cover letter, reviewed-answer export, blockers and confidence; restores profile-scoped selection after reload. Missing evidence and confidence remain UNKNOWN; opening/reloading has GET-only local side effects and does not start automation. Scoped slice remains PARTIAL; hosted/manual/live ATS checks NOT_RUN.",
+      "note": "Connected read-only application review screen reads persisted job, route, resume, validated cover letter, reviewed-answer export, blockers and confidence; restores profile-scoped selection after reload. Missing evidence and confidence remain UNKNOWN; opening/reloading has GET-only local side effects and does not start automation. Scoped slice remains PARTIAL; hosted/manual/live ATS checks NOT_RUN.\n\n2026-12-14. Protected mounted Chromium verifies the eight authored preview fields, positive qualitative automation confidence after reload and visible blockers for missing evidence. The preview reads persisted profile-bound evidence. A calibrated score remains unavailable and external submission stays off.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
