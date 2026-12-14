@@ -131,7 +131,7 @@ def source_schedule_learning(connection, baselines, profile_ids, *, at=None):
     )).group_by(sightings.c.company_source_id, sightings.c.job_id, sightings.c.seen).subquery()
     strong = jobs.c.score >= STRONG_MATCH_MINIMUM
     counts = {source: (total, fast, all_strong, unscored)
-              for source, total, fast, all_strong in connection.execute(select(
+              for source, total, fast, all_strong, unscored in connection.execute(select(
                   jobs.c.company_source_id,
                   func.count().filter(jobs.c.seen >= recent),
                   func.count().filter(and_(jobs.c.seen >= recent, strong)),
