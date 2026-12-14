@@ -402,17 +402,28 @@ class SkillOrderBrowserTests(unittest.TestCase):
                     page.get_by_label('Choose resume facts',exact=True).set_checked(True)
                     duty='Built Python APIs for internal teams.'
                     page.get_by_label('Include '+duty,exact=True).set_checked(True)
-                    rewrite='Delivered Python API services for internal teams.'
-                    page.get_by_label('Rewrite this bullet: '+duty,exact=True).fill(rewrite)
+                    blocked_rewrite='Delivered Python API services for internal teams.'
+                    rewrite='Developed Python APIs for internal teams.'
+                    proposal=page.get_by_label('Rewrite this bullet: '+duty,exact=True)
+                    proposal.fill(blocked_rewrite)
                     wording_review=page.get_by_role('region',name='Resume rewrite review preview',exact=True)
-                    with page.expect_response(lambda response:
-                            response.url.endswith('/resume-rewrite-review-preview') and
-                            response.request.method=='POST') as rewrite_event:
-                        wording_review.get_by_role('button',name='Preview exact resume rewrites',exact=True).click()
-                    self.assertEqual(rewrite_event.value.status,200)
+                    def preview_rewrite():
+                        with page.expect_response(lambda response:
+                                response.url.endswith('/resume-rewrite-review-preview') and
+                                response.request.method=='POST') as rewrite_event:
+                            wording_review.get_by_role('button',name='Preview exact resume rewrites',exact=True).click()
+                        self.assertEqual(rewrite_event.value.status,200)
+
+                    preview_rewrite()
+                    acknowledgement=wording_review.get_by_label('I reviewed the proposed wording for fact python-duty',exact=True)
+                    expect(wording_review.get_by_role('alert')).to_contain_text('named credential indicator')
+                    expect(acknowledgement).to_be_disabled()
+
+                    proposal.fill(rewrite)
+                    preview_rewrite()
                     expect(wording_review.get_by_role('region',name='Approved source text for fact python-duty',exact=True)).to_contain_text(duty)
                     expect(wording_review.get_by_role('region',name='User-authored proposed wording for fact python-duty',exact=True)).to_contain_text(rewrite)
-                    wording_review.get_by_label('I reviewed the proposed wording for fact python-duty',exact=True).check()
+                    acknowledgement.check()
                     expect(wording_review.get_by_role('status')).to_contain_text('Every rewrite was explicitly reviewed.')
                     snapshot = self.preview_alignment(page, origin, explicit=True)
                     with page.expect_response(lambda response:response.url==origin+'/applications' and response.request.method=='POST') as event:
