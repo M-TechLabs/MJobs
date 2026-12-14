@@ -8,6 +8,7 @@ import {
   type ResumeWorkspaceContext,
   type ResumeWorkspaceSectionSource,
 } from './resume-workspace';
+import { ResumeWorkspaceClientError } from './resume-workspace-client';
 
 const context: ResumeWorkspaceContext = {
   profileId: 'profile-1', jobId: 'job-1', profileVersion: 4, jobFingerprint: 'job-sha-1',
@@ -202,6 +203,72 @@ describe('resume workspace', () => {
     expect(controller.getSnapshot().savedVersion).toBe(1);
     expect(controller.getSnapshot().error).toBeNull();
     expect(readbackClient.save).toHaveBeenCalledWith(expect.objectContaining({ reviewed: true, requestId: expect.any(String) }));
+  });
+
+  it('uses the loaded durable version and clears review when a guarded preview is stale', async () => {
+    let loadCount = 0;
+    const nextRevision = { ...saved.workspace_revision, id: 'workspace-row-2', version: 2 };
+    const savedClient: ResumeWorkspaceClient = {
+      ...client,
+      load: vi.fn().mockImplementation(async () => {
+        const current = loadCount++ === 0 ? saved.workspace_revision : nextRevision;
+        return { profile_id: 'profile-1', job_id: 'job-1', current, versions: [current] };
+      }),
+      preview: vi.fn().mockResolvedValueOnce(preview)
+        .mockRejectedValueOnce(new ResumeWorkspaceClientError('Workspace snapshot is stale (409).', 409))
+        .mockResolvedValueOnce(preview),
+    };
+    const controller = createResumeWorkspaceController({ ...context, sections, client: savedClient });
+    await controller.load();
+    expect(controller.getSnapshot().savedVersion).toBe(1);
+
+    await controller.preview();
+    expect(savedClient.preview).toHaveBeenLastCalledWith(expect.objectContaining({
+      expectedWorkspaceVersion: 1,
+    }));
+    controller.setReviewed(true);
+    expect(controller.getSnapshot().canSave).toBe(true);
+
+    await controller.preview();
+    expect(savedClient.preview).toHaveBeenLastCalledWith(expect.objectContaining({
+      expectedWorkspaceVersion: 1,
+    }));
+    expect(controller.getSnapshot().preview).toBeNull();
+    expect(controller.getSnapshot().reviewed).toBe(false);
+    expect(controller.getSnapshot().canSave).toBe(false);
+    expect(controller.getSnapshot().error).toMatch(/stale|reload/i);
+    expect(controller.getSnapshot().previewStale).toBe(true);
+    expect(renderToStaticMarkup(<ResumeWorkspace controller={controller} />))
+      .toMatch(/<button[^>]*disabled=""[^>]*>Preview this resume<\/button>/);
+
+    await controller.preview();
+    expect(savedClient.preview).toHaveBeenCalledTimes(2);
+
+    await controller.load();
+    expect(controller.getSnapshot().previewStale).toBe(false);
+    expect(controller.getSnapshot().savedVersion).toBe(2);
+    await controller.preview();
+    expect(savedClient.preview).toHaveBeenCalledTimes(3);
+    expect(savedClient.preview).toHaveBeenLastCalledWith(expect.objectContaining({
+      expectedWorkspaceVersion: 2,
+    }));
+  });
+
+  it('keeps generic preview transport errors retryable', async () => {
+    const retryClient: ResumeWorkspaceClient = {
+      ...client,
+      preview: vi.fn().mockRejectedValueOnce(new Error('temporary transport failure'))
+        .mockResolvedValueOnce(preview),
+    };
+    const controller = createResumeWorkspaceController({ ...context, sections, client: retryClient });
+    await controller.preview();
+    expect(controller.getSnapshot().previewStale).toBe(false);
+    expect(controller.getSnapshot().preview).toBeNull();
+    expect(retryClient.preview).toHaveBeenCalledTimes(1);
+
+    await controller.preview();
+    expect(retryClient.preview).toHaveBeenCalledTimes(2);
+    expect(controller.getSnapshot().preview).toBe(preview);
   });
 
   it('does not let a late profile response restore preview or approval in the new scope', async () => {

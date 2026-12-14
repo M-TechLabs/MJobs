@@ -67,7 +67,58 @@ describe('resume workspace client', () => {
 
     const mismatched = { ...preview, job_id: 'other-job' };
     const otherClient = createResumeWorkspaceClient({ fetchImpl: vi.fn().mockResolvedValue(jsonResponse(mismatched)) });
-    await expect(otherClient.preview(previewInput)).rejects.toThrow(/scope/i);
+    try {
+      await otherClient.preview(previewInput);
+      throw new Error('expected mismatched scope to fail');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ResumeWorkspaceClientError);
+      expect((error as ResumeWorkspaceClientError).status).toBe(409);
+    }
+  });
+
+  it('binds a saved-workspace preview to its expected version and validates the base readback', async () => {
+    const guardedInput = { ...previewInput, expectedWorkspaceVersion: 3 };
+    const fetchImpl = vi.fn().mockResolvedValue(jsonResponse({
+      ...preview, base_workspace_version: 3,
+    }));
+    const client = createResumeWorkspaceClient({ fetchImpl });
+
+    const result = await client.preview(guardedInput);
+
+    expect(result.base_workspace_version).toBe(3);
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
+      template_id: 'verified-headings-v1', sections: [section], expected_profile_version: 4,
+      expected_job_fingerprint: 'job-sha-1', expected_template_version: '1',
+      expected_workspace_version: 3,
+    });
+
+    const mismatchedClient = createResumeWorkspaceClient({
+      fetchImpl: vi.fn().mockResolvedValue(jsonResponse({
+        ...preview, base_workspace_version: 2,
+      })),
+    });
+    try {
+      await mismatchedClient.preview(guardedInput);
+      throw new Error('expected mismatched base version to fail');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ResumeWorkspaceClientError);
+      expect((error as ResumeWorkspaceClientError).status).toBe(409);
+      expect((error as Error).message).toMatch(/stale/i);
+    }
+  });
+
+  it('keeps a guarded preview 409 as a stable stale error', async () => {
+    const client = createResumeWorkspaceClient({
+      fetchImpl: vi.fn().mockResolvedValue(jsonResponse({ detail: 'private server detail' }, 409)),
+    });
+    try {
+      await client.preview({ ...previewInput, expectedWorkspaceVersion: 2 });
+      throw new Error('expected stale preview to fail');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ResumeWorkspaceClientError);
+      expect((error as Error).message).toMatch(/409|stale/i);
+      expect((error as Error).message).not.toContain('private');
+    }
   });
 
   it('puts only a reviewed, idempotent snapshot and accepts the exact durable readback', async () => {

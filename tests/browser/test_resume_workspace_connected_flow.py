@@ -145,6 +145,9 @@ class ResumeWorkspaceConnectedFlowTests(unittest.TestCase):
                         response_body = workspace_response_json(response)
                         submitted = response.request.post_data_json
                         self.assertEqual(submitted["expected_template_version"], catalog_versions[submitted["template_id"]])
+                        if "expected_workspace_version" in submitted:
+                            self.assertEqual(response_body["base_workspace_version"],
+                                             submitted["expected_workspace_version"])
                         coverage = editor.get_by_role("region", name="Keyword coverage analysis", exact=True)
                         expect(coverage).to_be_visible()
                         expect(coverage).to_contain_text("Linux: SUPPORTED · approved fact approved-linux")
@@ -159,6 +162,7 @@ class ResumeWorkspaceConnectedFlowTests(unittest.TestCase):
                         return response.request.post_data_json, response_body
 
                     first_request, first_preview = preview_draft(workspace)
+                    self.assertNotIn("expected_workspace_version", first_request)
                     preview_text = workspace.locator("pre").first
                     self.assertEqual(store.count("resume_workspace_revisions"), 0)
                     self.assertEqual(store.count("documents"), 0)
@@ -198,7 +202,11 @@ class ResumeWorkspaceConnectedFlowTests(unittest.TestCase):
                     # Recompute the unchanged default draft without restoring an earlier approval.
                     expect(workspace.get_by_role("button", name="Save reviewed version", exact=True)).to_be_disabled()
                     second_request, second_preview = preview_draft(workspace)
-                    self.assertEqual(second_request, first_request)
+                    self.assertEqual(
+                        {key: value for key, value in second_request.items()
+                         if key != "expected_workspace_version"}, first_request)
+                    self.assertEqual(second_request["expected_workspace_version"], 1)
+                    self.assertEqual(second_preview["base_workspace_version"], 1)
                     for key in ("keyword_alignment", "source_refs", "rendered_text", "preview_fingerprint"):
                         self.assertEqual(second_preview[key], first_preview[key], key)
                     self.assertEqual(store.count("resume_workspace_revisions"), 1)

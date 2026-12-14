@@ -21,6 +21,7 @@ from services.documents.resume_workspace_export import (
 from services.documents.resume_workspace_preview import (
     build_resume_workspace_draft_preview,
 )
+from services.documents.tailor import target_fingerprint
 
 
 class Section(BaseModel):
@@ -38,6 +39,7 @@ class PreviewInput(BaseModel):
     expected_profile_version: str = Field(min_length=1, max_length=128)
     expected_job_fingerprint: str = Field(min_length=1, max_length=128)
     expected_template_version: str = Field(min_length=1, max_length=64)
+    expected_workspace_version: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def layout(self):
@@ -131,7 +133,53 @@ def create_resume_workspace_editor_router(store):
 
     @router.post("/profiles/{profile_id}/jobs/{job_id}/resume-workspace/preview")
     def preview(profile_id: str, job_id: str, value: PreviewInput):
+        def current_base_revision():
+            try:
+                revisions = list_resume_workspace_revisions(store, profile_id, job_id)
+            except Exception as error:
+                _raise(error, invalid_not_found=True)
+            revision = revisions[-1] if revisions else None
+            if (revision is None or revision.get("version") != value.expected_workspace_version):
+                raise ResumeWorkspaceError(
+                    "RESUME_WORKSPACE_STALE_VERSION",
+                    "The workspace changed since this preview was requested.",
+                )
+            if revision.get("profile_id") != profile_id or revision.get("job_id") != job_id:
+                raise ResumeWorkspaceError(
+                    "RESUME_WORKSPACE_STALE_CONTEXT",
+                    "The workspace belongs to a different profile or job.",
+                )
+            return revision
+
+        def current_target_snapshot():
+            try:
+                profile = store.profile(profile_id)
+                job = store.job(job_id, profile_id)
+            except Exception:
+                raise ResumeWorkspaceError(
+                    "RESUME_WORKSPACE_STALE_CONTEXT",
+                    "The requested profile/job workspace is unavailable.",
+                ) from None
+            if (not isinstance(profile, dict) or type(profile.get("version")) is not str
+                    or profile["version"] != value.expected_profile_version):
+                raise ResumeWorkspaceError(
+                    "RESUME_WORKSPACE_PROFILE_STALE",
+                    "The profile changed; reload the current approved facts before previewing.",
+                )
+            try:
+                fingerprint = target_fingerprint(job)
+            except (KeyError, TypeError, ValueError):
+                fingerprint = None
+            if fingerprint != value.expected_job_fingerprint:
+                raise ResumeWorkspaceError(
+                    "RESUME_WORKSPACE_JOB_STALE",
+                    "The job changed; reload the saved job before previewing.",
+                )
+            return profile, job
+
         try:
+            base_revision = (current_base_revision()
+                             if value.expected_workspace_version is not None else None)
             result = build_resume_workspace_draft_preview(
                 store, profile_id, job_id,
                 template_id=value.template_id,
@@ -140,6 +188,24 @@ def create_resume_workspace_editor_router(store):
                 expected_job_fingerprint=value.expected_job_fingerprint,
                 expected_template_version=value.expected_template_version,
             )
+            if base_revision is not None:
+                current_target_snapshot()
+                latest_revision = current_base_revision()
+                exact_revision = (
+                    "id", "version", "profile_id", "job_id", "profile_version",
+                    "job_fingerprint", "template_id", "sections", "preview_fingerprint",
+                    "rendered_text", "source_refs", "request_id", "payload_fingerprint",
+                    "created_at",
+                )
+                if any(base_revision.get(key) != latest_revision.get(key)
+                       for key in exact_revision):
+                    raise ResumeWorkspaceError(
+                        "RESUME_WORKSPACE_STALE_VERSION",
+                        "The workspace changed while this preview was rendered.",
+                    )
+                result = {**result, "base_workspace_version": value.expected_workspace_version}
+        except HTTPException:
+            raise
         except Exception as error:
             _raise(error)
         return result
