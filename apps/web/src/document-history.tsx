@@ -15,11 +15,31 @@ export type SavedResumeQualityAudit = {
   term_count:number;
 };
 
+export type RegenerationPass = {
+  mentioned_terms:string[];supported_omitted_terms:string[];supported_unmentioned_terms:string[];
+  unsupported_terms:string[];fact_count:number;
+};
+
+export type SavedResumeRegenerationAudit = {
+  schema_version:1;
+  method:'BOUNDED_REGENERATION_RECORD_V1';
+  status:'AVAILABLE'|'UNAVAILABLE';
+  reason:'RECORDED_REGENERATION_AUDIT'|'DOCUMENT_NOT_VALIDATED'|'DOCUMENT_IDENTITY_INVALID'|'REGENERATION_RECORD_MISSING'|'REGENERATION_RECORD_INVALID'|'REGENERATION_RECEIPT_MISSING'|'REGENERATION_RECEIPT_MISMATCH'|'FACT_PROVENANCE_INVALID'|'AUDIT_INPUT_LIMIT_EXCEEDED';
+  factual_validation:'VALIDATED_SAVED_SOURCES'|'NOT_VALIDATED';
+  source:{document_id:string;document_version:number;application_id:string;profile_version:string;job_id:string;job_fingerprint:string;text_sha256:string}|null;
+  max_regenerations:number|null;
+  regeneration_count:number|null;
+  added_fact_count:number|null;
+  before:RegenerationPass|null;
+  after:RegenerationPass|null;
+};
+
 export type GeneratedDocument = {
   id:string;application_id?:string;job_id?:string;profile_id:string;kind:string;version:number;profile_version:string;fact_ids:string[];
   files:Record<string,string>;sha256:Record<string,string>;template:string;
   preview_text?:string|null;preview_error?:string|null;avoid_list_error?:string|null;
   quality_audit?:SavedResumeQualityAudit|null;
+  regeneration_audit?:SavedResumeRegenerationAudit|null;
   legacy_job_context_missing?:boolean;
   responsibility_context_valid?:boolean;
   story_citations?:{item_index:number;story_id:string;revision:number;fact_provenance:{fact_id:string;fingerprint:string}[]}[];
@@ -97,7 +117,7 @@ function unavailableSavedResumeAudit(document:GeneratedDocument):string {
     ||!Array.isArray(audit.missing_terms)||audit.missing_terms.length!==0)return fallback;
   switch(audit.reason){
     case 'DOCUMENT_NOT_VALIDATED':return 'The saved document could not be validated.';
-    case 'TARGET_SNAPSHOT_MISSING':return 'This revision has no recorded target snapshot.';
+    case 'TARGET_SNAPSHOT_MISSING':return 'This revision has no recorded tailored target-term snapshot for the saved-text check.';
     case 'TARGET_SNAPSHOT_INVALID':return 'This revision’s recorded target snapshot could not be validated.';
     case 'NO_TARGET_TERMS':return 'No target terms were recorded for this revision.';
     case 'AUDIT_INPUT_LIMIT_EXCEEDED':return 'The saved text or target terms are too large for this check.';
@@ -122,6 +142,109 @@ function SavedResumeKeywordCheck({document}:{document:GeneratedDocument}) {
       </div>
       <p>Saved document and source validation succeeded. Term appearance alone does not establish qualifications. Human review is still needed to assess factual accuracy and job fit.</p>
     </>:<><p>Keyword check unavailable for this saved revision.</p><p>{unavailableSavedResumeAudit(document)}</p></>}
+  </section>;
+}
+
+const REGENERATION_TERM_LISTS=['mentioned_terms','supported_omitted_terms','supported_unmentioned_terms','unsupported_terms'] as const;
+
+function validRegenerationTerm(value:unknown):value is string {
+  return typeof value==='string'&&value.length>0&&value.length<=200&&Array.from(value).length<=100
+    &&!/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value)&&normalizedAuditTerm(value)===value;
+}
+
+function validRegenerationPass(value:unknown):value is RegenerationPass {
+  if(!value||typeof value!=='object'||Array.isArray(value))return false;
+  const pass=value as Record<string,unknown>;
+  if(Object.keys(pass).sort().join(',')!==[...REGENERATION_TERM_LISTS,'fact_count'].sort().join(','))return false;
+  if(!Number.isSafeInteger(pass.fact_count)||(pass.fact_count as number)<0||(pass.fact_count as number)>1000)return false;
+  const seen=new Set<string>();
+  for(const key of REGENERATION_TERM_LISTS){
+    const terms=pass[key];
+    if(!Array.isArray(terms)||terms.length>1000||!terms.every(validRegenerationTerm))return false;
+    for(const term of terms){
+      // Supported terms may be both omitted and unmentioned; no other overlap is valid.
+      const label=(key==='supported_omitted_terms'||key==='supported_unmentioned_terms'?'supported:':key+':')+term.toLowerCase();
+      if(seen.has(label))return false;seen.add(label);
+    }
+  }
+  return true;
+}
+
+function regenerationTermSet(pass:RegenerationPass):string {
+  return [...new Set(REGENERATION_TERM_LISTS.flatMap(key=>pass[key].map(term=>term.toLowerCase())))].sort().join('\u0000');
+}
+
+function availableRegenerationAudit(document:GeneratedDocument):SavedResumeRegenerationAudit|null {
+  const audit=document.regeneration_audit;
+  if(document.preview_error!==null||document.avoid_list_error!=null
+    ||document.responsibility_context_valid===false
+    ||typeof document.preview_text!=='string'||!document.preview_text.trim()
+    ||!audit||typeof audit!=='object'||Array.isArray(audit)
+    ||audit.schema_version!==1||audit.method!=='BOUNDED_REGENERATION_RECORD_V1'
+    ||audit.status!=='AVAILABLE'||audit.reason!=='RECORDED_REGENERATION_AUDIT'
+    ||audit.factual_validation!=='VALIDATED_SAVED_SOURCES')return null;
+  const source=audit.source;
+  const checksum=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+  if(!source||typeof source!=='object'||Array.isArray(source)
+    ||source.document_id!==document.id||source.document_version!==document.version
+    ||(document.application_id!==undefined&&source.application_id!==document.application_id)
+    ||typeof source.application_id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(source.application_id)
+    ||source.profile_version!==document.profile_version||source.job_id!==document.job_id
+    ||!checksum(source.job_fingerprint)||source.text_sha256!==document.sha256?.txt)return null;
+  if(audit.max_regenerations!==1||(audit.regeneration_count!==0&&audit.regeneration_count!==1)
+    ||!Number.isSafeInteger(audit.added_fact_count)||audit.added_fact_count===null
+    ||(audit.regeneration_count===0)!==(audit.added_fact_count===0)
+    ||!validRegenerationPass(audit.before)||!validRegenerationPass(audit.after)
+    ||regenerationTermSet(audit.before)!==regenerationTermSet(audit.after)
+    ||audit.after.fact_count!==audit.before.fact_count+audit.added_fact_count
+    ||audit.after.fact_count!==document.fact_ids.length)return null;
+  return audit;
+}
+
+function unavailableRegenerationAudit(document:GeneratedDocument):string {
+  const audit=document.regeneration_audit;
+  const fallback='The saved preparation record could not be matched to this validated revision.';
+  if(audit==null)return 'No preparation feedback record was included with this saved revision.';
+  if(typeof audit!=='object'||Array.isArray(audit)||audit.status!=='UNAVAILABLE'
+    ||audit.source!==null||audit.before!==null||audit.after!==null)return fallback;
+  switch(audit.reason){
+    case 'DOCUMENT_NOT_VALIDATED':return 'The saved document could not be validated.';
+    case 'REGENERATION_RECORD_MISSING':return 'This revision was saved before preparation feedback was recorded.';
+    case 'DOCUMENT_IDENTITY_INVALID':return 'This record could not be linked to a saved document revision.';
+    case 'FACT_PROVENANCE_INVALID':return 'The record refers to facts that are not approved in this revision’s profile snapshot.';
+    case 'AUDIT_INPUT_LIMIT_EXCEEDED':return 'The saved record is too large for this check.';
+    default:return fallback;
+  }
+}
+
+function RegenerationTermList({label,terms,empty}:{label:string;terms:string[];empty:string}) {
+  return <section aria-label={label}><h5>{label}</h5>
+    {terms.length?<ul>{terms.map(term=><li key={term} style={{overflowWrap:'anywhere'}}>{term}</li>)}</ul>:<p>{empty}</p>}
+  </section>;
+}
+
+function RegenerationPassView({title,pass}:{title:string;pass:RegenerationPass}) {
+  return <section aria-label={title}><h5>{title}</h5>
+    <p>Approved facts used: {pass.fact_count}</p>
+    <RegenerationTermList label={`${title}: terms mentioned through approved facts`} terms={pass.mentioned_terms} empty="None."/>
+    <RegenerationTermList label={`${title}: supported by an approved fact that was not included`} terms={pass.supported_omitted_terms} empty="None."/>
+    <RegenerationTermList label={`${title}: supported by an included fact but absent from its saved wording`} terms={pass.supported_unmentioned_terms} empty="None."/>
+    <RegenerationTermList label={`${title}: not supported by any approved fact`} terms={pass.unsupported_terms} empty="None."/>
+  </section>;
+}
+
+function SavedResumeRegenerationCheck({document}:{document:GeneratedDocument}) {
+  const audit=availableRegenerationAudit(document);
+  return <section aria-label="Preparation keyword feedback">
+    <h4>Preparation keyword feedback</h4>
+    {audit&&audit.before&&audit.after?<>
+      <p>Feedback passes used: {audit.regeneration_count} of {audit.max_regenerations}. Approved facts added by feedback: {audit.added_fact_count}.</p>
+      <div className="two-col">
+        <RegenerationPassView title="Before feedback" pass={audit.before}/>
+        <RegenerationPassView title={audit.regeneration_count?'After feedback':'Saved result (no feedback pass needed)'} pass={audit.after}/>
+      </div>
+      <p>Recorded when this revision was prepared and matched to its validation receipt. Only approved facts can be added; a term mention is not a qualification assessment.</p>
+    </>:<><p>Preparation keyword feedback unavailable for this saved revision.</p><p>{unavailableRegenerationAudit(document)}</p></>}
   </section>;
 }
 
@@ -229,6 +352,7 @@ export function DocumentHistory({documents}:{documents:GeneratedDocument[]}) {
     {document.kind==='cover-letter'&&document.preview_text&&<details><summary>Preview validated cover letter</summary><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{document.preview_text}</pre></details>}
     {document.kind==='resume'&&document.preview_text&&<details><summary>Preview validated resume</summary><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{document.preview_text}</pre></details>}
     {document.kind==='resume'&&<SavedResumeKeywordCheck document={document}/>}
+    {document.kind==='resume'&&<SavedResumeRegenerationCheck document={document}/>}
     {(['pdf','docx','txt'] as const).filter(format=>document.files[format]&&!(document.kind==='cover-letter'&&document.preview_error)&&!(document.kind==='resume'&&document.preview_error)&&!document.avoid_list_error).map(format=><a key={format} className="button-link" href={'/profiles/'+encodeURIComponent(document.profile_id)+'/documents/'+encodeURIComponent(document.id)+'/'+format}>Download {format.toUpperCase()}</a>)}
     <details><summary>Generation details and facts</summary>
       <p>Generated: {document.created_at ? new Date(document.created_at).toLocaleString() : 'Not recorded for this historical document'}</p>

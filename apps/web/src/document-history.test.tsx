@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { coverLetterLineDiff, DocumentHistory, type GeneratedDocument, type SavedResumeQualityAudit } from './document-history';
+import { coverLetterLineDiff, DocumentHistory, type GeneratedDocument, type SavedResumeQualityAudit, type SavedResumeRegenerationAudit } from './document-history';
 
 const historical:GeneratedDocument={id:'old',profile_id:'fixture',kind:'resume',version:1,profile_version:'snapshot-1',fact_ids:['python'],
   files:{pdf:'resume.pdf'},sha256:{pdf:'abc'},template:'verified-facts-v1',created_at:null,generation_model:null,
@@ -328,7 +328,7 @@ describe('saved résumé keyword check',()=>{
     const unavailable={...savedAudit,status:'UNAVAILABLE',reason:'TARGET_SNAPSHOT_MISSING',source:null,
       present_terms:[],missing_terms:[],term_count:0};
     const html=malformedAuditMarkup(unavailable);
-    expect(html).toContain('This revision has no recorded target snapshot');
+    expect(html).toContain('This revision has no recorded tailored target-term snapshot for the saved-text check');
     expect(html).not.toContain('Terms found in this saved revision');
     const unknown=malformedAuditMarkup({...unavailable,reason:'private-reason-canary'});
     expect(unknown).toContain('Keyword check unavailable');expect(unknown).not.toContain('private-reason-canary');
@@ -338,6 +338,101 @@ describe('saved résumé keyword check',()=>{
     for(const kind of ['cover-letter','application-answer-export']){
       const html=savedResumeMarkup(savedResume({kind}));
       expect(html).not.toContain('Saved résumé keyword check');
+    }
+  });
+});
+
+const regenerationAudit:SavedResumeRegenerationAudit={
+  schema_version:1,method:'BOUNDED_REGENERATION_RECORD_V1',status:'AVAILABLE',reason:'RECORDED_REGENERATION_AUDIT',
+  factual_validation:'VALIDATED_SAVED_SOURCES',
+  source:{document_id:'saved-resume',document_version:2,application_id:'saved-application',profile_version:'saved-profile',
+    job_id:'recorded-job',job_fingerprint:'b'.repeat(64),text_sha256:'a'.repeat(64)},
+  max_regenerations:1,regeneration_count:1,added_fact_count:1,
+  before:{mentioned_terms:['Python'],supported_omitted_terms:['SQL'],supported_unmentioned_terms:[],unsupported_terms:['Kubernetes'],fact_count:1},
+  after:{mentioned_terms:['Python','SQL'],supported_omitted_terms:[],supported_unmentioned_terms:[],unsupported_terms:['Kubernetes'],fact_count:2},
+};
+
+function regenerationResume(audit:unknown,overrides:Partial<GeneratedDocument>={}):GeneratedDocument {
+  return savedResume({application_id:'saved-application',fact_ids:['python-fact-id','sql-fact-id'],
+    regeneration_audit:audit as SavedResumeRegenerationAudit,...overrides});
+}
+
+describe('saved preparation keyword feedback',()=>{
+  it('shows the stored before and after pass with counts but no fact identifiers or hashes',()=>{
+    const html=savedResumeMarkup(regenerationResume(regenerationAudit));
+    expect(html).toContain('Preparation keyword feedback');
+    expect(html).toContain('Feedback passes used: 1 of 1');
+    expect(html).toContain('Approved facts added by feedback: 1');
+    expect(html).toContain('Before feedback');expect(html).toContain('After feedback');
+    expect(html).toContain('supported by an approved fact that was not included');
+    expect(html).toContain('a term mention is not a qualification assessment');
+    const section=html.slice(html.indexOf('Preparation keyword feedback'),html.indexOf('Generation details and facts'));
+    expect(section).toContain('>SQL</li>');expect(section).toContain('>Kubernetes</li>');
+    expect(section).not.toContain('sql-fact-id');expect(section).not.toContain('python-fact-id');
+    expect(section).not.toContain('a'.repeat(64));expect(section).not.toContain('b'.repeat(64));
+    expect(section).not.toContain('Regenerate');expect(section).not.toContain('score');
+  });
+
+  it('labels an unchanged pass without claiming feedback ran',()=>{
+    const unchanged={...regenerationAudit,regeneration_count:0,added_fact_count:0,
+      before:regenerationAudit.after,after:regenerationAudit.after};
+    const html=savedResumeMarkup(regenerationResume(unchanged));
+    expect(html).toContain('Feedback passes used: 0 of 1');
+    expect(html).toContain('Saved result (no feedback pass needed)');
+    expect(html).not.toContain('>After feedback<');
+  });
+
+  it('shows the record for an untailored resume whose saved-text check has no target snapshot',()=>{
+    const unchanged={...regenerationAudit,regeneration_count:0,added_fact_count:0,
+      before:regenerationAudit.after,after:regenerationAudit.after};
+    const html=savedResumeMarkup(regenerationResume(unchanged,{generation_context:null,
+      quality_audit:{...savedAudit,status:'UNAVAILABLE',reason:'TARGET_SNAPSHOT_MISSING',source:null,present_terms:[],missing_terms:[],term_count:0}}));
+    expect(html).toContain('no recorded tailored target-term snapshot for the saved-text check');
+    expect(html).toContain('Feedback passes used: 0 of 1');
+  });
+
+  it('keeps legacy, unvalidated and unknown records unavailable without echoing backend text',()=>{
+    const withheld={...regenerationAudit,status:'UNAVAILABLE',source:null,max_regenerations:null,regeneration_count:null,
+      added_fact_count:null,before:null,after:null};
+    for(const [audit,message] of [
+      [undefined,'No preparation feedback record was included'],
+      [{...withheld,reason:'REGENERATION_RECORD_MISSING'},'saved before preparation feedback was recorded'],
+      [{...withheld,reason:'REGENERATION_RECEIPT_MISMATCH'},'could not be matched to this validated revision'],
+      [{...withheld,reason:'private-reason-canary'},'could not be matched to this validated revision'],
+    ] as const){
+      const html=savedResumeMarkup(regenerationResume(audit));
+      expect(html).toContain('Preparation keyword feedback unavailable');
+      expect(html).toContain(message);
+      expect(html).not.toContain('Feedback passes used');expect(html).not.toContain('private-reason-canary');
+    }
+    const failed=savedResumeMarkup(regenerationResume(regenerationAudit,{preview_error:'Resume validation failed.'}));
+    expect(failed).toContain('Preparation keyword feedback unavailable');
+    expect(failed).not.toContain('Feedback passes used');
+  });
+
+  it.each([
+    ['other document',{source:{...regenerationAudit.source!,document_id:'other'}}],
+    ['other application',{source:{...regenerationAudit.source!,application_id:'other-application'}}],
+    ['other profile snapshot',{source:{...regenerationAudit.source!,profile_version:'other-profile'}}],
+    ['other job',{source:{...regenerationAudit.source!,job_id:'other-job'}}],
+    ['other text hash',{source:{...regenerationAudit.source!,text_sha256:'d'.repeat(64)}}],
+    ['count above bound',{regeneration_count:2}],
+    ['raised bound',{max_regenerations:2}],
+    ['additions without a pass',{regeneration_count:0}],
+    ['fact count drift',{after:{...regenerationAudit.after!,fact_count:3}}],
+    ['term universe drift',{after:{...regenerationAudit.after!,unsupported_terms:['Rust']}}],
+    ['unexpected pass field',{after:{...regenerationAudit.after!,fact_ids:['sql-fact-id']}}],
+    ['control character term',{after:{...regenerationAudit.after!,unsupported_terms:['Kuber\u202enetes']}}],
+  ])('withholds a tampered or cross-scope record: %s',(_name,changes)=>{
+    const html=savedResumeMarkup(regenerationResume({...regenerationAudit,...changes}));
+    expect(html).toContain('Preparation keyword feedback unavailable');
+    expect(html).not.toContain('Feedback passes used');
+    expect(html).not.toContain('sql-fact-id');
+  });
+
+  it('is shown only for resumes',()=>{
+    for(const kind of ['cover-letter','application-answer-export']){
+      expect(savedResumeMarkup(regenerationResume(regenerationAudit,{kind}))).not.toContain('Preparation keyword feedback');
     }
   });
 });

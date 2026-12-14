@@ -10,7 +10,7 @@ from packages.persistence import models as m
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter
 from services.documents.errors import PreparationError
-from services.documents.quality_audit import audit_saved_resume
+from services.documents.quality_audit import audit_saved_resume, project_regeneration_audit
 from services.documents.private_storage import (
     PrivateStorageError,
     read_private_file_bytes,
@@ -130,6 +130,32 @@ def validated_letter_preview(store, document, output_dir):
     return "\n".join(paragraphs)
 
 
+def _approved_fact(fact):
+    """Mirror the preparation-time eligibility gate for one saved fact row."""
+    confidence = fact.get('confidence')
+    return (fact.get('verified') is True and fact.get('user_approved') is True
+            and isinstance(fact.get('text'), str) and bool(fact['text'].strip())
+            and isinstance(fact.get('source'), str) and bool(fact['source'].strip())
+            and type(confidence) in (int, float) and 80 <= confidence <= 100)
+
+
+def _validation_receipts(connection, application_id):
+    """Index DOCUMENTS_VALIDATED entries of this application by document ID."""
+    receipts = {}
+    for event in connection.execute(select(m.audit.c.payload).where(
+            m.audit.c.entity_id == application_id,
+            m.audit.c.action == 'DOCUMENTS_VALIDATED')).mappings():
+        payload = event['payload']
+        documents = payload.get('documents') if isinstance(payload, dict) else None
+        if not isinstance(documents, list):
+            continue
+        for entry in documents:
+            if isinstance(entry, dict) and isinstance(entry.get('id'), str):
+                receipts.setdefault(entry['id'], []).append({
+                    'profile_version': payload.get('profile_version'), 'document': entry})
+    return receipts
+
+
 def application_documents(store, application_id, output_dir=None):
     application = store.application(application_id)
     # Files belong to the loaded canonical record, never a request spelling.
@@ -153,6 +179,8 @@ def application_documents(store, application_id, output_dir=None):
                 m.facts.c.profile_id == application['profile_id'], m.facts.c.version.in_(versions)
             )).mappings():
                 facts[(fact['version'], fact['fact_id'])] = dict(fact)
+        receipts = (_validation_receipts(connection, application_id)
+                    if any(row['kind'] == 'resume' for row in rows) else {})
         for row in rows:
             row['job_id'] = application['job_id']
             row['profile_id'] = application['profile_id']
@@ -228,5 +256,12 @@ def application_documents(store, application_id, output_dir=None):
                 row['quality_audit'] = audit_saved_resume(
                     row, row.get('preview_text'),
                     validation_state='VALIDATED' if validated else 'NOT_VALIDATED',
+                )
+                row['regeneration_audit'] = project_regeneration_audit(
+                    row, validation_state='VALIDATED' if validated else 'NOT_VALIDATED',
+                    approved_fact_ids=frozenset(
+                        identifier for (version, identifier), fact in facts.items()
+                        if version == row['profile_version'] and _approved_fact(fact)),
+                    receipts=receipts.get(row['id'], []),
                 )
         return rows

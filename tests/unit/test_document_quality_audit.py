@@ -5,7 +5,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from services.documents.quality_audit import audit_saved_resume
+from services.documents.quality_audit import audit_saved_resume, project_regeneration_audit
 
 
 def saved_document(terms=None):
@@ -272,6 +272,243 @@ class DocumentQualityAuditTests(unittest.TestCase):
         for text in ("Python" + " " * 199_995, "ß" * 100_001):
             with self.subTest(length=len(text)):
                 self.assert_unavailable(self.audit(text=text), "AUDIT_INPUT_LIMIT_EXCEEDED")
+
+
+def _hex(label):
+    return hashlib.sha256(label.encode("utf-8")).hexdigest()
+
+
+def regeneration_document(*, regenerated=False, tailored=True):
+    """Synthetic saved resume whose stored JD audit mirrors preparation output."""
+    before = {
+        "keyword_mentions": [{"term": "Python", "fact_ids": ["python"]}],
+        "supported_gaps": [{"term": "SQL", "fact_ids": ["sql"]}] if regenerated else [],
+        "source_supported_unmentioned": [],
+        "unsupported_gaps": ["Kubernetes"],
+        "fact_ids": ["summary", "python"],
+    }
+    after = deepcopy(before)
+    added = []
+    fact_ids = ["summary", "python"]
+    if regenerated:
+        after["keyword_mentions"].append({"term": "SQL", "fact_ids": ["sql"]})
+        after["supported_gaps"] = []
+        after["fact_ids"] = fact_ids = ["summary", "python", "sql"]
+        added = ["sql"]
+    else:
+        before["keyword_mentions"].append({"term": "SQL", "fact_ids": ["python"]})
+        after = deepcopy(before)
+    sha256 = {kind: _hex("artifact-" + kind) for kind in ("docx", "pdf", "txt")}
+    record = {
+        "schema_version": 1, "job_id": "recorded-job-1",
+        "job_fingerprint": _hex("recorded-target"),
+        "profile_version": _hex("saved-profile-version"),
+        "interpretation": "EXACT_TERM_PRESENCE_NOT_QUALIFICATION",
+        "max_regenerations": 1, "regeneration_count": 1 if regenerated else 0,
+        "added_fact_ids": added, "factual_validation": "PASS",
+        "before": before, "after": after,
+        "application_id": "application-1", "document_id": "resume-document-1",
+        "document_version": 2, "artifact_sha256": dict(sha256),
+    }
+    context = {
+        "claim_validation": {"strategy": "DETERMINISTIC_EXACT_FACT_PRESERVATION",
+                             "claims": [{"fact_id": i, "decision": "PRESERVED_EXACT"}
+                                        for i in fact_ids]},
+        "jd_quality_audit": record,
+    }
+    if tailored:
+        context.update(mode="APPROVED_SKILL_ORDER", job_id="recorded-job-1",
+                       job_skills=["Python", "SQL", " kubernetes "],
+                       target_fingerprint=_hex("recorded-target"))
+    return {
+        "id": "resume-document-1", "application_id": "application-1", "kind": "resume",
+        "version": 2, "profile_version": _hex("saved-profile-version"),
+        "job_id": "recorded-job-1", "fact_ids": list(fact_ids), "sha256": sha256,
+        "generation_context": context,
+    }
+
+
+def receipts_for(document):
+    context = document["generation_context"]
+    return [{"profile_version": document["profile_version"], "document": {
+        "id": document["id"], "fact_ids": deepcopy(document["fact_ids"]),
+        "sha256": deepcopy(document["sha256"]),
+        "claim_validation": deepcopy(context.get("claim_validation")),
+        "jd_quality_audit": deepcopy(context.get("jd_quality_audit")),
+    }}]
+
+
+APPROVED = frozenset({"summary", "python", "sql"})
+
+
+class RegenerationAuditReadbackTests(unittest.TestCase):
+    def project(self, document, *, receipts=None, approved=APPROVED, state="VALIDATED"):
+        return project_regeneration_audit(
+            document, validation_state=state, approved_fact_ids=approved,
+            receipts=receipts_for(document) if receipts is None else receipts)
+
+    def assert_withheld(self, result, reason):
+        self.assertEqual(result["status"], "UNAVAILABLE")
+        self.assertEqual(result["reason"], reason)
+        for key in ("source", "before", "after", "regeneration_count",
+                    "added_fact_count", "max_regenerations"):
+            self.assertIsNone(result[key], key)
+
+    def tampered(self, mutate, *, regenerated=True, resign=True):
+        """Mutate the stored record; by default the receipt is rewritten to match."""
+        document = regeneration_document(regenerated=regenerated)
+        mutate(document)
+        receipts = receipts_for(document) if resign else receipts_for(
+            regeneration_document(regenerated=regenerated))
+        return self.project(document, receipts=receipts)
+
+    def test_projects_before_after_pass_without_fact_ids_or_text(self):
+        result = self.project(regeneration_document(regenerated=True))
+        self.assertEqual(result["status"], "AVAILABLE")
+        self.assertEqual(result["reason"], "RECORDED_REGENERATION_AUDIT")
+        self.assertEqual(result["method"], "BOUNDED_REGENERATION_RECORD_V1")
+        self.assertEqual((result["regeneration_count"], result["max_regenerations"]), (1, 1))
+        self.assertEqual(result["added_fact_count"], 1)
+        self.assertEqual(result["before"]["supported_omitted_terms"], ["SQL"])
+        self.assertEqual(result["before"]["mentioned_terms"], ["Python"])
+        self.assertEqual(result["after"]["mentioned_terms"], ["Python", "SQL"])
+        self.assertEqual(result["after"]["supported_omitted_terms"], [])
+        self.assertEqual(result["after"]["unsupported_terms"], ["Kubernetes"])
+        self.assertEqual((result["before"]["fact_count"], result["after"]["fact_count"]), (2, 3))
+        self.assertEqual(result["source"], {
+            "document_id": "resume-document-1", "document_version": 2,
+            "application_id": "application-1",
+            "profile_version": _hex("saved-profile-version"), "job_id": "recorded-job-1",
+            "job_fingerprint": _hex("recorded-target"), "text_sha256": _hex("artifact-txt"),
+        })
+        encoded = json.dumps(result)
+        for private in ('"python"', '"sql"', '"summary"', "fact_ids", _hex("artifact-pdf")):
+            self.assertNotIn(private, encoded)
+
+    def test_unchanged_pass_and_untailored_resume_are_projected(self):
+        for tailored in (True, False):
+            with self.subTest(tailored=tailored):
+                result = self.project(regeneration_document(tailored=tailored))
+                self.assertEqual(result["status"], "AVAILABLE")
+                self.assertEqual(result["regeneration_count"], 0)
+                self.assertEqual(result["added_fact_count"], 0)
+                self.assertEqual(result["before"], result["after"])
+
+    def test_unvalidated_or_legacy_rows_are_withheld(self):
+        document = regeneration_document()
+        result = self.project(document, state="NOT_VALIDATED")
+        self.assert_withheld(result, "DOCUMENT_NOT_VALIDATED")
+        self.assertEqual(result["factual_validation"], "NOT_VALIDATED")
+        legacy = regeneration_document()
+        del legacy["generation_context"]["jd_quality_audit"]
+        self.assert_withheld(self.project(legacy, receipts=[]), "REGENERATION_RECORD_MISSING")
+        legacy["generation_context"] = None
+        self.assert_withheld(self.project(legacy, receipts=[]), "REGENERATION_RECORD_MISSING")
+        for context in (["jd_quality_audit"], "context"):
+            legacy["generation_context"] = context
+            self.assert_withheld(self.project(legacy, receipts=[]), "REGENERATION_RECORD_INVALID")
+        for field, value in (("kind", "cover-letter"), ("application_id", "../x"),
+                             ("version", True), ("sha256", {"txt": _hex("t")})):
+            with self.subTest(field=field):
+                broken = regeneration_document()
+                broken[field] = value
+                self.assert_withheld(self.project(broken, receipts=[]), "DOCUMENT_IDENTITY_INVALID")
+        flagged = regeneration_document()
+        flagged["responsibility_context_valid"] = False
+        self.assert_withheld(self.project(flagged), "REGENERATION_RECORD_INVALID")
+
+    def test_record_tampering_is_withheld_even_when_receipt_matches(self):
+        def record(document):
+            return document["generation_context"]["jd_quality_audit"]
+        cases = {
+            "count above bound": lambda d: record(d).update(regeneration_count=7),
+            "count as bool": lambda d: record(d).update(regeneration_count=True),
+            "max raised": lambda d: record(d).update(max_regenerations=2),
+            "schema version": lambda d: record(d).update(schema_version=2),
+            "interpretation": lambda d: record(d).update(interpretation="QUALIFIED"),
+            "validation failed": lambda d: record(d).update(factual_validation="FAIL"),
+            "extra key": lambda d: record(d).update(score=99),
+            "missing key": lambda d: record(d).pop("added_fact_ids"),
+            "after ids differ from row": lambda d: record(d)["after"].update(
+                fact_ids=["summary", "python"]),
+            "unexplained addition": lambda d: record(d).update(added_fact_ids=["summary"]),
+            "addition without count": lambda d: record(d).update(regeneration_count=0),
+            "artifact pdf": lambda d: record(d)["artifact_sha256"].update(pdf=_hex("other")),
+            "artifact missing docx": lambda d: record(d)["artifact_sha256"].pop("docx"),
+            "job": lambda d: record(d).update(job_id="other-job"),
+            "profile": lambda d: record(d).update(profile_version=_hex("other-profile")),
+            "document version": lambda d: record(d).update(document_version=3),
+            "fingerprint": lambda d: record(d).update(job_fingerprint=_hex("other-target")),
+            "target terms": lambda d: d["generation_context"].update(job_skills=["Python"]),
+            "term universe": lambda d: record(d)["after"].update(unsupported_gaps=["Rust"]),
+            "mention cites unselected": lambda d: record(d)["before"]["keyword_mentions"][0].update(
+                fact_ids=["sql"]),
+            "duplicate term": lambda d: record(d)["after"].update(
+                unsupported_gaps=["Kubernetes", "kubernetes"]),
+            "control in term": lambda d: record(d)["after"].update(unsupported_gaps=["Kuber\u202enetes"]),
+            "term fact row shape": lambda d: record(d)["before"]["supported_gaps"][0].update(text="x"),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name):
+                self.assert_withheld(self.tampered(mutate), "REGENERATION_RECORD_INVALID")
+        unchanged = lambda d: record(d)["after"].update(unsupported_gaps=[])
+        self.assert_withheld(self.tampered(unchanged, regenerated=False), "REGENERATION_RECORD_INVALID")
+
+    def test_cross_scope_record_or_receipt_is_withheld(self):
+        def copy_from_other_application(document):
+            document["generation_context"]["jd_quality_audit"].update(
+                application_id="application-2", document_id="resume-document-9")
+        self.assert_withheld(self.tampered(copy_from_other_application), "REGENERATION_RECORD_INVALID")
+        document = regeneration_document(regenerated=True)
+        other = receipts_for(document)
+        other[0]["document"]["id"] = "resume-document-9"
+        self.assert_withheld(self.project(document, receipts=other), "REGENERATION_RECEIPT_MISMATCH")
+        other = receipts_for(document)
+        other[0]["profile_version"] = _hex("other-profile")
+        self.assert_withheld(self.project(document, receipts=other), "REGENERATION_RECEIPT_MISMATCH")
+
+    def test_receipt_must_exist_and_match_every_bound_field(self):
+        document = regeneration_document(regenerated=True)
+        self.assert_withheld(self.project(document, receipts=[]), "REGENERATION_RECEIPT_MISSING")
+        self.assert_withheld(self.project(document, receipts="x"), "REGENERATION_RECEIPT_MISSING")
+        for field, value in (("fact_ids", ["summary"]), ("sha256", {"txt": _hex("x")}),
+                             ("claim_validation", None), ("jd_quality_audit", {})):
+            with self.subTest(field=field):
+                receipts = receipts_for(document)
+                receipts[0]["document"][field] = value
+                self.assert_withheld(self.project(document, receipts=receipts),
+                                     "REGENERATION_RECEIPT_MISMATCH")
+        conflicting = receipts_for(document) + receipts_for(regeneration_document())
+        self.assert_withheld(self.project(document, receipts=conflicting),
+                             "REGENERATION_RECEIPT_MISMATCH")
+        # An untailored row has no target snapshot of its own: an internally
+        # consistent edit is still caught because it no longer equals its receipt.
+        untailored = regeneration_document(tailored=False)
+        receipts = receipts_for(untailored)
+        untailored["generation_context"]["jd_quality_audit"]["job_fingerprint"] = _hex("other")
+        self.assert_withheld(self.project(untailored, receipts=receipts),
+                             "REGENERATION_RECEIPT_MISMATCH")
+        moved = self.tampered(lambda d: d["generation_context"]["jd_quality_audit"]["after"][
+            "keyword_mentions"].pop(), resign=False)
+        self.assert_withheld(moved, "REGENERATION_RECORD_INVALID")
+
+    def test_fact_provenance_requires_the_snapshot_approved_facts(self):
+        document = regeneration_document(regenerated=True)
+        for approved in (frozenset({"summary", "python"}), frozenset()):
+            with self.subTest(approved=sorted(approved)):
+                self.assert_withheld(self.project(document, approved=approved),
+                                     "FACT_PROVENANCE_INVALID")
+        self.assert_withheld(self.project(document, approved="python"), "FACT_PROVENANCE_INVALID")
+        self.assert_withheld(self.project(document, approved=[1]), "FACT_PROVENANCE_INVALID")
+
+    def test_bounds_fail_closed(self):
+        def oversized(document):
+            document["generation_context"]["jd_quality_audit"]["after"]["unsupported_gaps"] = [
+                f"T{index}" for index in range(1001)]
+        self.assert_withheld(self.tampered(oversized), "REGENERATION_RECORD_INVALID")
+        def long_term(document):
+            document["generation_context"]["jd_quality_audit"]["after"]["unsupported_gaps"] = ["x" * 101]
+        self.assert_withheld(self.tampered(long_term), "REGENERATION_RECORD_INVALID")
 
 
 if __name__ == "__main__":
