@@ -431,6 +431,13 @@ class RemoteOK:
         salary_min_val = _positive_salary_amount(raw.get("salary_min"))
         salary_max_val = _positive_salary_amount(raw.get("salary_max"))
 
+        if (salary_min_val is not None and salary_max_val is not None
+                and salary_min_val > salary_max_val):
+            # A reversed pair is not a valid one-sided structured salary.
+            # Let independently supported description evidence decide instead.
+            salary_min_val = None
+            salary_max_val = None
+
         if salary_min_val and salary_max_val and salary_min_val <= salary_max_val:
             salary_text = f"${int(salary_min_val)} - ${int(salary_max_val)}"
         elif salary_min_val:
@@ -440,7 +447,8 @@ class RemoteOK:
         else:
             salary_text = ""
 
-        salary = parse_salary(salary_text or description, "SOURCE_PROVIDED")
+        salary_source = "SOURCE_PROVIDED"
+        salary = parse_salary(salary_text or description, salary_source)
         if salary_text and salary["salary_period"] == "UNKNOWN":
             salary["salary_period"] = "YEAR"
 

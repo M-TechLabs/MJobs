@@ -53,6 +53,36 @@ class RemoteOKSalaryTests(unittest.TestCase):
         self.assertEqual(attributes["salary_period"], "YEAR")
         self.assertEqual(raw, before)
 
+    def test_reversed_structured_bounds_fall_back_to_description_salary(self):
+        raw = raw_job(
+            salary_min=150000,
+            salary_max=120000,
+            description="Salary: $95,000 - $115,000 / year.",
+        )
+        before = dict(raw)
+        attributes = RemoteOK().normalize(raw)["attributes"]
+        self.assertEqual(attributes["salary_min"], 95000.0)
+        self.assertEqual(attributes["salary_max"], 115000.0)
+        self.assertEqual(attributes["salary_period"], "YEAR")
+        self.assertEqual(attributes["salary_source"], "SOURCE_PROVIDED")
+        self.assertEqual(raw, before)
+
+    def test_reversed_structured_bounds_without_description_evidence_are_unknown(self):
+        attributes = RemoteOK().normalize(raw_job(
+            salary_min=150000, salary_max=120000,
+        ))["attributes"]
+        self.assertIsNone(attributes["salary_min"])
+        self.assertIsNone(attributes["salary_max"])
+        self.assertEqual(attributes["salary_source"], "UNKNOWN")
+
+    def test_equal_structured_bounds_are_preserved(self):
+        attributes = RemoteOK().normalize(raw_job(
+            salary_min=120000, salary_max=120000,
+        ))["attributes"]
+        self.assertEqual(attributes["salary_min"], 120000.0)
+        self.assertEqual(attributes["salary_max"], 120000.0)
+        self.assertEqual(attributes["salary_source"], "SOURCE_PROVIDED")
+
     def test_finite_integer_float_and_numeric_string_amounts_still_work(self):
         for value in (120000, 120000.0, "120000", " 120000 ", "1.2e5"):
             with self.subTest(value=value):
