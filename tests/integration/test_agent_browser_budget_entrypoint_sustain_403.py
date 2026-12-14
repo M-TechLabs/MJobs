@@ -110,7 +110,7 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
         self.store.engine.dispose()
         self.temp.cleanup()
 
-    def _operation(self, *, expected_count=2, expected_tail=40302):
+    def _operation(self, *, expected_count=2, expected_tail=40302, search_profile_id=None):
         request = {
             "profile_id": "fixture",
             "source_id": self.source_id,
@@ -122,6 +122,8 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
                 "required_item_fields": ["id", "position", "company"],
             },
         }
+        if search_profile_id is not None:
+            request["search_profile_id"] = search_profile_id
         with TestClient(create_app(
                 self.store, "http://127.0.0.1:1", self.root,
                 operation_mode="FIXTURE", source_registry=self.registry)) as client:
@@ -229,6 +231,104 @@ class AgentBrowserBudgetEntrypointSustain403Tests(unittest.TestCase):
         progress = self._progress_row(operation_id)
         self.assertNotIn("collection_budget", progress)
         self.assertNotIn("PRIVATE_FORGED_CATEGORY_SENTINEL", repr(progress))
+
+    def test_progress_suppresses_validation_and_stop_reason_conflicts(self):
+        operation_id = self._operation()
+        self.assertEqual(self._execute(operation_id)["status"], "COMPLETED")
+        with self.store.engine.connect() as connection:
+            terminal = dict(connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == operation_id,
+                m.audit.c.action == "OPERATION_ATTEMPT_FINISHED",
+            )).mappings().one())
+
+        original = terminal["payload"]["collection_budget"]
+        contradictory_success = {
+            **original,
+            "stop_reason": "SUCCESS_ARTIFACT_VERIFIED",
+            "collection_result": {
+                "code": "COUNT_UNKNOWN", "observed_count": None, "tail_matches": None,
+            },
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(m.audit.c.id == terminal["id"]).values(
+                payload={**terminal["payload"], "collection_budget": contradictory_success},
+            ))
+        progress = self._progress_row(operation_id)
+        self.assertIsNotNone(progress, "completed current operation must remain in profile progress")
+        self.assertNotIn("collection_budget", progress)
+
+        contradictory_success_without_result = {
+            **original,
+            "stop_reason": "SUCCESS_ARTIFACT_VERIFIED",
+            "collection_result": None,
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(m.audit.c.id == terminal["id"]).values(
+                payload={**terminal["payload"],
+                         "collection_budget": contradictory_success_without_result},
+            ))
+        progress = self._progress_row(operation_id)
+        self.assertIsNotNone(progress, "completed current operation must remain in profile progress")
+        self.assertNotIn("collection_budget", progress)
+
+        mismatched_failure = {
+            **original,
+            "stop_reason": "COUNT_MISMATCH",
+            "collection_result": {
+                "code": "TAIL_MISMATCH", "observed_count": 2, "tail_matches": False,
+            },
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(m.audit.c.id == terminal["id"]).values(
+                payload={**terminal["payload"], "collection_budget": mismatched_failure},
+            ))
+        self.assertNotIn("collection_budget", self._progress_row(operation_id))
+
+        # Keep the valid OUTPUT_VALID/zero receipt shape projectable; a declared
+        # expected-empty inventory may be a successful result.
+        valid_zero = {
+            **original,
+            "collection_result": {
+                "code": "OUTPUT_VALID", "observed_count": 0, "tail_matches": None,
+            },
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(m.audit.c.id == terminal["id"]).values(
+                payload={**terminal["payload"], "collection_budget": valid_zero},
+            ))
+        self.assertEqual(self._progress_row(operation_id)["collection_budget"]["collection_result"], {
+            "code": "OUTPUT_VALID", "observed_count": 0, "tail_matches": None,
+        })
+
+    def test_progress_preserves_valid_collection_when_later_operation_times_out(self):
+        from services.discovery.search_profiles import save_search_profile
+        from workers.operations import OperationTimedOut
+
+        search_profile_id = "budget-validation-timeout-search"
+        save_search_profile(self.store, {
+            "id": search_profile_id,
+            "profile_id": "fixture",
+            "name": "Budget validation timeout search",
+            "source_ids": [self.source_id],
+        })
+        operation_id = self._operation(search_profile_id=search_profile_id)
+
+        with patch("workers.tasks.recalculate",
+                   side_effect=OperationTimedOut("fixture timeout after collection")):
+            result = self._execute(operation_id)
+
+        self.assertEqual(result["status"], "DEAD_LETTERED", result)
+        operation, terminal, _jobs = self._saved(operation_id)
+        self.assertEqual(operation["state"], "DEAD_LETTERED")
+        self.assertEqual(terminal["payload"]["collection_budget"]["stop_reason"],
+                         "OPERATION_TIMEOUT")
+        self.assertEqual(terminal["payload"]["collection_budget"]["collection_result"], {
+            "code": "OUTPUT_VALID", "observed_count": 2, "tail_matches": True,
+        })
+        self.assertEqual(
+            self._progress_row(operation_id)["collection_budget"]["collection_result"],
+            {"code": "OUTPUT_VALID", "observed_count": 2, "tail_matches": True},
+        )
 
     def test_explicit_count_and_tail_anchor_an_incomplete_batch(self):
         self.state.update(complete_inventory=False)

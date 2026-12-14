@@ -40,6 +40,9 @@ _STOP_REASONS = {
     "SOURCE_ROUTE_IDENTITY_CONFLICT",
 }
 _VALIDATION_CODES = {"OUTPUT_VALID", "OUTPUT_EMPTY", "COUNT_MISMATCH", "COUNT_UNKNOWN", "TAIL_MISMATCH", "STRUCTURE_INVALID"}
+_NONPASSING_VALIDATION_CODES = {
+    "OUTPUT_EMPTY", "COUNT_MISMATCH", "COUNT_UNKNOWN", "TAIL_MISMATCH", "STRUCTURE_INVALID",
+}
 
 
 _MAX_COLLECTION_MS = 660_000  # 600s operation limit plus bounded finalization allowance.
@@ -133,8 +136,19 @@ def _safe_budget_receipt(event, *, operation, dialect_name):
                 or (code == "COUNT_UNKNOWN" and observed is not None) \
                 or (code == "OUTPUT_EMPTY" and observed != 0):
             return None
+        # The producer records a validation failure's code as its stop reason.
+        # A successful-validation marker cannot accompany a known nonpassing
+        # result, even when every individual field is otherwise well-formed.
+        if ((code in _NONPASSING_VALIDATION_CODES or stop_reason in _NONPASSING_VALIDATION_CODES)
+                and stop_reason != code) \
+                or (stop_reason == "SUCCESS_ARTIFACT_VERIFIED" and code != "OUTPUT_VALID"):
+            return None
         clean_result = {"code": code, "observed_count": observed, "tail_matches": tail}
     elif result_type != "null":
+        return None
+    elif stop_reason == "SUCCESS_ARTIFACT_VERIFIED":
+        # The producer emits this marker only after a concrete OUTPUT_VALID
+        # collection result. A null result is valid for non-success escapes.
         return None
     return {
         "stop_reason": stop_reason,
