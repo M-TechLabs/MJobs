@@ -103,11 +103,13 @@ it('requests one continuation on demand and replaces the visible page', async ()
   await act(async () => { button.click(); button.click(); });
   expect(continuations()).toEqual([cursor]);
   expect((button as HTMLButtonElement).disabled).toBe(true);
-  await settle(page([first, next]));
-  expect(cards().map(card => card.dataset.jobId)).toEqual(['a', 'b']);
-  expect(selection().checked).toBe(true);
-  expect(screen.getByRole('button', { name: 'Previous jobs' })).toBeTruthy();
+  await settle(page([next]));
+  expect(cards().map(card => card.dataset.jobId)).toEqual(['b']);
   expect(screen.queryByRole('button', { name: 'Next jobs' })).toBeNull();
+  await click(screen.getByRole('button', { name: 'Previous jobs' }));
+  expect(continuations()).toEqual([cursor]);
+  expect(cards().map(card => card.dataset.jobId)).toEqual(['a']);
+  expect(selection().checked).toBe(true);
 });
 
 it('retries the failed cursor, preserving selection and the separate detail error', async () => {
