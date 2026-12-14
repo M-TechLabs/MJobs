@@ -1478,6 +1478,15 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-121-ordinary-submit-recovery.json"
           ]
+        },
+        {
+          "issue_number": 125,
+          "requirement_id": "MJ-REQ-124",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "The selected job and profile now retain the first-run tailoring default on. The normal Prepare Application action produces the requested resume and cover letter from approved facts, while an explicit opt-out remains honored. Whole automation defaults and explicit unattended enablement remain partial.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-124-first-run-tailoring-default.json"
+          ]
         }
       ]
     },
