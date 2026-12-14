@@ -41,3 +41,14 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         profile = copy.deepcopy(PROFILE)
         profile["answers"][0]["user_approved"] = False
         self.assertIsNone(_fields(profile, {"mappings": [self.row]}, [self.control]))
+
+    def test_optional_and_repeatable_selects_never_enter_refill_fields(self):
+        for shape in ({"optional": True}, {"repeatable": True}):
+            with self.subTest(shape=shape):
+                self.assertIsNone(_fields(PROFILE, {"mappings": [self.row]},
+                                          [{**self.control, **shape}]))
+
+    def test_conditional_select_inside_optional_section_is_review_only(self):
+        control = {**self.control, "optional": True,
+                   "optional_section_id": "optional-details"}
+        self.assertIsNone(_fields(PROFILE, {"mappings": [self.row]}, [control]))

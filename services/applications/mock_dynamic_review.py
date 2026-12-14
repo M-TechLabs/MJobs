@@ -61,6 +61,7 @@ def _fields(profile, preflight, controls):
         condition = row.get("condition")
         if (control.get("tag") != "select" or control.get("input_type") != "select-one"
                 or control.get("required") is not True or control.get("repeatable") is not False
+                or control.get("optional") is True
                 or row.get("supported") is not True or row.get("sensitivity") != "STANDARD"
                 or row.get("ambiguous") is not False or row.get("type") != "select"
                 or row.get("manual_review_required") is not False
@@ -93,9 +94,23 @@ def observe(store, application_id, preflight, controls):
     profile_id = application["profile_id"]
     application, context, profile = _context(store, profile_id, application_id)
     fields = _fields(profile, preflight, controls)
+    shapes = []
+    if isinstance(controls, list):
+        for control in controls:
+            if not isinstance(control, dict):
+                continue
+            key = control.get("question_id")
+            if not isinstance(key, str) or not _ID.fullmatch(key):
+                continue
+            optional = control.get("optional") is True
+            repeatable = control.get("repeatable") is True
+            if optional or repeatable:
+                shapes.append({"question_id": key,
+                    "kind": "REPEAT" if repeatable else "OPTIONAL",
+                    "group": control.get("repeatable_group") if repeatable else control.get("optional_section_id")})
     payload = {"version": 1, "context": context,
                "metadata_fingerprint": preflight.get("metadata_fingerprint"),
-               "fields": fields, "submission_enabled": False}
+               "fields": fields, "shapes": shapes, "submission_enabled": False}
     with store.engine.begin() as connection:
         store._audit(connection, application_id, ACTION, payload)
     return read(store, profile_id, application_id)
@@ -134,6 +149,7 @@ def preview(store, profile_id, application_id):
     return {"profile_id": profile_id, "application_id": application_id,
             "profile_version": profile["version"], "route_id": application["route_id"],
             "fingerprint": fingerprint, "ready": not blockers, "fields": fields,
+            "observations": observation.get("shapes", []) if isinstance(observation, dict) else [],
             "blockers": blockers, "submission_enabled": False}
 
 
@@ -174,6 +190,9 @@ def observed_controls(page, controls):
               repeatable: Boolean(node.closest('[data-mjobs-repeatable]')),
               repeatable_group: node.closest('[data-mjobs-repeatable]') ?
                 (node.closest('[data-mjobs-repeatable]').getAttribute('data-mjobs-repeatable') || 'group') : null,
+              optional: Boolean(node.closest('[data-mjobs-optional-section]')),
+              optional_section_id: node.closest('[data-mjobs-optional-section]') ?
+                node.closest('[data-mjobs-optional-section]').getAttribute('data-mjobs-optional-section') : null,
               conditional: Boolean(node.closest('[data-mjobs-conditional]') || node.hasAttribute('data-mjobs-dynamic-field'))},
             visible: node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden' &&
               getComputedStyle(node).display !== 'none' && !node.disabled,
