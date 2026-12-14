@@ -861,6 +861,7 @@ class SearchProfileInput(BaseModel):
     enabled: bool = True
     job_filters: dict[str, object] | None = None
     scheduler: dict[str, object] | None = None
+    campaign_configuration: dict[str, object] | None = None
     include_titles: list[str] = Field(default_factory=list, max_length=100)
     exclude_titles: list[str] = Field(default_factory=list, max_length=100)
     required_keywords: list[str] = Field(default_factory=list, max_length=100)

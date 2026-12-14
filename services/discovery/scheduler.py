@@ -341,6 +341,41 @@ def schedule_due_search_profiles(store, at=None):
                                     "search_profile_id": search_profile["id"],
                                     "reason": "OUTSIDE_SCHEDULE_WINDOW"})
                     continue
+                if "campaign_configuration" in (search_profile.get("criteria") or {}):
+                    from services.discovery.campaign_configuration import (
+                        effective_campaign_actions,
+                        validate_campaign_configuration,
+                    )
+                    criteria = search_profile.get("criteria")
+                    configuration = criteria.get("campaign_configuration") if isinstance(criteria, dict) else None
+                    try:
+                        if not isinstance(criteria, dict):
+                            raise ValueError("Campaign criteria are invalid")
+                        effective_criteria = dict(criteria)
+                        effective_criteria.pop("campaign_configuration", None)
+                        validate_campaign_configuration(
+                            configuration, criteria=effective_criteria,
+                            source_ids=search_profile.get("source_ids"),
+                        )
+                    except (TypeError, ValueError):
+                        skipped.append({"source_id": source_id,
+                                        "search_profile_id": search_profile["id"],
+                                        "reason": "CAMPAIGN_CONFIGURATION_INVALID"})
+                        continue
+                    # The global saved-search scheduler admits DISCOVER only;
+                    # the saved rule/window and source checks above remain gates.
+                    actions = effective_campaign_actions(
+                        configuration,
+                        criteria=criteria,
+                        source_ids=search_profile["source_ids"],
+                        global_allowed_actions=("DISCOVER",),
+                        scheduler_enabled=rule.enabled,
+                    )
+                    if "DISCOVER" not in actions:
+                        skipped.append({"source_id": source_id,
+                                        "search_profile_id": search_profile["id"],
+                                        "reason": "CAMPAIGN_AUTOMATION_DISABLED"})
+                        continue
                 candidates.append((due_at, search_profile["id"], source_id, search_profile))
 
         # Preserve source poll_interval as a lower bound and avoid overlapping
@@ -360,6 +395,14 @@ def schedule_due_search_profiles(store, at=None):
                 "scheduled_for": scheduled_for,
                 "scheduler": "saved-search-v1",
             }
+            if "campaign_configuration" in (search_profile.get("criteria") or {}):
+                params["campaign_snapshot"] = {
+                    "id": search_profile["id"],
+                    "name": search_profile["name"],
+                    "criteria": search_profile["criteria"],
+                    "source_ids": search_profile["source_ids"],
+                    "updated_at": search_profile["updated_at"],
+                }
             operation_id = enqueue_operation(
                 store, "DISCOVER", search_profile["profile_id"], params,
                 connection=connection,

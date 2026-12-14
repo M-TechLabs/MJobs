@@ -1,0 +1,104 @@
+{
+  "requirement_id": "MJ-REF-048",
+  "github_issue": 459,
+  "status": "PARTIAL",
+  "scope": "The mounted Sources editor saves and versions named search configuration. A guarded fixture verifies create, edit, reload, pause and resume, and a single queued discovery run bound to the exact configuration snapshot. The configured scheduler action is intersected with the global discovery gate. Runtime enforcement of campaign limits and document policy is pending.",
+  "tested": {
+    "protected_base": "3f8c18a6c9f044c655e03514bf51cd48b656a524",
+    "commit": "752047970c57445e9ee73336cc38f62885fefc4f",
+    "tree": "bbcabc004650dda20d188806b08d4cc8a799d628",
+    "web_tree": "c1ba44b3123e8a96e2132d43b075d34de41dec00",
+    "source_sha256": {
+      "apps/api/main.py": "2DCF88D432C9AF6279E86F6AA843DBBF28FD3BED973BF10B3E46A5164F859250",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "apps/web/src/campaign-configuration-editor.test.tsx": "5FA03A13EC5AA387DCC26809A1C19EEA33604B5DF7EF55D11CE53A445F4EACD4",
+      "apps/web/src/campaign-configuration-editor.tsx": "ED3D5B5E1FF6DA5868D45CE7CFB058DFC6077262D03F3885E4719EC1397425C4",
+      "apps/web/src/main.tsx": "E2590D7AECFF038A652D1C61E407E742E971C28EDE1F5876D111A1C3150A3E79",
+      "services/discovery/campaign_configuration.py": "4CAEF485DACD889F74499C861D9E763143394D0599AEC7E35281F762682AD594",
+      "services/discovery/scheduler.py": "C6503A710CCF7B79856BE25E5D48703A5C8BCEC812BC5FD7D2A68EB4F8CBE62A",
+      "services/discovery/search_history.py": "9E3B128CF65B1361C7D1C361E82D59F4341A5D78B9F4A73570BE0ABCA054FFEF",
+      "services/discovery/search_profiles.py": "62A8CB2B0EC3F09D6F20565D7D46EEC040FB7DDB93A7F0F53A39089A15913084",
+      "tests/browser/test_campaign_configuration_connected.py": "3CEF6EB308E258249B0820DE884B079A8A4B2266519027ED49E5B4447F60C1BA",
+      "tests/integration/test_campaign_configuration_snapshot.py": "5BBAE86A5F44F3F7BA644337F8F2BEAD49C5ACB613145A05A6F14D5CE2E4E9E1",
+      "tests/integration/test_campaign_discovery_lineage.py": "6D4B50575C14AF89C61B7B9A2B1245100A11FEC4D0A2B559C81020C656ABD094",
+      "tests/unit/test_campaign_configuration.py": "35677850820B595912BC027604FACD5F6B66A1D3DC480DF467ACA67604C50CC2",
+      "workers/tasks.py": "2938B34A79BB183B5DAABF71A2511AA8CE4D357A0C6E9DFE7C4F33AA51B1E96C"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Named configuration persistence, exact revision snapshot and fixture queue linkage"
+    },
+    {
+      "status": "PASS",
+      "scope": "Pause/resume, duplicate tick suppression, stale or malformed configured snapshots refused before collection"
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Automation remains subject to global policy and external submit disabled. Campaign limits and document policy are retained configuration pending supported executor consumers."
+    }
+  ],
+  "receipt": {
+    "start_utc": "2026-12-14T14:04:54.5860497Z",
+    "cleanup_utc": "2026-12-14T14:05:35.7225421Z",
+    "mean_cpu_percent": 18.24,
+    "free_ram_gib": 19.5,
+    "preexisting_conflicting_runners": 0,
+    "remaining_owned_runners": 0,
+    "scoped_python_non_loopback_attempts": 0,
+    "results": [
+      {
+        "name": "campaign-configuration-browser-junit.xml",
+        "sha": "A8758F579F65DDDC4FC9A42833F51BB0EF9CD91EDDF54E1E1151C89D7177A892",
+        "cases": 1,
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "campaign-configuration-junit.xml",
+        "sha": "F8351080B35BA466624366640BA9B27A2600E253B6AB970C228333B71F27F220",
+        "cases": 30,
+        "tests": 53,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "campaign-configuration-web-junit.xml",
+        "sha": "C2DAEF74E18F45C7535381D5FEA5A42B9EAFA852EF41276897DDBC65DEA9B39C",
+        "cases": 5,
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    ],
+    "python_selectors": [
+      "tests/integration/test_campaign_configuration_snapshot.py",
+      "tests/integration/test_campaign_discovery_lineage.py",
+      "tests/unit/test_campaign_configuration.py"
+    ],
+    "component_selector": "src/campaign-configuration-editor.test.tsx",
+    "browser_selector": "tests/browser/test_campaign_configuration_connected.py::CampaignConfigurationConnectedTests::test_saved_search_configuration_create_edit_pause_resume_and_schedule_lineage",
+    "typecheck_exit": 0,
+    "build_exit": 0,
+    "asset_sha256": {
+      "index.html": "A443A9BD069FA84F8474ABFAA10B8D7E7ECF20937E3DD1A949989A8D63C7D4B9",
+      "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "index-b9qqndfG.js": "F7E6621CB8E9A28367CB0CC8BFDA40955B9B73D9284C469FB5DDC8B831EE1705"
+    }
+  },
+  "limits": [
+    "Temporary SQLite and bounded synthetic discovery inputs",
+    "No provider navigation, collection worker invocation in the mounted check, or application submission",
+    "Separate scheduler/worker tests cover configured refusal without production egress",
+    "Dependent requirements and production release remain open"
+  ],
+  "recorded_at_utc": "2026-12-14T14:05:58Z"
+}
