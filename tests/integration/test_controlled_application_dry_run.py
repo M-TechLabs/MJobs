@@ -56,10 +56,11 @@ class ControlledApplicationDryRunTests(unittest.TestCase):
         self.assertEqual(queued.status_code, 202, queued.text)
         return preview, body, queued.json()
 
-    def test_both_providers_review_run_reload_and_replay_without_submission(self):
+    def test_all_providers_review_run_reload_and_replay_without_submission(self):
         for provider, url in (
             ("greenhouse", "https://boards.greenhouse.io/example/jobs/12345"),
             ("lever", "https://jobs.lever.co/example/01234567-89ab-cdef-0123-456789abcdef"),
+            ("workday", "https://acme.wd5.myworkdayjobs.com/en-US/AcmeCareers/job/San-Francisco/Software_Engineer_R12345"),
         ):
             with self.subTest(provider=provider):
                 with self.store.engine.begin() as connection:
@@ -68,11 +69,30 @@ class ControlledApplicationDryRunTests(unittest.TestCase):
                     ).values(provider=provider, url=url))
                 before = self.store.application(self.application_id)
                 preview, body, queued = self.review_and_queue(provider)
+                if provider == "workday":
+                    self.assertEqual(preview["provider"], "workday")
+                    self.assertEqual(
+                        {field["key"]: field["source"] for field in preview["fields"]},
+                        {
+                            "full_name": "CONTACT",
+                            "email": "CONTACT",
+                            "weekend_availability": "VERIFIED_ANSWER",
+                            "resume": "DOCUMENT",
+                            "cover_letter": "DOCUMENT",
+                            "supporting_documents": "DOCUMENT",
+                        },
+                    )
                 result = self.execute(queued["operation_id"])
                 self.assertEqual(result["status"], "COMPLETED", result)
                 receipt = self.client.get(self.path()+"/runs/"+body["request_id"]).json()
                 self.assertEqual(receipt["state"], "COMPLETED", receipt)
                 self.assertEqual(receipt["receipt"]["verification"], "BROWSER_SELECTED_BYTES")
+                if provider == "workday":
+                    self.assertEqual(receipt["receipt"]["pages"], [
+                        {"id": "contact", "control_count": 3, "validation": "PASS"},
+                        {"id": "documents", "control_count": 3, "validation": "PASS"},
+                    ])
+                    self.assertFalse(receipt["receipt"]["submission_enabled"])
                 self.assertFalse(receipt["receipt"]["provider_acceptance_claimed"])
                 self.assertEqual(len(receipt["receipt"]["documents"]), 2)
                 retry = self.client.post(self.path()+"/runs", json=body)
