@@ -93,7 +93,7 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
                 replay = apply_mock(reopened, app_id, fixture, root, submit=True,
                                     request_id=submit_request_id,
                                     fixture_browser_session=submit_session)
-            self.assertEqual(replay["confirmation"], submitted["confirmation"])
+            self.assertEqual(replay, submitted)
             self.assertEqual(httpx.get(fixture + "/ats/receipts/" + app_id).json()["submission_count"], 1)
             submit_attempt_id = attempt_id_for_request(app_id, submit_request_id)
             history = read_attempt_history(reopened, "fixture", app_id)
@@ -109,7 +109,15 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
                              APPLICATION_STEPS)
             self.assertEqual([step.split(":", 1)[1] for step in submit_attempt["steps"]],
                              ["COMPLETED"] * len(APPLICATION_STEPS))
-            self.assertEqual(submit_attempt["confirmation"], submitted["confirmation"])
+            expected_scoped_receipt = {
+                "reference_number": submitted["confirmation"]["reference_number"],
+                "timestamp": submitted["confirmation"]["timestamp"],
+            }
+            self.assertEqual(submit_attempt["confirmation"], expected_scoped_receipt)
+            self.assertNotIn(submitted["confirmation"]["confirmation_url"],
+                             repr(submit_attempt["confirmation"]))
+            self.assertNotIn(submitted["confirmation"]["confirmation_text"],
+                             repr(submit_attempt["confirmation"]))
             reopened_after_submit = Store(url)
             cleanup.callback(reopened_after_submit.engine.dispose)
             persisted_history = read_attempt_history(reopened_after_submit, "fixture", app_id)
@@ -125,7 +133,11 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
                              APPLICATION_STEPS)
             self.assertEqual(persisted_submit["steps"], [f"{step}:COMPLETED" for step in APPLICATION_STEPS])
             self.assertEqual(persisted_submit["state"], "CONFIRMED")
-            self.assertEqual(persisted_submit["confirmation"], submitted["confirmation"])
+            self.assertEqual(persisted_submit["confirmation"], expected_scoped_receipt)
+            self.assertNotIn(submitted["confirmation"]["confirmation_url"],
+                             repr(persisted_submit["confirmation"]))
+            self.assertNotIn(submitted["confirmation"]["confirmation_text"],
+                             repr(persisted_submit["confirmation"]))
             self.assertEqual(httpx.get(fixture + "/ats/receipts/" + app_id).json()["submission_count"], 1)
             app = create_app(reopened_after_submit, fixture, root, "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
             sock = bound_browser_socket()
