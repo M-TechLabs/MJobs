@@ -4,6 +4,7 @@ import { discoveryActivity } from './company-activity';
 import { SourceLinkEvidence, type LinkVerification } from './source-link-evidence';
 import { CompanySourceMonitoring, type Monitoring } from './company-source-monitoring';
 import { SourceQuality, type SourceQualityValue } from './source-quality';
+import { CompanySourceVerify } from './company-source-verify';
 
 export type CompanySourceView = {
   id: string;
@@ -74,6 +75,7 @@ type Props = {
   rows: CompanySourceView[];
   busy: boolean;
   profileSelected: boolean;
+  selectedProfileId?: string | null;
   onSet: (row: CompanySourceView, control: SourceControl, value: boolean) => Promise<void>;
   onMonitor?: (row: CompanySourceView, interval: number) => Promise<void>;
   onRun?: (row: CompanySourceView) => Promise<void>;
@@ -254,7 +256,7 @@ function CompanyContextPanel({row}: {row: CompanySourceView}) {
   </section>;
 }
 
-export function CompanySources({rows, busy, profileSelected, onSet, onMonitor, onRun, onRediscover}: Props) {
+export function CompanySources({rows, busy, profileSelected, selectedProfileId, onSet, onMonitor, onRun, onRediscover}: Props) {
   const rediscoveryRequests = useRef(new Map<string, string>());
   return <section className="panel company-sources" aria-labelledby="company-sources-heading">
     <div className="toolbar">
@@ -360,7 +362,10 @@ export function CompanySources({rows, busy, profileSelected, onSet, onMonitor, o
                   }}>Rediscover</button>
                 : label === 'Rediscover' && row.monitoring?.rediscovery_active === true
                   ? <span key={label} role="status">{row.monitoring.rediscovery_operation_state === 'RUNNING' ? 'Rediscovery running' : 'Rediscovery queued'}</span>
-              : <button key={label} type="button" disabled title="Not implemented for this company-source view">{label} &#8212; unavailable</button>)}
+              : label === 'Verify'
+                ? <CompanySourceVerify key={`${selectedProfileId || ''}:${row.id}:${row.source_version || ''}:${row.monitoring?.revision || 0}`}
+                    source={row} selectedProfileId={selectedProfileId || null} busy={busy} />
+                : <button key={label} type="button" disabled title="Not implemented for this company-source view">{label} &#8212; unavailable</button>)}
         </div>
       </article>;
     })}

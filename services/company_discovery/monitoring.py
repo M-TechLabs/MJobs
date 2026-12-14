@@ -489,6 +489,299 @@ def queue_rediscovery(store, source_id, profile_id, expected_source_version,
         return response
 
 
+_VERIFY_STATUSES = frozenset({'IDLE', 'SCHEDULED', 'HEALTHY', 'FAILED', 'BLOCKED', 'REDISCOVERY_REQUIRED'})
+_VERIFY_RESULTS = frozenset({'ENDPOINT_AVAILABLE', 'ENDPOINT_CHANGED', 'ENDPOINT_UNAVAILABLE'})
+_VERIFY_ERRORS = frozenset({'SOURCE_CHANGED', 'ENDPOINT_UNAVAILABLE'})
+_VERIFY_OPERATION_STATES = frozenset({
+    'QUEUED', 'RUNNING', 'COMPLETED', 'CANCELLED', 'FAILED', 'BLOCKED', 'DEAD_LETTERED'})
+
+
+def _verification_fingerprint(source_id, profile_id, request_id, source_hash, revision,
+                              prior_operation_id, prior_status, prior_operation_state,
+                              prior_operation_attempt_count):
+    return _proposal_digest({'source_id': source_id, 'profile_id': profile_id,
+        'request_id': request_id, 'source_version': source_hash, 'monitoring_revision': revision,
+        'prior_operation_id': prior_operation_id, 'prior_status': prior_status,
+        'prior_operation_state': prior_operation_state,
+        'prior_operation_attempt_count': prior_operation_attempt_count})
+
+
+def _find_verify_admission(connection, source_id, operation_id):
+    return connection.execute(select(m.audit).where(
+        m.audit.c.entity_id == source_id,
+        m.audit.c.action == 'COMPANY_SOURCE_VERIFY_REQUEST',
+        m.audit.c.payload['operation_id'].as_string() == operation_id).limit(1)).mappings().one_or_none()
+
+
+def _validate_verify_admission(row, source_id, operation_id):
+    if row is None:
+        raise ValueError('MONITOR_VERIFY_ADMISSION_MISSING')
+    payload = row['payload']
+    keys = {'version', 'company_source_id', 'operation_id', 'profile_id', 'request_id',
+            'source_version', 'monitoring_revision', 'fingerprint', 'prior_operation_id',
+            'prior_status', 'prior_operation_state', 'prior_operation_attempt_count', 'response'}
+    if (not isinstance(payload, dict) or set(payload) != keys or type(payload.get('version')) is not int
+            or payload.get('version') != 1 or payload.get('company_source_id') != source_id
+            or payload.get('operation_id') != operation_id or not isinstance(payload.get('profile_id'), str)
+            or not payload['profile_id'].strip() or len(payload['profile_id']) > 128
+            or not isinstance(payload.get('request_id'), str)
+            or not 1 <= len(payload['request_id']) <= 128
+            or not isinstance(payload.get('source_version'), str) or len(payload['source_version']) != 64
+            or any(ch not in '0123456789abcdef' for ch in payload['source_version'])
+            or type(payload.get('monitoring_revision')) is not int or payload['monitoring_revision'] < 1
+            or not isinstance(payload.get('fingerprint'), str)
+            or (payload.get('prior_operation_id') is not None
+                and not isinstance(payload['prior_operation_id'], str))
+            or (payload.get('prior_operation_state') is not None
+                and (not isinstance(payload['prior_operation_state'], str)
+                     or payload['prior_operation_state'] not in {
+                        'COMPLETED', 'CANCELLED', 'FAILED', 'BLOCKED', 'DEAD_LETTERED'}))
+            or (payload.get('prior_operation_attempt_count') is not None
+                and (type(payload['prior_operation_attempt_count']) is not int
+                     or payload['prior_operation_attempt_count'] < 0))
+            or not isinstance(payload.get('prior_status'), str)
+            or payload['prior_status'] not in _VERIFY_STATUSES
+            or ((payload['prior_operation_id'] is None)
+                != (payload['prior_operation_state'] is None or payload['prior_operation_attempt_count'] is None))
+            or row['id'] != identity('company-source-verify-request-v1', source_id,
+                payload['profile_id'], payload['request_id'])
+            or payload['fingerprint'] != _verification_fingerprint(source_id, payload['profile_id'],
+                payload['request_id'], payload['source_version'], payload['monitoring_revision'],
+                payload['prior_operation_id'], payload['prior_status'],
+                payload['prior_operation_state'], payload['prior_operation_attempt_count'])
+            or payload.get('response') != {'source_id': source_id, 'operation_id': operation_id,
+                'status': 'QUEUED', 'request_id': payload['request_id']}):
+        raise ValueError('MONITOR_VERIFY_ADMISSION_INVALID')
+    return dict(payload)
+
+
+def _validated_verify_authority(connection, operation):
+    spec = _verification_spec(operation)
+    row = _find_verify_admission(connection, operation.get('entity_id'), operation.get('id'))
+    admission = _validate_verify_admission(row, operation.get('entity_id'), operation.get('id'))
+    if any(spec.get(key) != admission.get(key) for key in (
+            'profile_id', 'request_id', 'source_version', 'monitoring_revision', 'fingerprint',
+            'prior_operation_id', 'prior_status', 'prior_operation_state',
+            'prior_operation_attempt_count')):
+        raise ValueError('MONITOR_VERIFY_ADMISSION_MISMATCH')
+    return admission, spec
+
+
+def is_verify_terminal_candidate(connection, operation):
+    if operation.get('kind') != 'COMPANY_SOURCE_REFRESH':
+        return False
+    params = operation.get('params')
+    return (_find_verify_admission(connection, operation.get('entity_id'), operation.get('id')) is not None
+        or isinstance(params, dict) and any(
+            key in params for key in ('execution_mode', 'verification', 'verify_only', 'mode')))
+
+
+def lock_verify_monitor_rows(connection, source_id):
+    """Acquire the Verify terminal lock prefix in source-then-monitor order."""
+    _source(connection, source_id, lock=True)
+    _monitor(connection, source_id, lock=True)
+
+
+def release_verify_monitor_pointer(connection, operation, terminal_state, attempt_count):
+    """Restore only the admission-bound prior pointer; caller holds source/monitor/op locks."""
+    source_id, operation_id = operation.get('entity_id'), operation.get('id')
+    row = _find_verify_admission(connection, source_id, operation_id)
+    if row is None:
+        return False
+    try:
+        admission = _validate_verify_admission(row, source_id, operation_id)
+    except (TypeError, ValueError, KeyError):
+        return False
+    current = connection.execute(select(m.operations).where(
+        m.operations.c.id == operation_id)).mappings().one_or_none()
+    if (current is None or current['kind'] != 'COMPANY_SOURCE_REFRESH'
+            or current['entity_id'] != source_id or current['state'] != terminal_state
+            or current['attempt_count'] != attempt_count):
+        return False
+    receipt_operation = dict(operation)
+    receipt_operation['entity_id'] = source_id
+    receipt_operation['id'] = operation_id
+    receipt_spec = {key: admission[key] for key in (
+        'profile_id', 'request_id', 'source_version', 'monitoring_revision', 'fingerprint',
+        'prior_operation_id', 'prior_status', 'prior_operation_state',
+        'prior_operation_attempt_count')}
+    if _read_verify_receipt(connection, receipt_operation, receipt_spec) is not None:
+        return False
+    monitor = _monitor(connection, source_id)
+    if (monitor is None or monitor['operation_id'] != operation_id
+            or monitor['revision'] != admission['monitoring_revision']
+            or monitor['status'] != admission['prior_status']):
+        return False
+    prior_id = admission['prior_operation_id']
+    if prior_id is not None:
+        prior = connection.execute(select(m.operations.c.kind, m.operations.c.entity_id,
+            m.operations.c.state, m.operations.c.attempt_count).where(
+            m.operations.c.id == prior_id)).mappings().one_or_none()
+        if (prior is None or prior['kind'] != 'COMPANY_SOURCE_REFRESH'
+                or prior['entity_id'] != source_id
+                or prior['state'] != admission['prior_operation_state']
+                or prior['attempt_count'] != admission['prior_operation_attempt_count']):
+            return False
+    changed = connection.execute(update(m.company_source_monitoring).where(
+        m.company_source_monitoring.c.source_id == source_id,
+        m.company_source_monitoring.c.operation_id == operation_id,
+        m.company_source_monitoring.c.revision == admission['monitoring_revision'],
+        m.company_source_monitoring.c.status == admission['prior_status']).values(
+            operation_id=prior_id, updated_at=now()))
+    return changed.rowcount == 1
+
+
+def _verification_spec(operation):
+    """Validate and return the strictly typed persisted Verify intent."""
+    params = operation.get('params')
+    if not isinstance(params, dict) or 'verification' not in params:
+        raise ValueError('MONITOR_VERIFY_INTENT_INVALID')
+    spec = params.get('verification')
+    keys = {'version', 'profile_id', 'request_id', 'source_version', 'monitoring_revision',
+            'fingerprint', 'prior_operation_id', 'prior_status', 'prior_operation_state',
+            'prior_operation_attempt_count'}
+    if (not isinstance(spec, dict) or set(spec) != keys or type(spec.get('version')) is not int
+            or spec.get('version') != 1 or not isinstance(spec.get('profile_id'), str)
+            or not spec['profile_id'] or not isinstance(spec.get('request_id'), str)
+            or not 1 <= len(spec['request_id']) <= 128
+            or not isinstance(spec.get('source_version'), str) or len(spec['source_version']) != 64
+            or any(ch not in '0123456789abcdef' for ch in spec['source_version'])
+            or type(spec.get('monitoring_revision')) is not int or spec['monitoring_revision'] < 1
+            or not isinstance(spec.get('fingerprint'), str)
+            or not isinstance(spec.get('prior_status'), str)
+            or (spec.get('prior_operation_id') is not None and not isinstance(spec['prior_operation_id'], str))
+            or (spec.get('prior_operation_state') is not None
+                and (not isinstance(spec['prior_operation_state'], str)
+                     or spec['prior_operation_state'] not in {
+                        'COMPLETED', 'CANCELLED', 'FAILED', 'BLOCKED', 'DEAD_LETTERED'}))
+            or (spec.get('prior_operation_attempt_count') is not None
+                and (type(spec['prior_operation_attempt_count']) is not int
+                     or spec['prior_operation_attempt_count'] < 0))
+            or ((spec['prior_operation_id'] is None)
+                != (spec['prior_operation_state'] is None or spec['prior_operation_attempt_count'] is None))
+            or params.get('execution_mode') != 'VERIFY'
+            or params.get('source_id') != operation.get('entity_id')
+            or params.get('monitoring_revision') != spec['monitoring_revision']
+            or params.get('manual') is not True or params.get('profile_ids') != [spec['profile_id']]
+            or spec['prior_status'] not in _VERIFY_STATUSES
+            or spec['fingerprint'] != _verification_fingerprint(operation.get('entity_id'),
+                spec['profile_id'], spec['request_id'], spec['source_version'], spec['monitoring_revision'],
+                spec['prior_operation_id'], spec['prior_status'], spec['prior_operation_state'],
+                spec['prior_operation_attempt_count'])
+            or identity('COMPANY_SOURCE_REFRESH', operation.get('entity_id'), params) != operation.get('id')):
+        raise ValueError('MONITOR_VERIFY_INTENT_INVALID')
+    return spec
+
+
+def queue_verify(store, source_id, profile_id, expected_source_version, monitoring_revision, request_id):
+    """Queue one idempotent, profile-bound verification without granting import authority."""
+    if (not isinstance(expected_source_version, str) or len(expected_source_version) != 64
+            or any(ch not in '0123456789abcdef' for ch in expected_source_version)
+            or type(monitoring_revision) is not int or monitoring_revision < 1):
+        raise ValueError('MONITOR_VERIFY_VERSION_INVALID')
+    if (not isinstance(request_id, str) or not 1 <= len(request_id) <= 128
+            or request_id != request_id.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in request_id)):
+        raise ValueError('MONITOR_VERIFY_REQUEST_INVALID')
+    if (not isinstance(profile_id, str) or not profile_id.strip() or len(profile_id) > 128):
+        raise ValueError('MONITOR_PROFILE_REQUIRED')
+    receipt_id = identity('company-source-verify-request-v1', source_id, profile_id, request_id)
+    with store.engine.begin() as c:
+        _begin(c)
+        _personal(c)
+        source = _source(c, source_id, lock=True)
+        monitor = _monitor(c, source_id, lock=True)
+        old_receipt = c.execute(select(m.audit).where(m.audit.c.id == receipt_id,
+            m.audit.c.action == 'COMPANY_SOURCE_VERIFY_REQUEST')).mappings().one_or_none()
+        if old_receipt is not None:
+            raw_payload = old_receipt['payload']
+            if not isinstance(raw_payload, dict) or not isinstance(raw_payload.get('operation_id'), str):
+                raise ValueError('MONITOR_VERIFY_REQUEST_CONFLICT')
+            payload = _validate_verify_admission(old_receipt, source_id, raw_payload['operation_id'])
+            expected_payload = {'company_source_id': source_id, 'profile_id': profile_id,
+                'request_id': request_id, 'source_version': expected_source_version,
+                'monitoring_revision': monitoring_revision}
+            if any(payload.get(key) != value for key, value in expected_payload.items()):
+                raise ValueError('MONITOR_VERIFY_REQUEST_CONFLICT')
+            return dict(old_receipt['payload']['response'])
+        if source_version(source) != expected_source_version:
+            raise ValueError('MONITOR_SOURCE_VERSION_CONFLICT')
+        if type(monitoring_revision) is not int or monitor is None or monitor['revision'] != monitoring_revision:
+            raise ValueError('MONITOR_REVISION_CONFLICT')
+        if c.execute(select(m.profiles.c.id).where(m.profiles.c.id == profile_id)).scalar_one_or_none() is None:
+            raise ValueError('MONITOR_PROFILE_REQUIRED')
+        store.profile(profile_id, connection=c)
+        associated = c.execute(select(m.audit.c.id).where(
+            m.audit.c.entity_id == profile_id,
+            m.audit.c.action.in_(('COMPANY_DISCOVERED', 'COMPANY_SOURCE_ENROLLED')),
+            m.audit.c.payload['company_id'].as_string() == source['company_id']).limit(1)).scalar_one_or_none()
+        if not associated:
+            raise ValueError('MONITOR_VERIFY_SOURCE_OUT_OF_SCOPE')
+        _validate(c, source, monitor)
+        if monitor['status'] in {'BLOCKED', 'REDISCOVERY_REQUIRED'}:
+            raise ValueError('MONITOR_REVIEW_REQUIRED')
+        if _active(c, monitor['operation_id']) or _active(c, monitor['rediscovery_operation_id']):
+            raise ValueError('MONITOR_ACTIVE_OPERATION')
+        pending = c.execute(select(m.audit.c.id).where(
+            m.audit.c.entity_id == source_id,
+            m.audit.c.action == 'COMPANY_SOURCE_MIGRATION_REVIEW',
+            m.audit.c.payload['proposal_state'].as_string() == 'PENDING',
+            m.audit.c.payload['monitoring_revision'].as_integer() == monitoring_revision,
+        ).limit(1)).scalar_one_or_none()
+        if pending:
+            raise ValueError('MONITOR_MIGRATION_REVIEW_PENDING')
+        at = datetime.now(timezone.utc)
+        latest = c.execute(select(m.audit.c.timestamp).where(
+            m.audit.c.entity_id == source_id,
+            m.audit.c.action == 'COMPANY_SOURCE_VERIFY_REQUEST').order_by(
+                m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
+        latest_rediscovery = c.execute(select(m.audit.c.timestamp).where(
+            m.audit.c.entity_id == source_id,
+            m.audit.c.action == 'COMPANY_SOURCE_REDISCOVERY_REQUEST').order_by(
+                m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
+        rediscovery_updated = (c.execute(select(m.operations.c.updated_at).where(
+            m.operations.c.id == monitor['rediscovery_operation_id'])).scalar_one_or_none()
+            if monitor['rediscovery_operation_id'] else None)
+        if ((monitor['last_attempt'] and _instant(monitor['last_attempt']) + timedelta(seconds=300) > at)
+                or (latest and _instant(latest) + timedelta(seconds=300) > at)
+                or (latest_rediscovery and _instant(latest_rediscovery) + timedelta(seconds=300) > at)
+                or (rediscovery_updated and _instant(rediscovery_updated) + timedelta(seconds=300) > at)):
+            raise ValueError('MONITOR_COOLDOWN')
+        prior_operation_id, prior_status = monitor['operation_id'], monitor['status']
+        prior_operation_state = prior_operation_attempt_count = None
+        if prior_operation_id is not None:
+            prior = c.execute(select(m.operations).where(
+                m.operations.c.id == prior_operation_id)).mappings().one_or_none()
+            if (prior is None or prior['kind'] != 'COMPANY_SOURCE_REFRESH'
+                    or prior['entity_id'] != source_id or prior['state'] in ACTIVE):
+                raise ValueError('MONITOR_VERIFY_PRIOR_OPERATION_INVALID')
+            prior_operation_state, prior_operation_attempt_count = prior['state'], prior['attempt_count']
+        fingerprint = _verification_fingerprint(source_id, profile_id, request_id,
+            expected_source_version, monitoring_revision, prior_operation_id, prior_status,
+            prior_operation_state, prior_operation_attempt_count)
+        spec = dict(version=1, profile_id=profile_id, request_id=request_id,
+            source_version=expected_source_version, monitoring_revision=monitoring_revision,
+            fingerprint=fingerprint, prior_operation_id=monitor['operation_id'],
+            prior_status=monitor['status'], prior_operation_state=prior_operation_state,
+            prior_operation_attempt_count=prior_operation_attempt_count)
+        params = dict(source_id=source_id, execution_mode='VERIFY', monitoring_revision=monitoring_revision,
+            profile_ids=[profile_id], manual=True,
+            monitoring_policy=MonitoringPolicy.from_row(monitor).as_dict(), verification=spec)
+        operation_id = enqueue_operation(None, 'COMPANY_SOURCE_REFRESH', source_id, params, connection=c)
+        c.execute(update(m.company_source_monitoring).where(m.company_source_monitoring.c.id == monitor['id'])
+            .values(operation_id=operation_id, updated_at=now()))
+        response = dict(source_id=source_id, operation_id=operation_id, status='QUEUED', request_id=request_id)
+        c.execute(m.audit.insert().values(id=receipt_id, entity_id=source_id,
+            action='COMPANY_SOURCE_VERIFY_REQUEST', payload={'version': 1,
+                'company_source_id': source_id, 'operation_id': operation_id,
+                'profile_id': profile_id, 'request_id': request_id,
+                'source_version': expected_source_version, 'monitoring_revision': monitoring_revision,
+                'fingerprint': fingerprint, 'prior_operation_id': prior_operation_id,
+                'prior_status': prior_status, 'prior_operation_state': prior_operation_state,
+                'prior_operation_attempt_count': prior_operation_attempt_count,
+                'response': response}, timestamp=now()))
+        return response
+
+
 def queue_refresh(store, source_id, profile_id):
     store.profile(profile_id)
     at = datetime.now(timezone.utc)
@@ -576,6 +869,20 @@ def _authorize(connection, operation, rediscovery=False, lock_operation=False):
         raise ValueError('MONITOR_OPERATION_LEASE_EXPIRED')
     if not params.get('manual') and not rediscovery and not set(params['profile_ids']) & set(_profiles(connection)):
         raise ValueError('MONITOR_SEARCH_PAUSED')
+    if any(key in params for key in ('execution_mode', 'verification', 'verify_only', 'mode')):
+        _, spec = _validated_verify_authority(connection, operation)
+        if source_version(source) != spec['source_version']:
+            raise ValueError('MONITOR_SOURCE_VERSION_CONFLICT')
+        store_profile = connection.execute(select(m.profiles.c.id).where(
+            m.profiles.c.id == spec['profile_id'])).scalar_one_or_none()
+        if store_profile is None:
+            raise ValueError('MONITOR_PROFILE_REQUIRED')
+        associated = connection.execute(select(m.audit.c.id).where(
+            m.audit.c.entity_id == spec['profile_id'],
+            m.audit.c.action.in_(('COMPANY_DISCOVERED', 'COMPANY_SOURCE_ENROLLED')),
+            m.audit.c.payload['company_id'].as_string() == source['company_id']).limit(1)).scalar_one_or_none()
+        if not associated:
+            raise ValueError('MONITOR_VERIFY_SOURCE_OUT_OF_SCOPE')
     return source, monitor
 
 
@@ -614,9 +921,20 @@ def reserve_request(store, operation, delay, deadline, local_wait=0.):
     """
     with store.engine.begin() as c:
         _begin(c)
-        _source(c, operation['entity_id'], lock=True)
-        _monitor(c, operation['entity_id'], lock=True)
-        _, monitor = _authorize(c, operation, lock_operation=True)
+        params = operation.get('params') or {}
+        if any(key in params for key in ('execution_mode', 'verification', 'verify_only', 'mode')):
+            source = _source(c, operation['entity_id'])
+            host = urlsplit(source['career_url'] or '').hostname
+            if host:
+                from services.company_discovery.domains import lock_domain_evidence
+                lock_domain_evidence(c, host)
+            _source(c, operation['entity_id'], lock=True)
+            _monitor(c, operation['entity_id'], lock=True)
+            _, monitor = _authorize(c, operation, lock_operation=True)
+        else:
+            _source(c, operation['entity_id'], lock=True)
+            _monitor(c, operation['entity_id'], lock=True)
+            _, monitor = _authorize(c, operation, lock_operation=True)
         policy = MonitoringPolicy.from_row(monitor)
         if operation['params'].get('monitoring_policy', policy.as_dict()) != policy.as_dict():
             raise PublicFetchError('MONITOR_POLICY_CHANGED')
@@ -632,8 +950,217 @@ def reserve_request(store, operation, delay, deadline, local_wait=0.):
         return wait
 
 
+def _verify_marker(operation):
+    params = operation.get('params')
+    return isinstance(params, dict) and any(
+        key in params for key in ('execution_mode', 'verification', 'verify_only', 'mode'))
+
+
+def _verify_result_id(source_id, profile_id, request_id):
+    return identity('company-source-verify-result-v1', source_id, profile_id, request_id)
+
+
+def _read_verify_receipt(connection, operation, spec):
+    row = connection.execute(select(m.audit).where(
+        m.audit.c.id == _verify_result_id(operation['entity_id'], spec['profile_id'], spec['request_id']),
+        m.audit.c.entity_id == operation['entity_id'],
+        m.audit.c.action == 'COMPANY_SOURCE_VERIFIED')).mappings().one_or_none()
+    if row is None:
+        return None
+    payload = row['payload']
+    keys = {'version', 'company_source_id', 'operation_id', 'profile_id', 'request_id',
+            'source_version', 'monitoring_revision', 'fingerprint', 'prior_operation_id',
+            'prior_status', 'prior_operation_state', 'prior_operation_attempt_count',
+            'result', 'error_code'}
+    expected = {'version': 1, 'company_source_id': operation['entity_id'],
+        'operation_id': operation['id'], 'profile_id': spec['profile_id'],
+        'request_id': spec['request_id'], 'source_version': spec['source_version'],
+        'monitoring_revision': spec['monitoring_revision'], 'fingerprint': spec['fingerprint'],
+        'prior_operation_id': spec['prior_operation_id'], 'prior_status': spec['prior_status'],
+        'prior_operation_state': spec['prior_operation_state'],
+        'prior_operation_attempt_count': spec['prior_operation_attempt_count']}
+    if (not isinstance(payload, dict) or set(payload) != keys
+            or type(payload.get('version')) is not int
+            or type(payload.get('monitoring_revision')) is not int
+            or (payload.get('prior_operation_attempt_count') is not None
+                and type(payload['prior_operation_attempt_count']) is not int)
+            or any(payload.get(key) != value for key, value in expected.items())
+            or not isinstance(payload.get('result'), str) or payload['result'] not in _VERIFY_RESULTS
+            or not isinstance(payload.get('error_code'), (str, type(None)))
+            or (payload['result'] == 'ENDPOINT_AVAILABLE' and payload.get('error_code') is not None)
+            or (payload['result'] != 'ENDPOINT_AVAILABLE'
+                and payload.get('error_code') not in _VERIFY_ERRORS)):
+        return None
+    return dict(source_id=operation['entity_id'], operation_id=operation['id'],
+        profile_id=spec['profile_id'], request_id=spec['request_id'],
+        status=payload['result'], error_code=payload.get('error_code'))
+
+
+def read_verify_status(store, profile_id, source_id, request_id):
+    """Read one exact durable Verify request and result without scheduling or I/O."""
+    if (not isinstance(profile_id, str) or not profile_id.strip() or len(profile_id) > 128
+            or not isinstance(source_id, str) or not source_id
+            or not isinstance(request_id, str) or not 1 <= len(request_id) <= 128
+            or request_id != request_id.strip()
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in request_id)):
+        raise ValueError('MONITOR_VERIFY_REQUEST_INVALID')
+    request_id_key = identity('company-source-verify-request-v1', source_id, profile_id, request_id)
+    with store.engine.connect() as connection:
+        if (connection.execute(select(m.profiles.c.id).where(
+                m.profiles.c.id == profile_id)).scalar_one_or_none() is None
+                or connection.execute(select(m.company_sources.c.id).where(
+                    m.company_sources.c.id == source_id)).scalar_one_or_none() is None):
+            raise ValueError('MONITOR_VERIFY_REQUEST_NOT_FOUND')
+        admission_row = connection.execute(select(m.audit).where(
+            m.audit.c.id == request_id_key, m.audit.c.entity_id == source_id,
+            m.audit.c.action == 'COMPANY_SOURCE_VERIFY_REQUEST')).mappings().one_or_none()
+        if admission_row is None:
+            raise ValueError('MONITOR_VERIFY_REQUEST_NOT_FOUND')
+        payload = admission_row['payload']
+        if not isinstance(payload, dict) or not isinstance(payload.get('operation_id'), str):
+            raise ValueError('MONITOR_VERIFY_REQUEST_INVALID')
+        operation_id = payload['operation_id']
+        admission = _validate_verify_admission(admission_row, source_id, operation_id)
+        if admission['profile_id'] != profile_id or admission['request_id'] != request_id:
+            raise ValueError('MONITOR_VERIFY_REQUEST_NOT_FOUND')
+        operation_row = connection.execute(select(m.operations).where(
+            m.operations.c.id == operation_id, m.operations.c.kind == 'COMPANY_SOURCE_REFRESH',
+            m.operations.c.entity_id == source_id)).mappings().one_or_none()
+        if operation_row is None:
+            raise ValueError('MONITOR_VERIFY_OPERATION_INVALID')
+        operation = dict(operation_row)
+        try:
+            _, spec = _validated_verify_authority(connection, operation)
+        except (TypeError, KeyError, ValueError):
+            raise ValueError('MONITOR_VERIFY_OPERATION_INVALID') from None
+        if operation['state'] not in _VERIFY_OPERATION_STATES:
+            raise ValueError('MONITOR_VERIFY_OPERATION_INVALID')
+        result_row = connection.execute(select(m.audit.c.id).where(
+            m.audit.c.id == _verify_result_id(source_id, profile_id, request_id),
+            m.audit.c.entity_id == source_id, m.audit.c.action == 'COMPANY_SOURCE_VERIFIED'))\
+            .scalar_one_or_none()
+        result = _read_verify_receipt(connection, operation, spec)
+        if result_row is not None and result is None:
+            raise ValueError('MONITOR_VERIFY_RESULT_INVALID')
+        return dict(profile_id=profile_id, source_id=source_id, request_id=request_id,
+            operation_id=operation_id, operation_status=operation['state'],
+            verification_status=result['status'] if result else None,
+            error_category=result['error_code'] if result else None)
+
+
+def _verify_company_source(store, operation, check):
+    """Verify a saved source in isolation; this branch has no import or health writes."""
+    source_id = operation.get('entity_id')
+    try:
+        with store.engine.connect() as c:
+            admission, spec = _validated_verify_authority(c, operation)
+            saved = _read_verify_receipt(c, operation, spec)
+            if saved is not None:
+                return saved
+
+        def authorized():
+            check()
+            with store.engine.connect() as c:
+                return _authorize(c, operation)
+
+        source, monitor = authorized()
+        if source_version(source) != spec['source_version']:
+            raise PublicFetchError('MONITOR_SOURCE_VERSION_CONFLICT')
+        policy = MonitoringPolicy.from_row(monitor)
+        if operation['params'].get('monitoring_policy') != policy.as_dict():
+            raise PublicFetchError('MONITOR_POLICY_CHANGED')
+        available = False
+        outcome, code = 'ENDPOINT_UNAVAILABLE', None
+        try:
+            with closing(PublicCompanyClient(source['career_url'], check=authorized,
+                    total_timeout=min(90, timeout()-5), policy=policy,
+                    reserve_rate=lambda delay, deadline, wait: reserve_request(
+                        store, operation, delay, deadline, wait))) as client:
+                careers = client.get(source['career_url'])
+                if _url(str(careers.url), 'CAREER_URL') != source['career_url']:
+                    outcome, code = 'ENDPOINT_CHANGED', 'MONITOR_CAREER_URL_CHANGED'
+                elif source['collection_strategy'] == 'PUBLIC_HTML':
+                    feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
+                    detected = detect_ats(str(careers.url), careers.text,
+                        redirect_chain=[str(response.url) for response in getattr(careers, 'history', ())])
+                    media_type = (careers.headers.get('content-type') or '').split(';', 1)[0].strip().casefold()
+                    if feeds or detected.status != 'NO_MATCH' or source['endpoint'] != source['career_url']:
+                        outcome, code = 'ENDPOINT_CHANGED', 'MONITOR_FEED_CHANGED'
+                    elif media_type not in {'text/html', 'application/xhtml+xml'}:
+                        outcome, code = 'ENDPOINT_CHANGED', 'COMPANY_STRUCTURED_HTML_MEDIA_TYPE_INVALID'
+                    else:
+                        with store.engine.connect() as c:
+                            company_name = c.execute(select(m.companies.c.name).where(
+                                m.companies.c.id == source['company_id'])).scalar_one_or_none()
+                        parse_structured_html_jobs(careers.text, str(careers.url), company_name)
+                        available, outcome = True, 'ENDPOINT_AVAILABLE'
+                else:
+                    feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
+                    if not any(_url(feed['url'], 'ENDPOINT') == source['endpoint']
+                               and feed['strategy'] == source['collection_strategy'] for feed in feeds):
+                        outcome, code = 'ENDPOINT_CHANGED', 'MONITOR_FEED_CHANGED'
+                    else:
+                        response = client.get(source['endpoint'])
+                        if _url(str(response.url), 'ENDPOINT') != source['endpoint']:
+                            outcome, code = 'ENDPOINT_CHANGED', 'MONITOR_FEED_CHANGED'
+                        else:
+                            parse_public_job_feed(response.text, source['collection_strategy'])
+                            available, outcome = True, 'ENDPOINT_AVAILABLE'
+        except (OperationCancelled,):
+            raise
+        except Exception as failure:
+            code = getattr(failure, 'code', None)
+            source_changed = isinstance(code, str) and (code in {
+                'MONITOR_FEED_CHANGED', 'MONITOR_CAREER_URL_CHANGED', 'COMPANY_JOB_FEED_INVALID',
+                'COMPANY_JOB_FEED_STRATEGY_INVALID', 'REDIRECT_BLOCKED'}
+                or code.startswith('COMPANY_STRUCTURED_HTML_'))
+            outcome = 'ENDPOINT_CHANGED' if source_changed else 'ENDPOINT_UNAVAILABLE'
+            code = 'SOURCE_CHANGED' if outcome == 'ENDPOINT_CHANGED' else 'ENDPOINT_UNAVAILABLE'
+        if available:
+            code = None
+        check()
+        payload = dict(version=1, company_source_id=source_id, operation_id=operation['id'],
+            profile_id=spec['profile_id'], request_id=spec['request_id'],
+            source_version=spec['source_version'], monitoring_revision=spec['monitoring_revision'],
+            fingerprint=spec['fingerprint'], prior_operation_id=spec['prior_operation_id'],
+            prior_status=spec['prior_status'], prior_operation_state=spec['prior_operation_state'],
+            prior_operation_attempt_count=spec['prior_operation_attempt_count'],
+            result=outcome, error_code=code)
+        response = dict(source_id=source_id, operation_id=operation['id'],
+            profile_id=spec['profile_id'], request_id=spec['request_id'], status=outcome, error_code=code)
+        with store.engine.begin() as c:
+            _begin(c)
+            source = _source(c, source_id, lock=True)
+            current = _monitor(c, source_id, lock=True)
+            _authorize(c, operation, lock_operation=True)
+            if source_version(source) != spec['source_version']:
+                raise PublicFetchError('MONITOR_SOURCE_VERSION_CONFLICT')
+            existing = _read_verify_receipt(c, operation, spec)
+            if existing is not None:
+                return existing
+            c.execute(m.audit.insert().values(id=_verify_result_id(source_id, spec['profile_id'], spec['request_id']),
+                entity_id=source_id, action='COMPANY_SOURCE_VERIFIED', payload=payload, timestamp=now()))
+            restored = c.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.id == current['id'],
+                m.company_source_monitoring.c.operation_id == operation['id'],
+                m.company_source_monitoring.c.revision == spec['monitoring_revision'],
+                m.company_source_monitoring.c.status == spec['prior_status']).values(
+                    operation_id=spec['prior_operation_id'], updated_at=now()))
+            if restored.rowcount != 1:
+                raise PublicFetchError('MONITOR_OPERATION_SUPERSEDED')
+        return response
+    except ValueError as failure:
+        raise PublicFetchError(str(failure) if str(failure).isidentifier() else 'MONITOR_VERIFY_INVALID') from None
+
+
 def refresh_company_source(store, operation, check=None):
     check = check or (lambda: None)
+    if not isinstance(operation.get('params'), dict):
+        raise PublicFetchError('MONITOR_OPERATION_PARAMS_INVALID')
+    with store.engine.connect() as c:
+        admitted = _find_verify_admission(c, operation.get('entity_id'), operation.get('id')) is not None
+    if admitted or _verify_marker(operation):
+        return _verify_company_source(store, operation, check)
     source_id = operation['entity_id']
     params = operation['params']
     source = None

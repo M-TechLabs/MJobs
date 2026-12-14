@@ -721,7 +721,7 @@ function App() {
     try {
       const suffix = id ? `?profile_id=${encodeURIComponent(id)}` : '';
       const dailySubmissionSuffix=includeDailySubmissionCount?`${suffix?'&':'?'}include_daily_submission_count=true`:'';
-      const [p,a,s,o,sp,cs,dr,sc,automation] = await Promise.all([api<{profiles:Profile[]}>('/profiles'),api<{applications:Application[];pending_count:number;daily_submission_count?:number|null}>('/applications'+suffix+dailySubmissionSuffix),api<{sources:Source[]}>('/sources'),api<{operations:Operation[];queue_depth:AutomationQueueDepth}>('/operations'+suffix),id?api<{search_profiles:SearchProfile[]}>('/search-profiles'+suffix):Promise.resolve({search_profiles:[]} as {search_profiles:SearchProfile[]}),api<{company_sources:CompanySourceView[]}>('/company-sources/view'+suffix),api<{requests:DiscoveryRequest[]}>('/company-discovery/requests',id?{headers:{'X-Profile-ID':id}}:undefined),id?api<{candidates:SourceCandidate[]}>('/source-candidates'+suffix):Promise.resolve({candidates:[]} as {candidates:SourceCandidate[]}),api<{external_submission_enabled:boolean;submission_limits:{hourly:number;daily:number;company:number}}>('/settings')]);
+      const [p,a,s,o,sp,cs,dr,sc,automation] = await Promise.all([api<{profiles:Profile[]}>('/profiles'),api<{applications:Application[];pending_count:number;daily_submission_count?:number|null}>('/applications'+suffix+dailySubmissionSuffix),api<{sources:Source[]}>('/sources'),api<{operations:Operation[];queue_depth:AutomationQueueDepth}>('/operations'+suffix),id?api<{search_profiles:SearchProfile[]}>('/search-profiles'+suffix):Promise.resolve({search_profiles:[]} as {search_profiles:SearchProfile[]}),api<{company_sources:CompanySourceView[]}>('/company-sources/view'+suffix),api<{requests:DiscoveryRequest[]}>('/company-discovery/requests'+suffix),id?api<{candidates:SourceCandidate[]}>('/source-candidates'+suffix):Promise.resolve({candidates:[]} as {candidates:SourceCandidate[]}),api<{external_submission_enabled:boolean;submission_limits:{hourly:number;daily:number;company:number}}>('/settings')]);
       setAutomationSettings(automation);
       if(companySequence===companySourcesSequence.current&&id===profileRef.current)setCompanySources(cs.company_sources);
       if(discoveryRequestReadbackIsCurrent(id,profileRef.current,companySequence,companySourcesSequence.current))setDiscoveryRequests(dr.requests);
@@ -2574,7 +2574,7 @@ function App() {
       />}
       {contentTab==='Sources'&&<>
         <div id="sources"><SourceRelationshipGraph profileId={profileId||null}/><SourceHealthDashboard globalSources={sources} companySources={companySources}/></div>
-        <div id="companies"><CompanySources rows={companySources} busy={!!busy} profileSelected={!!profileId}
+        <div id="companies"><CompanySources rows={companySources} busy={!!busy} profileSelected={!!profileId} selectedProfileId={profileId || null}
           onMonitor={(row,interval)=>action('Saving source monitoring',async()=>{
             await api('/company-sources/'+encodeURIComponent(row.id)+'/monitoring',{method:'PUT',body:JSON.stringify({source_version:row.source_version,revision:row.monitoring?.revision||0,poll_interval:interval})});
             setNotice('Monitoring saved. Automatic checks use enabled search profiles covering all sources.');

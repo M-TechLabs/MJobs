@@ -715,8 +715,20 @@ def execute_operation(operation_id, *, registry_module=None,
         with store.engine.begin() as connection:
             if connection.dialect.name == "sqlite":
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
+            verify_terminal_candidate = False
+            if operation['kind'] == 'COMPANY_SOURCE_REFRESH':
+                from services.company_discovery.monitoring import (
+                    is_verify_terminal_candidate, lock_verify_monitor_rows,
+                    release_verify_monitor_pointer,
+                )
+                verify_terminal_candidate = is_verify_terminal_candidate(connection, operation)
+                if verify_terminal_candidate:
+                    lock_verify_monitor_rows(connection, operation['entity_id'])
             current = connection.execute(select(m.operations).where(
                 m.operations.c.id == operation_id).with_for_update()).mappings().one()
+            if verify_terminal_candidate and (current['kind'] != operation['kind']
+                    or current['entity_id'] != operation['entity_id']):
+                return {"operation_id": operation_id, "status": "OWNERSHIP_EXPIRED"}
             if current["state"] != "RUNNING" or current["attempt_count"] != operation["attempt_count"]:
                 return {"operation_id": operation_id, "status": "OWNERSHIP_EXPIRED"}
             if not current["lease_expires_at"] or current["lease_expires_at"] <= now():
@@ -803,6 +815,9 @@ def execute_operation(operation_id, *, registry_module=None,
                 m.operations.c.state == "RUNNING", m.operations.c.attempt_count == operation["attempt_count"]).values(**values))
             if changed.rowcount != 1:
                 return {"operation_id": operation_id, "status": "OWNERSHIP_EXPIRED"}
+            if (verify_terminal_candidate and not result_saved
+                    and state in {"CANCELLED", "FAILED", "BLOCKED", "DEAD_LETTERED"}):
+                release_verify_monitor_pointer(connection, current, state, operation['attempt_count'])
             if operation["kind"] == "RESUME_EXTRACT_QUEUED" and state == "COMPLETED":
                 if durable_resume_result is None:
                     raise RuntimeError("Completed resume extraction has no result")
