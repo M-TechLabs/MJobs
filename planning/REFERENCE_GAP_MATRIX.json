@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-14T09:03:19Z",
+  "generated_at": "2026-12-14T11:41:00Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -385,8 +385,11 @@
       "evidence": []
     },
     "MJ-REF-055": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-055-resume-outcome-analytics.json"
+      ],
+      "note": "Mounted local resume-version attribution and observation analytics verified. MJ-REQ-121 remains partial."
     },
     "MJ-REF-056": {
       "result": "PASS",

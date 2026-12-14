@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T11:41:00Z",
+  "requirement_id": "MJ-REF-055",
+  "issue": 466,
+  "result": "PARTIAL",
+  "scope": "Mounted local resume-version outcome analytics with profile-scoped user-reported observations.",
+  "backend_migration": "20261106ro01",
+  "tested_revision": "1dd60e1927494b44db266b130191305e2f732121",
+  "tested_tree": "b59f8d632a1eb3eccf69e5148f0c304b1097ed01",
+  "web_tree": "568ffa0cc32c9d3e2541a169482757158cae54ab",
+  "protected_replay": "f85829ef079e715eab1e9b19de76d2bec2df2d07",
+  "source_equivalence": "All four scoped Git blobs and the web tree match. Intervening protected changes cover YubHub transport, separate tests and acceptance records.",
+  "runtime": "Windows local Chromium, SQLite and Node 24.21.0",
+  "verification": [
+    {
+      "selectors": [
+        "tests/integration/test_resume_outcome_observations.py"
+      ],
+      "tests": 10,
+      "failures": 0,
+      "skipped": 0,
+      "junit_sha256": "8FC057789A997D2C99CA16771CAEC2C4365A02F83B47C99DFC78FE2564CDD0CF"
+    },
+    {
+      "selectors": [
+        "apps/web/src/resume-outcome-analytics.test.tsx"
+      ],
+      "tests": 3,
+      "failures": 0,
+      "skipped": 0,
+      "junit_sha256": "97156A49D21FDF43182EF6CE330A92FF54AC61B52A3DA5B5D5E1EB7FA34A90AB"
+    },
+    {
+      "selectors": [
+        "tests/browser/test_resume_outcome_analytics_connected.py::ResumeOutcomeAnalyticsBrowserTests::test_user_reported_resume_outcome_is_durable_windowed_and_profile_scoped"
+      ],
+      "tests": 1,
+      "failures": 0,
+      "skipped": 0,
+      "junit_sha256": "F9CB7ED68A5E4F6F2F78E046C397D1C1F46C13F2DF0634971522448776614248"
+    }
+  ],
+  "typecheck": "PASS",
+  "build": "PASS",
+  "assets": {
+    "index.html": "2B86E511EAADF2ACF11CB0DED3310ADBFDBA30F0E7E34359AB1C59578AE8FD13",
+    "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+    "index-CoYJM2Ne.js": "225A98CC77D2DC81C8FECF366996F752A0F40F9AFEE0F10B1115B0CDEA7B01DC"
+  },
+  "criteria": [
+    "A locally prepared immutable resume revision binds to an exact application and timestamped synthetic user observations.",
+    "The mounted Analytics view reports period controls, counts and unknowns with observational wording. SQLite reopen and time-exclusion coverage come from the integration suite.",
+    "Repreparation, exact version attribution, idempotency and profile isolation are verified in local fixtures."
+  ],
+  "prerequisites": {
+    "MJ-REQ-094": "PASS",
+    "MJ-REQ-121": "PARTIAL",
+    "MJ-REQ-201": "PASS",
+    "MJ-REQ-268": "PASS"
+  },
+  "runtime_guard": {
+    "python_non_loopback_attempts": 0,
+    "owned_runtime_remaining": 0
+  },
+  "not_run": [
+    "PostgreSQL retry suite",
+    "Live submissions or outcome verification",
+    "Hosted and release-wide gates"
+  ]
+}

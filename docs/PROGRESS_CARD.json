@@ -11,11 +11,11 @@
   },
   "reference": {
     "pass": 29,
-    "partial": 7,
-    "not_run": 23,
+    "partial": 8,
+    "not_run": 22,
     "total": 59,
     "accepted_percent": 49.2,
-    "as_of": "2026-12-14T09:03:19Z"
+    "as_of": "2026-12-14T11:41:00Z"
   },
   "milestone": "20261214-guarded-synthetic-confirmation",
   "release_readiness": "UNKNOWN"
