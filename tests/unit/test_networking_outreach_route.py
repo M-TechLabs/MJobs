@@ -15,6 +15,10 @@ class Store:
 
     engine = object()
 
+    def job(self, job_id, profile_id):
+        return {"canonical_job_id": job_id, "title": "Engineer", "company_name": "Example Co",
+                "responsibilities": [], "match": {"profile_id": profile_id, "profile_version": "v1"}}
+
 
 class Repository:
     def create_version(self, content):

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, {act} from 'react';
 import {createRoot} from 'react-dom/client';
-import {fireEvent, getByLabelText, getByRole, queryByRole, waitFor} from '@testing-library/dom';
+import {fireEvent, getByLabelText, getByRole, getByText, queryByRole, queryByText, waitFor} from '@testing-library/dom';
 import {describe, expect, it} from 'vitest';
 import {NetworkingOutreachConnected, eligibleFacts} from './networking-outreach-connected';
 import {networkingDraftPath, type NetworkingOutreachDraft} from './networking-outreach';
@@ -14,6 +14,33 @@ const draft: NetworkingOutreachDraft = {
   contact_role_suggestions: ['Recruiter', 'Talent acquisition partner', 'Hiring manager'],
   subject: 'Interest in Engineer at Example Co', body: 'Grounded message', draft_only: true, sent: false,
 };
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return {promise, resolve, reject};
+}
+
+function scopedResponse(url: string) {
+  const profile = url.match(/^\/profiles\/([^/]+)\/networking-outreach-facts$/)?.[1];
+  const history = url.match(/^\/profiles\/([^/]+)\/jobs\/([^/]+)\/networking-outreach-drafts$/);
+  if (profile) return new Response(JSON.stringify({profile_id: profile, facts: [
+    {fact_id: `fact-${profile}`, text: `Verified fact ${profile}`, source: 'reviewed resume'},
+  ]}), {status: 200});
+  if (history) {
+    const [_, profileId, jobId] = history;
+    const rows = profileId === 'profile-a' && jobId === 'job-a' ? [draft] : [];
+    return new Response(JSON.stringify({schema_version: 1, profile_id: profileId, job_id: jobId, drafts: rows}), {status: 200});
+  }
+  return new Response('{}', {status: 404});
+}
+
+async function renderScoped(host: HTMLElement, root: ReturnType<typeof createRoot>, profileId: string, jobId: string, fetcher: typeof fetch) {
+  await act(async () => { root.render(<NetworkingOutreachConnected profileId={profileId} jobId={jobId}
+    jobTitle="Engineer" companyName="Example Co" fetcher={fetcher}/>); });
+  await waitFor(() => expect(getByText(host, `Verified fact ${profileId}`)).toBeTruthy());
+}
 
 describe('networking outreach client', () => {
   it('encodes selected profile/job paths and filters facts to verified approved sources', () => {
@@ -50,6 +77,99 @@ describe('networking outreach client', () => {
     expect(calls.some(call => call.init?.method === 'POST' && /send|email/i.test(call.url))).toBe(false);
     expect(queryByRole(host, 'button', {name: /send|email/i})).toBeNull();
     expect(host.textContent).toContain('No message was sent.');
+    await act(async () => root.unmount()); host.remove();
+  });
+
+  it('ignores a delayed create success after profile scope changes', async () => {
+    const pending = deferred<Response>();
+    let started!: () => void;
+    const postStarted = new Promise<void>(resolve => { started = resolve; });
+    const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') { started(); return pending.promise; }
+      return scopedResponse(url);
+    };
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    await renderScoped(host, root, 'profile-a', 'job-a', fetcher);
+    await act(async () => { fireEvent.click(getByRole(host, 'checkbox')); });
+    await act(async () => { fireEvent.click(getByRole(host, 'button', {name: 'Create networking draft'})); });
+    await postStarted;
+    await renderScoped(host, root, 'profile-b', 'job-a', fetcher);
+    expect(host.textContent).toContain('Verified fact profile-b');
+    await act(async () => {
+      pending.resolve(new Response(JSON.stringify(draft), {status: 201}));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(queryByText(host, draft.subject)).toBeNull();
+    expect(queryByRole(host, 'alert')).toBeNull();
+    await act(async () => root.unmount()); host.remove();
+  });
+
+  it('ignores a delayed create failure after job scope changes', async () => {
+    const pending = deferred<Response>();
+    let started!: () => void;
+    const postStarted = new Promise<void>(resolve => { started = resolve; });
+    const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') { started(); return pending.promise; }
+      return scopedResponse(String(input));
+    };
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    await renderScoped(host, root, 'profile-a', 'job-a', fetcher);
+    await act(async () => { fireEvent.click(getByRole(host, 'checkbox')); });
+    await act(async () => { fireEvent.click(getByRole(host, 'button', {name: 'Create networking draft'})); });
+    await postStarted;
+    await renderScoped(host, root, 'profile-a', 'job-b', fetcher);
+    await act(async () => {
+      pending.reject(new Error('old job create failed'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(queryByRole(host, 'alert')).toBeNull());
+    expect(queryByText(host, draft.subject)).toBeNull();
+    await act(async () => root.unmount()); host.remove();
+  });
+
+  it('ignores a delayed open success after profile scope changes', async () => {
+    const pending = deferred<Response>();
+    const fetcher = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/draft-1')) return pending.promise;
+      return scopedResponse(url);
+    };
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    await renderScoped(host, root, 'profile-a', 'job-a', fetcher);
+    await act(async () => { fireEvent.click(getByRole(host, 'button', {name: 'Version 1'})); });
+    await renderScoped(host, root, 'profile-b', 'job-a', fetcher);
+    await act(async () => {
+      pending.resolve(new Response(JSON.stringify(draft), {status: 200}));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(host.textContent).toContain('Verified fact profile-b'));
+    expect(queryByText(host, draft.subject)).toBeNull();
+    expect(queryByRole(host, 'alert')).toBeNull();
+    await act(async () => root.unmount()); host.remove();
+  });
+
+  it('ignores a delayed open failure after job scope changes', async () => {
+    const pending = deferred<Response>();
+    const fetcher = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/draft-1')) return pending.promise;
+      return scopedResponse(url);
+    };
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    await renderScoped(host, root, 'profile-a', 'job-a', fetcher);
+    await act(async () => { fireEvent.click(getByRole(host, 'button', {name: 'Version 1'})); });
+    await renderScoped(host, root, 'profile-a', 'job-b', fetcher);
+    await act(async () => {
+      pending.reject(new Error('old job read failed'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(queryByRole(host, 'alert')).toBeNull());
+    expect(queryByText(host, draft.subject)).toBeNull();
     await act(async () => root.unmount()); host.remove();
   });
 });

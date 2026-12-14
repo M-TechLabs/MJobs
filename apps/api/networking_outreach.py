@@ -51,7 +51,7 @@ def create_networking_outreach_router(store, repository: NetworkingOutreachRepos
     @router.get("/profiles/{profile_id}/jobs/{job_id}/networking-outreach-drafts")
     def list_drafts(profile_id: str, job_id: str):
         try:
-            drafts = list_networking_outreach_drafts(repository, profile_id, job_id)
+            drafts = list_networking_outreach_drafts(store, repository, profile_id, job_id)
         except NetworkingOutreachError as error:
             raise _error(error) from None
         return {"schema_version": 1, "profile_id": profile_id, "job_id": job_id, "drafts": drafts}
@@ -59,7 +59,7 @@ def create_networking_outreach_router(store, repository: NetworkingOutreachRepos
     @router.get("/profiles/{profile_id}/jobs/{job_id}/networking-outreach-drafts/{draft_id}")
     def get_draft(profile_id: str, job_id: str, draft_id: str):
         try:
-            draft = get_networking_outreach_draft(repository, profile_id, job_id, draft_id)
+            draft = get_networking_outreach_draft(store, repository, profile_id, job_id, draft_id)
         except NetworkingOutreachError as error:
             raise _error(error) from None
         if draft is None:

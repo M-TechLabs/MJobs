@@ -3,6 +3,10 @@ import {withRequestDeadline} from './api';
 import {NetworkingOutreach, networkingDraftPath, validDraft, type NetworkingFactOption, type NetworkingOutreachDraft} from './networking-outreach';
 
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+type NetworkingOutreachState = {
+  scope: string; facts: NetworkingFactOption[]; drafts: NetworkingOutreachDraft[];
+  active: NetworkingOutreachDraft | null; busy: boolean; error: string;
+};
 function eligibleFacts(value: unknown, profileId: string): NetworkingFactOption[] {
   if (!value || typeof value !== 'object' || (value as {profile_id?: unknown}).profile_id !== profileId
       || !Array.isArray((value as {facts?: unknown}).facts)) throw new Error('Invalid verified fact response.');
@@ -27,10 +31,16 @@ function eligibleFacts(value: unknown, profileId: string): NetworkingFactOption[
 export function NetworkingOutreachConnected({profileId, jobId, jobTitle, companyName, fetcher = fetch}: {
   profileId: string; jobId: string; jobTitle: string; companyName: string; fetcher?: Fetcher;
 }) {
-  const [state, setState] = React.useState<{scope: string; facts: NetworkingFactOption[]; drafts: NetworkingOutreachDraft[]; active: NetworkingOutreachDraft | null; busy: boolean; error: string}>({
+  const bindingRef = React.useRef({profileId, jobId});
+  bindingRef.current = {profileId, jobId};
+  const [state, setState] = React.useState<NetworkingOutreachState>({
     scope: '', facts: [], drafts: [], active: null, busy: true, error: '',
   });
   const scope = `${profileId}\0${jobId}`;
+  const isCurrentBinding = () => bindingRef.current.profileId === profileId && bindingRef.current.jobId === jobId;
+  const setBoundState = (update: (previous: NetworkingOutreachState) => NetworkingOutreachState) => {
+    setState(previous => isCurrentBinding() ? update(previous) : previous);
+  };
   const facts = state.scope === scope ? state.facts : [];
   const drafts = state.scope === scope ? state.drafts : [];
   const active = state.scope === scope ? state.active : null;
@@ -60,38 +70,48 @@ export function NetworkingOutreachConnected({profileId, jobId, jobTitle, company
   }, [fetcher, jobId, profileId, scope]);
 
   async function create(factIds: string[]) {
-    setState(previous => ({...previous, scope, busy: true, error: ''}));
+    if (!isCurrentBinding()) return;
+    setBoundState(previous => ({...previous, scope, busy: true, error: ''}));
     try {
       await withRequestDeadline(async request => {
         const path = networkingDraftPath(profileId, jobId);
         const response = await request(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({selected_fact_ids: factIds})});
+        if (!isCurrentBinding()) return;
         const created = await response.json();
+        if (!isCurrentBinding()) return;
         if (!response.ok || !validDraft(created, profileId, jobId)) throw new Error('Networking draft creation failed.');
         const exact = await request(`${path}/${encodeURIComponent(created.draft_id)}`);
+        if (!isCurrentBinding()) return;
         const saved = await exact.json();
+        if (!isCurrentBinding()) return;
         if (!exact.ok || !validDraft(saved, profileId, jobId) || saved.draft_id !== created.draft_id
             || saved.draft_version !== created.draft_version || saved.body !== created.body) throw new Error('Saved networking draft did not match its readback.');
         const historyResponse = await request(path);
+        if (!isCurrentBinding()) return;
         const history = await historyResponse.json();
+        if (!isCurrentBinding()) return;
         if (!historyResponse.ok || history.profile_id !== profileId || history.job_id !== jobId || !Array.isArray(history.drafts)
             || !history.drafts.some((row: unknown) => validDraft(row, profileId, jobId) && row.draft_id === saved.draft_id)) throw new Error('Saved networking draft was missing from version history.');
-        setState(previous => ({...previous, scope, drafts: history.drafts.filter((row: unknown) => validDraft(row, profileId, jobId)), active: saved, busy: false, error: ''}));
+        setBoundState(previous => ({...previous, scope, drafts: history.drafts.filter((row: unknown) => validDraft(row, profileId, jobId)), active: saved, busy: false, error: ''}));
       }, fetcher);
     } catch (failure) {
-      setState(previous => ({...previous, scope, busy: false, error: failure instanceof Error ? failure.message : 'Request failed.'}));
+      setBoundState(previous => ({...previous, scope, busy: false, error: failure instanceof Error ? failure.message : 'Request failed.'}));
     }
   }
 
   async function open(draft: NetworkingOutreachDraft) {
+    if (!isCurrentBinding()) return;
     const path = `${networkingDraftPath(profileId, jobId)}/${encodeURIComponent(draft.draft_id)}`;
     try {
       await withRequestDeadline(async request => {
         const response = await request(path);
+        if (!isCurrentBinding()) return;
         const saved = await response.json();
+        if (!isCurrentBinding()) return;
         if (!response.ok || !validDraft(saved, profileId, jobId) || saved.draft_id !== draft.draft_id) throw new Error('Saved networking draft could not be read.');
-        setState(previous => ({...previous, scope, active: saved, error: ''}));
+        setBoundState(previous => ({...previous, scope, active: saved, error: ''}));
       }, fetcher);
-    } catch (failure) { setState(previous => ({...previous, scope, error: failure instanceof Error ? failure.message : 'Readback failed.'})); }
+    } catch (failure) { setBoundState(previous => ({...previous, scope, error: failure instanceof Error ? failure.message : 'Readback failed.'})); }
   }
 
   return <>

@@ -1,6 +1,7 @@
 from copy import deepcopy
 import unittest
 from unittest.mock import patch
+from sqlalchemy.exc import NoResultFound
 
 from services.career_profile.networking_outreach import (
     NetworkingOutreachError,
@@ -13,15 +14,30 @@ from services.career_profile.networking_outreach import (
 
 class Store:
     engine = object()
+    selection = "current"
 
     def profile(self, profile_id):
-        if profile_id != "profile-1":
+        if profile_id not in {"profile-1", "profile-2"}:
             raise LookupError(profile_id)
         return {"id": profile_id, "version": "profile-v1", "facts": [
             {"fact_id": "fact-1", "text": "Improved systems uptime by 20%.",
              "source": "user-reviewed resume", "verified": True,
              "user_approved": True, "confidence": 95},
         ]}
+
+    def job(self, job_id, profile_id):
+        if self.selection == "missing":
+            raise NoResultFound()
+        version = "old-profile-version" if self.selection == "stale" else "profile-v1"
+        return {
+            "canonical_job_id": job_id, "title": "Platform Engineer", "company_name": "Example Co",
+            "responsibilities": ["Improve service reliability"],
+            "match": {"profile_id": "another-profile" if self.selection == "foreign" else profile_id,
+                      "profile_version": version},
+        } if self.selection != "foreign" else {
+            "canonical_job_id": job_id, "title": "Platform Engineer", "company_name": "Example Co",
+            "responsibilities": [], "match": None,
+        }
 
 
 class Repository:
@@ -98,11 +114,11 @@ class NetworkingOutreachTests(unittest.TestCase):
         second = self.create()
         self.assertEqual((first["draft_version"], second["draft_version"]), (1, 2))
         self.assertEqual([row["draft_id"] for row in list_networking_outreach_drafts(
-            self.repository, "profile-1", "job-1")], ["draft-1", "draft-2"])
+            self.store, self.repository, "profile-1", "job-1")], ["draft-1", "draft-2"])
         self.assertEqual(get_networking_outreach_draft(
-            self.repository, "profile-1", "job-1", first["draft_id"]), first)
+            self.store, self.repository, "profile-1", "job-1", first["draft_id"]), first)
         self.assertIsNone(get_networking_outreach_draft(
-            self.repository, "profile-2", "job-1", first["draft_id"]))
+            self.store, self.repository, "profile-2", "job-1", first["draft_id"]))
         self.assertEqual(first["body"], self.repository.rows[0]["body"])
 
     def test_eligible_fact_list_omits_unapproved_and_duplicate_facts(self):
@@ -116,6 +132,27 @@ class NetworkingOutreachTests(unittest.TestCase):
         with patch.object(self.store, "profile", return_value=profile):
             result = list_networking_outreach_facts(self.store, "profile-1")
         self.assertEqual(result["facts"], [])
+
+    def test_create_refuses_foreign_stale_and_missing_selected_jobs(self):
+        expected = {"foreign": "JOB_NOT_SELECTED", "stale": "STALE_CONTEXT", "missing": "JOB_NOT_FOUND"}
+        for state, code in expected.items():
+            with self.subTest(state=state):
+                self.store.selection = state
+                with self.assertRaises(NetworkingOutreachError) as caught:
+                    create_networking_outreach_draft(
+                        self.store, self.repository, "profile-1", "job-1", ["fact-1"])
+                self.assertEqual(caught.exception.code, code)
+                self.assertEqual(self.repository.rows, [])
+        self.store.selection = "current"
+
+    def test_scoped_reads_refuse_foreign_and_stale_selected_job_context(self):
+        for state, code in (("foreign", "JOB_NOT_SELECTED"), ("stale", "STALE_CONTEXT")):
+            with self.subTest(state=state):
+                self.store.selection = state
+                with self.assertRaises(NetworkingOutreachError) as caught:
+                    list_networking_outreach_drafts(self.store, self.repository, "profile-1", "job-1")
+                self.assertEqual(caught.exception.code, code)
+        self.store.selection = "current"
 
 
 if __name__ == "__main__":

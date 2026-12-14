@@ -3,13 +3,10 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import select
 from sqlalchemy.exc import NoResultFound
 
-from packages.persistence import models as m
 from packages.persistence.store import identity, now
 from services.career_profile.story_bank import _fact_eligible
-from services.normalization.jobs import canonical_job_view
 
 
 MAX_SELECTED_FACTS = 20
@@ -31,6 +28,16 @@ def _fail(code: str, message: str, status_code: int = 422):
     raise NetworkingOutreachError(code, status_code, message)
 
 
+def _profile(store, profile_id: str) -> dict:
+    try:
+        profile = store.profile(profile_id)
+    except (NoResultFound, KeyError, LookupError, TypeError, ValueError):
+        _fail("PROFILE_NOT_FOUND", "Career profile was not found", 404)
+    if not isinstance(profile, dict) or profile.get("id") != profile_id:
+        _fail("PROFILE_NOT_FOUND", "Career profile was not found", 404)
+    return profile
+
+
 def _scrub(text: str) -> str:
     text = _EMAIL_OR_HANDLE.sub(lambda m: "[redacted]" if "@" in m.group(0) else m.group(0), text)
     text = _URL.sub("[redacted]", text)
@@ -38,16 +45,17 @@ def _scrub(text: str) -> str:
     return " ".join(text.split())
 
 
-def _job(store, job_id: str) -> dict:
-    with store.engine.connect() as connection:
-        row = connection.execute(
-            select(m.jobs, m.companies.c.name.label("company"))
-            .join(m.companies, m.jobs.c.company_id == m.companies.c.id)
-            .where(m.jobs.c.id == job_id)
-        ).mappings().one_or_none()
-    if row is None:
-        _fail("JOB_NOT_FOUND", "Job was not found", 404)
-    return canonical_job_view(dict(row))
+def _job(store, profile_id: str, profile_version: str, job_id: str) -> dict:
+    """Load a job only through Store's current profile-match authority check."""
+    try:
+        job = store.job(job_id, profile_id)
+    except (NoResultFound, KeyError, LookupError, TypeError, ValueError):
+        _fail("JOB_NOT_FOUND", "Selected job is unavailable", 404)
+    if not isinstance(job, dict) or not isinstance(job.get("match"), dict):
+        _fail("JOB_NOT_SELECTED", "Select a current job for this profile before continuing", 404)
+    if job["match"].get("profile_version") != profile_version:
+        _fail("STALE_CONTEXT", "The profile changed; reload the selected job before continuing", 409)
+    return job
 
 
 def _job_fingerprint(job: dict) -> str:
@@ -82,10 +90,7 @@ def list_networking_outreach_facts(store, profile_id: str) -> dict:
     """Return only unique verified facts eligible for explicit user selection."""
     if not isinstance(profile_id, str) or not profile_id.strip() or len(profile_id) > 128:
         _fail("INVALID_PROFILE", "A valid profile ID is required")
-    try:
-        profile = store.profile(profile_id)
-    except (NoResultFound, KeyError, LookupError, TypeError, ValueError):
-        _fail("PROFILE_NOT_FOUND", "Career profile was not found", 404)
+    profile = _profile(store, profile_id)
     index: dict[str, list[dict]] = {}
     for fact in profile.get("facts", []) if isinstance(profile.get("facts"), list) else []:
         if isinstance(fact, dict):
@@ -130,12 +135,9 @@ def create_networking_outreach_draft(store, repository, profile_id: str, job_id:
                    for value in selected_fact_ids)
             or len(set(selected_fact_ids)) != len(selected_fact_ids)):
         _fail("INVALID_FACT_SELECTION", "Select one to twenty unique career facts")
-    try:
-        profile = store.profile(profile_id)
-    except (NoResultFound, KeyError, LookupError, TypeError, ValueError):
-        _fail("PROFILE_NOT_FOUND", "Career profile was not found", 404)
+    profile = _profile(store, profile_id)
     facts = _current_facts(profile, selected_fact_ids)
-    job = _job(store, job_id)
+    job = _job(store, profile_id, profile["version"], job_id)
     title = job.get("title")
     company = job.get("company_name")
     if not isinstance(title, str) or not title.strip() or not isinstance(company, str) or not company.strip():
@@ -179,9 +181,13 @@ def create_networking_outreach_draft(store, repository, profile_id: str, job_id:
     return repository.create_version(content)
 
 
-def list_networking_outreach_drafts(repository, profile_id: str, job_id: str) -> list[dict]:
+def list_networking_outreach_drafts(store, repository, profile_id: str, job_id: str) -> list[dict]:
+    profile = _profile(store, profile_id)
+    _job(store, profile_id, profile["version"], job_id)
     return repository.list_versions(profile_id, job_id)
 
 
-def get_networking_outreach_draft(repository, profile_id: str, job_id: str, draft_id: str):
+def get_networking_outreach_draft(store, repository, profile_id: str, job_id: str, draft_id: str):
+    profile = _profile(store, profile_id)
+    _job(store, profile_id, profile["version"], job_id)
     return repository.get_version(profile_id, job_id, draft_id)
