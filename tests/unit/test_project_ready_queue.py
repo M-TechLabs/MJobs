@@ -139,6 +139,28 @@ class ProjectReadyQueueTests(unittest.TestCase):
             classify_task_scope("ctx", "task", "review",
                 "Use mjobs-delivery read only. Own only apps/api/source.py. Do not edit.", "dispatched")
 
+    def test_component_scoped_edit_prohibitions_do_not_turn_writer_read_only(self):
+        for denial in (
+            "Do not edit candidate None test, fixture authority, backend or browser ACL.",
+            "No edits to the fixture authority, backend contract, or browser ACL.",
+        ):
+            with self.subTest(denial=denial):
+                spec = ("Use mjobs-delivery. Stage only fixtures/mock_server.py and "
+                        "tests/browser/test_dynamic_form_134_review.py. Commit the reviewed files. "
+                        + denial)
+                scope = classify_task_scope("ctx", "task", "#134 reviewed fixtures", spec, "dispatched")
+                self.assertEqual(scope["kind"], "path_scoped_nonoverlap")
+                self.assertEqual(scope["owned_paths"], [
+                    "fixtures/mock_server.py", "tests/browser/test_dynamic_form_134_review.py"])
+
+    def test_contract_level_read_only_with_writer_stays_blocked(self):
+        for prefix in ("Use mjobs-delivery read only.", "Do not edit.", "Do not write anywhere.",
+                       "No edits anywhere."):
+            with self.subTest(prefix=prefix):
+                with self.assertRaisesRegex(SourceError, "mixes read-only and write"):
+                    classify_task_scope("ctx", "task", "contradiction",
+                        prefix + " Stage only fixtures/mock_server.py.", "dispatched")
+
     def test_pr_or_prerequisite_numbers_do_not_claim_issue_ownership(self):
         result = classify_task_scope("ctx", "task", "Change PR #389",
                                      "Implement the change after prerequisite PR #389 merges.", "dispatched")

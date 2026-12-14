@@ -513,9 +513,17 @@ def _reviewed_ownership_path(argument: str | None, environment: str | None) -> s
 
 def _is_explicit_read_only(spec: str) -> bool:
     text = spec.casefold()
+    qualified_denial = re.compile(
+        r"(?i)\b(?:do not|don't|must not|never)\s+(?:edit|write|modify|change)\s+"
+        r"(?!(?:any(?:thing|where)?|all|every(?:thing|where)?|the repository|the codebase|"
+        r"code|source|files?)\b)[^.!?;\n]+|"
+        r"\bno edits?\s+(?:to|of)\s+(?!(?:any(?:thing|where)?|all|every(?:thing|where)?|"
+        r"the repository|the codebase|code|source|files?)\b)[^.!?;\n]+")
+    text = qualified_denial.sub(" ", text)
     read_markers = ("mjobs-delivery read only", "read-only analysis", "lightweight read-only",
                     "do not edit", "do not write", "no edits")
-    write_markers = ("own only", "implement ", "commit ", "author ", "before edits")
+    write_markers = ("own only", "stage only", "stage ", "sole writer of", "implement ",
+                     "commit ", "author ", "before edits")
     has_read = any(marker in text for marker in read_markers)
     has_write = any(marker in text for marker in write_markers)
     if has_read and has_write:
