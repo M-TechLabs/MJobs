@@ -1,6 +1,6 @@
 """Synthetic API tests for the isolated daily review inbox route factory."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import unittest
@@ -147,6 +147,153 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(self._application_and_operation_state(), self.before_state)
         self.assertEqual(self.before_state, ([], []))
 
+    def _create_application(self, profile_id, job_id, application_id):
+        profile = self.store.profile(profile_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.applications.insert().values(
+                id=application_id, job_id=job_id,
+                route_id="route-1" if job_id == "job-1" else f"route-{job_id}",
+                profile_id=profile_id, profile_version=profile["version"],
+                state="DRAFT", target="MOCK", fact_ids=[], trace=[],
+                document_version=1, confirmation=None,
+                created_at="2026-12-14T17:00:00+00:00", submitted_at=None,
+            ))
+
+    def _transition_at(self, application_id, state, step, occurred_at):
+        application = self.store.application(application_id)
+        with patch("packages.persistence.store.now", return_value=occurred_at):
+            self.store.transition(application_id, [application["state"]], state, step)
+
+    def _transition_to(self, application_id, state, step, start_at):
+        path = [("QUEUED", "QUEUE"), ("STARTED", "START"),
+                ("FILLING", "NAVIGATE")]
+        if state == "SUBMISSION_UNCONFIRMED":
+            path.extend([("SUBMITTING", "SUBMIT"),
+                         ("SUBMISSION_UNCONFIRMED", step)])
+        else:
+            path.append((state, step))
+        for offset, (next_state, next_step) in enumerate(path):
+            self._transition_at(
+                application_id, next_state, next_step,
+                (start_at + timedelta(seconds=offset)).isoformat(),
+            )
+
+    def test_current_typed_attention_is_profile_scoped_and_survives_reopen(self):
+        self._create_application("profile-a", "job-1", "application-a")
+        self._transition_to(
+            "application-a", "USER_INTERVENTION_REQUIRED", "CHALLENGE_DETECTED",
+            datetime(2026, 12, 14, 19, 0, tzinfo=timezone.utc),
+        )
+        # Generic intervention remains unknown until the exact persisted marker.
+        self.assertEqual(self._get("profile-a").json()["items"][0]["kind"], "NEW_MATCH")
+        self._transition_at(
+            "application-a", "USER_INTERVENTION_REQUIRED", "CAPTCHA_REQUIRED",
+            "2026-12-14T19:30:00+00:00",
+        )
+
+        self._create_application("profile-b", "job-1", "application-b")
+        self._transition_to(
+            "application-b", "SUBMISSION_UNCONFIRMED", "RECONCILE_CONFIRMATION",
+            datetime(2026, 12, 14, 19, 1, tzinfo=timezone.utc),
+        )
+
+        profile_a = self._get("profile-a")
+        profile_b = self._get("profile-b")
+        self.assertEqual(profile_a.status_code, 200, profile_a.text)
+        self.assertEqual(profile_b.status_code, 200, profile_b.text)
+        self.assertEqual(len(profile_a.json()["items"]), 1)
+        self.assertEqual(profile_a.json()["items"][0]["kind"], "ATTENTION")
+        self.assertEqual(profile_a.json()["items"][0]["event_at"],
+                         "2026-12-14T19:30:00+00:00")
+        self.assertEqual(profile_b.json()["items"][0]["kind"], "ATTENTION")
+        self.assertEqual(profile_b.json()["items"][0]["event_at"],
+                         "2026-12-14T19:01:04+00:00")
+        self.assertNotIn("CAPTCHA_REQUIRED", profile_a.text)
+        self.assertNotIn("SUBMISSION_UNCONFIRMED", profile_b.text)
+        self.assertEqual(self._decision_event_state(), [])
+
+        before_reopen = (profile_a.json(), profile_b.json())
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        self._mount()
+        self.assertEqual(self._get("profile-a").json(), before_reopen[0])
+        self.assertEqual(self._get("profile-b").json(), before_reopen[1])
+
+        # A later ordinary state transition resolves the earlier blocker.
+        self._transition_at(
+            "application-a", "PREPARED", "REPREPARED",
+            "2026-12-14T19:45:00+00:00",
+        )
+        state_after_transition = self._application_and_operation_state()
+        resolved = self._get("profile-a").json()["items"]
+        self.assertEqual(len(resolved), 1)
+        self.assertEqual(resolved[0]["kind"], "NEW_MATCH")
+        self.assertEqual(len(self._get("profile-b").json()["items"]), 1)
+        self.assertEqual(self._application_and_operation_state(), state_after_transition)
+        self.assertEqual(state_after_transition[1], [])
+        self.assertEqual(self._decision_event_state(), [])
+
+    def test_attention_does_not_guess_from_generic_review_required_or_payloads(self):
+        self._create_application("profile-a", "job-1", "application-generic-review")
+        self._transition_to(
+            "application-generic-review", "REVIEW_REQUIRED", "UNCLASSIFIED_FAILURE",
+            datetime(2026, 12, 14, 19, 0, tzinfo=timezone.utc),
+        )
+        response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(response.json()["items"]), 1)
+        self.assertEqual(response.json()["items"][0]["kind"], "NEW_MATCH")
+        self.assertNotIn("UNCLASSIFIED_FAILURE", response.text)
+        self.assertEqual(self._application_and_operation_state()[1], [])
+        self.assertEqual(self._decision_event_state(), [])
+
+    def test_candidate_scan_truncation_is_separate_from_eligible_has_more(self):
+        profile = self.store.profile("profile-a")
+        job_rows = []
+        route_rows = []
+        match_rows = []
+        audit_rows = []
+        for index in range(500):
+            job_id = f"overflow-{index:03d}"
+            job_rows.append({
+                "id": job_id, "company_id": "company-1", "requisition": job_id,
+                "title": f"Overflow role {index:03d}",
+                "description": "Synthetic overflow description", "skills": [],
+                "location": "Remote", "remote_type": "REMOTE", "attributes": {},
+            })
+            route_rows.append({
+                "id": f"route-{job_id}", "job_id": job_id, "company_id": "company-1",
+                "provider": "fixture", "tenant": "fixture", "requisition": job_id,
+                "url": f"https://jobs.example.invalid/{job_id}",
+            })
+            match_rows.append({
+                "id": f"match-profile-a-{job_id}", "job_id": job_id,
+                "profile_id": "profile-a", "profile_version": profile["version"],
+                "score": 50, "missing": [], "components": {"matched": ["Python"]},
+            })
+            audit_rows.append({
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                job_id, profile["version"]),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {"job_id": job_id, "profile_version": profile["version"]},
+                "timestamp": "2026-12-13T15:00:00+00:00",
+            })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), job_rows)
+            connection.execute(m.routes.insert(), route_rows)
+            connection.execute(m.matches.insert(), match_rows)
+            connection.execute(m.audit.insert(), audit_rows)
+
+        with patch("apps.api.daily_review_inbox_routes._source_evidence", return_value=[]):
+            response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertTrue(payload["candidate_scan_truncated"])
+        self.assertFalse(payload["has_more"])
+        self.assertEqual([item["job_id"] for item in payload["items"]], ["job-1"])
+        self.assertEqual(self._decision_event_state(), [])
+
     def test_profile_scoped_get_and_empty_batch_are_stable(self):
         read_state = self._read_state()
         first = self._get("profile-a")
@@ -156,6 +303,7 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(first.json(), second.json())
         payload = first.json()
         self.assertEqual(payload["profile_version"], self.store.profile("profile-a")["version"])
+        self.assertFalse(payload["candidate_scan_truncated"])
         self.assertEqual([item["job_id"] for item in payload["items"]], ["job-1"])
         self.assertEqual(payload["items"][0]["source_evidence"], [{
             "source": "Fixture Board", "url": "https://jobs.example.invalid/job-1",
@@ -167,6 +315,7 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         empty_second = self._get("profile-empty")
         self.assertEqual(empty_first.status_code, 200, empty_first.text)
         self.assertEqual(empty_first.json(), empty_second.json())
+        self.assertFalse(empty_first.json()["candidate_scan_truncated"])
         self.assertEqual(empty_first.json()["items"], [])
         self.assertFalse(empty_first.json()["has_more"])
         self._assert_no_application_or_operation_side_effect()
@@ -260,17 +409,24 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
                 "timestamp": "2026-12-14T18:00:00+00:00",
             })
 
+        self._create_application("profile-a", "job-material", "application-material")
+        self._transition_to(
+            "application-material", "AUTH_REQUIRED", "AUTH_REQUIRED",
+            datetime(2026, 12, 14, 17, 59, 57, tzinfo=timezone.utc),
+        )
+
         before_read = self._read_state()
         response = self._get("profile-a")
         self.assertEqual(response.status_code, 200, response.text)
         items = {item["job_id"]: item for item in response.json()["items"]}
         self.assertEqual(set(items), {"job-1", "job-material"})
         self.assertEqual(items["job-1"]["kind"], "NEW_MATCH")
-        self.assertEqual(items["job-material"]["kind"], "MATERIAL_CHANGE")
+        self.assertEqual(items["job-material"]["kind"], "ATTENTION")
         self.assertEqual(items["job-material"]["event_at"], "2026-12-14T18:00:00+00:00")
+        self.assertEqual(len(response.json()["items"]), 2)
         self.assertEqual(self._decision_event_state(), [])
         self.assertEqual(self._read_state(), before_read)
-        self._assert_no_application_or_operation_side_effect()
+        self.assertEqual(self._application_and_operation_state()[1], [])
 
     def test_decision_replay_conflict_scope_and_database_reopen(self):
         selected = self._get("profile-a")

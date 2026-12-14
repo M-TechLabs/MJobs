@@ -7,7 +7,7 @@ export type DailyReviewItem = {
   title: string;
   company: string;
   match_rationale: string[];
-  source_evidence: { source: string; url?: string; posted_at?: string }[];
+  source_evidence: { source: string; url?: string | null; posted_at?: string | null }[];
   unknowns: string[];
 };
 
@@ -15,6 +15,7 @@ export type DailyReviewBatch = {
   profile_version: string;
   day: string;
   timezone: string;
+  candidate_scan_truncated?: boolean;
   cutoff_start: string;
   cutoff_end: string;
   items: DailyReviewItem[];
@@ -38,7 +39,7 @@ type Props = {
   batchProfileId: string;
   batch: DailyReviewBatch;
   /** Next daily boundary, calculated by the caller for this profile/timezone. */
-  snoozeUntil: string;
+  snoozeUntil: string | (() => string);
   onDecision: (profileId: string, jobId: string, request: DailyReviewDecisionRequest) => Promise<void>;
 };
 
@@ -53,12 +54,14 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
   const scopeGeneration = scopeRef.current.key === scopeKey
     ? scopeRef.current.generation : scopeRef.current.generation + 1;
   const mountedRef = useRef(true);
+  const requestIdsRef = useRef(new Map<string, DailyReviewDecisionRequest>());
   const [uiState, setUiState] = useState<{ scope: number; busy: string | null; error: string | null }>({
     scope: scopeGeneration, busy: null, error: null,
   });
   useLayoutEffect(() => {
     if (scopeRef.current.key !== scopeKey) {
       scopeRef.current = { key: scopeKey, generation: scopeRef.current.generation + 1 };
+      requestIdsRef.current.clear();
       setUiState({ scope: scopeRef.current.generation, busy: null, error: null });
     }
   }, [scopeKey]);
@@ -72,18 +75,21 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
   async function decide(jobId: string, decision: DailyReviewDecision) {
     if (!scopeMatches || currentState.busy) return;
     const actionScope = scopeGeneration;
-    const request: DailyReviewDecisionRequest = {
+    const requestKey = `${scopeKey}\u0000${jobId}\u0000${decision}`;
+    const request: DailyReviewDecisionRequest = requestIdsRef.current.get(requestKey) ?? {
       status: decision,
       request_id: crypto.randomUUID(),
       expected_profile_version: batch.profile_version,
       day: batch.day,
       timezone: batch.timezone,
-      ...(decision === 'SNOOZED' ? { snooze_until: snoozeUntil } : {}),
+      ...(decision === 'SNOOZED' ? { snooze_until: typeof snoozeUntil === 'function' ? snoozeUntil() : snoozeUntil } : {}),
     };
+    requestIdsRef.current.set(requestKey, request);
     setUiState({ scope: actionScope, busy: jobId, error: null });
     try {
       await onDecision(profileId, jobId, request);
       if (mountedRef.current && scopeRef.current.generation === actionScope) {
+        requestIdsRef.current.delete(requestKey);
         setUiState({ scope: actionScope, busy: null, error: null });
       }
     } catch {
@@ -111,7 +117,7 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
           {item.match_rationale.length ? <ul>{item.match_rationale.map((reason, index) => <li key={index}>{reason}</li>)}</ul> : <p>Match rationale unavailable.</p>}
           <h4>Source and date evidence</h4>
           {item.source_evidence.length ? <ul>{item.source_evidence.map((source, index) => <li key={`${source.source}-${index}`}>
-            {source.url ? <a href={source.url} target="_blank" rel="noopener noreferrer">{source.source}</a> : source.source}
+            {safeSourceHref(source.url) ? <a href={safeSourceHref(source.url)!} target="_blank" rel="noopener noreferrer">{source.source}</a> : source.source}
             {source.posted_at ? ` · posted ${source.posted_at}` : ''}
           </li>)}</ul> : <p>Source evidence unavailable.</p>}
           <h4>Unknowns</h4>
@@ -121,7 +127,20 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
         </article>
       </li>)}</ol>}
     {batch.has_more && <p>More items are available beyond this bounded batch.</p>}
+    {batch.candidate_scan_truncated === true && <p>This inbox checked the first 500 scored jobs.</p>}
     <p>Reviewing this inbox never submits an application.</p>
     </>}
   </section>;
+}
+
+function safeSourceHref(value: string | null | undefined): string | null {
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  try {
+    const parsed = new URL(value);
+    if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || !parsed.hostname ||
+        parsed.username || parsed.password) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
 }

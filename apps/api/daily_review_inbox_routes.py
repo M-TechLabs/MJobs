@@ -1,9 +1,4 @@
-"""Test-mountable, profile-scoped routes for the daily review inbox.
-
-Production wiring is intentionally owned by the API integration task. These
-routes use the canonical Store query and the focused inbox selection/decision
-services, and are mounted directly by synthetic integration tests.
-"""
+"""Profile-scoped daily review batches and durable review decisions."""
 
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
@@ -21,6 +16,12 @@ from apps.api.daily_review_inbox import (
     read_review_decisions,
     record_review_decision,
 )
+from services.applications.review_queue import _state_blockers
+
+
+_ATTENTION_STATES = frozenset({
+    "AUTH_REQUIRED", "USER_INTERVENTION_REQUIRED", "SUBMISSION_UNCONFIRMED",
+})
 
 
 class DailyReviewDecisionInput(BaseModel):
@@ -160,11 +161,87 @@ def _material_change_times(store, job_ids: list[str], *, start: datetime,
     return result
 
 
+def _current_application_attention_times(store, profile_id: str,
+                                         job_ids: list[str]) -> dict[str, datetime]:
+    """Return timestamps for current, typed application blockers only.
+
+    Store.transition writes its state-named audit row in the same transaction
+    as the application update. Rank all state transitions first so a later
+    non-blocking state suppresses an older blocker instead of resurrecting it.
+    The current application row supplies the authoritative profile/job scope.
+    """
+    if not job_ids:
+        return {}
+    applications = m.applications
+    application_ids = select(applications.c.id).where(
+        applications.c.profile_id == profile_id,
+        applications.c.job_id.in_(job_ids),
+    )
+    state_rank = func.row_number().over(
+        partition_by=m.audit.c.entity_id,
+        order_by=(m.audit.c.timestamp.desc(), m.audit.c.id.desc()),
+    ).label("state_rank")
+    latest_states = select(
+        m.audit.c.entity_id.label("application_id"),
+        m.audit.c.action,
+        m.audit.c.timestamp,
+        m.audit.c.id,
+        state_rank,
+    ).where(
+        m.audit.c.entity_id.in_(application_ids),
+        m.audit.c.action.in_(m.APPLICATION_STATES),
+    ).subquery()
+    with store.engine.connect() as connection:
+        rows = connection.execute(select(
+            applications.c.id,
+            applications.c.job_id,
+            applications.c.profile_id,
+            applications.c.state,
+            applications.c.target,
+            applications.c.trace,
+            latest_states.c.action,
+            latest_states.c.timestamp,
+        ).select_from(applications.join(
+            latest_states, latest_states.c.application_id == applications.c.id,
+        )).where(
+            applications.c.profile_id == profile_id,
+            applications.c.job_id.in_(job_ids),
+            applications.c.state == latest_states.c.action,
+            latest_states.c.state_rank == 1,
+        ).limit(len(job_ids))).mappings().all()
+
+    result = {}
+    for row in rows:
+        state = row["state"]
+        if (row["profile_id"] != profile_id or row["job_id"] not in job_ids
+                or state not in _ATTENTION_STATES):
+            continue
+        # Reuse the application's existing typed blocker contract. In
+        # particular, USER_INTERVENTION_REQUIRED is attention only when its
+        # persisted trace ends in the exact CAPTCHA_REQUIRED marker.
+        blocker = _state_blockers({
+            "state": state,
+            "target": row["target"],
+            "trace": row["trace"],
+        }, None)
+        occurred = _event_time(row["timestamp"])
+        if blocker and occurred is not None:
+            result[row["job_id"]] = occurred
+    return result
+
+
 def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
-                    as_of: datetime) -> tuple[dict, list[dict]]:
-    """Use current profile-scoped canonical jobs and current match projections."""
+                    as_of: datetime) -> tuple[dict, list[dict], bool]:
+    """Use a bounded current profile-scoped canonical-job scan."""
     profile = store.profile(profile_id)
-    rows = store.jobs(profile_id=profile_id, sort="score", limit=500)
+    scan_rows = store.jobs(profile_id=profile_id, sort="score", limit=501)
+    # Store.jobs sorts scored rows ahead of null scores. One extra scored row
+    # proves the scan was truncated; an unscored tail does not. Never treat the
+    # probe row as a candidate or as proof that an eligible item exists.
+    candidate_scan_truncated = (
+        len(scan_rows) > 500 and scan_rows[500].get("match_score") is not None
+    )
+    rows = scan_rows[:500]
     selected = []
     seen = set()
     for source_row in rows:
@@ -210,24 +287,31 @@ def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
               as_of.astimezone(timezone.utc))
     material_times = _material_change_times(store, [row["id"] for row in selected],
                                             start=start, end=end, matched_at=matched_at)
+    attention_times = _current_application_attention_times(
+        store, profile_id, [row["id"] for row in selected],
+    )
     for row in selected:
         first_matched_at = matched_at.get(row["id"])
         material_changed_at = material_times.get(row["id"])
+        attention_at = attention_times.get(row["id"])
         row["first_matched_at"] = first_matched_at.isoformat() if first_matched_at else None
         row["material_changed_at"] = material_changed_at.isoformat() if material_changed_at else None
-    return profile, selected
+        row["attention_at"] = attention_at.isoformat() if attention_at else None
+    return profile, selected, candidate_scan_truncated
 
 
 def _build_batch(store, profile_id: str, *, day: date, timezone_name: str,
                  limit: int, as_of: datetime | None = None) -> tuple[dict, dict]:
     as_of = as_of or datetime.now(timezone.utc)
-    profile, candidates = _candidate_rows(store, profile_id, day=day,
-                                          timezone_name=timezone_name, as_of=as_of)
+    profile, candidates, candidate_scan_truncated = _candidate_rows(
+        store, profile_id, day=day, timezone_name=timezone_name, as_of=as_of,
+    )
     decisions = read_review_decisions(store, profile_id, [row["id"] for row in candidates])
     options = {"day": day, "timezone_name": timezone_name, "limit": limit,
                "decisions": decisions, "as_of": as_of}
     batch = build_daily_review_batch(candidates, **options)
     batch["profile_version"] = profile["version"]
+    batch["candidate_scan_truncated"] = candidate_scan_truncated
     return batch, {row["id"] for row in candidates}
 
 
@@ -242,7 +326,7 @@ def _request_exists(store, profile_id: str, job_id: str, request_id: str) -> boo
 
 
 def create_daily_review_inbox_router(store, *, clock=None) -> APIRouter:
-    """Build a router against one Store; normal production mounting is held."""
+    """Build the inbox router for a single Store."""
     router = APIRouter()
     request_clock = clock or (lambda: datetime.now(timezone.utc))
 
