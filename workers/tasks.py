@@ -218,12 +218,6 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
                     criteria=current_effective_criteria,
                     source_ids=search_profile["source_ids"],
                 )
-                if campaign_snapshot != current_snapshot:
-                    from services.discovery.search_profiles import FixtureSearchUnavailable
-                    raise FixtureSearchUnavailable(
-                        "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
-                        "Configured campaign snapshot is stale",
-                    )
         except (TypeError, ValueError):
             from services.discovery.search_profiles import FixtureSearchUnavailable
             failure = FixtureSearchUnavailable(
@@ -232,6 +226,12 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
             )
             failure.malformed_campaign_snapshot = True
             raise failure from None
+        if current_configured and campaign_snapshot != current_snapshot:
+            from services.discovery.search_profiles import FixtureSearchUnavailable
+            raise FixtureSearchUnavailable(
+                "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
+                "Configured campaign snapshot is stale",
+            )
     if search_profile["source_ids"] and source_id not in search_profile["source_ids"]:
         raise ValueError("DISCOVER_SEARCH_PROFILE_SOURCE_MISMATCH")
     return search_profile

@@ -398,17 +398,34 @@ class CampaignDiscoveryLineageTests(unittest.TestCase):
                     patch("workers.tasks.record_running_operation_progress", return_value=True), \
                     patch("workers.tasks.collect_source", side_effect=RuntimeError("synthetic failure")) as collect:
                 failed = execute_operation(failed_operation_id)
-            self.assertEqual(failed["status"], "FAILED")
+            self.assertEqual(failed["status"], "DEAD_LETTERED")
+            self.assertEqual(failed["error_category"], "RuntimeError")
             collect.assert_called_once()
 
         with self.store.engine.connect() as connection:
+            failed_operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == failed_operation_id,
+            )).mappings().one()
+            terminal_rows = [dict(row) for row in connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == failed_operation_id,
+                m.audit.c.action == "OPERATION_DEAD_LETTERED",
+            )).mappings()]
             failed_rows = [dict(row) for row in connection.execute(select(m.audit).where(
                 m.audit.c.entity_id == "fixture",
                 m.audit.c.action == "SEARCH_RUN_FAILED",
             )).mappings()]
+        self.assertEqual(failed_operation["state"], "DEAD_LETTERED")
+        self.assertEqual(failed_operation["error"], "RuntimeError")
+        terminal, = terminal_rows
+        self.assertEqual(terminal["payload"]["state"], "DEAD_LETTERED")
+        self.assertEqual(terminal["payload"]["error"], "RuntimeError")
+        self.assertEqual(terminal["payload"]["attempt_count"], failed_operation["attempt_count"])
+        self.assertIsNone(terminal["payload"]["error_category"])
         failure_payload, = [row["payload"] for row in failed_rows
                              if row["payload"].get("run_id", "").startswith(
                                  failed_operation_id + ":")]
+        self.assertEqual(failure_payload["status"], "FAILED")
+        self.assertEqual(failure_payload["errors"], ["RuntimeError"])
         self.assertEqual(failure_payload["search_profile_id"], "campaign-search")
         self.assertEqual(failure_payload["campaign_id"], "campaign-search")
         self.assertEqual(failure_payload["campaign_snapshot"], failed_snapshot)
