@@ -1,0 +1,216 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { api } from './api';
+
+type ImportRow = {
+  id: string;
+  profile_id: string;
+  filename: string;
+  size_bytes: number;
+  sha256: string;
+  created_at: string;
+};
+type Claim = {
+  id: string;
+  section: string;
+  source_file: string;
+  source_field: string;
+  source_row: number;
+  kind: string;
+  original_text: string;
+  reviewed_text: string | null;
+  state: 'PENDING' | 'APPROVING' | 'APPROVED' | 'REJECTED';
+  text_sha256: string;
+  fact_id: string | null;
+};
+type ImportDetail = ImportRow & { claims: Claim[] };
+
+const profilePath = (profileId: string) => `/profiles/${encodeURIComponent(profileId)}/linkedin-exports`;
+
+export function LinkedInProfileImport({ profileId, saved, busy = false }: {
+  profileId: string;
+  saved: boolean;
+  busy?: boolean;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [imports, setImports] = useState<ImportRow[]>([]);
+  const [detail, setDetail] = useState<ImportDetail | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const sequence = useRef(0);
+  const input = useRef<HTMLInputElement>(null);
+  const activeProfile = useRef(profileId);
+
+  useEffect(() => {
+    activeProfile.current = profileId;
+    const request = ++sequence.current;
+    setDetail(null);
+    setDrafts({});
+    setError('');
+    setNotice('');
+    if (!saved) {
+      setImports([]);
+      setLoading(false);
+      return () => { sequence.current += 1; };
+    }
+    setLoading(true);
+    void api<{ profile_id: string; imports: ImportRow[] }>(profilePath(profileId))
+      .then(result => {
+        if (request !== sequence.current || activeProfile.current !== profileId) return;
+        if (result.profile_id !== profileId) throw new Error('Import list belongs to a different profile.');
+        setImports(result.imports || []);
+      })
+      .catch(failure => {
+        if (request === sequence.current) setError(failure instanceof Error ? failure.message : String(failure));
+      })
+      .finally(() => { if (request === sequence.current) setLoading(false); });
+    return () => { if (sequence.current === request) sequence.current += 1; };
+  }, [profileId, saved]);
+
+  async function reload() {
+    const result = await api<{ profile_id: string; imports: ImportRow[] }>(profilePath(profileId));
+    if (result.profile_id !== profileId || activeProfile.current !== profileId) {
+      throw new Error('Import list belongs to a different profile.');
+    }
+    setImports(result.imports || []);
+  }
+
+  async function openImport(importId: string) {
+    const request = ++sequence.current;
+    setLoading(true);
+    setDetail(null);
+    setDrafts({});
+    setError('');
+    try {
+      const result = await api<ImportDetail>(`${profilePath(profileId)}/${encodeURIComponent(importId)}`);
+      if (request !== sequence.current || activeProfile.current !== profileId) return;
+      if (result.profile_id !== profileId || result.id !== importId) {
+        throw new Error('Import review belongs to a different profile or source file.');
+      }
+      setDetail(result);
+      setDrafts(Object.fromEntries(result.claims.map(claim => [claim.id, claim.reviewed_text ?? claim.original_text])));
+    } catch (failure) {
+      if (request === sequence.current) setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      if (request === sequence.current) setLoading(false);
+    }
+  }
+
+  async function upload() {
+    if (!file || file.size < 1 || file.size > 10 * 1024 * 1024 || !file.name.toLowerCase().endsWith('.zip')) {
+      setError('Choose a nonempty ZIP export no larger than 10 MiB.');
+      return;
+    }
+    const request = ++sequence.current;
+    setWorking(true);
+    setError('');
+    setNotice('');
+    try {
+      const uploaded = await api<{ import: ImportRow; claims: Claim[] }>(profilePath(profileId), {
+        method: 'POST', body: file,
+        headers: { 'Content-Type': 'application/zip', 'X-Filename': encodeURIComponent(file.name) },
+      });
+      const result = await api<ImportDetail>(`${profilePath(profileId)}/${encodeURIComponent(uploaded.import.id)}`);
+      if (request !== sequence.current || activeProfile.current !== profileId) return;
+      if (result.profile_id !== profileId || result.sha256 !== uploaded.import.sha256) {
+        throw new Error('Saved import readback did not match this profile and file.');
+      }
+      setDetail(result);
+      setDrafts(Object.fromEntries(result.claims.map(claim => [claim.id, claim.reviewed_text ?? claim.original_text])));
+      setFile(null);
+      if (input.current) input.current.value = '';
+      await reload();
+      setNotice('Export saved locally. Every extracted claim is pending until you review it.');
+    } catch (failure) {
+      if (request === sequence.current) setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      if (request === sequence.current) setWorking(false);
+    }
+  }
+
+  async function review(claim: Claim, decision: 'EDIT' | 'APPROVE' | 'REJECT') {
+    if (!detail || detail.profile_id !== profileId ||
+        (claim.state !== 'PENDING' && claim.state !== 'APPROVING') ||
+        (claim.state === 'APPROVING' && decision !== 'APPROVE')) return;
+    const text = drafts[claim.id] ?? claim.reviewed_text ?? claim.original_text;
+    if (decision !== 'REJECT' && !text.trim()) {
+      setError('A claim cannot be empty. Restore or edit its text before saving.');
+      return;
+    }
+    const request = ++sequence.current;
+    setWorking(true);
+    setError('');
+    setNotice('');
+    try {
+      await api(`${profilePath(profileId)}/${encodeURIComponent(detail.id)}/claims/${encodeURIComponent(claim.id)}/review`, {
+        method: 'POST', body: JSON.stringify({
+          decision,
+          expected_text_sha256: claim.text_sha256,
+          ...(decision === 'REJECT' ? {} : { edited_text: text }),
+        }),
+      });
+      const result = await api<ImportDetail>(`${profilePath(profileId)}/${encodeURIComponent(detail.id)}`);
+      if (request !== sequence.current || activeProfile.current !== profileId) return;
+      if (result.profile_id !== profileId || result.id !== detail.id) {
+        throw new Error('Review readback belongs to a different profile or source file.');
+      }
+      setDetail(result);
+      setDrafts(Object.fromEntries(result.claims.map(row => [row.id, row.reviewed_text ?? row.original_text])));
+      setNotice(decision === 'EDIT' ? 'Edit saved. This claim is still pending approval.' :
+        decision === 'APPROVE' ? 'Claim approved and saved to the career profile.' : 'Claim rejected and retained in import history.');
+    } catch (failure) {
+      if (request === sequence.current) setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      if (request === sequence.current) setWorking(false);
+    }
+  }
+
+  if (!saved) return <section className="panel"><h2>LinkedIn profile export</h2>
+    <p>Save this career profile before importing a user supplied ZIP export.</p></section>;
+
+  return <section className="panel" aria-label="LinkedIn profile export review">
+    <h2>LinkedIn profile export</h2>
+    <p>Import a ZIP export you saved from LinkedIn. Files stay local; extracted claims remain unverified until you review them.</p>
+    <label>Profile export ZIP (up to 10 MiB)
+      <input ref={input} type="file" accept=".zip,application/zip" disabled={working || busy}
+        onChange={event => { setFile(event.target.files?.[0] || null); setError(''); }} />
+    </label>
+    <button type="button" disabled={!file || working || busy} onClick={() => void upload()}>Import export</button>
+    {loading && <p role="status">Loading saved imports…</p>}
+    {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    <h3>Saved exports</h3>
+    {imports.map(item => <div className="document" key={item.id} data-import-profile={item.profile_id}>
+      <strong>{item.filename}</strong>
+      <p>{item.size_bytes} bytes · saved {new Date(item.created_at).toLocaleString()}</p>
+      <button type="button" disabled={working || busy} onClick={() => void openImport(item.id)}>Review claims</button>
+    </div>)}
+    {!loading && imports.length === 0 && <p className="muted">No saved profile exports.</p>}
+    {detail && detail.profile_id === profileId && <div role="region" aria-label="Imported claim review">
+      <h3>Review {detail.filename}</h3>
+      <p>Original SHA-256: <code>{detail.sha256}</code></p>
+      {detail.claims.map(claim => <article className="fact-suggestion" key={claim.id} data-claim-state={claim.state}>
+        <p><strong>{claim.kind}</strong> · {claim.source_file}, row {claim.source_row}, field {claim.source_field}</p>
+        {claim.state === 'PENDING' || claim.state === 'APPROVING' ? <>
+          <label>{claim.source_field} claim
+            <textarea maxLength={4000} value={drafts[claim.id] ?? claim.original_text}
+              disabled={working || busy || claim.state === 'APPROVING'}
+              onChange={event => setDrafts(current => ({ ...current, [claim.id]: event.target.value }))} />
+          </label>
+          <small>{claim.state === 'APPROVING'
+            ? 'Approval is saved as an intent. Resume the same approval to finish its CareerFact write.'
+            : 'Unverified claim. Saving an edit keeps it pending; approval is a separate action.'}</small>
+          <div className="actions">
+            {claim.state === 'PENDING' && <button type="button" disabled={working || busy} onClick={() => void review(claim, 'EDIT')}>Save edit</button>}
+            <button type="button" className="primary" disabled={working || busy}
+              onClick={() => void review(claim, 'APPROVE')}>{claim.state === 'APPROVING' ? 'Finish approval' : 'Approve claim'}</button>
+            {claim.state === 'PENDING' && <button type="button" className="quiet" disabled={working || busy} onClick={() => void review(claim, 'REJECT')}>Reject claim</button>}
+          </div>
+        </> : <p role="status">{claim.state === 'APPROVED' ? 'Approved and linked to a career fact.' : 'Rejected; original claim retained.'}</p>}
+      </article>)}
+      {detail.claims.length === 0 && <p>No supported claims were extracted.</p>}
+    </div>}
+  </section>;
+}
