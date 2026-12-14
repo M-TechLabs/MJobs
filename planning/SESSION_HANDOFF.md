@@ -1,3 +1,21 @@
+## 2026-12-14 protected Windows checkpoint
+
+Protected main at checkout `fec104a973e974fd14fbd6daaa0c7ab980f565a7`, tree `1e42a846af95b9f2fce03ba90b04180a8f9b63f7`. GitHub showed 130 open issues. The canonical index recorded 306 PASS, 69 PARTIAL and 50 NOT_RUN. The active item is Orca 11.
+
+- GitHub confirms #204 first-party freshness, #454 profile import, #189 literal Job Detail, #122 adapter context, #395 networking draft and #426 data-flow disclosure are CLOSED / COMPLETED. #122 was reopened after ordinary mock-submit regression and reclosed only after PR #1532 corrected it and the seven named guards passed.
+- PR #1546 verifies the unavailable-vs-measured-zero matching distinction (#113 PARTIAL) with 207 Python tests, 135 passing subtests, 85 component tests and one mounted Chromium test. Thirty disposable PostgreSQL cases were skipped.
+- PR #1547 verifies the normal resume editor revision fence (#468 PARTIAL) with three API, 46 component and one mounted Chromium test. The Companion integration remains open.
+- PR #1548 verifies browser-local interview text and volatile consent-gated audio (#469 PARTIAL) with 19 component/storage tests and one mounted Chromium test. Durable audio is open.
+- PR #1542 records the passing protected Windows unit suite at `6663f046a37ba93e5adfba6fcac05bc35c853c65` with 9,564 passes, 8,560 passing subtests, 60 skips and zero failures or errors. See the [exact unit receipt](../docs/evidence/2026-12-14-mj-req-293-protected-windows-unit.json). This is an earlier executable revision.
+- The integration inventory still requires a guarded disposable PostgreSQL 17 and Redis 7 test fixture with scoped endpoints and Linux RQ where applicable. Compose release, actual host restart, operator obligations, deployment, and live-provider validation remain open. Real external submission stayed disabled.
+- First local Chromium shard on exact protected `fd68c71df757975ef6cac27be331a77fd3ff8a8f` had 83 passes, 24 passing subtests, five failures and one skip across 61 test files. Its JUnit SHA-256 is `C26F371727687D5B9934CA61B0A5A665C2471B2E9FC421B306A4111DC6F0FB58`. The second shard reached the guarded deadline without a terminal JUnit. Shards three and four did not run.
+- PR #1549 verifies two fixture-only repairs for the default-on tailoring control. The exact two mounted tests and four route components pass. The wider browser regression remains open. [Browser evidence and failure inventory](../docs/evidence/2026-12-14-mj-req-293-fd68-local-browser-shard.json).
+
+The next guarded fix should reproduce the three remaining first-shard cases individually. Manual capture already creates a current profile-scoped match, so update the priority fixture's old 404 premise while preserving an explicit genuine missing-match control. Then isolate the manual-auth child observation timeout and the dynamic review browser profile admission refusal. The new nullable score protection passed the SQLite case at configured minimum zero. Its PostgreSQL counterpart was skipped. The retained Codex child recovery is documented. Physical host restart and the outstanding RQ/Redis recovery cases are still unverified.
+
+The integration checkout retains the pre-existing untracked `apps/web/pnpm-lock.yaml` and `coverage/coverage-summary.json`. Future heavy checks require a fresh guarded slot. Release eligibility remains unverified.
+
+
 ## 2026-12-12 local validation and recovery
 
 Protected main `c45de5221197b4c324d2feb24892870c1e7bf134` includes PR #1219 browser recovery, #1220 discovery and matching fixes, #1221 local validation guidance, and #1222 Jobs pagination and employer identity.
