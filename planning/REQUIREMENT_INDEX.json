@@ -3447,8 +3447,8 @@
   ],
   "summary": {
     "PASS": 299,
-    "NOT_RUN": 61,
-    "PARTIAL": 65
+    "NOT_RUN": 60,
+    "PARTIAL": 66
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }
