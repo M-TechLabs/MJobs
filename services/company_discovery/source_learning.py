@@ -13,7 +13,7 @@ UNPRODUCTIVE_REFRESH_THRESHOLD = 3
 
 def derive_schedule(*, baseline_seconds, sampled_jobs_90d, strong_matches_90d,
                     strong_matches_180d, successful_refreshes_180d,
-                    history_span_days):
+                    history_span_days, unscored_jobs_180d=0):
     """Adjust a configured interval only when source history supports a signal.
 
     Current strong matches shorten the baseline by half. A source with a
@@ -24,7 +24,7 @@ def derive_schedule(*, baseline_seconds, sampled_jobs_90d, strong_matches_90d,
             or not MIN_POLL_SECONDS <= baseline_seconds <= MAX_POLL_SECONDS):
         raise ValueError("SOURCE_LEARNING_BASELINE_INVALID")
     counts = (sampled_jobs_90d, strong_matches_90d, strong_matches_180d,
-              successful_refreshes_180d)
+              successful_refreshes_180d, unscored_jobs_180d)
     if any(type(value) is not int or value < 0 for value in counts):
         raise ValueError("SOURCE_LEARNING_COUNTS_INVALID")
     if (not isinstance(history_span_days, (int, float))
@@ -42,7 +42,7 @@ def derive_schedule(*, baseline_seconds, sampled_jobs_90d, strong_matches_90d,
                   "in the last 90 days support more frequent checks.")
     elif (successful_refreshes_180d >= UNPRODUCTIVE_REFRESH_THRESHOLD
           and history_span_days >= UNPRODUCTIVE_HISTORY_DAYS
-          and strong_matches_180d == 0):
+          and strong_matches_180d == 0 and unscored_jobs_180d == 0):
         mode = "UNPRODUCTIVE"
         raw_interval = baseline_seconds * 2
         reason = ("No strong matches were found in roughly six months of successful source checks. "
@@ -62,6 +62,7 @@ def derive_schedule(*, baseline_seconds, sampled_jobs_90d, strong_matches_90d,
         "sampled_jobs_90d": sampled_jobs_90d,
         "strong_matches_90d": strong_matches_90d,
         "strong_matches_180d": strong_matches_180d,
+        "unscored_jobs_180d": unscored_jobs_180d,
         "successful_refreshes_180d": successful_refreshes_180d,
         "history_span_days": float(history_span_days),
         "reason": reason,
@@ -129,20 +130,22 @@ def source_schedule_learning(connection, baselines, profile_ids, *, at=None):
         current_scores, current_scores.c.job_id == sightings.c.job_id,
     )).group_by(sightings.c.company_source_id, sightings.c.job_id, sightings.c.seen).subquery()
     strong = jobs.c.score >= STRONG_MATCH_MINIMUM
-    counts = {source: (total, fast, all_strong)
+    counts = {source: (total, fast, all_strong, unscored)
               for source, total, fast, all_strong in connection.execute(select(
                   jobs.c.company_source_id,
                   func.count().filter(jobs.c.seen >= recent),
                   func.count().filter(and_(jobs.c.seen >= recent, strong)),
                   func.count().filter(strong),
+                  func.count().filter(jobs.c.score.is_(None)),
               ).group_by(jobs.c.company_source_id))}
     projected = {}
     for source, baseline in baselines.items():
-        total, fast, all_strong = counts.get(source, (0, 0, 0))
+        total, fast, all_strong, unscored = counts.get(source, (0, 0, 0, 0))
         refreshes, span = spans.get(source, (0, 0.0))
         projected[source] = derive_schedule(
             baseline_seconds=baseline, sampled_jobs_90d=total,
             strong_matches_90d=fast, strong_matches_180d=all_strong,
             successful_refreshes_180d=refreshes, history_span_days=span,
+            unscored_jobs_180d=unscored,
         )
     return projected

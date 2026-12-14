@@ -574,9 +574,13 @@ def _prepare_aggregator_bootstrap_hints(store, source, profile, normalized, chec
             company_id = identity(*item.company.identity_parts)
             if company_id in attempted_companies or job['attributes'].get('fictional'):
                 continue
-            if company_id in existing and build_explanation(job, profile)['score'] < policy.get(
-                    'minimum_match_for_discovery', 60):
-                continue
+            if company_id in existing:
+                score = build_explanation(job, profile)['score']
+                minimum = policy.get('minimum_match_for_discovery', 60)
+                # An unavailable score cannot satisfy an admission threshold.
+                # Preserve a measured zero when a caller explicitly sets zero.
+                if score is None or score < minimum:
+                    continue
             if company_id in terminal and company_id not in consumed:
                 try:
                     # Reuse the canonical observational validator, without its
