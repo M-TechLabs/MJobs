@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T07:37:50Z",
+  "timestamp": "2026-12-14T08:27:01Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -334,9 +334,10 @@
         "docs/evidence/2026-11-02-pro-boundaries/deployment.json",
         "docs/evidence/2026-11-02-pro-boundaries/full-readiness.json",
         "docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json",
-        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json"
+        "docs/evidence/2026-12-13-protected-source-and-operation-verification.json",
+        "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json"
       ],
-      "note": "Protected #1367 verifies explicit JobPosting microdata fallback with existing browser resource, structure and origin bounds. Wider source strategy remains PARTIAL.",
+      "note": "Protected #1367 verifies explicit JobPosting microdata fallback with existing browser resource, structure and origin bounds. Wider source strategy remains PARTIAL.\n\n2026-12-14. Protected PR #1500. The verified Lever source selects its API ahead of the advertised JSON Feed and Atom alternatives. The fixture records one API fetch and zero alternate-feed or browser calls. Broader fallback strategies and provider combinations remain open. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
       "priority": "P1",
       "area": "core_search_model",
       "category": "major-feature"
@@ -1689,9 +1690,10 @@
       "requirement_id": "MJ-REQ-124",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-09-29-mock-spine.md"
+        "docs/evidence/2026-09-29-mock-spine.md",
+        "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json"
       ],
-      "note": "Initial scoped behavior only; full requirement remains open",
+      "note": "Initial scoped behavior only; full requirement remains open\n\n2026-12-14. Protected PR #1503. New API requests that omit resume tailoring use ON. Explicit OFF survives, an omitted replay uses its saved value, and explicit or direct-queue conflicts are refused. Mounted reviewed-facts default and the full set of first-run helper defaults remain open. External submission remains OFF. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
       "priority": "P4",
       "area": "application_automation",
       "category": "bookkeeping"
@@ -1859,9 +1861,11 @@
     },
     {
       "requirement_id": "MJ-REQ-140",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json"
+      ],
+      "note": "2026-12-14. Protected PR #1502. Low confidence, disallowed source and missing durable intent each refuse before operation, attempt, probe or intent-consumption side effects. The fixture supplies the empty-question prerequisite. An ordinary rendered field-classification producer and its composed admission check remain open. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -2025,9 +2029,10 @@
       "evidence": [
         "docs/evidence/2026-10-11-six-team-followups.json",
         "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json",
-        "docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json"
+        "docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json",
+        "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json"
       ],
-      "note": "Protected #1321 verifies a single fictional confirmation followed by durable tracking and analytics. Wider continuous pipeline acceptance remains open.\n\n2026-12-14. Protected PR #1439. A mounted synthetic company and ATS enrollment drives shortlist, document preparation, explicit review after blocked preflight, dry run, one consented mock confirmation, store reopen and separate user-reported application tracking. Local analytics retain unavailable source attribution where source-candidate lineage is absent. Existing confirmation and rejection controls pass. Default safe Windows browser-profile readmission, real provider interaction and full continuous-pipeline acceptance remain unverified.",
+      "note": "Protected #1321 verifies a single fictional confirmation followed by durable tracking and analytics. Wider continuous pipeline acceptance remains open.\n\n2026-12-14. Protected PR #1439. A mounted synthetic company and ATS enrollment drives shortlist, document preparation, explicit review after blocked preflight, dry run, one consented mock confirmation, store reopen and separate user-reported application tracking. Local analytics retain unavailable source attribution where source-candidate lineage is absent. Existing confirmation and rejection controls pass. Default safe Windows browser-profile readmission, real provider interaction and full continuous-pipeline acceptance remain unverified.\n\n2026-12-14. Protected PR #1505. The company enrollment fixture completes document and answer review, local consented mock confirmation, tracking and analytics. The aggregator fixture preserves source lineage through dedupe and explicit assisted preparation, then refuses mock execution on its REAL target. The joined proof covers controlled inputs, scoped analytics and approved local outcomes. The full automated pipeline and external submission remain unverified. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
       "priority": "P1",
       "area": "orchestration_data_security",
       "category": "major-feature"
@@ -2986,9 +2991,10 @@
         "docs/evidence/2026-12-13-mj-req-224-owned-ashby-dry-run.json",
         "docs/evidence/2026-12-13-mj-req-224-recruitee-validation.json",
         "docs/evidence/2026-12-13-protected-local-workflow-evidence.json",
-        "docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json"
+        "docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json",
+        "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json"
       ],
-      "note": "Recruitee controlled DOM validation is verified. Broader provider adapter, confirmation and live coverage remains partial.\n\n2026-12-13 protected PR #1408. A synthetic Recruitee custom question takes the normal form-review worker path and persists a value-free review outcome after reopen. Other provider behaviors and confirmation remain under their individual capability gates.\n\n2026-12-14. Protected PR #1438. The controlled Workday-shaped fixture traverses two local pages with six exact field sources and two fixture documents. Chromium verifies local selected bytes, and stored worker receipts replay without another browser run or submission. Live Workday DOM, sign-in, real employer upload and provider acceptance remain unverified. The 13 disposable PostgreSQL cases were skipped.",
+      "note": "Recruitee controlled DOM validation is verified. Broader provider adapter, confirmation and live coverage remains partial.\n\n2026-12-13 protected PR #1408. A synthetic Recruitee custom question takes the normal form-review worker path and persists a value-free review outcome after reopen. Other provider behaviors and confirmation remain under their individual capability gates.\n\n2026-12-14. Protected PR #1438. The controlled Workday-shaped fixture traverses two local pages with six exact field sources and two fixture documents. Chromium verifies local selected bytes, and stored worker receipts replay without another browser run or submission. Live Workday DOM, sign-in, real employer upload and provider acceptance remain unverified. The 13 disposable PostgreSQL cases were skipped.\n\n2026-12-14. Protected PR #1504. The owning profile reopens a value-free required-field review on the saved iCIMS route. Foreign readback refuses and the application state and attempt history are unchanged. This verifies bounded iCIMS form review. Broader adapter navigation, uploads, confirmation and live provider behavior remain open. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
       "priority": "P1",
       "area": "test_harness",
       "category": "major-feature"
