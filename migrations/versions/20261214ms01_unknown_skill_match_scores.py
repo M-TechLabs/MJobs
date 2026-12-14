@@ -23,19 +23,25 @@ _MATCHES = sa.table(
 )
 
 
-def _has_typed_zero_possible_weight(components):
+def _backfilled_components(components):
     if isinstance(components, str):
         try:
             components = json.loads(components)
         except (TypeError, ValueError):
-            return False
+            return None
     if type(components) is not dict:
-        return False
+        return None
     coverage = components.get("skill_evidence_coverage")
     if type(coverage) is not dict:
-        return False
+        return None
     value = coverage.get("possible_weight")
-    return type(value) in (int, float) and value == 0
+    if type(value) not in (int, float) or value != 0:
+        return None
+    updated = dict(components)
+    updated_coverage = dict(coverage)
+    updated_coverage["percentage"] = None
+    updated["skill_evidence_coverage"] = updated_coverage
+    return updated
 
 
 def upgrade():
@@ -56,14 +62,15 @@ def upgrade():
         if not rows:
             break
         last_id = rows[-1]["id"]
-        eligible_ids = [row["id"] for row in rows
-                        if _has_typed_zero_possible_weight(row["components"])]
-        if eligible_ids:
-            connection.execute(
-                sa.update(_MATCHES)
-                .where(_MATCHES.c.id.in_(eligible_ids), _MATCHES.c.score == 0)
-                .values(score=None)
-            )
+        eligible_rows = [(row["id"], _backfilled_components(row["components"]))
+                         for row in rows]
+        for match_id, components in eligible_rows:
+            if components is not None:
+                connection.execute(
+                    sa.update(_MATCHES)
+                    .where(_MATCHES.c.id == match_id, _MATCHES.c.score == 0)
+                    .values(score=None, components=components)
+                )
 
 
 def downgrade():

@@ -14,7 +14,7 @@ from services.audit_history import record_job_discovered, record_match_scored
 from services.matching.skill_evidence import collect_positive_skill_evidence, EXPERIENCE_KINDS
 
 
-_STRENGTH_WEIGHT = {"REQUIRED": 1.0, "PREFERRED": 0.5, "NICE_TO_HAVE": 0.25, "UNKNOWN": 0.0}
+_STRENGTH_WEIGHT = {"REQUIRED": 1.0, "PREFERRED": 0.5, "NICE_TO_HAVE": 0.25, "UNKNOWN": 0.25}
 _CURRENCY_CODES = re.compile(r"\b(?:USD|CAD|AUD|NZD|EUR|GBP|JPY|CNY|INR|CHF|MXN|BRL|SEK|NOK|DKK|ZAR)\b", re.I)
 _SALARY_RANGE = re.compile(
     r"\$?\s*\d[\d,]*(?:\.\d+)?\s*(?P<low_scale>[kK])?\s*"
@@ -680,9 +680,18 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
             check()
             explanation = build_explanation(job, profile)
             # A selected-search profile cannot turn an unsupported baseline into
-            # a numeric score. Leave prior mutable rows and immutable snapshots
-            # alone until this job has a positive possible-skill denominator.
+            # a numeric score. Clear a prior mutable current score while leaving
+            # the unscored job out of this selected-search result batch.
             if scoring_criteria is not None and explanation["score"] is None:
+                had_profile_match = connection.execute(select(m.matches.c.id).where(
+                    m.matches.c.job_id == job["id"],
+                    m.matches.c.profile_id == profile_id,
+                ).limit(1)).first() is not None
+                if not had_profile_match:
+                    record_job_discovered(connection, profile_id, job["id"])
+                upsert(connection, m.matches, {"id": identity(job["id"], profile_id, profile["version"]),
+                    "job_id": job["id"], "profile_id": profile_id,
+                    "profile_version": profile["version"], **explanation}, replace=True)
                 continue
             if scoring_criteria is not None:
                 from services.matching.selected_search_scoring import compose_selected_search_match
