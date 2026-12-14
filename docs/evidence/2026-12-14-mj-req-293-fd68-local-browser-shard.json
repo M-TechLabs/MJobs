@@ -1,0 +1,139 @@
+{
+  "requirement_id": "MJ-REQ-293",
+  "github_issue": 294,
+  "status": "PARTIAL",
+  "scope": "The first local Chromium shard on protected fd68c71 completed red. Two route-related tests had assumed preparation was available without a current resume preview. The repaired fixtures assert the ordinary tailoring default, explicitly opt out for these untailored route and capture workflows, and keep all route, cover-letter, privacy and duplicate controls. Both named regressions passed after the fixture-only repair. The second shard reached its time limit and the remaining two were not run. Three other first-shard failures and whole browser/release qualification remain open.",
+  "tested": {
+    "protected_base": "fd68c71df757975ef6cac27be331a77fd3ff8a8f",
+    "commit": "f5b38fd20be878a26cf7d82d08984cff88b1f6bb",
+    "tree": "7b203fc68942e925194a9438ae557d15ffa2f909",
+    "web_tree": "79e41c19636ed706b22f2edce2882c588cd4cdb5",
+    "source_sha256": {
+      "tests/browser/test_job_tracking.py": "930BE9F90FF810B780994118FFB296771E2604131F26C19E5D85EA27697AA4AF",
+      "tests/browser/test_manual_job_capture.py": "A28ACD468153B137051CF8090465EADD75B155C6C37DE5139EEE082C70CC1B11",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Both dedicated fixtures now run existing untailored workflow via the normal explicit opt-out without changing any production code or safety behavior."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Full protected browser regression remains red; only the two listed cases passed after the fixture correction."
+    },
+    {
+      "status": "NOT_RUN",
+      "scope": "Two other browser shards, PostgreSQL/Redis release integration, and deployed/hosted evidence remain incomplete."
+    }
+  ],
+  "receipt": {
+    "start_utc": "2026-12-14T15:43:31.8684257Z",
+    "cleanup_utc": "2026-12-14T15:44:25.5769937Z",
+    "mean_cpu_percent": 21.13,
+    "free_ram_gib": 18.38,
+    "remaining_owned_runners": 0,
+    "scoped_parent_non_loopback_attempts": 0,
+    "results": [
+      {
+        "name": "browser-route-opt-out-fixtures-browser-junit.xml",
+        "sha": "181A9686CB5D9A08FACF1B8585030CFEB5B5CB41C1408ACFA10B4195E29B700E",
+        "cases": 2,
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "browser-route-opt-out-fixtures-web-junit.xml",
+        "sha": "4F7D811133E17F35A4671E05230124094B421E63050D93CD9502B81EE8F1205B",
+        "cases": 4,
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    ],
+    "counts": {
+      "vitest": 4,
+      "chromium": 2
+    },
+    "python_selectors": [],
+    "component_selectors": [
+      "src/job-application-actions.test.tsx"
+    ],
+    "browser_selector": [
+      "tests/browser/test_job_tracking.py::JobTrackingBrowserTests::test_save_hide_notes_and_history_survive_reload",
+      "tests/browser/test_manual_job_capture.py::ManualJobCaptureBrowserTests::test_manual_capture_persists_distinct_jobs_and_prepares_without_fetching"
+    ],
+    "typecheck_exit": 0,
+    "build_exit": 0,
+    "asset_sha256": {
+      "index.html": "64398F619B303BA1BA3FD446EB63F94DD86F9F06EE7336E11DA781CB177A563F",
+      "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "index-DV5JC7sE.js": "12883D2B856466EF5CC47BCCAB7E4D95B175A7154DAABC3ECD2D248ED63600B8"
+    }
+  },
+  "iterations": [
+    {
+      "phase": "protected_browser_inventory_0",
+      "tested_commit": "fd68c71df757975ef6cac27be331a77fd3ff8a8f",
+      "source_tree": "bef210a32776e1d5b28f447b650ac64ff89cabb2",
+      "targets": 61,
+      "inventory_sha256": "079CE075A183D8DC678DC4668C1714B27D3EF1A07E35905097A3DCEE36E0C055",
+      "junit_sha256": "C26F371727687D5B9934CA61B0A5A665C2471B2E9FC421B306A4111DC6F0FB58",
+      "exit": 1,
+      "passed": 83,
+      "passing_subtests": 24,
+      "failures": 5,
+      "skips": 1,
+      "parent_python_non_loopback_attempts": 0,
+      "fixtures": [
+        {
+          "class": "tests.browser.test_job_tracking.JobTrackingBrowserTests",
+          "name": "test_save_hide_notes_and_history_survive_reload"
+        },
+        {
+          "class": "tests.browser.test_manual_auth_departed_recovery.ManualAuthDepartedRecoveryTests",
+          "name": "test_api_departure_closed_tree_recovery_reload_then_explicit_retry"
+        },
+        {
+          "class": "tests.browser.test_manual_capture_review_receipt_safety.ManualCaptureReviewReceiptSafetyTests",
+          "name": "test_failed_capture_retry_preserves_rejection_receipt_after_reload"
+        },
+        {
+          "class": "tests.browser.test_manual_job_capture.ManualJobCaptureBrowserTests",
+          "name": "test_manual_capture_persists_distinct_jobs_and_prepares_without_fetching"
+        },
+        {
+          "class": "tests.browser.test_mock_dynamic_review.MockDynamicReviewBrowserTests",
+          "name": "test_review_lost_reply_reload_new_worker_and_replay_never_submit"
+        }
+      ],
+      "cleanup_utc": "2026-12-14T15:43:12.8079775Z"
+    },
+    {
+      "phase": "protected_browser_inventory_1",
+      "started": true,
+      "targets": 63,
+      "inventory_sha256": "66B0EB6CE4CEEFAC86B66E0F3FA02E98256BC3AF0670F9D1355D4193A5B0D52B",
+      "exit": 124,
+      "terminal_junit": false
+    }
+  ],
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "review_source_origin",
+    "reviewed_commit": "f5b38fd20be878a26cf7d82d08984cff88b1f6bb",
+    "result": "GO for the two fixture-only corrections preserving default-checked, explicit opt-out and exact route/capture coverage"
+  },
+  "limits": [
+    "Synthetic loopback and local Windows Chromium only. No provider traffic or real applications.",
+    "Second inventory ended at the batch time limit without a terminal JUnit. No passes are credited from its partial output.",
+    "Remaining failures require individual baseline reconciliation. The suite as a whole has not passed."
+  ],
+  "recorded_at_utc": "2026-12-14T15:44:26Z"
+}

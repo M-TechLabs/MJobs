@@ -255,6 +255,12 @@ class ManualJobCaptureBrowserTests(unittest.TestCase):
                     page.get_by_label("Cover letter style", exact=True).select_option("warm")
                     expect(page.get_by_label("Cover letter length", exact=True)).to_have_value("DETAILED")
                     expect(page.get_by_label("Cover letter style", exact=True)).to_have_value("warm")
+                    # This fixture exercises manual capture and cover-letter preferences.
+                    tailoring = page.locator(".job-detail").get_by_role(
+                        "checkbox", name="Order approved skills for this job",
+                    )
+                    expect(tailoring).to_be_checked()
+                    tailoring.uncheck()
                     with page.expect_response(
                         lambda response: response.url == origin + "/applications"
                         and response.request.method == "POST"

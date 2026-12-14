@@ -5074,6 +5074,15 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-293-protected-windows-unit.json"
           ]
+        },
+        {
+          "issue_number": 294,
+          "requirement_id": "MJ-REQ-293",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "The first local Chromium shard on protected fd68c71 completed red. Two route-related tests had assumed preparation was available without a current resume preview. The repaired fixtures assert the ordinary tailoring default, explicitly opt out for these untailored route and capture workflows, and keep all route, cover-letter, privacy and duplicate controls. Both named regressions passed after the fixture-only repair. The second shard reached its time limit and the remaining two were not run. Three other first-shard failures and whole browser/release qualification remain open.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-293-fd68-local-browser-shard.json"
+          ]
         }
       ]
     },
