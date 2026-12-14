@@ -173,6 +173,7 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
                 {"question_id": "optional-details", "id": "optional-details",
                  "name": "optional-details", "tag": "input", "input_type": "text",
                  "required": True, "repeatable": False,
+                 "optional": True, "optional_section_id": "optional-details",
                  "label": "Optional details", "options": []},
                 {"question_id": "experience-role", "id": "experience-role-1",
                  "name": "experience-role-1", "tag": "select",
@@ -189,6 +190,11 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
                              ["MOCK_DYNAMIC_FIELDS_UNSUPPORTED"])
             self.assertIsNone(reviewed["latest_review"])
             self.assertIs(reviewed["submission_enabled"], False)
+            self.assertEqual(reviewed["observations"], [
+                {"question_id": "optional-details", "kind": "OPTIONAL", "group": "optional-details"},
+                {"question_id": "experience-role", "kind": "REPEAT", "group": "experience"},
+            ])
+            self.assertNotIn("value", repr(reviewed["observations"]).lower())
 
             preview = mock_dynamic_review.preview(
                 self.store, "fixture", application_id)
@@ -196,6 +202,15 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
             self.assertEqual(preview["blockers"],
                              ["MOCK_DYNAMIC_FIELDS_UNSUPPORTED"])
             self.assertIs(preview["ready"], False)
+            self.assertEqual(preview["observations"], reviewed["observations"])
+            with self.assertRaises(RehearsalStoreError) as invalid_shape:
+                mock_dynamic_review.observe(self.store, application_id, preflight, [
+                    {"question_id": "optional-details", "optional": True,
+                     "optional_section_id": "bad group"},
+                ])
+            self.assertEqual(str(invalid_shape.exception), "MOCK_DYNAMIC_SHAPE_INVALID")
+            self.assertEqual(mock_dynamic_review.preview(
+                self.store, "fixture", application_id)["fingerprint"], preview["fingerprint"])
             with self.assertRaises(RehearsalStoreError) as raised:
                 mock_dynamic_review.acknowledge(
                     self.store, "fixture", application_id, "request-134",

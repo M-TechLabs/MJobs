@@ -27,6 +27,31 @@ def _digest(value):
                                     ensure_ascii=False).encode()).hexdigest()
 
 
+def _shape_observations(controls):
+    """Return bounded, value-free OPTIONAL/REPEAT descriptors or fail closed."""
+    if not isinstance(controls, list) or len(controls) > 20:
+        return None
+    shapes, seen = [], set()
+    for control in controls:
+        if not isinstance(control, dict):
+            return None
+        key = control.get("question_id")
+        if not isinstance(key, str) or not _ID.fullmatch(key) or key in seen:
+            return None
+        seen.add(key)
+        optional, repeatable = control.get("optional", False), control.get("repeatable", False)
+        if type(optional) is not bool or type(repeatable) is not bool:
+            return None
+        if optional or repeatable:
+            name = "repeatable_group" if repeatable else "optional_section_id"
+            group = control.get(name)
+            if not isinstance(group, str) or not _ID.fullmatch(group):
+                return None
+            shapes.append({"question_id": key, "kind": "REPEAT" if repeatable else "OPTIONAL",
+                           "group": group})
+    return shapes
+
+
 def _context(store, profile_id, application_id):
     with store.engine.connect() as connection:
         application = connection.execute(select(m.applications).where(
@@ -61,7 +86,7 @@ def _fields(profile, preflight, controls):
         condition = row.get("condition")
         if (control.get("tag") != "select" or control.get("input_type") != "select-one"
                 or control.get("required") is not True or control.get("repeatable") is not False
-                or control.get("optional") is True
+                or control.get("optional", False) is not False
                 or row.get("supported") is not True or row.get("sensitivity") != "STANDARD"
                 or row.get("ambiguous") is not False or row.get("type") != "select"
                 or row.get("manual_review_required") is not False
@@ -94,20 +119,9 @@ def observe(store, application_id, preflight, controls):
     profile_id = application["profile_id"]
     application, context, profile = _context(store, profile_id, application_id)
     fields = _fields(profile, preflight, controls)
-    shapes = []
-    if isinstance(controls, list):
-        for control in controls:
-            if not isinstance(control, dict):
-                continue
-            key = control.get("question_id")
-            if not isinstance(key, str) or not _ID.fullmatch(key):
-                continue
-            optional = control.get("optional") is True
-            repeatable = control.get("repeatable") is True
-            if optional or repeatable:
-                shapes.append({"question_id": key,
-                    "kind": "REPEAT" if repeatable else "OPTIONAL",
-                    "group": control.get("repeatable_group") if repeatable else control.get("optional_section_id")})
+    shapes = _shape_observations(controls)
+    if shapes is None:
+        raise RehearsalStoreError("MOCK_DYNAMIC_SHAPE_INVALID")
     payload = {"version": 1, "context": context,
                "metadata_fingerprint": preflight.get("metadata_fingerprint"),
                "fields": fields, "shapes": shapes, "submission_enabled": False}
@@ -202,7 +216,9 @@ def observed_controls(page, controls):
                                            value: option.value}))
         })""")
         live = descriptor.pop("live")
-        if not descriptor.pop("visible") or any(control.get(key) != value for key, value in live.items()):
+        if not descriptor.pop("visible") or any(
+                control.get(key, False if key == "optional" else None) != value
+                for key, value in live.items()):
             return []
         result.append({**control, **descriptor})
     return result
