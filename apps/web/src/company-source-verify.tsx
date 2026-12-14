@@ -7,6 +7,7 @@ type Source = {
   profile_company_associated?: boolean;
   enabled?: boolean;
   company_name: string;
+  career_url?: string | null;
   source_version?: string;
   monitoring_supported?: boolean;
   monitoring?: {enabled?: boolean; revision?: number} | null;
@@ -23,6 +24,18 @@ type Readback = {
 const generatedRequestId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function routeSegment(value: string): boolean {
   return value.length > 0 && value !== '.' && value !== '..' && !value.includes('/') && !value.includes('\\');
+}
+
+function safeEmployerOrigin(value: string | null | undefined): string | null {
+  if (typeof value !== 'string' || !value || /[\u0000-\u0020\u007f]/.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || !url.hostname || url.username || url.password
+        || (url.port && url.port !== '443') || url.hash) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
 }
 
 const resultLabels: Record<NonNullable<Readback['verification_status']>, string> = {
@@ -62,6 +75,7 @@ export function CompanySourceVerify({source, selectedProfileId, busy = false}: {
 }) {
   const profileId = selectedProfileId || '';
   const sourceId = source.id;
+  const employerOrigin = safeEmployerOrigin(source.career_url);
   const sourceVersion = source.source_version || '';
   const revision = source.monitoring?.revision;
   const eligible = !!profileId && routeSegment(profileId) && routeSegment(sourceId)
@@ -146,6 +160,12 @@ export function CompanySourceVerify({source, selectedProfileId, busy = false}: {
   }
 
   return <div className="company-source-verify" aria-label={`Verify ${source.company_name} source`}>
+    <p>
+      When you choose Verify, MJobs may make bounded HTTPS requests to the saved employer site
+      {employerOrigin ? ` at ${employerOrigin}` : ' at the saved destination, which is unavailable for display'}.
+      Feed-based sources may also be read on that same origin. Employer-site requests do not include your profile,
+      résumé, or application answers.
+    </p>
     <button type="button" disabled={!eligible || busy || pending} onClick={() => void verify()}>
       {eligible ? 'Verify' : 'Verify — unavailable'}
     </button>

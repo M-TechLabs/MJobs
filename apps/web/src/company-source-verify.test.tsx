@@ -9,7 +9,8 @@ import {CompanySourceVerify} from './company-source-verify';
 
 const apiMock = vi.mocked(api);
 const version = 'a'.repeat(64);
-const source = {id:'source-1', profile_id:'profile-1', company_name:'Example', source_version:version,
+const source = {id:'source-1', profile_id:'profile-1', company_name:'Example',
+  career_url:'https://jobs.example.test/careers?access_token=synthetic-private-value', source_version:version,
   profile_company_associated:true, enabled:true, monitoring_supported:true, monitoring:{enabled:true, revision:4}};
 let container: HTMLDivElement;
 let root: Root;
@@ -46,6 +47,11 @@ describe('Company source verification', () => {
     });
     render();
     expect(apiMock).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('https://jobs.example.test');
+    expect(container.textContent).toContain('do not include your profile, résumé, or application answers.');
+    expect(container.textContent).not.toContain('/careers');
+    expect(container.textContent).not.toContain('access_token');
+    expect(container.textContent).not.toContain('synthetic-private-value');
     expect(button('Verify').disabled).toBe(false);
     await act(async () => button('Verify').click());
     expect(apiMock).toHaveBeenCalledTimes(2);
@@ -111,6 +117,22 @@ describe('Company source verification', () => {
     expect(container.textContent).toContain('The saved endpoint is available.');
     expect(container.textContent).not.toContain('employer identity');
     expect(container.textContent).not.toContain('source is verified');
+  });
+
+  it('does not display an invalid or non-HTTPS employer origin', () => {
+    render('profile-1', false, {...source, career_url:'http://jobs.example.test/private'});
+    expect(container.textContent).toContain('the saved destination, which is unavailable for display');
+    expect(container.textContent).not.toContain('jobs.example.test');
+    expect(button('Verify').disabled).toBe(false);
+    expect(apiMock).not.toHaveBeenCalled();
+
+    render('profile-1', false, {...source,
+      career_url:'https://user:synthetic-credential@jobs.example.test/careers?token=synthetic-token'});
+    expect(container.textContent).toContain('the saved destination, which is unavailable for display');
+    expect(container.textContent).not.toContain('jobs.example.test');
+    expect(container.textContent).not.toContain('synthetic-credential');
+    expect(container.textContent).not.toContain('synthetic-token');
+    expect(apiMock).not.toHaveBeenCalled();
   });
 
   it('shows foreign unassociated rows as unavailable without making an API request', () => {
