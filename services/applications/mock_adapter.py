@@ -21,9 +21,8 @@ from services.applications.preflight import (
     questionnaire_fingerprint,
 )
 from services.applications.submission_admission import authorize_submission
-from services.applications.form_analysis import analyze_questionnaire
+from services.applications.form_analysis import analyze_form_page, analyze_questionnaire
 from services.applications.form_classification_receipts import (
-    classification_result as form_classification_result,
     record_form_classification_receipt,
 )
 from services.applications.mock_answer_bindings import (
@@ -373,9 +372,7 @@ def _preflight(store, application, route, profile, document_kinds, client,
     # Internal admission snapshot only: persist_preflight allowlists audit fields
     # and does not store this transient value or any answer values.
     result["_answer_confidence_policy"] = policy
-    result["_form_classification_result"] = (
-        form_classification_result(form_analysis)
-        if result.get("result") == "PASS" else "REVIEW_REQUIRED")
+    result["_form_analysis"] = form_analysis
     return result
 
 
@@ -997,26 +994,29 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     if not page.locator("form").evaluate("form => form.checkValidity()"):
                         raise ApplicationValidationError("Mock review validation failed")
+                    observed_form_analysis = analyze_form_page(page, check=check)
+                    visible_supported_shape = page.locator("form").evaluate("""form => {
+                      const controls = Array.from(form.querySelectorAll('input,select,textarea'));
+                      return controls.length > 0 && controls.length <= 100 && controls.every(node =>
+                        node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden' &&
+                        getComputedStyle(node).display !== 'none' && !node.disabled);
+                    }""") is True
                     finish_step("COMPLETED")
                     store.transition(application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
                     if not submit:
                         store.transition(application_id, ["READY_TO_SUBMIT"], "DRY_RUN_COMPLETE", "STOP_BEFORE_SUBMIT")
                         return store.application(application_id)
-                    receipt_written = record_form_classification_receipt(
+                    record_form_classification_receipt(
                         store, application_id=application_id, attempt_id=attempt_id,
                         route_id=application["route_id"],
                         profile_version=application["profile_version"],
                         document_version=application["document_version"],
                         questionnaire_sha256=preflight.get("metadata_fingerprint"),
                         form_valid=True,
-                        classification_result=preflight.get(
-                            "_form_classification_result"),
+                        expected_analysis=preflight.get("_form_analysis"),
+                        observed_analysis=(observed_form_analysis
+                            if visible_supported_shape else {"status": "UNKNOWN", "fields": []}),
                     )
-                    if not receipt_written:
-                        store.transition(application_id, ["READY_TO_SUBMIT"],
-                                         "REVIEW_REQUIRED",
-                                         "FORM_CLASSIFICATION_RECEIPT_REQUIRED")
-                        return store.application(application_id)
                     decision = _authorize(
                         store, application_id,
                         min(fact.confidence for fact in (*facts, *answers)),

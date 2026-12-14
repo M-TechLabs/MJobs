@@ -23,15 +23,33 @@ def _receipt_id(application_id: str, attempt_id: str) -> str:
     return identity("application-form-classification-receipt-v1", application_id, attempt_id)
 
 
-def classification_result(analysis: object) -> str:
-    """Collapse deterministic field analysis to a safe categorical outcome."""
+def _supported_shape(analysis: object):
     if not isinstance(analysis, dict) or analysis.get("status") != "PASS":
-        return "REVIEW_REQUIRED"
+        return None
     fields = analysis.get("fields")
-    if (not isinstance(fields, list) or not fields
-            or any(not isinstance(field, dict) or field.get("ambiguous") is not False
-                   or field.get("semantic_classification") not in {"standard", "sensitive"}
-                   for field in fields)):
+    if not isinstance(fields, list) or not fields:
+        return None
+    shape = []
+    for index, field in enumerate(fields):
+        if (not isinstance(field, dict) or field.get("ambiguous") is not False
+                or field.get("semantic_classification") not in {"standard", "sensitive"}):
+            return None
+        shape.append({key: field.get(key) for key in (
+            "index", "tag", "id", "name", "input_type", "semantic_field_id",
+            "semantic_classification", "sensitivity", "ambiguous",
+        )})
+        if shape[-1]["index"] != index:
+            return None
+    return shape
+
+
+def classification_result(expected: object, observed: object) -> str:
+    """Pass only when current observed controls match the supported preflight shape."""
+    expected_shape = _supported_shape(expected)
+    observed_shape = _supported_shape(observed)
+    if expected_shape is None or observed_shape is None or expected_shape != observed_shape:
+        return "REVIEW_REQUIRED"
+    if not isinstance(expected, dict) or expected.get("status") != "PASS":
         return "REVIEW_REQUIRED"
     return _RESULT
 
@@ -39,7 +57,8 @@ def classification_result(analysis: object) -> str:
 def record_form_classification_receipt(
         store, *, application_id: str, attempt_id: str, route_id: str,
         profile_version: str, document_version: int,
-        questionnaire_sha256: str, form_valid: bool, classification_result: str) -> bool:
+        questionnaire_sha256: str, form_valid: bool,
+        expected_analysis: object, observed_analysis: object) -> bool:
     """Append one exact-scope PASS receipt; invalid or stale inputs produce none."""
     if (not all(isinstance(value, str) and value for value in
                 (application_id, attempt_id, route_id))
@@ -48,7 +67,8 @@ def record_form_classification_receipt(
             or type(document_version) is not int or document_version < 1
             or not isinstance(questionnaire_sha256, str)
             or not _FINGERPRINT.fullmatch(questionnaire_sha256)
-            or form_valid is not True or classification_result != _RESULT):
+            or form_valid is not True
+            or classification_result(expected_analysis, observed_analysis) != _RESULT):
         return False
 
     receipt = {

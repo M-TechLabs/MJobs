@@ -7,7 +7,7 @@ from sqlalchemy import update
 
 from packages.persistence import models as m
 from services.applications.attempt_history import start_attempt
-from services.applications.form_analysis import analyze_questionnaire
+from services.applications.form_analysis import analyze_controls, analyze_questionnaire
 from services.applications.form_classification_receipts import (
     ACTION, classification_result, record_form_classification_receipt,
 )
@@ -70,16 +70,23 @@ class FormClassificationReceiptTests(unittest.TestCase):
                 "metadata_fingerprint": fingerprint,
             })
 
-    def record(self, attempt_id, fingerprint, *, form_valid=True, result="PASS",
+    def record(self, attempt_id, fingerprint, *, form_valid=True,
                application_id=None, route_id=None, profile_version=None,
-               document_version=None):
+               document_version=None, expected_analysis=None, observed_analysis=None):
+        questionnaire = self.questionnaire()
+        expected_analysis = (analyze_questionnaire(questionnaire)
+                             if expected_analysis is None else expected_analysis)
+        observed_analysis = (analyze_controls([{
+            "tag": "input", "id": "first_name", "input_type": "text",
+        }]) if observed_analysis is None else observed_analysis)
         return record_form_classification_receipt(
             self.store, application_id=application_id or self.application["id"],
             attempt_id=attempt_id, route_id=route_id or self.application["route_id"],
             profile_version=(profile_version or self.application["profile_version"]),
             document_version=(document_version or self.application["document_version"]),
             questionnaire_sha256=fingerprint, form_valid=form_valid,
-            classification_result=result,
+            expected_analysis=expected_analysis,
+            observed_analysis=observed_analysis,
         )
 
     def receipts(self):
@@ -91,8 +98,11 @@ class FormClassificationReceiptTests(unittest.TestCase):
     def test_current_deterministic_validation_creates_one_replay_safe_scoped_receipt(self):
         questionnaire = self.questionnaire()
         fingerprint = questionnaire_fingerprint(questionnaire)
-        analysis = analyze_questionnaire(questionnaire)
-        self.assertEqual(classification_result(analysis), "PASS")
+        expected = analyze_questionnaire(questionnaire)
+        observed = analyze_controls([{
+            "tag": "input", "id": "first_name", "input_type": "text",
+        }])
+        self.assertEqual(classification_result(expected, observed), "PASS")
         self.persist_preflight(fingerprint)
         attempt_id = self.reserve_attempt()
 
@@ -117,16 +127,24 @@ class FormClassificationReceiptTests(unittest.TestCase):
     def test_unknown_malformed_stale_and_unbound_evidence_cannot_pass(self):
         questionnaire = self.questionnaire()
         fingerprint = questionnaire_fingerprint(questionnaire)
-        analysis = analyze_questionnaire(questionnaire)
+        expected = analyze_questionnaire(questionnaire)
+        observed = analyze_controls([{
+            "tag": "input", "id": "first_name", "input_type": "text",
+        }])
         self.persist_preflight(fingerprint)
         attempt_id = self.reserve_attempt()
 
-        self.assertEqual(classification_result({"status": "UNKNOWN", "fields": []}),
+        self.assertEqual(classification_result(
+            expected, {"status": "UNKNOWN", "fields": []}),
                          "REVIEW_REQUIRED")
-        self.assertFalse(self.record(attempt_id, fingerprint, result="REVIEW_REQUIRED"))
+        self.assertFalse(self.record(attempt_id, fingerprint,
+                                     observed_analysis={"status": "UNKNOWN", "fields": []}))
         self.assertFalse(self.record(attempt_id, "0" * 64))
         self.assertFalse(self.record("f" * 32, fingerprint))
         self.assertFalse(self.record(attempt_id, fingerprint, form_valid=False))
+        self.assertFalse(self.record(attempt_id, fingerprint, observed_analysis=analyze_controls([{
+            "tag": "input", "id": "last_name", "input_type": "text",
+        }])))
         self.assertFalse(self.record(attempt_id, fingerprint, route_id="wrong-route"))
         self.assertFalse(self.record(attempt_id, fingerprint,
                                      document_version=self.application["document_version"] + 1))
@@ -145,11 +163,17 @@ class FormClassificationReceiptTests(unittest.TestCase):
                                      route_id=other_route_id))
         self.assertFalse(self.record(attempt_id, "not-a-fingerprint"))
         self.assertFalse(self.record(attempt_id, fingerprint,
-                                     result=classification_result({"status": "PASS", "fields": [
-                                         {"ambiguous": True,
-                                          "semantic_classification": "standard"}
-                                     ]})))
-        self.assertEqual(analysis["status"], "PASS")
+                                     observed_analysis={
+                                         "status": "PASS", "fields": [{
+                                             "index": 0, "tag": "input",
+                                             "id": "first_name", "name": None,
+                                             "input_type": "text", "ambiguous": True,
+                                             "semantic_classification": "standard",
+                                             "semantic_field_id": "first_name",
+                                             "sensitivity": "STANDARD",
+                                         }],
+                                     }))
+        self.assertEqual(classification_result(expected, observed), "PASS")
         self.assertEqual(self.receipts(), [])
         with self.store.engine.begin() as connection:
             connection.execute(update(m.routes).where(
