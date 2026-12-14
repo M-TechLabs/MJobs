@@ -1,5 +1,6 @@
 """Mounted consent -> durable outbox -> fresh worker -> synthetic browser/reload."""
 import copy
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -107,8 +108,21 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                 url=f"{dynamic}/ats/apply/{route['requisition']}"))
 
         from services.applications.mock_adapter import apply_mock
-        result = apply_mock(self.store, self.app_id, dynamic, self.root)
-        self.assertEqual(result["state"], "REVIEW_REQUIRED")
+        results, errors = [], []
+
+        def inspect_fixture_form():
+            try:
+                results.append(apply_mock(self.store, self.app_id, dynamic, self.root))
+            except BaseException as error:
+                errors.append(error)
+
+        worker = threading.Thread(target=inspect_fixture_form, daemon=True)
+        worker.start()
+        worker.join(timeout=90)
+        self.assertFalse(worker.is_alive(), "Synthetic form inspection exceeded its bounded wait")
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["state"], "REVIEW_REQUIRED")
         self.open_application()
 
         review = self.page.get_by_role("region", name="Conditional dry-run review", exact=True)
