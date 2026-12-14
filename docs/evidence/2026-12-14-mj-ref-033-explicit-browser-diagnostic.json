@@ -1,0 +1,98 @@
+{
+  "requirement_id": "MJ-REF-033",
+  "github_issue": 403,
+  "status": "PARTIAL",
+  "scope": "The normal Activity view reads existing diagnostic receipts without enqueueing, and one explicit Run diagnostic queues one bounded child from the current saved parent. The child records its own durable outcome and leaves the original operation, provider health, and imported postings unchanged. Broader browser and agent hard-preemption acceptance remains open.",
+  "tested": {
+    "protected_base": "ed101aaa53ab0cd4a4e4d3603bf4f79e4aa2c046",
+    "commit": "ed101aaa53ab0cd4a4e4d3603bf4f79e4aa2c046",
+    "tree": "6d0e9ad5dbaf41f403ea5083f94e4df1ac9882ad",
+    "web_tree": "a02a669e080511da9ee55300a758c43615235f9d",
+    "source_sha256": {
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "tests/browser/test_operation_progress.py": "349087DEA76CDA3D5BC13D3FADFE1CD3FED1A024520C9C522347786E53CA20FB",
+      "services/discovery/sources/browser.py": "E45BDE916BBC5E4767E6EF6E71110389EC7A2E78F5F0D02F1DDE443B3C810B00",
+      "tests/integration/test_browser_diagnostic_rerun_403.py": "37EEF6E9275CED4F00254B47ADC3F8949C2499625A44F9C8A61B2A8EE637EF14",
+      "workers/tasks.py": "2938B34A79BB183B5DAABF71A2511AA8CE4D357A0C6E9DFE7C4F33AA51B1E96C",
+      "services/discovery/browser_diagnostic.py": "B5FC0AE58776555134A8297C0EE7567B14FC181DEB9E17ED47DEE58101D23C8B",
+      "apps/api/browser_diagnostics.py": "9500A183D2DBF4D7A14C0027F5004E102F1E276A35EC3C95C0889F5685777F2A",
+      "apps/api/main.py": "A34E1EBC6D42E53EB3C6879BFC539B37727F80D028B8E7CF6F73A4B25E324C19",
+      "apps/web/src/operation-progress.tsx": "148E1035E3B075BDA508C4B3D600AA010C2323649917B955972BC7792FDA706F",
+      "apps/web/src/browser-diagnostic-action.tsx": "ABF3B50C0A640A12DCD97E8A23008B75E4DCEE17A7675D63B7014E76C1C3C6CD",
+      "apps/web/src/operation-progress.test.tsx": "26DDF41EBE6326BC56C5A0B43C3EF7A3377883B31EDF0142CB337688451484E9"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Normal mounted explicit diagnostic action creates exactly one bounded child; all read paths queue no operations"
+    },
+    {
+      "status": "PASS",
+      "scope": "Synthetic diagnostic completion, persisted result and foreign-scope, altered-parent/origin, cancellation and truncated-plan refusals in selected tests"
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Whole browser/agent operation coverage, hard preemption of synchronous handlers and live provider scenarios unverified"
+    }
+  ],
+  "receipt": {
+    "start_utc": "2026-12-14T14:28:47.3715014Z",
+    "cleanup_utc": "2026-12-14T14:32:00.3143665Z",
+    "mean_cpu_percent": 22.69,
+    "free_ram_gib": 18.29,
+    "remaining_owned_runners": 0,
+    "scoped_parent_non_loopback_attempts": 0,
+    "results": [
+      {
+        "name": "browser-diagnostic-explicit-403-browser-junit.xml",
+        "sha": "7257C3352910F011C7558AE38728807132662B46A7C6EC9987EE6B60F22C5818",
+        "cases": 1,
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "browser-diagnostic-explicit-403-junit.xml",
+        "sha": "B18D7B6A2B7CE3B9515B8FF3E2993AA1DA9DDA5CEC06330A9AAC117757E50F7A",
+        "cases": 10,
+        "tests": 18,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "browser-diagnostic-explicit-403-web-junit.xml",
+        "sha": "5244BF267159BE921EDADFAE2F46A8487A07EBDF4276A84D23C897DB86406F25",
+        "cases": 19,
+        "tests": 19,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    ],
+    "python_selectors": [
+      "tests/integration/test_browser_diagnostic_rerun_403.py"
+    ],
+    "component_selector": "src/operation-progress.test.tsx",
+    "browser_selector": "tests/browser/test_operation_progress.py::OperationProgressBrowserTests::test_activity_browser_diagnostic_runs_only_after_explicit_request",
+    "allowlisted_browser_fixture_flag": "MJOBS_BROWSER_BUDGET_403_LIVE=1 only for named loopback selector",
+    "typecheck_exit": 0,
+    "build_exit": 0,
+    "asset_sha256": {
+      "index.html": "1EBE13D613E7AC3C569B62908CA513E8072EFB7AE668D71AD2E544335797133F",
+      "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "index-CwYSBNF0.js": "59FD3CA66817A76C58F1B39984C0DB2102F69AAC3729912DEE63EBCC628EB53F"
+    }
+  },
+  "limits": [
+    "Isolated SQLite and synthetic loopback browser collection",
+    "Guard counters describe the guarded Python processes, not host-wide browser egress",
+    "No live source, remote provider, application submission or deployment"
+  ],
+  "recorded_at_utc": "2026-12-14T14:33:27Z"
+}
