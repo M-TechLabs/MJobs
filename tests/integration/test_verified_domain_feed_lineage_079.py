@@ -131,6 +131,8 @@ class VerifiedDomainFeedLineageTests(unittest.TestCase):
                 m.company_discovery_requests.c.id == request['id'])).mappings().one()
             current_operation = connection.execute(select(m.operations).where(
                 m.operations.c.id == operation['id'])).mappings().one()
+            current_profile = connection.execute(select(m.profiles).where(
+                m.profiles.c.id == current_request['profile_id'])).mappings().one()
             events = [dict(row) for row in connection.execute(select(m.audit).where(
                 m.audit.c.action == 'COMPANY_SOURCE_DISCOVERED',
                 m.audit.c.payload['discovery_request_id'].as_string() == request['id'],
@@ -146,6 +148,11 @@ class VerifiedDomainFeedLineageTests(unittest.TestCase):
                 m.audit.c.id == original_event['id'])).mappings().one()
         self.assertEqual(current_request['authorization'], 'VERIFIED_DOMAIN')
         self.assertEqual(current_request['operation_id'], operation['id'])
+        self.assertEqual(current_request['profile_id'], request['profile_id'])
+        self.assertEqual(current_request['profile_version'], request['profile_version'])
+        self.assertEqual(current_profile['version'], current_request['profile_version'])
+        self.assertEqual(current_operation['params']['profile_id'], current_request['profile_id'])
+        self.assertEqual(current_operation['params']['profile_version'], current_request['profile_version'])
         self.assertEqual(current_operation['state'], 'COMPLETED')
         self.assertEqual(len(events), 1)
         source_event = events[0]
@@ -160,7 +167,7 @@ class VerifiedDomainFeedLineageTests(unittest.TestCase):
         feed_source = next(row for row in sources if row['id'] == source_event['payload']['company_source_id'])
         self.assertEqual(feed_source['provider'], 'rss')
         self.assertEqual(feed_source['feed_url'], feed_url)
-        self.assertEqual(feed_source['profile_id'], 'fixture')
+        self.assertNotIn('profile_id', feed_source)
         self.assertEqual(feed_source['confidence'], 0.88)
         self.assertTrue(feed_source['enabled'])
         self.assertEqual(original_after['payload'], original_payload)
@@ -173,7 +180,9 @@ class VerifiedDomainFeedLineageTests(unittest.TestCase):
             with TestClient(create_app(
                     reopened, 'http://127.0.0.1:1', worker.output_dir,
                     'redis://127.0.0.1:1/0', operation_mode='PERSONAL')) as client:
-                response = client.get('/company-sources/view', params={'profile_id': 'fixture'})
+                response = client.get('/company-sources/view', params={
+                    'profile_id': current_request['profile_id'],
+                })
                 self.assertEqual(response.status_code, 200, response.text)
                 source_view = next(row for row in response.json()['company_sources']
                                    if row['id'] == feed_source['id'])
