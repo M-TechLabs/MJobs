@@ -70,6 +70,59 @@ class CompanyDiscoveryTests(unittest.TestCase):
         }])
         self.assertNotIn("raw_structured_html", observations[0])
 
+        for page_url, detail_url, employer_url, application_url in (
+            ("https://employer.example/careers", "https://employer.example:443/jobs/42",
+             "https://employer.example:443/about", "https://employer.example:443/apply/42"),
+            ("https://employer.example:443/careers", "https://employer.example/jobs/42",
+             "https://employer.example/about", "https://employer.example/apply/42"),
+        ):
+            with self.subTest(page_url=page_url):
+                equivalent_posting = {
+                    **posting, "url": detail_url,
+                    "hiringOrganization": {"@type": "Organization", "name": "Example Systems",
+                                           "url": employer_url},
+                    "potentialAction": {"@type": "ApplyAction", "target": application_url},
+                }
+                equivalent_html = '<script type="application/ld+json">' + json.dumps(
+                    equivalent_posting) + '</script>'
+                equivalent = parse_structured_html_jobs(
+                    equivalent_html, page_url, "Example Systems",
+                )
+                self.assertEqual(len(equivalent), 1)
+                self.assertEqual(len(structured_employer_observations(
+                    equivalent, page_url, "Example Systems",
+                )), 1)
+
+        page_url = "https://employer.example:8443/careers"
+        different_ports = (
+            ("https://employer.example:8444/jobs/42", page_url, page_url + "/apply/42",
+             "COMPANY_STRUCTURED_HTML_CROSS_ORIGIN"),
+            (page_url + "/jobs/42", "https://employer.example:8444/about",
+             page_url + "/apply/42", "COMPANY_STRUCTURED_HTML_EMPLOYER_INVALID"),
+            (page_url + "/jobs/42", page_url + "/about",
+             "https://employer.example:8444/apply/42", "COMPANY_STRUCTURED_HTML_APPLY_ROUTE_INVALID"),
+        )
+        for detail_url, employer_url, application_url, error in different_ports:
+            with self.subTest(error=error):
+                different_port_posting = {
+                    **posting, "url": detail_url,
+                    "hiringOrganization": {"@type": "Organization", "name": "Example Systems",
+                                           "url": employer_url},
+                    "potentialAction": {"@type": "ApplyAction", "target": application_url},
+                }
+                different_port_html = '<script type="application/ld+json">' + json.dumps(
+                    different_port_posting) + '</script>'
+                with self.assertRaisesRegex(ValueError, error):
+                    parse_structured_html_jobs(
+                        different_port_html, page_url, "Example Systems",
+                    )
+        self.assertEqual(structured_employer_observations([{
+            "id": "source-v1.0",
+            "raw_structured_html": {"hiringOrganization": {
+                "name": "Example Systems", "url": "https://employer.example:444/about",
+            }},
+        }], "https://employer.example/careers", "Example Systems"), [])
+
     def _personal_origin_store(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
