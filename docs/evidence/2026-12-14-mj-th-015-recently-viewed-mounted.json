@@ -1,0 +1,90 @@
+{
+  "requirement_id": "MJ-TH-015",
+  "github_issue": 919,
+  "status": "PARTIAL",
+  "scope": "Controlled mounted recently viewed history on exact protected source. Explicit visits, reload, closed status, profile isolation and clear run through the ordinary local UI and API.",
+  "tested": {
+    "commit": "dd1ada13ae1b482af4a7cbb7584998323cd4cb1d",
+    "tree": "d1eb05d400262f163d961dec98999f6b876299ba",
+    "web_tree": "f2811b0b6e621d88a73e4d815bfe7734ca78687f",
+    "source_sha256": {
+      "apps/api/recently_viewed.py": "5FFA9EF2555A851E8C830528E6C38987197DEECC76BA0E2D3CE753CA34857E6D",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "apps/web/src/recently-viewed-client.ts": "576247615793552D696603B85F6EFEE8377345797EBD6E5EC1C19E36AA6A6655",
+      "apps/web/src/recently-viewed-client.test.ts": "91B83ED3492B0B4A6BF27F93401EC1CC97D0BE6ABF7EA4EDEE5E4D27A113810C",
+      "apps/web/src/recently-viewed-panel.tsx": "048A63AF0A607A86B02BECA843732DFB8F6DB87C53152F95E6F04169A75DA5E6",
+      "apps/web/src/recently-viewed-panel.test.tsx": "D3B079AE8BC513BA688EE91651EEEDC8CCE6CDA5C3B17E30B5EBAD1C58DC2AAF",
+      "services/tracking/recently_viewed.py": "B7A898C1C049851B2FAA18230306AC29587E5F569BC307E013393E154767E9FD",
+      "migrations/versions/20261104rv01_profile_job_views.py": "70EE0C0D414306836ABC20240C60AC86DDEDB02FA5917B7AC60D7ADDD3F0F0BD",
+      "tests/integration/test_recently_viewed.py": "CA351FC84E01C555AE70931CB5F5077E657C370BCD90710A2384D34229BEE064",
+      "tests/integration/test_recently_viewed_migration.py": "8EFA862EC1FE812B3963A1108813C7BF507557D663F6D04FCE5247CB6581ED03",
+      "tests/browser/test_recently_viewed.py": "729F97B7737BF960893FD0293CAC57F132BEEB35CE9BA33360AF009559D2B794"
+    }
+  },
+  "receipt": {
+    "guard_sha256": "BDA15CA52072E28CEB55F459DBFE3DF98FE7F4AB151E71663E6BA3F608A91B17",
+    "host_preflight": {
+      "utc": "2026-12-14T19:24:23.0398950Z",
+      "samples": 10,
+      "cpu_percent": 30.18,
+      "free_gib": 18.22,
+      "competing": 0
+    },
+    "python_selectors": [
+      "tests/integration/test_recently_viewed.py",
+      "tests/integration/test_recently_viewed_migration.py"
+    ],
+    "web_selectors": [
+      "src/recently-viewed-client.test.ts",
+      "src/recently-viewed-panel.test.tsx"
+    ],
+    "chromium_selectors": [
+      "tests/browser/test_recently_viewed.py::RecentlyViewedBrowserTests::test_explicit_visits_reload_closed_status_profile_isolation_and_clear"
+    ],
+    "junit": [
+      {
+        "name": "recently-viewed-919-browser-junit.xml",
+        "sha": "AF5605087F5F315AC39E8F4B7041F56C6348BADFED03BFA321314664D9A13F06",
+        "cases": 1,
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0
+      },
+      {
+        "name": "recently-viewed-919-junit.xml",
+        "sha": "BDB7B8E21BB6D13A24B381FE038E2552127DEB255DB6A958AA69EBFA6EAE9CC2",
+        "cases": 8,
+        "tests": 18,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0
+      },
+      {
+        "name": "recently-viewed-919-web-junit.xml",
+        "sha": "C3630082B19B879B54738CD3A34F9750489FD1A9242A9B3F3BBD2DBA0D4D8674",
+        "cases": 10,
+        "tests": 10,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0
+      }
+    ],
+    "typecheck": "PASS",
+    "build": "PASS",
+    "scoped_nonloopback_python_attempts": 0,
+    "cleanup": {
+      "utc": "2026-12-14T19:25:00.7728751Z",
+      "remaining_owned_processes": 0
+    },
+    "coordinator_binding_json_sha256": "7D71D0CB01BB93C289AD22282078C7DD9303F8447D540EB2772C9816C7C21DB6"
+  },
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "ctx_b163eb8e3e16",
+    "result": "Verified protected source revision/tree and the three JUnit hashes and counters. Guard-input and cleanup binding is a separate coordinator record assembled from the exact run."
+  },
+  "limits": [
+    "SQLite and Chromium used controlled synthetic profiles. Disposable PostgreSQL, production migration and authenticated deployed acceptance remain unverified."
+  ]
+}
