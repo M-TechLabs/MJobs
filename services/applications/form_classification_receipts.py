@@ -12,81 +12,206 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
 from services.applications.attempt_history import STARTED, _event_id, input_fingerprint
-from services.applications.form_analysis import analyze_questionnaire
 
 
 ACTION = "APPLICATION_FORM_CLASSIFICATION_RECEIPT"
 _RESULT = "PASS"
 _FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
 
+# This is the mock adapter's explicit two-page contract.  The questionnaire
+# fingerprint still covers all ten questions; these entries only describe
+# where the corresponding controls are rendered by the current fixture.
+_QUESTION_CONTROLS = {
+    "name": ("pre_review", "name", "input", "text", True, "applicant_name"),
+    "email": ("pre_review", "email", "input", "email", True, "email_address"),
+    "resume": ("pre_review", "resume", "input", "file", True, "resume_upload"),
+    "cover-letter": ("pre_review", "cover", "input", "file", True, "cover_letter_upload"),
+    "country": ("pre_review", "country", "select", "select-one", True, "country"),
+    "remote": ("pre_review", "remote", "input", "radio", True, "remote"),
+    "application-id": ("confirmation", "application_id", "input", "text", True, "application_context"),
+    "fixture_question": ("confirmation", "answer", "textarea", "textarea", True, "fixture_answer"),
+}
+_QUESTION_REQUIREMENTS = {
+    "name": {"profile_paths": ["name"]},
+    "email": {"profile_paths": ["email"]},
+    "resume": {"document_kinds": ["resume"]},
+    "cover-letter": {"document_kinds": ["cover-letter"]},
+    "country": {"answer_ids": ["country"]},
+    "remote": {"answer_ids": ["remote"]},
+    "application-id": {"application_context": ["application_id"]},
+    "fixture_question": {"answer_ids": ["fixture_question"]},
+}
+_WORKFLOW_CONTROLS = {
+    "pre_review": {
+        "supporting": ("input", "file", False, True, "supporting_documents"),
+        "reviewed": ("input", "checkbox", True, False, "documents_reviewed"),
+    },
+    "confirmation": {
+        "confirmed": ("input", "checkbox", True, False, "synthetic_consent"),
+    },
+}
+_OPTIONAL_QUESTION_ABSENCE = {"optional_note": "NOT_RENDERED_BY_MOCK_FIXTURE"}
+_CONDITIONAL_QUESTION_ABSENCE = {
+    "region": "RENDERED_ONLY_BY_EXPLICIT_DYNAMIC_FIXTURE_MODE",
+}
+_QUESTION_ALIASES = {
+    "cover": "cover-letter",
+    "application_id": "application-id",
+    "answer": "fixture_question",
+}
+
 
 def _receipt_id(application_id: str, attempt_id: str) -> str:
     return identity("application-form-classification-receipt-v1", application_id, attempt_id)
 
 
-def _supported_shape(analysis: object):
-    if not isinstance(analysis, dict) or analysis.get("status") != "PASS":
+def _expected_questionnaire(questionnaire: object, fixture_mode: str | None):
+    if (not isinstance(questionnaire, dict)
+            or not isinstance(questionnaire.get("questions"), list)
+            or fixture_mode not in {None, "known", "unknown"}):
         return None
-    fields = analysis.get("fields")
-    if not isinstance(fields, list) or not fields:
+    questions = questionnaire["questions"]
+    by_id = {}
+    for question in questions:
+        if not isinstance(question, dict) or not isinstance(question.get("id"), str):
+            return None
+        question_id = question["id"]
+        if question_id in by_id:
+            return None
+        by_id[question_id] = question
+
+    expected_ids = set(_QUESTION_CONTROLS) | set(_OPTIONAL_QUESTION_ABSENCE) | set(_CONDITIONAL_QUESTION_ABSENCE)
+    if set(by_id) != expected_ids:
         return None
-    shape = []
-    for index, field in enumerate(fields):
-        if (not isinstance(field, dict) or field.get("ambiguous") is not False
-                or field.get("semantic_classification") not in {"standard", "sensitive"}):
+
+    # The absence rules are tied to the actual current mock fixture contract,
+    # not to a generic optional-question filter.
+    optional = by_id["optional_note"]
+    region = by_id["region"]
+    if (optional.get("required") is not False
+            or optional.get("requirements") != {"answer_ids": ["optional_note"]}
+            or region.get("required") is not False
+            or region.get("condition") != {"question_id": "country", "equals": "United States"}
+            or region.get("requirements") != {"answer_ids": ["state"]}):
+        return None
+    if fixture_mode == "unknown":
+        return None
+
+    stages = {"pre_review": [], "confirmation": []}
+    for question_id, contract in _QUESTION_CONTROLS.items():
+        stage, identity_value, tag, input_type, required, category = contract
+        question = by_id[question_id]
+        if (question.get("required") is not required
+                or question.get("requirements") != _QUESTION_REQUIREMENTS[question_id]):
             return None
-        input_type = field.get("input_type")
-        if field.get("tag") == "select" and input_type in {"select-one", "select-multiple"}:
-            input_type = "select"
-        identity_value = field.get("id") or field.get("name")
-        if not isinstance(identity_value, str) or not identity_value:
+        # The mock questionnaire may omit widget type, but any explicit type
+        # must agree with the adapter's fixed structural contract.
+        raw_tag = question.get("tag")
+        raw_type = question.get("input_type", question.get("type"))
+        if raw_tag is not None and raw_tag != tag:
             return None
-        shape.append({
-            "index": field.get("index"), "identity": identity_value,
-            "tag": field.get("tag"), "input_type": input_type,
-            "semantic_field_id": field.get("semantic_field_id"),
-            "semantic_classification": field.get("semantic_classification"),
-            "sensitivity": field.get("sensitivity"),
-            "ambiguous": field.get("ambiguous"),
+        if raw_type is not None and raw_type != input_type:
+            return None
+        stages[stage].append({
+            "question_id": question_id, "identity": identity_value,
+            "tag": tag, "input_type": input_type,
+            "required": required, "multiple": False, "category": category,
         })
-        if shape[-1]["index"] != index:
-            return None
-    return shape
+
+    # The default mock route does not render the conditional region control.
+    # An explicit known dynamic route is outside this two-page receipt shape;
+    # it must be reviewed by the existing dynamic-form path instead.
+    if fixture_mode == "known":
+        return None
+    for stage, controls in _WORKFLOW_CONTROLS.items():
+        for identity_value, (tag, input_type, required, multiple, category) in controls.items():
+            stages[stage].append({
+                "question_id": None, "identity": identity_value,
+                "tag": tag, "input_type": input_type,
+                "required": required, "multiple": multiple, "category": category,
+            })
+    return {"status": "PASS", "stages": stages}
 
 
-def analyze_visible_questionnaire(questionnaire: object) -> dict:
-    """Classify only explicitly visible, enabled questionnaire controls."""
-    if not isinstance(questionnaire, dict) or not isinstance(questionnaire.get("questions"), list):
-        return {"status": "UNKNOWN", "fields": []}
-    supported = []
-    for question in questionnaire["questions"]:
-        if not isinstance(question, dict):
-            return {"status": "UNKNOWN", "fields": []}
-        visible = question.get("visible", True)
-        disabled = question.get("disabled", False)
-        if type(visible) is not bool or type(disabled) is not bool:
-            return {"status": "UNKNOWN", "fields": []}
-        if visible and not disabled:
-            supported.append(question)
-    if not supported:
-        return {"status": "UNKNOWN", "fields": []}
-    return analyze_questionnaire({**questionnaire, "questions": supported})
+def analyze_visible_questionnaire(questionnaire: object, *, fixture_mode: str | None = None) -> dict:
+    """Classify the fixed questionnaire identities at their actual mock stages."""
+    expected = _expected_questionnaire(questionnaire, fixture_mode)
+    return expected if expected is not None else {"status": "UNKNOWN", "stages": {}}
+
+
+def analyze_rendered_stages(pre_review_controls: object, confirmation_controls: object) -> dict:
+    """Project two bounded DOM snapshots to structural categories only."""
+    stages = {}
+    for stage, controls in (("pre_review", pre_review_controls),
+                            ("confirmation", confirmation_controls)):
+        if not isinstance(controls, list) or not controls:
+            return {"status": "UNKNOWN", "stages": {}}
+        rows = []
+        seen = set()
+        for control in controls:
+            if not isinstance(control, dict):
+                return {"status": "UNKNOWN", "stages": {}}
+            identity_value = control.get("name")
+            if not isinstance(identity_value, str) or not identity_value:
+                return {"status": "UNKNOWN", "stages": {}}
+            question_id = _QUESTION_ALIASES.get(identity_value, identity_value)
+            contract = _QUESTION_CONTROLS.get(question_id)
+            if contract is not None and contract[0] == stage:
+                _, expected_identity, tag, input_type, required, category = contract
+                if identity_value != expected_identity:
+                    return {"status": "UNKNOWN", "stages": {}}
+                multiple = False
+            else:
+                workflow = _WORKFLOW_CONTROLS.get(stage, {}).get(identity_value)
+                if workflow is None:
+                    return {"status": "UNKNOWN", "stages": {}}
+                tag, input_type, required, multiple, category = workflow
+                question_id = None
+            if identity_value in seen:
+                return {"status": "UNKNOWN", "stages": {}}
+            seen.add(identity_value)
+            observed_question_id = control.get("question_id")
+            if observed_question_id not in (None, question_id):
+                return {"status": "UNKNOWN", "stages": {}}
+            control_id = control.get("id")
+            if control_id is not None and control_id != identity_value:
+                return {"status": "UNKNOWN", "stages": {}}
+            rows.append({
+                "question_id": question_id,
+                "identity": identity_value,
+                "tag": control.get("tag"),
+                "input_type": control.get("input_type"),
+                "required": control.get("required"),
+                "multiple": control.get("multiple"),
+                "category": category,
+            })
+        stages[stage] = rows
+    return {"status": "PASS", "stages": stages}
 
 
 def classification_result(expected: object, observed: object) -> str:
-    """Pass only when current observed controls match the supported preflight shape."""
-    expected_shape = _supported_shape(expected)
-    observed_shape = _supported_shape(observed)
-    if (expected_shape is None or observed_shape is None
-            or len(expected_shape) != len(observed_shape)):
+    """Pass only when both real mock stages exactly match their fixed contract."""
+    if (not isinstance(expected, dict) or expected.get("status") != "PASS"
+            or not isinstance(observed, dict) or observed.get("status") != "PASS"
+            or not isinstance(expected.get("stages"), dict)
+            or not isinstance(observed.get("stages"), dict)
+            or set(expected["stages"]) != {"pre_review", "confirmation"}
+            or set(observed["stages"]) != {"pre_review", "confirmation"}):
         return "REVIEW_REQUIRED"
-    for wanted, current in zip(expected_shape, observed_shape):
-        if any(wanted[key] != current[key] for key in (
-                "index", "identity", "tag", "semantic_field_id",
-                "semantic_classification", "sensitivity", "ambiguous")):
+    for stage in ("pre_review", "confirmation"):
+        wanted_rows = expected["stages"][stage]
+        current_rows = observed["stages"][stage]
+        if (not isinstance(wanted_rows, list) or not isinstance(current_rows, list)
+                or len(wanted_rows) != len(current_rows)):
             return "REVIEW_REQUIRED"
-        if wanted["input_type"] is not None and wanted["input_type"] != current["input_type"]:
+        wanted = {row.get("identity"): row for row in wanted_rows if isinstance(row, dict)}
+        current = {row.get("identity"): row for row in current_rows if isinstance(row, dict)}
+        if (len(wanted) != len(wanted_rows) or len(current) != len(current_rows)
+                or set(wanted) != set(current)):
             return "REVIEW_REQUIRED"
+        for identity_value in wanted:
+            if wanted[identity_value] != current[identity_value]:
+                return "REVIEW_REQUIRED"
     return _RESULT
 
 
@@ -94,6 +219,7 @@ def record_form_classification_receipt(
         store, *, application_id: str, attempt_id: str, route_id: str,
         profile_version: str, document_version: int,
         questionnaire_sha256: str, form_valid: bool,
+        confirmation_form_valid: bool,
         expected_analysis: object, observed_analysis: object) -> bool:
     """Append one exact-scope PASS receipt; invalid or stale inputs produce none."""
     if (not all(isinstance(value, str) and value for value in
@@ -103,7 +229,7 @@ def record_form_classification_receipt(
             or type(document_version) is not int or document_version < 1
             or not isinstance(questionnaire_sha256, str)
             or not _FINGERPRINT.fullmatch(questionnaire_sha256)
-            or form_valid is not True
+            or form_valid is not True or confirmation_form_valid is not True
             or classification_result(expected_analysis, observed_analysis) != _RESULT):
         return False
 
