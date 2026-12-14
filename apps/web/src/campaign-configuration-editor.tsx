@@ -129,7 +129,7 @@ export function CampaignConfigurationEditor({
 
   return <section className="panel campaign-configuration" aria-label="Campaign configuration">
     <h3>Campaign configuration</h3>
-    <p>These settings can narrow this saved search. Current global safety limits and user review still apply.</p>
+    <p>These settings are stored with this saved search. Its active schedule and limits still use the existing workspace controls.</p>
     <label>
       Document policy
       <select
@@ -166,13 +166,13 @@ export function CampaignConfigurationEditor({
             },
           })}
         />
-        Allow scheduled discovery when the saved-search schedule and global policy permit it
+        Save a preference to allow scheduled discovery
       </label>
-      <p>Only discovery can be scheduled. Document creation remains user-requested and reviewed.</p>
+      <p>This preference does not enable the saved-search schedule. Document creation remains user-requested and reviewed.</p>
     </fieldset>
     <fieldset disabled={disabled}>
       <legend>Campaign limits</legend>
-      <p>Blank values inherit current global limits; a campaign limit can only be more restrictive.</p>
+      <p>Leave a limit blank to save no campaign-specific limit.</p>
       {LIMIT_FIELDS.map(({ key, label }) => <label key={key}>
         {label}
         <input

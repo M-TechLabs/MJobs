@@ -67,5 +67,38 @@ class CampaignConfigurationSnapshotTests(unittest.TestCase):
         self.assertIs(configuration["automation_policy"]["require_user_review"], True)
 
 
+    def test_mounted_put_retains_legacy_omission_and_rejects_campaign_authority(self):
+        legacy = {"id": "legacy-campaign", "profile_id": "fixture", "name": "Legacy roles"}
+        configured = {
+            **legacy, "id": "configured-campaign", "name": "Configured roles",
+            "campaign_configuration": {"limits": {"daily": 10}},
+        }
+        with TestClient(self.app) as client:
+            for search in (legacy, configured):
+                saved = client.put("/search-profiles", json=search)
+                self.assertEqual(saved.status_code, 200, saved.text)
+                self.assertEqual(saved.json(), {"id": search["id"]})
+
+            original = get_search_profile(self.store, configured["id"])["criteria"]["campaign_configuration"]
+            self.assertEqual(original["limits"]["daily"], 10)
+            self.assertFalse(original["automation_policy"]["external_submission_enabled"])
+
+            for search in (legacy, configured):
+                rename = {key: search[key] for key in ("id", "profile_id")}
+                renamed = client.put("/search-profiles", json={**rename, "name": f"{search['name']} renamed"})
+                self.assertEqual(renamed.status_code, 200, renamed.text)
+
+            forbidden = {
+                **configured,
+                "campaign_configuration": {"automation_policy": {"external_submission_enabled": True}},
+            }
+            refusal = client.put("/search-profiles", json=forbidden)
+            self.assertEqual(refusal.status_code, 422, refusal.text)
+
+        self.assertNotIn("campaign_configuration", get_search_profile(self.store, legacy["id"])["criteria"])
+        saved = get_search_profile(self.store, configured["id"])
+        self.assertEqual(saved["name"], "Configured roles renamed")
+        self.assertEqual(saved["criteria"]["campaign_configuration"], original)
+
 if __name__ == "__main__":
     unittest.main()
