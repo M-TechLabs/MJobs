@@ -1,5 +1,6 @@
 """Synthetic parity controls for Arbeitnow's shared bounded HTTP path."""
 import json
+import socket
 
 import httpx
 import pytest
@@ -9,6 +10,22 @@ from services.discovery.sources.arbeitnow import API_URL, Arbeitnow, _finite_jso
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.http_client import SourceHttpClient
 from workers.operations import OperationCancelled
+
+
+@pytest.fixture(autouse=True)
+def deny_real_sockets(monkeypatch):
+    """Keep every test in this synthetic suite hermetic even if a transport patch is missed."""
+    attempts = []
+
+    def denied(*_args, **_kwargs):
+        attempts.append(True)
+        raise AssertionError("real network access is forbidden in this synthetic suite")
+
+    monkeypatch.setattr(socket.socket, "connect", denied)
+    monkeypatch.setattr(socket.socket, "connect_ex", denied)
+    monkeypatch.setattr(socket, "create_connection", denied)
+    yield
+    assert attempts == [], "synthetic suite attempted a real socket connection"
 
 
 def test_strict_policy_and_remotive_defaults_are_independent():
