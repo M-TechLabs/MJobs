@@ -51,9 +51,9 @@ const DATA_FLOW_ROWS = [
   { action: 'SOURCE_VERIFY', trigger: 'EXPLICIT_USER_ACTION', destination: 'SELECTED_VERIFIED_EMPLOYER_ORIGIN', payload_codes: ['PUBLIC_SOURCE_REQUEST'] },
   { action: 'SOURCE_COLLECTION', trigger: 'MANUAL_OR_CONFIGURED_SCHEDULE', destination: 'CONFIGURED_JOB_SOURCE', payload_codes: ['PUBLIC_SOURCE_REQUEST', 'CONFIGURED_SOURCE_REQUEST_PARAMETERS'] },
   { action: 'AI_EVALUATION', trigger: 'OPTIONAL_CONFIGURED_USER_ACTION', destination: 'SELECTED_CONFIGURED_PROVIDER', payload_codes: ['job_title', 'company', 'job_description', 'deterministic_match_score'], credential_route: 'SAVED_KEY_TO_OPENAI_PUBLIC_HOST_OR_PROVIDER_RUNTIME_UNKNOWN' },
-  { action: 'GMAIL_OAUTH', trigger: 'AUTHORIZED_GMAIL_SCAN', destination: 'GOOGLE_OAUTH', payload_codes: ['OAUTH_CLIENT_AUTHENTICATION', 'OAUTH_TOKEN_EXCHANGE'] },
+  { action: 'GMAIL_OAUTH', trigger: 'AUTHORIZED_GMAIL_SCAN', destination: 'GOOGLE_OAUTH', payload_codes: ['OAUTH_CLIENT_CREDENTIALS', 'OAUTH_REFRESH_TOKEN'] },
   { action: 'GMAIL_SCAN', trigger: 'EXPLICIT_USER_ACTION', destination: 'GOOGLE_GMAIL', payload_codes: ['GMAIL_METADATA', 'POSSIBLY_MATCHING_MESSAGE_BODIES'] },
-  { action: 'GMAIL_DISCONNECT', trigger: 'EXPLICIT_USER_ACTION', destination: 'GOOGLE_OAUTH', payload_codes: ['OAUTH_TOKEN_REVOCATION'] },
+  { action: 'GMAIL_DISCONNECT', trigger: 'EXPLICIT_USER_ACTION_IF_CONFIGURED', destination: 'GOOGLE_OAUTH', payload_codes: ['OAUTH_REFRESH_TOKEN'] },
 ] as const;
 
 type RetentionDataFlowRow = typeof DATA_FLOW_ROWS[number];
@@ -135,9 +135,9 @@ function RetentionDataFlowDisclosure({fetcher}: {fetcher: Fetcher}) {
         <li>Source verification is an explicit action. Review the saved origin on the source’s Verify card. The request is a public source request.</li>
         <li>Source collection can run manually or on a configured schedule. It contacts the configured job source with public-source requests and the configured source request parameters. Review the selected source settings for its destination and request choices.</li>
         <li>AI evaluation is an optional configured action. Review the selected provider in the AI plan. It can receive job title, company, job description, and deterministic match score. Saved OpenAI credentials route to the OpenAI public host; runtime provider destination may be unknown.</li>
-        <li>A Gmail scan uses Google OAuth for client authentication and token exchange. The token exchange contacts Google. The server encrypts the refresh token it stores.</li>
+        <li>A Gmail scan sends the saved refresh token and configured OAuth client credentials to Google to request read-only access. MJobs stores saved tokens encrypted.</li>
         <li>Gmail scanning is an explicit action to Google Gmail. It can read Gmail metadata and possibly matching message bodies.</li>
-        <li>Disconnecting Gmail is an explicit action that requests token revocation through Google OAuth.</li>
+        <li>Disconnecting Gmail removes the saved token from MJobs and requests revocation from Google when OAuth is configured.</li>
       </ul>
     </div>}
   </section>;

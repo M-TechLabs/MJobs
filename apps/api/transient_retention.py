@@ -156,7 +156,7 @@ def _public_data_flow() -> dict:
                 "trigger": "AUTHORIZED_GMAIL_SCAN",
                 "destination": "GOOGLE_OAUTH",
                 "payload_codes": [
-                    "OAUTH_CLIENT_AUTHENTICATION", "OAUTH_TOKEN_EXCHANGE",
+                    "OAUTH_CLIENT_CREDENTIALS", "OAUTH_REFRESH_TOKEN",
                 ],
             },
             {
@@ -167,9 +167,9 @@ def _public_data_flow() -> dict:
             },
             {
                 "action": "GMAIL_DISCONNECT",
-                "trigger": "EXPLICIT_USER_ACTION",
+                "trigger": "EXPLICIT_USER_ACTION_IF_CONFIGURED",
                 "destination": "GOOGLE_OAUTH",
-                "payload_codes": ["OAUTH_TOKEN_REVOCATION"],
+                "payload_codes": ["OAUTH_REFRESH_TOKEN"],
             },
         ],
     }
