@@ -228,7 +228,6 @@ def test_current_history_adapter_separates_imports_and_uses_exact_canonical_capt
     live = {"available": True, "observed_at": "2026-12-08T22:00:00Z",
             "original": current["original"], "reference": current["reference"]}
     monkeypatch.setattr(server, "AgentSupervisor", lambda *_args, **_kwargs: SimpleNamespace(root=root, bus=tmp_path))
-    monkeypatch.setattr(server, "StudioStore", lambda: None)
     monkeypatch.setattr(server, "published_origin", lambda _root: None)
     monkeypatch.setattr(server.MissionControl, "progress", lambda _self: live)
     archive_path = tmp_path / "archive.sqlite3"

@@ -48,7 +48,6 @@ def test_acceptance_history_browser(tmp_path):
                        if path.is_file()}
     supervisor = SimpleNamespace(root=repo, bus=tmp_path, mission_instance=True)
     with patch.object(mission_server, "AgentSupervisor", return_value=supervisor), \
-            patch.object(mission_server, "StudioStore", return_value=None), \
             patch.object(mission_server, "published_origin", return_value=None), \
             patch.object(mission_server.MissionControl, "_remote_sha",
                          return_value=(None, "Synthetic fixture; no remote request")):

@@ -169,7 +169,6 @@ def test_published_routes_retain_token_origin_and_current_evidence_gates(tmp_pat
     supervisor = SimpleNamespace(root=tmp_path, bus=tmp_path, mission_instance=True,
                                  _cached_telemetry=lambda _key, _ttl, callback: callback())
     monkeypatch.setattr(server, "AgentSupervisor", lambda *_args, **_kwargs: supervisor)
-    monkeypatch.setattr(server, "StudioStore", lambda: None)
     monkeypatch.setattr(server, "published_origin", lambda _root: "synthetic-origin")
     monkeypatch.setattr(server, "PublishedAcceptance", lambda *_args: tracker)
     monkeypatch.setattr(server, "read_orchestrator_profile", lambda: {"state": "not_linked"})

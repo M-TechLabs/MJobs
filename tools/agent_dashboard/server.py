@@ -28,8 +28,6 @@ from .delivery_ledger import DeliveryLedger
 from .development_activity import read_development_activity
 from .orchestrator_profile import read_orchestrator_profile
 from .published_acceptance import PublishedAcceptance, REFRESH_SECONDS, published_origin
-from tools.feature_studio.control import StudioStore, inventory as studio_inventory, probe as studio_probe, probe_remote as studio_probe_remote, plan as studio_plan
-from tools.feature_studio.validate import MAX_SPEC_BYTES, validate_spec
 
 
 
@@ -42,66 +40,6 @@ class LanePatch(BaseModel):
     prompt_override: str | None = None
     gpu_offload_percent: int | None = Field(default=None, ge=0, le=100)
 
-
-class StudioDraftRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    spec: dict[str, Any]
-    expected_revision: int | None = None
-    idempotency_key: str = Field(min_length=8, max_length=128)
-
-
-class FeatureStudioBodyLimit:
-    """Reject oversized draft requests while receiving, before JSON buffering."""
-
-    def __init__(self, app, limit: int = MAX_SPEC_BYTES):
-        self.app = app
-        self.limit = limit
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope.get("method") != "POST" or scope.get("path") != "/api/feature-studio/specs":
-            await self.app(scope, receive, send)
-            return
-        headers = {key.lower(): value for key, value in scope.get("headers", [])}
-        length = headers.get(b"content-length")
-        if length:
-            try:
-                if int(length) > self.limit:
-                    await self._too_large(scope, send)
-                    return
-            except ValueError:
-                await self._too_large(scope, send)
-                return
-        body = bytearray()
-        # Drain only through the first over-limit chunk, then reject without
-        # retaining any more request bytes.
-        while True:
-            message = await receive()
-            if message["type"] == "http.disconnect":
-                # The body is incomplete; do not invoke FastAPI or persist a
-                # partially received draft after the client has gone away.
-                return
-            if message["type"] == "http.request":
-                chunk = message.get("body", b"")
-                if len(body) + len(chunk) > self.limit:
-                    await self._too_large(scope, send)
-                    return
-                body.extend(chunk)
-                if not message.get("more_body", False):
-                    break
-        sent = False
-        async def replay():
-            nonlocal sent
-            if sent:
-                return {"type": "http.request", "body": b"", "more_body": False}
-            sent = True
-            return {"type": "http.request", "body": bytes(body), "more_body": False}
-        await self.app(scope, replay, send)
-
-    async def _too_large(self, scope, send):
-        response = JSONResponse({"detail": "Feature Studio specification exceeds the request size limit."}, status_code=413)
-        async def no_receive():
-            return {"type": "http.request", "body": b"", "more_body": False}
-        await response(scope, no_receive, send)
 
 
 def create_app(root: Path | None = None, *, mission_instance: bool = False,
@@ -149,7 +87,6 @@ def create_app(root: Path | None = None, *, mission_instance: bool = False,
         TrustedHostMiddleware,
         allowed_hosts=["127.0.0.1", "localhost", "testserver"],
     )
-    app.add_middleware(FeatureStudioBodyLimit)
     @app.middleware("http")
     async def fresh_observations(request: Request, call_next):
         response = await call_next(request)
@@ -167,58 +104,6 @@ def create_app(root: Path | None = None, *, mission_instance: bool = False,
     app.state.acceptance_timeline = acceptance_timeline
     delivery_ledger = DeliveryLedger(repo, progress_history)
     app.state.delivery_ledger = delivery_ledger
-
-    studio = StudioStore()
-    app.state.feature_studio = studio
-
-    @app.get("/api/feature-studio/health")
-    def feature_studio_health():
-        return {"status": "ready", "storage": "local-sqlite",
-                "remote_git_writes": False, "agent_execution": False}
-
-    @app.get("/api/feature-studio/specs")
-    def feature_studio_specs(repo: str | None = None):
-        return {"specs": studio.list(repo)}
-
-    @app.get("/api/feature-studio/spec/{owner}/{repo}/{spec_id}")
-    def feature_studio_spec(owner: str, repo: str, spec_id: str):
-        value = studio.get(f"{owner}/{repo}", spec_id)
-        if value is None:
-            raise HTTPException(404, "Specification not found")
-        return value
-
-    @app.post("/api/feature-studio/specs")
-    def feature_studio_save(body: StudioDraftRequest, request: Request):
-        mission.require_token(request, mission.token)
-        try:
-            return studio.save(body.spec, expected_revision=body.expected_revision,
-                               key=body.idempotency_key)
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from None
-
-    @app.get("/api/feature-studio/events")
-    def feature_studio_events():
-        return {"events": studio.events()}
-
-    @app.get("/api/feature-studio/repos")
-    def feature_studio_repos():
-        try:
-            return {"repositories": studio_inventory(), "scope": "read-only",
-                    "all_repo_rollout_active": False}
-        except (RuntimeError, OSError, ValueError) as exc:
-            raise HTTPException(503, f"Repository inventory unavailable: {str(exc)[:150]}") from None
-
-    @app.get("/api/feature-studio/probe/{owner}/{repo}/{spec_id}")
-    def feature_studio_probe(owner: str, repo: str, spec_id: str):
-        # Remote repositories are inspected via isolated read-only shallow clones.
-        value = studio.get(f"{owner}/{repo}", spec_id)
-        if not value:
-            raise HTTPException(404, "Specification not found")
-        try:
-            findings = (studio_probe(supervisor.root, value["spec"]) if f"{owner}/{repo}" == "MulattoTech/MJobs" else studio_probe_remote(f"{owner}/{repo}", value["spec"]))
-        except (RuntimeError, OSError, ValueError) as exc:
-            raise HTTPException(503, f"Repository discovery unavailable: {str(exc)[:150]}") from None
-        return {"discovery": findings, "plan": studio_plan(value["spec"], findings)}
 
     @app.get("/api/launcher/health")
     def launcher_health():

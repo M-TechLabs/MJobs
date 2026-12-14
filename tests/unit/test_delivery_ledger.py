@@ -40,8 +40,6 @@ def ledger_api_app(monkeypatch, repo, tmp_path):
     expected_root = repo.resolve()
     history_db = tmp_path / "history.sqlite3"
     archive_db = tmp_path / "archive.sqlite3"
-    studio_db = tmp_path / "feature-studio.sqlite3"
-    studio_type = server.StudioStore
     stopped_roots = []
     supervisors = []
 
@@ -50,13 +48,8 @@ def ledger_api_app(monkeypatch, repo, tmp_path):
         assert supervisor.root == expected_root
         stopped_roots.append(supervisor.root)
 
-    def owned_studio_store():
-        # Pass db explicitly: StudioStore's default is bound at import time.
-        return studio_type(db=studio_db)
-
     monkeypatch.setattr(
         server.AgentSupervisor, "_monitor_loop", finish_fixture_monitor)
-    monkeypatch.setattr(server, "StudioStore", owned_studio_store)
 
     def create():
         app = server.create_app(
@@ -69,11 +62,9 @@ def ledger_api_app(monkeypatch, repo, tmp_path):
         assert supervisor.common.resolve().is_relative_to(expected_root)
         assert supervisor.log_dir.resolve().is_relative_to(expected_root)
         assert supervisor._children == {} and supervisor._viewers == {}
-        assert isinstance(app.state.feature_studio, studio_type)
-        assert app.state.feature_studio.db.resolve() == studio_db.resolve()
         assert app.state.progress_history.db_path.resolve() == history_db.resolve()
         assert app.state.acceptance_timeline.archive.db_path.resolve() == archive_db.resolve()
-        assert studio_db.is_file() and history_db.is_file()
+        assert history_db.is_file()
         return app
 
     yield create
@@ -287,6 +278,8 @@ def test_api_route_is_readonly_and_enforces_bounds(monkeypatch, ledger_api_app):
     )
     app = ledger_api_app()
     with TestClient(app) as client:
+        assert client.get("/api/feature-studio/health").status_code == 404
+        assert client.get("/static/feature-studio.html").status_code == 404
         response = client.get("/api/delivery-ledger?limit=1")
         assert response.status_code == 200
         assert response.json()["events"][0]["kind"] == "commit"
