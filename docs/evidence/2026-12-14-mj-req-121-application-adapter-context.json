@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T13:12:45Z",
+  "requirement_id": "MJ-REQ-121",
+  "github_issue": 122,
+  "result": "PASS",
+  "tested": {
+    "revision": "b17796af1bd10f638ba151feadb8994f4289293a",
+    "tree": "b8e7d6a646f14a4f934c1ce96215c09ac168449b",
+    "protected_base": "8d6ec817706974109750d6455d78e6152672a2e6",
+    "web_tree": "c9e6890ae05b12dc5a1b3cafb572f75fa9d2b01a",
+    "runtime": "Windows Python 3.12.10, isolated SQLite, owned loopback fixtures",
+    "source_sha256": {
+      "services/applications/application_adapter.py": "88E4D1C6688D0A2947373B65BDFD3F0E665055CBC46AFAB6EB21FA057E0EC1AB",
+      "services/applications/mock_adapter.py": "BF021C3F261AFBC6335ACA88B94FF6FACACE700F01B5DE96D94BC6213832224E",
+      "services/applications/owned_ats_execution.py": "C30D31776C6C5108660C6F670B84269B65BE8E94CE81135611867B58B727F30A",
+      "tests/integration/test_application_adapter_context_122.py": "B24D81A304DF208F018C14B8C08B6D6FB0983C0A630624ECFD30F9C38F311C8D",
+      "tests/integration/test_application_adapter_ordinary_context_122.py": "D7C389238EB831872B39C1CA40C4E80BE1DFF842CFA45F5C101E7EA63DAD4355"
+    }
+  },
+  "criteria": [
+    "The first-class adapter contract binds the normalized user profile, job, application route, resume, cover letter, answer bank, browser profile and automation policy.",
+    "Native Greenhouse and Lever, and the ordinary owned mock flow, use that context in normal mounted execution.",
+    "Dry runs neither submit nor resolve submission policy. Explicit owned fixture submission resolves current central policy at admission.",
+    "Native readback uses a bounded evidence projection. The ordinary audit retains only its existing profile, application and target ownership metadata. Operation parameters exclude the full execution context.",
+    "Ashby's unsupported submit route refuses before queueing, browser launch or form POST."
+  ],
+  "checks": {
+    "selectors": [
+      "tests/integration/test_application_adapter_ordinary_context_122.py::test_mounted_ordinary_mock_dry_run_uses_the_shared_application_context",
+      "tests/integration/test_application_adapter_context_122.py::test_mounted_native_dry_run_reopens_normalized_application_context",
+      "tests/integration/test_owned_ats_execution.py::test_public_mock_run_uses_real_native_adapter_and_server_receipt",
+      "tests/integration/test_ashby_owned_dry_run_225.py::test_ashby_rejects_submit_true_before_queue_launch_or_post"
+    ],
+    "passed": 6,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "junit_sha256": "34B3367ED814F35DD0A77622AF5BEBCA3B9F604BDA1FDCDC70B1A09C404090E0"
+  },
+  "earlier_red_receipt": {
+    "junit_sha256": "982EED9BE0E4D0803CC26827BF10E456D35661FC4847619A1D834773073B8E0E",
+    "scope": "The original assertion rejected the existing ownership metadata. The updated assertion checks the exact tuple and excludes the full normalized context."
+  },
+  "guard": {
+    "admitted_at_utc": "2026-12-14T13:06:54.5925732Z",
+    "cpu_samples": 10,
+    "mean_cpu_percent": 22.59,
+    "free_memory_gib": 20.09,
+    "competing_runtimes": 0,
+    "parent_python_non_loopback_attempts": 0,
+    "owned_runtime_remaining": 0,
+    "cleanup_verified_at_utc": "2026-12-14T13:08:13.7335501Z"
+  },
+  "review": "Independent local review verified the eight-field contract, both executable owned paths, policy timing, privacy and the exact six-test receipt.",
+  "not_run": [
+    "Real external applications and unsupported provider execution",
+    "Hosted checks, PostgreSQL and release verification"
+  ]
+}
