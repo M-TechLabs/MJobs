@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-12-14T06:37:06Z",
+  "requirement_id": "MJ-REQ-136",
+  "github_issue": 137,
+  "result": "PASS",
+  "protected_pr": 1486,
+  "protected_merge": "41632c5528b3d3795c15b815339b4f74b8443357",
+  "candidate": "539a294a88aa143f4e3c2868b85265150876ebf2",
+  "tree": "40806596df6a7e359ae2bded090a289a3f9d788e",
+  "web_source_tree": "a19233f8b092534ffe0003cf22ec56426332c024",
+  "criteria": {
+    "saved_fields": [
+      "job",
+      "company",
+      "route",
+      "resume",
+      "cover letter",
+      "answers",
+      "blockers",
+      "automation confidence"
+    ],
+    "positive": "Current PREPARED state with a settled planned route and consistent ready evidence reads back qualitative COMPLETE after reload. Preflight is shown separately.",
+    "blocked_and_missing": "Missing cover letter or unsettled route does not appear complete. The preview shows uncertainty and blockers with reasons.",
+    "scope_and_safety": "The selected application is restored within its profile. The mounted flow uses GET requests only against owned loopback. It preserves application state without starting automation."
+  },
+  "validation": {
+    "frontend": "Fresh offline TypeScript check and Vite build passed.",
+    "build_inputs_and_assets_sha256": "15BE6B9AF6A5387C84C96E38A8184DCB88208390F99439715F86CF696DD850A5",
+    "chromium_junit_sha256": "3DCD347513ABA5538AEDD73E9293F4C7E6FBB0E518F0961A5DFBF2FA3A1AE074",
+    "passed": 2,
+    "failed": 0,
+    "skipped": 0,
+    "selectors": [
+      "tests/browser/test_application_preview.py::ApplicationPreviewBrowserTests::test_selected_application_preview_survives_reload_without_starting_automation",
+      "tests/browser/test_application_preview.py::ApplicationPreviewBrowserTests::test_missing_cover_letter_stays_unknown_and_is_shown_as_a_blocker"
+    ]
+  },
+  "limitations": [
+    "The automation confidence display is qualitative evidence completeness. The product has no calibrated saved score for this preview.",
+    "The fixtures use local SQLite and synthetic application data. Hosted checks, manual user acceptance, deployed runtime and live ATS were not run. External submission remains off."
+  ]
+}
