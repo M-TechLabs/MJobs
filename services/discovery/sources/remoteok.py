@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 import httpx
 
 from services.discovery.sources.errors import SourceError
+from services.discovery.sources.locale import REMOTEOK_LOCALE
 from services.discovery.sources.retry_after import retry_after_seconds
 from services.discovery.sources.http_transport import SourceTransport
 from services.discovery.sources.structured_text import structured_text
@@ -156,7 +157,7 @@ class RemoteOK:
             SourceCapability.SALARY,
             SourceCapability.REMOTE_METADATA,
             SourceCapability.APPLICATION_REDIRECT,
-        }))
+        }), locale_metadata=REMOTEOK_LOCALE)
 
     def health(self):
         with self._status_lock:
