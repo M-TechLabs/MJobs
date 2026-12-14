@@ -208,6 +208,39 @@ describe('CompanySave', () => {
     expect(node.querySelector('button')?.disabled).toBe(false);
   });
 
+  it('keeps distinct exact owner tuples separate when an identifier contains a delimiter', async () => {
+    const firstBinding = { ...binding, profileId: 'a\u0000b', companyId: 'c' };
+    const nextBinding = { ...binding, profileId: 'a', companyId: 'b\u0000c' };
+    const first = deferred<CompanySaveReadback>();
+    const client: CompanySaveClient = {
+      get: vi.fn((profileId, companyId) => profileId === firstBinding.profileId ? first.promise :
+        Promise.resolve({ ...empty, profile_id: profileId, company_id: companyId })),
+      set: vi.fn(),
+    };
+    const node = await mount(client, firstBinding);
+
+    await act(async () => root?.render(<CompanySave {...nextBinding} client={client} />));
+    await act(async () => first.resolve({ ...saved, profile_id: firstBinding.profileId, company_id: firstBinding.companyId }));
+
+    expect(client.get).toHaveBeenLastCalledWith(nextBinding.profileId, nextBinding.companyId);
+    expect(node.textContent).toContain('Company is not saved for this profile.');
+  });
+
+  it('does not carry an uncertain write identity to a different exact owner tuple', async () => {
+    const fetchMock = vi.fn(async (_path: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ detail: 'unavailable' }), { status: 503 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createCompanySaveClient();
+    const request = { profile_version: binding.profileVersion, job_id: binding.jobId, posting_id: binding.postingId,
+      candidate_id: binding.candidateId, request_id: 'request-1', saved: true };
+
+    await expect(client.set('a\u0000b', 'c', request)).rejects.toThrow();
+    await expect(client.set('a', 'b\u0000c', { ...request, request_id: 'request-2' })).rejects.toThrow();
+
+    expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(init?.body as string).request_id))
+      .toEqual(['request-1', 'request-2']);
+  });
+
   it('preserves the last confirmed state on refusal and reuses the exact retry intent', async () => {
     const client: CompanySaveClient = { get: vi.fn().mockResolvedValue(empty), set: vi.fn().mockRejectedValue(new Error('private failure detail')) };
     const node = await mount(client);

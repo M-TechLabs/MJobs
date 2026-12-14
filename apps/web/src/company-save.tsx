@@ -57,10 +57,10 @@ function companySavePath(profileId: string, companyId: string): string {
 
 export function createCompanySaveClient(): CompanySaveClient {
   const pending = new Map<string, string>();
-  const keyFor = (profileId: string, companyId: string, request: CompanySaveRequest) => [
+  const keyFor = (profileId: string, companyId: string, request: CompanySaveRequest) => JSON.stringify([
     profileId, companyId, request.profile_version, request.job_id, request.posting_id,
     request.candidate_id, request.saved,
-  ].join('\u0000');
+  ]);
   return {
     get: async (profileId, companyId) => api<CompanySaveReadback>(
       companySavePath(profileId, companyId),
@@ -143,8 +143,9 @@ function confirmsRequest(value: CompanySaveReadback, request: CompanySaveRequest
 
 type Props = Binding & { companyName: string; client: CompanySaveClient };
 type State = { scope: string; saved: CompanySaveReadback | null; loading: boolean; writing: boolean; error: boolean };
-const scopeOf = (binding: Binding) => [binding.profileId, binding.companyId, binding.jobId, binding.postingId,
-  binding.candidateId, binding.profileVersion].join('\u0000');
+const scopeOf = (binding: Binding) => JSON.stringify([
+  binding.profileId, binding.companyId, binding.jobId, binding.postingId, binding.candidateId, binding.profileVersion,
+]);
 
 export function CompanySave({ profileId, companyId, jobId, postingId, candidateId, profileVersion,
   companyName, client }: Props) {
