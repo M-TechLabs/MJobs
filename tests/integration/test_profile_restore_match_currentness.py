@@ -71,7 +71,8 @@ class ProfileRestoreMatchCurrentnessTests(unittest.TestCase):
         self.assertTrue(all(not fact["verified"] and not fact["user_approved"]
                             for fact in profile["facts"]))
         self.assertEqual(get_skill_gap_heatmap(store, profile_id), {
-            "profile_version": profile["version"], "jobs_examined": 0, "skills": [],
+            "profile_version": profile["version"], "jobs_examined": 0,
+            "unknown_requirements_job_count": 0, "skills": [],
         })
         jobs = store.jobs(profile_id)
         self.assertEqual(len(jobs), 1)

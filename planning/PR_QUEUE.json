@@ -1556,6 +1556,15 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-122-generic-html-structural-review.json"
           ]
+        },
+        {
+          "issue_number": 125,
+          "requirement_id": "MJ-REQ-124",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "Controlled Windows restore now succeeds with verified private owned leaves. Existing permissive POSIX leaves and files are refused by descriptor checks with a function-level Linux proof. The first-run preparation preference follows in its own slice.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-124-private-restore-prerequisite.json"
+          ]
         }
       ]
     },
