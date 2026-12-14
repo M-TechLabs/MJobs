@@ -72,15 +72,15 @@ def normalize_campaign_settings(value=None):
         raise ValueError("Campaign configuration contains unsupported fields")
 
     document = value.get("document_policy", {})
-    if (not isinstance(document, Mapping)
-            or set(document) - {"mode", "require_user_review"}
-            or document.get("mode", "APPROVED_PROFILE_ONLY") not in DOCUMENT_POLICY_MODES
+    if not isinstance(document, Mapping):
+        raise ValueError("Campaign document policy is invalid")
+    mode = document.get("mode", "APPROVED_PROFILE_ONLY")
+    if (set(document) - {"mode", "require_user_review"}
+            or not isinstance(mode, str)
+            or mode not in DOCUMENT_POLICY_MODES
             or document.get("require_user_review", True) is not True):
         raise ValueError("Campaign document policy is invalid")
-    document_policy = {
-        "mode": document.get("mode", "APPROVED_PROFILE_ONLY"),
-        "require_user_review": True,
-    }
+    document_policy = {"mode": mode, "require_user_review": True}
 
     automation = value.get("automation_policy", {})
     if (not isinstance(automation, Mapping)

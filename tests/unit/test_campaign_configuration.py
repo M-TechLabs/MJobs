@@ -131,6 +131,16 @@ class CampaignConfigurationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     normalize_campaign_settings(value)
 
+    def test_document_mode_requires_a_string_and_malformed_json_arrays_use_value_errors(self):
+        for mode in ([], ["APPROVED_PROFILE_ONLY"], {}, 1, None):
+            with self.subTest(mode=mode):
+                with self.assertRaisesRegex(ValueError, "Campaign document policy is invalid"):
+                    normalize_campaign_settings({"document_policy": {"mode": mode}})
+        for value in ([], {"document_policy": []}, {"campaign_configuration": []}):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    normalize_campaign_settings(value)
+
     def test_campaign_actions_intersect_global_permission_and_saved_schedule(self):
         configuration = build_campaign_configuration(BASE_CRITERIA, ["board-a"], BASE_SETTINGS)
         self.assertEqual(effective_campaign_actions(
@@ -316,6 +326,67 @@ class CampaignConfigurationPersistenceTests(unittest.TestCase):
             list_search_history(self.store, "campaign-profile", search_profile_id="campaign-1")["runs"],
             [],
         )
+
+    def test_omitted_configuration_preserves_saved_settings_and_prior_history(self):
+        self.save_campaign()
+        campaign, snapshot, configuration = self.snapshot_for_campaign()
+        self.record_campaign_run(snapshot)
+
+        save_search_profile(self.store, {
+            "id": "campaign-1", "profile_id": "campaign-profile", "name": "Systems roles renamed",
+        })
+
+        reopened = Store(f"sqlite:///{self.database.as_posix()}")
+        try:
+            current = get_search_profile(reopened, "campaign-1")
+            runs = list_search_history(
+                reopened, "campaign-profile", search_profile_id="campaign-1",
+            )["runs"]
+        finally:
+            reopened.engine.dispose()
+
+        self.assertEqual(current["criteria"]["campaign_configuration"], configuration)
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(runs[0]["campaign_snapshot"]["criteria"], campaign["criteria"])
+        self.assertEqual(runs[0]["campaign_snapshot"]["name"], "Systems roles")
+
+    def test_legacy_search_without_configuration_remains_editable_and_history_readable(self):
+        save_search_profile(self.store, {
+            "id": "campaign-1", "profile_id": "campaign-profile", "name": "Legacy roles",
+            "include_titles": ["Systems Engineer"], "source_ids": [],
+        })
+        legacy = get_search_profile(self.store, "campaign-1")
+        self.assertNotIn("campaign_configuration", legacy["criteria"])
+        default_configuration = build_campaign_configuration(legacy["criteria"], legacy["source_ids"])
+        self.assertEqual(default_configuration["document_policy"]["mode"], "APPROVED_PROFILE_ONLY")
+        self.assertIs(default_configuration["automation_policy"]["external_submission_enabled"], False)
+
+        save_search_profile(self.store, {
+            "id": "campaign-1", "profile_id": "campaign-profile", "name": "Legacy roles edited",
+        })
+        edited = get_search_profile(self.store, "campaign-1")
+        self.assertNotIn("campaign_configuration", edited["criteria"])
+        snapshot = {
+            "id": "campaign-1", "name": edited["name"], "criteria": edited["criteria"],
+            "source_ids": edited["source_ids"], "updated_at": edited["updated_at"],
+        }
+        self.record_campaign_run(snapshot)
+        runs = list_search_history(
+            self.store, "campaign-profile", search_profile_id="campaign-1",
+        )["runs"]
+        self.assertNotIn("campaign_configuration", runs[0]["campaign_snapshot"]["criteria"])
+
+    def test_history_maps_malformed_campaign_json_arrays_to_snapshot_validation_error(self):
+        self.save_campaign()
+        for replacement in (
+            {"document_policy": {"mode": []}},
+            [],
+        ):
+            with self.subTest(replacement=replacement):
+                _, snapshot, _ = self.snapshot_for_campaign()
+                snapshot["criteria"]["campaign_configuration"] = replacement
+                with self.assertRaisesRegex(ValueError, "SEARCH_HISTORY_CAMPAIGN_SNAPSHOT_INVALID"):
+                    self.record_campaign_run(snapshot)
 
 
 if __name__ == "__main__":
