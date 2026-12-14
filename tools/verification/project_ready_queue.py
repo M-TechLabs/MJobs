@@ -34,6 +34,7 @@ KNOWN_PILOT_TOOLING_PATHS = {
     "tests/fixtures/project_ready_queue_positive.expected.json",
     "docs/AI_AGENT_CONTINUITY.md",
 }
+KNOWN_SAME_OWNER_SELECTOR_PATH = "tests/integration/test_company_workspace_structured_observation_060.py"
 
 
 class SourceError(RuntimeError):
@@ -324,6 +325,39 @@ def _task_issue_refs(spec: str) -> set[int]:
     return refs
 
 
+def _owned_path_tokens(spec: str) -> list[str]:
+    tokens: list[str] = []
+    denied_text = "no commit/runtime/tests/imports/setup/providers/publication"
+    folded_spec = spec.casefold()
+    denied_operations: list[tuple[int, int]] = []
+    search_from = 0
+    while (start := folded_spec.find(denied_text, search_from)) >= 0:
+        denied_operations.append((start, start + len(denied_text)))
+        search_from = start + len(denied_text)
+    for match in re.finditer(
+            r"(?i)(?:\.agents|apps|services|tests|tools|docs|planning|fixtures|workers|packages)/[\w./-]+",
+            spec):
+        path_end = match.end() - (len(match.group()) - len(match.group().rstrip(".,;:")))
+        if any(start <= match.start() and path_end <= end for start, end in denied_operations):
+            continue
+        tokens.append(match.group().rstrip(".,;:").replace("\\", "/"))
+    return sorted(set(tokens))
+
+
+def _same_owner_issue_scope(spec: str) -> tuple[int | None, list[str], bool]:
+    """Accept Same #N only for the exact bounded selector path in this pilot."""
+    anchors = [int(value) for value in re.findall(r"(?i)\bSame\s+#(\d{1,5})\s+owner\b", spec)]
+    if not anchors:
+        return None, [], False
+    paths = _owned_path_tokens(spec)
+    bounded = re.search(
+        r"(?is)\bOwn only one new selector in (tests/integration/test_company_workspace_structured_observation_060\.py)\b",
+        spec)
+    valid = (len(anchors) == 1 and bounded is not None and paths == [KNOWN_SAME_OWNER_SELECTOR_PATH]
+             and not _task_issue_refs(spec))
+    return (anchors[0] if valid else None), paths, True
+
+
 def _is_explicit_read_only(spec: str) -> bool:
     text = spec.casefold()
     read_markers = ("mjobs-delivery read only", "read-only analysis", "lightweight read-only",
@@ -377,8 +411,15 @@ def classify_task_scope(dispatch_id: str, task_id: str, title: str, spec: str,
         return {"kind": "settled", "issue_numbers": [], "owned_paths": []}
     readonly = _is_explicit_read_only(spec)
     issue_numbers = sorted(_task_issue_refs(spec))
+    same_owner_issue, same_owner_paths, has_same_owner = _same_owner_issue_scope(spec)
     if readonly:
         return {"kind": "read_only", "issue_numbers": issue_numbers, "owned_paths": []}
+    if has_same_owner:
+        if same_owner_issue is not None and not issue_numbers:
+            return {"kind": "issue_scoped", "issue_numbers": [same_owner_issue],
+                    "owned_paths": same_owner_paths}
+        return {"kind": "unknown_write_scope", "issue_numbers": [],
+                "owned_paths": same_owner_paths}
     if _has_pilot_tooling_scope_markers(spec) and not _is_known_pilot_tooling_task(
             dispatch_id, task_id, spec):
         return {"kind": "unknown_write_scope", "issue_numbers": [],
@@ -386,9 +427,7 @@ def classify_task_scope(dispatch_id: str, task_id: str, title: str, spec: str,
     if _is_known_pilot_tooling_task(dispatch_id, task_id, spec):
         return {"kind": "tooling_only", "issue_numbers": [],
                 "owned_paths": sorted(KNOWN_PILOT_TOOLING_PATHS)}
-    owned_paths = sorted({token.rstrip(".,;:").replace("\\", "/") for token in re.findall(
-        r"(?i)(?:\.agents|apps|services|tests|tools|docs|planning|fixtures|workers|packages)/[\w./-]+",
-        spec)})
+    owned_paths = _owned_path_tokens(spec)
     if issue_numbers:
         return {"kind": "issue_scoped", "issue_numbers": issue_numbers, "owned_paths": owned_paths}
     if owned_paths:

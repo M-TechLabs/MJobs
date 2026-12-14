@@ -143,6 +143,35 @@ class ProjectReadyQueueTests(unittest.TestCase):
         self.assertEqual(exact["kind"], "issue_scoped")
         self.assertEqual(exact["issue_numbers"], [389])
 
+    def test_same_owner_requires_the_exact_bounded_selector_scope(self):
+        contract = ("Use mjobs-delivery. Same #61 owner, new registered worktree at exact base. "
+                    "Own only one new selector in tests/integration/"
+                    "test_company_workspace_structured_observation_060.py. "
+                    "No commit/runtime/tests/imports/setup/providers/publication.")
+        result = classify_task_scope("ctx", "task", "Selector work", contract, "dispatched")
+        self.assertEqual(result["kind"], "issue_scoped")
+        self.assertEqual(result["issue_numbers"], [61])
+        self.assertEqual(result["owned_paths"], [
+            "tests/integration/test_company_workspace_structured_observation_060.py"])
+
+    def test_same_owner_informational_or_pr_mentions_do_not_waive_scope(self):
+        prose = classify_task_scope("ctx", "task", "PR #61", "Same #61 owner was mentioned; review PR #61.",
+                                    "dispatched")
+        self.assertEqual(prose["kind"], "unknown_write_scope")
+        cited = classify_task_scope("ctx", "task", "selector",
+            "Same #61 owner. Implement after prerequisite PR #389 merges.", "dispatched")
+        self.assertEqual(cited["kind"], "unknown_write_scope")
+
+    def test_same_owner_mixed_or_different_writable_paths_block(self):
+        prefix = "Same #61 owner. Own only one new selector in "
+        mixed = classify_task_scope("ctx", "task", "selector", prefix +
+            "tests/integration/test_company_workspace_structured_observation_060.py and "
+            "services/api/extra.py.", "dispatched")
+        self.assertEqual(mixed["kind"], "unknown_write_scope")
+        unknown = classify_task_scope("ctx", "task", "selector",
+            "Same #61 owner. Own only services/discovery/sources/remoteok.py.", "dispatched")
+        self.assertEqual(unknown["kind"], "unknown_write_scope")
+
     def test_settled_historical_dispatch_has_no_active_claim(self):
         self.assertEqual(classify_task_scope("ctx", "task", "old", "", "completed")["kind"], "settled")
         with patch("tools.verification.project_ready_queue._live_owners_once",
