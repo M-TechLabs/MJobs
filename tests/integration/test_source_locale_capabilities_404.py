@@ -382,12 +382,22 @@ class SourceLocaleCapabilities404Tests(unittest.TestCase):
         older = self.client.get("/search-profiles/locale-old-remoteok")
         self.assertEqual(older.status_code, 200, older.text)
         self.assertEqual(older.json()["criteria"]["countries"], ["DE"])
-        blocked_rename = self.client.put("/search-profiles", json={
-            "id": "locale-old-remoteok", "profile_id": "fixture", "name": "Renamed",
+        renamed = self.client.put("/search-profiles", json={
+            "id": "locale-old-remoteok", "profile_id": "fixture",
+            "name": "Renamed older row",
         })
-        self.assertEqual(blocked_rename.status_code, 422, blocked_rename.text)
+        self.assertEqual(renamed.status_code, 200, renamed.text)
         older = self.client.get("/search-profiles/locale-old-remoteok").json()
-        self.assertEqual(older["name"], "Older row")
+        self.assertEqual(older["name"], "Renamed older row")
+        blocked_reactivation = self.client.put("/search-profiles", json={
+            "id": "locale-old-remoteok", "profile_id": "fixture",
+            "name": "Renamed older row", "enabled": True,
+        })
+        self.assertEqual(blocked_reactivation.status_code, 422,
+                         blocked_reactivation.text)
+        older = self.client.get("/search-profiles/locale-old-remoteok").json()
+        self.assertFalse(older["enabled"])
+        self.assertEqual(older["name"], "Renamed older row")
         self.assertEqual(older["criteria"]["countries"], ["DE"])
 
         # No reviewed declaration still means UNDECLARED, not UNSUPPORTED.
@@ -410,6 +420,124 @@ class SourceLocaleCapabilities404Tests(unittest.TestCase):
         self.assertEqual(provenance["attributes"]["country"], "CA")
         self.assertEqual(provenance["attributes"]["salary_period"], "YEAR")
         self.assertEqual(provenance["attributes"]["salary_source"], "SOURCE_PROVIDED")
+
+    def test_locale_admission_only_revalidates_relevant_updates(self):
+        for payload in (
+            {"provider": "remoteok", "tenant": "default"},
+            {"provider": "remotive", "tenant": "default"},
+        ):
+            configured = self.client.put("/sources", json=payload)
+            self.assertEqual(configured.status_code, 200, configured.text)
+        remoteok_id = identity("remoteok", "default")
+        remotive_id = identity("remotive", "default")
+
+        def persist(search_id, *, source_ids, countries, enabled=True, name="Older row"):
+            with self.store.engine.begin() as connection:
+                connection.execute(insert(m.search_profiles).values(
+                    id=search_id, profile_id="fixture", name=name, enabled=enabled,
+                    criteria={"countries": countries, "remote": "ANY",
+                              "remote_regions": []},
+                    source_ids=source_ids, created_at=now(), updated_at=now(),
+                ))
+
+        # An unrelated rename of a pre-existing row with unsupported settings is
+        # allowed and keeps the stale locale settings readable.
+        persist("locale-stale-rename", source_ids=[remoteok_id], countries=["DE"],
+                name="Older rename row")
+        renamed = self.client.put("/search-profiles", json={
+            "id": "locale-stale-rename", "profile_id": "fixture",
+            "name": "Renamed while stale",
+        })
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        readback = self.client.get("/search-profiles/locale-stale-rename").json()
+        self.assertEqual(readback["name"], "Renamed while stale")
+        self.assertEqual(readback["criteria"]["countries"], ["DE"])
+        self.assertTrue(readback["enabled"])
+
+        # Disabling and unrelated disabled edits are preserved without
+        # revalidating the stale locale settings.
+        disabled = self.client.put("/search-profiles", json={
+            "id": "locale-stale-rename", "profile_id": "fixture",
+            "name": "Renamed while stale", "enabled": False,
+        })
+        self.assertEqual(disabled.status_code, 200, disabled.text)
+        readback = self.client.get("/search-profiles/locale-stale-rename").json()
+        self.assertFalse(readback["enabled"])
+        self.assertEqual(readback["criteria"]["countries"], ["DE"])
+        disabled_edit = self.client.put("/search-profiles", json={
+            "id": "locale-stale-rename", "profile_id": "fixture",
+            "name": "Edited while disabled",
+        })
+        self.assertEqual(disabled_edit.status_code, 200, disabled_edit.text)
+
+        # Reactivation revalidates the stale settings; the failed update is
+        # atomic and prior name, enablement, and locale remain readable.
+        reactivated = self.client.put("/search-profiles", json={
+            "id": "locale-stale-rename", "profile_id": "fixture",
+            "name": "Edited while disabled", "enabled": True,
+        })
+        self.assertEqual(reactivated.status_code, 422, reactivated.text)
+        self.assertIn("remoteok", reactivated.text)
+        self.assertIn("DE", reactivated.text)
+        readback = self.client.get("/search-profiles/locale-stale-rename").json()
+        self.assertEqual(readback["name"], "Edited while disabled")
+        self.assertFalse(readback["enabled"])
+        self.assertEqual(readback["criteria"]["countries"], ["DE"])
+
+        # A source edit revalidates the final pair and leaves the prior row
+        # intact when unsupported.
+        persist("locale-stale-source", source_ids=[remotive_id], countries=["DE"],
+                name="Older source row")
+        source_edit = self.client.put("/search-profiles", json={
+            "id": "locale-stale-source", "profile_id": "fixture",
+            "name": "Older source row", "source_ids": [remoteok_id],
+        })
+        self.assertEqual(source_edit.status_code, 422, source_edit.text)
+        readback = self.client.get("/search-profiles/locale-stale-source").json()
+        self.assertEqual(readback["source_ids"], [remotive_id])
+        self.assertEqual(readback["criteria"]["countries"], ["DE"])
+
+        # A locale edit revalidates; an unsupported edit is refused atomically
+        # while an allowed edit and unrelated edit succeed.
+        persist("locale-stale-locale", source_ids=[remoteok_id], countries=["GB"],
+                name="Older locale row")
+        bad_locale = self.client.put("/search-profiles", json={
+            "id": "locale-stale-locale", "profile_id": "fixture",
+            "name": "Older locale row", "countries": ["DE"],
+        })
+        self.assertEqual(bad_locale.status_code, 422, bad_locale.text)
+        readback = self.client.get("/search-profiles/locale-stale-locale").json()
+        self.assertEqual(readback["criteria"]["countries"], ["GB"])
+        allowed_locale = self.client.put("/search-profiles", json={
+            "id": "locale-stale-locale", "profile_id": "fixture",
+            "name": "Allowed locale", "countries": ["CA"],
+        })
+        self.assertEqual(allowed_locale.status_code, 200, allowed_locale.text)
+        readback = self.client.get("/search-profiles/locale-stale-locale").json()
+        self.assertEqual(readback["name"], "Allowed locale")
+        self.assertEqual(readback["criteria"]["countries"], ["CA"])
+        unrelated = self.client.put("/search-profiles", json={
+            "id": "locale-stale-locale", "profile_id": "fixture",
+            "name": "Unrelated edit", "countries": ["CA"],
+        })
+        self.assertEqual(unrelated.status_code, 200, unrelated.text)
+
+        # Reactivation with supported settings succeeds, and create validation
+        # still runs.
+        persist("locale-stale-enable", source_ids=[remoteok_id],
+                countries=["GB"], enabled=False, name="Older enable row")
+        enabled = self.client.put("/search-profiles", json={
+            "id": "locale-stale-enable", "profile_id": "fixture",
+            "name": "Older enable row", "enabled": True,
+        })
+        self.assertEqual(enabled.status_code, 200, enabled.text)
+        self.assertTrue(
+            self.client.get("/search-profiles/locale-stale-enable").json()["enabled"])
+        created = self.client.put("/search-profiles", json={
+            "id": "locale-create-de", "profile_id": "fixture", "name": "New DE",
+            "countries": ["DE"], "source_ids": [remoteok_id],
+        })
+        self.assertEqual(created.status_code, 422, created.text)
 
 
 if __name__ == "__main__":

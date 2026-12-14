@@ -49,6 +49,28 @@ def _clean_search_scheduler(value):
     return SavedSearchRule.from_mapping(value).as_dict()
 
 
+def _locale_filter_scope(criteria):
+    """Semantic projection of locale filters, ignoring case and list order."""
+    def normalized(key):
+        raw = criteria.get(key) if isinstance(criteria, dict) else None
+        return frozenset(value.casefold() for value in raw
+                         if isinstance(value, str)) if isinstance(raw, list) else frozenset()
+    return normalized("countries"), normalized("remote_regions")
+
+
+def _locale_admission_required(existing, criteria, source_ids, enabled):
+    """Creates validate; updates only when sources, locale, or enablement change."""
+    if existing is None:
+        return True
+    if enabled and not existing["enabled"]:
+        return True
+    if ({value for value in existing["source_ids"] or [] if isinstance(value, str)}
+            != {value for value in source_ids or [] if isinstance(value, str)}):
+        return True
+    previous = existing["criteria"] if isinstance(existing["criteria"], dict) else {}
+    return _locale_filter_scope(previous) != _locale_filter_scope(criteria)
+
+
 def _clean_job_filters(value):
     if value is None:
         return None
@@ -368,7 +390,8 @@ def save_search_profile(store, data):
             raise ValueError("Saved Jobs filters must be disabled for provider scheduling")
         if source_ids is None:
             source_ids = existing["source_ids"] if existing else []
-        if source_ids:
+        if source_ids and _locale_admission_required(
+                existing, criteria, source_ids, enabled):
             selected_sources = [
                 dict(row) for row in connection.execute(
                     select(m.job_sources.c.id, m.job_sources.c.provider).where(
