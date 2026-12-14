@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T13:35:30Z",
+  "requirement_id": "MJ-REF-025",
+  "github_issue": 395,
+  "result": "PASS",
+  "tested": {
+    "revision": "62d7ea3051d061bcbd0e00962b0c4c0aee6d6a98",
+    "tree": "415b4ab20f9a5602725a9090850912aacab365f5",
+    "protected_base": "1c5f51500e120fb6b79b4e5b5312c9a41113ced1",
+    "web_tree": "19f03dc990f1add5c7e6fa7cf830136c86809e60",
+    "source_sha256": {
+      "apps/api/main.py": "F63DE8A27F4C3579E2232296458D2E297C2E0C4B1E6CF8530DB172B47074832F",
+      "apps/api/networking_outreach.py": "A7C57D030BA7D66C5BF140498DB2414CEDC50719F75F3794AC38E8FBFEA1F6AE",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "apps/web/src/main.tsx": "735582904CEFAE57BED985E35A6AA1CD75DD7FCBB8D763518350AECDDFF9AA3F",
+      "apps/web/src/networking-outreach-connected.test.tsx": "E1DFFD789D966F2AA8F0CB142A3BA39762C424FF2AF684752959618B0B150EEF",
+      "apps/web/src/networking-outreach-connected.tsx": "001A4330087189C483A336351EE730F90A942706E11BC856F0DC987F8E74CB26",
+      "apps/web/src/networking-outreach.tsx": "FC03FA4F36CD2FA8BE0E8A2CFB6C7611FC565453A9BDA59A445F2F1B9B5BA5FB",
+      "migrations/versions/20261214no01_networking_outreach_drafts.py": "D50458377487841D43B13EACCE7F3FBECD02EA4B3ED4BF6E2F28D4DE6CB49D19",
+      "packages/persistence/job_selection_authority.py": "A27C59BAF92C2A276160B736BAAF8CF129549D86C18A7CCE42FB07DFBF57CD88",
+      "packages/persistence/models.py": "2B8D67925A1BF9EAD64D1D61340749A15419998E350F1EB0A220EB5AD6016CAD",
+      "packages/persistence/networking_outreach.py": "CE82CC4E254FE06B72701AC58117D8A8805CB2EDFF4C289EF1CFD28132574846",
+      "services/career_profile/networking_outreach_repository.py": "681ABC8283C575EF42E7D2F46D1C885BF4593CBC72622860610FDDBEE6D71288",
+      "services/career_profile/networking_outreach.py": "06F362D07A3B93CF9BAE483A16A1D5CADBFCBA0AC8BB228D1982C16A1C7ED7A1",
+      "tests/browser/test_networking_outreach_connected_395.py": "8B2C1FA0AAD2FD2252F3C5DF8AC6A81718C0C0D0915F2F70A0EA602BE116B752",
+      "tests/integration/test_job_selection_authority_395.py": "8A7DB7D76678B96DF4619B0C31CACB6BE982B6EA32A5F955223523CB0F821136",
+      "tests/integration/test_networking_outreach_mount_395.py": "7C4CAF24AAF123B9DF38EAB6331B1E23838A3706D3CE194FD88250107A938DCD",
+      "tests/integration/test_networking_outreach_repository.py": "59921AC1B03A9D0C9AC94E7ABFDBB1AAAA09F6ECE585CCF2C2620F7E9B9E5201",
+      "tests/unit/test_networking_outreach_route.py": "E064339121073264F3B348AE80FD97B90B8D99760F54EE907C804F4880602B99",
+      "tests/unit/test_networking_outreach.py": "2E3F9973C9999588A8F3B14E1E1F4136DAB54A5E1CCA4797E1301E9B92486D67"
+    }
+  },
+  "criteria": [
+    "The normal Jobs detail generates a saved draft for the exact selected profile, job and company.",
+    "Content comes from the real job and uniquely selected approved verified career facts. Unapproved, unselected and foreign inputs are excluded.",
+    "Generic recruiter, talent acquisition partner and hiring manager roles are suggested. The draft scrubber removes email, phone and handle-like content.",
+    "The durable repository keeps distinct immutable versions, confirms same-request replay, and reopens saved drafts independently of application answers. Client scope and stale-response guards keep history private.",
+    "The browser creates one draft and records two expected recent-view actions. The fixture observes no other browser writes, external origins or send action, and application/answer state is preserved."
+  ],
+  "runs": [
+    {
+      "name": "networking-outreach-browser-junit.xml",
+      "sha": "4AB6F5B8FB2C000302766D68F0EA43B81829CAAA912F6EBAF214F5B0FC147FE7",
+      "cases": 1,
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0
+    },
+    {
+      "name": "networking-outreach-junit.xml",
+      "sha": "B8433AD55852C451814B5DA3961F08DF9F5DF30D9B5B3C902E0F628C731BC936",
+      "cases": 24,
+      "tests": 29,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0
+    },
+    {
+      "name": "networking-outreach-web-junit.xml",
+      "sha": "B5D5A50D3956675B5A1D3D3DA1F48B8219E8E7A7E3E3596FFE9904628852EEA5",
+      "cases": 9,
+      "tests": 9,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0
+    }
+  ],
+  "selectors": {
+    "python": [
+      "tests/unit/test_networking_outreach.py",
+      "tests/unit/test_networking_outreach_route.py",
+      "tests/integration/test_networking_outreach_repository.py",
+      "tests/integration/test_job_selection_authority_395.py",
+      "tests/integration/test_networking_outreach_mount_395.py"
+    ],
+    "web": "src/networking-outreach-connected.test.tsx",
+    "browser": "tests/browser/test_networking_outreach_connected_395.py::NetworkingOutreachConnectedBrowserTests::test_jobs_detail_creates_and_reads_back_local_reviewed_fact_draft"
+  },
+  "migration": {
+    "revision": "20261214no01",
+    "previous_revision": "20261214le01",
+    "tested_engine": "SQLite via Alembic and the normal application router"
+  },
+  "build": {
+    "typecheck": "PASS",
+    "vite": "PASS",
+    "assets_sha256": {
+      "index.html": "3664CF5EA9BD41AA44E7468973E41208BE23180B7188F75BFEC4AA863B25DD23",
+      "assets/index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "assets/index-DrMi31Yg.js": "118F124FE4C0410F13CADE87E702FE00150A9864A945B44739C3F04C42055110"
+    }
+  },
+  "retained_red_receipts": [
+    "4D19FA076E69A6997AA6740976B874FCFF6C2E2AAA5ADD61C3F54B2FDAAA3BBC",
+    "BA00C26082FB375CA481D19061B9B2333994F07CAC56B83C0E4E98F39567FE74",
+    "158C184414F4A961570602E3AB0E07D434F4AC7ED0ACD51BD960CBA1FD3B8F2F",
+    "FBD90A457F32BE7201534B43975503E01522BDAB2F95F3CD74CA0E734C4CB8F6"
+  ],
+  "guard": {
+    "admitted_at_utc": "2026-12-14T13:32:00.7871219Z",
+    "cpu_samples": 10,
+    "mean_cpu_percent": 17.38,
+    "free_memory_gib": 19.88,
+    "competing_runtimes": 0,
+    "parent_python_non_loopback_attempts": 0,
+    "owned_runtime_remaining": 0,
+    "cleanup_verified_at_utc": "2026-12-14T13:34:11.0468370Z"
+  },
+  "review": "Independent local review matched the migrated API, component and mounted Chromium receipts to their source, with profile and job authority verified.",
+  "not_run": [
+    "PostgreSQL execution",
+    "Hosted checks and release deployment",
+    "External outreach or sending"
+  ]
+}
