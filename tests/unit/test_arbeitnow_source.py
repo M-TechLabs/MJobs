@@ -145,6 +145,34 @@ def test_malformed_optional_remote_flag_stays_unknown(payload, remote):
     assert job["attributes"]["remote_regions"] == []
 
 
+@pytest.mark.parametrize("location", (None, "", "   ", "Unknown", "unknown", "N/A", "not specified"))
+def test_documented_placeholder_location_is_preserved_without_fabricating_a_city(payload, location):
+    # These placeholders already mean "no location" to the collection
+    # completeness metric (services/company_discovery/quality.py); they must
+    # stay in the raw location text but never become a projected city.
+    raw = dict(payload["data"][0], location=location, remote=False)
+    job = Arbeitnow().normalize(raw)
+    expected = "Unknown" if location is None or not location.strip() else location.strip()
+    assert job["location"] == expected
+    assert job["remote_type"] == "UNKNOWN"
+    assert job["attributes"]["city"] is None
+    assert job["attributes"]["state"] is None
+    assert job["attributes"]["country"] is None
+
+
+@pytest.mark.parametrize("location, city, country", (
+    ("Berlin", "Berlin", None),
+    ("Berlin, Germany", "Berlin", None),
+    ("Toronto, Canada", "Toronto", "CA"),
+))
+def test_normal_localities_still_project_their_city_and_country(payload, location, city, country):
+    raw = dict(payload["data"][0], location=location, remote=False)
+    job = Arbeitnow().normalize(raw)
+    assert job["location"] == location
+    assert job["attributes"]["city"] == city
+    assert job["attributes"]["country"] == country
+
+
 @pytest.mark.parametrize("created_at", (None, True, False, "tomorrow", {}, [], 0, -1,
                                        float("nan"), float("inf"), 10**400, -(10**400)))
 def test_malformed_optional_posted_date_is_unknown(payload, created_at):
