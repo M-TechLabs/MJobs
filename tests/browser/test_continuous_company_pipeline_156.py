@@ -31,10 +31,14 @@ from sqlalchemy import select, update
 
 from cli.ui_navigation import navigate_to_tab
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from services.company_discovery.public_client import PublicCompanyClient
 from services.discovery.sources.collect import collect_source, configure_source
 from services.discovery.sources.greenhouse import Greenhouse
+from services.discovery.sources.remotive import (
+    API_URL as REMOTIVE_API_URL,
+    company_slug,
+)
 from services.applications.attempt_history import read_attempt_history
 from services.tracking.applications import read_application_tracking
 from tests.browser.test_mock_run_controls import MockRunBrowserHarness, ROOT
@@ -172,14 +176,23 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         self.assertEqual(candidate["posting_snapshot_id"], snapshot["id"])
         self.assertEqual(candidate["quality_observation_id"], quality["id"])
         self.assertEqual(candidate["company_source_id"], binding["company_source_id"])
+        candidate_attributes = candidate["normalized"].get("attributes", {})
+        self.assertEqual(candidate_attributes["source_endpoint"], REMOTIVE_API_URL)
         self.assertEqual(snapshot["posting_id"], trigger_posting["id"])
         self.assertEqual(snapshot["sha256"], binding["raw_sha256"])
         self.assertEqual(quality["configured_source_id"], binding["source_id"])
         self.assertIsNone(quality["company_source_id"])
         self.assertEqual(quality["source_endpoint"], binding["source_snapshot"]["endpoint"])
         self.assertTrue(quality["succeeded"])
-        self.assertEqual(trigger_posting["source"], "remotive")
-        self.assertEqual(trigger_posting["source_job_id"], "1001")
+        self.assertEqual(trigger_posting["source"], REMOTIVE_API_URL)
+        self.assertEqual(trigger_posting["source_url"], REMOTIVE_API_URL)
+        expected_trigger_source_job_id = identity(
+            identity("remotive", company_slug("Example Systems Inc.")), "1001"
+        )
+        self.assertEqual(
+            trigger_posting["source_job_id"], expected_trigger_source_job_id
+        )
+        self.assertEqual(trigger_posting["raw"]["id"], 1001)
         self.assertEqual(trigger_posting["job_id"], request_row["trigger_job_id"])
         self.assertEqual(parent_operation["kind"], "DISCOVER")
         self.assertEqual(parent_operation["params"]["source_id"], binding["source_id"])
@@ -286,7 +299,7 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
 
         self.assertEqual(verified_audit["payload"]["native_job_id"], "1001")
         self.assertEqual(verified_audit["payload"]["candidate_id"], binding["candidate_id"])
-        self.assertEqual(verified_audit["payload"]["receipt_sha256"], receipt["sha256"])
+        self.assertEqual(verified_audit["payload"]["receipt_sha256"], envelope["sha256"])
         self.assertEqual(verified_audit["payload"]["verification_policy_sha256"], binding["verification_policy_sha256"])
         self.assertEqual(acquired_audit["payload"]["method"], native_schema)
         self.assertEqual(acquired_audit["payload"]["request_id"], request_row["id"])
@@ -402,13 +415,11 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         )
         self.assertEqual(collected["jobs_seen"], 1)
         self.assertEqual(len(feed_requests), 1)
+        remotive_source_job_id = identity(
+            identity("remotive", company_slug("Example Systems Inc.")), "1001"
+        )
 
         with self.store.engine.connect() as connection:
-            aggregator_endpoint = connection.execute(
-                select(m.job_sources.c.endpoint).where(
-                    m.job_sources.c.id == source_id
-                )
-            ).scalar_one()
             request_row = dict(
                 connection.execute(
                     select(m.company_discovery_requests).where(
@@ -421,19 +432,22 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
                 connection.execute(
                     select(m.postings)
                     .where(
-                        # Persisted postings record the adapter feed endpoint
-                        # (see collect_source), not the provider label.
-                        m.postings.c.source == aggregator_endpoint,
-                        m.postings.c.source_job_id == "1001",
+                        m.postings.c.source == REMOTIVE_API_URL,
+                        m.postings.c.source_job_id == remotive_source_job_id,
                     )
                 ).mappings().one()
             )
         self.assertEqual(request_row["authorization"], "AGGREGATOR_BOOTSTRAP_PENDING")
         self.assertEqual(request_row["trigger_job_id"], parent_posting["job_id"])
+        self.assertEqual(parent_posting["source"], REMOTIVE_API_URL)
+        self.assertEqual(parent_posting["source_url"], REMOTIVE_API_URL)
+        self.assertEqual(parent_posting["source_job_id"], remotive_source_job_id)
+        self.assertEqual(parent_posting["raw"]["id"], 1001)
         pending_binding = request_row["domain_evidence"][0]["binding"]
         self.assertEqual(pending_binding["parent_operation_id"], parent_id)
         self.assertEqual(pending_binding["parent_request_id"], parent_request_id)
         self.assertEqual(pending_binding["request_id"], request_row["id"])
+        self.assertEqual(pending_binding["trigger_job_id"], parent_posting["job_id"])
 
         title = "Senior Python Engineer"
         job_url = "https://acme.example/careers/listing/senior-python-engineer/1001"
@@ -466,7 +480,7 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         ]
         public_requests = []
 
-        def public_request(url, _deadline):
+        def public_request(_client, url, _deadline):
             public_requests.append(url)
             request = httpx.Request("GET", url)
             parsed = request.url
@@ -547,8 +561,14 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         self.assertEqual(completed_operation["kind"], "COMPANY_DISCOVER")
         self.assertEqual(completed_operation["state"], "COMPLETED")
         source_view = self._api_json("/company-sources/view?profile_id=fixture")
-        self.assertEqual(len(source_view["company_sources"]), 1)
-        source = source_view["company_sources"][0]
+        native_sources = [
+            row for row in source_view["company_sources"]
+            if row["provider"] == "greenhouse"
+            and row["tenant"] == "acme"
+            and row["company_id"] == request_row["company_id"]
+        ]
+        self.assertEqual(len(native_sources), 1)
+        source = native_sources[0]
         self.assertEqual(source["provider"], "greenhouse")
         self.assertEqual(source["tenant"], "acme")
         self.assertEqual(source["company_id"], request_row["company_id"])
@@ -571,7 +591,7 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         postings = self.store.job(self.job["id"], profile_id="fixture")["postings"]
         self.assertEqual(
             {posting["source"] for posting in postings},
-            {"remotive", source["endpoint"]},
+            {REMOTIVE_API_URL, source["quality"]["source_endpoint"]},
         )
         self.assertEqual(self.job["posting_count"], 2)
         self.aggregator_company_id = request_row["company_id"]
