@@ -3,9 +3,10 @@ import copy
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import httpx
-from sqlalchemy import func, select, delete
+from sqlalchemy import delete, func, select, update
 
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
@@ -133,6 +134,48 @@ class MockDynamicReviewMetadataScopeTests(unittest.TestCase):
                      "route_id": self.application["route_id"]}
         persist_preflight(self.store, self.application_id, preflight)
         return preflight
+
+    def _observation_count(self):
+        with self.store.engine.connect() as connection:
+            return connection.execute(select(func.count()).select_from(m.audit).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == mock_dynamic_review.ACTION,
+            )).scalar_one()
+
+    def _assert_context_shift_rejects_observation(self, mutate):
+        preflight = self._persist_metadata("c" * 64)
+        before = self._observation_count()
+        self.assertEqual(before, 0)
+        original_context = mock_dynamic_review._context
+
+        def capture_then_mutate(*args, **kwargs):
+            captured = original_context(*args, **kwargs)
+            mutate()
+            return captured
+
+        with patch.object(mock_dynamic_review, "_context", side_effect=capture_then_mutate):
+            with self.assertRaises(mock_dynamic_review.RehearsalStoreError):
+                mock_dynamic_review.observe(
+                    self.store, self.application_id, preflight, self.controls)
+        self.assertEqual(self._observation_count(), before)
+
+    def test_route_change_after_capture_refuses_observation_write(self):
+        def change_route():
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.routes).where(
+                    m.routes.c.id == self.application["route_id"],
+                ).values(url=self.route["url"] + "/changed"))
+
+        self._assert_context_shift_rejects_observation(change_route)
+
+    def test_document_revision_change_after_capture_refuses_observation_write(self):
+        def change_document_revision():
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.applications).where(
+                    m.applications.c.id == self.application_id,
+                ).values(document_version=self.application["document_version"] + 1))
+
+        self._assert_context_shift_rejects_observation(change_document_revision)
 
     def test_persisted_shapes_require_same_current_metadata_scope(self):
         first = self._persist_metadata("a" * 64)
