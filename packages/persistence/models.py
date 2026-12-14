@@ -1,5 +1,5 @@
 """Relational authority for the initial product spine."""
-from sqlalchemy import Boolean, CheckConstraint, Column, Float, ForeignKey, Index, Integer, JSON, LargeBinary, MetaData, String, Table, Text, UniqueConstraint, false, true
+from sqlalchemy import Boolean, CheckConstraint, Column, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, MetaData, String, Table, Text, UniqueConstraint, false, true
 
 metadata = MetaData()
 
@@ -714,6 +714,110 @@ applications = table("applications", Column("job_id", ForeignKey("canonical_jobs
                                                   name="ck_applications_state_valid")))
 Index("ix_applications_profile_created_id", applications.c.profile_id,
       applications.c.created_at.desc(), applications.c.id.desc())
+professional_contacts = table(
+    "professional_contacts",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE",
+                                    name="fk_professional_contacts_profile"), nullable=False),
+    Column("name", String(200), nullable=False),
+    Column("role", String(200), nullable=False),
+    Column("organization", String(200), nullable=False),
+    Column("email", String(320), nullable=False),
+    Column("normalized_identity_key", String(64), nullable=False),
+    Column("source_type", String(16), nullable=False),
+    Column("source_url", String(2000)),
+    Column("follow_up_at", String(64)),
+    Column("follow_up_state", String(16), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("last_write_request_id", String(128), nullable=False),
+    Column("created_at", String(64), nullable=False),
+    Column("updated_at", String(64), nullable=False),
+    constraints=(
+        UniqueConstraint("profile_id", "id", name="uq_professional_contacts_profile_id"),
+        CheckConstraint("length(trim(name)) BETWEEN 1 AND 200", name="ck_professional_contacts_name"),
+        CheckConstraint("length(role) <= 200 AND length(organization) <= 200 AND length(email) <= 320",
+                        name="ck_professional_contacts_identity_lengths"),
+        CheckConstraint("length(normalized_identity_key) = 64",
+                        name="ck_professional_contacts_normalized_key"),
+        CheckConstraint("source_type IN ('USER_ENTERED', 'CITED_SOURCE')",
+                        name="ck_professional_contacts_source_type"),
+        CheckConstraint("source_type <> 'CITED_SOURCE' OR source_url IS NOT NULL",
+                        name="ck_professional_contacts_cited_source_url"),
+        CheckConstraint("follow_up_state IN ('NONE', 'PLANNED', 'DONE')",
+                        name="ck_professional_contacts_follow_up_state"),
+        CheckConstraint("follow_up_state <> 'PLANNED' OR follow_up_at IS NOT NULL",
+                        name="ck_professional_contacts_planned_follow_up_time"),
+        CheckConstraint("revision >= 1", name="ck_professional_contacts_revision"),
+        CheckConstraint("length(trim(last_write_request_id)) BETWEEN 1 AND 128",
+                        name="ck_professional_contacts_last_request"),
+        Index("ix_professional_contacts_profile_identity", "profile_id", "normalized_identity_key"),
+    ),
+)
+professional_contact_links = table(
+    "professional_contact_links",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE",
+                                    name="fk_prof_contact_links_profile"), nullable=False),
+    Column("contact_id", String(128), nullable=False),
+    Column("entity_type", String(16), nullable=False),
+    Column("entity_id", String(128), nullable=False),
+    Column("label", String(200), nullable=False),
+    Column("request_id", String(128), nullable=False),
+    Column("created_at", String(64), nullable=False),
+    constraints=(
+        ForeignKeyConstraint(["profile_id", "contact_id"],
+                             ["professional_contacts.profile_id", "professional_contacts.id"],
+                             ondelete="CASCADE", name="fk_prof_contact_links_profile_contact"),
+        UniqueConstraint("profile_id", "contact_id", "entity_type", "entity_id",
+                         name="uq_prof_contact_links_contact_target"),
+        UniqueConstraint("profile_id", "request_id", name="uq_prof_contact_links_request"),
+        CheckConstraint("entity_type IN ('company', 'job', 'application')",
+                        name="ck_prof_contact_links_entity_type"),
+        CheckConstraint("length(trim(entity_id)) BETWEEN 1 AND 128",
+                        name="ck_prof_contact_links_entity_id"),
+        CheckConstraint("length(label) <= 200", name="ck_prof_contact_links_label"),
+        CheckConstraint("length(trim(request_id)) BETWEEN 1 AND 128",
+                        name="ck_prof_contact_links_request"),
+        Index("ix_prof_contact_links_profile_entity", "profile_id", "entity_type", "entity_id"),
+    ),
+)
+professional_contact_interactions = table(
+    "professional_contact_interactions",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE",
+                                    name="fk_prof_contact_interactions_profile"), nullable=False),
+    Column("contact_id", String(128), nullable=False),
+    Column("kind", String(24), nullable=False),
+    Column("occurred_at", String(64), nullable=False),
+    Column("text", String(4000), nullable=False),
+    Column("request_id", String(128), nullable=False),
+    Column("related_contact_id", String(128)),
+    Column("duplicate_decision", String(16)),
+    Column("duplicate_identity_key", String(64)),
+    Column("created_at", String(64), nullable=False),
+    constraints=(
+        ForeignKeyConstraint(["profile_id", "contact_id"],
+                             ["professional_contacts.profile_id", "professional_contacts.id"],
+                             ondelete="CASCADE", name="fk_prof_contact_interactions_profile_contact"),
+        ForeignKeyConstraint(["profile_id", "related_contact_id"],
+                             ["professional_contacts.profile_id", "professional_contacts.id"],
+                             ondelete="CASCADE", name="fk_prof_contact_interactions_related_contact"),
+        UniqueConstraint("profile_id", "contact_id", "request_id",
+                         name="uq_prof_contact_interactions_request"),
+        CheckConstraint("kind IN ('NOTE', 'MEETING', 'CALL', 'EMAIL', 'OTHER', 'DUPLICATE_REVIEW')",
+                        name="ck_prof_contact_interactions_kind"),
+        CheckConstraint("length(trim(text)) BETWEEN 1 AND 4000",
+                        name="ck_prof_contact_interactions_text"),
+        CheckConstraint("length(trim(request_id)) BETWEEN 1 AND 128",
+                        name="ck_prof_contact_interactions_request"),
+        CheckConstraint(
+            "(kind = 'DUPLICATE_REVIEW' AND related_contact_id IS NOT NULL "
+            "AND related_contact_id <> contact_id AND duplicate_decision IN ('SAME_PERSON', 'DISTINCT') "
+            "AND length(duplicate_identity_key) = 64) OR "
+            "(kind <> 'DUPLICATE_REVIEW' AND related_contact_id IS NULL "
+            "AND duplicate_decision IS NULL AND duplicate_identity_key IS NULL)",
+            name="ck_prof_contact_interactions_duplicate_review"),
+        Index("ix_prof_contact_interactions_profile_contact_time",
+              "profile_id", "contact_id", "occurred_at", "id"),
+    ),
+)
 application_route_choices = table("application_route_choices",
                                   Column("application_id", ForeignKey("applications.id"), nullable=False),
                                   Column("route_id", ForeignKey("application_routes.id"), nullable=False),

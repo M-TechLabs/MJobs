@@ -103,6 +103,7 @@ import {EmployerSearchRules, type EmployerSearchCriteria} from './employer-searc
 import { ResumePageFit, type ResumePageFitGenerated, type ResumePageFitPreview } from './resume-page-fit';
 import { CareerStoryBankConnected } from './career-story-bank-connected';
 import { InterviewPreparationConnected } from './interview-preparation-connected';
+import { ProfessionalContacts } from './professional-contacts';
 import { CoverLetterStorySelection } from './cover-letter-story-selection';
 import { CoverLetterReviewPreview } from './cover-letter-review-preview';
 import { ApplicationCoverLetterReview } from './application-cover-letter-review';
@@ -2687,6 +2688,7 @@ function App() {
       </section>}
       {contentTab==='Profile'&&profileId&&editor.id===profileId&&<DataExport profileId={profileId} busy={!!busy}/>}
       {contentTab==='Profile'&&<ProfileRestore profileId={profileId} onRestored={id=>{setProfileId(id);void refresh(id).catch(e=>setError(String(e)));setNotice('Profile recovered. Review the imported facts before using them.');}}/>}
+      {contentTab==='Contacts'&&<ProfessionalContacts profileId={profileId}/>}
       {contentTab==='Career Stories'&&profileId&&editor.id===profileId&&<CareerStoryBankConnected
         key={`${profileId}:${editor.version||'unversioned'}`}
         profileId={profileId}

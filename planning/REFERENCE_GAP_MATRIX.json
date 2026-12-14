@@ -342,8 +342,11 @@
       "evidence": []
     },
     "MJ-REF-045": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-045-professional-contacts.json"
+      ],
+      "note": "Mounted SQLite contacts, links, history, export, profile isolation and deletion verified. MJ-REQ-054 and MJ-REQ-121 remain partial."
     },
     "MJ-REF-046": {
       "result": "NOT_RUN",

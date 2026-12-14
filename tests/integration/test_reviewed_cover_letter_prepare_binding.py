@@ -547,6 +547,89 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
     def test_fresh_review_rejects_aliased_destination_directory_before_writes(self):
         self._assert_fresh_review_rejects_directory_alias("destination")
 
+    @unittest.skipUnless(os.name == "nt", "native private DACL verification requires Windows")
+    def test_review_staging_leaf_is_private_and_keeps_dacl_after_publish(self):
+        from services.documents.private_storage import require_private_directory
+
+        real_atomic_generate = reviewed_cover_letter.atomic_generate
+        real_create_private_directory = reviewed_cover_letter.create_private_directory
+        staging_paths = []
+        private_creations = []
+
+        def create_private_stage(path, **kwargs):
+            private_creations.append((Path(path), kwargs))
+            return real_create_private_directory(path, **kwargs)
+
+        def verify_stage_before_write(path, writer):
+            staging = Path(path).parent
+            require_private_directory(staging)
+            staging_paths.append(staging)
+            return real_atomic_generate(path, writer)
+
+        with (patch.object(reviewed_cover_letter, "create_private_directory",
+                           side_effect=create_private_stage),
+              patch.object(reviewed_cover_letter, "atomic_generate",
+                           side_effect=verify_stage_before_write)):
+            approved, _base, _profile = self._approve(
+                request_id="reviewed-cover-letter-private-stage",
+            )
+
+        self.assertEqual(approved.status_code, 201, approved.text)
+        self.assertGreaterEqual(len(staging_paths), 4)  # three formats and orphan manifest
+        self.assertEqual(len({str(path) for path in staging_paths}), 1)
+        self.assertEqual(private_creations, [(staging_paths[0], {
+            "create_parents": True, "create_only": True,
+        })])
+        with self.store.engine.connect() as connection:
+            record = dict(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.application_id,
+                m.documents.c.kind == "cover-letter",
+            ).order_by(m.documents.c.version.desc()).limit(1)).mappings().one())
+        published = self.output / self.application_id / record["files"]["docx"]
+        require_private_directory(published.parent)
+
+    @unittest.skipUnless(os.name == "nt", "native create-only Windows behavior")
+    def test_review_staging_collision_preserves_marker_before_writers(self):
+        from services.documents.private_storage import (
+            create_private_directory, require_private_directory,
+        )
+
+        profile = self.store.profile("fixture")
+        base = self.store.application(self.application_id)
+        version_root = self.output / self.application_id / str(profile["version"])
+        document_id = identity(
+            "reviewed-cover-letter", self.application_id,
+            base["document_version"], base["document_version"] + 1,
+        )
+        staging = version_root / f".reviewed-{document_id}.staging-collision"
+        create_private_directory(staging)
+        require_private_directory(staging)
+        marker = staging / "sentinel.txt"
+        marker.write_bytes(b"synthetic preexisting staging marker")
+        before = marker.read_bytes()
+        token = type("StagingToken", (), {"hex": "collision"})()
+
+        with (patch.object(reviewed_cover_letter, "uuid4", return_value=token),
+              patch.object(reviewed_cover_letter, "Document") as document_writer,
+              patch.object(reviewed_cover_letter, "atomic_generate") as file_writer):
+            approved, _base, _profile = self._approve(
+                request_id="reviewed-cover-letter-staging-collision",
+            )
+
+        self.assertEqual(approved.status_code, 422, approved.text)
+        self.assertEqual(approved.json()["detail"]["code"],
+                         "COVER_LETTER_REVIEW_PATH_INVALID")
+        document_writer.assert_not_called()
+        file_writer.assert_not_called()
+        self.assertEqual(marker.read_bytes(), before)
+        with self.store.engine.connect() as connection:
+            rows = list(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.application_id,
+                m.documents.c.version == base["document_version"] + 1,
+                m.documents.c.kind == "cover-letter",
+            )).mappings())
+        self.assertEqual(rows, [])
+
     def test_review_approval_materializes_one_future_revision_without_promoting_it(self):
         source, context = self._attach_reviewed_context()
         approved, base, _profile = self._approve()
