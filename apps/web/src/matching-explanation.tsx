@@ -29,12 +29,22 @@ export type MatchExplanationResponse = {
   scoring_contributions:MatchExplanationContribution[];
 };
 
+export type MatchExplanationUnavailableResponse = {
+  profile_id:string;
+  search_profile_id:string;
+  job_id:string;
+  state:'UNAVAILABLE';
+  reason:'SKILL_COVERAGE_UNAVAILABLE';
+};
+
+export type MatchExplanationPanelValue = MatchExplanationResponse|MatchExplanationUnavailableResponse;
+
 export type MatchingExplanationPanelProps = {
   profileId:string|null;
   searchProfileId:string|null;
   jobId:string|null;
-  state:'loading'|'error'|'ready'|'empty';
-  explanation:MatchExplanationResponse|null;
+  state:'loading'|'error'|'ready'|'unavailable'|'empty';
+  explanation:MatchExplanationPanelValue|null;
   error:string|null;
   onRetry?:()=>void;
 };
@@ -97,6 +107,13 @@ function isValidExplanation(value:unknown):value is MatchExplanationResponse {
     &&isText(selected.role_family)&&resolution.selection!=='LEGACY_DEFAULT'
     &&resolution.profile_id===selected.id&&resolution.profile_version===selected.version
     &&resolution.selected_role_family===selected.role_family;
+}
+
+function isUnavailableExplanation(value:unknown):value is MatchExplanationUnavailableResponse {
+  return isRecord(value)
+    &&Object.keys(value).sort().join(',')==='job_id,profile_id,reason,search_profile_id,state'
+    &&isText(value.profile_id)&&isText(value.search_profile_id)&&isText(value.job_id)
+    &&value.state==='UNAVAILABLE'&&value.reason==='SKILL_COVERAGE_UNAVAILABLE';
 }
 
 function dimensionLabel(dimension:string):string {
@@ -195,6 +212,8 @@ export function MatchingExplanationPanel({
       :!scoped?<p role="status">Select a profile, saved search, and job to view a score explanation.</p>
       :!explanation||state==='empty'?<p role="status">No saved score breakdown is available for this selection.</p>
       :!inScope?<ScopeMismatch onRetry={onRetry}/>
+      :state==='unavailable'&&isUnavailableExplanation(explanation)
+        ?<p role="status" aria-label="Match score unavailable">This saved match is unscored because no skill evidence was detected for comparison. It is not a stale result; refreshing will not change this saved score.</p>
       :!isValidExplanation(explanation)?<p role="alert">Saved score explanation is unavailable because its attribution or contribution data is invalid.</p>
       :<>
         <p aria-label="Saved match score"><strong>Saved match score:</strong> {scoreLabel(explanation.score)} / 100</p>

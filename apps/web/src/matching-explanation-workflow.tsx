@@ -7,7 +7,7 @@ import { MatchingExplanationPanel } from './matching-explanation';
 
 export type MatchingExplanationWorkflowState = {
   scopeKey: string | null;
-  state: 'loading' | 'error' | 'ready' | 'empty';
+  state: 'loading' | 'error' | 'ready' | 'unavailable' | 'empty';
   explanation: MatchingExplanation | null;
   error: string | null;
   recovery: 'NONE' | 'REFRESH' | 'RETRY' | 'REFRESHING';
@@ -115,7 +115,7 @@ export function reduceMatchingExplanationWorkflow(
   if (event.type === 'LOADED') {
     return {
       ...state,
-      state: 'ready',
+      state: event.explanation.state === 'UNAVAILABLE' ? 'unavailable' : 'ready',
       explanation: event.explanation,
       error: null,
       recovery: 'NONE',

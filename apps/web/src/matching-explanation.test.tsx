@@ -99,6 +99,20 @@ describe('matching explanation panel',()=>{
     expect(empty).not.toContain('scoring-1');
   });
 
+  it('presents a typed unavailable score without stale refresh or invented details',()=>{
+    const unavailable={
+      profile_id:'profile-1',search_profile_id:'search-cloud',job_id:'job-1',
+      state:'UNAVAILABLE' as const,reason:'SKILL_COVERAGE_UNAVAILABLE' as const,
+    };
+    const markup=html({state:'unavailable',explanation:unavailable});
+    expect(markup).toContain('This saved match is unscored because no skill evidence was detected');
+    expect(markup).toContain('It is not a stale result');
+    expect(markup).not.toContain('Refresh explanation');
+    expect(markup).not.toContain('Copy explanation');
+    expect(markup).not.toContain('Scoring signal contributions');
+    expect(markup).not.toContain('Saved match score:</strong> 0');
+  });
+
   it('shows a safe error and invokes retry only after explicit user action',()=>{
     const onRetry=vi.fn();
     const markup=html({state:'error',explanation:null,error:'Saved explanation could not be loaded.',onRetry});

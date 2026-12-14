@@ -102,6 +102,29 @@ describe('saved match explanation client', () => {
     expect(result.profile_resolution.selection).toBe('LEGACY_DEFAULT');
   });
 
+  it('accepts only the scoped, value-free unavailable-score result', async () => {
+    const unavailable = {
+      profile_id: profileId, search_profile_id: searchProfileId, job_id: jobId,
+      state: 'UNAVAILABLE', reason: 'SKILL_COVERAGE_UNAVAILABLE',
+    };
+    const client = createMatchingExplanationClient({
+      fetchImpl: vi.fn().mockResolvedValue(jsonResponse(unavailable)),
+    });
+    await expect(client.load(profileId, searchProfileId, jobId)).resolves.toEqual(unavailable);
+
+    for (const invalid of [
+      { ...unavailable, reason: 'private-detail' },
+      { ...unavailable, score: 0 },
+      { ...unavailable, job_id: 'other-job' },
+    ]) {
+      const invalidClient = createMatchingExplanationClient({
+        fetchImpl: vi.fn().mockResolvedValue(jsonResponse(invalid)),
+      });
+      await expect(invalidClient.load(profileId, searchProfileId, jobId))
+        .rejects.toBeInstanceOf(MatchingExplanationClientError);
+    }
+  });
+
   it('rejects any profile, saved-search, or job scope echo mismatch', async () => {
     const cases = [
       { profile_id: 'foreign-profile' },

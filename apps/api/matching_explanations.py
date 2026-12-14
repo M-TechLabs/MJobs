@@ -289,6 +289,26 @@ def create_matching_explanations_router(store) -> APIRouter:
 
         if match["profile_version"] != profile["version"]:
             _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+        if match["score"] is None:
+            components = match["components"]
+            coverage = components.get("skill_evidence_coverage") if isinstance(components, dict) else None
+            possible_weight = coverage.get("possible_weight") if isinstance(coverage, dict) else None
+            covered_weight = coverage.get("covered_weight") if isinstance(coverage, dict) else None
+            if (isinstance(components, dict)
+                    and components.get("detected") == []
+                    and components.get("requirements") == []
+                    and isinstance(coverage, dict)
+                    and type(possible_weight) in (int, float) and possible_weight == 0
+                    and type(covered_weight) in (int, float) and covered_weight == 0
+                    and coverage.get("percentage", object()) is None):
+                return {
+                    "profile_id": profile_id,
+                    "search_profile_id": search_profile_id,
+                    "job_id": job_id,
+                    "state": "UNAVAILABLE",
+                    "reason": "SKILL_COVERAGE_UNAVAILABLE",
+                }
+            _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
         if not _number(match["score"]):
             _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
 

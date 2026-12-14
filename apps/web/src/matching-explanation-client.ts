@@ -34,7 +34,15 @@ export type MatchExplanationContribution = {
   status: MatchExplanationContributionStatus;
 };
 
-export type MatchingExplanation = {
+export type MatchingExplanationUnavailable = {
+  profile_id: string;
+  search_profile_id: string;
+  job_id: string;
+  state: 'UNAVAILABLE';
+  reason: 'SKILL_COVERAGE_UNAVAILABLE';
+};
+
+export type MatchingExplanationScored = {
   profile_id: string;
   search_profile_id: string;
   job_id: string;
@@ -45,6 +53,8 @@ export type MatchingExplanation = {
   scoring_contributions: MatchExplanationContribution[];
   state: 'READY' | 'UNKNOWN';
 };
+
+export type MatchingExplanation = MatchingExplanationScored | MatchingExplanationUnavailable;
 
 export type MatchingExplanationRecovery = 'NONE' | 'REFRESH' | 'RETRY';
 export type MatchingExplanationErrorKind =
@@ -198,6 +208,18 @@ function normalizeExplanation(
   if (!isRecord(value)) throw invalidResponse();
   if (value.profile_id !== profileId || value.search_profile_id !== searchProfileId ||
       value.job_id !== jobId) throw scopeMismatch();
+  if (value.state === 'UNAVAILABLE') {
+    if (Object.keys(value).sort().join(',') !==
+        'job_id,profile_id,reason,search_profile_id,state' ||
+        value.reason !== 'SKILL_COVERAGE_UNAVAILABLE') throw invalidResponse();
+    return {
+      profile_id: profileId,
+      search_profile_id: searchProfileId,
+      job_id: jobId,
+      state: 'UNAVAILABLE',
+      reason: 'SKILL_COVERAGE_UNAVAILABLE',
+    };
+  }
   if (!score(value.score) || !['CURRENT', 'LEGACY_DEFAULT'].includes(String(value.resolution)) ||
       !Array.isArray(value.scoring_contributions) || value.scoring_contributions.length > 64) {
     throw invalidResponse();
