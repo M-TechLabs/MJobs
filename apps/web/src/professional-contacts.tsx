@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   createProfessionalContactsClient,
   type ProfessionalContact,
@@ -47,7 +47,9 @@ function matchesDraft(contact: ProfessionalContact, draft: ProfessionalContactDr
     && contact.follow_up_at === draft.follow_up_at && contact.follow_up_state === draft.follow_up_state;
 }
 
-function validateList(profileId: string, result: Awaited<ReturnType<ProfessionalContactsClient['list']>>) {
+function validateList(
+  profileId: string, result: Awaited<ReturnType<ProfessionalContactsClient['list']>>,
+): readonly ProfessionalContact[] {
   if (!result || result.profile_id !== profileId || !Array.isArray(result.contacts)
       || result.contacts.some(contact => contact.profile_id !== profileId)) {
     throw new Error('The contacts readback did not match the selected profile.');
@@ -81,6 +83,7 @@ function ProfessionalContactsProfile({
   profileId, client = defaultClient, onExport = exportContacts,
 }: ProfessionalContactsProps) {
   const requestSequence = useRef(0);
+  const exportScope = useRef(0);
   const [contacts, setContacts] = useState<readonly ProfessionalContact[]>([]);
   const [loading, setLoading] = useState(Boolean(profileId));
   const [saving, setSaving] = useState(false);
@@ -90,6 +93,11 @@ function ProfessionalContactsProfile({
   const [editingId, setEditingId] = useState('');
   const [linkDrafts, setLinkDrafts] = useState<Record<string, ProfessionalContactLinkDraft>>({});
   const [interactionDrafts, setInteractionDrafts] = useState<Record<string, ProfessionalContactInteractionDraft>>({});
+
+  useLayoutEffect(() => {
+    const scope = ++exportScope.current;
+    return () => { exportScope.current = scope + 1; };
+  }, [client, profileId]);
 
   async function reload(sequence = ++requestSequence.current) {
     if (!profileId) { setContacts([]); setLoading(false); return []; }
@@ -242,9 +250,11 @@ function ProfessionalContactsProfile({
   }
 
   async function downloadExport() {
+    const scope = exportScope.current;
     setError(''); setMessage('');
     try {
       const result = await client.export(profileId);
+      if (scope !== exportScope.current) return;
       if (result.profile_id !== profileId || result.version !== 1 || !Array.isArray(result.contacts)
           || result.contacts.some(contact => contact.profile_id !== profileId)) {
         throw new Error('The export did not match the selected profile.');

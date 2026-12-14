@@ -78,26 +78,34 @@ function memoryClient(initial: ProfessionalContact[] = []): ProfessionalContacts
   };
 }
 
-let container: HTMLDivElement | undefined;
-let root: Root | undefined;
+let mounted: {container: HTMLDivElement; root: Root} | undefined;
 beforeAll(() => { (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true; });
+
+async function unmount() {
+  if (!mounted) return;
+  const {root, container} = mounted;
+  await act(async () => root.unmount());
+  container.remove();
+  mounted = undefined;
+}
+
 afterEach(async () => {
-  if (root) await act(async () => root?.unmount());
-  container?.remove();
-  root = undefined;
-  container = undefined;
+  await unmount();
   vi.restoreAllMocks();
 });
 
 async function mount(props: ProfessionalContactsProps) {
-  if (root) await act(async () => root.unmount());
-  container?.remove();
-  container = document.createElement('div');
+  await unmount();
+  const container = document.createElement('div');
   document.body.append(container);
-  root = createRoot(container);
-  await act(async () => { root.render(<ProfessionalContacts {...props}/>); });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-  return within(container);
+  const root = createRoot(container);
+  mounted = {container, root};
+  const render = (next: ProfessionalContactsProps) => act(async () => {
+    root.render(<ProfessionalContacts {...next}/>);
+  });
+  await render(props);
+  await flush();
+  return {ui: within(container), container, render};
 }
 
 async function flush() {
@@ -107,7 +115,7 @@ async function flush() {
 describe('ProfessionalContacts', () => {
   it('creates and edits user-entered contacts only after profile-scoped readback', async () => {
     const client = memoryClient();
-    const ui = await mount({profileId: 'profile-A', client});
+    const {ui, container} = await mount({profileId: 'profile-A', client});
     expect(ui.getByRole('heading', {name: 'Professional contacts'})).toBeTruthy();
     fireEvent.change(ui.getByLabelText('Name'), {target: {value: 'Taylor Sample'}});
     fireEvent.change(ui.getByLabelText('Identity source'), {target: {value: 'CITED_SOURCE'}});
@@ -132,7 +140,7 @@ describe('ProfessionalContacts', () => {
     const initial = contact('profile-A', {duplicate_review: 'POSSIBLE_DUPLICATE',
       duplicate_candidates: [{id: 'contact-2', name: 'Morgan E.'}]});
     const client = memoryClient([initial]);
-    const ui = await mount({profileId: 'profile-A', client});
+    const {ui, container} = await mount({profileId: 'profile-A', client});
     // Enter a synthetic linked record ID without contacting a provider.
     fireEvent.change(ui.getByLabelText('Linked record ID'), {target: {value: 'company-A'}});
     fireEvent.change(ui.getByLabelText('Link label'), {target: {value: 'Employer'}});
@@ -164,7 +172,7 @@ describe('ProfessionalContacts', () => {
   it('does not claim a save or deletion when durable readback contradicts the write', async () => {
     const client = memoryClient();
     vi.mocked(client.list).mockResolvedValue({profile_id: 'profile-A', contacts: []});
-    const ui = await mount({profileId: 'profile-A', client});
+    const {ui} = await mount({profileId: 'profile-A', client});
     fireEvent.change(ui.getByLabelText('Name'), {target: {value: 'Unconfirmed Person'}});
     fireEvent.click(ui.getByRole('button', {name: 'Save contact'}));
     await flush();
@@ -175,14 +183,14 @@ describe('ProfessionalContacts', () => {
     const deletionClient = memoryClient([row]);
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.mocked(deletionClient.remove).mockRejectedValue(new Error('local write failed'));
-    const deletionUi = await mount({profileId: 'profile-A', client: deletionClient});
+    const {ui: deletionUi} = await mount({profileId: 'profile-A', client: deletionClient});
     fireEvent.click(deletionUi.getByRole('button', {name: 'Delete contact and history'}));
     await flush();
     expect(deletionUi.getByRole('alert').textContent).toContain('local write failed');
     expect(deletionUi.getByRole('article', {name: 'Contact Morgan Example'})).toBeTruthy();
 
     const successfulDeletion = memoryClient([row]);
-    const deleteUi = await mount({profileId: 'profile-A', client: successfulDeletion});
+    const {ui: deleteUi} = await mount({profileId: 'profile-A', client: successfulDeletion});
     fireEvent.click(deleteUi.getByRole('button', {name: 'Delete contact and history'}));
     await flush();
     expect(successfulDeletion.remove).toHaveBeenCalledWith('profile-A', 'contact-1');
@@ -195,7 +203,7 @@ describe('ProfessionalContacts', () => {
     vi.mocked(client.export).mockResolvedValue({version: 1, profile_id: 'profile-B',
       exported_at: '2026-12-14T00:00:00Z', contacts: [contact('profile-B')]});
     const onExport = vi.fn();
-    const ui = await mount({profileId: 'profile-A', client, onExport});
+    const {ui, container, render} = await mount({profileId: 'profile-A', client, onExport});
     expect(ui.getByRole('article', {name: 'Contact Morgan Example'})).toBeTruthy();
     fireEvent.click(ui.getByRole('button', {name: 'Export contacts and history'}));
     await flush();
@@ -208,8 +216,19 @@ describe('ProfessionalContacts', () => {
     await flush();
     expect(onExport).toHaveBeenCalledWith(expect.objectContaining({profile_id: 'profile-A'}), 'profile-A');
 
-    await act(async () => { root.render(<ProfessionalContacts profileId="profile-B" client={client}/>); });
+    let resolveExport!: (value: Awaited<ReturnType<ProfessionalContactsClient['export']>>) => void;
+    vi.mocked(client.export).mockReturnValueOnce(new Promise(resolve => { resolveExport = resolve; }));
+    await act(async () => {
+      fireEvent.click(ui.getByRole('button', {name: 'Export contacts and history'}));
+    });
+    expect(client.export).toHaveBeenCalledTimes(3);
+    await render({profileId: 'profile-B', client, onExport});
+    await act(async () => {
+      resolveExport({version: 1, profile_id: 'profile-A',
+        exported_at: '2026-12-14T00:00:00Z', contacts: [contact('profile-A')]});
+    });
     await flush();
+    expect(onExport).toHaveBeenCalledTimes(1);
     expect(container.textContent).not.toContain('Morgan Example');
     expect(client.list).toHaveBeenCalledWith('profile-B');
   });
