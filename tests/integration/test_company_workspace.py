@@ -570,6 +570,126 @@ class CompanyWorkspaceTests(unittest.TestCase):
         self.assertNotIn("foreign-source-event", evidence)
         self.assertNotIn("unlinked-private", response.text)
 
+    def test_candidate_domains_are_ranked_distinct_from_verified_domains(self):
+        for domain, method in (
+                ("search.example", "CONFIGURED_WEB_SEARCH"),
+                ("public.example", "PUBLIC_METADATA")):
+            record_company_domain(
+                self.store, "acme", domain, method,
+                [f"fixture-seeded synthetic {method} evidence"],
+            )
+        before = self._database_snapshot()
+        response = self.client.get("/profiles/fixture/companies/acme/workspace")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual([row["domain"] for row in body["domains"]], ["acme.example"])
+        candidates = body["candidate_domains"]
+        self.assertEqual(
+            [row["domain"] for row in candidates],
+            ["search.example", "public.example", "candidate.example"],
+        )
+        self.assertEqual(
+            [row["verification_method"] for row in candidates],
+            ["CONFIGURED_WEB_SEARCH", "PUBLIC_METADATA",
+             "CANDIDATE_DOMAIN_UNVERIFIED"],
+        )
+        # A verified tier outranks every candidate, so no candidate is selected.
+        self.assertEqual([row["selected"] for row in candidates], [False, False, False])
+        self.assertTrue(all(row["verified"] is False for row in candidates))
+        self.assertEqual(self._database_snapshot(), before)
+
+    def test_candidate_domains_select_only_when_no_verified_tier_outranks(self):
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "candidate-only", "name": "Candidate Only", "domain": "",
+            })
+        self._add_matched_job("job-candidate-only", company_id="candidate-only")
+        for domain, method in (
+                ("search.example", "CONFIGURED_WEB_SEARCH"),
+                ("public.example", "PUBLIC_METADATA")):
+            record_company_domain(
+                self.store, "candidate-only", domain, method,
+                [f"fixture-seeded synthetic {method} evidence"],
+            )
+        response = self.client.get(
+            "/profiles/fixture/companies/candidate-only/workspace")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["domains"], [])
+        self.assertEqual(
+            [row["domain"] for row in body["candidate_domains"]],
+            ["search.example", "public.example"],
+        )
+        self.assertEqual(
+            [row["selected"] for row in body["candidate_domains"]], [True, False])
+
+    def test_candidate_domains_are_omitted_from_foreign_and_unscoped_reads(self):
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "unscoped", "name": "Unscoped Co", "domain": "",
+            })
+        record_company_domain(
+            self.store, "unscoped", "candidate.example", "CONFIGURED_WEB_SEARCH",
+            ["fixture-seeded synthetic candidate evidence"],
+        )
+        for url in (
+                "/profiles/other/companies/acme/workspace",
+                "/profiles/fixture/companies/outsider/workspace",
+                "/profiles/fixture/companies/unscoped/workspace",
+                "/profiles/missing/companies/acme/workspace"):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 404, response.text)
+                self.assertNotIn("candidate_domains", response.text)
+
+    def test_candidate_domains_survive_reopen_and_remain_read_only(self):
+        record_company_domain(
+            self.store, "acme", "search.example", "CONFIGURED_WEB_SEARCH",
+            ["fixture-seeded synthetic configured-search evidence"],
+        )
+        before = self._database_snapshot()
+        reopened = Store(f"sqlite:///{(self.root / 'workspace.db').as_posix()}")
+        try:
+            with TestClient(create_app(
+                    reopened, "http://127.0.0.1:8090", self.root,
+                    operation_mode="FIXTURE")) as client:
+                response = client.get("/profiles/fixture/companies/acme/workspace")
+        finally:
+            reopened.engine.dispose()
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual([row["domain"] for row in body["domains"]], ["acme.example"])
+        self.assertIn("search.example",
+                      [row["domain"] for row in body["candidate_domains"]])
+        self.assertEqual(self._database_snapshot(), before)
+
+    def test_candidate_domains_refuse_intermediaries_unknown_methods_and_verified_tiers(self):
+        with self.store.engine.begin() as connection:
+            for domain, method in (
+                    ("linkedin.com", "CONFIGURED_WEB_SEARCH"),
+                    ("unknown.example", "UNREVIEWED_METHOD")):
+                upsert(connection, m.company_domains, {
+                    "id": identity("acme", domain), "company_id": "acme",
+                    "domain": domain, "confidence": 0.65, "verified": False,
+                    "verification_method": method,
+                    "first_seen_at": "2026-10-01T00:00:00Z",
+                    "last_verified_at": None,
+                    "evidence": ["fixture-seeded synthetic candidate evidence"],
+                })
+        record_company_domain(
+            self.store, "acme", "verified-other.example", "ATS_COMPANY_METADATA",
+            ["fixture-seeded synthetic verified evidence"],
+        )
+        response = self.client.get("/profiles/fixture/companies/acme/workspace")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        candidate_domains = [row["domain"] for row in body["candidate_domains"]]
+        self.assertNotIn("linkedin.com", candidate_domains)
+        self.assertNotIn("unknown.example", candidate_domains)
+        self.assertNotIn("verified-other.example", candidate_domains)
+        self.assertIn("verified-other.example",
+                      [row["domain"] for row in body["domains"]])
+
 
 if __name__ == "__main__":
     unittest.main()
