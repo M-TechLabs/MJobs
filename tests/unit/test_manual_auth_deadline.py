@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from services.applications import manual_auth, manual_auth_host
+from services.documents.private_storage import create_private_directory
 
 
 class ManualAuthDeadlineTests(unittest.TestCase):
@@ -73,7 +74,7 @@ class ManualAuthDeadlineTests(unittest.TestCase):
     def test_host_exposes_decreasing_original_budget(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            (root / 'app1/browser-profile').mkdir(mode=0o700, parents=True)
+            create_private_directory(root / 'app1/browser-profile', create_parents=True)
             payload = {'schema': 1, 'output_dir': str(root), 'application_id': 'app1',
                 'mock_origin': 'http://127.0.0.1:8123', 'requisition': 'A', 'budget_seconds': 1}
             now = [10.0]

@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from services.documents.private_storage import create_private_directory
+
 
 class ManualAuthHostTests(unittest.TestCase):
     def setUp(self):
@@ -14,7 +16,7 @@ class ManualAuthHostTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()
         self.profile = self.root / "app1" / "browser-profile"
-        self.profile.mkdir(mode=0o700, parents=True)
+        create_private_directory(self.profile, create_parents=True)
         self.payload = {"schema": 1, "output_dir": str(self.root),
                         "application_id": "app1", "mock_origin": "http://127.0.0.1:8123",
                         "requisition": "job_1", "budget_seconds": 30}

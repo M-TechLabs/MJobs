@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from html import escape as html_escape
 import json
 import re
 from urllib.parse import urljoin, urlsplit
@@ -237,7 +238,8 @@ def _html_signature_providers(soup: BeautifulSoup) -> set[str]:
             if tokens.intersection(signatures)}
 
 
-def _network_endpoint_providers(soup: BeautifulSoup, visible_host: str) -> set[str]:
+def _network_endpoint_providers(soup: BeautifulSoup, visible_host: str,
+                                visible_url: str) -> set[str]:
     """Project already-captured endpoint evidence onto declared provider hosts.
 
     The only accepted endpoints are the ones the captured page itself declares
@@ -250,11 +252,25 @@ def _network_endpoint_providers(soup: BeautifulSoup, visible_host: str) -> set[s
     """
     providers: set[str] = set()
 
-    def consider(value: object) -> None:
+    def consider(value: object, *, iframe_src=None) -> None:
         host = _host(str(value or ""))
         if not host or host == visible_host:
             return
-        providers.update(_vendor_for_host(host))
+        candidates = set(_vendor_for_host(host))
+        if iframe_src is not None:
+            # Malformed Greenhouse/Lever board-shaped URLs must not create a
+            # competing provider candidate. A non-board resource path may still
+            # remain advisory evidence; this never grants enrollment authority.
+            single_frame = '<iframe src="' + html_escape(str(iframe_src), quote=True) + '"></iframe>'
+            for provider, parser in (("greenhouse", greenhouse_board_tenants),
+                                     ("lever", lever_board_tenants)):
+                if provider not in candidates:
+                    continue
+                try:
+                    parser(visible_url, single_frame, tags=("iframe",))
+                except (TypeError, ValueError):
+                    candidates.discard(provider)
+        providers.update(candidates)
 
     for link in soup.find_all("link", href=True):
         rel = link.get("rel") or ()
@@ -264,7 +280,8 @@ def _network_endpoint_providers(soup: BeautifulSoup, visible_host: str) -> set[s
             consider(link.get("href"))
     for tag_name, attribute in _NETWORK_ENDPOINT_EMBEDS:
         for tag in soup.find_all(tag_name, attrs={attribute: True}):
-            consider(tag.get(attribute))
+            endpoint = tag.get(attribute)
+            consider(endpoint, iframe_src=endpoint if tag_name == "iframe" else None)
 
     return providers
 
@@ -321,7 +338,7 @@ def detect_ats(visible_careers_url: str, html: str = "", *,
     soup = BeautifulSoup(str(html or "")[:2_000_000], "html.parser")
     for provider in _html_signature_providers(soup):
         add(provider, "HTML_SIGNATURE")
-    for provider in _network_endpoint_providers(soup, current_host):
+    for provider in _network_endpoint_providers(soup, current_host, current_url):
         add(provider, "NETWORK_ENDPOINT")
     exact_tenants = _exact_tenants(current_url, html)
 
