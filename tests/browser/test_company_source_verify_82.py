@@ -213,8 +213,15 @@ class CompanySourceVerify82BrowserTests(unittest.TestCase):
                                 verify_readbacks.append(request)
 
                         page.on("request", track_request)
-                        page.goto(origin, wait_until="domcontentloaded")
-                        page.locator("#active-profile").select_option(PROFILE_ID)
+                        with page.expect_response(lambda response:
+                            response.request.method == "GET"
+                            and urlsplit(response.url).path == "/company-discovery/requests"
+                            and parse_qs(urlsplit(response.url).query).get("profile_id") == [PROFILE_ID]
+                        ) as scoped_discovery:
+                            page.goto(origin, wait_until="domcontentloaded")
+                            page.locator("#active-profile").select_option(PROFILE_ID)
+                        self.assertEqual(scoped_discovery.value.status, 200)
+                        self.assertNotIn("x-profile-id", scoped_discovery.value.request.headers)
                         page.get_by_role("button", name="Sources", exact=True).click()
                         card = page.locator(f'.company-source-card[data-source-id="{source["id"]}"]')
                         expect(card).to_be_visible()
