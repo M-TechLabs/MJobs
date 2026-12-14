@@ -115,6 +115,9 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                 rehearsal_review_posts = []
                 mock_run_submissions = []
                 rehearsal_gets = []
+                rehearsal_path = (
+                    f"/profiles/fixture/applications/{application_id}/rehearsal"
+                )
                 capability_path = (
                     f"/profiles/fixture/applications/{application_id}/form-review-capabilities"
                 )
@@ -132,7 +135,7 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                             return
                         if route.request.method == "POST" and parsed.path.endswith("/form-reviews"):
                             form_review_posts.append(parsed.path)
-                        if route.request.method == "GET" and parsed.path.endswith("/rehearsal"):
+                        if route.request.method == "GET" and parsed.path == rehearsal_path:
                             rehearsal_gets.append(parsed.path)
                         if (route.request.method == "POST"
                                 and parsed.path.endswith("/rehearsal/reviews")):
@@ -202,7 +205,7 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                         self.assertEqual(rehearsal_gets, [])
                         with page.expect_response(lambda response:
                                 response.request.method == "GET"
-                                and response.url.endswith("/rehearsal")) as prepared_local:
+                                and urlsplit(response.url).path == rehearsal_path) as prepared_local:
                             rehearsal.get_by_role(
                                 "button", name="Prepare local rehearsal", exact=True,
                             ).click()
@@ -230,6 +233,8 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                         self.assertEqual(saved_review.value.status, 200)
                         expect(rehearsal).to_contain_text("Review receipt recorded locally")
                         self.assertEqual(len(rehearsal_review_posts), 1)
+                        self.assertEqual(len(rehearsal_gets), 2)
+                        off_pre_reload_rehearsal_get_count = len(rehearsal_gets)
 
                     form_review = page.get_by_role("region", name="Application form review", exact=True)
                     inspect = form_review.get_by_role(
@@ -253,14 +258,19 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                         expect(rehearsal.get_by_role(
                             "button", name="Prepare local rehearsal", exact=True,
                         )).to_be_enabled()
-                        self.assertEqual(len(rehearsal_gets), 1)
+                        self.assertEqual(
+                            len(rehearsal_gets), off_pre_reload_rehearsal_get_count,
+                        )
                         with page.expect_response(lambda response:
                                 response.request.method == "GET"
-                                and response.url.endswith("/rehearsal")) as reloaded_preview:
+                                and urlsplit(response.url).path == rehearsal_path) as reloaded_preview:
                             rehearsal.get_by_role(
                                 "button", name="Prepare local rehearsal", exact=True,
                             ).click()
                         self.assertEqual(reloaded_preview.value.status, 200)
+                        self.assertEqual(
+                            len(rehearsal_gets), off_pre_reload_rehearsal_get_count + 1,
+                        )
                         expect(rehearsal).to_contain_text("Review receipt recorded locally")
                         expect(rehearsal.get_by_label(
                             "I have reviewed these rehearsal values locally", exact=True,
