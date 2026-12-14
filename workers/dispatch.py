@@ -97,7 +97,9 @@ def _pending_operations(connection):
         or_(m.operations.c.next_attempt_at.is_(None), m.operations.c.next_attempt_at <= now()),
     )
     from workers.browser_quiet_hours import (
+        application_browser_clause,
         document_worker_clause,
+        is_application_browser_quiet,
         is_document_quiet,
         is_quiet,
         scheduled_browser_discovery_clause,
@@ -108,6 +110,8 @@ def _pending_operations(connection):
         statement = statement.where(~scheduled_browser_discovery_clause())
     if is_document_quiet():
         statement = statement.where(~document_worker_clause())
+    if is_application_browser_quiet():
+        statement = statement.where(~application_browser_clause())
     rows = list(connection.execute(
         statement.order_by(priority, m.operations.c.updated_at, m.operations.c.id),
     ).mappings())

@@ -12,8 +12,10 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.sources.collect import configure_source
 from workers.browser_quiet_hours import (
+    APPLICATION_BROWSER_CONFIG_ENV,
     CONFIG_ENV,
     DOCUMENT_CONFIG_ENV,
+    is_application_browser_quiet,
     is_document_quiet,
     is_quiet,
     quiet_hours_policy,
@@ -417,6 +419,155 @@ class BrowserQuietHours155Tests(unittest.TestCase):
                     self.assertIsNone(claim(self.store, op_id))
         with patch.dict(os.environ, {DOCUMENT_CONFIG_ENV: malformed_inputs[1]}), \
                 patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+            self.assertEqual(claim(self.store, scheduled_browser_id)["id"], scheduled_browser_id)
+
+    def test_application_browser_quiet_hours_gates_only_chromium_kinds_independently(self):
+        dry_run_id = enqueue_operation(
+            self.store, "APPLICATION_DRY_RUN", "fixture", {}, task_key="app-quiet-dry-run",
+        )
+        apply_mock_id = enqueue_operation(
+            self.store, "APPLY_MOCK", "fixture", {}, task_key="app-quiet-apply-mock",
+        )
+        form_review_id = enqueue_operation(
+            self.store, "APPLICATION_FORM_REVIEW", "fixture", {}, task_key="app-quiet-form-review",
+        )
+        prepare_id = enqueue_operation(
+            self.store, "PREPARE", "fixture", {}, task_key="app-quiet-prepare",
+        )
+        manual_discover_id = self.enqueue(
+            self.browser_source_id, task_key="app-quiet-manual-discover",
+        )
+        app_browser_ids = [dry_run_id, apply_mock_id]
+        unaffected_ids = [form_review_id, prepare_id, manual_discover_id]
+        initial_rows = {op_id: self.operation(op_id) for op_id in app_browser_ids}
+
+        # Unconfigured, truly empty (Compose default), and explicitly disabled keep all eligible.
+        for environment in ({}, {APPLICATION_BROWSER_CONFIG_ENV: ""}, {APPLICATION_BROWSER_CONFIG_ENV: '{"enabled":false}'}):
+            with self.subTest(environment=environment), patch.dict(os.environ):
+                os.environ.pop(APPLICATION_BROWSER_CONFIG_ENV, None)
+                os.environ.update(environment)
+                with patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+                    self.assertFalse(is_application_browser_quiet())
+                    with self.store.engine.connect() as connection:
+                        self.assertCountEqual(
+                            [row["id"] for row in _pending_operations(connection)],
+                            [*app_browser_ids, *unaffected_ids],
+                        )
+
+        # Active document/browser-collection windows do not gate application-browser kinds.
+        with patch.dict(os.environ, {CONFIG_ENV: _WINDOW, DOCUMENT_CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+            self.assertFalse(is_application_browser_quiet())
+            with self.store.engine.connect() as connection:
+                self.assertCountEqual(
+                    [row["id"] for row in _pending_operations(connection)],
+                    [*app_browser_ids, form_review_id, manual_discover_id],
+                )
+
+        # Inside application-browser quiet window, only APPLICATION_DRY_RUN and APPLY_MOCK
+        # are deferred; HTTP-only APPLICATION_FORM_REVIEW, PREPARE, and manual DISCOVER stay eligible.
+        for instant in (_QUIET_START, _QUIET_MIDDLE):
+            with patch.dict(os.environ, {APPLICATION_BROWSER_CONFIG_ENV: _WINDOW}), \
+                    patch("workers.browser_quiet_hours._utc_now", return_value=instant):
+                self.assertTrue(is_application_browser_quiet())
+                self.assertFalse(is_quiet())
+                self.assertFalse(is_document_quiet())
+                with self.store.engine.connect() as connection:
+                    self.assertCountEqual(
+                        [row["id"] for row in _pending_operations(connection)],
+                        unaffected_ids,
+                    )
+                for op_id in app_browser_ids:
+                    self.assertIsNone(claim(self.store, op_id))
+
+        for op_id in app_browser_ids:
+            row = self.operation(op_id)
+            self.assertEqual(row["state"], "QUEUED")
+            self.assertEqual(row["attempt_count"], 0)
+            self.assertIsNone(row["lease_expires_at"])
+            self.assertIsNone(row["last_attempt_at"])
+            self.assertEqual(row["updated_at"], initial_rows[op_id]["updated_at"])
+            self.assertFalse(row["cancel_requested"])
+
+        # Exact exclusive end replays eligible APPLICATION_DRY_RUN and APPLY_MOCK, while
+        # cancelled operations and ambiguous prior submissions (REVIEW_REQUIRED) are never revived.
+        cancelled_dry_run_id = enqueue_operation(
+            self.store, "APPLICATION_DRY_RUN", "fixture", {}, task_key="app-quiet-cancelled",
+        )
+        prior_apply_id = enqueue_operation(
+            self.store, "APPLY_MOCK", "fixture", {}, task_key="app-quiet-prior-apply",
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == cancelled_dry_run_id,
+            ).values(cancel_requested=True))
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == prior_apply_id,
+            ).values(state="REVIEW_REQUIRED", attempt_count=1))
+
+        with patch.dict(os.environ, {APPLICATION_BROWSER_CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_END):
+            self.assertFalse(is_application_browser_quiet())
+            with self.store.engine.connect() as connection:
+                self.assertCountEqual(
+                    [row["id"] for row in _pending_operations(connection)],
+                    [*app_browser_ids, *unaffected_ids, cancelled_dry_run_id],
+                )
+            self.assertIsNone(claim(self.store, cancelled_dry_run_id))
+            self.assertIsNone(claim(self.store, prior_apply_id))
+            self.assertEqual(self.operation(prior_apply_id)["state"], "REVIEW_REQUIRED")
+            self.assertEqual(claim(self.store, form_review_id)["id"], form_review_id)
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.operations).where(
+                    m.operations.c.id == form_review_id,
+                ).values(state="COMPLETED"))
+            for op_id in app_browser_ids:
+                claimed = claim(self.store, op_id)
+                self.assertEqual(claimed["id"], op_id)
+                self.assertEqual(claimed["attempt_count"], 1)
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.operations).where(
+                        m.operations.c.id == op_id,
+                    ).values(state="COMPLETED"))
+
+    def test_application_browser_malformed_opt_in_fails_closed_for_its_kinds_only(self):
+        dry_run_id = enqueue_operation(
+            self.store, "APPLICATION_DRY_RUN", "fixture", {}, task_key="app-malformed-dry-run",
+        )
+        apply_mock_id = enqueue_operation(
+            self.store, "APPLY_MOCK", "fixture", {}, task_key="app-malformed-apply-mock",
+        )
+        form_review_id = enqueue_operation(
+            self.store, "APPLICATION_FORM_REVIEW", "fixture", {}, task_key="app-malformed-form-review",
+        )
+        prepare_id = enqueue_operation(
+            self.store, "PREPARE", "fixture", {}, task_key="app-malformed-prepare",
+        )
+        scheduled_browser_id = self.enqueue(
+            self.browser_source_id, scheduler="source-policy-v1", task_key="app-malformed-browser",
+        )
+        malformed_inputs = (
+            " ",
+            '{"enabled":true,"time_zone":"Private/Value","start_local":"22:00","end_local":"07:00"}',
+        )
+        for malformed in malformed_inputs:
+            with self.subTest(malformed=malformed), \
+                    patch.dict(os.environ, {APPLICATION_BROWSER_CONFIG_ENV: malformed}), \
+                    patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+                self.assertTrue(is_application_browser_quiet())
+                self.assertFalse(is_quiet())
+                self.assertFalse(is_document_quiet())
+                with self.store.engine.connect() as connection:
+                    self.assertCountEqual(
+                        [row["id"] for row in _pending_operations(connection)],
+                        [form_review_id, prepare_id, scheduled_browser_id],
+                    )
+                self.assertIsNone(claim(self.store, dry_run_id))
+                self.assertIsNone(claim(self.store, apply_mock_id))
+        with patch.dict(os.environ, {APPLICATION_BROWSER_CONFIG_ENV: malformed_inputs[1]}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+            self.assertEqual(claim(self.store, form_review_id)["id"], form_review_id)
+            self.assertEqual(claim(self.store, prepare_id)["id"], prepare_id)
             self.assertEqual(claim(self.store, scheduled_browser_id)["id"], scheduled_browser_id)
 
 
