@@ -1496,6 +1496,15 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-123-application-mode-preferences.json"
           ]
+        },
+        {
+          "issue_number": 123,
+          "requirement_id": "MJ-REQ-122",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "The ordinary generic HTML form-review worker reads a bounded static form supplied by an approved synthetic route, persists value-free structural classifications, and requires human review. Browser interaction, automatic filling and submission for generic HTML remain unsupported.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-122-generic-html-structural-review.json"
+          ]
         }
       ]
     },

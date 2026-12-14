@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
@@ -31,7 +32,7 @@ class FleetT05ProviderDispatchTests(unittest.TestCase):
         ("bamboohr", "https://acme.bamboohr.com/careers/123",
          "REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"),
         ("generic_html", "https://careers.example.test/job/123",
-         "REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"),
+         "REVIEW_REQUIRED", "FORM_REQUIRES_HUMAN_REVIEW"),
     )
 
     def setUp(self):
@@ -142,6 +143,118 @@ class FleetT05ProviderDispatchTests(unittest.TestCase):
                     ).mappings().one()
                 self.assertEqual(operation["params"]["provider"], provider)
                 self.assertEqual(operation["params"]["route_url"], normalized_route["url"])
+
+    def test_generic_html_structural_review_is_value_free_and_survives_reopen(self):
+        route_url = "https://careers.example.test/job/123"
+        application = self.store.application(self.application_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == application["route_id"],
+            ).values(
+                provider="generic_html", tenant="careers.example.test",
+                requisition="fleet-t05", url=route_url,
+            ))
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == self.application_id,
+            ).values(target="REAL"))
+
+        path = f"/profiles/fixture/applications/{self.application_id}/form-reviews"
+        capabilities = self.client.get(
+            f"/profiles/fixture/applications/{self.application_id}/form-review-capabilities"
+        )
+        self.assertEqual(capabilities.status_code, 200, capabilities.text)
+        self.assertTrue(capabilities.json()["review_supported"])
+        self.assertFalse(capabilities.json()["submission_supported"])
+        markup = (
+            b"<form><label for='custom_q'>Why do you want this synthetic role?</label>"
+            b"<input id='custom_q' name='custom_question' type='text' required "
+            b"value='PRIVATE_GENERIC_VALUE'></form>"
+        )
+        request_id = "t05-generic-html-structural-review"
+        queued = self.client.post(path, json={"request_id": request_id})
+        self.assertEqual(queued.status_code, 202, queued.text)
+        operation_id = queued.json()["operation_id"]
+        delivered = []
+
+        def transport(request):
+            self.assertEqual(request.method, "GET")
+            self.assertEqual(str(request.url), route_url)
+            delivered.append(str(request.url))
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                content=markup,
+                request=request,
+            )
+
+        class MockTransportPublicClient:
+            def __init__(self, website, check=None, total_timeout=None):
+                self.website = website
+                self.check = check
+                self.client = httpx.Client(
+                    transport=httpx.MockTransport(transport), follow_redirects=False,
+                )
+
+            def get(self, url):
+                if self.check is not None:
+                    self.check()
+                return self.client.get(url)
+
+            def allowed(self, url):
+                return url == self.website
+
+            def close(self):
+                self.client.close()
+
+        with patch.dict("os.environ", {
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_DATABASE_URL": self.database_url,
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+            "MJOBS_OUTPUT_DIR": str(self.root / "documents"),
+        }), patch("workers.tasks.PublicCompanyClient", MockTransportPublicClient):
+            with patch("playwright.sync_api.sync_playwright",
+                       side_effect=AssertionError("generic structural review launched browser")):
+                result = execute_operation(operation_id)
+
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(delivered, [route_url])
+        reopened = Store(self.database_url)
+        reopened_client = None
+        try:
+            reopened.migrate()
+            reopened_client = TestClient(create_app(
+                reopened, "http://127.0.0.1:1", self.root,
+                "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
+            ))
+            exact = reopened_client.get(f"{path}/{request_id}")
+            latest = reopened_client.get(path + "/latest")
+            foreign = reopened_client.get(
+                f"/profiles/other/applications/{self.application_id}/form-reviews/{request_id}"
+            )
+        finally:
+            if reopened_client is not None:
+                reopened_client.close()
+            reopened.engine.dispose()
+
+        self.assertEqual(exact.status_code, 200, exact.text)
+        self.assertEqual(latest.status_code, 200, latest.text)
+        self.assertEqual(foreign.status_code, 404, foreign.text)
+        expected = {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [{
+                "id": "custom_q", "name": "custom_question", "type": "text",
+                "required": True, "review_reason": "UNKNOWN_QUESTION",
+            }],
+        }
+        self.assertEqual(exact.json()["analysis"], expected)
+        self.assertEqual(latest.json()["analysis"], expected)
+        serialized = exact.text + latest.text
+        for private in (
+            "PRIVATE_GENERIC_VALUE", "Why do you want", "<form", "value=", route_url,
+        ):
+            self.assertNotIn(private, serialized)
 
     def test_provider_route_mismatch_is_rejected_before_durable_queueing(self):
         application = self.store.application(self.application_id)

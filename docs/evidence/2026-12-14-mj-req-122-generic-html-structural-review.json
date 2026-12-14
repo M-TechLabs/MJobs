@@ -1,0 +1,55 @@
+{
+  "requirement_id": "MJ-REQ-122",
+  "github_issue": 123,
+  "status": "PARTIAL",
+  "scope": "The ordinary generic HTML form-review worker reads a bounded static form supplied by an approved synthetic route, persists value-free structural classifications, and requires human review. Browser interaction, automatic filling and submission for generic HTML remain unsupported.",
+  "tested": {
+    "protected_base": "633379221bdd0899bff4fd60e24105ab4ada8e7c",
+    "commit": "2272dc341a47a1f543a2864d27dbbd00d5528840",
+    "tree": "82201a19f717f2e87e81d3c28b4b286035e4d855",
+    "web_tree": "f120621690901bc2a3c643a3df56726461f0b12e",
+    "source_sha256": {
+      "services/applications/adapters/generic_html.py": "5795BE5E28C065657B56D3B307348896835531306EF253F2BEE3E610C8633DFD",
+      "services/applications/form_review_providers.py": "39C4082720DD188393DC8F072CA1D8888D0BE4ACC37711A244DB30C1A20D6B9C",
+      "tests/integration/test_fleet_t05_provider_dispatch.py": "9D6CD084A17DDFE8B033B8F71884D85759DF1AD206430ACF4FCDB5C6ED2D9210",
+      "tests/unit/test_generic_html_application_adapter.py": "BC54C90C415C4EF93EC0EED1DC999DDD954641158EF33CB689F3ED8BC155EAFC"
+    }
+  },
+  "receipt": {
+    "guard_utc": "2026-12-14T15:02:03.1042116Z",
+    "mean_cpu_percent": 25.35,
+    "free_ram_gib": 18.75,
+    "preexisting_conflicting_runners": 0,
+    "cleanup_utc": "2026-12-14T15:02:52.5083111Z",
+    "owned_runners_remaining": 0,
+    "scoped_python_non_loopback_attempts": 0,
+    "selectors": {
+      "python": [
+        "tests/unit/test_generic_html_application_adapter.py",
+        "tests/integration/test_fleet_t05_provider_dispatch.py"
+      ]
+    },
+    "results": [
+      {
+        "name": "generic-html-review-junit.xml",
+        "sha": "7814DDB2771BD76BBEEAD04CAD7BB9A662104BF074D25EAA235348E72607B962",
+        "cases": 12,
+        "tests": 35,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    ]
+  },
+  "controls": [
+    "One exact synthetic selected request through MockTransport",
+    "No browser launch and foreign profile denied",
+    "Exact and latest persisted field categories after SQLite reopen; stored evidence excludes fixture values, labels, raw markup and route URL"
+  ],
+  "limits": [
+    "Bounded single static HTML form structural review only",
+    "Generic browser execution, autofill, submission, live providers and broad adapter coverage remain outside this evidence"
+  ],
+  "recorded_at_utc": "2026-12-14T15:03:51Z"
+}
