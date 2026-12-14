@@ -7,7 +7,6 @@ This adapter never submits applications or follows response-selected URLs.
 from __future__ import annotations
 
 import ipaddress
-import json
 import math
 import re
 import threading
@@ -25,8 +24,7 @@ from services.discovery.sources.contract import (
     SourceCompany, SourceItem,
 )
 from services.discovery.sources.errors import SourceError
-from services.discovery.sources.http_transport import SourceTransport
-from services.discovery.sources.retry_after import retry_after_seconds
+from services.discovery.sources.http_client import SourceHttpClient
 from services.discovery.sources.structured_text import structured_text
 
 API_URL = "https://api.yubhub.co/search?q=Backend+Engineer&perPage=10&country=US&arrangement=remote"
@@ -251,42 +249,17 @@ class YubHub:
                     raise SourceError("SOURCE_TIME_LIMIT")
 
             bounded_check()
-            transport = self.transport if self.transport is not None else SourceTransport(bounded_check)
-            with httpx.Client(transport=transport, timeout=budget, follow_redirects=False,
-                              trust_env=False, headers={
-                                  "User-Agent": "MJobs-Discovery/1.0",
-                                  "Accept": "application/json",
-                              }) as client:
-                bounded_check()
-                with client.stream("GET", url) as response:
-                    bounded_check()
-                    if response.is_redirect:
-                        raise SourceError("SOURCE_REDIRECT_BLOCKED")
-                    if response.status_code == 429:
-                        raise SourceError("SOURCE_RATE_LIMITED", retry_seconds=retry_after_seconds(
-                            response.headers.get("retry-after")))
-                    if response.status_code >= 500:
-                        raise SourceError("SOURCE_SERVER_ERROR", retry_seconds=retry_after_seconds(
-                            response.headers.get("retry-after"), default=300, minimum=300))
-                    if response.status_code != 200:
-                        raise SourceError("SOURCE_UNAVAILABLE", retry_seconds=300)
-                    media_type = response.headers.get("content-type", "").partition(";")[0].strip().casefold()
-                    if media_type != "application/json":
-                        raise SourceError("SOURCE_PAYLOAD_INVALID")
-                    content = bytearray()
-                    for chunk in response.iter_bytes(chunk_size=None):
-                        bounded_check()
-                        if len(content) + len(chunk) > max_response_bytes:
-                            raise SourceError("SOURCE_PAYLOAD_LIMIT")
-                        content.extend(chunk)
-                    bounded_check()
-                    try:
-                        payload = json.loads(content, parse_constant=_invalid_json_constant,
-                                             parse_float=_finite_json_float)
-                    except (ValueError, UnicodeError, RecursionError):
-                        raise SourceError("SOURCE_PAYLOAD_INVALID") from None
-                    bounded_check()
-                    return payload
+            client = SourceHttpClient(
+                transport=self.transport, check=bounded_check,
+                request_timeout=self.request_timeout, rate_limit=self.rate_limit,
+                user_agent="MJobs-Discovery/1.0", accept="application/json",
+                max_body_bytes=max_response_bytes,
+                watcher_name="mjobs-yubhub-cancellation", log_label="yubhub",
+                admit_rate_limit=False)
+            return client.get_json(
+                url, poll_interval=POLL_INTERVAL, content_type="application/json",
+                parse_constant=_invalid_json_constant, parse_float=_finite_json_float,
+                absolute_deadline=deadline)
         except SourceError as failure:
             self._set_status(failure.code)
             raise
