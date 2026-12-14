@@ -1496,7 +1496,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-036-application-automation",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-14. MJ-REQ-132 is PARTIAL within its authored local acceptance scope. Protected SQLite and guarded Chromium verify versioned page navigation, state recovery and controlled multi-page Greenhouse/Lever review fixtures. The integrated submit page and a final consented effect bound to the reviewed page state are still missing. Evidence docs/evidence/2026-12-14-guarded-application-and-source-acceptance.json."
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-14. MJ-REQ-132 is PARTIAL within its authored local acceptance scope. Protected SQLite and guarded Chromium verify versioned page navigation, state recovery and controlled multi-page Greenhouse/Lever review fixtures. The integrated submit page and a final consented effect bound to the reviewed page state are still missing. Evidence docs/evidence/2026-12-14-guarded-application-and-source-acceptance.json.\n\n2026-12-14. MJ-REQ-129 PASS. Protected #1467 classifies all 26 authored fields through the production metadata analyzer and verifies shared web taxonomy parity, LinkedIn separation, sensitive classifications and value-free reporting. Classification only. Evidence docs/evidence/2026-12-14-application-taxonomy-and-state-evidence.json."
     },
     {
       "id": "MJ-PR-037",
@@ -1618,7 +1618,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-038-application-automation",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting. Issue #140 / MJ-REQ-139 bounded durable MOCK application step-trace/failure-phase slice integrated locally at 7f8f76f8d33eb1dc1f4fce91e86e1f6139ccbe56; evidence docs/evidence/2026-10-08-application-step-trace.json. Root combined trace/debug/privacy/application suite 36/36 PASS; broader requirement remains PARTIAL and PR status/dependencies unchanged.",
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting. Issue #140 / MJ-REQ-139 bounded durable MOCK application step-trace/failure-phase slice integrated locally at 7f8f76f8d33eb1dc1f4fce91e86e1f6139ccbe56; evidence docs/evidence/2026-10-08-application-step-trace.json. Root combined trace/debug/privacy/application suite 36/36 PASS; broader requirement remains PARTIAL and PR status/dependencies unchanged.\n\n2026-12-14. MJ-REQ-137 PARTIAL. Protected #1466 prevents an unprepared DRAFT from reaching CONFIRMED even with a receipt, preserves existing receipt-backed PREPARED confirmation and exercises SQLite recovery. Complete invalid-edge coverage is outstanding. Evidence docs/evidence/2026-12-14-application-taxonomy-and-state-evidence.json.",
       "slice_history": [
         {
           "name": "Verified local application reliability vertical slice",
