@@ -352,6 +352,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             raise PublicFetchError('DISCOVERY_DOMAIN_AUTHORIZATION_CHANGED')
     identity_confirmation = (initial_authorization if initial_authorization and
         initial_authorization.get('authorization') == 'USER_CONFIRMED_DOMAIN' else None)
+    verified_domain_authorization = None
     website = str(candidate.get("company_website") or candidate.get("website_url") or "").strip()
     resolved_without_website = None
     if not website:
@@ -817,6 +818,14 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                         fresh = resolve_public_company(store, candidate, connection=connection, lock_verified=True)
                         if fresh["company_id"] != resolved["company_id"]:
                             raise PublicFetchError("COMPANY_IDENTITY_CHANGED")
+                        if authorization and authorization.get('authorization') == 'VERIFIED_DOMAIN':
+                            request_id = authorization.get('request_id')
+                            operation_id = authorization.get('operation_id')
+                            if (authorization.get('company_id') != fresh['company_id']
+                                    or not isinstance(request_id, str) or not request_id
+                                    or not isinstance(operation_id, str) or not operation_id):
+                                raise PublicFetchError('DISCOVERY_AUTHORIZATION_CHANGED')
+                            verified_domain_authorization = authorization
                     resolved = fresh
                     source_tenant = resolved["company_id"]
                     if not identity_confirmation:
@@ -908,7 +917,57 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             if search_origin is not None:
                 source_audit["web_search_origin"] = search_origin
             with store.engine.begin() as connection:
-                store._audit(connection, resolved["company_id"], "COMPANY_SOURCE_DISCOVERED", source_audit)
+                existing_enrollment = []
+                if verified_domain_authorization:
+                    current_authorization = enrollment_guard(connection) if callable(enrollment_guard) else None
+                    if (not current_authorization
+                            or current_authorization.get('authorization') != 'VERIFIED_DOMAIN'
+                            or current_authorization.get('company_id') != resolved['company_id']
+                            or current_authorization.get('request_id') != verified_domain_authorization['request_id']
+                            or current_authorization.get('operation_id') != verified_domain_authorization['operation_id']):
+                        raise PublicFetchError('DISCOVERY_AUTHORIZATION_CHANGED')
+                    from services.company_discovery.ats_enrollment import (
+                        _locked_verified_domain_attempt, _validate_persisted_attempt_receipt,
+                    )
+                    operation_attempt = _locked_verified_domain_attempt(connection, current_authorization, check)
+                    source_audit.update(
+                        discovery_request_id=current_authorization['request_id'],
+                        discovery_operation_id=current_authorization['operation_id'],
+                        discovery_authorization='VERIFIED_DOMAIN',
+                        operation_attempt=operation_attempt,
+                    )
+                    current_source = connection.execute(select(m.company_sources).where(
+                        m.company_sources.c.id == source_record['id']).with_for_update()).mappings().one_or_none()
+                    if (current_source is None or current_source['company_id'] != resolved['company_id']
+                            or current_source['provider'] != source_record['provider']
+                            or current_source['tenant'] != source_record['tenant']
+                            or current_source['career_url'] != source_record['career_url']
+                            or current_source['endpoint'] != source_record['endpoint']
+                            or current_source['profile_id'] != profile_id):
+                        raise PublicFetchError('DISCOVERY_SOURCE_CHANGED')
+                    existing_enrollment = connection.execute(select(m.audit).where(
+                        m.audit.c.action == 'COMPANY_SOURCE_DISCOVERED',
+                        m.audit.c.payload['discovery_request_id'].as_string()
+                            == source_audit['discovery_request_id'],
+                        m.audit.c.payload['discovery_operation_id'].as_string()
+                            == source_audit['discovery_operation_id'],
+                    ).limit(2)).mappings().all()
+                    if existing_enrollment:
+                        existing_payload = (existing_enrollment[0]['payload']
+                            if isinstance(existing_enrollment[0]['payload'], dict) else {})
+                        ignored = {'operation_attempt', 'jobs_enumerated', 'jobs_imported'}
+                        expected_stable = {key: value for key, value in source_audit.items() if key not in ignored}
+                        existing_stable = {key: value for key, value in existing_payload.items() if key not in ignored}
+                        if (len(existing_enrollment) > 1
+                                or existing_enrollment[0]['entity_id'] != resolved['company_id']
+                                or existing_stable != expected_stable):
+                            raise PublicFetchError('DISCOVERY_ENROLLMENT_RECEIPT_CHANGED')
+                        _validate_persisted_attempt_receipt(
+                            connection, existing_enrollment[0], source_audit['discovery_operation_id'])
+                if not existing_enrollment:
+                    if verified_domain_authorization:
+                        check()
+                    store._audit(connection, resolved["company_id"], "COMPANY_SOURCE_DISCOVERED", source_audit)
             result = {
                 "company": resolved, "company_source_id": source_record["id"],
                 "provider": source_provider, "tenant": source_tenant,
