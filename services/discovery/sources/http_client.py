@@ -12,6 +12,7 @@ import json
 import logging
 import threading
 import time
+from contextlib import contextmanager
 
 import httpx
 
@@ -25,6 +26,43 @@ DEFAULT_USER_AGENT = "MJobs-Discovery/1.0"
 DEFAULT_ACCEPT = "application/json"
 _LOGGER = logging.getLogger("mjobs.source_http")
 _MAX_HEADER_VALUE_CHARS = 200
+_POOL_MAX_ACTIVE_REQUESTS = 8
+
+
+class _DiscardingCookies(httpx.Cookies):
+    """Do not retain or replay response cookies on an owned shared pool."""
+
+    def extract_cookies(self, response):
+        return None
+
+    def set_cookie_header(self, request):
+        return None
+
+
+class _RequestCheckContext:
+    """Bind a shared transport to the checker of its current request thread."""
+
+    def __init__(self, fallback):
+        self.fallback = fallback
+        self.local = threading.local()
+
+    def __call__(self):
+        getattr(self.local, "check", self.fallback)()
+
+    @contextmanager
+    def using(self, check):
+        previous = getattr(self.local, "check", None)
+        self.local.check = check
+        try:
+            yield
+        finally:
+            if previous is None:
+                try:
+                    del self.local.check
+                except AttributeError:
+                    pass
+            else:
+                self.local.check = previous
 
 
 def _trusted_header(value, code):
@@ -40,7 +78,7 @@ class SourceHttpClient:
     def __init__(self, *, check=None, transport=None, request_timeout=10, rate_limit=60,
                  user_agent=DEFAULT_USER_AGENT, accept=DEFAULT_ACCEPT,
                  max_body_bytes=MAX_BODY_BYTES,
-                 watcher_name="mjobs-source-http-cancellation", log_label="source",
+                 watcher_name="mjobs-source-http-cancellation", log_label="source", pool=False,
                  admit_rate_limit=True):
         if type(request_timeout) is not int or not 2 <= request_timeout <= 60:
             raise ValueError("SOURCE_INVALID_REQUEST_TIMEOUT")
@@ -48,6 +86,8 @@ class SourceHttpClient:
             raise ValueError("SOURCE_INVALID_RATE_LIMIT")
         if type(max_body_bytes) is not int or not 1_000 <= max_body_bytes <= 20_000_000:
             raise ValueError("SOURCE_INVALID_MAX_BODY_BYTES")
+        if type(pool) is not bool:
+            raise ValueError("SOURCE_INVALID_POOL")
         self.transport = transport
         self.check = check or (lambda: None)
         self.request_timeout = request_timeout
@@ -59,8 +99,93 @@ class SourceHttpClient:
         # Trusted adapter constants only; never provider or operation input.
         self.watcher_name = watcher_name
         self.log_label = log_label
+        self.pool = pool
         self._last_request = None
         self._rate_lock = threading.Lock()
+        self._pool_check_context = _RequestCheckContext(self.check)
+        # Keep this client's active requests bounded while SourceTransport
+        # owns its separately bounded HTTPX connection pool.
+        self._pool_slots = threading.BoundedSemaphore(_POOL_MAX_ACTIVE_REQUESTS)
+        self._pool_lock = threading.Lock()
+        self._pool_close_lock = threading.Lock()
+        self._pool_client = None
+        self._pool_closed = False
+
+    def _get_pool_client(self):
+        with self._pool_lock:
+            if self._pool_closed:
+                raise SourceError("SOURCE_HTTP_CLIENT_CLOSED")
+            if self._pool_client is None:
+                transport = SourceTransport(self._pool_check_context)
+                self._pool_client = httpx.Client(
+                    transport=transport, timeout=self.request_timeout,
+                    follow_redirects=False, trust_env=False,
+                    headers={"User-Agent": self.user_agent, "Accept": self.accept},
+                    cookies=_DiscardingCookies())
+            return self._pool_client
+
+    def _acquire_pool_slot(self, check):
+        while True:
+            check()
+            if not self._pool_slots.acquire(timeout=CANCELLATION_POLL_INTERVAL):
+                continue
+            with self._pool_lock:
+                if self._pool_closed:
+                    self._pool_slots.release()
+                    raise SourceError("SOURCE_HTTP_CLIENT_CLOSED")
+            return
+
+    @contextmanager
+    def _request_client(self, transport, request_timeout, check):
+        if self.pool and transport is None:
+            self._acquire_pool_slot(check)
+            try:
+                client = self._get_pool_client()
+                with self._pool_check_context.using(check):
+                    yield client
+            finally:
+                self._pool_slots.release()
+            return
+
+        request_transport = transport if transport is not None else SourceTransport(check)
+        with httpx.Client(transport=request_transport, timeout=request_timeout,
+                          follow_redirects=False, trust_env=False,
+                          headers={"User-Agent": self.user_agent, "Accept": self.accept},
+                          cookies=_DiscardingCookies()) as client:
+            yield client
+
+    @property
+    def is_closed(self):
+        with self._pool_lock:
+            return self._pool_closed
+
+    def close(self):
+        """Close this client's owned pool after in-flight requests release it."""
+        with self._pool_close_lock:
+            with self._pool_lock:
+                if self._pool_closed:
+                    return
+                self._pool_closed = True
+            for _ in range(_POOL_MAX_ACTIVE_REQUESTS):
+                self._pool_slots.acquire()
+            try:
+                with self._pool_lock:
+                    client = self._pool_client
+                    self._pool_client = None
+                if client is not None:
+                    client.close()
+            finally:
+                for _ in range(_POOL_MAX_ACTIVE_REQUESTS):
+                    self._pool_slots.release()
+
+    def __enter__(self):
+        with self._pool_lock:
+            if self._pool_closed:
+                raise SourceError("SOURCE_HTTP_CLIENT_CLOSED")
+        return self
+
+    def __exit__(self, *_exc_info):
+        self.close()
 
     def _log(self, outcome, status=None, retry_seconds=None):
         # Deliberately no URL, query, header, body, exception text or credential.
@@ -106,11 +231,21 @@ class SourceHttpClient:
     def _request(self, method, url, *, params, poll_interval, content_type=None,
                  decode_json, parse_constant=None, parse_float=None,
                  absolute_deadline=None, redirect_error_code="SOURCE_REDIRECT_BLOCKED"):
+        if self.is_closed:
+            raise SourceError("SOURCE_HTTP_CLIENT_CLOSED")
         self.check()
         if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
             raise SourceError("SOURCE_TIME_LIMIT")
-        if self.transport is None and self.admit_rate_limit:
+        transport = self.transport
+        if transport is None and self.admit_rate_limit:
             self._wait_for_rate_limit(poll_interval)
+
+        def request_check():
+            self.check()
+            if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
+                raise SourceError("SOURCE_TIME_LIMIT")
+
+        request_check()
 
         remaining_budget = getattr(self.check, "remaining_seconds", None)
         request_timeout = float(self.request_timeout)
@@ -119,32 +254,28 @@ class SourceHttpClient:
         if absolute_deadline is not None:
             request_timeout = min(request_timeout, max(0.001, absolute_deadline - time.monotonic()))
 
-        transport = (self.transport if self.transport is not None
-                     else SourceTransport(self.check))
-        with httpx.Client(transport=transport, timeout=request_timeout,
-                          follow_redirects=False, trust_env=False,
-                          headers={"User-Agent": self.user_agent, "Accept": self.accept}) as client:
+        pooled = self.pool and transport is None
+        with self._request_client(transport, request_timeout, request_check) as client:
             stop_watcher = threading.Event()
             cancellation_errors = []
             active_response = []
 
             def interrupt_request():
-                # Close the client first so a blocked body read is woken before
-                # response cleanup can wait on that same stream.
-                try:
-                    client.close()
-                except Exception:
-                    pass
                 if active_response:
                     try:
                         active_response[0].close()
+                    except Exception:
+                        pass
+                elif not pooled:
+                    try:
+                        client.close()
                     except Exception:
                         pass
 
             def watch_cancellation():
                 while not stop_watcher.wait(poll_interval):
                     try:
-                        self.check()
+                        request_check()
                     except BaseException as error:
                         cancellation_errors.append(error)
                         interrupt_request()
@@ -155,10 +286,11 @@ class SourceHttpClient:
             watcher.start()
             try:
                 try:
-                    self.check()
+                    request_check()
                     if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
                         raise SourceError("SOURCE_TIME_LIMIT")
-                    with client.stream(method, url, params=params) as response:
+                    with client.stream(method, url, params=params,
+                                       timeout=request_timeout) as response:
                         active_response.append(response)
                         if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
                             raise SourceError("SOURCE_TIME_LIMIT")
@@ -213,14 +345,14 @@ class SourceHttpClient:
                         # postpone cancellation or the absolute body deadline.
                         for chunk in response.iter_bytes(chunk_size=None):
                             enforce_body_deadline()
-                            self.check()
+                            request_check()
                             enforce_body_deadline()
                             if len(content) + len(chunk) > self.max_body_bytes:
                                 self._log("SOURCE_PAYLOAD_LIMIT", response.status_code)
                                 raise SourceError("SOURCE_PAYLOAD_LIMIT")
                             content.extend(chunk)
                         enforce_body_deadline()
-                        self.check()
+                        request_check()
                         if cancellation_errors:
                             raise cancellation_errors[0]
                         if decode_json:
@@ -236,13 +368,13 @@ class SourceHttpClient:
                 except httpx.TimeoutException as exc:
                     if cancellation_errors:
                         raise cancellation_errors[0]
-                    self.check()
+                    request_check()
                     self._log("SOURCE_TIMEOUT", retry_seconds=120)
                     raise SourceError("SOURCE_TIMEOUT", retry_seconds=120) from exc
                 except httpx.HTTPError as exc:
                     if cancellation_errors:
                         raise cancellation_errors[0]
-                    self.check()
+                    request_check()
                     self._log("SOURCE_NETWORK_ERROR", retry_seconds=120)
                     raise SourceError("SOURCE_NETWORK_ERROR", retry_seconds=120) from exc
             except BaseException:
@@ -258,6 +390,6 @@ class SourceHttpClient:
 
             if cancellation_errors:
                 raise cancellation_errors[0]
-            self.check()
+            request_check()
             self._log("ok", 200)
             return payload

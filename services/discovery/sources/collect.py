@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from contextlib import nullcontext
 import hashlib
 import json
+import logging
 from time import monotonic as _monotonic_clock
 import unicodedata
 import httpx
@@ -27,12 +28,14 @@ from services.dedupe.source_values import lock_candidate_job, record_candidate, 
 from services.dedupe.ingestion_identity import canonical_ingestion_job, lock_company_ingestion
 from services.discovery.source_timing import monotonic_elapsed_ms as _monotonic_elapsed_ms
 from services.discovery.sources.contract import (
-    CollectionStrategy, QuarantinedSearchBatch, SourceAdapter, SourceCapabilities, SourceCapability,
+    CollectionStrategy, QuarantinedSearchBatch, SourceCapabilities, SourceCapability,
     SourceItem,
 )
 from services.discovery.sources.greenhouse import Greenhouse, SourceError, tenant_identifier
 from services.discovery.sources.registry import source_adapter
 from services.discovery.search_semantics import normalize_reported_timestamp, parse_timestamp
+
+_LOGGER = logging.getLogger("mjobs.discovery.sources")
 
 
 class SourceCollectionBoundaryError(RuntimeError):
@@ -46,6 +49,20 @@ class SourceCollectionContractError(SourceError):
         super().__init__("REVIEW_REQUIRED")
         self.stop_reason = stop_reason
         self.collection_result = collection_result
+
+
+def _close_source_adapter(adapter):
+    try:
+        close = getattr(adapter, "close", None) if adapter is not None else None
+        if callable(close):
+            close()
+    except BaseException:
+        # Cleanup must not replace a successful result, source failure, or
+        # cancellation. Keep the diagnostic fixed and free of exception data.
+        try:
+            _LOGGER.warning("source_adapter_close_failed")
+        except BaseException:
+            pass
 
 
 _SAFE_LEGACY_SOURCE_CODES = frozenset({
@@ -726,35 +743,40 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
     check()
     timestamp = now()
     started_monotonic = _monotonic_clock()
-    with store.engine.begin() as connection:
-        if connection.dialect.name == "sqlite":
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
-        _collection_parent_lineage(connection, source_id, profile,
-                                   parent_operation_id, parent_operation_attempt)
-        source = dict(connection.execute(select(m.job_sources).where(m.job_sources.c.id == source_id)).mappings().one())
-        from services.company_discovery.ats_enrollment import bound_company_source
-        bound = bound_company_source(store, connection, source, lock=True)
-        source = dict(connection.execute(select(m.job_sources).where(m.job_sources.c.id == source_id).with_for_update()).mappings().one())
-        if _configured_company_source_disabled(connection, source, source_id):
-            raise SourceError("COMPANY_SOURCE_DISABLED")
-        if not source["enabled"]:
-            raise SourceError("SOURCE_DISABLED")
-        if source["backoff_until"] and source["backoff_until"] > timestamp:
-            raise SourceError("SOURCE_BACKOFF")
-        if source["last_attempt"] and datetime.fromisoformat(source["last_attempt"]) + timedelta(seconds=source["poll_interval"]) > datetime.now(timezone.utc):
-            raise SourceError("SOURCE_COOLDOWN")
-        adapter: SourceAdapter = source_adapter(
-            source, transport=transport, check=check, registry=registry,
-        )
-        capabilities = _approved_source_capabilities(source, adapter)
-        if isinstance(adapter, Greenhouse):
-            adapter.set_authoritative_tenant_binding(bound is not None)
-        if native_posting_id is not None and (
-                type(native_posting_id) is not int or native_posting_id <= 0
-                or not isinstance(adapter, Greenhouse) or bound is not None
-                or parent_operation_id is None or profile is None):
-            raise SourceError("SOURCE_CHANGED")
-        connection.execute(update(m.job_sources).where(m.job_sources.c.id == source_id).values(last_attempt=timestamp, health_status="COLLECTING"))
+    adapter = None
+    try:
+        with store.engine.begin() as connection:
+            if connection.dialect.name == "sqlite":
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            _collection_parent_lineage(connection, source_id, profile,
+                                       parent_operation_id, parent_operation_attempt)
+            source = dict(connection.execute(select(m.job_sources).where(m.job_sources.c.id == source_id)).mappings().one())
+            from services.company_discovery.ats_enrollment import bound_company_source
+            bound = bound_company_source(store, connection, source, lock=True)
+            source = dict(connection.execute(select(m.job_sources).where(m.job_sources.c.id == source_id).with_for_update()).mappings().one())
+            if _configured_company_source_disabled(connection, source, source_id):
+                raise SourceError("COMPANY_SOURCE_DISABLED")
+            if not source["enabled"]:
+                raise SourceError("SOURCE_DISABLED")
+            if source["backoff_until"] and source["backoff_until"] > timestamp:
+                raise SourceError("SOURCE_BACKOFF")
+            if source["last_attempt"] and datetime.fromisoformat(source["last_attempt"]) + timedelta(seconds=source["poll_interval"]) > datetime.now(timezone.utc):
+                raise SourceError("SOURCE_COOLDOWN")
+            adapter = source_adapter(
+                source, transport=transport, check=check, registry=registry,
+            )
+            capabilities = _approved_source_capabilities(source, adapter)
+            if isinstance(adapter, Greenhouse):
+                adapter.set_authoritative_tenant_binding(bound is not None)
+            if native_posting_id is not None and (
+                    type(native_posting_id) is not int or native_posting_id <= 0
+                    or not isinstance(adapter, Greenhouse) or bound is not None
+                    or parent_operation_id is None or profile is None):
+                raise SourceError("SOURCE_CHANGED")
+            connection.execute(update(m.job_sources).where(m.job_sources.c.id == source_id).values(last_attempt=timestamp, health_status="COLLECTING"))
+    except BaseException:
+        _close_source_adapter(adapter)
+        raise
     available = None
     observed_endpoint = None
     enumerated = accepted = completeness_sum = salary_known = None
@@ -1234,4 +1256,6 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
         if public_failure is failure:
             raise
         deferred_public_failure = public_failure
-    raise deferred_public_failure from None
+        raise deferred_public_failure from None
+    finally:
+        _close_source_adapter(adapter)
