@@ -1707,9 +1707,10 @@
         "docs/evidence/2026-09-29-mock-spine.md",
         "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json",
         "docs/evidence/2026-12-14-mj-req-124-first-run-tailoring-default.json",
-        "docs/evidence/2026-12-14-mj-req-124-private-restore-prerequisite.json"
+        "docs/evidence/2026-12-14-mj-req-124-private-restore-prerequisite.json",
+        "docs/evidence/2026-12-14-mj-req-124-local-form-preparation.json"
       ],
-      "note": "The selected job and profile now retain the first-run tailoring default on. The normal Prepare Application action produces the requested resume and cover letter from approved facts, while an explicit opt-out remains honored. Whole automation defaults and explicit unattended enablement remain partial.\n\nControlled Windows restore now succeeds with verified private owned leaves. Existing permissive POSIX leaves and files are refused by descriptor checks with a function-level Linux proof. The first-run preparation preference follows in its own slice.",
+      "note": "The selected job and profile now retain the first-run tailoring default on. The normal Prepare Application action produces the requested resume and cover letter from approved facts, while an explicit opt-out remains honored. Whole automation defaults and explicit unattended enablement remain partial.\n\nControlled Windows restore now succeeds with verified private owned leaves. Existing permissive POSIX leaves and files are refused by descriptor checks with a function-level Linux proof. The first-run preparation preference follows in its own slice.\n\nThe current profile's durable default now gates only automatic local rehearsal. Explicit OFF and existing first-run/form-analysis prerequisites remain observable. Composed acceptance of all six defaults remains open.",
       "priority": "P4",
       "area": "application_automation",
       "category": "bookkeeping"
