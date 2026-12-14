@@ -3,8 +3,8 @@
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
     "pass": 274,
-    "partial": 56,
-    "not_run": 36,
+    "partial": 57,
+    "not_run": 35,
     "total": 366,
     "accepted_percent": 74.9,
     "as_of": "2026-12-14T12:29:56Z"

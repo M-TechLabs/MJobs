@@ -787,6 +787,33 @@ applications = table("applications", Column("job_id", ForeignKey("canonical_jobs
                                                   name="ck_applications_state_valid")))
 Index("ix_applications_profile_created_id", applications.c.profile_id,
       applications.c.created_at.desc(), applications.c.id.desc())
+application_automation_mode_changes = table(
+    "application_automation_mode_changes",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("application_id", ForeignKey("applications.id", ondelete="CASCADE"), nullable=False),
+    Column("mode", String(32), nullable=False),
+    Column("expected_revision", Integer, nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("request_id", String(128), nullable=False),
+    Column("created_at", String(64), nullable=False),
+    constraints=(
+        UniqueConstraint("profile_id", "application_id", "request_id",
+                         name="uq_app_automation_mode_request"),
+        UniqueConstraint("application_id", "revision",
+                         name="uq_app_automation_mode_revision"),
+        CheckConstraint(
+            "mode IN ('MANUAL', 'ASSISTED', 'REVIEW_BEFORE_SUBMIT', 'AUTO_SUBMIT')",
+            name="ck_app_automation_mode_valid"),
+        CheckConstraint("expected_revision >= 0", name="ck_app_automation_expected_revision"),
+        CheckConstraint("revision >= 1", name="ck_app_automation_revision"),
+        CheckConstraint("length(trim(request_id)) BETWEEN 1 AND 128",
+                        name="ck_app_automation_request_id"),
+    ),
+)
+Index("ix_app_automation_mode_scope_revision",
+      application_automation_mode_changes.c.profile_id,
+      application_automation_mode_changes.c.application_id,
+      application_automation_mode_changes.c.revision)
 professional_contacts = table(
     "professional_contacts",
     Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE",

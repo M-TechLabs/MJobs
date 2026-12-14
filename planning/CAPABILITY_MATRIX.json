@@ -1684,9 +1684,11 @@
     },
     {
       "requirement_id": "MJ-REQ-123",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-req-123-application-mode-preferences.json"
+      ],
+      "note": "The normal Application Pipeline persists a profile/application-scoped automation preference with explicit save, revision checks, and idempotent replay. The SQLite migration and mounted UI/route are verified. AUTO_SUBMIT is unavailable under current policy. The preference has no execution or submission effect, and execution semantics across modes remain open.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"

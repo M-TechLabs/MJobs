@@ -1,0 +1,98 @@
+{
+  "requirement_id": "MJ-REQ-123",
+  "github_issue": 124,
+  "status": "PARTIAL",
+  "scope": "The normal Application Pipeline persists a profile/application-scoped automation preference with explicit save, revision checks, and idempotent replay. The SQLite migration and mounted UI/route are verified. AUTO_SUBMIT is unavailable under current policy. The preference has no execution or submission effect, and execution semantics across modes remain open.",
+  "tested": {
+    "protected_base": "b373aa8b09b73123ec863a2b11f00bd9a2a70677",
+    "commit": "67350c46bb28463906ba172d3345a558deed3139",
+    "tree": "2edf23bd3a9f77ef276fb2f15d01cbbeff2b3fcd",
+    "web_tree": "a02a669e080511da9ee55300a758c43615235f9d",
+    "source_sha256": {
+      "apps/api/application_automation_modes.py": "FCB9CFCDCBA9179C287A455B6BB16D39425FEA12F8145F7FE6234D3E96EBAA8F",
+      "apps/api/main.py": "A34E1EBC6D42E53EB3C6879BFC539B37727F80D028B8E7CF6F73A4B25E324C19",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "apps/web/src/application-automation-mode-preference.test.tsx": "AA6989FCCF9FA96B000AC38B5C905BE03109A10F0BAEB0C684B1174BCB0ABCEF",
+      "apps/web/src/application-automation-mode-preference.tsx": "C4FF621B75BD383EF135D813012F2635AAD4206F75ED5BE9B4465D352168C198",
+      "apps/web/src/main.tsx": "CC930AF972CAF7F33AA4617B679A346AA022B28B26F0E3DE5FE4188B6DE9B0DB",
+      "migrations/versions/20261214am01_application_automation_modes.py": "734A2122F9C6187A3E892B9D5D6B115026C0D6D4F9FC08E0012169DA8DB9812A",
+      "packages/persistence/application_automation_modes.py": "D79B48CF3B770BA9F834D90ED29F558B674E2A3624787A45D0388F791B5C86CE",
+      "packages/persistence/models.py": "94EB54B60761892162A4C089CB045B6A1330DADD9F61F048CEC5825F516080F1",
+      "tests/browser/test_application_automation_mode_preference_124.py": "A50B66ED6981B54C372EB9D0BF618643691DA31BB67BA66F0ED119B1385E2212",
+      "tests/integration/test_application_automation_modes_124.py": "9301A42F5084DF4054B765C697468A3EFEA774084AA48ECA61F07DABFCCF89DB"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Durable preference, current scoped Application mount, reload and SQLite reopen"
+    },
+    {
+      "status": "PASS",
+      "scope": "Exact idempotency, stale and foreign refusal, unavailable auto-submit and no effects"
+    },
+    {
+      "status": "NOT_RUN",
+      "scope": "Runtime dispatch and approval behavior for each mode, PostgreSQL and deployment"
+    }
+  ],
+  "receipt": {
+    "start_utc": "2026-12-14T14:08:48.9586457Z",
+    "cleanup_utc": "2026-12-14T14:09:26.9159548Z",
+    "mean_cpu_percent": 17.95,
+    "free_ram_gib": 19.56,
+    "preexisting_conflicting_runners": 0,
+    "remaining_owned_runners": 0,
+    "scoped_python_non_loopback_attempts": 0,
+    "results": [
+      {
+        "name": "application-mode-preference-browser-junit.xml",
+        "sha": "756C570EFABC90BD227626DF49E4D9614FA223B62ADF90619ECC9D1B9577A5EA",
+        "cases": 1,
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "application-mode-preference-junit.xml",
+        "sha": "0B279DC06DCB51D9AF33F702D2FE037625C0F0D62F8C9520DD41D088170E765A",
+        "cases": 1,
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "application-mode-preference-web-junit.xml",
+        "sha": "5A1DDCBB7DBABEB9FABF4F3233DD8A7A29E66550FCCAE61059508FE8A76FBF91",
+        "cases": 6,
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    ],
+    "python_selectors": [
+      "tests/integration/test_application_automation_modes_124.py"
+    ],
+    "component_selector": "src/application-automation-mode-preference.test.tsx",
+    "browser_selector": "tests/browser/test_application_automation_mode_preference_124.py::ApplicationAutomationModePreferenceBrowserTests::test_normal_application_pipeline_saves_scoped_assisted_preference_without_submission",
+    "typecheck_exit": 0,
+    "build_exit": 0,
+    "asset_sha256": {
+      "index.html": "1EBE13D613E7AC3C569B62908CA513E8072EFB7AE668D71AD2E544335797133F",
+      "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "index-CwYSBNF0.js": "59FD3CA66817A76C58F1B39984C0DB2102F69AAC3729912DEE63EBCC628EB53F"
+    }
+  },
+  "limits": [
+    "Temporary SQLite, Node 24 and local Chromium only",
+    "Preference metadata is independent from each application's execution approval controls",
+    "No external submission, provisioned database or deployment exercised"
+  ],
+  "recorded_at_utc": "2026-12-14T14:09:28Z"
+}
