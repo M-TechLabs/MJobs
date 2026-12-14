@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -689,6 +690,170 @@ class CompanyWorkspaceTests(unittest.TestCase):
         self.assertNotIn("verified-other.example", candidate_domains)
         self.assertIn("verified-other.example",
                       [row["domain"] for row in body["domains"]])
+
+
+class NormalDiscoveryCandidateReadbackTests(unittest.TestCase):
+    """MJ-REQ-060: the normal discovery worker produces the candidate readback.
+
+    Fixture-seeded CONFIGURED_WEB_SEARCH/PUBLIC_METADATA rows above are isolated
+    ranking controls. This class instead runs the ordinary PERSONAL worker with
+    a supplied homepage through the bounded synthetic client boundary so the
+    flywheel itself persists the fetched host as CANDIDATE_DOMAIN_UNVERIFIED.
+    """
+
+    ORIGIN = "https://employer.example"
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="mjobs-domain-readback-")
+        self.root = Path(self.temp.name)
+        self.url = f"sqlite:///{(self.root / 'readback.db').as_posix()}"
+        self.store = Store(self.url)
+        self.store.migrate()
+        self.store.bind_workspace_mode("PERSONAL")
+        self.store.save_profile(copy.deepcopy(PROFILE))
+        self.store.save_profile({
+            **PROFILE, "id": "unassociated", "name": "Unassociated Profile",
+            "email": "unassociated@example.invalid",
+        })
+        self.enterContext(patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.url, "MJOBS_OPERATION_MODE": "PERSONAL",
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_OUTPUT_DIR": str(self.root),
+        }))
+        self.client = TestClient(create_app(
+            self.store, "", self.root, operation_mode="PERSONAL"))
+
+    def tearDown(self):
+        self.client.close()
+        self.store.engine.dispose()
+        self.temp.cleanup()
+
+    def _page(self):
+        return {
+            self.ORIGIN + "/robots.txt": "User-agent: *\nAllow: /",
+            self.ORIGIN + "/": (
+                "<h1>Employer Example</h1>"
+                '<a href="/careers">Careers</a>'
+            ),
+            self.ORIGIN + "/careers": (
+                '<link rel="alternate" type="application/rss+xml" '
+                'href="/careers/jobs.xml">'
+            ),
+            self.ORIGIN + "/careers/jobs.xml": (
+                '<rss version="2.0"><channel><item>'
+                "<guid>candidate-readback-role</guid>"
+                "<title>Python Engineer</title>"
+                "<description>Python and SQL</description>"
+                "<link>/jobs/1</link>"
+                "</item></channel></rss>"
+            ),
+        }
+
+    def _response(self, url):
+        import httpx
+
+        request = httpx.Request("GET", url)
+        self.assertEqual(request.url.host, "employer.example")
+        body = self._page().get(str(url))
+        if body is None:
+            return httpx.Response(404, request=request)
+        return httpx.Response(200, text=body, request=request)
+
+    def _run_worker(self):
+        from services.company_discovery.public_client import PublicCompanyClient
+        from services.company_discovery.triggers import queue_company_discovery
+        from workers.tasks import execute_operation
+
+        queued = queue_company_discovery(
+            self.store,
+            {"company_name": "Employer Example", "company_website": self.ORIGIN + "/"},
+            "USER_ADDED_COMPANY", "fixture", public=True,
+        )
+        self.assertEqual(queued["status"], "QUEUED", queued)
+
+        def serve(_client, url, deadline):
+            return self._response(url)
+
+        with patch.object(PublicCompanyClient, "_request_once", serve):
+            outcome = execute_operation(queued["operation_id"])
+        self.assertEqual(outcome["status"], "COMPLETED", outcome)
+        return queued["company_id"]
+
+    def _workspace(self, client, profile_id="fixture"):
+        response = client.get(
+            f"/profiles/{profile_id}/companies/{self.company_id}/workspace")
+        return response
+
+    def test_worker_candidate_is_ranked_for_owner_but_never_verified_or_acquired(self):
+        from services.company_discovery.domains import resolve_verified_company_domain
+
+        self.company_id = self._run_worker()
+        with self.store.engine.connect() as connection:
+            rows = list(connection.execute(select(m.company_domains).where(
+                m.company_domains.c.company_id == self.company_id)).mappings())
+            company_domain = connection.execute(select(m.companies.c.domain).where(
+                m.companies.c.id == self.company_id)).scalar_one()
+            acquisitions = list(connection.execute(select(m.audit.c.id).where(
+                m.audit.c.action == "COMPANY_DOMAIN_ACQUIRED")).scalars())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["domain"], "employer.example")
+        self.assertEqual(rows[0]["verification_method"], "CANDIDATE_DOMAIN_UNVERIFIED")
+        self.assertFalse(rows[0]["verified"])
+        self.assertEqual(company_domain, "")
+        self.assertEqual(acquisitions, [])
+        self.assertEqual(
+            resolve_verified_company_domain(self.store, self.company_id)["status"],
+            "NOT_FOUND",
+        )
+
+        response = self._workspace(self.client)
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["domains"], [])
+        self.assertEqual(
+            [row["domain"] for row in body["candidate_domains"]],
+            ["employer.example"],
+        )
+        self.assertEqual(
+            body["candidate_domains"][0]["verification_method"],
+            "CANDIDATE_DOMAIN_UNVERIFIED",
+        )
+        self.assertFalse(body["candidate_domains"][0]["verified"])
+        foreign = self._workspace(self.client, "unassociated")
+        self.assertEqual(foreign.status_code, 404, foreign.text)
+        self.assertNotIn("candidate_domains", foreign.text)
+
+    def test_worker_candidate_readback_survives_reopen_without_acquisition(self):
+        from services.company_discovery.domains import resolve_verified_company_domain
+        from services.company_discovery.triggers import queue_company_discovery
+
+        self.company_id = self._run_worker()
+        self.client.close()
+        self.store.engine.dispose()
+        reopened = Store(self.url)
+        try:
+            with TestClient(create_app(
+                    reopened, "", self.root, operation_mode="PERSONAL")) as client:
+                response = self._workspace(client)
+            self.assertEqual(response.status_code, 200, response.text)
+            body = response.json()
+            self.assertEqual(body["domains"], [])
+            self.assertEqual(
+                [row["domain"] for row in body["candidate_domains"]],
+                ["employer.example"],
+            )
+            self.assertEqual(
+                resolve_verified_company_domain(reopened, self.company_id)["status"],
+                "NOT_FOUND",
+            )
+            queued = queue_company_discovery(
+                reopened, {"company_name": "Employer Example"},
+                "USER_ADDED_COMPANY", "fixture",
+            )
+            self.assertEqual(queued["status"], "ALREADY_MONITORED", queued)
+            self.assertIsNone(queued["operation_id"])
+        finally:
+            reopened.engine.dispose()
 
 
 if __name__ == "__main__":
