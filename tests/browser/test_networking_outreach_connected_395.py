@@ -149,7 +149,8 @@ class NetworkingOutreachConnectedBrowserTests(unittest.TestCase):
             active_profile = page.get_by_label("Active profile", exact=True)
             expect(active_profile).to_have_value("outreach-owner")
             jobs_tab = page.get_by_role("navigation", name="Main navigation").locator(
-                'button[data-navigation-destination="Jobs"]')
+                'button[data-navigation-destination="Jobs"]:not([data-navigation-anchor])')
+            expect(jobs_tab).to_have_count(1)
             jobs_tab.click()
             card = page.locator(".job-card").filter(has_text="Synthetic Software Engineer")
             expect(card).to_be_visible()
@@ -195,8 +196,6 @@ class NetworkingOutreachConnectedBrowserTests(unittest.TestCase):
 
             page.reload(wait_until="domcontentloaded")
             expect(active_profile).to_have_value("outreach-owner")
-            jobs_tab = page.get_by_role("navigation", name="Main navigation").locator(
-                'button[data-navigation-destination="Jobs"]')
             jobs_tab.click()
             card = page.locator(".job-card").filter(has_text="Synthetic Software Engineer")
             expect(card).to_be_visible()
