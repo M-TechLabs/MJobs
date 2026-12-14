@@ -95,11 +95,11 @@ class FirstRunAutomationDefaults124Tests(unittest.TestCase):
                     time.sleep(0.02)
 
                 external = []
-                with sync_playwright() as playwright:
+                with sync_playwright() as playwright, ExitStack() as browser_cleanup:
                     browser = playwright.chromium.launch(headless=True)
-                    cleanup.callback(browser.close)
+                    browser_cleanup.callback(browser.close)
                     context = browser.new_context(accept_downloads=True)
-                    cleanup.callback(context.close)
+                    browser_cleanup.callback(context.close)
 
                     def local_only(route):
                         if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:

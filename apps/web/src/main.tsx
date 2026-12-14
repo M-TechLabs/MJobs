@@ -521,7 +521,7 @@ function App() {
   const [pageFitPreview,setPageFitPreview]=useState<ResumePageFitPreview|null>(null);
   const [pageFitGenerated,setPageFitGenerated]=useState<ResumePageFitGenerated|null>(null);
   const [pageFitError,setPageFitError]=useState('');
-  useEffect(()=>{setTailorResume(false);setIncludeResumeContact(false);setResumeSelection(null);setResumeAlignmentPreview(null);setPageFitPreview(null);setPageFitGenerated(null);setPageFitError('');setRoleLensSelection(null);setCoverLetterStorySelection(null);setResumeStorySelection(null);setJobNoteDraft('');setJobNoteRequestId(crypto.randomUUID());jobDispositionRequestIds.current.clear();},[detail?.id,profileId,editor.version]);
+  useEffect(()=>{setTailorResume(true);setIncludeResumeContact(false);setResumeSelection(null);setResumeAlignmentPreview(null);setPageFitPreview(null);setPageFitGenerated(null);setPageFitError('');setRoleLensSelection(null);setCoverLetterStorySelection(null);setResumeStorySelection(null);setJobNoteDraft('');setJobNoteRequestId(crypto.randomUUID());jobDispositionRequestIds.current.clear();},[detail?.id,profileId,editor.version]);
   useEffect(()=>{setSourceCandidates([]);setExternalOrigin('');setExternalSourceUrl('');},[profileId]);
   const [selectedApp,setSelectedApp]=useState<Application|null>(null);
   const [requestedApplicationReadback,setRequestedApplicationReadbackState]=useState<ApplicationFollowUpReadbackIdentity|null>(null);
