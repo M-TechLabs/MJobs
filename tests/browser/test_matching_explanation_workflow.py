@@ -752,6 +752,201 @@ class SignedMatchEvidenceBrowserTests(unittest.TestCase):
                 store.engine.dispose()
             self.assertFalse(thread.is_alive(), "Isolated producer-evidence API did not stop")
 
+    def test_user_refresh_recomputes_and_renders_approved_preferred_denial(self):
+        from unittest.mock import patch
+        from workers.tasks import execute_operation
+        from services.matching.explainable_breakdown import build_saved_match_breakdown
+
+        with tempfile.TemporaryDirectory(prefix="mjobs-preferred-denial-browser-") as directory:
+            root = Path(directory)
+            database_url = f"sqlite:///{(root / 'preferred-denial.db').as_posix()}"
+            store = Store(database_url)
+            store.migrate()
+            store.bind_workspace_mode("FIXTURE")
+            profile = deepcopy(FIXTURE_PROFILES["fixture"])
+            original_version = store.save_profile(profile)
+            with store.engine.begin() as connection:
+                connection.execute(m.companies.insert().values(
+                    id="denial-employer", name="Synthetic Denial Employer",
+                    domain="synthetic.example.test",
+                ))
+                connection.execute(m.jobs.insert().values(
+                    id="denial-job", company_id="denial-employer",
+                    requisition="denial-req", title="Preferred Systems Engineer",
+                    description="Synthetic job with an explicitly preferred Kubernetes skill.",
+                    skills=["Python", "Kubernetes"], location="Remote",
+                    remote_type="REMOTE", attributes={
+                        "fictional": True,
+                        "required_skills": ["Python"],
+                        "preferred_skills": ["Kubernetes"],
+                        "skill_evidence": "structured_requirements",
+                    },
+                ))
+                # This fixture route binds the synthetic job for readback only;
+                # no application-capability or submission evidence is created.
+                connection.execute(m.routes.insert().values(
+                    id="denial-route", job_id="denial-job",
+                    company_id="denial-employer", provider="GREENHOUSE",
+                    tenant="preferred-denial-browser", requisition="denial-req",
+                    url="https://synthetic.example.test/apply/denial-job",
+                ))
+
+            recalculate(store, "fixture", candidate_job_ids=["denial-job"])
+            with store.engine.connect() as connection:
+                historical = dict(connection.execute(select(m.matches).where(
+                    m.matches.c.job_id == "denial-job",
+                    m.matches.c.profile_id == "fixture",
+                )).mappings().one())
+            self.assertEqual(historical["profile_version"], original_version)
+            self.assertEqual(historical["score"], 66.67)
+
+            updated_profile = deepcopy(profile)
+            updated_profile["facts"].append({
+                "id": "fixture-kubernetes-denial",
+                "text": "No experience with Kubernetes",
+                "kind": "skill", "source": "synthetic-browser-fixture",
+                "verified": True, "user_approved": True, "confidence": 95,
+            })
+            current_version = store.save_profile(updated_profile)
+            self.assertNotEqual(current_version, original_version)
+            store.engine.dispose()
+            store = Store(database_url)
+
+            app = create_app(
+                store, "http://127.0.0.1:1", root, "redis://127.0.0.1:1/0",
+                operation_mode="FIXTURE",
+            )
+            sock = bound_browser_socket()
+            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+            server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]},
+                                      daemon=True)
+            rescore_requests = []
+            worker_results = []
+            external_requests = []
+            submission_requests = []
+            blocked_writes = []
+
+            def local_fixture_route(route):
+                request = route.request
+                parsed = urlsplit(request.url)
+                if parsed.netloc != urlsplit(origin).netloc:
+                    external_requests.append(request.url)
+                    route.abort()
+                elif any(token in parsed.path.lower() for token in (
+                    "/submit", "/mock-run", "/applications/submit", "/apply",
+                )):
+                    submission_requests.append((request.method, request.url))
+                    route.abort()
+                elif parsed.path == "/matches" and request.method == "POST":
+                    rescore_requests.append(request.post_data_json)
+                    response = route.fetch()
+                    self.assertEqual(response.status, 202, response.text())
+                    operation_id = response.json()["operation_id"]
+                    with patch.dict("os.environ", MJOBS_DATABASE_URL=database_url,
+                                    MJOBS_OPERATION_MODE="FIXTURE",
+                                    MJOBS_OUTPUT_DIR=str(root)):
+                        outcome = execute_operation(operation_id)
+                    worker_results.append(outcome)
+                    route.fulfill(response=response)
+                elif request.method == "POST" and parsed.path.endswith("/view"):
+                    route.continue_()
+                elif request.method not in {"GET", "HEAD", "OPTIONS"}:
+                    blocked_writes.append((request.method, request.url))
+                    route.abort()
+                else:
+                    route.continue_()
+
+            try:
+                thread.start()
+                deadline = time.monotonic() + 10
+                while not server.started:
+                    if not thread.is_alive() or time.monotonic() > deadline:
+                        self.fail("Isolated preferred-denial API did not start")
+                    time.sleep(0.02)
+
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(headless=True)
+                    context = browser.new_context()
+                    context.route("**/*", local_fixture_route)
+                    page = context.new_page()
+                    page.set_default_timeout(8000)
+                    page.goto(origin, wait_until="domcontentloaded")
+                    page.evaluate("localStorage.setItem('mjobs-profile','fixture')")
+                    page.reload(wait_until="domcontentloaded")
+                    expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+
+                    page.locator(".job-card").filter(
+                        has_text="Preferred Systems Engineer",
+                    ).click()
+                    expect(page.locator(".job-detail")).to_contain_text(
+                        "Unscored — select a profile and refresh matches to calculate a score.",
+                    )
+                    with page.expect_request(lambda request:
+                        request.method == "POST" and urlsplit(request.url).path == "/matches"
+                    ) as user_rescore:
+                        page.get_by_role("button", name="Refresh matches", exact=True).click()
+                    self.assertEqual(user_rescore.value.post_data_json["profile_id"], "fixture")
+                    self.assertEqual(len(worker_results), 1)
+                    self.assertEqual(worker_results[0]["status"], "COMPLETED", worker_results[0])
+                    self.assertEqual(len(rescore_requests), 1)
+
+                    reopened = Store(database_url)
+                    try:
+                        saved = reopened.job("denial-job", profile_id="fixture")["match"]
+                        self.assertEqual(saved["profile_version"], current_version)
+                        self.assertEqual(saved["score"], 63.67)
+                        self.assertEqual(saved["components"]["score_before_preferred_denial"], 66.67)
+                        self.assertEqual(
+                            saved["components"]["preferred_skill_deductions"], [{
+                                "canonical_id": "KUBERNETES",
+                                "skill": "Kubernetes",
+                                "evidence_reason": "EXPLICIT_APPROVED_DENIAL",
+                                "requested_points": 3.0,
+                                "applied_points": 3.0,
+                            }],
+                        )
+                        breakdown = build_saved_match_breakdown(
+                            saved["score"], saved["components"],
+                        )
+                        self.assertEqual(breakdown["state"], "READY")
+                        self.assertEqual(breakdown["total_score"], 63.67)
+                        self.assertEqual(breakdown["negative_points_deduction"], 3.0)
+                        self.assertEqual(breakdown["negative_factors"][0]["description"],
+                                         "Kubernetes preferred skill denial")
+                        with reopened.engine.connect() as connection:
+                            preserved = connection.execute(select(m.matches).where(
+                                m.matches.c.id == historical["id"],
+                            )).mappings().one()
+                        self.assertEqual(preserved["score"], 66.67)
+                        self.assertEqual(preserved["profile_version"], original_version)
+                    finally:
+                        reopened.engine.dispose()
+
+                    page.locator(".job-card").filter(
+                        has_text="Preferred Systems Engineer",
+                    ).click()
+                    panel = page.locator('[data-testid="job-signed-match-evidence"]')
+                    expect(panel).to_be_visible()
+                    expect(panel).to_contain_text("Saved score: 63.67")
+                    expect(panel).to_contain_text("Signed subtotal: 63.67")
+                    positives = panel.locator('[data-testid^="positive-factor-"]')
+                    expect(positives).to_have_count(1)
+                    expect(positives.nth(0)).to_contain_text("+66.67")
+                    expect(panel.locator('[data-testid="negative-factors-list"]')).to_contain_text(
+                        "-3 Kubernetes preferred skill denial",
+                    )
+                    self.assertEqual(blocked_writes, [])
+                    self.assertEqual(external_requests, [])
+                    self.assertEqual(submission_requests, [])
+                    browser.close()
+            finally:
+                server.should_exit = True
+                thread.join(timeout=5)
+                sock.close()
+                store.engine.dispose()
+            self.assertFalse(thread.is_alive(), "Isolated preferred-denial API did not stop")
+
     def test_seeded_corrupt_contribution_stays_unavailable_control(self):
         with tempfile.TemporaryDirectory(prefix="mjobs-signed-evidence-browser-") as directory:
             root = Path(directory)
