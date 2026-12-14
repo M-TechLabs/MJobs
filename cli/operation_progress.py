@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import math
 import re
@@ -13,6 +13,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from packages.domain.operation_errors import OPERATION_ERROR_CATEGORIES
 
+from cli import contract
 from services.ai.providers import AIProviderError
 from services.ai.providers.transport import request_guard
 
@@ -63,6 +64,14 @@ def validate_profile(value):
     return value
 
 
+def validate_operation_id(value):
+    if (not isinstance(value, str) or not value or len(value) > 128
+            or not value.isprintable()
+            or any(ord(char) < 32 or ord(char) == 127 for char in value)):
+        raise ValueError("operation id is invalid")
+    return value
+
+
 def validate_api_origin(value):
     if (not isinstance(value, str) or "?" in value or "#" in value
             or any(ord(char) <= 32 or ord(char) == 127 for char in value)):
@@ -80,7 +89,7 @@ def validate_api_origin(value):
     return value.rstrip("/")
 
 
-def _read_response(api, path, deadline):
+def _read(api, path, deadline, *, require_ok):
     """Read at most 64 KiB under one deadline; never return response text on failure."""
     try:
         remaining = deadline - time.monotonic()
@@ -91,9 +100,12 @@ def _read_response(api, path, deadline):
             with client.stream("GET", path, headers={"Accept-Encoding": "identity"},
                                extensions={"trace": guard.trace}) as response:
                 guard.bind_response(response)
-                if (response.status_code != 200
-                        or response.headers.get("content-encoding", "identity").lower() != "identity"):
+                if response.headers.get("content-encoding", "identity").lower() != "identity":
                     raise ProgressReadError
+                if response.status_code != 200:
+                    if require_ok:
+                        raise ProgressReadError
+                    return response.status_code, None
                 length = response.headers.get("content-length")
                 if length is not None and (not length.isdecimal() or int(length) > MAX_RESPONSE_BYTES):
                     raise ProgressReadError
@@ -110,6 +122,16 @@ def _read_response(api, path, deadline):
     except (AIProviderError, httpx.HTTPError, httpx.InvalidURL, OSError, ValueError,
             RecursionError, TimeoutError) as exc:
         raise ProgressReadError from exc
+
+
+def _read_response(api, path, deadline):
+    """Read at most 64 KiB under one deadline; never return response text on failure."""
+    return _read(api, path, deadline, require_ok=True)
+
+
+def _read_detail_response(api, path, deadline):
+    """Read a detail response while preserving its status, so a 404 stays identifiable."""
+    return _read(api, path, deadline, require_ok=False)
 
 
 def _is_timestamp(value):
@@ -285,16 +307,100 @@ def run(mode, *, profile, api=DEFAULT_API, timeout=5.0, interval=2.0, max_wait=3
         return 2
 
 
+def _operation_path(profile, operation_id):
+    return (f"/profiles/{quote(profile, safe='')}/operations/"
+            f"{quote(operation_id, safe='')}/progress")
+
+
+def _emit_error(stream, code):
+    print(json.dumps(contract.error_envelope(
+        mode="STATUS", code=code, message=contract.CANONICAL_MESSAGES[code])),
+        file=stream)
+
+
+def run_status(*, profile, operation_id, api=DEFAULT_API, timeout=5.0, interval=2.0,
+               max_wait=300.0, wait=False, request=_read_detail_response,
+               monotonic=time.monotonic,
+               sleep=time.sleep, stdout=None, stderr=None):
+    """Emit one versioned operation document and return its documented exit code.
+
+    Read-only: the same command may be re-run for the same persisted operation id
+    to resume observation after a client restart, and it never changes server
+    state. Retry/discard eligibility is not reported; those stay explicit,
+    audited actions.
+    """
+    stdout = stdout or sys.stdout
+    stderr = stderr or sys.stderr
+    try:
+        profile = validate_profile(profile)
+        operation_id = validate_operation_id(operation_id)
+        api = validate_api_origin(api)
+        timeout = validate_timeout(timeout)
+        interval = validate_interval(interval)
+        max_wait = validate_max_wait(max_wait)
+        if max_wait < timeout:
+            raise ValueError("max-wait must not be shorter than timeout")
+    except (TypeError, ValueError):
+        _emit_error(stderr, contract.ERROR_CODE_USAGE)
+        return contract.EXIT_REFUSED
+
+    path = _operation_path(profile, operation_id)
+    absolute_deadline = monotonic() + max_wait if wait else None
+    while True:
+        read_deadline = monotonic() + timeout
+        if absolute_deadline is not None:
+            read_deadline = min(read_deadline, absolute_deadline)
+        try:
+            status, body = request(api, path, read_deadline)
+        except ProgressReadError:
+            _emit_error(stderr, contract.ERROR_CODE_OPERATION_UNAVAILABLE)
+            return contract.EXIT_REFUSED
+        if status == 404:
+            _emit_error(stderr, contract.ERROR_CODE_OPERATION_NOT_FOUND)
+            return contract.EXIT_REFUSED
+        if status != 200:
+            _emit_error(stderr, contract.ERROR_CODE_OPERATION_UNAVAILABLE)
+            return contract.EXIT_REFUSED
+        try:
+            value = json.loads(body)
+            if not isinstance(value, dict):
+                raise ProgressReadError
+            operation = _safe_operation(value)
+        except (ProgressReadError, ValueError, TypeError, RecursionError):
+            _emit_error(stderr, contract.ERROR_CODE_OPERATION_INVALID)
+            return contract.EXIT_REFUSED
+        exit_code = contract.operation_exit_code(operation["state"])
+        if not wait or exit_code != contract.EXIT_OPERATION_IN_PROGRESS:
+            break
+        remaining = absolute_deadline - monotonic()
+        if remaining <= 0:
+            break
+        sleep(min(interval, remaining))
+        if monotonic() >= absolute_deadline:
+            break
+    document = contract.operation_document(
+        profile_id=profile, api_origin=api,
+        observed_at=datetime.now(timezone.utc).isoformat(), operation=operation)
+    print(json.dumps(document, ensure_ascii=False, separators=(",", ":")), file=stdout)
+    return exit_code
+
+
+_MODES = ("list", "watch", "status")
+
+
+class _UsageRefusal(Exception):
+    """Argparse-level refusal; rendered by mode in ``main``."""
+
+
 class _JsonArgumentParser(argparse.ArgumentParser):
     def error(self, _message):
-        print('{"error":"operation progress unavailable"}', file=sys.stderr)
-        raise SystemExit(2)
+        raise _UsageRefusal()
 
 
-def main(argv=None):
+def _parser():
     parser = _JsonArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="mode", required=True)
-    for name in ("list", "watch"):
+    for name in _MODES:
         command = commands.add_parser(name)
         command.add_argument("--profile", required=True)
         command.add_argument("--api", default=DEFAULT_API)
@@ -302,8 +408,36 @@ def main(argv=None):
         if name == "watch":
             command.add_argument("--interval", default="2")
             command.add_argument("--max-wait", default="300")
-    args = parser.parse_args(argv)
+        if name == "status":
+            command.add_argument("--operation-id", required=True)
+            command.add_argument("--wait", action="store_true")
+            command.add_argument("--interval", default="2")
+            command.add_argument("--max-wait", default="300")
+    return parser
+
+
+def _render_refusal(mode, stream):
+    """Preserve the legacy list/watch refusal bytes; version the status refusal."""
+    if mode == "status":
+        _emit_error(stream, contract.ERROR_CODE_USAGE)
+    else:
+        print('{"error":"operation progress unavailable"}', file=stream)
+    return 2
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    mode = next((token for token in argv if token in _MODES), None)
     try:
+        args = _parser().parse_args(argv)
+    except _UsageRefusal:
+        return _render_refusal(mode, sys.stderr)
+    try:
+        if args.mode == "status":
+            return run_status(
+                profile=args.profile, operation_id=args.operation_id, api=args.api,
+                timeout=args.timeout, interval=args.interval, max_wait=args.max_wait,
+                wait=args.wait)
         return run(args.mode, profile=args.profile, api=args.api, timeout=args.timeout,
                    interval=getattr(args, "interval", 2), max_wait=getattr(args, "max_wait", 300))
     except KeyboardInterrupt:
