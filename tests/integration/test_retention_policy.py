@@ -104,6 +104,14 @@ class RetentionPolicyIntegrationTests(unittest.TestCase):
                     "payload_codes": ["PUBLIC_SOURCE_REQUEST"],
                 },
                 {
+                    "action": "SOURCE_COLLECTION",
+                    "trigger": "MANUAL_OR_CONFIGURED_SCHEDULE",
+                    "destination": "CONFIGURED_JOB_SOURCE",
+                    "payload_codes": [
+                        "PUBLIC_SOURCE_REQUEST", "CONFIGURED_SOURCE_REQUEST_PARAMETERS",
+                    ],
+                },
+                {
                     "action": "AI_EVALUATION",
                     "trigger": "OPTIONAL_CONFIGURED_USER_ACTION",
                     "destination": "SELECTED_CONFIGURED_PROVIDER",
@@ -117,12 +125,26 @@ class RetentionPolicyIntegrationTests(unittest.TestCase):
                     ),
                 },
                 {
+                    "action": "GMAIL_OAUTH",
+                    "trigger": "AUTHORIZED_GMAIL_CONNECT_OR_SCAN",
+                    "destination": "GOOGLE_OAUTH",
+                    "payload_codes": [
+                        "OAUTH_CLIENT_AUTHENTICATION", "OAUTH_TOKEN_EXCHANGE",
+                    ],
+                },
+                {
                     "action": "GMAIL_SCAN",
                     "trigger": "EXPLICIT_USER_ACTION",
                     "destination": "GOOGLE_GMAIL",
                     "payload_codes": [
                         "GMAIL_METADATA", "POSSIBLY_MATCHING_MESSAGE_BODIES",
                     ],
+                },
+                {
+                    "action": "GMAIL_DISCONNECT",
+                    "trigger": "EXPLICIT_USER_ACTION",
+                    "destination": "GOOGLE_OAUTH",
+                    "payload_codes": ["OAUTH_TOKEN_REVOCATION"],
                 },
             ],
         })
