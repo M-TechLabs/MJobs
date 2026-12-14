@@ -1756,7 +1756,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-040-application-automation",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting."
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-14. MJ-REQ-146 verified for the authored scope. Evidence docs/evidence/2026-12-14-mj-req-146-canonical-route-identity.json."
     },
     {
       "id": "MJ-PR-041",
