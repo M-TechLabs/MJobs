@@ -1,0 +1,161 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T04:20:41Z",
+  "protected_base": "59e44c7361ab2e71e18d1c3ce97eb459ba9dedc9",
+  "platform": "Windows",
+  "results": [
+    {
+      "issue": 107,
+      "requirement_id": "MJ-REQ-106",
+      "result": "PASS",
+      "source_prs": [
+        1317,
+        1319,
+        1462
+      ],
+      "protected_revision": "59e44c7361ab2e71e18d1c3ce97eb459ba9dedc9",
+      "runs": [
+        {
+          "kind": "Python unit, SQLite integration and mounted Windows Chromium on owned loopback",
+          "revision": "9ce497a736b426bb1cb4ba431ed56f8a07e65c8e",
+          "tree": "d5b25408feab0a3bd1cddbbb3ca925767ca0a263",
+          "testcases": 43,
+          "subtests": 324,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "junit_sha256": "DA069399DE9D5AA37361EC1C644B000779172FB8F6229A6C20AC863053E1738F",
+          "selectors": [
+            "tests/unit/test_answer_reuse_sensitive_boundary.py",
+            "tests/unit/test_sensitive_answer_policy.py",
+            "tests/unit/test_sensitive_answer_policy_model.py",
+            "tests/integration/test_answer_export_sensitive_boundary.py",
+            "tests/integration/test_sensitive_answer_policy.py",
+            "tests/integration/test_application_preflight.py",
+            "tests/browser/test_sensitive_answer_policy.py"
+          ],
+          "command": "python -m pytest -q -ra --tb=short -o faulthandler_timeout=55 --junitxml <private receipt> <recorded selectors>",
+          "runtime_admission": {
+            "mean_cpu_percent": 14.41,
+            "free_ram_gib": 26.95,
+            "other_owned_heavy_processes": 0
+          }
+        },
+        {
+          "kind": "Vitest",
+          "revision": "ccf97dd845975599cdef28607dcde1aef2ebef18",
+          "tree": "0c51b59515682d9307c28e286993a04ef76db2cf",
+          "testcases": 3,
+          "subtests": 0,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "junit_sha256": "2023D4E4B6EB75B40DE3FB8013F51493C5D02F0860DB00378E1617E52E7CE624",
+          "selectors": [
+            "apps/web/src/sensitive-answer-policy.test.tsx"
+          ],
+          "command": "node ./node_modules/vitest/vitest.mjs run --no-cache --coverage.enabled=false --maxWorkers=1 --no-file-parallelism --reporter=default --reporter=junit --outputFile <private receipt> src/sensitive-answer-policy.test.tsx"
+        }
+      ],
+      "git_blobs": {
+        "services/documents/sensitive_answer_policy.py": "9404b7080d730c4c4a61fc12915c72e5ca4aa999",
+        "tests/unit/test_answer_reuse_sensitive_boundary.py": "419edb0dc24dbdd57a4b94ee83d65dd151f81100",
+        "tests/unit/test_sensitive_answer_policy.py": "d4270b438b1353a89263238e20692d0768dcc56a",
+        "tests/unit/test_sensitive_answer_policy_model.py": "c28a1ae74a588399bd5b0c263e16f9aa454f0f8b",
+        "tests/integration/test_answer_export_sensitive_boundary.py": "b6e1d50bd3ab5702bc31eba3b9cbcd241cea704e",
+        "tests/integration/test_sensitive_answer_policy.py": "b45830ec8dd4179a7c94859d7d5ecb5493a40d27",
+        "tests/integration/test_application_preflight.py": "d4092961bbcbc4f05358393623325313b99e6001",
+        "tests/browser/test_sensitive_answer_policy.py": "a498575b0666c6201359646e2775f4bdb8a284e0"
+      },
+      "authored_criteria": {
+        "never_infer_demographics": "Policy and answer-boundary tests cover race, ethnicity, religion, sex, gender identity, disability, veteran status and voluntary demographics. Personal pronoun prompts use the same sex/gender review guard. Technical contexts retain ordinary treatment. Matching and export refuse sensitive saved-answer reuse even for exact wording.",
+        "use_only_explicit_policy": "An explicit current profile-configured response retains user-configuration attribution and requires review for the individual application. The service permits a configured response, a configured preference to decline, or a blank selection.",
+        "default_blank_and_review": "Absent explicit policy, the suggestion stays blank and requires review. The mounted application test checks attribution, optional selection and that the answer is exported only after explicit review."
+      },
+      "web_build": {
+        "revision": "a08cdc3a0de20d07e998241af396c203b1284675",
+        "web_tree": "6d9e1746011e6aeb823496c081fa3c7b14d9f4c8",
+        "index_html_sha256": "974E8A77EC31B49037E898E6238F5359185D0F12A71CD280978AD7A6488D625E",
+        "css_sha256": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+        "javascript_sha256": "0CED59E2AF432A872181DA38F37497D2B2420AB24918FEA6C71CD75947C66D84",
+        "method": "Reused TypeScript/Vite output from the exact guarded PR #1461 verification. Git web trees match."
+      },
+      "scope": "Explicit, supported demographic question and review policy, exercised with synthetic input. This flow gives no automatic form entry or submission authorization."
+    },
+    {
+      "issue": 78,
+      "requirement_id": "MJ-REQ-077",
+      "result": "PARTIAL",
+      "protected_revision": "59e44c7361ab2e71e18d1c3ce97eb459ba9dedc9",
+      "runs": [
+        {
+          "kind": "Synthetic SQLite and worker transport fixtures",
+          "revision": "59e44c7361ab2e71e18d1c3ce97eb459ba9dedc9",
+          "tree": "d5b25408feab0a3bd1cddbbb3ca925767ca0a263",
+          "testcases": 14,
+          "subtests": 0,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "junit_sha256": "5E3237E8627418203E9DC68FE51B558AF1FBD55E9E43E4402B09EE57FA130570",
+          "selectors": [
+            "tests/integration/test_ats_migration_retention.py",
+            "tests/integration/test_monitored_source_replacement_297.py"
+          ],
+          "command": "python -m pytest -q -ra --tb=short --junitxml <private receipt> <recorded selectors>"
+        }
+      ],
+      "git_blobs": {
+        "tests/integration/test_ats_migration_retention.py": "ba01ac67af1a12f15e0a1e0e7a86f72a2d7f8186",
+        "tests/integration/test_monitored_source_replacement_297.py": "e1104cb08605b17a28caec93ce4c3b999c786dfd"
+      },
+      "verified": "Unavailable, ambiguous and temporary outage paths preserve the previous source. Supplied redirect evidence identifies Workday while a real cross-origin fetch remains prohibited. Owner-approved same-origin RSS to JSON Feed and structured HTML to JSON Feed replacements preserve source history.",
+      "remaining": "The Greenhouse to Workday replacement chain in the authored example has no verified bound and validated replacement. Adding a separate Lever source preserves the original history but does not replace its source."
+    },
+    {
+      "issue": 133,
+      "requirement_id": "MJ-REQ-132",
+      "result": "PARTIAL",
+      "protected_revision": "32b716ef64464b5d4ec9bcba692be163ab478ba6",
+      "runs": [
+        {
+          "kind": "Python unit, SQLite API and controlled Windows Chromium",
+          "revision": "32b716ef64464b5d4ec9bcba692be163ab478ba6",
+          "tree": "450b7dde181b963aebc7fa65a5824c24ac247ec8",
+          "testcases": 33,
+          "subtests": 10,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "junit_sha256": "15DF27BB65FF7DD94EC542B0DCCAAC1568E3BB456A1B5D841863D6C35FA6733A",
+          "selectors": [
+            "tests/unit/test_multipage_application_state.py",
+            "tests/integration/test_application_multipage_state_api.py",
+            "tests/integration/test_controlled_multipage_dry_run.py",
+            "tests/integration/test_controlled_multipage_safety.py"
+          ],
+          "command": "python -m pytest -q -ra --tb=short -o faulthandler_timeout=55 --junitxml <private receipt> <recorded selectors>",
+          "runtime_admission": {
+            "mean_cpu_percent": 24.51,
+            "free_ram_gib": 26.8,
+            "other_owned_heavy_processes": 0
+          }
+        }
+      ],
+      "git_blobs": {
+        "tests/unit/test_multipage_application_state.py": "e8f7266122be43ae26fa94e41c9dd64a1ea6bd82",
+        "tests/integration/test_application_multipage_state_api.py": "ba370c06291d5794977746ce5a3596b5b63d9182",
+        "tests/integration/test_controlled_multipage_dry_run.py": "3beefc80aa895b86f007d52c195af38fd9694f76",
+        "tests/integration/test_controlled_multipage_safety.py": "7808050a5eea0ba5c3baebd2f02c5d80168a9c09"
+      },
+      "verified": "Versioned Save & Continue, forward, previous and review transitions preserve state across reopen. Owned two-page Greenhouse and Lever fixtures exercise controlled browser navigation and refuse a final submit effect.",
+      "remaining": "The final submit page is absent from the integrated multi-page workflow. The separate controlled consent flow is not bound to reviewed multi-page state."
+    }
+  ],
+  "review_scope": "Independent local checks reviewed the sensitive-question source and literal criteria, the migration fixture boundary and the multi-page source and receipt. The coordinator parsed and rehashed the listed receipts.",
+  "runtime_note": "The initial overlapping sensitive-answer and multi-page runs are excluded. The included Chromium receipts come from sequential runs after separate resource admission checks.",
+  "live_provider": "NOT_RUN",
+  "postgresql": "NOT_RUN",
+  "hosted_execution": "NOT_RUN",
+  "production_deployment": "NOT_RUN"
+}

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T03:29:56Z",
+  "timestamp": "2026-12-14T04:20:41Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1027,9 +1027,11 @@
     },
     {
       "requirement_id": "MJ-REQ-077",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Periodic source validation and ATS migration detection/rediscovery chain are not implemented in this milestone.",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-guarded-application-and-source-acceptance.json"
+      ],
+      "note": "Protected local fixtures verify outage and ambiguous-redirect retention, Workday detection from supplied redirect evidence, and consented same-origin RSS/HTML to JSON Feed replacement with retained history. Bound, validated Greenhouse to Workday replacement remains unverified.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"
@@ -1437,14 +1439,15 @@
     },
     {
       "requirement_id": "MJ-REQ-106",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-05-reviewed-application-answers.json",
         "docs/evidence/2026-10-06-avoid-list.json",
         "docs/evidence/2026-10-08-sensitive-answer-policy.json",
-        "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json"
+        "docs/evidence/2026-12-13-verified-partial-employer-privacy-tracking.json",
+        "docs/evidence/2026-12-14-guarded-application-and-source-acceptance.json"
       ],
-      "note": "Protected #1317 and #1319 verify compound and technical wording safeguards. Wider classification remains open.",
+      "note": "Protected #1462 and exact synthetic Python, Vitest and guarded mounted Chromium cover the authored no-inference, explicit profile policy and blank/review defaults, including personal pronouns and refusal of saved-answer reuse. Local scoped acceptance. External submission remains OFF.",
       "priority": "P3",
       "area": "career_profile_documents",
       "category": "major-feature"
@@ -1755,9 +1758,11 @@
     },
     {
       "requirement_id": "MJ-REQ-132",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-guarded-application-and-source-acceptance.json"
+      ],
+      "note": "Protected SQLite and guarded Chromium verify versioned page navigation, state recovery and controlled multi-page Greenhouse/Lever review fixtures. The integrated submit page and a final consented effect bound to the reviewed page state are still missing.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
