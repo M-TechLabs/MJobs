@@ -403,8 +403,8 @@ class MatchingExplanationWorkflowBrowserTests(unittest.TestCase):
                     }
                     self.assertIsNone(contributions["ai_intensity"])
                     self.assertEqual(page.evaluate("window.__mjobsCopiedExplanation"),"\n".join([
-                        f"+{contributions['skills']:g} Skills",
                         f"+{contributions['hourly_comp_suitability']:g} Hourly Comp Suitability",
+                        f"+{contributions['skills']:g} Skills",
                         "UNKNOWN AI intensity",
                         "",
                         "Score: 97",
