@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   RetentionPolicyControls,
   RetentionPolicyEditor,
+  loadRetentionDataFlow,
   loadRetentionPolicy,
   saveRetentionPolicy,
   type RetentionPolicy,
@@ -53,6 +54,34 @@ describe('retention policy controls', () => {
       method: 'GET', signal: expect.any(AbortSignal),
       headers: { Accept: 'application/json' },
     });
+  });
+
+  it('loads only the closed v1 data-flow contract and rejects unexpected fields without echoing them', async () => {
+    const dataFlow = {
+      schema_version: 1,
+      hosting_scope: 'CONFIGURED_WORKSPACE_AND_DATABASE',
+      session_scope: 'APPLICATION_ISOLATED',
+      secret_scope: 'SERVER_SIDE_ONLY',
+      cleanup_scope: 'MANAGED_TRANSIENT_CATEGORIES_ONLY',
+      provider_retention: 'UNKNOWN',
+      transfers: [
+        { action: 'SOURCE_VERIFY', trigger: 'EXPLICIT_USER_ACTION', destination: 'SELECTED_VERIFIED_EMPLOYER_ORIGIN', payload_codes: ['PUBLIC_SOURCE_REQUEST'] },
+        { action: 'AI_EVALUATION', trigger: 'OPTIONAL_CONFIGURED_USER_ACTION', destination: 'SELECTED_CONFIGURED_PROVIDER', payload_codes: ['job_title', 'company', 'job_description', 'deterministic_match_score'], credential_route: 'SAVED_KEY_TO_OPENAI_PUBLIC_HOST_OR_PROVIDER_RUNTIME_UNKNOWN' },
+        { action: 'GMAIL_SCAN', trigger: 'EXPLICIT_USER_ACTION', destination: 'GOOGLE_GMAIL', payload_codes: ['GMAIL_METADATA', 'POSSIBLY_MATCHING_MESSAGE_BODIES'] },
+      ],
+    } as const;
+    const fetcher = vi.fn(async () => response(dataFlow));
+
+    await expect(loadRetentionDataFlow(fetcher)).resolves.toEqual(dataFlow);
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith('/retention/data-flow', {
+      method: 'GET', signal: expect.any(AbortSignal),
+      headers: { Accept: 'application/json' },
+    });
+
+    const invalidFetcher = vi.fn(async () => response({ ...dataFlow, diagnostic: 'synthetic secret sentinel' }));
+    await expect(loadRetentionDataFlow(invalidFetcher)).rejects.toThrow('RETENTION_DATA_FLOW_UNAVAILABLE');
+    await expect(loadRetentionDataFlow(vi.fn(async () => response(dataFlow, 503))))
+      .rejects.toThrow('RETENTION_DATA_FLOW_UNAVAILABLE');
   });
 
   it('saves only explicit bounded ages and scheduled-cleanup consent', async () => {
@@ -242,6 +271,7 @@ describe('retention policy controls', () => {
     />);
 
     expect(html).toContain('Data storage, external transfers, and secret handling');
+    expect(html).toContain('Show configured data flow');
     expect(html).toContain('Workspace files and application records.');
     expect(html).toContain('Workspace files such as generated documents and transient artifacts use the configured workspace root.');
     expect(html).toContain('Application records use the configured database, which your deployment can host locally or remotely.');
@@ -249,7 +279,7 @@ describe('retention policy controls', () => {
     expect(html).toContain('Scheduled cleanup remains off until these settings are reviewed and saved.');
     expect(html).toContain('Actual retention eligibility depends on the server-configured root, path guards, and rules. This view shows the configured rules. The server determines which files match when it evaluates those rules.');
     expect(html).toContain('External transfers.');
-    expect(html).toContain('Viewing or saving retention settings uses the MJobs settings API.');
+    expect(html).toContain('Viewing or saving these settings calls the MJobs settings API.');
     expect(html).toContain('Employer-source Verify cards show the saved HTTPS origin before you choose Verify; collection can contact configured source endpoints when you run it or scheduled monitoring runs.');
     expect(html).toContain('A saved OpenAI credential sends requests to https://api.openai.com only when an OpenAI evaluation is explicitly requested.');
     expect(html).toContain('The AI plan shows its selected provider.');

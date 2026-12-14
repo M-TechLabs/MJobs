@@ -72,6 +72,7 @@ class RetentionPolicyBrowserTests(unittest.TestCase):
 
                     external = []
                     policy_methods = []
+                    data_flow_methods = []
                     with sync_playwright() as playwright:
                         browser = playwright.chromium.launch(headless=True)
                         context = browser.new_context()
@@ -90,6 +91,9 @@ class RetentionPolicyBrowserTests(unittest.TestCase):
                             (request.method, urlsplit(request.url).path))
                             if urlsplit(request.url).path in {
                                 "/retention/policy", "/retention/preview"} else None)
+                        page.on("request", lambda request: data_flow_methods.append(
+                            (request.method, urlsplit(request.url).path))
+                            if urlsplit(request.url).path == "/retention/data-flow" else None)
                         page.goto(origin, wait_until="domcontentloaded")
                         with page.expect_response(lambda response:
                                 response.request.method == "GET"
@@ -137,13 +141,30 @@ class RetentionPolicyBrowserTests(unittest.TestCase):
                             expect(disclosure).to_contain_text(
                                 "This panel does not describe operator or system backup settings.")
                             expect(disclosure).to_contain_text(
-                                "Viewing or saving retention settings uses the MJobs settings API.")
+                                "Viewing or saving these settings calls the MJobs settings API.")
                             expect(disclosure).to_contain_text(
                                 "Transient-rule validation rejects paths containing protected names such as \"tokens\" and \"sessions\".")
                             expect(disclosure).to_contain_text(
                                 "Application records use the configured database, which your deployment can host locally or remotely.")
 
                         assert_privacy_disclosure()
+                        self.assertEqual(data_flow_methods, [], "data-flow readback waits for explicit user action")
+                        with page.expect_response(lambda response:
+                                response.request.method == "GET"
+                                and urlsplit(response.url).path == "/retention/data-flow") as data_flow_response:
+                            panel.get_by_role("button", name="Show configured data flow").click()
+                        self.assertEqual(data_flow_response.value.status, 200, data_flow_response.value.text())
+                        data_flow = panel.get_by_role("status", name="Verified configured data flow")
+                        expect(data_flow).to_be_visible()
+                        expect(data_flow).to_contain_text("Storage uses the configured workspace and database.")
+                        expect(data_flow).to_contain_text("Application browser sessions are isolated.")
+                        expect(data_flow).to_contain_text("Saved secrets remain server-side.")
+                        expect(data_flow).to_contain_text("Provider retention is unknown.")
+                        expect(data_flow).to_contain_text("Review the saved origin on the source’s Verify card.")
+                        expect(data_flow).to_contain_text("Review the selected provider in the AI plan.")
+                        expect(data_flow).to_contain_text("It can receive job title, company, job description, and deterministic match score.")
+                        expect(data_flow).to_contain_text("Gmail scanning is an explicit action to Google Gmail.")
+                        self.assertEqual(data_flow_methods, [("GET", "/retention/data-flow")])
                         expect(panel).to_contain_text("Maximum age")
                         enabled = panel.get_by_role("checkbox", name="Enable scheduled cleanup")
                         self.assertFalse(enabled.is_checked())
@@ -181,6 +202,10 @@ class RetentionPolicyBrowserTests(unittest.TestCase):
                         self.assertEqual(reloaded_response.json()["rules"][0]["max_age_days"], 12)
                         panel = page.get_by_role("region", name="Retention settings")
                         assert_privacy_disclosure()
+                        expect(panel.get_by_role("button", name="Show configured data flow")).to_be_visible()
+                        expect(panel.get_by_role("status", name="Verified configured data flow")).to_have_count(0)
+                        self.assertEqual(data_flow_methods, [("GET", "/retention/data-flow")],
+                                         "reload does not automatically fetch data-flow details")
                         expect(panel.get_by_role("checkbox", name="Enable scheduled cleanup")).to_be_checked()
                         expect(panel.get_by_role("spinbutton", name="Maximum age for Debug screenshots")).to_have_value("12")
                         self.assertTrue(stale.is_file(), "reload reads saved settings but does not clean files")

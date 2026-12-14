@@ -47,6 +47,105 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 const CLEANUP_CONFIRMATION_LABEL = 'I understand cleanup applies only to operator-configured transient rules. File eligibility depends on the server-configured root and path guards.';
 
+type RetentionDataFlow = {
+  schema_version: 1;
+  hosting_scope: 'CONFIGURED_WORKSPACE_AND_DATABASE';
+  session_scope: 'APPLICATION_ISOLATED';
+  secret_scope: 'SERVER_SIDE_ONLY';
+  cleanup_scope: 'MANAGED_TRANSIENT_CATEGORIES_ONLY';
+  provider_retention: 'UNKNOWN';
+  transfers: [
+    { action: 'SOURCE_VERIFY'; trigger: 'EXPLICIT_USER_ACTION'; destination: 'SELECTED_VERIFIED_EMPLOYER_ORIGIN'; payload_codes: ['PUBLIC_SOURCE_REQUEST'] },
+    { action: 'AI_EVALUATION'; trigger: 'OPTIONAL_CONFIGURED_USER_ACTION'; destination: 'SELECTED_CONFIGURED_PROVIDER'; payload_codes: ['job_title', 'company', 'job_description', 'deterministic_match_score']; credential_route: 'SAVED_KEY_TO_OPENAI_PUBLIC_HOST_OR_PROVIDER_RUNTIME_UNKNOWN' },
+    { action: 'GMAIL_SCAN'; trigger: 'EXPLICIT_USER_ACTION'; destination: 'GOOGLE_GMAIL'; payload_codes: ['GMAIL_METADATA', 'POSSIBLY_MATCHING_MESSAGE_BODIES'] },
+  ];
+};
+
+function isClosedDataFlow(value: unknown): value is RetentionDataFlow {
+  if (!isRecord(value) || Object.keys(value).sort().join(',') !==
+      'cleanup_scope,hosting_scope,provider_retention,schema_version,secret_scope,session_scope,transfers') return false;
+  if (value.schema_version !== 1
+      || value.hosting_scope !== 'CONFIGURED_WORKSPACE_AND_DATABASE'
+      || value.session_scope !== 'APPLICATION_ISOLATED'
+      || value.secret_scope !== 'SERVER_SIDE_ONLY'
+      || value.cleanup_scope !== 'MANAGED_TRANSIENT_CATEGORIES_ONLY'
+      || value.provider_retention !== 'UNKNOWN'
+      || !Array.isArray(value.transfers) || value.transfers.length !== 3) return false;
+  const [source, ai, gmail] = value.transfers;
+  return isRecord(source)
+      && Object.keys(source).sort().join(',') === 'action,destination,payload_codes,trigger'
+      && source.action === 'SOURCE_VERIFY'
+      && source.trigger === 'EXPLICIT_USER_ACTION'
+      && source.destination === 'SELECTED_VERIFIED_EMPLOYER_ORIGIN'
+      && Array.isArray(source.payload_codes) && source.payload_codes.length === 1
+      && source.payload_codes[0] === 'PUBLIC_SOURCE_REQUEST'
+    && isRecord(ai)
+      && Object.keys(ai).sort().join(',') === 'action,credential_route,destination,payload_codes,trigger'
+      && ai.action === 'AI_EVALUATION'
+      && ai.trigger === 'OPTIONAL_CONFIGURED_USER_ACTION'
+      && ai.destination === 'SELECTED_CONFIGURED_PROVIDER'
+      && Array.isArray(ai.payload_codes) && ai.payload_codes.length === 4
+      && ai.payload_codes[0] === 'job_title' && ai.payload_codes[1] === 'company'
+      && ai.payload_codes[2] === 'job_description' && ai.payload_codes[3] === 'deterministic_match_score'
+      && ai.credential_route === 'SAVED_KEY_TO_OPENAI_PUBLIC_HOST_OR_PROVIDER_RUNTIME_UNKNOWN'
+    && isRecord(gmail)
+      && Object.keys(gmail).sort().join(',') === 'action,destination,payload_codes,trigger'
+      && gmail.action === 'GMAIL_SCAN'
+      && gmail.trigger === 'EXPLICIT_USER_ACTION'
+      && gmail.destination === 'GOOGLE_GMAIL'
+      && Array.isArray(gmail.payload_codes) && gmail.payload_codes.length === 2
+      && gmail.payload_codes[0] === 'GMAIL_METADATA'
+      && gmail.payload_codes[1] === 'POSSIBLY_MATCHING_MESSAGE_BODIES';
+}
+
+export async function loadRetentionDataFlow(fetcher: Fetcher = globalThis.fetch): Promise<RetentionDataFlow> {
+  try {
+    return await withRequestDeadline(async request => {
+      const response = await request('/retention/data-flow', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) throw new Error('RETENTION_DATA_FLOW_UNAVAILABLE');
+      let body: unknown;
+      try { body = await response.json(); } catch { throw new Error('RETENTION_DATA_FLOW_UNAVAILABLE'); }
+      if (!isClosedDataFlow(body)) throw new Error('RETENTION_DATA_FLOW_UNAVAILABLE');
+      return body;
+    }, fetcher);
+  } catch {
+    throw new Error('RETENTION_DATA_FLOW_UNAVAILABLE');
+  }
+}
+
+function RetentionDataFlowDisclosure({fetcher}: {fetcher: Fetcher}) {
+  const [dataFlow, setDataFlow] = useState<RetentionDataFlow | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+
+  async function load() {
+    if (loading) return;
+    setLoading(true);
+    setUnavailable(false);
+    try { setDataFlow(await loadRetentionDataFlow(fetcher)); }
+    catch { setDataFlow(null); setUnavailable(true); }
+    finally { setLoading(false); }
+  }
+
+  return <section aria-label="Configured data flow">
+    <button type="button" onClick={() => { void load(); }} disabled={loading}>
+      {loading ? 'Loading configured data flow…' : dataFlow ? 'Refresh configured data flow' : 'Show configured data flow'}
+    </button>
+    {unavailable && <p role="alert">Configured data-flow details are unavailable or could not be verified.</p>}
+    {dataFlow && <div role="status" aria-label="Verified configured data flow">
+      <p>Storage uses the configured workspace and database. Application browser sessions are isolated. Saved secrets remain server-side. This retention setting covers managed transient categories only. Provider retention is unknown.</p>
+      <ul>
+        <li>Source verification is an explicit action. Review the saved origin on the source’s Verify card. The request is a public source request.</li>
+        <li>AI evaluation is an optional configured action. Review the selected provider in the AI plan. It can receive job title, company, job description, and deterministic match score. Saved OpenAI credentials route to the OpenAI public host; runtime provider destination may be unknown.</li>
+        <li>Gmail scanning is an explicit action to Google Gmail. It can read Gmail metadata and possibly matching message bodies.</li>
+      </ul>
+    </div>}
+  </section>;
+}
+
 const SAFE_ERROR_CODES = new Set<RetentionPolicyErrorCode>([
   'RETENTION_POLICY_INVALID_CONFIG',
   'RETENTION_POLICY_REVISION_CONFLICT',
@@ -165,6 +264,7 @@ export async function saveRetentionPolicy(fetcher: Fetcher, update: RetentionPol
 }
 
 export type RetentionPolicyEditorProps = {
+  fetcher?: Fetcher;
   policy: RetentionPolicy;
   ages: Record<string, number>;
   enabled: boolean;
@@ -196,6 +296,7 @@ function configuredCategorySummary(policy: RetentionPolicy): string {
 }
 
 export function RetentionPolicyEditor({
+  fetcher = globalThis.fetch,
   policy,
   ages,
   enabled,
@@ -272,6 +373,7 @@ export function RetentionPolicyEditor({
       <p>
         <strong>Secrets and sessions.</strong> Saved credentials and tokens use server-side encrypted storage, and credential values are not returned to this page. Chromium session data is kept in an MJobs-managed browser profile isolated by application. Transient cleanup rules reject protected path components such as "tokens" and "sessions", so this cleanup setting does not manage browser sessions or credentials. This panel does not describe operator or system backup settings.
       </p>
+      <RetentionDataFlowDisclosure fetcher={fetcher} />
     </div>
     {errorMessage && <div role="alert">
       <p>{errorMessage}</p>
@@ -375,6 +477,7 @@ export function RetentionPolicyControls({ fetcher = globalThis.fetch, onSaveStat
   </section>;
 
   return <RetentionPolicyEditor
+    fetcher={fetcher}
     policy={policy}
     ages={ages}
     enabled={enabled}
