@@ -247,20 +247,23 @@ def _assert_profile_exists(store, profile_id: str):
         )
 
 
-def _read_profile_progress(store, profile_id: str, limit: int):
+def _read_profile_progress(store, profile_id: str, limit: int, *, operation_id: str | None = None,
+                           profile_missing_code: str = "OPERATION_PROFILE_NOT_FOUND"):
     with store.engine.connect() as connection:
         profile_exists = connection.execute(select(m.profiles.c.id).where(
             m.profiles.c.id == profile_id)).scalar_one_or_none()
         if profile_exists is None:
             raise HTTPException(
                 status_code=404,
-                detail={"code": "OPERATION_PROFILE_NOT_FOUND"},
+                detail={"code": profile_missing_code},
             )
 
+        statement = select(m.operations).where(operation_profile_scope(
+            profile_id, dialect_name=store.engine.dialect.name))
+        if operation_id is not None:
+            statement = statement.where(m.operations.c.id == operation_id)
         rows = list(connection.execute(
-            select(m.operations).where(operation_profile_scope(
-                profile_id, dialect_name=store.engine.dialect.name)
-            ).order_by(m.operations.c.updated_at.desc(), m.operations.c.id.desc())
+            statement.order_by(m.operations.c.updated_at.desc(), m.operations.c.id.desc())
             .limit(limit)
         ).mappings())
         candidates = {
@@ -324,6 +327,33 @@ async def _progress_events(store, request: Request, profile_id: str, limit: int)
             return
 
 
+_MAX_OPERATION_ID_LENGTH = 128
+
+
+def _valid_operation_id(value) -> bool:
+    return (isinstance(value, str) and 0 < len(value) <= _MAX_OPERATION_ID_LENGTH
+            and value.isprintable())
+
+
+def _read_profile_operation(store, profile_id: str, operation_id: str):
+    """Return exactly one profile-owned operation from the fixed public allowlist.
+
+    Reuses the list read's profile scope predicate and ``_PUBLIC_FIELDS``
+    allowlist. A missing profile, a foreign operation, an unknown operation and a
+    malformed operation id all answer with the identical 404 body, so neither
+    ownership nor profile existence is disclosed. The list route keeps its own
+    legacy ``OPERATION_PROFILE_NOT_FOUND`` answer.
+    """
+    if not _valid_operation_id(operation_id):
+        raise HTTPException(status_code=404, detail={"code": "OPERATION_NOT_FOUND"})
+    payload = _read_profile_progress(
+        store, profile_id, 1, operation_id=operation_id,
+        profile_missing_code="OPERATION_NOT_FOUND")
+    if not payload["operations"]:
+        raise HTTPException(status_code=404, detail={"code": "OPERATION_NOT_FOUND"})
+    return payload["operations"][0]
+
+
 def create_operation_progress_router(store) -> APIRouter:
     """Create a bounded, read-only operations view owned by one profile."""
     router = APIRouter()
@@ -331,6 +361,10 @@ def create_operation_progress_router(store) -> APIRouter:
     @router.get("/profiles/{profile_id}/operations/progress")
     def operation_progress(profile_id: str, limit: int = Query(default=100, ge=1, le=200)):
         return _read_profile_progress(store, profile_id, limit)
+
+    @router.get("/profiles/{profile_id}/operations/{operation_id}/progress")
+    def operation_detail(profile_id: str, operation_id: str):
+        return _read_profile_operation(store, profile_id, operation_id)
 
     @router.get("/profiles/{profile_id}/operations/progress/events")
     def operation_progress_events(
