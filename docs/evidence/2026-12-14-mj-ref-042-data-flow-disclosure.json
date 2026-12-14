@@ -1,0 +1,118 @@
+{
+  "requirement_id": "MJ-REF-042",
+  "github_issue": 426,
+  "status": "PASS",
+  "scope": "The Activity retention panel exposes a versioned, read-only policy for six named data flows. It identifies configured storage, isolated sessions and server-managed encrypted credentials, when source requests, AI scoring and Gmail traffic can occur, their destination and data categories, and where retention is unknown. The panel distinguishes the policy from active integration settings. Scoped, synthetic mounted validation passed.",
+  "tested": {
+    "protected_base": "f9188b597bd652e37fceefc66cdfbfcb95d3732a",
+    "commit": "94040cc7d10d083fa7aefbcf5c6c0295598a5504",
+    "tree": "7c2cbce10251a57b7c796283a302590b7b8769e8",
+    "web_tree": "80969597662327ad26513ad6b0b91f1f5254cdc9",
+    "source_sha256": {
+      "apps/api/transient_retention.py": "D69C17F31504578FA765F4FA1066A4C21D3686148985A6B8EE2277257CC9D677",
+      "apps/web/src/retention-policy.test.tsx": "0FCF6FA1A855796A4C911A85293041E903576E919809042312A44EA5172E51F7",
+      "apps/web/src/retention-policy.tsx": "85C92DCBAB8C57D80C80FD1240872D5C88E903A2CF49EA2FD9B1D03EA0D87434",
+      "tests/browser/test_retention_policy.py": "185A4824C935239B713595E8B6E15AA294D2C7264A20DF7F0541A8B9E03BA6E1",
+      "tests/integration/test_retention_policy.py": "1D56E2699EB214843DEFBD71C2DC6E1CB7E6B001C3C8CE23E9313BC6ECB375B7",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Stable closed v1 API lists only six value-free workflow disclosures with explicit triggers, destination and payload classes, including the existing AI scoring contract."
+    },
+    {
+      "status": "PASS",
+      "scope": "Mounted readback exposes storage, retention boundaries, providers and session/secret handling without collection, AI/Gmail calls, changed policy, submission, or credential exposure."
+    },
+    {
+      "status": "PASS",
+      "scope": "Independent local source review and executed synthetic API, component and normal Chromium regression."
+    },
+    {
+      "status": "PASS",
+      "scope": "Reference matrix, implementation state and feature completion report updated with exact tested evidence."
+    }
+  ],
+  "receipt": {
+    "start_utc": "2026-12-14T15:15:19.0683982Z",
+    "cleanup_utc": "2026-12-14T15:16:11.2413650Z",
+    "mean_cpu_percent": 22.68,
+    "free_ram_gib": 18.68,
+    "remaining_owned_runners": 0,
+    "scoped_parent_non_loopback_attempts": 0,
+    "results": [
+      {
+        "name": "privacy-disclosure-426-browser-junit.xml",
+        "sha": "6E16B02F39DE39A91EA6905D3FE6552F1D9C43254213205C03784E02744F4DE5",
+        "cases": 1,
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "privacy-disclosure-426-junit.xml",
+        "sha": "4771FE84C2F19D14E5717B521C92C1054B4E1D5881793776A23DC4436345D3F0",
+        "cases": 5,
+        "tests": 11,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "privacy-disclosure-426-web-junit.xml",
+        "sha": "BCF580685D09A7D351F58C0524F802B991E4416C3513D20A0E4308873F38BC92",
+        "cases": 13,
+        "tests": 13,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    ],
+    "counts": {
+      "python": 5,
+      "passing_subtests": 6,
+      "vitest": 13,
+      "chromium": 1
+    },
+    "python_selectors": [
+      "tests/integration/test_retention_policy.py"
+    ],
+    "component_selectors": [
+      "src/retention-policy.test.tsx"
+    ],
+    "browser_selector": "tests/browser/test_retention_policy.py::RetentionPolicyBrowserTests::test_activity_saves_and_reloads_policy_without_running_cleanup",
+    "typecheck_exit": 0,
+    "build_exit": 0,
+    "asset_sha256": {
+      "index.html": "0A56875083E323989E97D2ADCDE3FE351235B4DCE25C9CAA61099EE3ADFE7255",
+      "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "index-BVXZQt7m.js": "6F629B65E07BC59A3822E49CBD31A4292280880B2E17A9FA391007F6D077B437"
+    }
+  },
+  "iterations": [
+    {
+      "phase": "earlier_mounted_test",
+      "junit_sha256": "DFDDF298A352FBFC4D4F6E7A4EB9EE329667DBCAAB55CCBD40F971C4BCE69E30",
+      "cause": "The frontend rejected the server's existing JOB_SCORING_V1 field; corrected decoder and fixture, preserving closed validation."
+    }
+  ],
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "review_source_learning",
+    "reviewed_commit": "c1eaa31c79b1494a5a93dfc7512eb89b05cf739d",
+    "tested_tree": "7c2cbce10251a57b7c796283a302590b7b8769e8",
+    "result": "GO for bounded literal acceptance after exact-tree independent JUnit readback"
+  },
+  "limits": [
+    "Bounded policy describes the six named workflows; it is not a complete inventory of network traffic or a deployed configuration audit.",
+    "Provider-specific retention and destination of runtime-configured AI remain unknown. Synthetic fixture did not contact employers, Gmail, AI providers or a deployed application.",
+    "Counters are limited to guarded Python calls; browser exercised only the named fixture."
+  ],
+  "recorded_at_utc": "2026-12-14T15:17:31Z"
+}

@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 from apps.api.transient_retention import create_transient_retention_router
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.ai.data_flow import JOB_SCORING_CONTRACT
 from workers.transient_retention import CONFIG_ENV, run_with_config
 
 
@@ -66,6 +67,103 @@ class RetentionPolicyIntegrationTests(unittest.TestCase):
         old = (NOW - timedelta(days=days)).timestamp()
         os.utime(path, (old, old))
         return path
+
+    def test_data_flow_disclosure_is_fixed_and_read_only(self):
+        canary = self.managed / "retention-disclosure-canary.bin"
+        canary.write_bytes(b"synthetic canary")
+        before_policy = self.client.get("/retention/policy")
+        self.assertEqual(before_policy.status_code, 200, before_policy.text)
+        before_audit = self.store.engine.connect()
+        try:
+            audit_rows = before_audit.execute(
+                select(m.audit).order_by(m.audit.c.id),
+            ).all()
+            operation_rows = before_audit.execute(
+                select(m.operations).order_by(m.operations.c.id),
+            ).all()
+        finally:
+            before_audit.close()
+        before_environment = dict(self.environment)
+        before_canary = canary.read_bytes()
+
+        response = self.client.get("/retention/data-flow")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {
+            "schema_version": 1,
+            "hosting_scope": "CONFIGURED_WORKSPACE_AND_DATABASE",
+            "session_scope": "APPLICATION_ISOLATED",
+            "secret_scope": "SERVER_SIDE_ONLY",
+            "cleanup_scope": "MANAGED_TRANSIENT_CATEGORIES_ONLY",
+            "provider_retention": "UNKNOWN",
+            "transfers": [
+                {
+                    "action": "SOURCE_VERIFY",
+                    "trigger": "EXPLICIT_USER_ACTION",
+                    "destination": "SELECTED_VERIFIED_EMPLOYER_ORIGIN",
+                    "payload_codes": ["PUBLIC_SOURCE_REQUEST"],
+                },
+                {
+                    "action": "SOURCE_COLLECTION",
+                    "trigger": "MANUAL_OR_CONFIGURED_SCHEDULE",
+                    "destination": "CONFIGURED_JOB_SOURCE",
+                    "payload_codes": [
+                        "PUBLIC_SOURCE_REQUEST", "CONFIGURED_SOURCE_REQUEST_PARAMETERS",
+                    ],
+                },
+                {
+                    "action": "AI_EVALUATION",
+                    "trigger": "OPTIONAL_CONFIGURED_USER_ACTION",
+                    "destination": "SELECTED_CONFIGURED_PROVIDER",
+                    "contract": JOB_SCORING_CONTRACT,
+                    "payload_codes": [
+                        "job_title", "company", "job_description",
+                        "deterministic_match_score",
+                    ],
+                    "credential_route": (
+                        "SAVED_KEY_TO_OPENAI_PUBLIC_HOST_OR_PROVIDER_RUNTIME_UNKNOWN"
+                    ),
+                },
+                {
+                    "action": "GMAIL_OAUTH",
+                    "trigger": "AUTHORIZED_GMAIL_SCAN",
+                    "destination": "GOOGLE_OAUTH",
+                    "payload_codes": [
+                        "OAUTH_CLIENT_CREDENTIALS", "OAUTH_REFRESH_TOKEN",
+                    ],
+                },
+                {
+                    "action": "GMAIL_SCAN",
+                    "trigger": "EXPLICIT_USER_ACTION",
+                    "destination": "GOOGLE_GMAIL",
+                    "payload_codes": [
+                        "GMAIL_METADATA", "POSSIBLY_MATCHING_MESSAGE_BODIES",
+                    ],
+                },
+                {
+                    "action": "GMAIL_DISCONNECT",
+                    "trigger": "EXPLICIT_USER_ACTION_IF_CONFIGURED",
+                    "destination": "GOOGLE_OAUTH",
+                    "payload_codes": ["OAUTH_REFRESH_TOKEN"],
+                },
+            ],
+        })
+
+        after_policy = self.client.get("/retention/policy")
+        self.assertEqual(after_policy.status_code, 200, after_policy.text)
+        self.assertEqual(after_policy.json(), before_policy.json())
+        self.assertEqual(self.environment, before_environment)
+        self.assertEqual(canary.read_bytes(), before_canary)
+        self.assertFalse(self.summary.exists())
+        with self.store.engine.connect() as connection:
+            self.assertEqual(
+                connection.execute(select(m.audit).order_by(m.audit.c.id)).all(),
+                audit_rows,
+            )
+            self.assertEqual(
+                connection.execute(select(m.operations).order_by(m.operations.c.id)).all(),
+                operation_rows,
+            )
 
     def _put(
         self, *, expected_revision=0, expected_config_fingerprint=None,
