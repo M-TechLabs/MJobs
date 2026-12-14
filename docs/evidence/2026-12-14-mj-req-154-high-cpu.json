@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "recorded_at_utc": "2026-12-14T06:09:41Z",
+  "recorded_at_utc": "2026-12-14T06:13:51Z",
   "protected_base": "cca468edeecbc44ffded077dd667efcc82fffc2d",
   "scope": "Scoped local Windows verification. Non-author review cleared the tested dispatch and claim behavior; this receipt was updated for wording and evidence only with no executable behavior change. SQLite and Python unit tests plus config-only interpolation. No Docker, Chromium, web build, external inference, provider traffic or hosted execution.",
   "hosted_execution": "NOT_RUN",
@@ -21,7 +21,9 @@
       "tested_revision": "53329f3a006fc184cbaa236b688d3a95670f4e8f",
       "source_revision": "fe6a6f4affa0f29f39d24e702c07109e699f7d93",
       "protected_base": "cca468edeecbc44ffded077dd667efcc82fffc2d",
-      "tree": "0fe443e27142150ea26d04fdb7df6e8562f5b6ee",
+      "tree": "fc3163542c7af59364ef430670b5b3ca6b859ec6",
+      "executable_source_tree": "0fe443e27142150ea26d04fdb7df6e8562f5b6ee",
+      "tree_note": "The independent run revision 53329f3a has tree fc3163542c7af59364ef430670b5b3ca6b859ec6. It adds only the evidence file to executable source revision fe6a6f4a, whose separately recorded executable source tree is 0fe443e27142150ea26d04fdb7df6e8562f5b6ee; the difference is evidence-only.",
       "independent_review": "Non-author review cleared the tested dispatch and claim behavior. The remaining HOLD items were wording and evidence only; the final comment and documentation edits add no executable behavior.",
       "runs": [
         {
