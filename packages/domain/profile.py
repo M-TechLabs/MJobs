@@ -89,6 +89,7 @@ class JobPreferences(BaseModel):
     )
     company_discovery: CompanyDiscoveryPreferences = Field(default_factory=CompanyDiscoveryPreferences)
     application_route_preference: Literal['PREFER_VERIFIED', 'USER_CHOICE'] = 'PREFER_VERIFIED'
+    form_preparation_enabled: bool = True
 
     def sensitive_answer_policy_for(self, category: SensitiveAnswerCategory) -> 'SensitiveAnswerPolicy':
         """Return the stored policy or the safe review-required default."""

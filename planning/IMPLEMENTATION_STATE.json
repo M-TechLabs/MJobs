@@ -281,7 +281,8 @@
     "MJ-REQ-140 threshold comparison and durable confirmation verified for two owned browser fixtures Evidence docs/evidence/2026-12-14-mj-req-140-native-confidence-threshold.json.",
     "MJ-REQ-079 ordinary verified-domain source lineage and reopened readback verified Evidence docs/evidence/2026-12-14-mj-req-079-verified-domain-lineage.json.",
     "MJ-REQ-060 admitted structured employer observation verified through reopened workspace API Evidence docs/evidence/2026-12-14-mj-req-060-structured-workspace-readback.json.",
-    "MJ-REQ-124 private Windows restore and Linux admission prerequisite verified Evidence docs/evidence/2026-12-14-mj-req-124-private-restore-prerequisite.json."
+    "MJ-REQ-124 private Windows restore and Linux admission prerequisite verified Evidence docs/evidence/2026-12-14-mj-req-124-private-restore-prerequisite.json.",
+    "MJ-REQ-124 scoped local form preparation preference verified across persistence, restore and browser Evidence docs/evidence/2026-12-14-mj-req-124-local-form-preparation.json."
   ],
   "blocked_capabilities": [],
   "active_requirements": [
@@ -636,7 +637,8 @@
     "MJ-REQ-140 two guarded local Chromium cases passed with zero skips and no scoped non-loopback attempts Evidence docs/evidence/2026-12-14-mj-req-140-native-confidence-threshold.json.",
     "MJ-REQ-079 exact local two-case lineage proof passed; bootstrap regressions passed 70 cases and 36 subtests with 16 PostgreSQL-only skips Evidence docs/evidence/2026-12-14-mj-req-079-verified-domain-lineage.json.",
     "MJ-REQ-060 guarded connected workspace test and four scoped controls passed with no failures or skips Evidence docs/evidence/2026-12-14-mj-req-060-structured-workspace-readback.json.",
-    "MJ-REQ-124 16 Windows cases plus six subtests and eight focused Linux mode checks passed, with zero remaining owned workloads Evidence docs/evidence/2026-12-14-mj-req-124-private-restore-prerequisite.json."
+    "MJ-REQ-124 16 Windows cases plus six subtests and eight focused Linux mode checks passed, with zero remaining owned workloads Evidence docs/evidence/2026-12-14-mj-req-124-private-restore-prerequisite.json.",
+    "MJ-REQ-124 guarded form preparation replay passed 24 Python cases and six subtests, 39 web cases, two Chromium cases, typecheck and build Evidence docs/evidence/2026-12-14-mj-req-124-local-form-preparation.json."
   ],
   "tests_failed": [
     "MJ-REQ-004 clean-tree guard full local suite: 661 tests, 1 failure, 0 skips. Existing timing-sensitive application-pipeline browser test failed its server-thread shutdown assertion; isolated rerun passed. See docs/evidence/2026-10-06-fact-review-clean-tree.json and %TEMP%\\mjobs-req004-clean-tree-full-suite.log.",

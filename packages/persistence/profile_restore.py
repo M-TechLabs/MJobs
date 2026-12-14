@@ -273,6 +273,8 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
         preferences = contact.get("preferences", {})
         if not isinstance(preferences, dict):
             raise ProfileRestoreInvalidPlan("Restore profile version preferences are invalid")
+        if not isinstance(preferences.get("form_preparation_enabled", True), bool):
+            raise ProfileRestoreInvalidPlan("Restore profile version form preparation preference is invalid")
         discovery = preferences.get("company_discovery", {})
         if not isinstance(discovery, dict):
             raise ProfileRestoreInvalidPlan("Restore profile version discovery policy is invalid")

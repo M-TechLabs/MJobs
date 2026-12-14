@@ -228,9 +228,17 @@ class Store:
         profile['contact'] = ContactDetails.model_validate(profile.get('contact', previous.get('contact', {}))).model_dump()
         # Pre-existing clients may omit Lever entirely. Preserve its stored grant or
         # revocation rather than silently defaulting it on every legacy profile save.
-        incoming_preferences = profile.get('preferences', previous.get('preferences', {}))
+        previous_preferences = previous.get('preferences', {})
+        incoming_preferences = profile.get('preferences', previous_preferences)
+        # An older client may edit other preferences while this setting is off.
+        if ('form_preparation_enabled' not in incoming_preferences
+                and 'form_preparation_enabled' in previous_preferences):
+            incoming_preferences = {
+                **incoming_preferences,
+                'form_preparation_enabled': previous_preferences['form_preparation_enabled'],
+            }
         incoming_discovery = incoming_preferences.get('company_discovery', {})
-        previous_discovery = (previous.get('preferences') or {}).get('company_discovery') or {}
+        previous_discovery = previous_preferences.get('company_discovery') or {}
         if ('lever_employer_verification' not in incoming_discovery
                 and 'lever_employer_verification' in previous_discovery):
             incoming_preferences = dict(incoming_preferences)
@@ -373,10 +381,9 @@ class Store:
             "confidence": row["confidence"],
         } for row in profile.get("facts", [])]
         facts.sort(key=lambda row: row["id"])
-        # Exclusions govern generated career text, not job relevance. Editing
-        # them must preserve the existing matching snapshot without rescoring.
+        # Document exclusions and local preparation do not affect job relevance.
         preferences = {key: value for key, value in profile.get("preferences", {}).items()
-                      if key != "avoid_terms"}
+                      if key not in {"avoid_terms", "form_preparation_enabled"}}
         return {"facts": facts, "preferences": preferences}
 
     def profile(self, profile_id, version=None, connection=None):
@@ -409,6 +416,7 @@ class Store:
             data.update(values["contact"])
             data.setdefault('contact', ContactDetails().model_dump())
             data.setdefault('preferences', JobPreferences().model_dump())
+            data['preferences'].setdefault('form_preparation_enabled', True)
             data["answers"] = values["answers"]
             data["facts"] = [snapshot(fact) for fact in session.scalars(
                 select(CareerFactRecord).where(CareerFactRecord.profile_id == profile_id,

@@ -1565,6 +1565,15 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-124-private-restore-prerequisite.json"
           ]
+        },
+        {
+          "issue_number": 125,
+          "requirement_id": "MJ-REQ-124",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "The current profile's durable default now gates only automatic local rehearsal. Explicit OFF and existing first-run/form-analysis prerequisites remain observable. Composed acceptance of all six defaults remains open.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-124-local-form-preparation.json"
+          ]
         }
       ]
     },

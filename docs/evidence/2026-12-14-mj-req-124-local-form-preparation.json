@@ -1,0 +1,122 @@
+{
+  "requirement_id": "MJ-REQ-124",
+  "github_issue": 125,
+  "status": "PARTIAL",
+  "scope": "Persist the profile form-preparation preference, default it ON, and gate automatic local rehearsal loading on the selected current profile and application. Explicit OFF retains manual local rehearsal.",
+  "tested": {
+    "protected_base": "c39551020c6e0ec89f115529d5867a802a611704",
+    "commit": "06da2c2ce2a23f44b8ce3a910c7316544b5f5e95",
+    "tree": "248032a8638fa46a47901774c274e89e49d49457",
+    "source_sha256": {
+      "apps/api/main.py": "621301F249D79D46F4B54EF9B512B54DB28327AC188C044E1B269895FF4D79DD",
+      "apps/web/src/application-rehearsal.tsx": "62688E3391C989E7F2A000C2DD245AB33444E4CA237D212306C981F556000F4D",
+      "apps/web/src/main.tsx": "BE5AE6AFD77CD480E20AA0F1AFD84BCACB913B287EED3D5E1D8FC948B15FFB30",
+      "packages/domain/profile.py": "799A64EAB011EA34B8A92CACC2AE9D156E94AE69F7283EE2D7F9A27C8CFC31C3",
+      "packages/persistence/profile_restore.py": "B546EE487CFF3603BBC582BA6CFD806406217AFAADDB258569E997B763CC0CD3",
+      "packages/persistence/store.py": "889478C2A0BDEBA5188AB72FEFD11A501DD92E2123354957010631BB13530AF8",
+      "tests/browser/test_application_form_preparation_preference.py": "DFC3D8F39DBCEEFD7EE4CD0C851F7DB0C5BAA603DE9B3C74D876AA1585F3FE26",
+      "tests/integration/test_profile_form_preparation_preference.py": "D9166A07D852FD6BA18186C0CAEE77D496851DDBD27A4501012C11E3CA65E74F",
+      "tests/integration/test_profile_restore_match_currentness.py": "7EA0BCA1FB346EDD39F2F93B276264E0B37BC5C27B3F2CF300B1781B81116DA2",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980"
+    },
+    "web_tree": "f2811b0b6e621d88a73e4d815bfe7734ca78687f",
+    "storage_prerequisite_pr": 1561
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Fresh and legacy profiles default to true. Strict versioned PUT rejects other types and preserves a stored OFF when an older client omits the field. Scoped readback and legacy or explicit OFF restore are verified."
+    },
+    {
+      "status": "PASS",
+      "scope": "Mounted ON loads only the selected local rehearsal. OFF waits for explicit Prepare, recorded review updates only the local receipt, and reload waits again. Scoped fixture tests assert zero provider inspection and submission requests."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "The mounted comparison uses a synthetic existing form-analysis prerequisite. A connected fresh-profile proof of the six literal default behaviors, including truthful review-required readback before inspection, remains open."
+    }
+  ],
+  "receipt": {
+    "python_version": "3.12.10",
+    "node_major": 24,
+    "guard_sha256": "BDA15CA52072E28CEB55F459DBFE3DF98FE7F4AB151E71663E6BA3F608A91B17",
+    "preflight_utc": "2026-12-14T18:52:00.1405349Z",
+    "cleanup_utc": "2026-12-14T18:52:50.0165351Z",
+    "python_selectors": [
+      "tests/integration/test_profile_form_preparation_preference.py",
+      "tests/integration/test_profile_restore_match_currentness.py",
+      "tests/integration/test_profile_restore.py",
+      "tests/integration/test_application_rehearsal.py"
+    ],
+    "web_selectors": [
+      "src/application-rehearsal.test.tsx"
+    ],
+    "browser_selectors": [
+      "tests/browser/test_application_form_preparation_preference.py"
+    ],
+    "counts": {
+      "python_cases": 24,
+      "python_passing_subtests": 6,
+      "web_cases": 39,
+      "chromium_cases": 2
+    },
+    "junit": [
+      {
+        "name": "form-preparation-125-browser-junit.xml",
+        "sha": "86ABCEE15E52EDECBF6599E8F8B6B99FB76F65A0F61BDCE7342D5F6E6E51A6F7",
+        "cases": 2,
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "form-preparation-125-junit.xml",
+        "sha": "B6F4804F6EC60CAC8DFC2CBA67FB2A6C73D8E5919993BB617C581F8A12E4E0E2",
+        "cases": 24,
+        "tests": 30,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "form-preparation-125-web-junit.xml",
+        "sha": "045C56BBB429263985F580B8B2E59F85205DD251B37A92DC0D2D20C9CD6F427C",
+        "cases": 39,
+        "tests": 39,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    ],
+    "web_typecheck": "PASS",
+    "web_build": "PASS",
+    "web_asset_sha256": {
+      "index.html": "1B4B1E1DEA2E3C3E5D45B2031946C73404A3405F7C89E2BA1A6648316E645CD4",
+      "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "index-BWKA72IM.js": "893C21C94745ACE7177E82B6EA552CA0F8AF1B092A3257C8107A1ACB9B62322B"
+    },
+    "scoped_non_loopback_attempts": 0,
+    "remaining_owned_runners": 0,
+    "previous_failed_junit_sha256": [
+      "68B9B1C98301DEF6BEB3DF89DE4C8B7DE66B6680DE149D4BFA413A641C0B7B86",
+      "61C0BB7F1330DA499D7E8A860B068EB05C01BA02DB21C30B59CC1035FAD07BEA",
+      "EA8F4D106830713560D5F327FDBC259549C8F7063DA0ADF588D7B6F3657D302A",
+      "2968471ACDDEFE1632E9ED325AF91FA51C995C9B4FD262EF1820134C3A1D0152"
+    ]
+  },
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "browser_budget_activity",
+    "reviewed_commit": "06da2c2ce2a23f44b8ce3a910c7316544b5f5e95",
+    "reviewed_tree": "248032a8638fa46a47901774c274e89e49d49457",
+    "result": "Scoped GO for exact preference source atop the protected private restore fix, and expanded local Python, web and mounted evidence."
+  },
+  "limits": [
+    "Synthetic SQLite, browserless Node and mounted loopback Chromium only. No provider calls, deployed actions or submission."
+  ],
+  "recorded_at_utc": "2026-12-14T18:54:36Z"
+}
