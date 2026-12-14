@@ -81,12 +81,14 @@ class CompanySourceBrowserTests(unittest.TestCase):
                     expect(card).to_be_visible()
                     required_fields = {
                         'Company': 'Browser Fixture Employer',
-                        'Official Domain': 'Not verified',
-                        'Careers URL': 'https://fixture.example/careers',
+                        # These are the mounted labels for authored Official Domain and Careers URL.
+                        'Domain': 'Not verified',
+                        'Career Site': 'https://fixture.example/careers',
                         'ATS': 'rss / browser-fixture',
                         'Source Type': 'RSS · AUTO_DISCOVERED',
                         'Confidence': '65%',
-                        'Priority': 'NORMAL',
+                        # The mounted label is Source Priority in the authored field list.
+                        'Source Priority': 'NORMAL',
                         'Status': 'COMPANY_SOURCE_REVIEW_REQUIRED',
                         'Jobs Found': '2',
                         'Relevant Jobs': '2',
