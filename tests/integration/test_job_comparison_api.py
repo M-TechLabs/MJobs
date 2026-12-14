@@ -247,6 +247,16 @@ class JobComparisonApiTests(unittest.TestCase):
                               if row["job_id"] == "job-two")["scoring_contributions"], [])
         self.assertEqual(self._snapshot(), before)
 
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(
+                m.jobs.c.id == "job-two",
+            ).values(skills=["PYTHON"]))
+        before_changed_evidence = self._snapshot()
+        changed_evidence = self.client.post(self._url(), json={"job_ids": ["job-one", "job-two"]})
+        self.assertEqual(changed_evidence.status_code, 409, changed_evidence.text)
+        self.assertEqual(changed_evidence.json()["detail"]["code"], "JOB_COMPARISON_STALE_CONTEXT")
+        self.assertEqual(self._snapshot(), before_changed_evidence)
+
         malformed = {**unavailable, "skill_evidence_coverage": {
             "covered_weight": 0, "possible_weight": 1, "percentage": None,
         }}

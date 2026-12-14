@@ -470,6 +470,16 @@ class ApplicationPriorityApiTests(unittest.TestCase):
         self.assertIn("match", body["unknowns"])
         self.assertEqual(self._snapshot(), before)
 
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(m.jobs.c.id == "job").values(
+                skills=["PYTHON"],
+            ))
+        before_changed_evidence = self._snapshot()
+        changed_evidence = self.client.get(self._url())
+        self.assertEqual(changed_evidence.status_code, 409, changed_evidence.text)
+        self.assertEqual(changed_evidence.json()["detail"]["code"], "APPLICATION_PRIORITY_STALE_CONTEXT")
+        self.assertEqual(self._snapshot(), before_changed_evidence)
+
         malformed = coverage | {"skill_evidence_coverage": {
             "covered_weight": 0, "possible_weight": 1, "percentage": None,
         }}

@@ -198,9 +198,12 @@ def _validate_contribution_score(score: float, contributions: list[dict], resolu
         _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
 
 
-def _has_confirmed_zero_denominator_coverage(match: Mapping[str, Any]) -> bool:
-    """Recognize only the persisted fresh-match shape for unavailable skill coverage."""
-    if not isinstance(match, Mapping) or match.get("score", object()) is not None:
+def _has_confirmed_zero_denominator_coverage(
+    match: Mapping[str, Any], job: Mapping[str, Any], profile: Mapping[str, Any],
+) -> bool:
+    """Require both persisted zero coverage and a current evidence recomputation."""
+    if (not isinstance(match, Mapping) or not isinstance(job, Mapping)
+            or not isinstance(profile, Mapping) or match.get("score", object()) is not None):
         return False
     components = match.get("components")
     coverage = (
@@ -209,7 +212,7 @@ def _has_confirmed_zero_denominator_coverage(match: Mapping[str, Any]) -> bool:
     )
     possible_weight = coverage.get("possible_weight") if isinstance(coverage, Mapping) else None
     covered_weight = coverage.get("covered_weight") if isinstance(coverage, Mapping) else None
-    return bool(
+    if not (
         isinstance(components, Mapping)
         and components.get("detected") == []
         and components.get("requirements") == []
@@ -217,6 +220,29 @@ def _has_confirmed_zero_denominator_coverage(match: Mapping[str, Any]) -> bool:
         and type(possible_weight) in (int, float) and possible_weight == 0
         and type(covered_weight) in (int, float) and covered_weight == 0
         and coverage.get("percentage", object()) is None
+    ):
+        return False
+    try:
+        from services.discovery.matching import build_explanation
+
+        current = build_explanation(job, profile)
+    except (AttributeError, TypeError, ValueError):
+        return False
+    current_components = current.get("components") if isinstance(current, Mapping) else None
+    current_coverage = (
+        current_components.get("skill_evidence_coverage")
+        if isinstance(current_components, Mapping) else None
+    )
+    return bool(
+        isinstance(current_coverage, Mapping)
+        and current.get("score") is None
+        and current_components.get("detected") == []
+        and current_components.get("requirements") == []
+        and type(current_coverage.get("possible_weight")) in (int, float)
+        and current_coverage.get("possible_weight") == 0
+        and type(current_coverage.get("covered_weight")) in (int, float)
+        and current_coverage.get("covered_weight") == 0
+        and current_coverage.get("percentage", object()) is None
     )
 
 
@@ -313,7 +339,7 @@ def create_matching_explanations_router(store) -> APIRouter:
         if match["profile_version"] != profile["version"]:
             _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
         if match["score"] is None:
-            if _has_confirmed_zero_denominator_coverage(match):
+            if _has_confirmed_zero_denominator_coverage(match, job, profile):
                 return {
                     "profile_id": profile_id,
                     "search_profile_id": search_profile_id,

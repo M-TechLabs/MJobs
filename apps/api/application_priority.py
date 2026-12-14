@@ -564,7 +564,7 @@ def create_application_priority_router(
         if not _number(match_score):
             from apps.api.matching_explanations import _has_confirmed_zero_denominator_coverage
 
-            if not _has_confirmed_zero_denominator_coverage(match):
+            if not _has_confirmed_zero_denominator_coverage(match, job, profile):
                 _error(409, "APPLICATION_PRIORITY_STALE_CONTEXT")
         try:
             reviewed = list_feedback_preferences(store, profile_id)["items"]
