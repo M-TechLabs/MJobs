@@ -1,0 +1,63 @@
+{
+  "requirement_id": "MJ-REQ-140",
+  "github_issue": 141,
+  "status": "PARTIAL",
+  "scope": "The owned Greenhouse and Lever fixture gate refuses injected confidence below the configured threshold and admits equality with one durable synthetic confirmation.",
+  "tested": {
+    "protected_base": "52bc6f7dd8e6a9aa2356e4abee2cfba4fded8dc8",
+    "commit": "2e2f292d378eb2d0de156aa30556fa92d97abd9c",
+    "tree": "14b765e211567c39d30f2c633a7deb346af22053",
+    "donor": "e3240b0a536ce13874ad968a38cf7a606e0abfc4",
+    "source_sha256": {
+      "tests/integration/test_owned_ats_execution.py": "65190E16318729C0935AF6BD3FF8D0BE98EABC2D22DD083EA90A71783F37A664"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Both owned Chromium fixture routes refuse 79 at a threshold of 80 with zero fixture POSTs."
+    },
+    {
+      "status": "PASS",
+      "scope": "An injected value of 80 admits once and the synthetic response receipt matches the durable provider and operation-specific confirmation."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Ordinary production admission does not yet independently derive an evidence-backed adapter confidence value. This fixture uses an injected scalar."
+    }
+  ],
+  "receipt": {
+    "preflight_utc": "2026-12-14T18:21:28.0184436Z",
+    "cleanup_utc": "2026-12-14T18:22:08.4855092Z",
+    "python_selectors": [
+      "tests/integration/test_owned_ats_execution.py::test_native_confidence_threshold_refuses_below_and_admits_equality"
+    ],
+    "counts": {
+      "passing_browser_cases": 2
+    },
+    "junit": {
+      "name": "native-confidence-141-junit.xml",
+      "sha": "0C83449F65CC295563719BE222F7717E360A8A39DF8F5564E4AD9731ECF1FA27",
+      "cases": 2,
+      "tests": 2,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "failed": []
+    },
+    "scoped_non_loopback_attempts": 0,
+    "remaining_owned_runners": 0,
+    "previous_failed_junit_sha256": "8BBD9BB58A194FEA1540D182D1617D7173BDEE003927849E693BA784A809D39E"
+  },
+  "limits": [
+    "Owned synthetic loopback only. No real employer or production submission, deployed behavior, or provider confidence producer verification."
+  ],
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "browser_diagnostic_contract",
+    "reviewed_commit": "2e2f292d378eb2d0de156aa30556fa92d97abd9c",
+    "reviewed_tree": "14b765e211567c39d30f2c633a7deb346af22053",
+    "result": "Scoped GO for exact Greenhouse and Lever threshold and durable fixture receipt."
+  },
+  "recorded_at_utc": "2026-12-14T18:24:40Z"
+}

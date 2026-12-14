@@ -213,6 +213,61 @@ def test_public_mock_run_uses_real_native_adapter_and_server_receipt(native_appl
     assert next(row for row in ambiguous["attempts"] if row["mode"] == "MOCK_SUBMISSION")["native_fixture"] is None
 
 
+def test_native_confidence_threshold_refuses_below_and_admits_equality(native_application):
+    case = native_application
+    from services.applications.mock_adapter import _authorize as authorize_submission
+
+    calls = []
+    decisions = []
+
+    def authorize_at_fixture_boundary(store, application_id, caller_confidence,
+                                      *args, confidence, **kwargs):
+        calls.append(caller_confidence)
+        decision = authorize_submission(
+            store, application_id, confidence, *args, **kwargs)
+        decisions.append(decision)
+        return decision
+
+    # Keep the normal owned native flow and all its profile, questionnaire,
+    # document, source and consent gates; inject only the scalar at the common
+    # final-admission seam so the below/equal policy boundary is observable.
+    with patch("services.applications.mock_adapter._authorize",
+               side_effect=lambda store, application_id, caller_confidence,
+               *args, **kwargs: authorize_at_fixture_boundary(
+                   store, application_id, caller_confidence, *args,
+                   confidence=79, **kwargs)):
+        refused, _ = run_native(case, "native-confidence-below", submit=True)
+
+    assert refused["state"] == "REVIEW_REQUIRED", refused["trace"]
+    assert "POLICY_GATE" in refused["trace"]
+    assert decisions[-1].allowed is False
+    assert decisions[-1].reasons == ("CONFIDENCE_BELOW_THRESHOLD",)
+    assert case["faults"]["posts"] == 0
+    assert calls == [100]
+    assert httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json() == {
+        "status": "not_found"
+    }
+
+    with patch("services.applications.mock_adapter._authorize",
+               side_effect=lambda store, application_id, caller_confidence,
+               *args, **kwargs: authorize_at_fixture_boundary(
+                   store, application_id, caller_confidence, *args,
+                   confidence=80, **kwargs)):
+        admitted, admitted_operation_id = run_native(
+            case, "native-confidence-equality", submit=True)
+
+    assert admitted["state"] == "CONFIRMED", admitted["trace"]
+    assert decisions[-1].allowed is True
+    assert decisions[-1].reasons == ()
+    assert calls == [100, 100]
+    assert case["faults"]["posts"] == 1
+    receipt = httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json()
+    assert receipt == admitted["confirmation"]
+    assert receipt["native_provider"] == case["provider"]
+    assert receipt["request_id"] == admitted_operation_id
+    assert receipt["submission_count"] == 1
+
+
 def save_answers_and_reprepare(case, answers, *, name=None, email=None):
     profile = deepcopy(PROFILE)
     current_profile = case["store"].profile("fixture")

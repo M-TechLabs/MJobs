@@ -1884,9 +1884,10 @@
       "evidence": [
         "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json",
         "docs/evidence/2026-12-14-protected-match-source-review-receipts.json",
-        "docs/evidence/2026-12-14-mj-req-140-final-classification-admission.json"
+        "docs/evidence/2026-12-14-mj-req-140-final-classification-admission.json",
+        "docs/evidence/2026-12-14-mj-req-140-native-confidence-threshold.json"
       ],
-      "note": "The earlier refusal and ordinary producer proofs now have an exact guarded final consumer. Ordinary MOCK requires the current categorical receipt, and native owned execution requires its separately reviewed current packet. Local SQLite and Chromium verification passed. PostgreSQL and broader provider scope remain open.",
+      "note": "The earlier refusal and ordinary producer proofs now have an exact guarded final consumer. Ordinary MOCK requires the current categorical receipt, and native owned execution requires its separately reviewed current packet. Local SQLite and Chromium verification passed. PostgreSQL and broader provider scope remain open.\n\nControlled Greenhouse and Lever gates reject below-threshold input and return an exact durable fixture receipt at equality. The independent production adapter confidence producer remains open.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
