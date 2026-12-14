@@ -1,0 +1,122 @@
+from copy import deepcopy
+import unittest
+from unittest.mock import patch
+
+from services.career_profile.networking_outreach import (
+    NetworkingOutreachError,
+    create_networking_outreach_draft,
+    get_networking_outreach_draft,
+    list_networking_outreach_facts,
+    list_networking_outreach_drafts,
+)
+
+
+class Store:
+    engine = object()
+
+    def profile(self, profile_id):
+        if profile_id != "profile-1":
+            raise LookupError(profile_id)
+        return {"id": profile_id, "version": "profile-v1", "facts": [
+            {"fact_id": "fact-1", "text": "Improved systems uptime by 20%.",
+             "source": "user-reviewed resume", "verified": True,
+             "user_approved": True, "confidence": 95},
+        ]}
+
+
+class Repository:
+    def __init__(self):
+        self.rows = []
+
+    def create_version(self, content):
+        row = {**deepcopy(content), "draft_id": f"draft-{len(self.rows) + 1}",
+               "draft_version": len(self.rows) + 1}
+        self.rows.append(row)
+        return deepcopy(row)
+
+    def list_versions(self, profile_id, job_id):
+        return deepcopy([row for row in self.rows
+                          if row["profile_id"] == profile_id and row["job_id"] == job_id])
+
+    def get_version(self, profile_id, job_id, draft_id):
+        return next((deepcopy(row) for row in self.rows if row["profile_id"] == profile_id
+                     and row["job_id"] == job_id and row["draft_id"] == draft_id), None)
+
+
+class NetworkingOutreachTests(unittest.TestCase):
+    def setUp(self):
+        self.store = Store()
+        self.repository = Repository()
+        self.job = {
+            "canonical_job_id": "job-1", "title": "Platform Engineer",
+            "company_name": "Example Co", "company_id": "company-1",
+            "description_text": "", "responsibilities": ["Improve service reliability"],
+            "required_qualifications": [], "preferred_qualifications": [], "skills": [],
+        }
+
+    def create(self, fact_ids=("fact-1",)):
+        with patch("services.career_profile.networking_outreach._job", return_value=self.job):
+            return create_networking_outreach_draft(
+                self.store, self.repository, "profile-1", "job-1", list(fact_ids))
+
+    def test_creates_grounded_draft_only_content_with_generic_contact_roles(self):
+        draft = self.create()
+        self.assertTrue(draft["draft_only"])
+        self.assertFalse(draft["sent"])
+        self.assertIn("Improved systems uptime by 20%", draft["body"])
+        self.assertIn("Improve service reliability", draft["body"])
+        self.assertEqual(draft["contact_role_suggestions"], [
+            "Recruiter", "Talent acquisition partner", "Hiring manager"])
+        self.assertIn("career_fact:fact-1", draft["source_refs"])
+        self.assertTrue(any(value.startswith("canonical_job:job-1:") for value in draft["source_refs"]))
+
+    def test_scrubs_email_phone_url_and_handles_from_verified_source_text(self):
+        profile = self.store.profile("profile-1")
+        profile["facts"][0]["text"] = "Improved uptime; reach me at alice@example.test or 555-555-1212 https://secret.example/contact @alice"
+        with patch.object(self.store, "profile", return_value=profile), patch(
+                "services.career_profile.networking_outreach._job", return_value=self.job):
+            draft = create_networking_outreach_draft(
+                self.store, self.repository, "profile-1", "job-1", ["fact-1"])
+        for unsafe in ("alice@example.test", "555-555-1212", "secret.example", "@alice"):
+            self.assertNotIn(unsafe, draft["body"])
+        self.assertIn("[redacted]", draft["body"])
+
+    def test_rejects_unverified_unapproved_missing_and_empty_evidence(self):
+        profile = self.store.profile("profile-1")
+        profile["facts"][0]["verified"] = False
+        with patch.object(self.store, "profile", return_value=profile), patch(
+                "services.career_profile.networking_outreach._job", return_value=self.job):
+            with self.assertRaisesRegex(NetworkingOutreachError, "verified"):
+                create_networking_outreach_draft(self.store, self.repository, "profile-1", "job-1", ["fact-1"])
+        with self.assertRaises(NetworkingOutreachError):
+            self.create(())
+        with self.assertRaises(NetworkingOutreachError):
+            self.create(("missing",))
+
+    def test_creates_immutable_versions_and_reads_back_exact_scope(self):
+        first = self.create()
+        second = self.create()
+        self.assertEqual((first["draft_version"], second["draft_version"]), (1, 2))
+        self.assertEqual([row["draft_id"] for row in list_networking_outreach_drafts(
+            self.repository, "profile-1", "job-1")], ["draft-1", "draft-2"])
+        self.assertEqual(get_networking_outreach_draft(
+            self.repository, "profile-1", "job-1", first["draft_id"]), first)
+        self.assertIsNone(get_networking_outreach_draft(
+            self.repository, "profile-2", "job-1", first["draft_id"]))
+        self.assertEqual(first["body"], self.repository.rows[0]["body"])
+
+    def test_eligible_fact_list_omits_unapproved_and_duplicate_facts(self):
+        profile = self.store.profile("profile-1")
+        profile["facts"].extend([
+            {"fact_id": "not-approved", "text": "draft", "source": "resume",
+             "verified": True, "user_approved": False, "confidence": 99},
+            {"fact_id": "fact-1", "text": "duplicate", "source": "resume",
+             "verified": True, "user_approved": True, "confidence": 99},
+        ])
+        with patch.object(self.store, "profile", return_value=profile):
+            result = list_networking_outreach_facts(self.store, "profile-1")
+        self.assertEqual(result["facts"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

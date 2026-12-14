@@ -1,0 +1,111 @@
+import React from 'react';
+import {withRequestDeadline} from './api';
+import {NetworkingOutreach, networkingDraftPath, validDraft, type NetworkingFactOption, type NetworkingOutreachDraft} from './networking-outreach';
+
+type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+function eligibleFacts(value: unknown, profileId: string): NetworkingFactOption[] {
+  if (!value || typeof value !== 'object' || (value as {profile_id?: unknown}).profile_id !== profileId
+      || !Array.isArray((value as {facts?: unknown}).facts)) throw new Error('Invalid verified fact response.');
+  const rows = (value as {facts: unknown[]}).facts;
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    if (row && typeof row === 'object' && typeof (row as Record<string, unknown>).fact_id === 'string') {
+      const id = (row as Record<string, unknown>).fact_id as string;
+      counts.set(id, (counts.get(id) || 0) + 1);
+    }
+  }
+  return rows.flatMap(row => {
+    if (!row || typeof row !== 'object') return [];
+    const fact = row as Record<string, unknown>;
+    const id = fact.fact_id;
+    if (typeof id !== 'string' || !id.trim() || counts.get(id) !== 1 || typeof fact.text !== 'string' || !fact.text.trim()
+        || typeof fact.source !== 'string' || !fact.source.trim()) return [];
+    return [{fact_id: id, text: fact.text, source: fact.source}];
+  });
+}
+
+export function NetworkingOutreachConnected({profileId, jobId, jobTitle, companyName, fetcher = fetch}: {
+  profileId: string; jobId: string; jobTitle: string; companyName: string; fetcher?: Fetcher;
+}) {
+  const [state, setState] = React.useState<{scope: string; facts: NetworkingFactOption[]; drafts: NetworkingOutreachDraft[]; active: NetworkingOutreachDraft | null; busy: boolean; error: string}>({
+    scope: '', facts: [], drafts: [], active: null, busy: true, error: '',
+  });
+  const scope = `${profileId}\0${jobId}`;
+  const facts = state.scope === scope ? state.facts : [];
+  const drafts = state.scope === scope ? state.drafts : [];
+  const active = state.scope === scope ? state.active : null;
+  const error = state.scope === scope ? state.error : '';
+  const busy = state.scope !== scope || state.busy;
+
+  React.useEffect(() => {
+    const controller = new AbortController();
+    let current = true;
+    const path = networkingDraftPath(profileId, jobId);
+    void withRequestDeadline(async request => {
+      const [profileResponse, historyResponse] = await Promise.all([
+        request(`/profiles/${encodeURIComponent(profileId)}/networking-outreach-facts`), request(path),
+      ]);
+      const [profile, history] = await Promise.all([profileResponse.json(), historyResponse.json()]);
+      if (!profileResponse.ok || !historyResponse.ok) throw new Error('Networking drafts could not be loaded.');
+      if (!profile || profile.profile_id !== profileId || !Array.isArray(profile.facts)) throw new Error('Invalid verified fact response.');
+      if (!history || history.profile_id !== profileId || history.job_id !== jobId || !Array.isArray(history.drafts)) throw new Error('Invalid networking draft history.');
+      const rows = history.drafts.filter((row: unknown) => validDraft(row, profileId, jobId));
+      return {facts: eligibleFacts(profile, profileId), drafts: rows};
+    }, fetcher, {signal: controller.signal}).then(value => {
+      if (current) setState({scope, ...value, active: value.drafts.at(-1) || null, busy: false, error: ''});
+    }).catch(failure => {
+      if (current) setState({scope, facts: [], drafts: [], active: null, busy: false, error: failure instanceof Error ? failure.message : 'Request failed.'});
+    });
+    return () => { current = false; controller.abort(); };
+  }, [fetcher, jobId, profileId, scope]);
+
+  async function create(factIds: string[]) {
+    setState(previous => ({...previous, scope, busy: true, error: ''}));
+    try {
+      await withRequestDeadline(async request => {
+        const path = networkingDraftPath(profileId, jobId);
+        const response = await request(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({selected_fact_ids: factIds})});
+        const created = await response.json();
+        if (!response.ok || !validDraft(created, profileId, jobId)) throw new Error('Networking draft creation failed.');
+        const exact = await request(`${path}/${encodeURIComponent(created.draft_id)}`);
+        const saved = await exact.json();
+        if (!exact.ok || !validDraft(saved, profileId, jobId) || saved.draft_id !== created.draft_id
+            || saved.draft_version !== created.draft_version || saved.body !== created.body) throw new Error('Saved networking draft did not match its readback.');
+        const historyResponse = await request(path);
+        const history = await historyResponse.json();
+        if (!historyResponse.ok || history.profile_id !== profileId || history.job_id !== jobId || !Array.isArray(history.drafts)
+            || !history.drafts.some((row: unknown) => validDraft(row, profileId, jobId) && row.draft_id === saved.draft_id)) throw new Error('Saved networking draft was missing from version history.');
+        setState(previous => ({...previous, scope, drafts: history.drafts.filter((row: unknown) => validDraft(row, profileId, jobId)), active: saved, busy: false, error: ''}));
+      }, fetcher);
+    } catch (failure) {
+      setState(previous => ({...previous, scope, busy: false, error: failure instanceof Error ? failure.message : 'Request failed.'}));
+    }
+  }
+
+  async function open(draft: NetworkingOutreachDraft) {
+    const path = `${networkingDraftPath(profileId, jobId)}/${encodeURIComponent(draft.draft_id)}`;
+    try {
+      await withRequestDeadline(async request => {
+        const response = await request(path);
+        const saved = await response.json();
+        if (!response.ok || !validDraft(saved, profileId, jobId) || saved.draft_id !== draft.draft_id) throw new Error('Saved networking draft could not be read.');
+        setState(previous => ({...previous, scope, active: saved, error: ''}));
+      }, fetcher);
+    } catch (failure) { setState(previous => ({...previous, scope, error: failure instanceof Error ? failure.message : 'Readback failed.'})); }
+  }
+
+  return <>
+    <NetworkingOutreach profileId={profileId} jobId={jobId} jobTitle={jobTitle} companyName={companyName}
+      facts={facts} drafts={drafts} busy={busy} error={error} onCreate={ids => void create(ids)} onOpen={row => void open(row)} />
+    {active && <article aria-label={`Networking draft version ${active.draft_version}`}>
+      <h3>Draft only · Version {active.draft_version}</h3>
+      <p><strong>{active.subject}</strong></p>
+      <pre>{active.body}</pre>
+      <p>Suggested generic roles: {active.contact_role_suggestions.join(', ')}</p>
+      <p>Grounded sources: {active.source_refs.join(', ')}</p>
+      <p>No message was sent.</p>
+    </article>}
+  </>;
+}
+
+export {eligibleFacts};

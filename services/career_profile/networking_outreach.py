@@ -1,0 +1,187 @@
+"""Draft-only, deterministic networking outreach grounded in approved facts."""
+from __future__ import annotations
+
+import re
+
+from sqlalchemy import select
+from sqlalchemy.exc import NoResultFound
+
+from packages.persistence import models as m
+from packages.persistence.store import identity, now
+from services.career_profile.story_bank import _fact_eligible
+from services.normalization.jobs import canonical_job_view
+
+
+MAX_SELECTED_FACTS = 20
+MAX_DRAFT_CHARS = 1600
+_EMAIL_OR_HANDLE = re.compile(r"[^\s<>]+")
+_URL = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>]+|\b(?:[A-Z0-9-]+\.)+[A-Z]{2,}(?:/[^\s<>]*)?")
+_PHONE = re.compile(r"(?<!\w)(?:\+?\d[\d().\s-]{5,}\d)(?!\w)")
+_ROLES = ("Recruiter", "Talent acquisition partner", "Hiring manager")
+
+
+class NetworkingOutreachError(ValueError):
+    def __init__(self, code: str, status_code: int, message: str):
+        super().__init__(message)
+        self.code = code
+        self.status_code = status_code
+
+
+def _fail(code: str, message: str, status_code: int = 422):
+    raise NetworkingOutreachError(code, status_code, message)
+
+
+def _scrub(text: str) -> str:
+    text = _EMAIL_OR_HANDLE.sub(lambda m: "[redacted]" if "@" in m.group(0) else m.group(0), text)
+    text = _URL.sub("[redacted]", text)
+    text = _PHONE.sub(lambda m: "[redacted]" if sum(c.isdigit() for c in m.group(0)) >= 7 else m.group(0), text)
+    return " ".join(text.split())
+
+
+def _job(store, job_id: str) -> dict:
+    with store.engine.connect() as connection:
+        row = connection.execute(
+            select(m.jobs, m.companies.c.name.label("company"))
+            .join(m.companies, m.jobs.c.company_id == m.companies.c.id)
+            .where(m.jobs.c.id == job_id)
+        ).mappings().one_or_none()
+    if row is None:
+        _fail("JOB_NOT_FOUND", "Job was not found", 404)
+    return canonical_job_view(dict(row))
+
+
+def _job_fingerprint(job: dict) -> str:
+    projection = {key: job.get(key) for key in (
+        "canonical_job_id", "title", "company_id", "company_name", "description_text",
+        "responsibilities", "required_qualifications", "preferred_qualifications", "skills",
+    )}
+    return identity("networking-outreach-job-v1", projection)
+
+
+def _current_facts(profile: dict, selected_fact_ids: list[str]) -> list[dict]:
+    facts = profile.get("facts", [])
+    index: dict[str, list[dict]] = {}
+    for fact in facts if isinstance(facts, list) else []:
+        if isinstance(fact, dict):
+            fact_id = fact.get("fact_id", fact.get("id"))
+            if isinstance(fact_id, str):
+                index.setdefault(fact_id, []).append(fact)
+    selected = []
+    for fact_id in selected_fact_ids:
+        matches = index.get(fact_id, [])
+        if len(matches) != 1:
+            _fail("FACT_NOT_FOUND", "A selected career fact is unavailable")
+        fact = matches[0]
+        if not _fact_eligible(fact):
+            _fail("FACT_NOT_APPROVED", "Every selected fact must be verified, approved, and supported")
+        selected.append(fact)
+    return selected
+
+
+def list_networking_outreach_facts(store, profile_id: str) -> dict:
+    """Return only unique verified facts eligible for explicit user selection."""
+    if not isinstance(profile_id, str) or not profile_id.strip() or len(profile_id) > 128:
+        _fail("INVALID_PROFILE", "A valid profile ID is required")
+    try:
+        profile = store.profile(profile_id)
+    except (NoResultFound, KeyError, LookupError, TypeError, ValueError):
+        _fail("PROFILE_NOT_FOUND", "Career profile was not found", 404)
+    index: dict[str, list[dict]] = {}
+    for fact in profile.get("facts", []) if isinstance(profile.get("facts"), list) else []:
+        if isinstance(fact, dict):
+            fact_id = fact.get("fact_id", fact.get("id"))
+            if isinstance(fact_id, str):
+                index.setdefault(fact_id, []).append(fact)
+    eligible = [rows[0] for rows in index.values() if len(rows) == 1 and _fact_eligible(rows[0])]
+    return {"schema_version": 1, "profile_id": profile_id, "profile_version": profile["version"],
+            "facts": [{"fact_id": fact.get("fact_id", fact.get("id")),
+                       "text": fact["text"], "source": fact["source"]} for fact in eligible]}
+
+
+def _job_evidence(job: dict) -> list[str]:
+    values = []
+    for key in ("responsibilities", "required_qualifications", "preferred_qualifications", "skills"):
+        raw = job.get(key)
+        if isinstance(raw, str):
+            raw = [raw]
+        if isinstance(raw, list):
+            for value in raw:
+                if isinstance(value, str) and value.strip() and value.strip() not in values:
+                    values.append(value.strip())
+                if len(values) >= 5:
+                    return values
+    if not values:
+        description = job.get("description_text") or ""
+        values = [line.strip(" \t-*:") for line in description.splitlines()
+                  if line.strip() and len(line.strip()) <= 180][:5]
+    return values
+
+
+def create_networking_outreach_draft(store, repository, profile_id: str, job_id: str,
+                                     selected_fact_ids: list[str]) -> dict:
+    """Create one immutable, locally persisted draft version; never sends it."""
+    if not isinstance(profile_id, str) or not profile_id.strip() or len(profile_id) > 128:
+        _fail("INVALID_PROFILE", "A valid profile ID is required")
+    if not isinstance(job_id, str) or not job_id.strip() or len(job_id) > 128:
+        _fail("INVALID_JOB", "A valid job ID is required")
+    if (not isinstance(selected_fact_ids, list) or not selected_fact_ids
+            or len(selected_fact_ids) > MAX_SELECTED_FACTS
+            or any(not isinstance(value, str) or not value.strip() or len(value) > 128
+                   for value in selected_fact_ids)
+            or len(set(selected_fact_ids)) != len(selected_fact_ids)):
+        _fail("INVALID_FACT_SELECTION", "Select one to twenty unique career facts")
+    try:
+        profile = store.profile(profile_id)
+    except (NoResultFound, KeyError, LookupError, TypeError, ValueError):
+        _fail("PROFILE_NOT_FOUND", "Career profile was not found", 404)
+    facts = _current_facts(profile, selected_fact_ids)
+    job = _job(store, job_id)
+    title = job.get("title")
+    company = job.get("company_name")
+    if not isinstance(title, str) or not title.strip() or not isinstance(company, str) or not company.strip():
+        _fail("JOB_EVIDENCE_UNAVAILABLE", "Selected job must include a title and company", 409)
+    fact_lines = [_scrub(fact["text"])[:280] for fact in facts]
+    evidence = [_scrub(item)[:180] for item in _job_evidence(job)]
+    body_lines = [
+        "Hello,",
+        "",
+        f"I’m interested in the {_scrub(title)} role at {_scrub(company)}.",
+        "My verified experience includes:",
+        *[f"• {line}" for line in fact_lines],
+    ]
+    if evidence:
+        body_lines.extend(["", f"I noticed the role mentions: {evidence[0]}."])
+    body_lines.extend([
+        "", "Would you be open to connecting me with a " + _ROLES[0]
+        + ", " + _ROLES[1] + ", or " + _ROLES[2] + " to discuss the role?",
+        "", "Thank you.",
+    ])
+    body = _scrub("\n".join(body_lines))[:MAX_DRAFT_CHARS]
+    refs = [f"career_fact:{fact.get('fact_id', fact.get('id'))}" for fact in facts]
+    job_ref = f"canonical_job:{job.get('canonical_job_id')}:{_job_fingerprint(job)}"
+    content = {
+        "schema_version": 1,
+        "profile_id": profile_id,
+        "profile_version": profile["version"],
+        "job_id": job_id,
+        "job_fingerprint": _job_fingerprint(job),
+        "selected_fact_ids": list(selected_fact_ids),
+        "source_refs": [job_ref, *refs],
+        "contact_role_suggestions": list(_ROLES),
+        "subject": _scrub(f"Interest in {_scrub(title)} at {_scrub(company)}")[:160],
+        "body": body,
+        "draft_only": True,
+        "sent": False,
+        "created_at": now(),
+    }
+    if len(body) > MAX_DRAFT_CHARS:
+        _fail("DRAFT_TOO_LONG", "Draft exceeded the supported size")
+    return repository.create_version(content)
+
+
+def list_networking_outreach_drafts(repository, profile_id: str, job_id: str) -> list[dict]:
+    return repository.list_versions(profile_id, job_id)
+
+
+def get_networking_outreach_draft(repository, profile_id: str, job_id: str, draft_id: str):
+    return repository.get_version(profile_id, job_id, draft_id)
