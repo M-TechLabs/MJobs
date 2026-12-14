@@ -1,4 +1,5 @@
 """Prepared resumes persist the local JD audit with their fact provenance."""
+from copy import deepcopy
 import hashlib
 from io import BytesIO
 import unittest
@@ -14,6 +15,7 @@ from packages.persistence import models as m
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.documents.history import application_documents
+from services.documents.quality_audit import audit_saved_resume
 from services.documents.tailor import target_fingerprint
 from tests.integration import test_document_provenance as fixtures
 from tests.integration.test_spine import PROFILE
@@ -154,6 +156,123 @@ class JDQualityAuditIntegrationTests(unittest.TestCase):
         self.assertEqual(resume_receipt['fact_ids'], resume['fact_ids'])
         self.assertEqual(resume_receipt['sha256'], resume['sha256'])
         self.assertEqual(resume_receipt['jd_quality_audit'], audit)
+
+    def test_explicit_selection_and_reviewed_rewrite_disable_regeneration(self):
+        profile = dict(PROFILE, facts=[
+            dict(PROFILE['facts'][0]),
+            dict(PROFILE['facts'][1], id='sql-experience', kind='experience',
+                 text='Built query automation for nightly reports.'),
+        ])
+        self.store.save_profile(profile)
+        with fixture_server() as origin:
+            discover(self.store, origin, 'fixture')
+            job = self.store.jobs()[0]
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.jobs).where(m.jobs.c.id == job['id']).values(
+                    skills=['Python', 'query']))
+
+            explicit_app = prepare(
+                self.store, job['id'], 'fixture', self.root,
+                tailor_resume=True, tailor_fact_ids=['python'])
+            explicit_resume = next(row for row in application_documents(
+                self.store, explicit_app, self.root) if row['kind'] == 'resume')
+            explicit_audit = explicit_resume['generation_context']['jd_quality_audit']
+            self.assertEqual(explicit_audit['regeneration_count'], 0)
+            self.assertEqual(explicit_audit['added_fact_ids'], [])
+            self.assertEqual(explicit_audit['before']['supported_gaps'], [
+                {'term': 'query', 'fact_ids': ['sql-experience']},
+            ])
+            self.assertEqual(explicit_audit['after'], explicit_audit['before'])
+
+            rewritten_app = prepare(
+                self.store, job['id'], 'fixture', self.root,
+                tailor_resume=True,
+                tailor_fact_ids=['python', 'sql-experience'],
+                tailor_fact_rewrites=[{
+                    'fact_id': 'sql-experience',
+                    'text': 'Built automated nightly reports.',
+                    'reviewed': True,
+                }])
+            rewritten_resume = next(row for row in application_documents(
+                self.store, rewritten_app, self.root) if row['kind'] == 'resume')
+            rewritten_audit = rewritten_resume['generation_context']['jd_quality_audit']
+            self.assertEqual(rewritten_audit['regeneration_count'], 0)
+            self.assertEqual(rewritten_audit['added_fact_ids'], [])
+            self.assertEqual(rewritten_audit['after']['keyword_mentions'], [
+                {'term': 'Python', 'fact_ids': ['python']},
+            ])
+            self.assertEqual(rewritten_audit['after']['source_supported_unmentioned'], [
+                {'term': 'query', 'fact_ids': ['sql-experience']},
+            ])
+
+    def test_saved_resume_audit_rejects_unsupported_claims_and_mismatched_jd_audit(self):
+        with fixture_server() as origin:
+            discover(self.store, origin, 'fixture')
+            job = self.store.jobs()[0]
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.jobs).where(m.jobs.c.id == job['id']).values(
+                    skills=['Python', 'NET']))
+            application_id = prepare(
+                self.store, job['id'], 'fixture', self.root, tailor_resume=True)
+
+        resume = next(row for row in application_documents(
+            self.store, application_id, self.root) if row['kind'] == 'resume')
+
+        dot_net = audit_saved_resume(resume, 'Python and .NET.', validation_state='VALIDATED')
+        self.assertEqual(dot_net['status'], 'AVAILABLE')
+        self.assertEqual(dot_net['present_terms'], ['Python'])
+        self.assertEqual(dot_net['missing_terms'], ['NET'])
+
+        bad_claim = deepcopy(resume)
+        bad_claim['generation_context']['claim_validation']['claims'][0]['decision'] = 'UNATTESTED'
+        claim_result = audit_saved_resume(bad_claim, resume['preview_text'], validation_state='VALIDATED')
+        self.assertEqual(claim_result['status'], 'UNAVAILABLE')
+        self.assertEqual(claim_result['reason'], 'DOCUMENT_NOT_VALIDATED')
+        self.assertEqual(claim_result['factual_validation'], 'NOT_VALIDATED')
+
+        for bad_value in ({'nested': 'object'}, ['array'], 1, True, None):
+            with self.subTest(bad_claim_value=repr(bad_value)):
+                bad_strategy = deepcopy(resume)
+                bad_strategy['generation_context']['claim_validation']['strategy'] = bad_value
+                strategy_result = audit_saved_resume(
+                    bad_strategy, resume['preview_text'], validation_state='VALIDATED')
+                self.assertEqual(strategy_result['status'], 'UNAVAILABLE')
+                self.assertEqual(strategy_result['reason'], 'DOCUMENT_NOT_VALIDATED')
+                self.assertEqual(strategy_result['factual_validation'], 'NOT_VALIDATED')
+
+                bad_decision = deepcopy(resume)
+                bad_decision['generation_context']['claim_validation']['claims'][0]['decision'] = bad_value
+                decision_result = audit_saved_resume(
+                    bad_decision, resume['preview_text'], validation_state='VALIDATED')
+                self.assertEqual(decision_result['status'], 'UNAVAILABLE')
+                self.assertEqual(decision_result['reason'], 'DOCUMENT_NOT_VALIDATED')
+                self.assertEqual(decision_result['factual_validation'], 'NOT_VALIDATED')
+
+        bad_jd_status = deepcopy(resume)
+        bad_jd_status['generation_context']['jd_quality_audit']['factual_validation'] = 'FAIL'
+        jd_status_result = audit_saved_resume(bad_jd_status, resume['preview_text'], validation_state='VALIDATED')
+        self.assertEqual(jd_status_result['status'], 'UNAVAILABLE')
+        self.assertEqual(jd_status_result['reason'], 'DOCUMENT_NOT_VALIDATED')
+        self.assertEqual(jd_status_result['factual_validation'], 'NOT_VALIDATED')
+
+        bad_jd_version = deepcopy(resume)
+        bad_jd_version['generation_context']['jd_quality_audit']['document_version'] = True
+        jd_version_result = audit_saved_resume(
+            bad_jd_version, resume['preview_text'], validation_state='VALIDATED')
+        self.assertEqual(jd_version_result['status'], 'UNAVAILABLE')
+        self.assertEqual(jd_version_result['reason'], 'TARGET_SNAPSHOT_INVALID')
+
+        bad_jd_binding = deepcopy(resume)
+        bad_jd_binding['generation_context']['jd_quality_audit']['document_id'] = 'other-doc'
+        jd_binding_result = audit_saved_resume(bad_jd_binding, resume['preview_text'], validation_state='VALIDATED')
+        self.assertEqual(jd_binding_result['status'], 'UNAVAILABLE')
+        self.assertEqual(jd_binding_result['reason'], 'TARGET_SNAPSHOT_INVALID')
+
+        bad_resp_flag = deepcopy(resume)
+        bad_resp_flag['responsibility_context_valid'] = None
+        resp_result = audit_saved_resume(bad_resp_flag, resume['preview_text'], validation_state='VALIDATED')
+        self.assertEqual(resp_result['status'], 'UNAVAILABLE')
+        self.assertEqual(resp_result['reason'], 'TARGET_SNAPSHOT_INVALID')
 
 
 if __name__ == '__main__':
