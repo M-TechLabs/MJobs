@@ -206,6 +206,160 @@ class ProfileProjectionPrivacyTests(unittest.TestCase):
             self.FIXTURE_EMAIL, self.OTHER_EMAIL,
         )
 
+    def test_fact_rejections_and_role_lens_omit_contact_resume_and_history_values(self):
+        fixture_phone = "+1-555-010-9911"
+        fixture_address = "742 Synthetic Terrace"
+        fixture_linkedin = "https://linkedin.example.test/in/fixture-private"
+        fixture_resume_name = "fixture-private-resume-2026.pdf"
+        fixture_resume_label = "FIXTURE_PRIVATE_RESUME_LABEL"
+        fixture_history_approved = "FIXTURE_APPROVED_EMPLOYMENT_HISTORY_MARKER"
+        fixture_history_pending = "FIXTURE_PENDING_EMPLOYMENT_HISTORY_MARKER"
+        fixture_history_rejected = "FIXTURE_REJECTED_EMPLOYMENT_HISTORY_MARKER"
+        other_phone = "+1-555-010-8822"
+        other_history_rejected = "OTHER_REJECTED_EMPLOYMENT_HISTORY_MARKER"
+
+        self.store.save_profile({
+            **PROFILE,
+            "id": "history-fixture",
+            "name": self.FIXTURE_NAME,
+            "email": self.FIXTURE_EMAIL,
+            "contact": {
+                "first_name": "Fixture",
+                "last_name": "PrivateOwner",
+                "phones": [fixture_phone],
+                "address_line1": fixture_address,
+                "city": "Synthetictown",
+                "state": "TX",
+                "postal_code": "75001",
+                "country": "US",
+                "linkedin": fixture_linkedin,
+            },
+            "answers": [{
+                "id": "history-fixture-answer", "text": self.FIXTURE_ANSWER,
+                "source": "synthetic-projection-test", "verified": True,
+                "user_approved": True, "confidence": 100,
+            }],
+            "facts": [
+                {
+                    **self.fact("history-approved", fixture_history_approved, "experience"),
+                    "source": fixture_resume_name,
+                },
+                {
+                    **self.fact(
+                        "history-pending", fixture_history_pending, "experience",
+                        verified=False, user_approved=False,
+                    ),
+                    "source": fixture_resume_name,
+                },
+                {
+                    **self.fact(
+                        "history-rejected", fixture_history_rejected, "experience",
+                        verified=False, user_approved=False,
+                    ),
+                    "source": fixture_resume_name,
+                },
+            ],
+        })
+        self.store.save_profile({
+            **PROFILE,
+            "id": "history-other",
+            "name": self.OTHER_NAME,
+            "email": self.OTHER_EMAIL,
+            "contact": {"phones": [other_phone]},
+            "answers": [{
+                "id": "history-other-answer", "text": self.OTHER_ANSWER,
+                "source": "synthetic-projection-test", "verified": True,
+                "user_approved": True, "confidence": 100,
+            }],
+            "facts": [
+                self.fact(
+                    "other-history-rejected", other_history_rejected, "experience",
+                    verified=False, user_approved=False,
+                ),
+            ],
+        })
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.uploaded_resumes, {
+                "id": "fixture-resume-upload",
+                "profile_id": "history-fixture",
+                "filename": fixture_resume_name,
+                "format": "pdf",
+                "media_type": "application/pdf",
+                "size_bytes": 128,
+                "sha256": "a" * 64,
+                "status": "UPLOADED",
+                "created_at": "2026-10-14T00:00:00Z",
+            })
+            upsert(connection, m.resume_revisions, {
+                "id": "fixture-resume-rev-1",
+                "profile_id": "history-fixture",
+                "upload_id": "fixture-resume-upload",
+                "series_id": "fixture-resume-series",
+                "label": fixture_resume_label,
+                "version": 1,
+                "created_at": "2026-10-14T00:00:00Z",
+                "document_kind": "BASE_RESUME",
+            })
+
+        before_profile = self.store.profile("history-fixture")
+        initial_rejections = self.client.get("/profiles/history-fixture/fact-rejections")
+        self.assertEqual(initial_rejections.status_code, 200, initial_rejections.text)
+        pending_row = next(
+            row for row in initial_rejections.json()["facts"]
+            if row["fact_id"] == "history-rejected"
+        )
+        reject_response = self.client.post(
+            "/profiles/history-fixture/facts/history-rejected/reject",
+            json={
+                "decision": "REJECT",
+                "confirmed": True,
+                "expected_profile_version": initial_rejections.json()["profile_version"],
+                "fact_sha256": pending_row["fact_sha256"],
+            },
+        )
+        self.assertEqual(reject_response.status_code, 200, reject_response.text)
+
+        fixture_rejections = self.client.get("/profiles/history-fixture/fact-rejections")
+        self.assertEqual(fixture_rejections.status_code, 200, fixture_rejections.text)
+        body = fixture_rejections.json()
+        self.assertEqual(body["profile_id"], "history-fixture")
+        self.assertEqual(
+            [(row["fact_id"], row["review_status"]) for row in body["facts"]],
+            [
+                ("history-approved", "APPROVED"),
+                ("history-pending", "PENDING"),
+                ("history-rejected", "REJECTED"),
+            ],
+        )
+        for row in body["facts"]:
+            self.assertEqual(
+                set(row),
+                {"fact_id", "fact_sha256", "review_status", "decision_id", "reviewed_at"},
+            )
+            self.assertRegex(row["fact_sha256"], r"^[0-9a-f]{64}$")
+
+        role_lens = self.selection("history-fixture")
+        self.assertEqual(role_lens.status_code, 200, role_lens.text)
+        self.assertEqual(role_lens.json()["selection"]["fact_ids"], ["history-approved"])
+
+        missing_rejections = self.client.get("/profiles/missing/fact-rejections")
+        self.assertEqual(missing_rejections.status_code, 404)
+        self.assertEqual(missing_rejections.json(), {
+            "detail": {"code": "FACT_REJECTION_PROFILE_NOT_FOUND"},
+        })
+
+        private_markers = (
+            self.FIXTURE_NAME, self.FIXTURE_EMAIL, self.FIXTURE_ANSWER,
+            fixture_phone, fixture_address, "Synthetictown", fixture_linkedin,
+            fixture_resume_name, fixture_resume_label,
+            fixture_history_approved, fixture_history_pending, fixture_history_rejected,
+            self.OTHER_NAME, self.OTHER_EMAIL, self.OTHER_ANSWER,
+            other_phone, other_history_rejected, "other-history-rejected",
+        )
+        for response in (reject_response, fixture_rejections, role_lens, missing_rejections):
+            self.assert_private(response, *private_markers)
+        self.assertEqual(self.store.profile("history-fixture"), before_profile)
+
 
 if __name__ == "__main__":
     unittest.main()
