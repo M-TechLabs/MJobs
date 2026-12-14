@@ -91,7 +91,8 @@ class CompanySourceBrowserTests(unittest.TestCase):
                         'Source Priority': 'NORMAL',
                         'Status': 'COMPANY_SOURCE_REVIEW_REQUIRED',
                         'Jobs Found': '2',
-                        'Relevant Jobs': '2',
+                        # This feed fixture does not create profile match rows.
+                        'Relevant Jobs': '0',
                         'Last Checked': 'Not yet',
                         'Next Check': 'Not scheduled',
                     }
