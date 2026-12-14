@@ -35,6 +35,7 @@ x-runtime: &runtime
     MJOBS_APPLICATION_AUTOMATION_CONCURRENCY: ${MJOBS_APPLICATION_AUTOMATION_CONCURRENCY:-1}
     MJOBS_TRANSIENT_RETENTION_CONFIG: ${MJOBS_TRANSIENT_RETENTION_CONFIG:-}
     MJOBS_TRANSIENT_RETENTION_INTERVAL_SECONDS: ${MJOBS_TRANSIENT_RETENTION_INTERVAL_SECONDS:-86400}
+    MJOBS_DOCUMENT_WORKER_QUIET_HOURS: ${MJOBS_DOCUMENT_WORKER_QUIET_HOURS:-}
   volumes:
     - documents:/data/documents
     - runtime-database:/run/mjobs-database:ro
@@ -148,9 +149,6 @@ services:
       timeout: 15s
       retries: 6
       start_period: 90s
-    environment:
-      <<: *environment
-      MJOBS_DOCUMENT_WORKER_QUIET_HOURS: ${MJOBS_DOCUMENT_WORKER_QUIET_HOURS:-}
     depends_on:
       migrate: {condition: service_completed_successfully}
   source-worker:
@@ -230,7 +228,6 @@ services:
       <<: *environment
       MJOBS_WORKER_QUEUE: mjobs-document
       MJOBS_BROWSER_DEBUG_CAPTURE: ${MJOBS_BROWSER_DEBUG_CAPTURE:-0}
-      MJOBS_DOCUMENT_WORKER_QUIET_HOURS: ${MJOBS_DOCUMENT_WORKER_QUIET_HOURS:-}
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
