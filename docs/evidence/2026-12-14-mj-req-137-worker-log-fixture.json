@@ -1,0 +1,60 @@
+{
+  "requirement_id": "MJ-REQ-137",
+  "github_issue": 138,
+  "status": "PARTIAL",
+  "scope": "Validate that failed log enrichment cannot alter a normal admitted synthetic APPLY_MOCK operation after durable completion.",
+  "tested": {
+    "protected_base": "4ccb6c8636c30519f62758c135a40183dc0ccd02",
+    "commit": "8e2f371cb6b8197741f8fc0db0a2d3f2d5fd843d",
+    "tree": "187ea9baac1082644efde098d41a4957760dd07d",
+    "source_sha256": {
+      "tests/integration/test_worker_lifecycle.py": "62B6ACD3E045E7F1FE5921540E5D760649B910CD1A7521F441386465A4CCF68D"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Prepared application is admitted with its exact ID. Failed log enrichment preserves durable COMPLETED and omits diagnostic and application data."
+    }
+  ],
+  "receipt": {
+    "start_utc": "2026-12-14T16:43:53.8721092Z",
+    "finish_utc": "2026-12-14T16:44:04.9239118Z",
+    "cleanup_utc": "2026-12-14T16:44:20.2049273Z",
+    "remaining_owned_runners": 0,
+    "scoped_parent_non_loopback_attempts": 0,
+    "results": [
+      {
+        "name": "python-junit.xml",
+        "sha": "DFB15AA76E76707D7A405F23EFD751404F00DB904CBB2F100D81D7D26A13B864",
+        "cases": 3,
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    ],
+    "python_selectors": [
+      "tests/integration/test_worker_lifecycle.py::WorkerLifecycleTests::test_apply_mock_context_lookup_failure_does_not_change_outcome_or_log_diagnostics",
+      "tests/integration/test_worker_lifecycle.py::WorkerLifecycleTests::test_apply_mock_logs_persisted_ats_provider_after_terminal_persistence",
+      "tests/integration/test_worker_lifecycle.py::WorkerLifecycleTests::test_company_source_refresh_context_lookup_failure_preserves_result_and_omits_diagnostics"
+    ],
+    "baseline": {
+      "commit": "4ccb6c8636c30519f62758c135a40183dc0ccd02",
+      "junit_sha256": "D5FD35E605BF3ED40F7927F2CC4AB862E02A1E1CAD7321C382D41B7FD81C64DF",
+      "failure": "Missing test application caused DEAD_LETTERED before the mocked execution handler."
+    }
+  },
+  "limits": [
+    "Test fixture only. Windows Python, temporary SQLite and the existing owned loopback fixture. Full state graph, broader suites and PostgreSQL remain open."
+  ],
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "review_source_origin",
+    "reviewed_commit": "8e2f371cb6b8197741f8fc0db0a2d3f2d5fd843d",
+    "reviewed_tree": "187ea9baac1082644efde098d41a4957760dd07d",
+    "result": "Scoped GO for the single test fixture and retained outcome/privacy assertions."
+  },
+  "recorded_at_utc": "2026-12-14T16:45:43Z"
+}
