@@ -465,12 +465,29 @@ def _approved_source_capabilities(source, adapter):
     approved = False
     try:
         capabilities = adapter.capabilities()
+        declared = capabilities.as_dict() if isinstance(capabilities, SourceCapabilities) else None
+        stored = source.get("capabilities")
+        # Locale metadata is display-only. Preserve collection for Arbeitnow
+        # sources configured before this optional projection was introduced,
+        # but accept the legacy row only when every prior capability field is
+        # byte-for-byte equivalent to today's declaration. Any stored locale
+        # object, strategy drift, or other stale/malformed capability still
+        # requires explicit source reconfiguration before egress.
+        legacy_arbeitnow_locale = (
+            source.get("provider") == "arbeitnow"
+            and isinstance(stored, dict)
+            and isinstance(declared, dict)
+            and "locale_metadata" not in stored
+            and "locale_metadata" in declared
+            and stored == {key: value for key, value in declared.items()
+                           if key != "locale_metadata"}
+        )
         approved = (isinstance(capabilities, SourceCapabilities)
             and isinstance(capabilities.strategy, CollectionStrategy)
             and isinstance(capabilities.features, frozenset)
             and all(isinstance(value, SourceCapability) for value in capabilities.features)
             and source['strategy'] == capabilities.strategy.value
-            and source['capabilities'] == capabilities.as_dict())
+            and (stored == declared or legacy_arbeitnow_locale))
     except (OperationCancelled, OperationControlUnavailable, OperationTimedOut):
         raise
     except Exception:

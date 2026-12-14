@@ -25,10 +25,36 @@ class CollectionStrategy(StrEnum):
     DISABLED = "DISABLED"
 
 
+class LocaleCapabilityState(StrEnum):
+    """Coverage of one locale fact; absence of a declaration remains unknown."""
+
+    SUPPORTED = "SUPPORTED"
+    PARTIAL = "PARTIAL"
+    UNSUPPORTED = "UNSUPPORTED"
+
+
+@dataclass(frozen=True)
+class SourceLocaleCapabilities:
+    """Bounded provider-level locale coverage, separate from per-job facts."""
+
+    country: LocaleCapabilityState
+    currency: LocaleCapabilityState
+    remote: LocaleCapabilityState
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "version": 1,
+            "country": self.country.value,
+            "currency": self.currency.value,
+            "remote": self.remote.value,
+        }
+
+
 @dataclass(frozen=True)
 class SourceCapabilities:
     strategy: CollectionStrategy
     features: frozenset[SourceCapability]
+    locale_metadata: SourceLocaleCapabilities | None = None
 
     def supports(self, capability: SourceCapability) -> bool:
         return capability in self.features
@@ -42,6 +68,11 @@ class SourceCapabilities:
             capability.value.casefold(): capability in self.features
             for capability in SourceCapability
         })
+        # Older adapters deliberately omit this object. Missing means
+        # UNDECLARED, never UNSUPPORTED; locale metadata is opt-in so existing
+        # capability payload keys and ordinary adapters remain unchanged.
+        if self.locale_metadata is not None:
+            payload["locale_metadata"] = self.locale_metadata.as_dict()
         return payload
 
 
