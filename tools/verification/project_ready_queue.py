@@ -544,10 +544,10 @@ def _is_explicit_read_only(spec: str) -> bool:
     text = qualified_denial.sub(" ", text)
     read_markers = ("mjobs-delivery read only", "read-only analysis", "lightweight read-only",
                     "do not edit", "do not write", "no edits")
-    write_markers = ("own only", "stage only", "stage ", "sole writer of", "implement ",
-                     "commit ", "author ", "before edits")
     has_read = any(marker in text for marker in read_markers)
-    has_write = any(marker in text for marker in write_markers)
+    has_write = re.search(
+        r"\b(?:own\s+only|stage(?:\s+only)?|sole\s+writer\s+of|implement|commit|author|before\s+edits)\b",
+        text) is not None
     if has_read and has_write:
         raise SourceError("Orca task contract mixes read-only and write instructions")
     return has_read

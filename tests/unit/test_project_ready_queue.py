@@ -248,6 +248,27 @@ class ProjectReadyQueueTests(unittest.TestCase):
                     classify_task_scope("ctx", "task", "contradiction",
                         prefix + " Stage only fixtures/mock_server.py.", "dispatched")
 
+    def test_nonauthor_review_language_remains_read_only(self):
+        spec = ("Your fixture correction is under separate nonauthor review. For Coordination question "
+                "msg_0daf65acca55, trace exact protected 8bb77619948fd74293c59c42f4952b6e671d9d63; "
+                "JUnit AF3FB3A91F88D805F515D4A02113134F16FBAB70ED2F49B90D91C54F0FB99D2E reproduces "
+                "BROWSER_PROFILE_UNSAFE in four established integration selectors (questionnaire/options, "
+                "mock submission deny, foreign scope/route, durable review replay). Identify which exact "
+                "checks need repeated owned Chromium profile, existing valid private initialization and "
+                "owned operation-scoped ephemeral fixture session issuer if applicable, and one safe "
+                "harness or defensive correction. Check whether new one-test correction would touch same "
+                "issue. Preserve working bytes; no edits, guard or ACL relaxation, no real user profiles, "
+                "operations or runtime.")
+        scope = classify_task_scope("ctx", "task", "#134 review", spec, "dispatched")
+        self.assertEqual(scope["kind"], "read_only")
+
+    def test_standalone_author_commit_and_implement_still_conflict_with_read_only(self):
+        for action in ("Author a correction.", "Commit the reviewed fix.", "Implement the correction."):
+            with self.subTest(action=action):
+                with self.assertRaisesRegex(SourceError, "mixes read-only and write"):
+                    classify_task_scope("ctx", "task", "contradiction",
+                        "Use mjobs-delivery read only. " + action, "dispatched")
+
     def test_pr_or_prerequisite_numbers_do_not_claim_issue_ownership(self):
         result = classify_task_scope("ctx", "task", "Change PR #389",
                                      "Implement the change after prerequisite PR #389 merges.", "dispatched")
