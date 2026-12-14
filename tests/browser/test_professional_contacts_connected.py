@@ -1,6 +1,8 @@
 """Connected loopback browser proof for profile-scoped professional contacts."""
+from contextlib import ExitStack
 from pathlib import Path
 import json
+import re
 import tempfile
 import threading
 import time
@@ -11,7 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 import uvicorn
 
 from apps.api.main import create_app
-from fixtures.browser_ports import bound_browser_socket
+from fixtures.browser_ports import bound_browser_socket, run_owned_browser_server
 from packages.persistence import models as m
 from packages.persistence.store import Store, now
 from tests.integration.test_spine import PROFILE
@@ -103,8 +105,10 @@ class ProfessionalContactsConnectedBrowserTests(unittest.TestCase):
             server = uvicorn.Server(uvicorn.Config(
                 app, log_level="error", access_log=False, timeout_graceful_shutdown=3,
             ))
-            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-            browser = context = None
+            thread = threading.Thread(
+                target=run_owned_browser_server, args=(server,),
+                kwargs={"sockets": [sock]}, daemon=True,
+            )
             external_requests = []
             blocked_external_actions = []
 
@@ -136,9 +140,11 @@ class ProfessionalContactsConnectedBrowserTests(unittest.TestCase):
                         self.fail("Isolated Contacts API did not start")
                     time.sleep(0.02)
 
-                with sync_playwright() as playwright:
+                with sync_playwright() as playwright, ExitStack() as owned_browser:
                     browser = playwright.chromium.launch(headless=True)
+                    owned_browser.callback(browser.close)
                     context = browser.new_context(accept_downloads=True)
+                    owned_browser.callback(context.close)
                     context.route("**/*", guarded_local_contacts)
                     page = context.new_page()
                     page.set_default_timeout(8000)
@@ -179,7 +185,9 @@ class ProfessionalContactsConnectedBrowserTests(unittest.TestCase):
                     card = contacts.get_by_role("article", name="Contact Taylor Updated", exact=True)
                     expect(card).to_contain_text("Revision 2")
 
-                    card.get_by_label("Link type", exact=True).select_option("application")
+                    card.get_by_role("combobox", name=re.compile(r"^Link type\b")).select_option(
+                        "application",
+                    )
                     card.get_by_label("Linked record ID", exact=True).fill("contacts-application-other")
                     card.get_by_label("Link label", exact=True).fill("Wrong profile application")
                     link_path = f"/profiles/fixture/professional-contacts/{contact_id}/links"
@@ -277,12 +285,13 @@ class ProfessionalContactsConnectedBrowserTests(unittest.TestCase):
                     self.assertEqual(external_requests, [])
                     self.assertEqual(blocked_external_actions, [])
             finally:
-                if context is not None:
-                    context.close()
-                if browser is not None:
-                    browser.close()
                 server.should_exit = True
-                thread.join(timeout=15)
-                sock.close()
-                store.engine.dispose()
+                try:
+                    if thread.ident is not None:
+                        thread.join(timeout=15)
+                finally:
+                    try:
+                        sock.close()
+                    finally:
+                        store.engine.dispose()
             self.assertFalse(thread.is_alive(), "Isolated Contacts API did not stop")
