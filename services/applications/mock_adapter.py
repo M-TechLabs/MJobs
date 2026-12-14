@@ -964,7 +964,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     page.get_by_label("Documents reviewed").check()
                     finish_step("COMPLETED")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    if not page.locator("form").evaluate("form => form.checkValidity()"):
+                    pre_review_form_valid = page.locator("form").evaluate(
+                        "form => form.checkValidity()") is True
+                    if not pre_review_form_valid:
                         raise ApplicationValidationError("Mock form validation failed")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     # Recheck after every autofill event, immediately before the
@@ -1017,7 +1019,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                         profile_version=application["profile_version"],
                         document_version=application["document_version"],
                         questionnaire_sha256=pre_review_questionnaire_sha256,
-                        form_valid=True,
+                        form_valid=pre_review_form_valid,
                         expected_analysis=preflight.get("_form_analysis"),
                         observed_analysis=pre_review_analysis,
                     )
