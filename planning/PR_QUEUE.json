@@ -1770,6 +1770,15 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-137-application-state-graph.json"
           ]
+        },
+        {
+          "issue_number": 141,
+          "requirement_id": "MJ-REQ-140",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "Controlled Greenhouse and Lever gates reject below-threshold input and return an exact durable fixture receipt at equality. The independent production adapter confidence producer remains open.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-140-native-confidence-threshold.json"
+          ]
         }
       ]
     },
