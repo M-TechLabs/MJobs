@@ -6,7 +6,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from services.applications.attempt_history import AttemptConflict, read_attempt_history
+from services.applications.attempt_history import (
+    AttemptConflict, attempt_id_for_request, read_attempt_history,
+)
 from services.applications.mock_adapter import FixtureMockBrowserSession, apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
@@ -72,19 +74,34 @@ class ApplicationAttemptReceiptBrowserTests(unittest.TestCase):
 
             # Attempt rows retain their original browser-session profile binding.
             dry_after = next(row for row in persisted if row["attempt_id"] == dry["attempt_id"])
-            synthetic = next(row for row in persisted if row["attempt_id"] != dry["attempt_id"])
+            submit_attempt_id = attempt_id_for_request(app_id, submit_request)
+            synthetic = next(row for row in persisted
+                             if row["attempt_id"] == submit_attempt_id)
             self.assertEqual(dry_after["browser_session"], dry["browser_session"])
+            self.assertEqual(dry_after["execution_context_ref"], dry["execution_context_ref"])
+            self.assertEqual(synthetic["attempt_id"], submit_attempt_id)
             self.assertEqual(synthetic["browser_session"], identity("mock-browser-profile", app_id))
             self.assertEqual(synthetic["state"], "CONFIRMED")
             self.assertNotEqual(synthetic["execution_context_ref"], dry["execution_context_ref"])
+            synthetic_ref = synthetic["execution_context_ref"]
             for attempt in persisted:
                 self.assertRegex(attempt["execution_context_ref"], r"^[0-9a-f]{32}$")
+
+            reopened.engine.dispose()
+            after_second_reopen = Store(url)
+            cleanup.callback(after_second_reopen.engine.dispose)
+            persisted_again = read_attempt_history(
+                after_second_reopen, "fixture", app_id)["attempts"]
+            exact_refs = {row["attempt_id"]: row["execution_context_ref"]
+                          for row in persisted_again}
+            self.assertEqual(exact_refs[dry["attempt_id"]], dry["execution_context_ref"])
+            self.assertEqual(exact_refs[submit_attempt_id], synthetic_ref)
 
             serialized = repr(persisted)
             for private in (fixture, str(root), "cookies", "storage_state"):
                 self.assertNotIn(private, serialized)
             with self.assertRaisesRegex(Exception, "APPLICATION_NOT_FOUND"):
-                read_attempt_history(reopened, "another-profile", app_id)
+                read_attempt_history(after_second_reopen, "another-profile", app_id)
             with patch("services.applications.mock_adapter.sync_playwright",
                        side_effect=AssertionError("Refused scope must not open a context")):
                 with self.assertRaises((AttemptConflict, ValueError)):
