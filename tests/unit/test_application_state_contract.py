@@ -222,6 +222,37 @@ class ApplicationStateContractTests(unittest.TestCase):
             (ValueError, "Unsafe application transition"),
         )
 
+    def test_draft_confirmation_is_rejected_and_prepared_receipt_path_remains_allowed(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == self.application_id,
+            ).values(state="DRAFT", trace=[], confirmation=None))
+
+        self.assert_rejected_without_durable_change(
+            lambda: self.store.transition(
+                self.application_id,
+                ["DRAFT"],
+                "CONFIRMED",
+                step="VERIFY_CONFIRMATION",
+                confirmation={"receipt": "synthetic-impossible-confirmation"},
+            ),
+            (ValueError, "Unsafe application transition from DRAFT"),
+        )
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == self.application_id,
+            ).values(state="PREPARED", trace=[], confirmation=None))
+        receipt = {"receipt": "synthetic-prepared-confirmation"}
+        self.store.transition(
+            self.application_id,
+            ["PREPARED"],
+            "CONFIRMED",
+            confirmation=receipt,
+        )
+        self.assertEqual(self.application()["state"], "CONFIRMED")
+        self.assertEqual(self.application()["confirmation"], receipt)
+
     def test_stale_expected_state_is_rejected_without_state_or_audit_change(self):
         self.store.transition(self.application_id, ["PREPARED"], "FILLING")
 

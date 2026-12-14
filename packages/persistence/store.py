@@ -1532,6 +1532,8 @@ class Store:
                 if exact_replay:
                     return
                 raise ValueError("Unsafe application transition from CONFIRMED")
+            if row["state"] == "DRAFT" and state == "CONFIRMED":
+                raise ValueError("Unsafe application transition from DRAFT")
             if row["state"] == "READY_TO_SUBMIT" and state == "FILLING":
                 raise ValueError("Unsafe application transition from READY_TO_SUBMIT")
             if row["state"] == "SUBMISSION_UNCONFIRMED":
