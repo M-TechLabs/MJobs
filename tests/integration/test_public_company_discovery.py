@@ -1,4 +1,5 @@
 """Public company discovery identity and worker boundaries, with controlled responses."""
+import hashlib
 import os
 import json
 from pathlib import Path
@@ -44,6 +45,174 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
     def tearDown(self):
         self.store.engine.dispose()
         self.temp.cleanup()
+
+    def _structured_observation_context(self):
+        from services.company_discovery.flywheel import MonitoredOperationContext
+        from services.company_discovery.sources import upsert_company_job_source
+        from workers.dispatch import enqueue_operation
+        from workers.operations import claim
+
+        candidate = dict(self.candidate, reason='USER_ADDED_COMPANY')
+        resolved = resolve_public_company(self.store, candidate)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                'id': resolved['company_id'], 'name': resolved['name'], 'domain': '',
+            })
+        record_company_domain(self.store, resolved['company_id'], 'employer.example',
+                              'VERIFIED_EXISTING_DOMAIN', ['synthetic independent employer proof'])
+        resolved = resolve_public_company(self.store, candidate)
+        source = upsert_company_job_source(self.store, company_id=resolved['company_id'],
+            provider='structured_html', tenant_identifier=resolved['company_id'],
+            career_url='https://employer.example/careers', collection_strategy='PUBLIC_HTML',
+            confidence=0.88, enabled=True, discovered_automatically=True,
+            last_validation='2026-12-14T00:00:00+00:00', profile_id='fixture')
+        params = {
+            'candidate': dict(company_name=resolved['name'],
+                              company_website=source['career_url']),
+            'fetch_mode': 'PUBLIC_HTTPS', 'profile_id': 'fixture',
+            'monitoring_source_id': source['id'], 'monitoring_revision': 7,
+        }
+        operation_id = enqueue_operation(self.store, 'COMPANY_DISCOVER', resolved['company_id'], params)
+        operation = claim(self.store, operation_id)
+        context = MonitoredOperationContext(operation_id=operation_id, monitoring_revision=7)
+
+        def check():
+            with self.store.engine.connect() as connection:
+                current = connection.execute(select(m.operations).where(
+                    m.operations.c.id == operation_id)).mappings().one()
+            if (current['state'] != 'RUNNING'
+                    or current['attempt_count'] != operation['attempt_count']):
+                raise OperationCancelled('Operation attempt changed')
+
+        def guard(connection):
+            current = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id).with_for_update()).mappings().one()
+            if (current['state'] != 'RUNNING'
+                    or current['params'].get('monitoring_source_id') != source['id']
+                    or current['params'].get('monitoring_revision') != context.monitoring_revision):
+                raise ValueError('DISCOVERY_AUTHORIZATION_CHANGED')
+            return {'company_id': resolved['company_id']}
+
+        postings = [{
+            'id': 'role-observed',
+            'raw_structured_html': {
+                'hiringOrganization': {'name': resolved['name'], 'url': 'https://employer.example/'},
+                'datePosted': '2026-12-01',
+            },
+        }]
+        return resolved, source, operation, context, check, guard, postings
+
+    def test_structured_employer_observation_deduplicates_same_operation_retry(self):
+        from services.company_discovery.flywheel import _record_structured_employer_observations
+
+        resolved, source, operation, context, check, guard, postings = self._structured_observation_context()
+        profile_version = self.store.profile('fixture')['version']
+        arguments = dict(store=self.store, resolved=resolved, source=source, profile_id='fixture',
+            profile_version=profile_version, page_url='https://employer.example/careers',
+            verified_origin='https://employer.example/', snapshot_bytes=b'exact synthetic page bytes',
+            postings=postings, operation_context=context, enrollment_guard=guard, check=check)
+        with self.store.engine.begin() as connection:
+            first = _record_structured_employer_observations(connection, **arguments)
+        with self.store.engine.begin() as connection:
+            retry = _record_structured_employer_observations(connection, **arguments)
+        with self.store.engine.connect() as connection:
+            events = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == resolved['company_id'],
+                m.audit.c.action == 'COMPANY_STRUCTURED_JOB_OBSERVED',
+                m.audit.c.payload['operation_id'].as_string() == operation['id'],
+                m.audit.c.payload['profile_id'].as_string() == 'fixture')).mappings().all()
+        self.assertEqual((first, retry, len(events)), (1, 0, 1))
+        observation = events[0]['payload']
+        self.assertEqual(observation['operation_id'], operation['id'])
+        self.assertEqual(observation['operation_attempt'], operation['attempt_count'])
+        self.assertEqual(observation['source_snapshot_sha256'],
+                         hashlib.sha256(b'exact synthetic page bytes').hexdigest())
+        self.assertEqual(observation['origin'], 'https://employer.example')
+        self.assertEqual(observation['hiring_organization_url'], 'https://employer.example/')
+        self.assertEqual(observation['date_posted'], '2026-12-01')
+        self.assertNotIn('raw_structured_html', observation)
+
+    def test_structured_employer_observation_rejects_stale_attempt(self):
+        from services.company_discovery.flywheel import _record_structured_employer_observations
+
+        resolved, source, operation, context, check, guard, postings = self._structured_observation_context()
+        profile_version = self.store.profile('fixture')['version']
+        arguments = dict(store=self.store, resolved=resolved, source=source, profile_id='fixture',
+            profile_version=profile_version, page_url='https://employer.example/careers',
+            verified_origin='https://employer.example/', snapshot_bytes=b'exact synthetic page bytes',
+            postings=postings, operation_context=context, enrollment_guard=guard, check=check)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation['id']).values(
+                    attempt_count=operation['attempt_count'] + 1))
+        with self.assertRaises(OperationCancelled):
+            with self.store.engine.begin() as connection:
+                _record_structured_employer_observations(connection, **arguments)
+        with self.store.engine.connect() as connection:
+            events = connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id == resolved['company_id'],
+                m.audit.c.action == 'COMPANY_STRUCTURED_JOB_OBSERVED')).all()
+        self.assertEqual(events, [])
+
+    def test_structured_employer_observation_rejects_stale_profile_revision(self):
+        from services.company_discovery.flywheel import _record_structured_employer_observations
+
+        resolved, source, operation, context, check, guard, postings = self._structured_observation_context()
+        old_profile_version = self.store.profile('fixture')['version']
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.profiles).where(
+                m.profiles.c.id == 'fixture').values(version='stale-profile-revision'))
+        arguments = dict(store=self.store, resolved=resolved, source=source, profile_id='fixture',
+            profile_version=old_profile_version, page_url='https://employer.example/careers',
+            verified_origin='https://employer.example/', snapshot_bytes=b'exact synthetic page bytes',
+            postings=postings, operation_context=context, enrollment_guard=guard, check=check)
+        with self.store.engine.begin() as connection:
+            appended = _record_structured_employer_observations(connection, **arguments)
+        with self.store.engine.connect() as connection:
+            events = connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id == resolved['company_id'],
+                m.audit.c.action == 'COMPANY_STRUCTURED_JOB_OBSERVED')).all()
+        self.assertEqual((appended, events), (0, []))
+
+    def test_structured_employer_observation_rejects_changed_company_identity(self):
+        from services.company_discovery.flywheel import _record_structured_employer_observations
+
+        resolved, source, _operation, context, check, guard, postings = self._structured_observation_context()
+        profile_version = self.store.profile('fixture')['version']
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == resolved['company_id']).values(name='Renamed Employer'))
+        arguments = dict(store=self.store, resolved=resolved, source=source, profile_id='fixture',
+            profile_version=profile_version, page_url='https://employer.example/careers',
+            verified_origin='https://employer.example/', snapshot_bytes=b'exact synthetic page bytes',
+            postings=postings, operation_context=context, enrollment_guard=guard, check=check)
+        with self.store.engine.begin() as connection:
+            appended = _record_structured_employer_observations(connection, **arguments)
+        with self.store.engine.connect() as connection:
+            events = connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id == resolved['company_id'],
+                m.audit.c.action == 'COMPANY_STRUCTURED_JOB_OBSERVED')).all()
+        self.assertEqual((appended, events), (0, []))
+
+    def test_structured_employer_observation_rejects_changed_source_revision(self):
+        from services.company_discovery.flywheel import _record_structured_employer_observations
+
+        resolved, source, _operation, context, check, guard, postings = self._structured_observation_context()
+        profile_version = self.store.profile('fixture')['version']
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_sources).where(
+                m.company_sources.c.id == source['id']).values(endpoint='https://employer.example/other'))
+        arguments = dict(store=self.store, resolved=resolved, source=source, profile_id='fixture',
+            profile_version=profile_version, page_url='https://employer.example/careers',
+            verified_origin='https://employer.example/', snapshot_bytes=b'exact synthetic page bytes',
+            postings=postings, operation_context=context, enrollment_guard=guard, check=check)
+        with self.store.engine.begin() as connection:
+            appended = _record_structured_employer_observations(connection, **arguments)
+        with self.store.engine.connect() as connection:
+            events = connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id == resolved['company_id'],
+                m.audit.c.action == 'COMPANY_STRUCTURED_JOB_OBSERVED')).all()
+        self.assertEqual((appended, events), (0, []))
 
     def _run_structured_html_after_feed_status(self, feed_status, *, same_url_redirect=False):
         suffix = str(feed_status)
@@ -323,6 +492,18 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
             source = dict(connection.execute(select(m.company_sources).where(
                 m.company_sources.c.company_id == resolved['company_id'])).mappings().one())
             self.assertEqual(connection.execute(select(m.company_source_monitoring)).all(), [])
+            verified_domains = connection.execute(select(
+                m.company_domains.c.domain, m.company_domains.c.verified,
+                m.company_domains.c.verification_method).where(
+                    m.company_domains.c.company_id == resolved['company_id'],
+                    m.company_domains.c.verified.is_(True))).all()
+            observations = [dict(row['payload']) for row in connection.execute(select(
+                m.audit.c.payload).where(
+                    m.audit.c.entity_id == resolved['company_id'],
+                    m.audit.c.action == 'COMPANY_STRUCTURED_JOB_OBSERVED',
+                    m.audit.c.payload['profile_id'].as_string() == 'fixture')).mappings()]
+        self.assertEqual(observations, [])
+        self.assertEqual(verified_domains, [('employer.example', True, 'VERIFIED_EXISTING_DOMAIN')])
         self.assertTrue(source['enabled'])
         self.assertTrue(source['discovered_automatically'])
         self.assertEqual(source['provider'], 'structured_html')
@@ -367,6 +548,15 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
                     m.jobs.c.company_id == resolved['company_id'])).scalars())
                 route_urls = set(connection.execute(select(m.routes.c.url).where(
                     m.routes.c.company_id == resolved['company_id'])).scalars())
+                scoped_observations = [dict(row['payload']) for row in connection.execute(select(
+                    m.audit.c.payload).where(
+                        m.audit.c.entity_id == resolved['company_id'],
+                        m.audit.c.action == 'COMPANY_STRUCTURED_JOB_OBSERVED',
+                        m.audit.c.payload['profile_id'].as_string() == 'fixture')).mappings()]
+                foreign_profile_observations = connection.execute(select(m.audit.c.id).where(
+                    m.audit.c.entity_id == resolved['company_id'],
+                    m.audit.c.action == 'COMPANY_STRUCTURED_JOB_OBSERVED',
+                    m.audit.c.payload['profile_id'].as_string() == 'other')).all()
             with patch.dict(os.environ, self.env), TestClient(create_app(
                     verified, 'http://127.0.0.1:18799', self.root / 'outputs',
                     redis_url='redis://127.0.0.1:1/0', operation_mode='PERSONAL')) as client:
@@ -383,6 +573,8 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
                 'https://employer.example/apply/role-1',
                 'https://employer.example/apply/role-2',
             })
+            self.assertEqual(scoped_observations, [])
+            self.assertEqual(foreign_profile_observations, [])
             self.assertEqual({raw['raw_structured_html']['url'] for raw in posting_raw}, {
                 'https://employer.example/jobs/role-1',
                 'https://employer.example/jobs/role-2',
@@ -528,8 +720,56 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
         self.assertNotEqual(result['status'], 'COMPLETED', result)
         self.assertEqual(self.store.count('company_job_sources'), 0)
         self.assertEqual(self.store.count('canonical_jobs'), 0)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id == resolved['company_id'],
+                m.audit.c.action == 'COMPANY_STRUCTURED_JOB_OBSERVED')).all(), [])
         self.assertTrue(all(urlsplit(url).scheme == 'https' and
                             urlsplit(url).hostname == 'employer.example' for url in seen))
+
+    def test_structured_html_rejects_foreign_hiring_organization_url(self):
+        candidate = dict(self.candidate, reason='USER_ADDED_COMPANY')
+        resolved = resolve_public_company(self.store, candidate)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                'id': resolved['company_id'], 'name': 'Example Systems', 'domain': '',
+            })
+        record_company_domain(self.store, resolved['company_id'], 'employer.example',
+                              'VERIFIED_EXISTING_DOMAIN', ['synthetic independent employer proof'])
+        posting = {
+            '@context': 'https://schema.org', '@type': 'JobPosting',
+            'identifier': {'@type': 'PropertyValue', 'value': 'foreign-org-url'},
+            'title': 'Python Engineer', 'url': 'https://employer.example/jobs/foreign-org-url',
+            'potentialAction': {'@type': 'ApplyAction',
+                                'target': 'https://employer.example/apply/foreign-org-url'},
+            'hiringOrganization': {'@type': 'Organization', 'name': 'Example Systems',
+                                   'url': 'https://foreign.example/'},
+        }
+        pages = {
+            '/robots.txt': 'User-agent: *\nAllow: /',
+            '/': '<html>Example Systems<a rel="careers" href="/careers">Careers</a></html>',
+            '/careers': ('<html><title>Careers</title><h1>Open jobs</h1>'
+                         '<script type="application/ld+json">' + json.dumps(posting) + '</script>'),
+        }
+        def fetch(_client, url, _deadline):
+            request = httpx.Request('GET', url)
+            body = pages.get(request.url.path)
+            if body is None:
+                return httpx.Response(404, request=request)
+            return httpx.Response(200, text=body,
+                headers={'content-type': 'text/html; charset=utf-8'}, request=request)
+
+        queued = queue_company_discovery(self.store, candidate, 'USER_ADDED_COMPANY',
+                                         profile_id='fixture', public=True)
+        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', fetch):
+            result = execute_operation(queued['operation_id'])
+        self.assertNotEqual(result['status'], 'COMPLETED', result)
+        self.assertEqual(self.store.count('company_job_sources'), 0)
+        self.assertEqual(self.store.count('canonical_jobs'), 0)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id == resolved['company_id'],
+                m.audit.c.action == 'COMPANY_STRUCTURED_JOB_OBSERVED')).all(), [])
 
     def test_sitemap_feed_precedes_inline_structured_html_fallback(self):
         candidate = dict(self.candidate, reason='USER_ADDED_COMPANY')

@@ -305,3 +305,47 @@ def parse_structured_html_jobs(html, page_url, company_name):
             by_detail_url[detail_url] = encoded
             items.append(item)
     return items
+
+
+def structured_employer_observations(postings, page_url, company_name):
+    """Project validated JobPosting employer assertions without source payloads."""
+    page_origin = _origin(page_url)
+    if not page_origin or not page_origin.startswith("https://"):
+        return []
+    from services.company_discovery.resolution import normalize_company_name
+    from services.company_discovery.sources import _url
+
+    expected_name = normalize_company_name(company_name)
+    if not expected_name:
+        return []
+    observations = []
+    for item in postings:
+        raw = item.get("raw_structured_html") if isinstance(item, dict) else None
+        organization = raw.get("hiringOrganization") if isinstance(raw, dict) else None
+        if not isinstance(organization, dict):
+            continue
+        name = organization.get("name")
+        if (not isinstance(name, str) or len(name) > 500
+                or normalize_company_name(name) != expected_name):
+            continue
+        observation = {
+            "posting_id": item.get("id"),
+            "hiring_organization_name": " ".join(name.split()),
+        }
+        organization_url = organization.get("url")
+        if organization_url is not None:
+            if not isinstance(organization_url, str):
+                continue
+            try:
+                canonical_url = _url(urljoin(page_url, organization_url), "EMPLOYER_URL", required=True)
+            except ValueError:
+                continue
+            if _origin(canonical_url) != page_origin:
+                continue
+            observation["hiring_organization_url"] = canonical_url
+        posted = raw.get("datePosted")
+        if isinstance(posted, str) and len(posted) <= 100:
+            # Preserve the publisher's literal; no timestamp or version is inferred.
+            observation["date_posted"] = posted
+        observations.append(observation)
+    return observations

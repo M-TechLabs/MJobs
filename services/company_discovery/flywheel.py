@@ -22,6 +22,7 @@ from services.company_discovery.domains import (
 )
 from services.company_discovery.endpoints import (
     machine_readable_job_endpoints, parse_public_job_feed, parse_structured_html_jobs,
+    structured_employer_observations,
 )
 from services.company_discovery.fetch_policy import bounded_get
 from services.company_discovery.quality import record_known_feed_failure
@@ -229,6 +230,83 @@ def _company_name_appears(company_name, html):
     return expected.issubset(observed)
 
 
+def _record_structured_employer_observations(connection, *, store, resolved, source,
+                                             profile_id, profile_version, page_url,
+                                             verified_origin, snapshot_bytes, postings,
+                                             operation_context, enrollment_guard, check):
+    """Append only under the import transaction's current operation/source guard."""
+    if (not profile_id or not profile_version or not isinstance(snapshot_bytes, bytes)
+            or not isinstance(resolved, dict)
+            or "VERIFIED_DOMAIN_MATCH" not in resolved.get("evidence", ())
+            or operation_context is None or not operation_context.operation_id
+            or not callable(enrollment_guard)):
+        return 0
+    page_origin = _origin(page_url)
+    if not page_origin or page_origin != _origin(verified_origin):
+        return 0
+    authorization = enrollment_guard(connection)
+    operation = connection.execute(select(m.operations).where(
+        m.operations.c.id == operation_context.operation_id).with_for_update()).mappings().one_or_none()
+    if operation is None:
+        return 0
+    params = operation["params"] if isinstance(operation["params"], dict) else {}
+    if (operation["kind"] != "COMPANY_DISCOVER" or operation["entity_id"] != resolved["company_id"]
+            or operation["state"] != "RUNNING" or operation["cancel_requested"]
+            or not operation["lease_expires_at"] or operation["lease_expires_at"] <= now()
+            or params.get("fetch_mode") != "PUBLIC_HTTPS" or params.get("discovery_request_id")
+            or params.get("monitoring_source_id") != source["id"]
+            or params.get("monitoring_revision") != operation_context.monitoring_revision
+            or params.get("profile_id") != profile_id
+            or (authorization and authorization.get("company_id") != resolved["company_id"])):
+        return 0
+    check()
+    profile = connection.execute(select(m.profiles).where(
+        m.profiles.c.id == profile_id).with_for_update()).mappings().one_or_none()
+    if profile is None or profile["version"] != profile_version:
+        return 0
+    company = connection.execute(select(m.companies).where(
+        m.companies.c.id == resolved["company_id"]).with_for_update()).mappings().one_or_none()
+    if company is None or company["name"] != resolved.get("name"):
+        return 0
+    current_source = connection.execute(select(m.company_sources).where(
+        m.company_sources.c.id == source["id"]).with_for_update()).mappings().one_or_none()
+    source_fields = ("id", "company_id", "provider", "tenant", "endpoint", "career_url",
+                     "search_url", "feed_url", "public_api_url", "collection_strategy", "confidence",
+                     "enabled", "priority", "discovered_automatically", "origin", "ats_tenant_id",
+                     "collector_source_id", "identity_authorization")
+    if (current_source is None or any(current_source[key] != source.get(key) for key in source_fields)
+            or current_source["company_id"] != resolved["company_id"]):
+        return 0
+    snapshot_digest = hashlib.sha256(snapshot_bytes).hexdigest()
+    projected = structured_employer_observations(postings, page_url, resolved.get("name"))
+    appended = 0
+    for item in projected:
+        existing = connection.execute(select(m.audit.c.id).where(
+            m.audit.c.entity_id == resolved["company_id"],
+            m.audit.c.action == "COMPANY_STRUCTURED_JOB_OBSERVED",
+            m.audit.c.payload["operation_id"].as_string() == operation_context.operation_id,
+            m.audit.c.payload["company_source_id"].as_string() == source["id"],
+            m.audit.c.payload["source_snapshot_sha256"].as_string() == snapshot_digest,
+            m.audit.c.payload["profile_id"].as_string() == profile_id,
+            m.audit.c.payload["posting_id"].as_string() == item["posting_id"],
+        ).limit(1)).scalar_one_or_none()
+        if existing:
+            continue
+        store._audit(connection, resolved["company_id"], "COMPANY_STRUCTURED_JOB_OBSERVED", {
+            "kind": "STRUCTURED_HIRING_ORGANIZATION",
+            "operation_id": operation_context.operation_id,
+            "operation_attempt": operation["attempt_count"],
+            "company_source_id": source["id"],
+            "profile_id": profile_id,
+            "profile_version": profile_version,
+            "source_snapshot_sha256": snapshot_digest,
+            "origin": page_origin,
+            **item,
+        })
+        appended += 1
+    return appended
+
+
 def _search_provenance(candidate, provider, selected, rejected, attempted=False):
     company_name = str(candidate.get("company_name") or "").strip()
     query = f"{' '.join(company_name.split())[:200]} careers jobs" if company_name else ""
@@ -247,6 +325,10 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                             monitored_operation: MonitoredOperationContext | None = None):
     """Resolve one employer, prove its careers/ATS source, enroll, and enumerate immediately."""
     check = check or (lambda: None)
+    observation_profile_version = profile_version
+    if monitored_operation is not None and profile_id and not observation_profile_version:
+        profile_snapshot = store.profile(profile_id)
+        observation_profile_version = profile_snapshot.get("version") if profile_snapshot else None
     fixture = bool(getattr(client, "fixture_only", False))
     initial_authorization = check()
     acquired_page = None
@@ -788,13 +870,25 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                         source_endpoint=feed['url'], succeeded=False, available=True,
                         enumerated=len(feed_jobs), error_code=type(failure).__name__)
                 raise
+            import_guard_for_feed = enrollment_guard
+            if (feed["strategy"] == "PUBLIC_HTML" and monitored_operation is not None
+                    and callable(enrollment_guard)):
+                def import_guard_for_feed(connection):
+                    return _record_structured_employer_observations(
+                        connection, store=store, resolved=resolved, source=source_record,
+                        profile_id=profile_id, profile_version=observation_profile_version,
+                        page_url=str(careers.url), verified_origin=website,
+                        snapshot_bytes=getattr(careers, "content", None), postings=feed_jobs,
+                        operation_context=monitored_operation,
+                        enrollment_guard=enrollment_guard, check=check,
+                    )
             jobs_imported = import_company_feed_jobs(
                 store, company_id=resolved["company_id"],
                 source_id=source_record["id"], provider=source_provider, tenant=source_tenant,
                 endpoint=feed["url"], strategy=feed["strategy"], items=feed_jobs,
                 profile_id=profile_id, profile_version=profile_version, check=check,
                 fetch_available=True, link_reports=link_reports,
-                import_guard=enrollment_guard,
+                import_guard=import_guard_for_feed,
             )
             if company_domain and not identity_confirmation:
                 record_company_domain(

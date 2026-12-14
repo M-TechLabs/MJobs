@@ -1,6 +1,7 @@
 """Dedicated company-resolution, trigger, and flywheel acceptance."""
 from pathlib import Path
 import hashlib
+import json
 import os
 import tempfile
 import unittest
@@ -34,6 +35,40 @@ class CompanyDiscoveryTests(unittest.TestCase):
     def tearDown(self):
         self.store.engine.dispose()
         self.temp.cleanup()
+
+    def test_structured_posting_preserves_publisher_date_and_identifier_literals(self):
+        from services.company_discovery.endpoints import (
+            parse_structured_html_jobs, structured_employer_observations,
+        )
+
+        posted = "2026-12-01T09:30:00-05:00"
+        posting = {
+            "@context": "https://schema.org", "@type": "JobPosting",
+            "identifier": {"@type": "PropertyValue", "value": "source-v1.0"},
+            "title": "Example Engineer", "url": "/jobs/source-v1.0",
+            "datePosted": posted,
+            "hiringOrganization": {"@type": "Organization", "name": "Example Systems",
+                                   "url": "/"},
+            "potentialAction": {"@type": "ApplyAction", "target": "/apply/source-v1.0"},
+        }
+        html = '<script type="application/ld+json">' + json.dumps(posting) + '</script>'
+        parsed = parse_structured_html_jobs(html, "https://employer.example/careers",
+                                            "Example Systems")
+
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["id"], "source-v1.0")
+        self.assertEqual(parsed[0]["date_published"], posted)
+        self.assertEqual(parsed[0]["raw_structured_html"]["datePosted"], posted)
+        self.assertEqual(parsed[0]["raw_structured_html"]["identifier"]["value"], "source-v1.0")
+        observations = structured_employer_observations(
+            parsed, "https://employer.example/careers", "Example Systems")
+        self.assertEqual(observations, [{
+            "posting_id": "source-v1.0",
+            "hiring_organization_name": "Example Systems",
+            "hiring_organization_url": "https://employer.example/",
+            "date_posted": posted,
+        }])
+        self.assertNotIn("raw_structured_html", observations[0])
 
     def _personal_origin_store(self):
         directory = tempfile.TemporaryDirectory()
