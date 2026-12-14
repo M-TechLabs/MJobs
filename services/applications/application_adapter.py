@@ -1,4 +1,4 @@
-"""Typed application execution context for the owned native adapter path.
+"""Typed application execution context for owned mock application paths.
 
 This is an in-memory contract only. Applicant values and prepared document
 metadata stay on the execution side of the boundary and are never serialized
@@ -76,6 +76,21 @@ class OperationEphemeralBrowserProfile:
 
 
 @dataclass(frozen=True, slots=True)
+class ConfiguredPrivateBrowserProfile:
+    """Represent the existing pinned private profile selected by the mock flow."""
+
+    operation_id: str
+    application_id: str
+    scope: str = "CONFIGURED_PRIVATE_PROFILE"
+
+    def __post_init__(self) -> None:
+        if not self.operation_id or not self.application_id:
+            raise ValueError("APPLICATION_CONTEXT_BROWSER_BINDING_INVALID")
+        if self.scope != "CONFIGURED_PRIVATE_PROFILE":
+            raise ValueError("APPLICATION_CONTEXT_BROWSER_SCOPE_INVALID")
+
+
+@dataclass(frozen=True, slots=True)
 class CurrentAutomationPolicy:
     """Resolve only through the central policy at the existing authorization point."""
 
@@ -103,7 +118,7 @@ class ApplicationContext:
     resume: Mapping[str, Any] = field(repr=False)
     cover_letter: Mapping[str, Any] = field(repr=False)
     answer_bank: Mapping[str, Fact] = field(repr=False)
-    browser_profile: OperationEphemeralBrowserProfile
+    browser_profile: OperationEphemeralBrowserProfile | ConfiguredPrivateBrowserProfile
     automation_policy: CurrentAutomationPolicy
 
     def evidence_projection(self) -> dict[str, Any]:
@@ -152,7 +167,8 @@ def normalize_application_context(*, application, operation_id, profile, job, ro
             or not isinstance(job, Mapping) or not isinstance(route, Mapping)
             or not isinstance(documents, (list, tuple))
             or not isinstance(answer_bank, Mapping)
-            or not isinstance(browser_profile, OperationEphemeralBrowserProfile)
+            or not isinstance(browser_profile, (OperationEphemeralBrowserProfile,
+                                                ConfiguredPrivateBrowserProfile))
             or not isinstance(automation_policy, CurrentAutomationPolicy)):
         raise ValueError("APPLICATION_CONTEXT_INVALID")
     if (application.get("target") != "MOCK"

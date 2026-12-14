@@ -34,6 +34,12 @@ from services.applications.mock_answer_bindings import (
     normalize_mock_question,
     preflight_profile_answers,
 )
+from services.applications.application_adapter import (
+    ConfiguredPrivateBrowserProfile,
+    CurrentAutomationPolicy,
+    OperationEphemeralBrowserProfile,
+    normalize_application_context,
+)
 from services.applications.debug_capture import (
     capture_browser_failure,
     subscribe_debug_events,
@@ -822,29 +828,40 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             if policy_problem is not None:
                 _stop_for_answer_policy(store, application, preflight, policy_problem)
                 return store.application(application_id)
-            if native is not None:
-                from services.applications.application_adapter import (
-                    CurrentAutomationPolicy,
-                    OperationEphemeralBrowserProfile,
-                    normalize_application_context,
-                )
-                native_operation_id = request_id or attempt_id
-                context = normalize_application_context(
-                    application=application,
+            native_operation_id = request_id or attempt_id
+            browser_profile_binding = (
+                OperationEphemeralBrowserProfile(
                     operation_id=native_operation_id,
-                    profile=profile,
-                    job=store.job(application["job_id"], application["profile_id"]),
-                    route=route,
-                    documents=documents,
-                    answer_bank=answer_bindings,
-                    browser_profile=OperationEphemeralBrowserProfile(
-                        operation_id=native_operation_id,
-                        application_id=application["id"],
-                    ),
-                    automation_policy=CurrentAutomationPolicy(
-                        submission_requested=submit,
-                    ),
+                    application_id=application["id"],
                 )
+                if native is not None or ephemeral_fixture_context
+                else ConfiguredPrivateBrowserProfile(
+                    operation_id=native_operation_id,
+                    application_id=application["id"],
+                )
+            )
+            context = normalize_application_context(
+                application=application,
+                operation_id=native_operation_id,
+                profile=profile,
+                job=store.job(application["job_id"], application["profile_id"]),
+                route=route,
+                documents=documents,
+                answer_bank=answer_bindings,
+                browser_profile=browser_profile_binding,
+                automation_policy=CurrentAutomationPolicy(
+                    submission_requested=submit,
+                ),
+            )
+            # Both owned mock execution paths consume this same normalized view;
+            # the existing provider and private-profile gates remain below.
+            profile = context.profile
+            route = context.route
+            documents = [context.resume, context.cover_letter]
+            answer_bindings = context.answer_bank
+            answers = [answer_bindings[slot_id] for slot_id in MOCK_ANSWER_SLOTS]
+            answer = {slot_id: answer_bindings[slot_id].text for slot_id in MOCK_ANSWER_SLOTS}
+            if native is not None:
                 return execute_native(
                     context=context, store=store, application=application, route=route,
                     client=client, root=root,
@@ -855,7 +872,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 )
             with sync_playwright() as playwright:
                 browser_profile = None
-                if ephemeral_fixture_context:
+                if context.browser_profile.scope == "OPERATION_EPHEMERAL_FIXTURE":
                     browser = playwright.chromium.launch(
                         headless=True, args=["--disable-gpu"],
                         timeout=_playwright_action_timeout_ms(check, 15000))
@@ -1062,6 +1079,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     decision = _authorize(
                         store, application_id,
                         min(fact.confidence for fact in (*facts, *answers)),
+                        policy=context.automation_policy.resolve_for_submission(),
                         check=check, active_attempt_id=attempt_id)
                     if not decision.allowed:
                         store.transition(application_id, ["READY_TO_SUBMIT"], "REVIEW_REQUIRED", "POLICY_GATE")
