@@ -295,7 +295,10 @@ class ResumeComparisonTests(unittest.TestCase):
                 'tailor_resume':True,'tailor_fact_ids':['duty'],'expected_profile_version':self.store.profile('fixture')['version'],
                 'tailor_fact_rewrites':[{'fact_id':'duty','text':'Delivered Python services for 40 clinics in 2020-2022.','reviewed':True}]})
             self.assertEqual(invalid.status_code,409)
-            self.assertIn('preserve every source date and number',invalid.json()['detail'])
+            self.assertIn(
+                'preserve source dates, numbers, and named qualification indicators',
+                invalid.json()['detail'],
+            )
         self.assertEqual(self.store.profile('fixture')['facts'][0]['text'],'Changed live career fact')
 
     def test_user_reviewed_summary_adjustment_is_historical_and_cover_letter_is_unchanged(self):
