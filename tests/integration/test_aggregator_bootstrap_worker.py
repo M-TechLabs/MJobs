@@ -819,6 +819,12 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         with self.case.store.engine.connect() as connection:
             current_request = dict(connection.execute(select(m.company_discovery_requests).where(
                 m.company_discovery_requests.c.id == second_request['id'])).mappings().one())
+            current_operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == second_operation['id'])).mappings().one())
+            attempt_starts = [dict(row) for row in connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == second_operation['id'],
+                m.audit.c.action == 'OPERATION_ATTEMPT_STARTED',
+            )).mappings()]
             events = [dict(row) for row in connection.execute(select(m.audit).where(
                 m.audit.c.entity_id == self.request['company_id'],
                 m.audit.c.action == 'COMPANY_SOURCE_DISCOVERED',
@@ -841,6 +847,10 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         self.assertEqual(second_event['payload']['discovery_authorization'], 'VERIFIED_DOMAIN')
         self.assertEqual(second_event['payload']['discovery_request_id'], second_request['id'])
         self.assertEqual(second_event['payload']['discovery_operation_id'], second_operation['id'])
+        self.assertEqual(second_event['payload']['operation_attempt'], current_operation['attempt_count'])
+        self.assertEqual(sum(1 for row in attempt_starts
+            if type(row['payload'].get('attempt_count')) is int
+            and row['payload']['attempt_count'] == second_event['payload']['operation_attempt']), 1)
         self.assertNotIn('aggregator_receipt_sha256', second_event['payload'])
         self.assertEqual(second_event['payload']['careers_url'], self.job_url)
         self.assertEqual(original_after['payload'], original_payload)
