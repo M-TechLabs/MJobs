@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-234",
+  "github_issue": 235,
+  "result": "PARTIAL",
+  "tested": {
+    "revision": "102cfa3a8b840a3b8bf23a02390b28c0a950f077",
+    "tree": "8352cfbc505fea66b80a5d720079e5cf36d8d67d",
+    "protected_base": "7fc0e1cb9dba34656b6aeee65b92674b4d2e819f",
+    "source_sha256": {
+      "services/discovery/sources/http_client.py": "E05998C601C954FC8B40D763C3FC21E9A363CB64AD23EF15B1D3C4CED159D047",
+      "services/discovery/sources/wwr.py": "D7A1C8A6807A400E0064A673B569C2559F59D82CBF8C72038B0CC40F8E4ACEB7",
+      "tests/integration/test_wwr.py": "F9EAA3A10FF96349F1F8746920CE5D922B37B46113386EB0845B04E1462F5DF2",
+      "tests/unit/test_wwr_shared_http_234.py": "0683A8EA63A0404883BD21B693ABAD2D72BEE7EC522C98F27F7EAFFC51E43BB3"
+    }
+  },
+  "selectors": [
+    "tests/unit/test_wwr_shared_http_234.py",
+    "tests/unit/test_source_http_client.py",
+    "tests/unit/test_remotive_body_deadline.py",
+    "tests/unit/test_wwr_feed_identity.py",
+    "tests/integration/test_wwr_xml_safety.py",
+    "tests/integration/test_wwr.py"
+  ],
+  "run": {
+    "passed": 59,
+    "subtests_passed": 79,
+    "errors": 0,
+    "failures": 0,
+    "skips": 1,
+    "skip_scope": "Explicitly opted-out live WWR search.",
+    "junit_sha256": "A71858D9720B35AB4E10123416586A450BA19FD51EF5F8E53B7701906B7AC128"
+  },
+  "criteria": [
+    "Fixed RSS retrieval uses the existing bounded shared HTTP path with no redirect following or extra requests.",
+    "The common JSON response path continues checking cancellation and deadlines as each fragment arrives. WWR preserves its existing parsing, pacing, and retry classifications.",
+    "The synthetic mixed-feed replay preserves the existing normalized duplicate and rejection counts."
+  ],
+  "review": "Independent local review verified the exact response iterator change, the Remotive fragment-cancellation selector and the scoped live skip.",
+  "guard": {
+    "admitted_at_utc": "2026-12-14T13:45:15.5408207Z",
+    "cpu_samples": 10,
+    "mean_cpu_percent": 16.19,
+    "free_memory_gib": 19.73,
+    "competing_runtimes": 0,
+    "parent_python_non_loopback_attempts": 0,
+    "owned_runtime_remaining": 0,
+    "cleanup_verified_at_utc": "2026-12-14T13:46:36.0249801Z"
+  },
+  "open_scope": [
+    "Remaining transport adopters",
+    "Applicable cross-request connection reuse or caching contracts",
+    "Live source and hosted verification"
+  ],
+  "recorded_at_utc": "2026-12-14T13:47:53Z"
+}

@@ -1871,9 +1871,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json",
-        "docs/evidence/2026-12-14-protected-match-source-review-receipts.json"
+        "docs/evidence/2026-12-14-protected-match-source-review-receipts.json",
+        "docs/evidence/2026-12-14-mj-req-140-final-classification-admission.json"
       ],
-      "note": "2026-12-14. Protected PR #1502 verifies refusal of low confidence, disallowed source and missing durable intent before effects. Protected PR #1511 verifies the ordinary two-stage owned mock producer and negative rendered-shape control. Final admission consumption of this receipt remains open.",
+      "note": "The earlier refusal and ordinary producer proofs now have an exact guarded final consumer. Ordinary MOCK requires the current categorical receipt, and native owned execution requires its separately reviewed current packet. Local SQLite and Chromium verification passed. PostgreSQL and broader provider scope remain open.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -3125,9 +3126,10 @@
       "evidence": [
         "docs/evidence/2026-12-13-verified-source-counts-and-pooling.json",
         "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json",
-        "docs/evidence/2026-12-14-protected-match-source-review-receipts.json"
+        "docs/evidence/2026-12-14-protected-match-source-review-receipts.json",
+        "docs/evidence/2026-12-14-mj-req-234-wwr-shared-http.json"
       ],
-      "note": "Protected #1344 verifies stateless sequential Greenhouse connection reuse and exact cleanup on success and HTTP 503. Broader shared HTTP contract remains open.\n\n2026-12-14. Remotive uses the shared bounded source HTTP request helper while preserving one request, request deadlines, cancellation, redirect rejection, body bounds, and existing durable rate and retry behavior. Broader adopters, conditional caching, and external provider behavior remain outside this scoped local proof.\n\n2026-12-14. Protected PR #1509 extends the bounded shared client to Arbeitnow with its post-pace deadline, existing response bounds and rate and retry policy. Broader cross-adapter and caching acceptance remains open.",
+      "note": "We Work Remotely now uses the shared bounded response path for its fixed RSS feed. The replay checks response size, deadlines, per-fragment cancellation, retry classification, redirects, XML safety and unchanged collector audit. Broader adapter, pooling and cache acceptance remains partial.",
       "priority": "P2",
       "area": "performance_learning_history",
       "category": "major-feature"
