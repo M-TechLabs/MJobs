@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T02:49:36Z",
+  "protected_base": "2a738f794385c43d60cdc27efcf1bdcd351dedef",
+  "scope": "Scoped local Windows verification. Independent reviews inspected the exact source and available receipts. JUnit XML digests identify the private artifacts and Git establishes their tested and protected tree mappings.",
+  "hosted_execution": "NOT_RUN",
+  "production_deployment": "NOT_RUN",
+  "receipts": [
+    {
+      "requirement_id": "MJ-REQ-084",
+      "issue": 85,
+      "source_pr": 1442,
+      "tested_revision": "5dc97b89543fe0ad9921bbd5d559887a4ed78102",
+      "protected_revision": "cf64cbcc8588c03f6fa2abcec040fff60a07471f",
+      "tree": "f2e478f6166f8d936a1a13208b16dee9f5e56b1e",
+      "runs": [
+        {
+          "kind": "SQLite",
+          "passed": 11,
+          "subtests": 0,
+          "skipped": 0,
+          "sha256": "18A1CA1AD014F1C3AF933C46208F4C5FC3DC647ECA9094CF6FF5440A3DC41123"
+        }
+      ],
+      "verified": "Exact verified company and ATS tenant evidence changes preparation routing for a new synthetic job. Wrong-company, wrong-tenant and low-confidence records remain advisory. The saved employer route and adapter availability remain separate.",
+      "remaining": "Live ATS ingestion, versioned rerouting of an existing application, supported provider execution and external submission.",
+      "result": "PARTIAL"
+    },
+    {
+      "requirement_id": "MJ-REQ-154",
+      "issue": 155,
+      "source_pr": 1443,
+      "tested_revision": "e899f9bfb82143cc9b0c2031e4b157bb15029767",
+      "protected_revision": "a6207f3f873d3e02b435a00fe85ece472ee62c89",
+      "tree": "e0c088c2e82edf9886b21e7610a7e3039c5537a5",
+      "runs": [
+        {
+          "kind": "SQLite and Python unit",
+          "passed": 24,
+          "subtests": 16,
+          "skipped": 0,
+          "sha256": "EF1D7F412CB581671E63C9211BB0DDC19F736F41EB4E32F0D3655B7E2E10D81B"
+        }
+      ],
+      "verified": "An optional document quiet-hours policy defers queued preparation, resume extraction and uploaded-resume comparison without changing attempts, leases or due times. The standard Compose environment makes the setting available to all runtime outbox processes.",
+      "remaining": "Other high-CPU tasks, application browser deferral on this revision, and live Compose, PostgreSQL and Redis verification.",
+      "result": "PARTIAL"
+    },
+    {
+      "reference_gap_id": "MJ-REF-033",
+      "issue": 403,
+      "source_pr": 1444,
+      "tested_revision": "1c70fe91b4d66c7f294ab285d34a8cfc7d1b5c36",
+      "protected_revision": "0df6d0d7934c13d07368d5588a30ca392bf034f5",
+      "tree": "a25f7882f0b1280b68bf562162a2c5bb7e8e0064",
+      "runs": [
+        {
+          "kind": "SQLite and guarded Windows Chromium",
+          "passed": 47,
+          "subtests": 20,
+          "skipped": 0,
+          "sha256": "F879BDC6233F39ADE30847CA06A60F240513D84B9A3F3A0F3438F893A8DA4E1C"
+        }
+      ],
+      "verified": "The Chromium fixture requested the root and next page exactly once. A fragment-bearing link back to the root stopped the run before a third fetch, recorded SOURCE_CHANGED after two pages, and created no partial job rows.",
+      "remaining": "Broader runtime, provider and run-level acceptance.",
+      "result": "PARTIAL"
+    },
+    {
+      "reference_gap_id": "MJ-REF-041",
+      "issue": 424,
+      "source_pr": 1445,
+      "tested_revision": "3ea99d2040942a49aac3617b8ec705b9d7172517",
+      "protected_revision": "030f462b236ad9474777086f8acf71b99aba2886",
+      "tree": "c96b0f4086687b4140fd8061e1c679d518854650",
+      "runs": [
+        {
+          "kind": "SQLite and Python unit",
+          "passed": 51,
+          "subtests": 101,
+          "skipped": 0,
+          "sha256": "65DD166297ACF1BBFF35E2C49BE227597B33A2C518FC9EBCF659FE2F02566E7F"
+        }
+      ],
+      "verified": "The saved resume audit checks literal term presence against validated text and binds present claim and JD audit metadata to the exact saved context. Unsupported metadata and the NET substring in .NET cannot supply positive evidence.",
+      "remaining": "Reference acceptance prerequisites and criterion reconciliation, PostgreSQL verification and broader generation paths.",
+      "result": "PARTIAL"
+    },
+    {
+      "requirement_id": "MJ-REQ-112",
+      "issue": 113,
+      "source_pr": 1446,
+      "tested_revision": "4d26e481b4092affecb887e7a8db78d96f89fcf3",
+      "protected_revision": "afe4cfa8376c7d28d7e99db965053eab17e08141",
+      "tree": "637ceca86da142466ef5d55d04df439a9506b9b8",
+      "runs": [
+        {
+          "kind": "SQLite",
+          "passed": 34,
+          "subtests": 39,
+          "skipped": 0,
+          "sha256": "0FD99F898A695182CA2AB407AFDCA22035D8150F542550F79D33E9228EBB773B"
+        }
+      ],
+      "verified": "A new manual capture with an explicit profile saves one deterministic match and its discovery and scoring audit events in the capture transaction. Scoped readback, exact replay, conflict and missing-profile controls passed.",
+      "remaining": "Historical captures still use explicit rescoring. Complete matching coverage and PostgreSQL execution remain open.",
+      "result": "PARTIAL"
+    },
+    {
+      "requirement_id": "MJ-REQ-114",
+      "issue": 115,
+      "source_pr": 1447,
+      "tested_revision": "d1d7c5c172c04e722380a27953b2a690b0d925ce",
+      "protected_revision": "2a738f794385c43d60cdc27efcf1bdcd351dedef",
+      "tree": "8620626d9d5e92f515f3b71c46a8653f0d178ca5",
+      "runs": [
+        {
+          "kind": "Vitest",
+          "passed": 27,
+          "subtests": 0,
+          "skipped": 0,
+          "sha256": "2B4439BFB6460B208BF826CC44F3502F087542200EC5A22DE63D20936155F311"
+        },
+        {
+          "kind": "SQLite and guarded Windows Chromium",
+          "passed": 31,
+          "subtests": 39,
+          "skipped": 0,
+          "sha256": "27B933B58673A0A84B32535F3049D0917FE6527773617EB6D7BB44D44C62D977"
+        },
+        {
+          "kind": "TypeScript and Vite build",
+          "result": "PASS"
+        }
+      ],
+      "verified": "The Jobs panel copies the saved server score and contributions for the current profile, search and job. The mounted test used a page-local clipboard fixture. The initial run caught a reversed expectation for two positive lines. The complete final run passed with the corrected expectation.",
+      "remaining": "Broader additive scoring, real deductions and operating-system clipboard permissions.",
+      "result": "PARTIAL"
+    }
+  ]
+}
