@@ -81,12 +81,19 @@ class SourceHttpClient:
             wait = scheduled - time.monotonic()
         self.check()
 
-    def get_json(self, url, *, params=None, poll_interval=CANCELLATION_POLL_INTERVAL):
+    def get_json(self, url, *, params=None, poll_interval=CANCELLATION_POLL_INTERVAL,
+                 content_type=None, parse_constant=None, parse_float=None,
+                 absolute_deadline=None):
         """Return one parsed JSON payload or a stable SourceError."""
-        return self._request_json("GET", url, params=params, poll_interval=poll_interval)
+        return self._request_json("GET", url, params=params, poll_interval=poll_interval,
+                                  content_type=content_type, parse_constant=parse_constant,
+                                  parse_float=parse_float, absolute_deadline=absolute_deadline)
 
-    def _request_json(self, method, url, *, params, poll_interval):
+    def _request_json(self, method, url, *, params, poll_interval, content_type=None,
+                      parse_constant=None, parse_float=None, absolute_deadline=None):
         self.check()
+        if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
+            raise SourceError("SOURCE_TIME_LIMIT")
         if self.transport is None:
             self._wait_for_rate_limit(poll_interval)
 
@@ -94,6 +101,8 @@ class SourceHttpClient:
         request_timeout = float(self.request_timeout)
         if callable(remaining_budget):
             request_timeout = min(request_timeout, remaining_budget())
+        if absolute_deadline is not None:
+            request_timeout = min(request_timeout, max(0.001, absolute_deadline - time.monotonic()))
 
         transport = (self.transport if self.transport is not None
                      else SourceTransport(self.check))
@@ -133,6 +142,8 @@ class SourceHttpClient:
                 try:
                     with client.stream(method, url, params=params) as response:
                         active_response.append(response)
+                        if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
+                            raise SourceError("SOURCE_TIME_LIMIT")
                         if response.is_redirect:
                             self._log("SOURCE_REDIRECT_BLOCKED", response.status_code)
                             raise SourceError("SOURCE_REDIRECT_BLOCKED")
@@ -156,11 +167,19 @@ class SourceHttpClient:
                             self._log("SOURCE_UNAVAILABLE", response.status_code, 300)
                             raise SourceError("SOURCE_UNAVAILABLE", retry_seconds=300)
 
+                        if content_type is not None:
+                            media_type = response.headers.get("content-type", "").partition(";")[0].strip().casefold()
+                            if media_type != content_type:
+                                self._log("SOURCE_PAYLOAD_INVALID", response.status_code)
+                                raise SourceError("SOURCE_PAYLOAD_INVALID")
+
                         content = bytearray()
                         body_budget = max(5, min(120, self.request_timeout * 2))
                         if callable(remaining_budget):
                             body_budget = min(body_budget, remaining_budget())
                         deadline = time.monotonic() + body_budget
+                        if absolute_deadline is not None:
+                            deadline = min(deadline, absolute_deadline)
 
                         def enforce_body_deadline():
                             if time.monotonic() >= deadline:
@@ -186,18 +205,22 @@ class SourceHttpClient:
                         if cancellation_errors:
                             raise cancellation_errors[0]
                         try:
-                            payload = json.loads(content)
+                            payload = json.loads(content, parse_constant=parse_constant,
+                                                 parse_float=parse_float)
                         except Exception as exc:
                             self._log("SOURCE_PAYLOAD_INVALID", response.status_code)
                             raise SourceError("SOURCE_PAYLOAD_INVALID") from exc
+                        enforce_body_deadline()
                 except httpx.TimeoutException as exc:
                     if cancellation_errors:
                         raise cancellation_errors[0]
+                    self.check()
                     self._log("SOURCE_TIMEOUT", retry_seconds=120)
                     raise SourceError("SOURCE_TIMEOUT", retry_seconds=120) from exc
                 except httpx.HTTPError as exc:
                     if cancellation_errors:
                         raise cancellation_errors[0]
+                    self.check()
                     self._log("SOURCE_NETWORK_ERROR", retry_seconds=120)
                     raise SourceError("SOURCE_NETWORK_ERROR", retry_seconds=120) from exc
             except BaseException:
