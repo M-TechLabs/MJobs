@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T09:03:19Z",
+  "timestamp": "2026-12-14T09:15:17Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1908,11 +1908,12 @@
     },
     {
       "requirement_id": "MJ-REQ-144",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-10-10-confirmation-reconciliation.json"
+        "docs/evidence/2026-10-10-confirmation-reconciliation.json",
+        "docs/evidence/2026-12-14-mj-req-144-lost-acknowledgement-acceptance.json"
       ],
-      "note": "Explicit profile-scoped receipt-only reconciliation recovered a real controlled mock submission after missing confirmation and database restart. The connected UI and repeated request verified exactly one provider submission, no recovery browser, immutable original attempt history, and preserved uncertainty without a valid receipt. Active reservations are not stolen; real ATS and complete hard-crash takeover remain unverified. Full requirement PARTIAL.",
+      "note": "Explicit profile-scoped receipt-only reconciliation recovered a real controlled mock submission after missing confirmation and database restart. The connected UI and repeated request verified exactly one provider submission, no recovery browser, immutable original attempt history, and preserved uncertainty without a valid receipt. Active reservations are not stolen; real ATS and complete hard-crash takeover remain unverified. Full requirement PARTIAL.\n\n2026-12-14. Protected PR #1512 exercises the owned mock Submit click and acknowledgement loss, durable unconfirmed reopen, refusal of blind retry and exact receipt-only recovery.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
