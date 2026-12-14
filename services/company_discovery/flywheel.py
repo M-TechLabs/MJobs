@@ -917,6 +917,9 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             if search_origin is not None:
                 source_audit["web_search_origin"] = search_origin
             with store.engine.begin() as connection:
+                if (verified_domain_authorization and connection.dialect.name == 'sqlite'
+                        and not connection.connection.driver_connection.in_transaction):
+                    connection.exec_driver_sql('BEGIN IMMEDIATE')
                 existing_enrollment = []
                 if verified_domain_authorization:
                     current_authorization = enrollment_guard(connection) if callable(enrollment_guard) else None
@@ -930,6 +933,41 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                         _locked_verified_domain_attempt, _validate_persisted_attempt_receipt,
                     )
                     operation_attempt = _locked_verified_domain_attempt(connection, current_authorization, check)
+                    current_request = connection.execute(select(m.company_discovery_requests).where(
+                        m.company_discovery_requests.c.id == current_authorization['request_id']
+                    ).with_for_update()).mappings().one_or_none()
+                    current_operation = connection.execute(select(m.operations).where(
+                        m.operations.c.id == current_authorization['operation_id']
+                    ).with_for_update()).mappings().one_or_none()
+                    current_params = (current_operation['params']
+                        if current_operation is not None and isinstance(current_operation['params'], dict) else {})
+                    if (current_request is None
+                            or current_request['authorization'] != 'VERIFIED_DOMAIN'
+                            or current_request['state'] != 'QUEUED'
+                            or current_request['company_id'] != resolved['company_id']
+                            or current_request['operation_id'] != current_authorization['operation_id']
+                            or current_request['profile_id'] != profile_id
+                            or current_request['profile_version'] != profile_version
+                            or not isinstance(profile_id, str) or not profile_id
+                            or not isinstance(profile_version, str) or not profile_version
+                            or current_operation is None
+                            or current_operation['kind'] != 'COMPANY_DISCOVER'
+                            or current_operation['entity_id'] != current_request['company_id']
+                            or current_operation['state'] != 'RUNNING'
+                            or current_operation['attempt_count'] != operation_attempt
+                            or current_params.get('discovery_request_id') != current_request['id']
+                            or current_params.get('discovery_request_revision') != current_request['revision']
+                            or current_params.get('profile_id') != current_request['profile_id']
+                            or current_params.get('profile_version') != current_request['profile_version']
+                            or not isinstance(current_params.get('candidate'), dict)
+                            or current_params.get('candidate', {}).get('company_website')
+                                != current_request['selected_website']):
+                        raise PublicFetchError('DISCOVERY_AUTHORIZATION_CHANGED')
+                    current_profile_version = connection.execute(select(m.profiles.c.version).where(
+                        m.profiles.c.id == current_request['profile_id']).with_for_update(
+                            read=True, skip_locked=True)).scalar_one_or_none()
+                    if current_profile_version != current_request['profile_version']:
+                        raise PublicFetchError('DISCOVERY_PROFILE_CHANGED')
                     source_audit.update(
                         discovery_request_id=current_authorization['request_id'],
                         discovery_operation_id=current_authorization['operation_id'],
@@ -942,8 +980,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                             or current_source['provider'] != source_record['provider']
                             or current_source['tenant'] != source_record['tenant']
                             or current_source['career_url'] != source_record['career_url']
-                            or current_source['endpoint'] != source_record['endpoint']
-                            or current_source['profile_id'] != profile_id):
+                            or current_source['endpoint'] != source_record['endpoint']):
                         raise PublicFetchError('DISCOVERY_SOURCE_CHANGED')
                     existing_enrollment = connection.execute(select(m.audit).where(
                         m.audit.c.action == 'COMPANY_SOURCE_DISCOVERED',
