@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T10:35:28Z",
+  "requirement_id": "MJ-REQ-297",
+  "issue": 298,
+  "result": "PARTIAL",
+  "tested_revision": "02947f6a3792471ab1ad288073e798e3b9907bcd",
+  "tested_tree": "4cc8418308ce3dbf1e43cac45d80a30896cfea4f",
+  "source_sha256": {
+    "apps/api/main.py": "8fbb4a66c3947f7c5841c53bc721ac2414ef7c98262c0d2de0e030bfea967169",
+    "packages/domain/safety.py": "de573d2f9a394b54cc93304a44165e78a92d8856de605379f0108e5ec159481c",
+    "services/agents/acceptance.py": "693a5db1b266af774b52abc6f1bf261c0bd7ce48c3f0f6af73d273483f243699",
+    "services/applications/submission_admission.py": "7f073f00a4b764120946da271d5a1e396cfbf2f40ead2359fcb417949068c7da",
+    "services/applications/browser_profiles.py": "fd7dd2aaac3dc4f63c72901868c3c44111299f9d3a58d3393d1f49281a96dce5",
+    "services/documents/sensitive_answer_policy.py": "b1d817184e80024f8f0af269600081c4d5ac56352ef4382102aab716c882677d",
+    "services/ai/tasks.py": "a55bbc90a82f8ab09a8dc0da7514abd3bab0e7195c9149d8346f8af141d6ed9e",
+    "services/ai/providers/__init__.py": "037499e85be47c61ac27c78352bfe1ce1f6f12f53cbd9224583abdb1caca50cc",
+    "tests/integration/test_prohibited_operation_boundaries.py": "e572d70f3a4e899e6677da8aab403ae00c7bb4bd3afcdb5a09e3ce1c1215fdbd",
+    "tests/integration/test_live_submission_intent_admission.py": "ea33af4ab1978793a5b887b1e65dfdfd412f741f70c673590a8c2fba6596e097",
+    "tests/unit/test_host_safety.py": "46075ac2a186cf35b6f8e1426abba3a733c76e4c29385a89b2444db038f4a5ae",
+    "tests/unit/test_dev_fixture_guard.py": "876005d2aba31ecafbd7761b43b81474dd63e00fe0176f7dc114466917926d3b",
+    "tests/integration/test_sensitive_answer_policy.py": "6f592fd16649ae425f08ab78dc7f9d789cfc16c7353133e6b7af31266d3fd20a",
+    "tests/integration/test_ai_task_settings_api.py": "0cf833b5e246586b5e34896df55828e8c948d26d2fb29d78948e4a833fd5d4ca"
+  },
+  "guard": {
+    "admitted_at_utc": "2026-12-14T10:31:49.5570301Z",
+    "samples": 10,
+    "cpu_mean_percent": 28.02,
+    "free_memory_gib": 20.15,
+    "other_owned_runtime": 0,
+    "owned_runtime_remaining": 0,
+    "python_non_loopback_attempts": 0,
+    "loopback_guard_sha256": "42CBF7D57E1F20F9786B1178C5543CADB0102A5064692CD0BF083355C5E47641"
+  },
+  "run": {
+    "command": "python -B <private loopback guard> -p no:cacheprovider -q -ra --tb=short -o faulthandler_timeout=55 --junitxml=<private> <selectors>",
+    "selectors": [
+      "tests/integration/test_prohibited_operation_boundaries.py",
+      "tests/integration/test_live_submission_intent_admission.py",
+      "tests/unit/test_host_safety.py",
+      "tests/unit/test_dev_fixture_guard.py",
+      "tests/integration/test_sensitive_answer_policy.py::SensitiveAnswerPolicyIntegrationTests::test_configured_demographic_text_stays_out_of_answer_bank_and_requires_review_for_export",
+      "tests/integration/test_ai_task_settings_api.py::AITaskSettingsApiTests::test_all_disabled_keeps_deterministic_matching_and_factual_documents_available"
+    ],
+    "tests": 67,
+    "subtests": 35,
+    "junit_cases": 102,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "junit_sha256": "3296745E4D3BBC0B0F1EF6F51AB71BA4E127320EBEEA7E2FEAF8875704CC884F"
+  },
+  "scope": "Deterministic gates deny fabricated inputs, barrier bypass, invalid consent and prohibited host/fixture actions. Bounded mock work and deterministic truthful document assistance remain available. Operator/manual adherence and live, hosted and deployed behavior require separate evidence."
+}

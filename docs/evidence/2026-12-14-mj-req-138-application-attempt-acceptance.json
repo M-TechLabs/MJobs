@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T10:35:28Z",
+  "requirement_id": "MJ-REQ-138",
+  "issue": 139,
+  "result": "PASS",
+  "protected_pr": 1517,
+  "protected_revision": "02947f6a3792471ab1ad288073e798e3b9907bcd",
+  "protected_tree": "4cc8418308ce3dbf1e43cac45d80a30896cfea4f",
+  "web_tree": "47fd2fadd568354d510b7f061ddfa238d7cfdb4a",
+  "source_sha256": {
+    "services/applications/attempt_history.py": "65aa4ecfc762d30923749b2496a08ad191ef6deb4aa89a9a620d1a5ff74f9723",
+    "services/applications/mock_adapter.py": "3fa8d49b33479df042bab9f31dd3ffc58902f429180465451720853d51d21eb3",
+    "apps/api/main.py": "8fbb4a66c3947f7c5841c53bc721ac2414ef7c98262c0d2de0e030bfea967169",
+    "packages/persistence/models.py": "1ff8dd89f3f10b44e0452a861b77339b47a78efbbaa40e84ccb0cca7c7297a29",
+    "tests/integration/test_application_attempt_history.py": "944f37f432995fef846a2fa03770e262c16c1c5c435c013c55c022b1fa665961",
+    "tests/unit/test_application_execution_context_receipt_139.py": "8f9d48c5d9a2c7a353ab27b8c9e211bf1266145c91d51348a5cef46e88cb5ee8",
+    "tests/browser/test_application_attempt_execution_receipts_139.py": "60456decc507ae90447cc34d0de6a7ab96d1f521edb78d5b832c1c22b31872c2",
+    "tests/browser/test_application_attempt_history.py": "82cdc95e3cef4e57eb36f34a8eaac7b9e5c5067aef215621d26ea870cd15fdf2"
+  },
+  "dedicated_runs": {
+    "tested_revision": "7fe7463da7473862dc63c00d95aae64958f277ee",
+    "tested_tree": "235142f5da25c2e4d4cb4a8e20893bdbc59be5b1",
+    "replay_head": "3128b43a2d3c094713fd2da251713afd09a0f6da",
+    "source_equivalence": "All executable Git blobs and the verified web asset inputs match the protected replay. The intervening protected change was planning and documentation.",
+    "runs": [
+      {
+        "selector": "tests/unit/test_application_execution_context_receipt_139.py",
+        "tests": 3,
+        "subtests": 0,
+        "junit_cases": 3,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "junit_sha256": "18353C93FB8EB4EBFB5C2E36F7B11C66E2C17D5596831462459A466169DBE458"
+      },
+      {
+        "selector": "tests/browser/test_application_attempt_execution_receipts_139.py::ApplicationAttemptReceiptBrowserTests::test_two_bound_contexts_create_distinct_durable_opaque_receipts",
+        "tests": 1,
+        "subtests": 0,
+        "junit_cases": 1,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "junit_sha256": "2DC0DE88C630319D65600F32D1B5BB9097006B96255ED0D5FBE9E68C03F31875"
+      }
+    ]
+  },
+  "protected_regression": {
+    "guard": {
+      "admitted_at_utc": "2026-12-14T10:31:49.5570301Z",
+      "samples": 10,
+      "cpu_mean_percent": 28.02,
+      "free_memory_gib": 20.15,
+      "other_owned_runtime": 0,
+      "owned_runtime_remaining": 0,
+      "python_non_loopback_attempts": 0,
+      "loopback_guard_sha256": "42CBF7D57E1F20F9786B1178C5543CADB0102A5064692CD0BF083355C5E47641"
+    },
+    "command": "python -B <private loopback guard> -p no:cacheprovider -q -ra --tb=short -o faulthandler_timeout=55 --junitxml=<private> <selector>",
+    "runs": [
+      {
+        "selector": "tests/integration/test_application_attempt_history.py",
+        "tests": 13,
+        "subtests": 6,
+        "junit_cases": 19,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "junit_sha256": "C0B0DCB894FF976D9BC98242618F1835EC33A9E9E3934F8DCCE19F9ABC9BD326"
+      },
+      {
+        "selector": "tests/browser/test_application_attempt_history.py::AttemptHistoryBrowserTests::test_browser_execution_replay_and_connected_history_survive_restart",
+        "tests": 1,
+        "subtests": 0,
+        "junit_cases": 1,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "junit_sha256": "B168DFBB07512584E0200D6925873C2B3A71696825CF01300E0C2ADC6082A70E"
+      }
+    ]
+  },
+  "criteria": [
+    "Multiple attempts retain distinct attempt IDs linked to the owning application and the exact original route. The saved start time, finish time and attempt state survive store reopen.",
+    "Attempt history preserves the opaque browser-session identifier and adapter. Each opened browser execution has its own stable opaque context reference, and a terminal attempt without a context cannot acquire one.",
+    "The last allowlisted step, safe failure code and scoped confirmation reference and timestamp survive reopen. Wrong-profile reads omit the history.",
+    "The ordinary connected attempt trace persists its ordered dry-run and explicit synthetic-submission phases, and exact replay creates no second browser context or submission.",
+    "The dedicated readback directly compares all eleven literal fields to the attempt row and immutable audit. The separate guarded browser receipt verifies the actual sanitized synthetic confirmation."
+  ],
+  "scope": "Local SQLite, profile-scoped API and guarded Chromium fixtures verify all eleven stored attempt fields. Live ATS, deployed and hosted verification remain unverified.",
+  "direct_field_readback": {
+    "tested_revision": "34fb0452349b88ae697821d7f554bb275f449e47",
+    "tested_tree": "2d134e61cbcd9c7de06c5ce06c022632f44b5889",
+    "test_blob": "79ee30b2c818c4be50d397aec889a3af3e3f1c31",
+    "test_sha256": "b192eba497d6049f36f096e4e22b8f715bef40d42fd3f2b96793c1806b3d74a7",
+    "selector": "tests/integration/test_application_attempt_literal_fields_139.py",
+    "tests": 3,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "junit_sha256": "9A11FCC9E30F6EC7202B973C23533C54BBEA61525409364466AEF50D4356D182",
+    "network_guard": "No non-loopback Python attempts",
+    "cleanup": "Zero scoped process remainder",
+    "verified": "The public projection matches all eleven canonical stored fields after SQLite reopen. A legacy row reports unknown context, and a mismatched application cannot mint or change an attempt receipt."
+  }
+}
