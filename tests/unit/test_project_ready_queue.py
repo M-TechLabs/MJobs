@@ -7,7 +7,8 @@ import sys
 import unittest
 
 from tools.verification.project_ready_queue import (
-    OwnershipRace, SourceError, _field_value, evaluate, live_owners,
+    KNOWN_PILOT_TOOLING_PATHS, OwnershipRace, SourceError, _active_worker_rows,
+    _field_value, classify_task_scope, evaluate, live_owners, orca_json,
     project_items_query, reconcile_owner_inventory,
 )
 from unittest.mock import patch
@@ -84,6 +85,66 @@ class ProjectReadyQueueTests(unittest.TestCase):
                    side_effect=[OwnershipRace("race one"), OwnershipRace("race two"), []]) as read:
             self.assertEqual(live_owners({389}), [])
         self.assertEqual(read.call_count, 3)
+
+    def test_orca_child_read_unbinds_only_session_scope_without_global_change(self):
+        observed = {}
+        completed = subprocess.CompletedProcess(
+            ["orca"], 0, stdout='{"ok":true,"result":{}}', stderr="")
+        with patch.dict("os.environ", {"ORCA_AGENT_SESSION_ID": "worker-session",
+                                        "ORCA_ENVIRONMENT": "local",
+                                        "ORCA_PAIRING_CODE": "preserved-routing"}):
+            with patch("tools.verification.project_ready_queue.subprocess.run",
+                       side_effect=lambda args, **kwargs: observed.update(kwargs) or completed):
+                orca_json("worker-list", "--terminal-state", "active", "--limit", "100")
+            self.assertNotIn("ORCA_AGENT_SESSION_ID", observed["env"])
+            self.assertEqual(observed["env"]["ORCA_ENVIRONMENT"], "local")
+            self.assertEqual(observed["env"]["ORCA_PAIRING_CODE"], "preserved-routing")
+            self.assertEqual(__import__("os").environ["ORCA_AGENT_SESSION_ID"], "worker-session")
+
+    def test_orca_roster_requires_all_scope_and_complete_pagination(self):
+        with patch("tools.verification.project_ready_queue.orca_json", return_value={"result": {
+                "scope": {"source": "bound"}, "workers": []}}):
+            with self.assertRaisesRegex(SourceError, "bound"):
+                _active_worker_rows()
+        with patch("tools.verification.project_ready_queue.orca_json", return_value={"result": {
+                "scope": {"source": "all"}, "workers": [], "nextCursor": "more"}}):
+            with self.assertRaisesRegex(SourceError, "incomplete"):
+                _active_worker_rows()
+
+    def test_contract_validates_exact_no_product_pilot_scope(self):
+        spec = ("Implement Project #1 Ready-queue pilot. Own only root AGENTS.md, the repo-local "
+                "mjobs-delivery skill, the minimum read-only Project queue tooling and direct "
+                "regression tests, and corresponding succinct continuity instructions if needed. "
+                "No GitHub writes, Project mutations, issue edits, claims.")
+        result = classify_task_scope("ctx-pilot", "task-pilot", "Implement the queue", spec, "dispatched")
+        self.assertEqual(result["kind"], "tooling_only")
+        self.assertEqual(set(result["owned_paths"]), KNOWN_PILOT_TOOLING_PATHS)
+
+    def test_mixed_or_expanded_no_product_scope_is_not_waived(self):
+        base = ("Own only root AGENTS.md, the repo-local mjobs-delivery skill, the minimum read-only "
+                "Project queue tooling and direct regression tests, and continuity instructions. "
+                "No GitHub writes, Project mutations, issue edits, claims.")
+        mixed = classify_task_scope("ctx", "task", "queue", base + "\nOwned issue: #389", "dispatched")
+        self.assertEqual(mixed["kind"], "unknown_write_scope")
+        expanded = base.replace("continuity instructions.",
+                                "continuity instructions and apps/web/src/new-product.ts.")
+        self.assertEqual(classify_task_scope("ctx", "task", "queue", expanded, "dispatched")["kind"],
+                         "unknown_write_scope")
+        with self.assertRaisesRegex(SourceError, "mixes read-only and write"):
+            classify_task_scope("ctx", "task", "review",
+                "Use mjobs-delivery read only. Own only apps/api/source.py. Do not edit.", "dispatched")
+
+    def test_pr_or_prerequisite_numbers_do_not_claim_issue_ownership(self):
+        result = classify_task_scope("ctx", "task", "Change PR #389",
+                                     "Implement the change after prerequisite PR #389 merges.", "dispatched")
+        self.assertEqual(result["kind"], "unknown_write_scope")
+        exact = classify_task_scope("ctx", "task", "Change PR #389",
+                                    "Owned issue: #389\nOwn only apps/web/src/companion.ts.", "dispatched")
+        self.assertEqual(exact["kind"], "issue_scoped")
+        self.assertEqual(exact["issue_numbers"], [389])
+
+    def test_settled_historical_dispatch_has_no_active_claim(self):
+        self.assertEqual(classify_task_scope("ctx", "task", "old", "", "completed")["kind"], "settled")
         with patch("tools.verification.project_ready_queue._live_owners_once",
                    side_effect=OwnershipRace("still changing")) as read:
             with self.assertRaisesRegex(SourceError, "after two retries"):

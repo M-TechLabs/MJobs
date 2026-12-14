@@ -25,6 +25,15 @@ MAX_LIVE_CALLS = 250
 PRIORITY_ORDER = {f"P{i}": i for i in range(7)}
 _LIVE_DEADLINE: float | None = None
 _LIVE_CALLS = 0
+KNOWN_PILOT_TOOLING_PATHS = {
+    "AGENTS.md",
+    ".agents/skills/mjobs-delivery/SKILL.md",
+    "tools/verification/project_ready_queue.py",
+    "tests/unit/test_project_ready_queue.py",
+    "tests/fixtures/project_ready_queue_positive.json",
+    "tests/fixtures/project_ready_queue_positive.expected.json",
+    "docs/AI_AGENT_CONTINUITY.md",
+}
 
 
 class SourceError(RuntimeError):
@@ -252,7 +261,7 @@ def gh_pages(path: str, *, timeout: int = 60, jq_filter: str = ".[] | @json") ->
         raise SourceError("GitHub REST returned invalid paginated JSON") from exc
 
 
-def _live_run(argv: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+def _live_run(argv: list[str], timeout: int, *, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     global _LIVE_CALLS
     _LIVE_CALLS += 1
     if _LIVE_CALLS > MAX_LIVE_CALLS:
@@ -263,11 +272,15 @@ def _live_run(argv: list[str], timeout: int) -> subprocess.CompletedProcess[str]
             raise SourceError("live source exceeded the 180-second run bound")
         timeout = min(timeout, max(1, int(remaining)))
     return subprocess.run(argv, text=True, encoding="utf-8", errors="replace",
-                          capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout)
+                          capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout, env=env)
 
 
 def orca_json(*args: str, timeout: int = 30) -> dict[str, Any]:
-    result = _live_run(["orca", "orchestration", *args, "--json"], timeout)
+    # A bound worker token makes worker-list look complete while showing only
+    # its Run. Remove only the child session selector for the read-only roster.
+    child_env = os.environ.copy()
+    child_env.pop("ORCA_AGENT_SESSION_ID", None)
+    result = _live_run(["orca", "orchestration", *args, "--json"], timeout, env=child_env)
     if result.returncode:
         raise SourceError("fresh Orca ownership source unavailable: "
                           + (result.stderr or "command failed").strip().splitlines()[0][:180])
@@ -284,7 +297,10 @@ def _active_worker_rows() -> list[dict[str, Any]]:
     payload = orca_json("worker-list", "--terminal-state", "active", "--limit", str(MAX_ORCA_WORKERS))
     result = payload.get("result") or {}
     workers = result.get("workers")
-    if not isinstance(workers, list) or result.get("nextCursor"):
+    scope = result.get("scope")
+    if not isinstance(workers, list) or not isinstance(scope, dict) or scope.get("source") != "all":
+        raise SourceError("Orca worker-list is bound, not a complete local ownership roster")
+    if result.get("nextCursor"):
         raise SourceError("active Orca ownership inventory is incomplete or exceeds its 100-worker bound")
     if any(not isinstance(row, dict) for row in workers):
         raise SourceError("Orca returned an ambiguous active worker record")
@@ -292,20 +308,92 @@ def _active_worker_rows() -> list[dict[str, Any]]:
 
 
 def _is_mjobs_workspace(row: dict[str, Any]) -> bool:
+    """Use the exact Orca workspace locator only to select this repository."""
     workspace = str(row.get("workspace") or "").replace("\\", "/").casefold()
     return "workspaces/mjobs/" in workspace or workspace.endswith("/mjobs")
 
 
-def _branch_issue_refs(workspace: str) -> set[int]:
-    repo_path = workspace.split("::", 1)[-1]
-    try:
-        branch_run = _live_run(["git", "-C", repo_path, "branch", "--show-current"], 5)
-    except subprocess.TimeoutExpired as exc:
-        raise SourceError("could not resolve active MJobs worktree branch") from exc
-    if branch_run.returncode:
-        raise SourceError("could not resolve active MJobs worktree branch")
-    return {int(value) for value in re.findall(
-        r"(?:mjobs|mjreq|fix)[-_](\d{2,4})(?:[-_/]|$)", branch_run.stdout.strip(), re.I)}
+def _task_issue_refs(spec: str) -> set[int]:
+    """Read explicit owned Issue anchors, never bare title/PR/prerequisite numbers."""
+    refs = {int(value) for value in re.findall(
+        r"(?im)^\s*(?:owned issue|issue scope|target issue)\s*[:=]\s*#?(\d{1,5})\b", spec)}
+    refs.update(int(value) for value in re.findall(
+        r"(?i)\bdedicated\s+#(\d{1,5})\s+test paths\b", spec))
+    refs.update(int(value) for value in re.findall(
+        r"(?i)\bexisting\s+#(\d{1,5})\s+(?:owner|isolated lane)\b", spec))
+    return refs
+
+
+def _is_explicit_read_only(spec: str) -> bool:
+    text = spec.casefold()
+    read_markers = ("mjobs-delivery read only", "read-only analysis", "lightweight read-only",
+                    "do not edit", "do not write", "no edits")
+    write_markers = ("own only", "implement ", "commit ", "author ", "before edits")
+    has_read = any(marker in text for marker in read_markers)
+    has_write = any(marker in text for marker in write_markers)
+    if has_read and has_write:
+        raise SourceError("Orca task contract mixes read-only and write instructions")
+    return has_read
+
+
+def _has_pilot_tooling_scope_markers(spec: str) -> bool:
+    text = spec.casefold()
+    required = (
+        "own only root agents.md",
+        "repo-local mjobs-delivery skill",
+        "minimum read-only project queue tooling",
+        "direct regression tests",
+        "continuity instructions",
+        "no github writes, project mutations, issue edits, claims",
+    )
+    return all(marker in text for marker in required)
+
+
+def _is_known_pilot_tooling_task(dispatch_id: str, task_id: str, spec: str) -> bool:
+    """Validate the current contract's explicit no-product owned-path scope."""
+    if not _has_pilot_tooling_scope_markers(spec):
+        return False
+    if _task_issue_refs(spec):
+        return False
+    # The contract's noun scopes map only to this exact allowlist. Any literal
+    # extra path in its Own-only clause invalidates the no-product classification.
+    clause = re.search(r"(?is)Own only root AGENTS\.md,(.*?continuity instructions(?: if needed)?)(?=\.)", spec)
+    if not clause:
+        return False
+    path_tokens = re.findall(
+        r"(?i)(?:\.agents|apps|services|tests|tools|docs|planning|fixtures|workers|packages)/[\w./-]+",
+        clause.group(1))
+    normalized = {token.rstrip(".,;:").replace("\\", "/") for token in path_tokens}
+    allowed_tokens = {path for path in KNOWN_PILOT_TOOLING_PATHS if path != "AGENTS.md"}
+    if not normalized.issubset(allowed_tokens):
+        return False
+    return bool(dispatch_id and task_id)
+
+
+def classify_task_scope(dispatch_id: str, task_id: str, title: str, spec: str,
+                        status: str) -> dict[str, Any]:
+    """Classify ownership only from current Orca task-contract evidence."""
+    if status in {"completed", "failed", "cancelled"}:
+        return {"kind": "settled", "issue_numbers": [], "owned_paths": []}
+    readonly = _is_explicit_read_only(spec)
+    issue_numbers = sorted(_task_issue_refs(spec))
+    if readonly:
+        return {"kind": "read_only", "issue_numbers": issue_numbers, "owned_paths": []}
+    if _has_pilot_tooling_scope_markers(spec) and not _is_known_pilot_tooling_task(
+            dispatch_id, task_id, spec):
+        return {"kind": "unknown_write_scope", "issue_numbers": [],
+                "owned_paths": sorted(KNOWN_PILOT_TOOLING_PATHS)}
+    if _is_known_pilot_tooling_task(dispatch_id, task_id, spec):
+        return {"kind": "tooling_only", "issue_numbers": [],
+                "owned_paths": sorted(KNOWN_PILOT_TOOLING_PATHS)}
+    owned_paths = sorted({token.rstrip(".,;:").replace("\\", "/") for token in re.findall(
+        r"(?i)(?:\.agents|apps|services|tests|tools|docs|planning|fixtures|workers|packages)/[\w./-]+",
+        spec)})
+    if issue_numbers:
+        return {"kind": "issue_scoped", "issue_numbers": issue_numbers, "owned_paths": owned_paths}
+    if owned_paths:
+        return {"kind": "path_scoped_unmapped", "issue_numbers": [], "owned_paths": owned_paths}
+    return {"kind": "unknown_write_scope", "issue_numbers": [], "owned_paths": owned_paths}
 
 
 def reconcile_owner_inventory(initial: dict[str, set[int]], final: dict[str, set[int]],
@@ -325,64 +413,53 @@ def reconcile_owner_inventory(initial: dict[str, set[int]], final: dict[str, set
             raise OwnershipRace("candidate issue ownership changed during the scan")
 
 
-def _live_owners_once(candidate_numbers: set[int]) -> list[dict[str, Any]]:
-    rows = _active_worker_rows()
-    active: list[dict[str, Any]] = []
-    observed: dict[str, set[int]] = {}
+def _owners_from_rows(rows: list[dict[str, Any]], candidate_numbers: set[int]) -> list[dict[str, Any]]:
+    owners: list[dict[str, Any]] = []
     for row in rows:
         if not _is_mjobs_workspace(row):
             continue
-        workspace = str(row.get("workspace") or "")
-        dispatch_id = str(row.get("dispatchId") or "")
-        branch_refs = _branch_issue_refs(workspace)
-        if row.get("liveness") != "live" or row.get("terminalState") != "active":
-            if not branch_refs:
-                raise SourceError("an Orca worker has ambiguous ownership evidence")
-            if candidate_numbers.intersection(branch_refs):
-                raise OwnershipRace("candidate issue worker liveness changed during the ownership scan")
-            continue
-        show = orca_json("worker-show", "--dispatch", str(row.get("dispatchId")), "--full")
-        dispatch = ((show.get("result") or {}).get("dispatch") or {})
-        observation = (((show.get("result") or {}).get("observation") or {}))
-        if (dispatch.get("status") != "dispatched" or observation.get("status") != "live"
-                or observation.get("exactWorker") is not True):
-            if not branch_refs:
-                raise SourceError("an Orca worker changed state and its issue ownership is ambiguous")
-            if candidate_numbers.intersection(branch_refs):
-                raise OwnershipRace("a candidate issue owner changed state during the ownership scan")
-            # The worktree is issue-specific and unrelated to current Ready
-            # cards, so its stale inventory row cannot claim a candidate.
-            continue
+        dispatch_id, task_id = str(row.get("dispatchId") or ""), str(row.get("taskId") or "")
+        show = orca_json("worker-show", "--dispatch", dispatch_id, "--full")
+        result = show.get("result") or {}
+        dispatch = result.get("dispatch") or {}
+        observation = result.get("observation") or {}
         run_id = dispatch.get("runId")
+        if not run_id or dispatch.get("taskId") != task_id:
+            raise SourceError(f"Orca active worker {dispatch_id} has no exact task binding")
         tasks_payload = orca_json("task-list", "--run", str(run_id), "--full")
         tasks = ((tasks_payload.get("result") or {}).get("tasks") or [])
-        task = next((candidate for candidate in tasks if candidate.get("id") == row.get("taskId")), None)
-        if not isinstance(task, dict) or task.get("status") not in {"dispatched", "ready"}:
-            if not branch_refs:
-                raise SourceError("active MJobs Orca task has ambiguous ownership")
-            if candidate_numbers.intersection(branch_refs):
-                raise OwnershipRace("a candidate Orca task changed status during the ownership scan")
+        task = next((candidate for candidate in tasks if candidate.get("id") == task_id), None)
+        if not isinstance(task, dict) or not isinstance(task.get("spec"), str):
+            raise SourceError(f"Orca task contract missing for active dispatch {dispatch_id}/{task_id}")
+        scope = classify_task_scope(dispatch_id, task_id, str(task.get("task_title") or ""),
+                                    task["spec"], str(task.get("status") or ""))
+        if scope["kind"] in {"settled", "read_only", "tooling_only"}:
             continue
-        title_refs = {int(value) for value in re.findall(r"#(\d{1,5})\b", str(task.get("task_title") or ""))}
-        refs = branch_refs or title_refs
-        if not refs:
-            raise SourceError("active MJobs Orca task has no issue-specific ownership evidence")
-        observed[dispatch_id] = refs
-        active.append({"issue_numbers": sorted(refs),
-                       "active": True, "fresh": True,
-                       "ambiguous": False,
+        if scope["kind"] != "issue_scoped":
+            paths = ", ".join(scope.get("owned_paths", [])) or "none declared"
+            raise SourceError(f"active Orca task {dispatch_id}/{task_id} has unknown writable scope; owned paths: {paths}")
+        refs = set(scope["issue_numbers"])
+        fresh_live = (dispatch.get("status") == "dispatched"
+                      and observation.get("status") == "live"
+                      and observation.get("exactWorker") is True)
+        if not fresh_live or row.get("liveness") != "live" or row.get("terminalState") != "active":
+            if candidate_numbers.intersection(refs):
+                raise OwnershipRace(f"candidate issue owner {dispatch_id}/{task_id} changed during the scan")
+            continue
+        owners.append({"issue_numbers": sorted(refs), "active": True, "fresh": True,
+                       "ambiguous": False, "dispatch_id": dispatch_id, "task_id": task_id,
                        "task_title": str(task.get("task_title") or "")[:160],
-                       "workspace": workspace})
-    # Reconcile a second live inventory. Changes confined to known issue IDs
-    # outside the Ready set are harmless; candidate-affecting changes retry.
-    final_rows = _active_worker_rows()
-    final_by_id = {str(row.get("dispatchId")): row for row in final_rows
-                   if _is_mjobs_workspace(row) and row.get("liveness") == "live"
-                   and row.get("terminalState") == "active"}
-    final_refs = {dispatch_id: _branch_issue_refs(str(row.get("workspace") or ""))
-                  for dispatch_id, row in final_by_id.items()}
-    reconcile_owner_inventory(observed, final_refs, candidate_numbers)
-    return active
+                       "owned_paths": scope.get("owned_paths", [])})
+    return owners
+
+
+def _live_owners_once(candidate_numbers: set[int]) -> list[dict[str, Any]]:
+    first = _owners_from_rows(_active_worker_rows(), candidate_numbers)
+    second = _owners_from_rows(_active_worker_rows(), candidate_numbers)
+    first_map = {owner["dispatch_id"]: set(owner["issue_numbers"]) for owner in first}
+    second_map = {owner["dispatch_id"]: set(owner["issue_numbers"]) for owner in second}
+    reconcile_owner_inventory(first_map, second_map, candidate_numbers)
+    return second
 
 
 def live_owners(candidate_numbers: set[int]) -> list[dict[str, Any]]:
