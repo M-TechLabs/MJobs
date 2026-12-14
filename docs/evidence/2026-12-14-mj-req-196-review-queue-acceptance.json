@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-12-14T06:33:51Z",
+  "requirement_id": "MJ-REQ-196",
+  "github_issue": 197,
+  "protected_snapshot": "245d7c5aeb308d628b6791ddda0bedb38b0a3408",
+  "protected_pr": 1485,
+  "result": "PASS",
+  "criteria": {
+    "categories": [
+      "CAPTCHA",
+      "login",
+      "unknown question",
+      "sensitive question",
+      "low-confidence field",
+      "unsupported ATS",
+      "ambiguous submission",
+      "document validation"
+    ],
+    "screen": "The mounted review queue shows the reason, a next action, and navigation to the saved review.",
+    "persistence_and_safety": "Synthetic cases cover saved blockers across reload and profile switch, missing and stale inputs, reason-specific guidance in fixture and personal modes, and explicit answer-saving consent. External submission stayed off."
+  },
+  "mounted_validation": {
+    "web_source_tree": "85ec6a5916105df9b07200ea2d994aeb8bad7b2f",
+    "build_inputs_sha256": "A11EF83B8C076F148F78785F7B0AA0C4F902F4D7A5C7A8A7BB3082E349634EDF",
+    "preceding_revision": "d084089000b828d7398221f3742052d16e4aa428",
+    "preceding_junit_sha256": "3B9FF53E0FD583E8DF2AA0585510F522A04DE5676B9F90EB161C21F7A0876701",
+    "preceding_outcome": "Four guarded selectors. Three passed, including two passing subtests. One selector failed its exact unsupported-ATS text expectation.",
+    "final_revision": "ab59b26dfd01f187f0fc59fc8db6e40884e05458",
+    "final_junit_sha256": "94D6CD49AE6193996D55E5538B614BD802AB3EC4AB89AB72A1B678FA5653897E",
+    "final_outcome": "The changed unsupported-ATS selector passed on the same verified build assets. Its assertion checks the persisted reason and safe next action within the same queue row. The other three selectors were unchanged."
+  },
+  "limits": [
+    "The guarded runs use owned loopback, synthetic profiles and SQLite. Deployed runtime, external providers and hosted checks were not run."
+  ]
+}
