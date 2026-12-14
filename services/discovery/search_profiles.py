@@ -10,6 +10,7 @@ from packages.persistence.store import now, upsert
 from services.discovery.search_semantics import (
     DATE_WINDOWS, EMPLOYMENT_TYPES, EXPERIENCE_LEVELS, SALARY_PERIODS, US_STATES, parse_timestamp,
 )
+from services.discovery.search_locale_admission import validate_search_locale_filters
 from services.discovery.skill_taxonomy import normalize_skill_list
 from services.discovery.requirement_parsers import CLEARANCE_LEVELS, WORK_AUTHORIZATION_FLAGS
 from services.discovery.negative_filters import NEGATIVE_CONDITIONS
@@ -367,6 +368,13 @@ def save_search_profile(store, data):
             raise ValueError("Saved Jobs filters must be disabled for provider scheduling")
         if source_ids is None:
             source_ids = existing["source_ids"] if existing else []
+        if source_ids:
+            selected_sources = [
+                dict(row) for row in connection.execute(
+                    select(m.job_sources.c.id, m.job_sources.c.provider).where(
+                        m.job_sources.c.id.in_(source_ids))).mappings()
+            ]
+            validate_search_locale_filters(criteria, selected_sources)
         created_at = existing["created_at"] if existing else timestamp
         changed = existing is not None and any((
             existing["profile_id"] != data["profile_id"],

@@ -17,6 +17,8 @@ from services.discovery.sources.collect import collect_source
 from services.discovery.sources.errors import SourceError
 from services.discovery.search_semantics import evaluate_search
 from services.discovery.sources.arbeitnow import Arbeitnow
+from services.discovery.sources.remoteok import RemoteOK
+from services.discovery.sources.wwr import WeWorkRemotely
 
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "arbeitnow.json"
@@ -25,6 +27,24 @@ EXPECTED_LOCALE = {
     "country": "PARTIAL",
     "currency": "UNSUPPORTED",
     "remote": "PARTIAL",
+}
+EXPECTED_REMOTEOK_LOCALE = {
+    "version": 1,
+    "country": "PARTIAL",
+    "currency": "PARTIAL",
+    "remote": "PARTIAL",
+}
+EXPECTED_WWR_LOCALE = {
+    "version": 1,
+    "country": "PARTIAL",
+    "currency": "PARTIAL",
+    "remote": "PARTIAL",
+}
+EXPECTED_TESTEDRECRUITS_LOCALE = {
+    "version": 1,
+    "country": "UNSUPPORTED",
+    "currency": "UNSUPPORTED",
+    "remote": "UNSUPPORTED",
 }
 
 
@@ -38,6 +58,10 @@ class SourceLocaleCapabilities404Tests(unittest.TestCase):
             self.store, "http://127.0.0.1:8090", self.root,
             "redis://127.0.0.1:1/0", operation_mode="PERSONAL",
         ))
+        self.store.save_profile({
+            "id": "fixture", "name": "Locale Fixture",
+            "email": "locale-fixture@example.test", "facts": [],
+        })
 
     def tearDown(self):
         self.client.close()
@@ -169,6 +193,124 @@ class SourceLocaleCapabilities404Tests(unittest.TestCase):
                                    transport=httpx.MockTransport(respond))
         self.assertEqual(collected["jobs_seen"], 1)
         self.assertEqual(calls, ["https://www.arbeitnow.com/api/job-board-api"])
+
+    def test_saved_search_readback_rejects_unsupported_provider_country(self):
+        for payload in (
+            {"provider": "arbeitnow", "tenant": "default"},
+            {"provider": "remoteok", "tenant": "default"},
+            {"provider": "wwr", "tenant": "default"},
+            {"provider": "testedrecruits", "tenant": "7/acme-company"},
+        ):
+            configured = self.client.put("/sources", json=payload)
+            self.assertEqual(configured.status_code, 200, configured.text)
+
+        rows = {row["provider"]: row for row in
+                self.client.get("/sources").json()["sources"]}
+        self.assertEqual(rows["arbeitnow"]["capabilities"]["locale_metadata"], EXPECTED_LOCALE)
+        self.assertEqual(
+            rows["remoteok"]["capabilities"]["locale_metadata"], EXPECTED_REMOTEOK_LOCALE)
+        self.assertEqual(rows["wwr"]["capabilities"]["locale_metadata"], EXPECTED_WWR_LOCALE)
+        self.assertEqual(
+            rows["testedrecruits"]["capabilities"]["locale_metadata"],
+            EXPECTED_TESTEDRECRUITS_LOCALE)
+        # The declarations shown through the normal source readback are the
+        # same ones each adapter declares, so the matrix cannot silently drift.
+        self.assertEqual(Arbeitnow().capabilities().as_dict()["locale_metadata"],
+                         EXPECTED_LOCALE)
+        self.assertEqual(RemoteOK().capabilities().as_dict()["locale_metadata"],
+                         EXPECTED_REMOTEOK_LOCALE)
+        self.assertEqual(WeWorkRemotely().capabilities().as_dict()["locale_metadata"],
+                         EXPECTED_WWR_LOCALE)
+
+        # A non-US Remote OK row keeps its exact raw location and projects only
+        # the explicit Canada restriction and explicit U.S.-dollar salary.
+        remoteok_job = RemoteOK().normalize({
+            "id": "locale-ca-1", "position": "Platform Engineer",
+            "company": "Synthetic Locale Co",
+            "description": "Build and operate reliable distributed systems.",
+            "location": "Canada Only", "salary_min": 120000, "salary_max": 150000,
+            "apply_url": "https://remoteok.com/remote-jobs/locale-ca-1",
+            "date": "2026-11-01T00:00:00+00:00", "tags": ["python"],
+        })
+        self.assertEqual(remoteok_job["location"], "Canada Only")
+        self.assertEqual(remoteok_job["attributes"]["country"], "CA")
+        self.assertEqual(remoteok_job["attributes"]["remote_regions"], ["CA"])
+        self.assertEqual(remoteok_job["attributes"]["salary_currency"], "USD")
+
+        # A non-US currency amount is never coerced into a U.S.-dollar claim,
+        # while the explicit country and the exact raw location are preserved.
+        uk_currency_job = RemoteOK().normalize({
+            "id": "locale-gbp-1", "position": "Data Engineer",
+            "company": "Synthetic UK Locale Co",
+            "description": "Compensation is \u00a390,000 per year. Build reliable systems.",
+            "location": "United Kingdom",
+            "apply_url": "https://remoteok.com/remote-jobs/locale-gbp-1",
+            "date": "2026-11-02T00:00:00+00:00", "tags": ["python"],
+        })
+        self.assertEqual(uk_currency_job["location"], "United Kingdom")
+        self.assertEqual(uk_currency_job["attributes"]["country"], "GB")
+        self.assertIsNone(uk_currency_job["attributes"]["salary_currency"])
+        self.assertIsNone(uk_currency_job["attributes"]["salary_min"])
+        self.assertEqual(uk_currency_job["attributes"]["salary_source"], "UNKNOWN")
+
+        arbeitnow_id = identity("arbeitnow", "default")
+        testedrecruits_id = identity("testedrecruits", "7/acme-company")
+        supported = self.client.put("/search-profiles", json={
+            "id": "locale-supported", "profile_id": "fixture", "name": "GB roles",
+            "countries": ["GB"], "source_ids": [arbeitnow_id],
+        })
+        self.assertEqual(supported.status_code, 200, supported.text)
+        readback = self.client.get("/search-profiles/locale-supported").json()
+        self.assertEqual(readback["criteria"]["countries"], ["GB"])
+        self.assertEqual(readback["source_ids"], [arbeitnow_id])
+
+        for search_id, criteria, expected in (
+            ("locale-rejected", {"countries": ["CA"]}, "country metadata"),
+            ("locale-region-rejected", {"remote_regions": ["CA"]},
+             "remote-region metadata"),
+        ):
+            rejected = self.client.put("/search-profiles", json={
+                "id": search_id, "profile_id": "fixture", "name": "Unsupported locale",
+                "source_ids": [testedrecruits_id], **criteria,
+            })
+            self.assertEqual(rejected.status_code, 422, rejected.text)
+            self.assertIn("testedrecruits", rejected.text)
+            self.assertIn(expected, rejected.text)
+            self.assertEqual(
+                self.client.get(f"/search-profiles/{search_id}").status_code, 404)
+        persisted = self.client.get(
+            "/search-profiles", params={"profile_id": "fixture"}).json()["search_profiles"]
+        self.assertNotIn("locale-rejected", {row["id"] for row in persisted})
+        self.assertNotIn("locale-region-rejected", {row["id"] for row in persisted})
+
+        # An update that would introduce the unsupported pairing fails without
+        # rewriting the previously readable saved search.
+        rejected_update = self.client.put("/search-profiles", json={
+            "id": "locale-supported", "profile_id": "fixture", "name": "GB roles",
+            "source_ids": [testedrecruits_id],
+        })
+        self.assertEqual(rejected_update.status_code, 422, rejected_update.text)
+        readback = self.client.get("/search-profiles/locale-supported").json()
+        self.assertEqual(readback["criteria"]["countries"], ["GB"])
+        self.assertEqual(readback["source_ids"], [arbeitnow_id])
+
+        # An adapter with no reviewed declaration stays UNDECLARED: it is not
+        # mislabeled UNSUPPORTED, so the combination is not rejected here.
+        remotive = self.client.put("/sources", json={
+            "provider": "remotive", "tenant": "default",
+        })
+        self.assertEqual(remotive.status_code, 200, remotive.text)
+        undeclared = self.client.put("/search-profiles", json={
+            "id": "locale-undeclared", "profile_id": "fixture", "name": "Undeclared",
+            "countries": ["CA"], "source_ids": [identity("remotive", "default")],
+        })
+        self.assertEqual(undeclared.status_code, 200, undeclared.text)
+        readback = self.client.get("/search-profiles/locale-undeclared").json()
+        self.assertEqual(readback["criteria"]["countries"], ["CA"])
+        self.assertNotIn(
+            "locale_metadata",
+            {row["provider"]: row for row in
+             self.client.get("/sources").json()["sources"]}["remotive"]["capabilities"])
 
 
 if __name__ == "__main__":
