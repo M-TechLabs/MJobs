@@ -21,8 +21,9 @@ from services.applications.mock_adapter import _authorize
 from services.applications import submission_admission
 from services.applications.submission_admission import ROUTE_CHECKED, authorize_submission
 from services.applications.attempt_history import (
-    FINISHED, STARTED, _event_id, input_fingerprint, input_snapshot,
+    FINISHED, STARTED, _event_id, finish_attempt, input_fingerprint, input_snapshot,
 )
+from tests.integration.mock_admission_review_fixture import prepare_mock_admission_review
 from services.dedupe.routes import route_underlying_key
 from services.discovery import pipeline
 from services.documents.generate import prepare
@@ -67,11 +68,29 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE))
         self._discover_fixture()
         self.applications = []
+        self._mock_attempts = {}
+        self._mock_attempt_counter = 0
         for job in self.store.jobs("fixture")[:2]:
             identifier = prepare(self.store, job["id"], "fixture", self.root)
             self.store.transition(identifier, ["PREPARED"], "READY_TO_SUBMIT")
             self.applications.append(identifier)
         self.assertEqual(len(self.applications), 2)
+
+    def _prepare_mock_admission(self, identifier, *, request_suffix="admission"):
+        if identifier not in self._mock_attempts:
+            self._mock_attempt_counter += 1
+            self._mock_attempts[identifier] = prepare_mock_admission_review(
+                self.store, identifier,
+                request_id=f"{request_suffix}-{self._mock_attempt_counter}",
+            )
+        return self._mock_attempts[identifier]
+
+    def _finish_mock_admission(self, identifier):
+        attempt_id = self._mock_attempts.pop(identifier, None)
+        if attempt_id is None:
+            return
+        finish_attempt(self.store, attempt_id, self.store.application(identifier),
+                       error=ValueError("synthetic admission fixture stops before submit"))
 
     def _set_match_score(self, identifier, score):
         application = self.store.application(identifier)
@@ -88,7 +107,11 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         # supplying a caller-side match score. The argument is confidence only.
         reopened = Store(self.store.url)
         try:
-            decision = _authorize(reopened, identifier, confidence)
+            current = self.store.application(identifier)
+            attempt_id = (self._prepare_mock_admission(identifier)
+                          if current["target"] == "MOCK" else None)
+            decision = _authorize(
+                reopened, identifier, confidence, active_attempt_id=attempt_id)
             state = reopened.application(identifier)["state"]
             with reopened.engine.connect() as connection:
                 audits = connection.execute(select(func.count()).select_from(m.audit).where(
@@ -235,18 +258,16 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         application_id = self.applications[0]
         first = self.store.application(application_id)
         first_route = first["route_id"]
-        with self.store.engine.connect() as connection:
-            first_route_row = dict(connection.execute(select(m.routes).where(
-                m.routes.c.id == first_route)).mappings().one())
-        alias = self._insert_route(
-            "route-limit-alias", application_id, provider="fixture-alias",
-            tenant="alias-tenant", requisition=first_route_row["requisition"])
+        # The route table has a unique company/provider/tenant/requisition
+        # key, so a second row with the same underlying route cannot exist.
+        # Reopening the same route exercises the repeated-identity case.
+        alias = first_route
         second = self._insert_route(
-            "route-limit-second", application_id, provider="fixture-ats",
-            tenant="fixture-tenant", requisition="distinct-second")
+            "route-limit-second", application_id, provider="mock-ats",
+            tenant="example", requisition="distinct-second")
         third = self._insert_route(
-            "route-limit-third", application_id, provider="fixture-ats",
-            tenant="fixture-tenant", requisition="distinct-third")
+            "route-limit-third", application_id, provider="mock-ats",
+            tenant="example", requisition="distinct-third")
         with self.store.engine.connect() as connection:
             third_route = dict(connection.execute(select(m.routes).where(
                 m.routes.c.id == third)).mappings().one())
@@ -281,24 +302,35 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         limits = {**dict.fromkeys(KEYS, "10000"), ROUTE_LIMIT_KEY: "2"}
 
         with patch.dict(os.environ, limits, clear=True):
-            first_decision = authorize_submission(self.store, application_id, 100)
+            first_attempt = self._prepare_mock_admission(application_id)
+            first_decision = authorize_submission(
+                self.store, application_id, 100, active_attempt_id=first_attempt)
             self.assertTrue(first_decision.allowed, first_decision.reasons)
+            self._finish_mock_admission(application_id)
             self._reopen_for_route(application_id, alias)
-            alias_decision = authorize_submission(self.store, application_id, 100)
+            alias_attempt = self._prepare_mock_admission(application_id)
+            alias_decision = authorize_submission(
+                self.store, application_id, 100, active_attempt_id=alias_attempt)
             self.assertTrue(alias_decision.allowed, alias_decision.reasons)
 
+            self._finish_mock_admission(application_id)
             self._reopen_for_route(application_id, second)
+            second_attempt = self._prepare_mock_admission(application_id)
             reopened = Store(self.store.url)
             try:
-                second_decision = authorize_submission(reopened, application_id, 100)
+                second_decision = authorize_submission(
+                    reopened, application_id, 100, active_attempt_id=second_attempt)
                 self.assertTrue(second_decision.allowed, second_decision.reasons)
             finally:
                 reopened.engine.dispose()
 
+            self._finish_mock_admission(application_id)
             self._reopen_for_route(application_id, third)
+            third_attempt = self._prepare_mock_admission(application_id)
             reopened = Store(self.store.url)
             try:
-                blocked = authorize_submission(reopened, application_id, 100)
+                blocked = authorize_submission(
+                    reopened, application_id, 100, active_attempt_id=third_attempt)
                 self.assertFalse(blocked.allowed)
                 self.assertEqual(blocked.reasons, ("APPLICATION_ROUTE_LIMIT_REACHED",))
                 self.assertEqual(reopened.application(application_id)["state"], "READY_TO_SUBMIT")
@@ -317,9 +349,7 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
 
     def test_current_validated_mock_attempt_is_bound_to_atomic_route_reservation(self):
         application_id = self.applications[0]
-        attempt_id = "a" * 32
-        self._record_mock_attempt(
-            application_id, attempt_id, ["VALIDATE:COMPLETED"])
+        attempt_id = self._prepare_mock_admission(application_id)
         with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"), ROUTE_LIMIT_KEY: "1"},
                         clear=True):
             decision = authorize_submission(
@@ -580,9 +610,10 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
                 action=STARTED, timestamp=attempt_time,
                 payload={"schema_version": 1, "attempt_id": attempt_id,
                          "input_fingerprint": fingerprint, "snapshot": snapshot}))
-        alias = self._insert_route(
-            "legacy-route-limit-alias", application_id, provider="fixture-alias",
-            tenant="legacy-alias-tenant", requisition=route["requisition"])
+        # This route identity already has its own unique row. Reuse it for the
+        # same-key legacy fallback check rather than inserting a forbidden
+        # duplicate company/provider/tenant/requisition tuple.
+        alias = first_route_id
         distinct = self._insert_route(
             "legacy-route-limit-distinct", application_id, provider="fixture-ats",
             tenant="fixture-tenant", requisition="legacy-distinct")
@@ -590,9 +621,12 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"), ROUTE_LIMIT_KEY: "1"},
                         clear=True):
             self._reopen_for_route(application_id, alias)
-            alias_decision = authorize_submission(self.store, application_id, 100)
+            current_attempt = self._prepare_mock_admission(application_id)
+            alias_decision = authorize_submission(
+                self.store, application_id, 100, active_attempt_id=current_attempt)
             self.assertTrue(alias_decision.allowed, alias_decision.reasons)
 
+            self._finish_mock_admission(application_id)
             self._reopen_for_route(application_id, distinct)
             blocked = authorize_submission(self.store, application_id, 100)
         self.assertFalse(blocked.allowed)
@@ -609,7 +643,9 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
 
         with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"), ROUTE_LIMIT_KEY: "1"},
                         clear=True):
-            decision = authorize_submission(self.store, application_id, 100)
+            attempt_id = self._prepare_mock_admission(application_id)
+            decision = authorize_submission(
+                self.store, application_id, 100, active_attempt_id=attempt_id)
         self.assertTrue(decision.allowed, decision.reasons)
         self.assertEqual(self.store.application(application_id)["state"], "SUBMITTING")
         with self.store.engine.connect() as connection:
@@ -640,12 +676,14 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
 
     def test_concurrent_admissions_share_one_transactional_route_receipt(self):
         application_id = self.applications[0]
+        attempt_id = self._prepare_mock_admission(application_id)
         limits = {**dict.fromkeys(KEYS, "10000"), ROUTE_LIMIT_KEY: "1"}
         start = Barrier(2, timeout=5)
 
         def contend():
             start.wait()
-            return authorize_submission(self.store, application_id, 100)
+            return authorize_submission(self.store, application_id, 100,
+                                        active_attempt_id=attempt_id)
 
         with patch.dict(os.environ, limits, clear=True):
             with ThreadPoolExecutor(max_workers=2) as pool:
@@ -687,30 +725,55 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         self.assertEqual({first["target"], second["target"]}, {"MOCK"})
         second_route = self._insert_route(
             "route-limit-second-profile-distinct", second_id,
-            provider="fixture-ats", tenant="fixture-tenant",
+            provider="mock-ats", tenant="example",
             requisition="second-profile-distinct")
         self._reopen_for_route(second_id, second_route)
         self._set_match_score(first_id, 90)
         self._set_match_score(second_id, 90)
 
-        start = Barrier(2, timeout=5)
+        attempt_ids = {
+            identifier: self._prepare_mock_admission(identifier)
+            for identifier in (first_id, second_id)
+        }
 
         def contend(identifier):
             start.wait()
-            return authorize_submission(self.store, identifier, 100)
+            return authorize_submission(self.store, identifier, 100,
+                                        active_attempt_id=attempt_ids[identifier])
 
         with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"),
                                      ROUTE_LIMIT_KEY: "1"}, clear=True):
+            # Both currently-running attempts are unresolved relative to the
+            # other's route history. The safe result is fail-closed, not a
+            # fabricated winner selected from ambiguous active work.
+            start = Barrier(2, timeout=5)
             with ThreadPoolExecutor(max_workers=2) as pool:
                 futures = {identifier: pool.submit(contend, identifier)
                            for identifier in (first_id, second_id)}
-                decisions = {identifier: future.result(timeout=30)
-                             for identifier, future in futures.items()}
+                racing = {identifier: future.result(timeout=30)
+                          for identifier, future in futures.items()}
+            self.assertTrue(all(not decision.allowed for decision in racing.values()))
+            self.assertTrue(all(decision.reasons == (
+                "APPLICATION_ROUTE_LIMIT_HISTORY_UNAVAILABLE",)
+                for decision in racing.values()))
+            self._finish_mock_admission(first_id)
+            self._finish_mock_admission(second_id)
 
-        self.assertEqual(sum(decision.allowed for decision in decisions.values()), 1)
-        loser = next(identifier for identifier, decision in decisions.items()
-                     if not decision.allowed)
-        self.assertEqual(decisions[loser].reasons,
+            # Once those attempts have durable terminal no-submit receipts, a
+            # new exact attempt can reserve the first distinct route. The
+            # second profile then observes that durable reservation and is
+            # denied by the actual per-canonical-job cap.
+            first_attempt = self._prepare_mock_admission(first_id)
+            first_decision = authorize_submission(
+                self.store, first_id, 100, active_attempt_id=first_attempt)
+            self.assertTrue(first_decision.allowed, first_decision.reasons)
+            self._finish_mock_admission(first_id)
+
+            second_attempt = self._prepare_mock_admission(second_id)
+            second_decision = authorize_submission(
+                self.store, second_id, 100, active_attempt_id=second_attempt)
+        self.assertFalse(second_decision.allowed)
+        self.assertEqual(second_decision.reasons,
                          ("APPLICATION_ROUTE_LIMIT_REACHED",))
         reopened = Store(self.store.url)
         try:
@@ -728,7 +791,7 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
             self.assertEqual({row[1] for row in rows}, {"READY_TO_SUBMIT", "SUBMITTING"})
             self.assertEqual(len({row[2] for row in rows}), 2)
             self.assertEqual(len(receipts), 1)
-            self.assertIn(receipts[0][0], {first_id, second_id})
+            self.assertEqual(receipts[0][0], first_id)
             self.assertEqual(receipts[0][1]["job_id"], first["job_id"])
             self.assertEqual(receipts[0][1]["profile_id"],
                              self.store.application(receipts[0][0])["profile_id"])
@@ -773,9 +836,14 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
 
         def contend(identifier):
             start.wait()
-            return authorize_submission(self.store, identifier, 100)
+            return authorize_submission(self.store, identifier, 100,
+                                        active_attempt_id=attempt_ids[identifier])
 
         limits = {**dict.fromkeys(KEYS, "10000"), limit_key: "1"}
+        attempt_ids = {
+            identifier: self._prepare_mock_admission(identifier)
+            for identifier in self.applications
+        }
         with (
             patch.dict(os.environ, limits),
             patch.object(submission_admission, "resolve_aggregator_redirect",
@@ -827,7 +895,9 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
                         m.applications.c.id == first["id"]).values(
                             state="CONFIRMED", submitted_at=(datetime.now(timezone.utc) - age).isoformat()))
                 with patch.dict(os.environ, {**dict.fromkeys(KEYS, "10000"), key: "1"}):
-                    decision = authorize_submission(self.store, second["id"], 100)
+                    attempt_id = self._prepare_mock_admission(second["id"])
+                    decision = authorize_submission(
+                        self.store, second["id"], 100, active_attempt_id=attempt_id)
                 self.assertFalse(decision.allowed)
                 self.assertEqual(decision.reasons, (reason,))
                 self.assertEqual(self.store.application(second["id"])["state"], "READY_TO_SUBMIT")
@@ -835,7 +905,10 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
     def test_explicit_internal_policy_retains_existing_override_semantics(self):
         self._set_match_score(self.applications[0], 80)
         with patch.dict(os.environ, {**dict.fromkeys(KEYS, "0"), SCORE_KEY: "100"}):
-            decision = authorize_submission(self.store, self.applications[0], 100, policy=Policy())
+            attempt_id = self._prepare_mock_admission(self.applications[0])
+            decision = authorize_submission(
+                self.store, self.applications[0], 100, policy=Policy(),
+                active_attempt_id=attempt_id)
         self.assertTrue(decision.allowed)
 
     def test_configured_caps_cannot_enable_external_submission(self):

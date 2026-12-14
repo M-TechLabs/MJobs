@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-14T13:35:30Z",
+  "generated_at": "2026-12-14T13:52:20Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -370,8 +370,10 @@
       "evidence": []
     },
     "MJ-REF-050": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-050-daily-review-inbox.json"
+      ]
     },
     "MJ-REF-051": {
       "result": "NOT_RUN",
