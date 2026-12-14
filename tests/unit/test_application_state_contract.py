@@ -261,6 +261,26 @@ class ApplicationStateContractTests(unittest.TestCase):
         self.assertEqual(self.application()["state"], "CONFIRMED")
         self.assertEqual(self.application()["confirmation"], receipt)
 
+    def test_review_and_pre_submit_states_do_not_qualify_for_confirmation(self):
+        pre_submit = (
+            "FILLING", "READY_TO_SUBMIT", "REVIEW_REQUIRED",
+            "AUTH_REQUIRED", "USER_INTERVENTION_REQUIRED", "DRY_RUN_COMPLETE",
+        )
+        for state in pre_submit:
+            with self.subTest(state=state):
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.applications).where(
+                        m.applications.c.id == self.application_id,
+                    ).values(state=state, trace=[], confirmation=None))
+                self.assert_rejected_without_durable_change(
+                    lambda current=state: self.store.transition(
+                        self.application_id, [current], "CONFIRMED",
+                        step="VERIFY_CONFIRMATION",
+                        confirmation={"receipt": "synthetic-unissued-receipt"},
+                    ),
+                    (ValueError, f"Unsafe application transition from {state}"),
+                )
+
     def test_stale_expected_state_is_rejected_without_state_or_audit_change(self):
         self.store.transition(self.application_id, ["PREPARED"], "FILLING")
 
