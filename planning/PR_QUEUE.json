@@ -3256,7 +3256,18 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-063-performance-learning-history",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-233 authored scope verified in protected PR #1302. Evidence docs/evidence/2026-12-13-mj-req-233-source-rate-bounds.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-234 bounded scope verified in protected PR #1344. Requirement advances to PARTIAL. Evidence docs/evidence/2026-12-13-verified-source-counts-and-pooling.json.\n\n2026-12-13 protected PR #1407. The Jobs view retains one cursor page, preserves compact explicit selections across pages, and retries the failed navigation destination. A single visible job can start a comparison selection. Large datasets in other views and sustained scale remain unverified. Evidence docs/evidence/2026-12-13-protected-local-workflow-evidence.json.\n\n2026-12-14. Protected PR #1436. Four earlier pagination assertions still expected accumulated pages. The regression now exercises the protected bounded page replacement behavior, exact failed-cursor retry, selection continuity and stale response rejection. The production pagination code is unchanged. Sustained performance and pagination in other views remain unverified. Evidence docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json."
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-233 authored scope verified in protected PR #1302. Evidence docs/evidence/2026-12-13-mj-req-233-source-rate-bounds.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-234 bounded scope verified in protected PR #1344. Requirement advances to PARTIAL. Evidence docs/evidence/2026-12-13-verified-source-counts-and-pooling.json.\n\n2026-12-13 protected PR #1407. The Jobs view retains one cursor page, preserves compact explicit selections across pages, and retries the failed navigation destination. A single visible job can start a comparison selection. Large datasets in other views and sustained scale remain unverified. Evidence docs/evidence/2026-12-13-protected-local-workflow-evidence.json.\n\n2026-12-14. Protected PR #1436. Four earlier pagination assertions still expected accumulated pages. The regression now exercises the protected bounded page replacement behavior, exact failed-cursor retry, selection continuity and stale response rejection. The production pagination code is unchanged. Sustained performance and pagination in other views remain unverified. Evidence docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json.",
+      "slice_history": [
+        {
+          "issue_number": 235,
+          "requirement_id": "MJ-REQ-234",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "We Work Remotely now uses the shared bounded response path for its fixed RSS feed. The replay checks response size, deadlines, per-fragment cancellation, retry classification, redirects, XML safety and unchanged collector audit. Broader adapter, pooling and cache acceptance remains partial.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-234-wwr-shared-http.json"
+          ]
+        }
+      ]
     },
     {
       "id": "MJ-PR-064",
