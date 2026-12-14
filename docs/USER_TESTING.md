@@ -305,12 +305,17 @@ Set `MJOBS_DOCUMENT_WORKER_QUIET_HOURS` in `.env` (or
 JSON object with `enabled`, `time_zone` (IANA name), `start_local` (`HH:MM`),
 and `end_local` (`HH:MM`), for example
 `{"enabled":true,"time_zone":"America/Chicago","start_local":"22:00","end_local":"07:00"}`.
-Compose sets `MJOBS_DOCUMENT_WORKER_QUIET_HOURS` on the shared `x-runtime`
-environment anchor (`worker`, `source-worker`, `ai-worker`, `document-worker`,
-and `scheduler`), defaulting an omitted variable to an empty string (`""`) so
-every outbox dispatcher and document claimer shares the same policy.
-Unset, empty (`""`), or `{"enabled":false}` keeps immediate dispatch for
-document workers; during an active window `PREPARE`, `RESUME_EXTRACT_QUEUED`,
-and `UPLOADED_RESUME_COMPARE_QUEUED` remain `QUEUED` until the window ends, and
-nonempty malformed values fail closed only for those queued kinds. Recreate
-`worker`, `source-worker`, `ai-worker`, and `document-worker` after changing `.env`.
+Compose sets `MJOBS_DOCUMENT_WORKER_QUIET_HOURS` and
+`MJOBS_APPLICATION_BROWSER_QUIET_HOURS` on the shared `x-runtime` environment
+anchor (`worker`, `source-worker`, `ai-worker`, `document-worker`, and
+`scheduler`), defaulting omitted variables to an empty string (`""`) so every
+outbox dispatcher and worker claimer shares the same policy.
+Unset, empty (`""`), or `{"enabled":false}` keeps immediate dispatch; during an
+active `MJOBS_DOCUMENT_WORKER_QUIET_HOURS` window `PREPARE`,
+`RESUME_EXTRACT_QUEUED`, and `UPLOADED_RESUME_COMPARE_QUEUED` remain `QUEUED`
+until the window ends, while during an active
+`MJOBS_APPLICATION_BROWSER_QUIET_HOURS` window Chromium-backed
+`APPLICATION_DRY_RUN` and `APPLY_MOCK` remain `QUEUED` (HTTP-only
+`APPLICATION_FORM_REVIEW` stays eligible). Nonempty malformed values fail closed
+only for each option's own queued kinds. Recreate `worker`, `source-worker`,
+`ai-worker`, and `document-worker` after changing `.env`.
