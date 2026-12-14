@@ -1,11 +1,14 @@
 """Mounted consent -> durable outbox -> fresh worker -> synthetic browser/reload."""
 import copy
+import threading
 import unittest
 from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 from sqlalchemy import select, update
 
+import httpx
+from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from services.applications.attempt_history import read_attempt_history
 from tests.browser import test_mock_run_controls as flow
@@ -94,3 +97,43 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
         self.assertEqual(len(read_attempt_history(self.store, "fixture", self.app_id)["attempts"]), 2)
         self.assertIsNone(self.store.application(self.app_id)["confirmation"])
         self.assertFalse(self.external)
+
+    def test_mounted_shape_observations_are_value_free_and_manual_only(self):
+        dynamic = self.enterContext(fixture_server(scenario="dynamic-134-late"))
+        with self.store.engine.begin() as connection:
+            app = self.store.application(self.app_id)
+            route = connection.execute(select(m.routes).where(
+                m.routes.c.id == app["route_id"])).mappings().one()
+            connection.execute(update(m.routes).where(m.routes.c.id == route["id"]).values(
+                url=f"{dynamic}/ats/apply/{route['requisition']}"))
+
+        from services.applications.mock_adapter import apply_mock
+        results, errors = [], []
+
+        def inspect_fixture_form():
+            try:
+                results.append(apply_mock(self.store, self.app_id, dynamic, self.root))
+            except BaseException as error:
+                errors.append(error)
+
+        worker = threading.Thread(target=inspect_fixture_form, daemon=True)
+        worker.start()
+        worker.join(timeout=90)
+        self.assertFalse(worker.is_alive(), "Synthetic form inspection exceeded its bounded wait")
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["state"], "REVIEW_REQUIRED")
+        self.open_application()
+
+        review = self.page.get_by_role("region", name="Conditional dry-run review", exact=True)
+        expect(review).to_contain_text("Review these shapes manually")
+        expect(review).to_contain_text("Optional section")
+        expect(review).to_contain_text("optional-details")
+        expect(review).to_contain_text("Repeatable group")
+        expect(review).to_contain_text("experience-role")
+        expect(review).to_contain_text("experience")
+        expect(review.get_by_role("button", name="Save conditional-field review", exact=True)).to_have_count(0)
+        expect(review).not_to_contain_text("United States")
+        expect(review).not_to_contain_text("Engineer")
+        self.assertFalse(self.external)
+        self.assertEqual(httpx.get(dynamic + "/_test/request-counts", trust_env=False).json()["submit"], 0)
