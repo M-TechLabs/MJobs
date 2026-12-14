@@ -212,10 +212,12 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
             )
         self.assertEqual(caught.exception.code, "COVER_LETTER_REVIEW_PATH_INVALID")
 
-    def test_non_windows_saved_artifacts_keep_original_path_read_branch(self):
+    def test_non_windows_saved_artifacts_use_posix_reader_and_preserve_hash_checks(self):
         record = self._synthetic_reviewed_files()
         with (patch.object(reviewed_cover_letter, "_uses_windows_confined_reader",
                            return_value=False),
+              patch.object(reviewed_cover_letter, "_read_confined_artifact_posix",
+                           side_effect=lambda root, relative: (Path(root) / relative).read_bytes()) as read,
               patch.object(reviewed_cover_letter, "_read_confined_artifact_windows",
                            side_effect=AssertionError("Windows reader called")) as reader):
             reviewed_cover_letter._validate_saved_artifacts(
@@ -231,7 +233,115 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
                 )
             self.assertEqual(caught.exception.code,
                              "COVER_LETTER_REVIEW_CONTENT_CHANGED")
+        self.assertEqual(read.call_count, 4)
         reader.assert_not_called()
+
+    def test_posix_confined_reader_walks_descriptors_and_reads_regular_file(self):
+        import io
+        import stat
+        from types import SimpleNamespace
+
+        nofollow, directory_flag, nonblock = 0x10000, 0x20000, 0x40000
+        opened_paths = []
+        closed_descriptors = []
+        descriptor_modes = {}
+        next_descriptor = iter(range(100, 120))
+        contents = b"synthetic reviewed artifact"
+
+        def fake_open(path, flags, *args, **kwargs):
+            descriptor = next(next_descriptor)
+            opened_paths.append((path, flags, kwargs.get("dir_fd"), descriptor))
+            descriptor_modes[descriptor] = (
+                stat.S_IFDIR if flags & directory_flag else stat.S_IFREG
+            )
+            return descriptor
+
+        with (patch.object(os, "O_NOFOLLOW", nofollow, create=True),
+              patch.object(os, "O_DIRECTORY", directory_flag, create=True),
+              patch.object(os, "O_NONBLOCK", nonblock, create=True),
+              patch.object(os, "open", side_effect=fake_open) as open_call):
+            with patch.object(os, "supports_dir_fd", set(os.supports_dir_fd) | {open_call}):
+                with (patch.object(os, "fstat", side_effect=lambda fd: SimpleNamespace(
+                        st_mode=descriptor_modes[fd])),
+                      patch.object(os, "fdopen", side_effect=lambda *_args, **_kwargs:
+                                   io.BytesIO(contents)),
+                      patch.object(os, "close", side_effect=closed_descriptors.append)):
+                    result = reviewed_cover_letter._read_confined_artifact_posix(
+                        Path("C:/synthetic-root/application"),
+                        "profile/reviewed/document.txt",
+                    )
+
+        self.assertEqual(result, contents)
+        self.assertGreaterEqual(len(opened_paths), 6)
+        self.assertTrue(all(flags & nofollow for _path, flags, _parent, _fd in opened_paths))
+        self.assertTrue(all(parent is not None for _path, _flags, parent, _fd in opened_paths[1:]))
+        self.assertTrue(opened_paths[-1][1] & nonblock)
+        self.assertFalse(opened_paths[-1][1] & directory_flag)
+        self.assertEqual(closed_descriptors, [row[3] for row in reversed(opened_paths)])
+
+    @unittest.skipUnless(
+        os.name == "posix" and hasattr(os, "O_NOFOLLOW")
+        and hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd,
+        "Native POSIX descriptor-relative open support required",
+    )
+    def test_posix_confined_reader_reads_temporary_regular_artifact(self):
+        with tempfile.TemporaryDirectory(prefix="mjobs-reviewed-posix-read-") as temporary:
+            application_root = Path(temporary) / "application"
+            relative = "profile/reviewed/cover-letter.txt"
+            artifact = application_root / relative
+            artifact.parent.mkdir(parents=True)
+            expected = b"synthetic ordinary saved artifact\n"
+            artifact.write_bytes(expected)
+
+            actual = reviewed_cover_letter._read_confined_artifact_posix(
+                application_root, relative,
+            )
+
+            self.assertEqual(actual, expected)
+
+    def test_posix_confined_reader_rejects_static_unsafe_relative_paths_before_open(self):
+        for relative in ("../outside.txt", "/outside.txt", "review\\outside.txt"):
+            with self.subTest(relative=relative), patch.object(os, "open") as open_call:
+                with self.assertRaises(reviewed_cover_letter.ReviewedCoverLetterError) as caught:
+                    reviewed_cover_letter._read_confined_artifact_posix(
+                        Path("C:/synthetic-root/application"), relative,
+                    )
+                self.assertEqual(caught.exception.code, "COVER_LETTER_REVIEW_PATH_INVALID")
+                open_call.assert_not_called()
+
+    def test_posix_confined_reader_closes_handles_when_leaf_is_not_regular(self):
+        import stat
+        from types import SimpleNamespace
+
+        nofollow, directory_flag = 0x10000, 0x20000
+        opened_descriptors = []
+        closed_descriptors = []
+        descriptor_modes = {}
+        next_descriptor = iter(range(200, 220))
+
+        def fake_open(_path, flags, *args, **kwargs):
+            descriptor = next(next_descriptor)
+            opened_descriptors.append(descriptor)
+            descriptor_modes[descriptor] = (
+                stat.S_IFDIR if flags & directory_flag else stat.S_IFIFO
+            )
+            return descriptor
+
+        with (patch.object(os, "O_NOFOLLOW", nofollow, create=True),
+              patch.object(os, "O_DIRECTORY", directory_flag, create=True),
+              patch.object(os, "open", side_effect=fake_open) as open_call):
+            with patch.object(os, "supports_dir_fd", set(os.supports_dir_fd) | {open_call}):
+                with (patch.object(os, "fstat", side_effect=lambda fd: SimpleNamespace(
+                        st_mode=descriptor_modes[fd])),
+                      patch.object(os, "close", side_effect=closed_descriptors.append)):
+                    with self.assertRaises(reviewed_cover_letter.ReviewedCoverLetterError) as caught:
+                        reviewed_cover_letter._read_confined_artifact_posix(
+                            Path("C:/synthetic-root/application"),
+                            "profile/reviewed/document.txt",
+                        )
+
+        self.assertEqual(caught.exception.code, "COVER_LETTER_REVIEW_CONTENT_CHANGED")
+        self.assertEqual(closed_descriptors, list(reversed(opened_descriptors)))
 
     def test_saved_artifact_validation_preserves_scope_error_before_reader(self):
         files = {extension: f"../outside/cover-letter.{extension}"
@@ -436,6 +546,89 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
 
     def test_fresh_review_rejects_aliased_destination_directory_before_writes(self):
         self._assert_fresh_review_rejects_directory_alias("destination")
+
+    @unittest.skipUnless(os.name == "nt", "native private DACL verification requires Windows")
+    def test_review_staging_leaf_is_private_and_keeps_dacl_after_publish(self):
+        from services.documents.private_storage import require_private_directory
+
+        real_atomic_generate = reviewed_cover_letter.atomic_generate
+        real_create_private_directory = reviewed_cover_letter.create_private_directory
+        staging_paths = []
+        private_creations = []
+
+        def create_private_stage(path, **kwargs):
+            private_creations.append((Path(path), kwargs))
+            return real_create_private_directory(path, **kwargs)
+
+        def verify_stage_before_write(path, writer):
+            staging = Path(path).parent
+            require_private_directory(staging)
+            staging_paths.append(staging)
+            return real_atomic_generate(path, writer)
+
+        with (patch.object(reviewed_cover_letter, "create_private_directory",
+                           side_effect=create_private_stage),
+              patch.object(reviewed_cover_letter, "atomic_generate",
+                           side_effect=verify_stage_before_write)):
+            approved, _base, _profile = self._approve(
+                request_id="reviewed-cover-letter-private-stage",
+            )
+
+        self.assertEqual(approved.status_code, 201, approved.text)
+        self.assertGreaterEqual(len(staging_paths), 4)  # three formats and orphan manifest
+        self.assertEqual(len({str(path) for path in staging_paths}), 1)
+        self.assertEqual(private_creations, [(staging_paths[0], {
+            "create_parents": True, "create_only": True,
+        })])
+        with self.store.engine.connect() as connection:
+            record = dict(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.application_id,
+                m.documents.c.kind == "cover-letter",
+            ).order_by(m.documents.c.version.desc()).limit(1)).mappings().one())
+        published = self.output / self.application_id / record["files"]["docx"]
+        require_private_directory(published.parent)
+
+    @unittest.skipUnless(os.name == "nt", "native create-only Windows behavior")
+    def test_review_staging_collision_preserves_marker_before_writers(self):
+        from services.documents.private_storage import (
+            create_private_directory, require_private_directory,
+        )
+
+        profile = self.store.profile("fixture")
+        base = self.store.application(self.application_id)
+        version_root = self.output / self.application_id / str(profile["version"])
+        document_id = identity(
+            "reviewed-cover-letter", self.application_id,
+            base["document_version"], base["document_version"] + 1,
+        )
+        staging = version_root / f".reviewed-{document_id}.staging-collision"
+        create_private_directory(staging)
+        require_private_directory(staging)
+        marker = staging / "sentinel.txt"
+        marker.write_bytes(b"synthetic preexisting staging marker")
+        before = marker.read_bytes()
+        token = type("StagingToken", (), {"hex": "collision"})()
+
+        with (patch.object(reviewed_cover_letter, "uuid4", return_value=token),
+              patch.object(reviewed_cover_letter, "Document") as document_writer,
+              patch.object(reviewed_cover_letter, "atomic_generate") as file_writer):
+            approved, _base, _profile = self._approve(
+                request_id="reviewed-cover-letter-staging-collision",
+            )
+
+        self.assertEqual(approved.status_code, 422, approved.text)
+        self.assertEqual(approved.json()["detail"]["code"],
+                         "COVER_LETTER_REVIEW_PATH_INVALID")
+        document_writer.assert_not_called()
+        file_writer.assert_not_called()
+        self.assertEqual(marker.read_bytes(), before)
+        with self.store.engine.connect() as connection:
+            rows = list(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.application_id,
+                m.documents.c.version == base["document_version"] + 1,
+                m.documents.c.kind == "cover-letter",
+            )).mappings())
+        self.assertEqual(rows, [])
 
     def test_review_approval_materializes_one_future_revision_without_promoting_it(self):
         source, context = self._attach_reviewed_context()

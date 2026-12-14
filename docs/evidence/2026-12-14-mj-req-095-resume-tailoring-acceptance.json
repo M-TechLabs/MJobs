@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T11:29:00Z",
+  "requirement_id": "MJ-REQ-095",
+  "issue": 96,
+  "result": "PASS",
+  "protected_base": "d7cb110dcdc18ada57a0d4b439167ebd7e922cbf",
+  "tested_revision": "db86d2af411be48c547a4cd16063b620020b0741",
+  "tested_tree": "481517767b065749833ce1b37f0be83216269ac6",
+  "web_tree": "9bf3ad864ec0f1b5b6571b82b15d8c2683b46850",
+  "runtime": "Windows, local headless Chromium, isolated SQLite, Node 24.21.0 built assets",
+  "source_equivalence": "Both tested changes are guarded assertions in existing suites. Application source and assets match protected d7cb110d.",
+  "assets": {
+    "index.html": "A2CC0722E74642F63FA40DC2EF43FB76D974EE03AFF15A8C4B282F50E03F4918",
+    "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+    "index-I4lpVLKn.js": "C0BAA6625C96244DED9E4A98C733650AB4B79363E4A49012EB645B5919577110"
+  },
+  "criteria": [
+    {
+      "action": "Adjust summary",
+      "evidence": "The selected target responsibility chooses approved summary content. Generated summary and provenance survive reload and comparison."
+    },
+    {
+      "action": "Reorder skills",
+      "evidence": "The explicit skill order survives persisted Prepare parameters, worker generation, and exact TXT download."
+    },
+    {
+      "action": "Highlight relevant technologies",
+      "evidence": "The mounted flow selects an approved PostgreSQL experience fact and preserves reviewed factual technology text and provenance in the saved revision."
+    },
+    {
+      "action": "Choose relevant bullets",
+      "evidence": "Current target skill and responsibility evidence selects eligible approved bullets. Explicit user selection and the no-match fallback are verified."
+    },
+    {
+      "action": "Rephrase factual bullets",
+      "evidence": "The explicit mounted preview, user acknowledgement, Prepare, generated document and history use the exact source-bound factual proposal. Added named indicators remain blocked."
+    },
+    {
+      "action": "Remove low-value unrelated detail",
+      "evidence": "The target selection excludes unrelated approved bullets with exact omitted fact IDs and reasons in immutable comparison. Explicit override and reload are verified."
+    },
+    {
+      "action": "Improve keyword alignment",
+      "evidence": "The ordinary target preview shows exact supported and unmatched terms, binds selected facts and revisions, and prepares only after the explicit user action."
+    }
+  ],
+  "validation": [
+    {
+      "selectors": [
+        "tests/integration/test_resume_comparison.py"
+      ],
+      "tests": 10,
+      "subtests": 0,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "junit_sha256": "A6D3C0A3674FD0B2125A99A4FB7B68D8B2A154A40EE402427B2375EC8D67FCDF"
+    },
+    {
+      "selectors": [
+        "tests/browser/test_skill_order.py",
+        "tests/browser/test_resume_alignment_preview.py::ResumeAlignmentPreviewBrowserTests::test_preview_shows_exact_support_and_unmatched_terms_before_explicit_prepare",
+        "tests/browser/test_resume_rewrite_review.py::ResumeRewriteReviewBrowserTests::test_preview_review_tokens_staleness_and_reload_are_read_only"
+      ],
+      "tests": 6,
+      "subtests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "junit_sha256": "90CD0907505CE56958F1029DA328C7B3D1E3240F1620DF02E4C9080A8FB1F974"
+    }
+  ],
+  "runtime_guard": {
+    "python_non_loopback_attempts": 0,
+    "owned_runtime_remaining": 0
+  },
+  "previous_failures": {
+    "integration_junit_sha256": "0498AAA3A4C090803F507C7C4C2BA18CF295C3AF207457104DD4598FF61620F1",
+    "browser_junit_sha256": "38946B760FF7B41207DB49E53C719559915C8B90A5F5AF20B0A18960DC5A1A65",
+    "disposition": "The aged integration assertion expected an old refusal message. The browser fixture treated an added acronym as an allowed paraphrase. The corrected test proves the refusal first and then exercises source-preserving wording."
+  },
+  "review": "Independent local source review checked all seven literal actions and reviewed the negative and positive test corrections. The acceptance record is scoped to user-reviewed factual tailoring.",
+  "not_run": [
+    "Automated semantic-equivalence certification",
+    "Live provider or real submission",
+    "PostgreSQL and release-wide verification"
+  ]
+}

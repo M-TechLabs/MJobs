@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-139",
+  "github_issue": 140,
+  "result": "PASS",
+  "protected_pr": 1514,
+  "tested_revision": "ff96bc0626ab22ecc620af9e715348d4f2fa6940",
+  "tested_tree": "e00463a1ecde930358faeaaea0bc687772779b70",
+  "protected_base": "16cccefe7a07e3e3b9555bcfd08a52dfd93cd025",
+  "web_tree": "47fd2fadd568354d510b7f061ddfa238d7cfdb4a",
+  "criteria": {
+    "dry_run_prefix": "The owned dry run records NAVIGATE through VALIDATE, finishes with no confirmation and no fixture-side receipt.",
+    "ten_persisted_phases": "A separate explicit mock submission records NAVIGATE, DETECT_FORM, UPLOAD_RESUME, FILL_CONTACT, FILL_LOCATION, ANSWER_STANDARD, ANSWER_CUSTOM, VALIDATE, SUBMIT, and VERIFY_CONFIRMATION as completed. A fresh Store reopens the same exact attempt and ordered phases.",
+    "idempotency": "The same submission request replays with its existing confirmation and without opening a browser. The owned fixture is observed with one receipt.",
+    "scoped_readback": "The public confirmation retains only reference number and timestamp. The connected history view rereads the saved dry-run attempt after reload and the wrong-profile history endpoint refuses."
+  },
+  "runs": [
+    {
+      "kind": "owned guarded Chromium",
+      "passed": 1,
+      "skipped": 0,
+      "sha256": "A60E7E1B0223BF28259DE5171C5C30E1EF8F95C85E2D68E71F9FB7F3977A41CB",
+      "selector": "tests/browser/test_application_attempt_history.py::AttemptHistoryBrowserTests::test_browser_execution_replay_and_connected_history_survive_restart",
+      "asset_manifest_sha256": "4A96A88FF0E8E490E414097EFC6F15F5636705FD35386E3654B5FE3F654E7616"
+    }
+  ],
+  "retained_failed_receipts": [
+    "647F3C3FC0EFC6A9A7FCA661247F5B6A488D355142BED31ABEDCDF26D511EB4F",
+    "AF6F9EA5F9E12C4912AB6B341B4E262A20AD750C4BABDC934BC2AF27C4A122D7",
+    "CCB3939EF236D3A3D5AC50E78D527113E7566470C4A7EEB8081E7C70E20FE0BF"
+  ],
+  "limits": [
+    "The fixture uses the supported short-lived loopback browser context. It does not prove Windows persistent-profile readmission.",
+    "The submitted trace is verified through durable backend readback. The mounted history view covers dry-run history. Hosted checks, deployed behavior and external submissions were not run."
+  ],
+  "tracker_note": "2026-12-14. Protected PR #1514 verifies the first eight ordered application phases in an owned dry run and all ten completed in the explicit synthetic submission, preserved after fresh Store reopen and idempotent replay.",
+  "recorded_at": "2026-12-14T09:29:47Z",
+  "protected_merge": "97cfa95609f5fdf02efe6b5939d7ec0e692127cd"
+}

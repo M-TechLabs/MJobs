@@ -1122,6 +1122,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_cover_letter_preview_router(store, output_dir))
     from apps.api.interview_preparation import create_interview_preparation_router
     app.include_router(create_interview_preparation_router(store))
+    from apps.api.professional_contacts import create_professional_contacts_router
+    app.include_router(create_professional_contacts_router(store))
     from apps.api.role_lenses import create_role_lenses_router
     app.include_router(create_role_lenses_router(store))
     from apps.api.browser_job_extraction import create_browser_job_extraction_router
@@ -2520,6 +2522,19 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             project_route_canonical_ats_identity(route)
             for route in result["routes"]
         ]
+        match = result.get("match")
+        if isinstance(match, dict):
+            from services.matching.explainable_breakdown import (
+                build_saved_match_breakdown,
+            )
+            try:
+                result["match_explanation"] = build_saved_match_breakdown(
+                    match.get("score"), match.get("components"),
+                )
+            except (TypeError, ValueError):
+                # A malformed saved score cannot be projected without inventing
+                # evidence. Keep the job read intact and omit the additive view.
+                result["match_explanation"] = None
         return result
 
     class ResumeAlignmentPreviewInput(BaseModel):

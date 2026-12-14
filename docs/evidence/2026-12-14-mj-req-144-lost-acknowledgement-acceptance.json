@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-12-14T09:15:17Z",
+  "requirement_id": "MJ-REQ-144",
+  "github_issue": 145,
+  "result": "PASS",
+  "protected_pr": 1512,
+  "protected_merge": "ea988a6c62beeab7efeb0c2cbad841d7b91f96e8",
+  "tested_revision": "766f1da8f82091f60753a55bb6dd48a0cc1e5228",
+  "tested_tree": "f27eef66460e9453e12342b65bb14aa3dab4ee35",
+  "protected_base": "7218763c933cc2613fce61485ea03dbd5928d15a",
+  "criteria": {
+    "post_click_uncertainty": "The owned browser sent exactly one Review POST and one Submit POST. The local fixture recorded the submission, the browser lost its acknowledgement, and the application reopened in SUBMISSION_UNCONFIRMED with the same route and one attempt.",
+    "no_blind_retry": "A repeated submit requests read-only reconciliation, creates no attempt and starts no browser or second POST while the receipt is unavailable.",
+    "read_only_recovery": "Explicit recovery reopens the actual fixed loopback receipt by GET, verifies provider confirmation, and keeps the route, attempt and submit count unchanged."
+  },
+  "runs": [
+    {
+      "kind": "guarded owned Chromium",
+      "passed": 1,
+      "skipped": 0,
+      "sha256": "203B4E619CFFA4F04423BC1C256D77D17E18AC8AF7662CC5143BA6AF525AEEAD",
+      "selector": "tests/browser/test_mj_req_144_ambiguous_submit.py::AmbiguousSubmitTests::test_submit_acknowledgement_loss_is_durable_and_recovered_read_only"
+    }
+  ],
+  "historical_evidence": [
+    "docs/evidence/2026-12-14-protected-workflow-checkpoint-1448-1455.json"
+  ],
+  "limits": [
+    "Immediate receipt unavailability is simulated in the test-local receipt lookup. The controlled browser acknowledgement loss and later fixed loopback GET are executed.",
+    "No external provider submission, live outage, deployment, or hosted checks were executed."
+  ]
+}
