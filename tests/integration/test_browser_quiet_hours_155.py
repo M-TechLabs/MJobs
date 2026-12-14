@@ -148,6 +148,7 @@ class BrowserQuietHours155Tests(unittest.TestCase):
             self.assertNotIn(diagnostic_id, pending)
             self.assertNotIn(stale_diagnostic_id, pending)
             self.assertIsNone(claim(self.store, diagnostic_id))
+            self.assertIsNone(claim(self.store, stale_diagnostic_id))
             for operation_id in (diagnostic_id, stale_diagnostic_id):
                 row = self.operation(operation_id)
                 self.assertEqual(row["state"], "QUEUED")
@@ -167,6 +168,12 @@ class BrowserQuietHours155Tests(unittest.TestCase):
                 self.operation(stale_diagnostic_id)["error"],
                 "BROWSER_DIAGNOSTIC_PARENT_ATTEMPT_MISMATCH",
             )
+            with self.store.engine.connect() as connection:
+                refusal_audit = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == stale_diagnostic_id,
+                    m.audit.c.action == "BROWSER_COLLECTION_DIAGNOSTIC_REFUSED",
+                )).scalar_one()
+            self.assertEqual(refusal_audit["reason"], "BROWSER_DIAGNOSTIC_PARENT_ATTEMPT_MISMATCH")
             claimed = claim(self.store, diagnostic_id)
             self.assertEqual(claimed["id"], diagnostic_id)
             self.assertEqual(claimed["attempt_count"], 1)

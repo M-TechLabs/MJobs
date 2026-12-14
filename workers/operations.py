@@ -280,6 +280,11 @@ def claim(store, operation_id, *, _return_diagnostic_refusal=False):
             return None
         if kind in NON_RETRYABLE_KINDS and (row["attempt_count"] != 0 or row["retry_count"] != 0):
             return None
+        from workers.browser_quiet_hours import should_defer_browser_diagnostic
+        if should_defer_browser_diagnostic(row):
+            # A diagnostic delivered before quiet hours began stays queued;
+            # its parent/source authorization is revalidated on the next claim.
+            return None
         if kind == "BROWSER_COLLECTION_DIAGNOSTIC":
             from services.discovery.browser_diagnostic import validate_diagnostic_child_claim
             refusal_code = validate_diagnostic_child_claim(connection, row)
@@ -310,11 +315,9 @@ def claim(store, operation_id, *, _return_diagnostic_refusal=False):
         from workers.browser_quiet_hours import (
             should_defer_application_browser,
             should_defer_browser_discovery,
-            should_defer_browser_diagnostic,
             should_defer_document_worker,
         )
         if (should_defer_browser_discovery(connection, row)
-                or should_defer_browser_diagnostic(row)
                 or should_defer_document_worker(row)
                 or should_defer_application_browser(row)):
             # A task may already have reached RQ before quiet hours began.
