@@ -74,8 +74,18 @@ export type SourceControl = 'pin' | 'enabled' | 'watch';
 type Props = {
   rows: CompanySourceView[];
   busy: boolean;
+  loading?: boolean;
   profileSelected: boolean;
   selectedProfileId?: string | null;
+  totalCount?: number | null;
+  pageNumber?: number;
+  hasMore?: boolean;
+  pageError?: string;
+  canRetryPage?: boolean;
+  retryPageLabel?: string;
+  onPreviousPage?: () => void;
+  onNextPage?: () => void;
+  onRetryPage?: () => void;
   onSet: (row: CompanySourceView, control: SourceControl, value: boolean) => Promise<void>;
   onMonitor?: (row: CompanySourceView, interval: number) => Promise<void>;
   onRun?: (row: CompanySourceView) => Promise<void>;
@@ -256,20 +266,29 @@ function CompanyContextPanel({row}: {row: CompanySourceView}) {
   </section>;
 }
 
-export function CompanySources({rows, busy, profileSelected, selectedProfileId, onSet, onMonitor, onRun, onRediscover}: Props) {
+export function CompanySources({
+  rows, busy, loading = false, profileSelected, selectedProfileId,
+  totalCount = null, pageNumber = 1, hasMore = false, pageError = '',
+  canRetryPage = false, retryPageLabel, onPreviousPage, onNextPage, onRetryPage,
+  onSet, onMonitor, onRun, onRediscover,
+}: Props) {
   const rediscoveryRequests = useRef(new Map<string, string>());
+  const controlsDisabled = busy || loading;
+  const enrolledCount = typeof totalCount === 'number' ? totalCount : rows.length;
   return <section className="panel company-sources" aria-labelledby="company-sources-heading">
     <div className="toolbar">
       <div><h2 id="company-sources-heading">Companies / Sources</h2>
         <p>Inspect learned employer sources and control your saved source preferences.</p></div>
-      <span className="tag">{rows.length} enrolled</span>
+      <span className="tag">{enrolledCount} enrolled</span>
     </div>
     <p className="muted">Jobs Found counts distinct jobs with postings linked to this exact source.
       Relevant Jobs counts match records for the selected profile's current version, not confirmed eligibility.
       {!profileSelected && ' Select a profile to see its match counts.'}</p>
     <p className="safety">Reviewed public feeds can be monitored below. Automatic checks require an enabled search profile covering all sources.
       Other source types and actions marked unavailable remain unsupported. External application submission remains OFF.</p>
-    {rows.length === 0 && <p className="empty">No company sources enrolled. Configured public boards below remain separate from learned employer sources.</p>}
+    {rows.length === 0 && (pageNumber > 1
+      ? <p className="empty">No company sources on this page.</p>
+      : <p className="empty">No company sources enrolled. Configured public boards below remain separate from learned employer sources.</p>)}
     {rows.map(row => {
       const pinned = row.priority === 'USER_PINNED';
       const watched = row.origin === 'USER_WATCHED';
@@ -280,12 +299,12 @@ export function CompanySources({rows, busy, profileSelected, selectedProfileId, 
       const confidence = row.confidence !== null && Number.isFinite(row.confidence)
         ? `${Math.round(row.confidence * 100)}%` : 'Unknown';
       const canEditMonitoring = !!row.monitoring_supported && !!onMonitor && !!onRun
-        && row.enabled && !!row.monitoring && editableMonitoringStatuses.has(row.monitoring.status) && !busy;
+        && row.enabled && !!row.monitoring && editableMonitoringStatuses.has(row.monitoring.status) && !controlsDisabled;
       const canRediscover = !!onRediscover && profileSelected && row.profile_company_associated === true
         && row.monitoring_supported === true && row.enabled && !!row.source_version && !!row.monitoring
         && row.monitoring.enabled === true && !!row.monitoring.revision
         && !!row.monitoring.authorization && ['VERIFIED_DOMAIN', 'USER_REVIEWED'].includes(row.monitoring.authorization)
-        && row.monitoring.operation_active !== true && row.monitoring.rediscovery_active !== true && !busy;
+        && row.monitoring.operation_active !== true && row.monitoring.rediscovery_active !== true && !controlsDisabled;
       return <article className="company-source-card" key={`${row.profile_id || ''}:${row.company_id}:${row.id}`} data-source-id={row.id} aria-label={`${row.company_name} source`}>
         <h3>{row.company_name}</h3>
         <dl className="company-source-facts">
@@ -320,13 +339,13 @@ export function CompanySources({rows, busy, profileSelected, selectedProfileId, 
         </section>}
         {!row.collector && onMonitor && onRun && <CompanySourceMonitoring sourceId={row.id} sourceVersion={row.source_version || ''}
           sourceEnabled={row.enabled} supported={!!row.monitoring_supported} monitoring={row.monitoring || null}
-          busy={busy} profileSelected={profileSelected} onMonitor={interval=>onMonitor(row,interval)} onRun={()=>onRun(row)}/>}
+          busy={controlsDisabled} profileSelected={profileSelected} onMonitor={interval=>onMonitor(row,interval)} onRun={()=>onRun(row)}/>}
         <div className="company-source-controls">
-          <button type="button" disabled={busy} aria-label={`${pinned ? 'Unpin' : 'Pin'} ${row.company_name} source`}
+          <button type="button" disabled={controlsDisabled} aria-label={`${pinned ? 'Unpin' : 'Pin'} ${row.company_name} source`}
             onClick={() => void onSet(row, 'pin', !pinned)}>{pinned ? 'Unpin' : 'Pin'}</button>
-          <button type="button" disabled={busy} aria-label={`${row.enabled ? 'Disable' : 'Enable'} ${row.company_name} source`}
+          <button type="button" disabled={controlsDisabled} aria-label={`${row.enabled ? 'Disable' : 'Enable'} ${row.company_name} source`}
             onClick={() => void onSet(row, 'enabled', !row.enabled)}>{row.enabled ? 'Disable' : 'Enable'}</button>
-          <button type="button" disabled={busy || (!row.discovered_automatically && watched)}
+          <button type="button" disabled={controlsDisabled || (!row.discovered_automatically && watched)}
             aria-label={`${watched ? 'Unwatch' : 'Watch'} ${row.company_name} source`}
             onClick={() => void onSet(row, 'watch', !watched)}>{watched ? 'Unwatch' : 'Watch'}</button>
         </div>
@@ -352,7 +371,7 @@ export function CompanySources({rows, busy, profileSelected, selectedProfileId, 
             label === 'Edit' && canEditMonitoring
               ? <button key={label} type="button" onClick={() => focusMonitoringInterval(row.id)}>Edit</button>
               : label === 'Rediscover' && canRediscover
-                ? <button key={label} type="button" disabled={busy} onClick={() => {
+                ? <button key={label} type="button" disabled={controlsDisabled} onClick={() => {
                     const key = `${row.profile_id}:${row.id}:${row.source_version}:${row.monitoring?.revision}`;
                     const requestId = rediscoveryRequests.current.get(key) || crypto.randomUUID();
                     rediscoveryRequests.current.set(key, requestId);
@@ -364,10 +383,37 @@ export function CompanySources({rows, busy, profileSelected, selectedProfileId, 
                   ? <span key={label} role="status">{row.monitoring.rediscovery_operation_state === 'RUNNING' ? 'Rediscovery running' : 'Rediscovery queued'}</span>
               : label === 'Verify'
                 ? <CompanySourceVerify key={`${selectedProfileId || ''}:${row.id}:${row.source_version || ''}:${row.monitoring?.revision || 0}`}
-                    source={row} selectedProfileId={selectedProfileId || null} busy={busy} />
+                    source={row} selectedProfileId={selectedProfileId || null} busy={controlsDisabled} />
                 : <button key={label} type="button" disabled title="Not implemented for this company-source view">{label} &#8212; unavailable</button>)}
         </div>
       </article>;
     })}
+    {(pageNumber > 1 || hasMore || loading || pageError || (typeof totalCount === 'number' && totalCount > rows.length)) && (
+      <div className="toolbar" role="region" aria-label="Company sources pagination">
+        {pageError && (
+          <div role="alert" className="alert">
+            <strong>Could not load company sources page</strong>
+            <p>{pageError}</p>
+          </div>
+        )}
+        {loading && <p role="status" aria-live="polite">Loading company sources page…</p>}
+        {pageNumber > 1 && onPreviousPage && (
+          <button type="button" disabled={controlsDisabled} onClick={onPreviousPage}>Previous</button>
+        )}
+        <p role="status" aria-live="polite">
+          Page {pageNumber} · showing {rows.length}{typeof totalCount === 'number' ? ` of ${totalCount}` : ''} sources
+        </p>
+        {canRetryPage && onRetryPage && (
+          <button type="button" disabled={controlsDisabled} onClick={onRetryPage}>
+            {retryPageLabel || 'Retry page'}
+          </button>
+        )}
+        {hasMore && onNextPage && (
+          <button type="button" disabled={controlsDisabled} onClick={onNextPage}>
+            {loading ? 'Loading…' : 'Next'}
+          </button>
+        )}
+      </div>
+    )}
   </section>;
 }
