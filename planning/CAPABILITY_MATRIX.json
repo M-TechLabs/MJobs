@@ -1696,9 +1696,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-09-29-mock-spine.md",
-        "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json"
+        "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json",
+        "docs/evidence/2026-12-14-mj-req-124-first-run-tailoring-default.json"
       ],
-      "note": "Initial scoped behavior only; full requirement remains open\n\n2026-12-14. Protected PR #1503. New API requests that omit resume tailoring use ON. Explicit OFF survives, an omitted replay uses its saved value, and explicit or direct-queue conflicts are refused. Mounted reviewed-facts default and the full set of first-run helper defaults remain open. External submission remains OFF. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
+      "note": "The selected job and profile now retain the first-run tailoring default on. The normal Prepare Application action produces the requested resume and cover letter from approved facts, while an explicit opt-out remains honored. Whole automation defaults and explicit unattended enablement remain partial.",
       "priority": "P4",
       "area": "application_automation",
       "category": "bookkeeping"
