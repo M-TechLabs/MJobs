@@ -12,7 +12,7 @@ import re
 import sys
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urldefrag, urlsplit
 
 from bs4 import BeautifulSoup
 import httpx
@@ -384,7 +384,7 @@ class BrowserCollection:
 
         items: list[SourceItem] = []
         page_url = self.origin + "/"
-        seen_urls: set[str] = set()
+        seen_urls = {page_url}
         routed_request_count = 0
         first_route_failure: SourceError | None = None
         fetch_permit_url: str | None = None
@@ -600,7 +600,7 @@ class BrowserCollection:
                             next_href = next_link.get_attribute("href", timeout=timeout_ms)
                             if not isinstance(next_href, str) or not next_href.strip():
                                 raise SourceError("SOURCE_CHANGED")
-                            next_url = _join_url(page.url, next_href)
+                            next_url = urldefrag(_join_url(page.url, next_href)).url
                             if _origin_from_url(next_url) != self.origin or next_url in seen_urls:
                                 raise SourceError("SOURCE_CHANGED")
                             seen_urls.add(next_url)
