@@ -1,7 +1,7 @@
-import React, { type ReactElement } from 'react';
+// @vitest-environment jsdom
+import React, { act, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { act } from 'react-dom/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import {
   COPY_EXPLANATION_FAILURE_TEXT,
@@ -218,6 +218,7 @@ describe('matching explanation panel',()=>{
 
   it('copies formatted explanation only on clipboard success and shows fixed failure text on error',async()=>{
     const writeText=vi.fn<(text:string)=>Promise<void>>().mockResolvedValueOnce(undefined);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
     vi.stubGlobal('navigator',{clipboard:{writeText}});
     const container=document.createElement('div');
     const root=createRoot(container);
