@@ -1,5 +1,6 @@
 """Mounted browser proof for the profile-scoped daily review inbox (#461)."""
 from datetime import datetime, timezone
+from contextlib import ExitStack
 from pathlib import Path
 import tempfile
 import threading
@@ -96,7 +97,6 @@ class DailyReviewInboxConnectedBrowserTests(unittest.TestCase):
             external_requests = []
             unexpected_writes = []
             decision_writes = []
-            browser = context = None
             try:
                 thread.start()
                 deadline = time.monotonic() + 10
@@ -105,9 +105,11 @@ class DailyReviewInboxConnectedBrowserTests(unittest.TestCase):
                         self.fail("Isolated daily review inbox API did not start")
                     time.sleep(0.02)
 
-                with sync_playwright() as playwright:
+                with sync_playwright() as playwright, ExitStack() as resources:
                     browser = playwright.chromium.launch(headless=True)
+                    resources.callback(browser.close)
                     context = browser.new_context(service_workers="block", timezone_id=ZONE)
+                    resources.callback(context.close)
 
                     def local_only(route):
                         request = route.request
@@ -141,7 +143,7 @@ class DailyReviewInboxConnectedBrowserTests(unittest.TestCase):
                     expect(item).to_contain_text("New match")
                     expect(item).to_contain_text("Python matches approved evidence")
                     expect(item).to_contain_text("Synthetic fixture board")
-                    expect(item).to_contain_text("Salary not provided")
+                    expect(item).to_contain_text("salary not provided")
                     expect(inbox.get_by_role("article")).to_have_count(1)
 
                     with page.expect_response(lambda response:
@@ -172,19 +174,11 @@ class DailyReviewInboxConnectedBrowserTests(unittest.TestCase):
                         "PUT", f"/profiles/fixture/daily-review-inbox/{job_id}/decision")])
                     self.assertEqual(page_errors, [])
             finally:
-                try:
-                    if context is not None:
-                        context.close()
-                finally:
-                    try:
-                        if browser is not None:
-                            browser.close()
-                    finally:
-                        server.should_exit = True
-                        thread.join(timeout=10)
-                        sock.close()
-                        store.engine.dispose()
-                        self.assertFalse(thread.is_alive(), "Isolated daily review inbox API did not stop")
+                server.should_exit = True
+                thread.join(timeout=10)
+                sock.close()
+                store.engine.dispose()
+                self.assertFalse(thread.is_alive(), "Isolated daily review inbox API did not stop")
 
             reopened = Store(f"sqlite:///{database.as_posix()}")
             try:
