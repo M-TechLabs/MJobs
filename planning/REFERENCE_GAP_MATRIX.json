@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-14T15:17:31Z",
+  "generated_at": "2026-12-14T15:25:30Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -409,8 +409,10 @@
       ]
     },
     "MJ-REF-057": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-057-resume-editor-preview-version.json"
+      ]
     },
     "MJ-REF-058": {
       "result": "NOT_RUN",
