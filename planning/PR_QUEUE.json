@@ -416,7 +416,18 @@
       "head": "d93508f4da500e139c62eedc5171ff975ef70462",
       "base": "12e7ef6c9eb5ff1c7a8fd775361a9ee7e1b28aea",
       "merge_commit": "5e66bfe7029698b590fb57987a7ac657a958b516",
-      "merged_at": "2026-10-01T23:17:15Z"
+      "merged_at": "2026-10-01T23:17:15Z",
+      "slice_history": [
+        {
+          "issue_number": 61,
+          "requirement_id": "MJ-REQ-060",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "Ordinary authorized structured HTML refresh now saves a bounded advisory employer observation in the import transaction. The ordinary workspace projection and configured web-search producer remain open.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-060-structured-employer-observation.json"
+          ]
+        }
+      ]
     },
     {
       "id": "MJ-PR-018",

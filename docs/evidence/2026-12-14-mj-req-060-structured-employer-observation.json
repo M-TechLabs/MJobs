@@ -1,0 +1,101 @@
+{
+  "requirement_id": "MJ-REQ-060",
+  "github_issue": 61,
+  "status": "PARTIAL",
+  "scope": "Ordinary structured HTML refresh records bounded same-employer observations within the guarded import transaction as advisory source history.",
+  "tested": {
+    "protected_base": "a379065aff4a9e0829ffc4fe0403bcc712e8d373",
+    "commit": "837e72571477ada8d35d019f1420b5fe71ccb84f",
+    "tree": "6068c564b324bc3ebbf64c2e9d1f303ab1cf08ce",
+    "donor": "33ca5890babe81eaf1419fc2ee4993fab67a1870",
+    "source_sha256": {
+      "services/company_discovery/endpoints.py": "5823E97F18728B49BF224B2CC97510423ED44D7C432668E14C5F5D5E841E9B73",
+      "services/company_discovery/flywheel.py": "91A0BDD5873B278B24A9DE2364A64D5C83FAF0F04B39B4DB58173F281819CE8E",
+      "tests/integration/test_company_discovery.py": "3F170A02A2DD458A03023990A3924AE9B549F597235AE392626456DB2BB38402",
+      "tests/integration/test_public_company_discovery.py": "26303CF1C913F10B7516808E3EB4FBE270A0E36786C87E68702A5DE5CA70B96C"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "A successfully imported structured posting on the authorized verified HTTPS career origin persists the normalized employer evidence and snapshot digest. Default HTTPS port forms are equivalent and other origins are refused."
+    },
+    {
+      "status": "PASS",
+      "scope": "The import transaction rejects changed company, profile, source, or operation attempt and deduplicates repeat observation for the same operation and posting."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Normal scoped Company Sources projection and configured search-provider evidence production require connected verification. The advisory event grants no employer or enrollment authority."
+    }
+  ],
+  "receipt": {
+    "python_version": "3.12.10",
+    "guard_sha256": "BDA15CA52072E28CEB55F459DBFE3DF98FE7F4AB151E71663E6BA3F608A91B17",
+    "runs": [
+      {
+        "start_utc": "2026-12-14T17:59:30.7841718Z",
+        "finish_utc": "2026-12-14T17:59:41.3008523Z",
+        "cleanup_utc": "2026-12-14T17:59:56.5154344Z",
+        "selectors": [
+          "tests/integration/test_public_company_discovery.py::PublicCompanyDiscoveryTests::test_structured_employer_observation_deduplicates_same_operation_retry",
+          "tests/integration/test_public_company_discovery.py::PublicCompanyDiscoveryTests::test_structured_employer_observation_rejects_stale_attempt",
+          "tests/integration/test_public_company_discovery.py::PublicCompanyDiscoveryTests::test_structured_employer_observation_rejects_stale_profile_revision",
+          "tests/integration/test_public_company_discovery.py::PublicCompanyDiscoveryTests::test_structured_employer_observation_rejects_changed_company_identity",
+          "tests/integration/test_public_company_discovery.py::PublicCompanyDiscoveryTests::test_structured_employer_observation_rejects_changed_source_revision",
+          "tests/integration/test_public_company_discovery.py::PublicCompanyDiscoveryTests::test_verified_structured_html_discovery_refresh_survives_reopen",
+          "tests/integration/test_public_company_discovery.py::PublicCompanyDiscoveryTests::test_structured_html_rejects_mismatched_hiring_organization",
+          "tests/integration/test_public_company_discovery.py::PublicCompanyDiscoveryTests::test_structured_html_rejects_foreign_hiring_organization_url",
+          "tests/integration/test_company_discovery.py::CompanyDiscoveryTests::test_structured_posting_preserves_publisher_date_and_identifier_literals"
+        ],
+        "test_cases": 9,
+        "passing_subtests": 5,
+        "junit": {
+          "name": "python-junit.xml",
+          "sha": "50654CA477CE1B6C69E07F10F6FBE5E76ADB27975415EFF51A7C847E725A45EE",
+          "cases": 9,
+          "tests": 14,
+          "failures": 0,
+          "errors": 0,
+          "skips": 0,
+          "failed": []
+        }
+      },
+      {
+        "start_utc": "2026-12-14T18:00:24.1270604Z",
+        "finish_utc": "2026-12-14T18:01:03.6305102Z",
+        "cleanup_utc": "2026-12-14T18:01:19.4204913Z",
+        "selectors": [
+          "tests/integration/test_public_company_discovery.py",
+          "tests/integration/test_company_discovery.py"
+        ],
+        "test_cases": 58,
+        "passing_subtests": 10,
+        "junit": {
+          "name": "python-junit.xml",
+          "sha": "E77D434B01E8974614C6F53BB4850F6CB731B1302DF8A07B85B7C7D629860048",
+          "cases": 58,
+          "tests": 68,
+          "failures": 0,
+          "errors": 0,
+          "skips": 0,
+          "failed": []
+        }
+      }
+    ],
+    "scoped_non_loopback_attempts": 0,
+    "remaining_owned_runners": 0,
+    "previous_failed_junit_sha256": "4C4A4F59CEA74A4053DC303AAA9A9207A504A1352ABF81C48766F3540846F6FC"
+  },
+  "limits": [
+    "Controlled synthetic SQLite discovery and refresh only. PostgreSQL, real providers, deployed operation and connected workspace readback remain unverified."
+  ],
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "review_source_origin",
+    "reviewed_commit": "837e72571477ada8d35d019f1420b5fe71ccb84f",
+    "reviewed_tree": "6068c564b324bc3ebbf64c2e9d1f303ab1cf08ce",
+    "result": "GO for exact guarded structured observation source and the nine-case receipt. Whole requirement remains partial."
+  },
+  "recorded_at_utc": "2026-12-14T18:02:47Z"
+}

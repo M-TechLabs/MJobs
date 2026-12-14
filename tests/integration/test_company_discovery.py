@@ -1,6 +1,7 @@
 """Dedicated company-resolution, trigger, and flywheel acceptance."""
 from pathlib import Path
 import hashlib
+import json
 import os
 import tempfile
 import unittest
@@ -34,6 +35,93 @@ class CompanyDiscoveryTests(unittest.TestCase):
     def tearDown(self):
         self.store.engine.dispose()
         self.temp.cleanup()
+
+    def test_structured_posting_preserves_publisher_date_and_identifier_literals(self):
+        from services.company_discovery.endpoints import (
+            parse_structured_html_jobs, structured_employer_observations,
+        )
+
+        posted = "2026-12-01T09:30:00-05:00"
+        posting = {
+            "@context": "https://schema.org", "@type": "JobPosting",
+            "identifier": {"@type": "PropertyValue", "value": "source-v1.0"},
+            "title": "Example Engineer", "url": "/jobs/source-v1.0",
+            "datePosted": posted,
+            "hiringOrganization": {"@type": "Organization", "name": "Example Systems",
+                                   "url": "/"},
+            "potentialAction": {"@type": "ApplyAction", "target": "/apply/source-v1.0"},
+        }
+        html = '<script type="application/ld+json">' + json.dumps(posting) + '</script>'
+        parsed = parse_structured_html_jobs(html, "https://employer.example/careers",
+                                            "Example Systems")
+
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["id"], "source-v1.0")
+        self.assertEqual(parsed[0]["date_published"], posted)
+        self.assertEqual(parsed[0]["raw_structured_html"]["datePosted"], posted)
+        self.assertEqual(parsed[0]["raw_structured_html"]["identifier"]["value"], "source-v1.0")
+        observations = structured_employer_observations(
+            parsed, "https://employer.example/careers", "Example Systems")
+        self.assertEqual(observations, [{
+            "posting_id": "source-v1.0",
+            "hiring_organization_name": "Example Systems",
+            "hiring_organization_url": "https://employer.example/",
+            "date_posted": posted,
+        }])
+        self.assertNotIn("raw_structured_html", observations[0])
+
+        for page_url, detail_url, employer_url, application_url in (
+            ("https://employer.example/careers", "https://employer.example:443/jobs/42",
+             "https://employer.example:443/about", "https://employer.example:443/apply/42"),
+            ("https://employer.example:443/careers", "https://employer.example/jobs/42",
+             "https://employer.example/about", "https://employer.example/apply/42"),
+        ):
+            with self.subTest(page_url=page_url):
+                equivalent_posting = {
+                    **posting, "url": detail_url,
+                    "hiringOrganization": {"@type": "Organization", "name": "Example Systems",
+                                           "url": employer_url},
+                    "potentialAction": {"@type": "ApplyAction", "target": application_url},
+                }
+                equivalent_html = '<script type="application/ld+json">' + json.dumps(
+                    equivalent_posting) + '</script>'
+                equivalent = parse_structured_html_jobs(
+                    equivalent_html, page_url, "Example Systems",
+                )
+                self.assertEqual(len(equivalent), 1)
+                self.assertEqual(len(structured_employer_observations(
+                    equivalent, page_url, "Example Systems",
+                )), 1)
+
+        page_url = "https://employer.example:8443/careers"
+        different_ports = (
+            ("https://employer.example:8444/jobs/42", page_url, page_url + "/apply/42",
+             "COMPANY_STRUCTURED_HTML_CROSS_ORIGIN"),
+            (page_url + "/jobs/42", "https://employer.example:8444/about",
+             page_url + "/apply/42", "COMPANY_STRUCTURED_HTML_EMPLOYER_INVALID"),
+            (page_url + "/jobs/42", page_url + "/about",
+             "https://employer.example:8444/apply/42", "COMPANY_STRUCTURED_HTML_APPLY_ROUTE_INVALID"),
+        )
+        for detail_url, employer_url, application_url, error in different_ports:
+            with self.subTest(error=error):
+                different_port_posting = {
+                    **posting, "url": detail_url,
+                    "hiringOrganization": {"@type": "Organization", "name": "Example Systems",
+                                           "url": employer_url},
+                    "potentialAction": {"@type": "ApplyAction", "target": application_url},
+                }
+                different_port_html = '<script type="application/ld+json">' + json.dumps(
+                    different_port_posting) + '</script>'
+                with self.assertRaisesRegex(ValueError, error):
+                    parse_structured_html_jobs(
+                        different_port_html, page_url, "Example Systems",
+                    )
+        self.assertEqual(structured_employer_observations([{
+            "id": "source-v1.0",
+            "raw_structured_html": {"hiringOrganization": {
+                "name": "Example Systems", "url": "https://employer.example:444/about",
+            }},
+        }], "https://employer.example/careers", "Example Systems"), [])
 
     def _personal_origin_store(self):
         directory = tempfile.TemporaryDirectory()
