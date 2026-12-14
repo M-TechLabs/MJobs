@@ -229,6 +229,60 @@ describe('mounted company sources pagination', () => {
     expect(region.textContent).not.toContain('Stale Acme A2');
   });
 
+  it('releases a superseded page load when a mounted Automation refresh completes', async () => {
+    const monitoring = {
+      enabled: true, revision: 1, poll_interval: 900, status: 'HEALTHY', next_due: null,
+      failure_count: 0, last_attempt: null,
+    };
+    const page1 = [makeSource('src-1', 'Acme', profileA.id, false, monitoring)];
+    const refreshedPage1 = [makeSource('src-1', 'Refreshed Acme', profileA.id, false, monitoring)];
+    const page2 = deferredResponse();
+    let refreshReadback = false;
+
+    activeFetch = vi.fn<typeof fetch>(async input => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+      if (url.pathname === '/company-sources/view') {
+        if (url.searchParams.get('cursor') === 'cursor-page-2') return page2.promise;
+        return Response.json({
+          company_sources: refreshReadback ? refreshedPage1 : page1,
+          total_count: 2, limit: 40, next_cursor: 'cursor-page-2', has_more: true,
+        });
+      }
+      const bodies = baseBodies(profileA);
+      return Object.hasOwn(bodies, url.pathname)
+        ? Response.json(bodies[url.pathname])
+        : Response.json({ detail: 'Not found' }, { status: 404 });
+    });
+
+    localStorage.setItem('mjobs-profile', profileA.id);
+    await act(async () => root.render(entrypoint.element!.props.children));
+    const nav = getByRole(container, 'navigation', { name: 'Main navigation' });
+    await act(async () => fireEvent.click(getByRole(nav, 'button', { name: /^Automation/ })));
+
+    const schedule = getByRole(container, 'region', { name: 'Company discovery schedule' });
+    const pagination = getByRole(schedule, 'region', { name: 'Company schedule pagination' });
+    await act(async () => fireEvent.click(getByRole(pagination, 'button', { name: 'Next' })));
+    expect((getByRole(pagination, 'button', { name: 'Loading…' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // A fresh mounted read supersedes the held page request. Its response must
+    // become visible and release the page-navigation lock immediately.
+    refreshReadback = true;
+    await act(async () => fireEvent.click(getByRole(container, 'button', { name: 'Refresh automation status' })));
+    expect(schedule.textContent).toContain('Refreshed Acme');
+    expect((getByRole(pagination, 'button', { name: 'Next' }) as HTMLButtonElement).disabled).toBe(false);
+
+    // The older page response must remain stale even after its finally block.
+    await act(async () => {
+      page2.resolve(Response.json({
+        company_sources: [makeSource('src-2', 'Stale Gamma', profileA.id, false, monitoring)],
+        total_count: 2, limit: 40, next_cursor: null, has_more: false,
+      }));
+    });
+    expect(schedule.textContent).toContain('Refreshed Acme');
+    expect(schedule.textContent).not.toContain('Stale Gamma');
+    expect((getByRole(pagination, 'button', { name: 'Next' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('scopes SourceHealthDashboard and Automation company schedules to the active page and shares page navigation', async () => {
     const page1 = [makeSource('src-1', 'Acme', profileA.id), makeSource('src-2', 'Beta', profileA.id)];
     const page2 = [makeSource('src-3', 'Gamma', profileA.id, false, {

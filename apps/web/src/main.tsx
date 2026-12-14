@@ -745,6 +745,12 @@ function App() {
     const restoreClaim=restoreApplication!==null?{profileId:id,navigation}:null;
     if(restoreClaim)pendingApplicationRestore.current=restoreClaim;
     const companySequence = ++companySourcesSequence.current;
+    // This refresh supersedes any pending page read, whose stale finally
+    // cannot release the shared navigation lock after the sequence advances.
+    if(companySourcesLoadingRef.current){
+      companySourcesLoadingRef.current=false;
+      setCompanySourcesLoading(false);
+    }
     const preserveCompanyPage = id === companySourcesScopeProfileRef.current;
     const activeCompanyPage = preserveCompanyPage ? companySourcesPageNumberRef.current : 1;
     const activeCompanyCursor = activeCompanyPage > 1 ? (companySourcesPageCursors.current[activeCompanyPage - 1] ?? null) : null;
