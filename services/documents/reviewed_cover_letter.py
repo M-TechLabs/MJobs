@@ -29,6 +29,10 @@ from services.documents.failure_status import (
 )
 from services.documents.render import render_pdf
 from services.documents.validation import validate_assertions
+from services.documents.private_storage import (
+    PrivateStorageError,
+    create_private_directory,
+)
 
 
 class ReviewedCoverLetterError(ValueError):
@@ -511,7 +515,17 @@ def materialize_reviewed_preview(
     staging = destination.with_name(f".{destination.name}.staging-{uuid4().hex}")
     if _has_reparse_component(staging):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
-    staging.mkdir(parents=True, exist_ok=False)
+    if os.name == "nt":
+        try:
+            # Verification failure can leave this unique leaf empty. Do not
+            # widen cleanup here; no sensitive writer has run at this point.
+            create_private_directory(
+                staging, create_parents=True, create_only=True,
+            )
+        except PrivateStorageError:
+            raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID") from None
+    else:
+        staging.mkdir(parents=True, exist_ok=False)
     published = False
     try:
         document = Document()

@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-14T07:22:38Z",
+  "generated_at": "2026-12-14T09:03:19Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -75,10 +75,13 @@
   ],
   "result_by_id": {
     "MJ-REF-001": {
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-10-08-role-lens-document-preparation.json"
-      ]
+        "docs/evidence/2026-10-08-role-lens-document-preparation.json",
+        "docs/evidence/2026-12-06-role-lens-match-context.json",
+        "docs/evidence/2026-12-14-mj-ref-001-role-lens-acceptance.json"
+      ],
+      "note": "Current protected local proof covers versioned role lenses, approved unchanged facts, explicit or deterministic matching and document selection, different emphasis, and visible matching and saved-document provenance."
     },
     "MJ-REF-002": {
       "result": "PASS",
@@ -197,8 +200,11 @@
       ]
     },
     "MJ-REF-021": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-protected-match-source-review-receipts.json"
+      ],
+      "note": "Protected PR #1508 adds source-scoped append-only restoration of a company context revision. Broader company intelligence and advisor workflow acceptance remains open."
     },
     "MJ-REF-022": {
       "result": "NOT_RUN",
@@ -336,8 +342,11 @@
       "evidence": []
     },
     "MJ-REF-045": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-ref-045-professional-contacts.json"
+      ],
+      "note": "Mounted SQLite contacts, links, history, export, profile isolation and deletion verified. MJ-REQ-054 and MJ-REQ-121 remain partial."
     },
     "MJ-REF-046": {
       "result": "NOT_RUN",
