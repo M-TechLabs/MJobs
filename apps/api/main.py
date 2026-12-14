@@ -2521,6 +2521,15 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if profile_id:
             from services.tracking.jobs import read_job_tracking
             result["tracking"] = read_job_tracking(store, profile_id, job_id)
+            application = store.job_application_summary(profile_id, job_id)
+            result["application"] = application
+            if application:
+                from services.tracking.applications import list_application_tracking
+                tracking = list_application_tracking(
+                    store, profile_id, [application["id"]],
+                )[application["id"]]
+                application["pipeline_status"] = tracking["status"]
+                application["pipeline_attribution"] = tracking["attribution"]
         result["routes"] = [
             project_route_canonical_ats_identity(route)
             for route in result["routes"]

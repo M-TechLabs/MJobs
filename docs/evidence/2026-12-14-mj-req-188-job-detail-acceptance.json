@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T13:01:52Z",
+  "requirement_id": "MJ-REQ-188",
+  "github_issue": 189,
+  "result": "PASS",
+  "tested": {
+    "revision": "1dd5bf2cd34feda9628f4903ca7ff12efb56e24a",
+    "tree": "e72f2d881d975f235cc0e2008ed689747021e2ee",
+    "protected_base": "066b8b082e4aee43bcc7fae9a7c288cff0b7a7eb",
+    "web_tree": "c9e6890ae05b12dc5a1b3cafb572f75fa9d2b01a",
+    "runtime": "Windows Python 3.12.10, temporary SQLite, Node 24, Chromium",
+    "source_sha256": {
+      "packages/persistence/store.py": "7696627DA68865ACD12E0CB61CC104C318450F4574AA1B2C35BCFAB4C33EBB9D",
+      "apps/api/main.py": "90D5149EB9EB7A91ED314DAB25D6621AEA6D0DA6EB7E7E16A8C025FC754E3D08",
+      "apps/web/src/main.tsx": "7371E47727DB3C4621E7AB03B622D401079AFBD3E79ACA4AA2998BCC957A9F81",
+      "apps/web/src/job-detail-activity.tsx": "82906C36EAB102121D22C6BC10AD42E6AD36A403E54D8DDB615650CA10B3CB77",
+      "tests/integration/test_job_detail_linked_application_188.py": "9227FAC16A3FCA6B89602B4D41ACEC5A795B657488E3C11FFE98509879861F35",
+      "tests/browser/test_job_detail_literal_188.py": "88436A168BF2553AB5E25ED8AC0A9CAEFFFF74AAD50E9471FE101E9191896C82",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980"
+    }
+  },
+  "criteria": [
+    "Opening the ordinary Jobs card displays its persisted description, requirements, skills, salary, location and remote restrictions.",
+    "The current profile sees the saved match explanation, employer, both source postings and both application routes.",
+    "The profile-scoped detail displays generated documents, application history and notes for the exact linked application even when newer rows exclude it from the general 200-row application list.",
+    "The normal Jobs API scopes the linked application to the requested career profile. Foreign notes and profile-mismatched document reads are refused."
+  ],
+  "runs": [
+    {
+      "kind": "mounted Chromium",
+      "selector": "tests/browser/test_job_detail_literal_188.py::JobDetailLiteral188BrowserTests::test_all_literal_job_detail_fields_use_mounted_api_and_profile_scoped_data",
+      "passed": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "junit_sha256": "BD67A70FFC65AA934A7973BE316AD20633CD7850EB8442377A99532E7459785F"
+    },
+    {
+      "kind": "guarded local API",
+      "selector": "tests/integration/test_job_detail_linked_application_188.py",
+      "passed": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "junit_sha256": "C2C0BAB83D327A716197021D4893B68912794840919E5E5209A4424AEDB1F295"
+    },
+    {
+      "kind": "Node 24 Vitest",
+      "selector": "src/job-detail-activity.test.tsx",
+      "passed": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "junit_sha256": "8AE15983799D5FE9CAB4DB195CA71DE4170E7ED14D8B588E183D98A0FE8E3AAA"
+    }
+  ],
+  "web_build": {
+    "typecheck": "PASS",
+    "vite": "PASS",
+    "assets_sha256": {
+      "index.html": "F148B32993B28591D954177D93FF6F9611E281FDA5C10FDA9A5BAD4C9EA4289C",
+      "assets/index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "assets/index-DzxqdKVe.js": "6FE6F91DC66B116FB60344F148A2286262B27E8DB43A1179DCFBA6E258621C4E"
+    }
+  },
+  "guard": {
+    "admitted_at_utc": "2026-12-14T12:57:02.7182600Z",
+    "cpu_samples": 10,
+    "mean_cpu_percent": 28.24,
+    "free_memory_gib": 19.99,
+    "competing_runtimes": 0,
+    "parent_python_non_loopback_attempts": 0,
+    "matched_browser_non_loopback_requests": 0,
+    "owned_runtime_remaining": 0,
+    "cleanup_verified_at_utc": "2026-12-14T12:59:07.2580954Z"
+  },
+  "review": "Independent local source and receipt review verified the mounted literal fields, exact salary, linked application behind the 200-row list cap and foreign-document refusal.",
+  "not_run": [
+    "PostgreSQL",
+    "Hosted checks",
+    "Live provider navigation or submissions",
+    "Deployment and release verification"
+  ]
+}
