@@ -271,7 +271,8 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
                 ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one()
             self.assertIs(payload["submission_enabled"], False)
             self.assertEqual(set(payload), {"version", "context", "metadata_fingerprint",
-                                            "fields", "shapes", "submission_enabled"})
+                                            "fields", "shapes", "shape_controls",
+                                            "submission_enabled"})
             self.assertNotIn("value", repr(payload).lower())
             self.assertNotIn("United States", repr(payload))
             self.assertNotIn("Engineer", repr(payload))

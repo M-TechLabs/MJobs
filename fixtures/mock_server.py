@@ -29,7 +29,8 @@ _NATIVE_SYNTHETIC_PERSONAS = (
 
 def create_mock_app(receipt_file=None, *, scenario="baseline"):
     scenarios = {"baseline", "coverage", "native-greenhouse", "native-lever",
-                 "native-ashby", "dynamic-134", "dynamic-134-late"}
+                 "native-ashby", "dynamic-134", "dynamic-134-late",
+                 "dynamic-134-known-rows"}
     if not isinstance(scenario, str) or scenario not in scenarios:
         raise ValueError("Unknown fictional fixture scenario")
     dynamic_scenario = scenario == "dynamic-134"
@@ -38,6 +39,8 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
     app = FastAPI(title="MJobs fictional mock ATS")
     receipts = json.loads(Path(receipt_file).read_text(encoding="utf-8")) if receipt_file and Path(receipt_file).exists() else {}
     request_counts = {"review": 0, "submit": 0}
+    known_row_state = {"value": "two"}
+    known_row_fill_count = {"value": 0}
     challenge_tokens = {}
     completed_challenge_sessions = {}
     supporting_uploads = []
@@ -58,6 +61,36 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
     @app.get("/health")
     def health():
         return {"status": "ok", "mode": "MOCK"}
+
+    @app.post("/_test/known-row-state")
+    async def set_known_row_state(request: Request):
+        if scenario != "dynamic-134-known-rows":
+            return HTMLResponse("Unknown fixture scenario", status_code=404)
+        try:
+            payload = await request.json()
+        except ValueError:
+            return HTMLResponse("Invalid fixture state", status_code=422)
+        value = payload.get("state") if isinstance(payload, dict) else None
+        if value not in {"two", "one", "reversed", "hidden", "duplicate", "unknown"}:
+            return HTMLResponse("Invalid fixture state", status_code=422)
+        with lock:
+            known_row_state["value"] = value
+        return {"state": value}
+
+    @app.post("/_test/known-row-fill")
+    def record_known_row_fill():
+        if scenario != "dynamic-134-known-rows":
+            return HTMLResponse("Unknown fixture scenario", status_code=404)
+        with lock:
+            known_row_fill_count["value"] += 1
+        return {"row_fills": known_row_fill_count["value"]}
+
+    @app.get("/_test/known-row-counts")
+    def known_row_counts():
+        if scenario != "dynamic-134-known-rows":
+            return HTMLResponse("Unknown fixture scenario", status_code=404)
+        with lock:
+            return {"row_fills": known_row_fill_count["value"]}
 
     @app.get("/board/jobs")
     def board(request: Request):
@@ -104,7 +137,8 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
             return HTMLResponse("Question metadata is unavailable", status_code=404)
         selected = dynamic if dynamic in {
             "known", "unknown", "optional", "repeatable", "optional_repeatable",
-        } else ("optional_repeatable" if dynamic_scenario else None)
+        } else ("known-rows" if scenario == "dynamic-134-known-rows"
+                else "optional_repeatable" if dynamic_scenario else None)
         if scenario == "dynamic-134-late":
             selected = "late"
         return question_schema(requisition, selected)
@@ -138,7 +172,7 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
                  "requirements": {"answer_ids": ["state"]}},
             ],
         }
-        if dynamic in {"optional", "repeatable", "optional_repeatable"}:
+        if dynamic in {"optional", "repeatable", "optional_repeatable", "known-rows"}:
             country = next(question for question in schema["questions"]
                            if question["id"] == "country")
             country["tag"] = "select"
@@ -156,6 +190,23 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
                 "optional_sections": ["optional-details"],
                 "requirements": {},
             })
+        if dynamic == "known-rows":
+            schema["questions"] = [question for question in schema["questions"]
+                                   if question["id"] != "region"]
+            for question_id, label, answer_id, options in (
+                ("known-row-country", "Country", "country", ["United States", "Canada"]),
+                ("known-row-remote", "Remote role", "remote", ["yes", "no"]),
+            ):
+                schema["questions"].append({
+                    "id": question_id, "label": label, "tag": "select",
+                    "required": True, "options": options,
+                    "condition": {"question_id": "country", "equals": "United States"},
+                    "repeatable": True, "repeatable_group": "experience",
+                    "repeatable_min_rows": 1, "repeatable_max_rows": 2,
+                    "repeatable_group_required": True,
+                    "repeatable_group_visible": True,
+                    "requirements": {"answer_ids": [answer_id]},
+                })
         if dynamic in {"repeatable", "optional_repeatable"}:
             schema["questions"].append({
                 "id": "experience-role", "label": "Prior role",
@@ -200,8 +251,59 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
         } else ("optional_repeatable" if dynamic_scenario else None)
         if scenario == "dynamic-134-late":
             dynamic_mode = "late"
+        repeatable_group = ""
+        if scenario == "dynamic-134-known-rows" and dynamic_mode == "known":
+            with lock:
+                row_state = known_row_state["value"]
+            first = {"id": "experience-row-country", "question_id": "known-row-country",
+                     "name": "known-row-country", "label": "Country",
+                     "answer": "United States", "options": ["United States", "Canada"]}
+            second = {"id": "experience-row-remote", "question_id": "known-row-remote",
+                      "name": "known-row-remote", "label": "Remote role",
+                      "answer": "yes", "options": ["yes", "no"]}
+            rows = [first, second]
+            if row_state == "one":
+                rows = rows[:1]
+            elif row_state == "reversed":
+                rows.reverse()
+            elif row_state == "duplicate":
+                rows[1] = {**rows[1], "question_id": first["question_id"],
+                           "label": first["label"], "answer": first["answer"],
+                           "options": first["options"]}
+            elif row_state == "unknown":
+                rows[1] = {**rows[1], "question_id": "unknown-row"}
+            row_markup = "".join(
+                f'''<div data-mjobs-repeatable-row="{escape(row["id"], quote=True)}"{(
+                    ' hidden' if row_state == "hidden" and index == 0 else "")}>
+                  <label for="{escape(row["name"], quote=True)}">{escape(row["label"])} {index + 1}</label>
+                  <select id="{escape(row["name"], quote=True)}" name="{escape(row["name"], quote=True)}"
+                          required data-mjobs-question-id="{escape(row["question_id"], quote=True)}"
+                          data-mjobs-dynamic-field>
+                    <option value="">Choose</option>{"".join(f'<option>{escape(option)}</option>' for option in row["options"])}</select>
+                </div>'''
+                for index, row in enumerate(rows)
+            )
+            repeatable_group = f'''<fieldset data-mjobs-repeatable="experience">
+              <legend>Experience</legend>{row_markup}</fieldset>
+              <div aria-label="Synthetic row controls">
+                <button type="button" id="known-row-add">Add second known row</button>
+                <button type="button" id="known-row-remove">Remove second known row</button>
+                <button type="button" id="known-row-reorder">Reorder known rows</button>
+              </div>
+              <script>
+              async function setKnownRowState(state) {{
+                const response = await fetch('/_test/known-row-state', {{method:'POST',
+                  headers:{{'content-type':'application/json'}}, body:JSON.stringify({{state}})}});
+                if (response.ok) location.reload();
+              }}
+              document.getElementById('known-row-add').addEventListener('click', () => setKnownRowState('two'));
+              document.getElementById('known-row-remove').addEventListener('click', () => setKnownRowState('one'));
+              document.getElementById('known-row-reorder').addEventListener('click', () => setKnownRowState('reversed'));
+              document.querySelectorAll('[data-mjobs-repeatable-row] select').forEach(control =>
+                control.addEventListener('change', () => fetch('/_test/known-row-fill', {{method:'POST'}})));
+              </script>'''
         dynamic_field = ""
-        if dynamic_mode == "known":
+        if dynamic_mode == "known" and scenario != "dynamic-134-known-rows":
             dynamic_field = '''<label for="region">State or province</label>
                 <select id="region" name="region" data-mjobs-dynamic-field
                         data-mjobs-question-id="region">
@@ -221,8 +323,7 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
                   <input id="optional-details" name="optional-details" required
                          data-mjobs-question-id="optional-details" data-mjobs-dynamic-field>
                 </section>'''
-        repeatable_group = ""
-        if dynamic_mode in {"repeatable", "optional_repeatable"}:
+        if dynamic_mode in {"repeatable", "optional_repeatable"} and not repeatable_group:
             repeatable_group = '''<fieldset data-mjobs-repeatable="experience">
                   <legend>Experience</legend>
                   <label for="experience-role-1">Prior role 1</label>
@@ -277,7 +378,7 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
           field.required = visible;
           if (!visible) field.value = '';
         }});
-        </script>''' if dynamic_mode in {"known", "unknown"} else ''}{f'''<script>
+        </script>''' if dynamic_mode in {"known", "unknown"} and scenario != "dynamic-134-known-rows" else ''}{f'''<script>
         document.getElementById('optional-details-toggle').addEventListener('change', event => {{
           const visible = event.target.checked;
           const section = document.getElementById('optional-details-section');

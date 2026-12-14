@@ -123,7 +123,12 @@ def _visible_form_controls(page):
             getComputedStyle(control).visibility !== 'hidden' &&
             getComputedStyle(control).display !== 'none' &&
             !control.disabled)
-          .slice(0, 101).map(control => ({
+          .slice(0, 101).map(control => {
+            const repeatable = control.closest('[data-mjobs-repeatable]');
+            const row = control.closest('[data-mjobs-repeatable-row]');
+            const rows = repeatable ? Array.from(repeatable.querySelectorAll('[data-mjobs-repeatable-row]')) : [];
+            const rowOrder = row ? rows.indexOf(row) : -1;
+            return {
             question_id: control.getAttribute('data-mjobs-question-id'),
             id: control.id || null,
             name: control.name || null,
@@ -132,15 +137,17 @@ def _visible_form_controls(page):
             required: control.required === true ||
               control.getAttribute('aria-required') === 'true',
             multiple: control.multiple === true,
-            repeatable: Boolean(control.closest('[data-mjobs-repeatable]')),
-            repeatable_group: control.closest('[data-mjobs-repeatable]') ?
-              (control.closest('[data-mjobs-repeatable]').getAttribute('data-mjobs-repeatable') || 'group') : null,
+            repeatable: Boolean(repeatable),
+            repeatable_group: repeatable ? (repeatable.getAttribute('data-mjobs-repeatable') || 'group') : null,
+            repeatable_row_id: row ? row.getAttribute('data-mjobs-repeatable-row') : null,
+            repeatable_row_order: row && rowOrder >= 0 && rowOrder <= 1 ? rowOrder : null,
             optional: Boolean(control.closest('[data-mjobs-optional-section]')),
             optional_section_id: control.closest('[data-mjobs-optional-section]') ?
               control.closest('[data-mjobs-optional-section]').getAttribute('data-mjobs-optional-section') : null,
+            visible: true,
             conditional: Boolean(control.closest('[data-mjobs-conditional]') ||
               control.hasAttribute('data-mjobs-dynamic-field'))
-          }))""")
+          }})""")
     except Exception:
         return None
     if not isinstance(controls, list) or len(controls) > 100:
@@ -157,7 +164,18 @@ def _visible_form_controls(page):
                        for value in (control.get("question_id"), control.get("id"),
                                      control.get("name"), control.get("input_type"),
                                      control.get("repeatable_group"),
-                                     control.get("optional_section_id")))
+                                     control.get("optional_section_id"),
+                                     control.get("repeatable_row_id")))
+                or type(control.get("visible")) is not bool
+                or (control.get("repeatable_row_id") is not None and
+                    (not isinstance(control.get("repeatable_row_id"), str)
+                     or not _DYNAMIC_QUESTION_ID.fullmatch(control["repeatable_row_id"])))
+                or (control.get("repeatable_row_order") is not None and
+                    (type(control.get("repeatable_row_order")) is not int
+                     or control["repeatable_row_order"] not in (0, 1)))
+                or (control.get("repeatable") is False and
+                    (control.get("repeatable_row_id") is not None
+                     or control.get("repeatable_row_order") is not None))
                 or (control.get("optional") is True and
                     (not isinstance(control.get("optional_section_id"), str)
                      or not _DYNAMIC_QUESTION_ID.fullmatch(control["optional_section_id"])))
@@ -168,7 +186,10 @@ def _visible_form_controls(page):
 
 
 def _dynamic_control_identity(control):
-    return (control.get("question_id"), control.get("id"), control.get("name"), control.get("tag"))
+    return (control.get("question_id"), control.get("id"), control.get("name"), control.get("tag"),
+            control.get("repeatable_group"), control.get("repeatable_row_id"),
+            control.get("repeatable_row_order"), control.get("optional_section_id"),
+            control.get("visible"))
 
 
 def _inspect_dynamic_controls(page, initial_controls, preflight):
@@ -195,7 +216,8 @@ def _inspect_dynamic_controls(page, initial_controls, preflight):
         deltas.append(changed)
     if len(deltas) > MAX_DYNAMIC_REQUIRED_FIELDS:
         return {"reason": "DYNAMIC_FIELD_LIMIT_EXCEEDED",
-                "question_id": "dynamic-form", "fields": deltas}
+                "question_id": "dynamic-form", "fields": deltas,
+                "current_controls": current}
     # Any newly required question blocks progression, even if it has a known
     # mapping or an approved cached answer. The newly exposed control still
     # requires an explicit user review.
@@ -212,8 +234,9 @@ def _inspect_dynamic_controls(page, initial_controls, preflight):
                       "DYNAMIC_REQUIRED_FIELDS_REVIEW_REQUIRED",
             "question_id": question_id if valid_id else "unknown-dynamic-field",
             "fields": deltas,
+            "current_controls": current,
         }
-    return {"fields": deltas}
+    return {"fields": deltas, "current_controls": current}
 
 
 def _receipt(client, application, requisition, *, observed_url=None,
@@ -536,21 +559,26 @@ def _record_dynamic_review(store, application_id, preflight, problem):
     # descriptors. It is not a rehearsal acknowledgement and cannot authorize
     # refill or submission.
     descriptors = problem.get("fields") if isinstance(problem, dict) else None
-    if (isinstance(descriptors, list) and 1 <= len(descriptors) <= MAX_DYNAMIC_REQUIRED_FIELDS
-            and any(isinstance(field, dict) and
-                    (field.get("optional") is True or field.get("repeatable") is True)
-                    for field in descriptors)):
-        current = latest_preflight(store, application_id)
-        if (current is not None and current.get("is_current") is True
-                and current.get("metadata_fingerprint") == preflight.get("metadata_fingerprint")):
-            from services.applications.mock_dynamic_review import observe
-            from services.applications.rehearsal_store import RehearsalStoreError
-            try:
-                observe(store, application_id, preflight, descriptors)
-            except RehearsalStoreError:
-                # A malformed or stale observation remains review-required and
-                # must not turn into a passing observation or authorize action.
-                pass
+    from services.applications import mock_dynamic_review
+    prior_shape = mock_dynamic_review.has_shape_observation(store, application_id)
+    record_shape = (problem.get("shape_observation") is True
+        or (isinstance(descriptors, list) and any(isinstance(field, dict) and
+            (field.get("optional") is True or field.get("repeatable") is True)
+            for field in descriptors))
+        or (problem.get("reason") == "DYNAMIC_FORM_STATE_UNAVAILABLE" and prior_shape))
+    if record_shape:
+        if not isinstance(descriptors, list):
+            descriptors = []
+        if len(descriptors) <= MAX_DYNAMIC_REQUIRED_FIELDS:
+            current = latest_preflight(store, application_id)
+            if (current is not None and current.get("is_current") is True
+                    and current.get("metadata_fingerprint") == preflight.get("metadata_fingerprint")):
+                from services.applications.rehearsal_store import RehearsalStoreError
+                try:
+                    mock_dynamic_review.observe(store, application_id, preflight, descriptors)
+                except RehearsalStoreError:
+                    # A malformed or stale observation remains review-required.
+                    pass
     report = dict(preflight)
     mappings = list(report.get("mappings", []))
     known = {row.get("question_id") for row in mappings if isinstance(row, dict)}
@@ -999,12 +1027,36 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                             "question_id": "dynamic-form",
                         })
                     dynamic_problem = (dynamic_result if "reason" in dynamic_result else None)
+                    current_controls = dynamic_result.get("current_controls", [])
+                    delta_keys = {_dynamic_control_identity(field)
+                                  for field in dynamic_result.get("fields", [])
+                                  if isinstance(field, dict)}
+                    shape_review_controls = [field for field in current_controls
+                        if (field.get("optional") is True or field.get("repeatable") is True
+                            or _dynamic_control_identity(field) in delta_keys)]
+                    from services.applications import mock_dynamic_review
+                    has_shape = any(field.get("optional") is True or field.get("repeatable") is True
+                                    for field in shape_review_controls)
+                    prior_shape = mock_dynamic_review.has_shape_observation(store, application_id)
+                    if has_shape or prior_shape:
+                        if (submit or not mock_dynamic_review.shape_choice_matches_current(
+                                store, application_id, preflight, shape_review_controls)):
+                            shape_question = next((field.get("question_id") for field in shape_review_controls
+                                if field.get("optional") is True or field.get("repeatable") is True),
+                                "dynamic-form")
+                            return _record_dynamic_review(store, application_id, preflight, {
+                                "reason": "MOCK_DYNAMIC_SHAPE_REVIEW_REQUIRED",
+                                "question_id": shape_question,
+                                "fields": shape_review_controls,
+                                "shape_observation": True,
+                            })
                     if dynamic_problem is not None:
                         from services.applications.mock_dynamic_review import fill_reviewed
                         controls_before_review = _visible_form_controls(page)
                         if (submit or dynamic_problem["reason"] != "DYNAMIC_REQUIRED_FIELDS_REVIEW_REQUIRED"
                                 or not fill_reviewed(store, application_id, preflight,
-                                                     dynamic_result["fields"], page, check,
+                                                     shape_review_controls if (has_shape or prior_shape)
+                                                     else dynamic_result["fields"], page, check,
                                                      timeout_ms=lambda: _playwright_action_timeout_ms(check))
                                 or _visible_form_controls(page) != controls_before_review):
                             return _record_dynamic_review(store, application_id, preflight,

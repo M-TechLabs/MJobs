@@ -16,7 +16,9 @@ from services.applications.preflight import build_preflight_result, persist_pref
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
-from services.applications.mock_dynamic_review import _fields, _shape_observations
+from services.applications.mock_dynamic_review import (
+    _fields, _normalize_shape_choice, _shape_choice_details, _shape_observations,
+)
 
 
 class MockDynamicFieldContractTests(unittest.TestCase):
@@ -87,6 +89,69 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                     [{**controls[0], "optional_section_id": None}]):
             with self.subTest(bad=bad):
                 self.assertIsNone(_shape_observations(bad))
+
+    def test_manual_shape_choice_is_versioned_ordered_unique_and_value_free(self):
+        profile = copy.deepcopy(PROFILE)
+        profile["answers"].extend([
+            {"id": "state", "question": "State or province", "text": "Oklahoma",
+             "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
+            {"id": "role-one", "question": "Remote role", "text": "yes",
+             "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
+            {"id": "role-two", "question": "Approved fixture answer", "text": "Controlled fictional test application.",
+             "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
+        ])
+        answers = {item["id"]: item for item in profile["answers"]}
+        optional = {**self.row, "question_id": "optional-region", "optional": True,
+                    "optional_sections": ["details"]}
+        repeat_one = {**self.row, "question_id": "experience-one", "question": answers["role-one"]["question"],
+                      "answer_ids": ["role-one"], "options": [answers["role-one"]["text"]],
+                      "optional": False, "optional_sections": [], "repeatable": True,
+                      "repeatable_group": "experience", "repeatable_min_rows": 1,
+                      "repeatable_max_rows": 2, "repeatable_group_required": True,
+                      "repeatable_group_visible": True}
+        repeat_two = {**self.row, "question_id": "experience-two", "question": answers["role-two"]["question"],
+                      "answer_ids": ["role-two"], "options": [answers["role-two"]["text"]],
+                      "optional": False, "optional_sections": [], "repeatable": True,
+                      "repeatable_group": "experience", "repeatable_min_rows": 1,
+                      "repeatable_max_rows": 2, "repeatable_group_required": True,
+                      "repeatable_group_visible": True}
+        def control(qid, **shape):
+            return {"question_id": qid, "id": qid, "name": qid, "tag": "select",
+                    "input_type": "select-one", "required": True, "repeatable": False,
+                    "optional": False, "visible": True, "conditional": True, **shape}
+        controls = [
+            control("optional-region", required=False, optional=True,
+                    optional_section_id="details"),
+            control("experience-one", repeatable=True, repeatable_group="experience",
+                    repeatable_row_id="row-one", repeatable_row_order=0),
+            control("experience-two", repeatable=True, repeatable_group="experience",
+                    repeatable_row_id="row-two", repeatable_row_order=1),
+        ]
+        details = _shape_choice_details(profile, {"mappings": [optional, repeat_one, repeat_two]}, controls)
+        self.assertEqual(details["version"], 1)
+        self.assertEqual([row["id"] for row in details["repeatable_groups"][0]["rows"]],
+                         ["row-one", "row-two"])
+        self.assertNotIn(answers["role-one"]["text"], repr(details))
+        selection = {"version": 1, "optional_sections": ["details"],
+                     "repeatable_groups": [{"id": "experience", "row_ids": ["row-one", "row-two"]}]}
+        self.assertEqual(_normalize_shape_choice(selection, details), selection)
+        self.assertIsNone(_normalize_shape_choice({**selection, "repeatable_groups": []}, details))
+        self.assertIsNone(_normalize_shape_choice({**selection,
+            "repeatable_groups": [{"id": "experience", "row_ids": ["row-two", "row-one"]}]}, details))
+        self.assertIsNone(_normalize_shape_choice({**selection,
+            "repeatable_groups": [{"id": "experience", "row_ids": ["row-one", "row-two", "row-three"]}]}, details))
+        reordered = _shape_choice_details(profile, {"mappings": [optional, repeat_one, repeat_two]}, [
+            controls[0], {**controls[1], "repeatable_row_order": 1},
+            {**controls[2], "repeatable_row_order": 0}])
+        self.assertEqual([row["id"] for row in reordered["repeatable_groups"][0]["rows"]],
+                         ["row-two", "row-one"])
+        self.assertIsNone(_shape_choice_details(profile,
+            {"mappings": [optional, repeat_one, repeat_two]},
+            [{**controls[0], "visible": False}, *controls[1:]]))
+        reused = {**repeat_two, "answer_ids": ["role-one"], "question": answers["role-one"]["question"],
+                  "options": [answers["role-one"]["text"]]}
+        self.assertIsNone(_shape_choice_details(profile,
+            {"mappings": [optional, repeat_one, reused]}, controls))
 
 
 class MockDynamicReviewMetadataScopeTests(unittest.TestCase):
