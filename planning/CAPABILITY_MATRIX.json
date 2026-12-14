@@ -1871,9 +1871,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json",
-        "docs/evidence/2026-12-14-protected-match-source-review-receipts.json"
+        "docs/evidence/2026-12-14-protected-match-source-review-receipts.json",
+        "docs/evidence/2026-12-14-mj-req-140-final-classification-admission.json"
       ],
-      "note": "2026-12-14. Protected PR #1502 verifies refusal of low confidence, disallowed source and missing durable intent before effects. Protected PR #1511 verifies the ordinary two-stage owned mock producer and negative rendered-shape control. Final admission consumption of this receipt remains open.",
+      "note": "The earlier refusal and ordinary producer proofs now have an exact guarded final consumer. Ordinary MOCK requires the current categorical receipt, and native owned execution requires its separately reviewed current packet. Local SQLite and Chromium verification passed. PostgreSQL and broader provider scope remain open.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"

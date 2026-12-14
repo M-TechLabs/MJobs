@@ -22,6 +22,8 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import submission_admission as admission_module
 from services.applications.submission_admission import authorize_submission
+from tests.integration.mock_admission_review_fixture import prepare_mock_admission_review
+from tests.integration.test_spine import PROFILE
 
 
 EVALUATED_AT = datetime(2026, 11, 9, 12, tzinfo=timezone.utc)
@@ -43,7 +45,7 @@ class CompanySubmissionWindowTests(unittest.TestCase):
         self.store.bind_workspace_mode("FIXTURE")
         self.profile_id = "company-window-profile"
         self.company_id = "company-window-company"
-        self._seed_profile(self.profile_id)
+        self.profile_version = self._seed_profile(self.profile_id)
         with self.store.engine.begin() as connection:
             connection.execute(m.companies.insert().values(
                 id=self.company_id, name="Fictional Window Company",
@@ -52,18 +54,13 @@ class CompanySubmissionWindowTests(unittest.TestCase):
         self.first = self._seed_application("first")
         self.second = self._seed_application("second")
         self.applications = [self.first["id"], self.second["id"]]
+        self._mock_attempts = {}
+        self._mock_attempt_counter = 0
         self.policy = Policy(hourly_limit=10000, daily_limit=10000, company_limit=1)
 
     def _seed_profile(self, identifier):
-        with self.store.engine.begin() as connection:
-            connection.execute(m.profiles.insert().values(
-                id=identifier, name="Fictional Window Applicant",
-                email=f"{identifier}@example.test", version="v1",
-            ))
-            connection.execute(m.profile_versions.insert().values(
-                id=f"{identifier}-v1", profile_id=identifier, version="v1",
-                contact={}, answers=[],
-            ))
+        return self.store.save_profile({**PROFILE, "id": identifier,
+                                        "email": f"{identifier}@example.test"})
 
     def _seed_application(self, suffix, *, state="READY_TO_SUBMIT", submitted_at=None):
         job_id = f"company-window-job-{suffix}"
@@ -77,21 +74,29 @@ class CompanySubmissionWindowTests(unittest.TestCase):
             ))
             connection.execute(m.routes.insert().values(
                 id=route_id, job_id=job_id, company_id=self.company_id,
-                provider="mock-ats", tenant="company-window", requisition=suffix,
+                provider="mock-ats", tenant="example", requisition=suffix,
                 url=f"http://127.0.0.1:9/ats/apply/{suffix}",
             ))
             connection.execute(m.matches.insert().values(
                 id=f"company-window-match-{suffix}", job_id=job_id,
-                profile_id=self.profile_id, profile_version="v1",
+                profile_id=self.profile_id, profile_version=self.profile_version,
                 score=100, missing=[], components={},
             ))
             connection.execute(m.applications.insert().values(
                 id=application_id, job_id=job_id, route_id=route_id,
-                profile_id=self.profile_id, profile_version="v1", state=state,
+                profile_id=self.profile_id, profile_version=self.profile_version, state=state,
                 target="MOCK", fact_ids=[], trace=[], document_version=1,
                 confirmation=None, created_at=(EVALUATED_AT - timedelta(days=10)).isoformat(),
                 submitted_at=submitted_at,
             ))
+            for kind in ("resume", "cover-letter"):
+                connection.execute(m.documents.insert().values(
+                    id=f"company-window-document-{suffix}-{kind}",
+                    application_id=application_id, kind=kind, version=1,
+                    profile_version=self.profile_version, files={}, fact_ids=[],
+                    sha256={"txt": ("a" if kind == "resume" else "b") * 64},
+                    template="fixture", created_at=EVALUATED_AT.isoformat(),
+                ))
         return self.store.application(application_id)
 
     def _prior(self, state, submitted_at):
@@ -101,15 +106,28 @@ class CompanySubmissionWindowTests(unittest.TestCase):
             ).values(state=state, submitted_at=submitted_at))
 
     def _admit(self, identifier=None, *, store=None, check=None):
+        identifier = identifier if identifier is not None else self.second["id"]
+        current = self.store.application(identifier)
+        attempt_id = (self._admit_attempt(identifier)
+                      if current["target"] == "MOCK" else None)
         with patch("services.applications.submission_admission._utc_now",
                    return_value=EVALUATED_AT), \
                 patch("services.applications.submission_admission.now",
                       return_value=EVALUATED_AT.isoformat()):
             return authorize_submission(
                 store if store is not None else self.store,
-                identifier if identifier is not None else self.second["id"],
-                100, policy=self.policy, check=check,
+                identifier, 100, policy=self.policy, check=check,
+                active_attempt_id=attempt_id,
             )
+
+    def _admit_attempt(self, identifier):
+        if identifier not in self._mock_attempts:
+            self._mock_attempt_counter += 1
+            self._mock_attempts[identifier] = prepare_mock_admission_review(
+                self.store, identifier,
+                request_id=f"company-window-admission-{self._mock_attempt_counter}",
+            )
+        return self._mock_attempts[identifier]
 
     def _assert_company_blocked(self):
         decision = self._admit()
@@ -210,11 +228,16 @@ class CompanySubmissionWindowTests(unittest.TestCase):
         third = self._seed_application("third")
         self.applications.append(third["id"])
         candidates = [self.second["id"], third["id"]]
+        for identifier in candidates:
+            self._admit_attempt(identifier)
         start = Barrier(2)
 
         def admit(identifier):
             start.wait(timeout=10)
-            return authorize_submission(self.store, identifier, 100, policy=self.policy)
+            return authorize_submission(
+                self.store, identifier, 100, policy=self.policy,
+                active_attempt_id=self._mock_attempts[identifier],
+            )
 
         with patch("services.applications.submission_admission._utc_now",
                    return_value=EVALUATED_AT), \
@@ -248,6 +271,10 @@ class CompanySubmissionWindowTests(unittest.TestCase):
         self._prior("CONFIRMED", old)
         historical = self._seed_application("history", state="CONFIRMED", submitted_at=old)
         self.applications.append(historical["id"])
+        # Prepare the real active MOCK validation evidence before taking the
+        # rollback snapshot. The cancellation comparison should contain the
+        # legitimate preflight/attempt rows, not fixture setup mutations.
+        self._admit_attempt(self.second["id"])
         before = [self.store.application(identifier) for identifier in self.applications]
         inspected = []
         real_window_check = admission_module.company_submission_reserves_capacity
