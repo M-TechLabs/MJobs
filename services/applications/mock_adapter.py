@@ -730,7 +730,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             document, files[(document["kind"], "pdf")]) for document in documents}
         supporting_snapshots = [snapshot_supporting(document)
                                 for document in supporting_documents]
-        from services.applications.attempt_history import start_attempt, finish_attempt
+        from services.applications.attempt_history import (
+            start_attempt, finish_attempt, record_execution_context_opened,
+        )
         reservation = start_attempt(store, application, route, documents,
                                     submit=submit, request_id=request_id,
                                     supporting_documents=supporting_documents,
@@ -854,6 +856,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                         )
                         record_browser_profile_use(
                             root, browser_profile, provider=route["provider"], site=client.origin)
+                    record_execution_context_opened(store, attempt_id, application_id)
                     context.route("**/*", lambda route: route.continue_() if client.allowed(route.request.url) else route.abort())
                     page = context.new_page()
                     if debug_capture:
