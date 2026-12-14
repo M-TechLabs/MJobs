@@ -1,5 +1,6 @@
 """Mounted synthetic proof for first-run tailoring default and explicit opt-out."""
 from copy import deepcopy
+from contextlib import ExitStack
 from pathlib import Path
 import tempfile
 import threading
@@ -34,10 +35,13 @@ ROOT = Path(__file__).resolve().parents[2]
                      "Build apps/web before connected browser acceptance")
 class FirstRunAutomationDefaults124Tests(unittest.TestCase):
     def test_mounted_prepare_defaults_to_tailoring_and_preserves_explicit_off(self):
-        with tempfile.TemporaryDirectory(prefix="mjobs-first-run-124-") as directory:
+        with ExitStack() as cleanup:
+            directory = cleanup.enter_context(
+                tempfile.TemporaryDirectory(prefix="mjobs-first-run-124-"))
             root = Path(directory)
             output = root / "output"
             store = Store(f"sqlite:///{(root / 'first-run.db').as_posix()}")
+            cleanup.callback(store.engine.dispose)
             store.migrate()
             store.bind_workspace_mode("FIXTURE")
             source = PROFILE["facts"][0]
@@ -49,32 +53,40 @@ class FirstRunAutomationDefaults124Tests(unittest.TestCase):
             profile["facts"] = [approved, unapproved]
             store.save_profile(profile)
 
-            # The ordinary fixture source only creates a synthetic job. It does
-            # not enroll or activate any company career source or scheduler.
+            # Fixture discovery creates a deterministic local job and source.
+            # Disable that source before mounting the app to prove that the
+            # profile feature flag does not itself activate collection.
             with fixture_server() as fixture:
                 discover(store, fixture, "fixture")
-            job = store.jobs("fixture")[0]
             with store.engine.begin() as connection:
-                connection.execute(update(m.jobs).where(m.jobs.c.id == job["id"]).values(
-                    skills=["Python"],
-                    description="Responsibilities:\n- Maintain Python platform services.\n",
-                ))
-            job = store.job(job["id"])
-            self.assertIsNotNone(job["match_score"], "The deterministic fixture job must be scored")
+                connection.execute(update(m.company_sources).values(enabled=False))
+            listed_job = store.jobs("fixture")[0]
+            job = store.job(listed_job["id"], profile_id="fixture")
+            self.assertIsInstance(job["match"], dict)
+            self.assertEqual(job["match"].get("profile_id"), "fixture")
+            self.assertIsNotNone(job["match"].get("score"),
+                                 "The active profile's deterministic match must be present")
             with store.engine.connect() as connection:
                 self.assertEqual(connection.execute(
-                    m.company_sources.select().with_only_columns(m.company_sources.c.id)
+                    m.company_sources.select().with_only_columns(m.company_sources.c.id).where(
+                        m.company_sources.c.enabled.is_(True))
                 ).all(), [])
             self.assertTrue(store.profile("fixture")["preferences"]["company_discovery"]
                             ["company_discovery_enabled"])
 
             sock = bound_browser_socket()
+            cleanup.callback(sock.close)
             origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
             app = create_app(store, "http://127.0.0.1:1", output,
                              "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
             server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
             thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
             thread.start()
+            def stop_server():
+                server.should_exit = True
+                if thread.is_alive():
+                    thread.join(timeout=10)
+            cleanup.callback(stop_server)
             try:
                 deadline = time.monotonic() + 10
                 while not server.started:
@@ -85,7 +97,9 @@ class FirstRunAutomationDefaults124Tests(unittest.TestCase):
                 external = []
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(headless=True)
+                    cleanup.callback(browser.close)
                     context = browser.new_context(accept_downloads=True)
+                    cleanup.callback(context.close)
 
                     def local_only(route):
                         if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
@@ -218,13 +232,9 @@ class FirstRunAutomationDefaults124Tests(unittest.TestCase):
                     # No user action in this fixture submits an application;
                     # the deployment policy stays OFF and network is loopback-only.
                     self.assertEqual(external, [])
-                    context.close()
-                    browser.close()
             finally:
                 server.should_exit = True
                 thread.join(timeout=10)
-                sock.close()
-                store.engine.dispose()
                 self.assertFalse(thread.is_alive(), "First-run fixture server must stop")
 
 
