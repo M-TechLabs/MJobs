@@ -1,0 +1,100 @@
+{
+  "requirement_id": "MJ-REQ-079",
+  "github_issue": 80,
+  "status": "PARTIAL",
+  "scope": "An ordinary authorized VERIFIED_DOMAIN discovery operation carries its own locked request and operation lineage into the durable discovered-source audit and normal scoped readback.",
+  "tested": {
+    "protected_base": "8322ff0886b45778bec965f5fd3700e2d0bef794",
+    "commit": "1eb5dd6bf3f04ca11b9aa2f94098ee625cb43639",
+    "tree": "09abb75c27d22f2a8c7a12a19c8e58a6accc7570",
+    "donor": "3e21a765a35b8ece36d4f3781e804bfd3c153bf8",
+    "source_sha256": {
+      "services/company_discovery/requests.py": "F0BE7635D8D5388CA543C5BEE5F71FB4E0E452DD3A17B9295C9A72E63C069E26",
+      "services/company_discovery/ats_enrollment.py": "8FC5BBCB3D17ECF8DA21C9C5E9E2E4DA58AE05FC5C01865F5F5DAB0327270DC6",
+      "tests/integration/test_aggregator_bootstrap_worker.py": "8BB7136F1E82FC45D16324460707F3B76834400058DCAB187AD74A0E1D8F688C"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Legitimate repeat acquisition of the same canonical employer route records a new request and operation on the same source while preserving the original event and evidence."
+    },
+    {
+      "status": "PASS",
+      "scope": "An injected append interruption rolls back, ordinary retry after the stored cooldown records one event, and normal Company Sources readback survives reopening the Store. An alternate canonical route cannot add an ambiguous binding."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Provenance and confidence readback for other ordinary learned-source families and historical origin gaps remain open. PostgreSQL ordering was not run."
+    }
+  ],
+  "receipt": {
+    "python_version": "3.12.10",
+    "guard_sha256": "BDA15CA52072E28CEB55F459DBFE3DF98FE7F4AB151E71663E6BA3F608A91B17",
+    "runs": [
+      {
+        "start_utc": "2026-12-14T18:26:39.1843165Z",
+        "finish_utc": "2026-12-14T18:26:44.3208418Z",
+        "cleanup_utc": "2026-12-14T18:27:00.8222552Z",
+        "selectors": [
+          "tests/integration/test_aggregator_bootstrap_worker.py::AggregatorBootstrapWorkerTests::test_verified_domain_ordinary_second_operation_source_lineage_survives_reopen",
+          "tests/integration/test_aggregator_bootstrap_worker.py::AggregatorBootstrapWorkerTests::test_verified_domain_distinct_career_route_refuses_second_automatic_binding"
+        ],
+        "passing_cases": 2,
+        "skips": 0,
+        "junit": {
+          "name": "python-junit.xml",
+          "sha": "A87CF51EB1A3937FEDE54B8E8545439EA817A52C75A0CD308C33C27BAF2CC67A",
+          "cases": 2,
+          "tests": 2,
+          "failures": 0,
+          "errors": 0,
+          "skips": 0,
+          "failed": []
+        }
+      },
+      {
+        "start_utc": "2026-12-14T18:27:08.7052916Z",
+        "finish_utc": "2026-12-14T18:27:40.5454970Z",
+        "cleanup_utc": "2026-12-14T18:27:41.8107685Z",
+        "selectors": [
+          "tests/integration/test_aggregator_bootstrap_worker.py",
+          "tests/integration/test_aggregator_bootstrap_collection.py"
+        ],
+        "passing_cases": 70,
+        "passing_subtests": 36,
+        "skips": 16,
+        "skip_class": "PostgreSQL-only actual lock ordering in the synthetic base class",
+        "junit": {
+          "name": "python-junit.xml",
+          "sha": "921FE250E5113BF65818D75E5A5254D188A952AD31A0944D5482FF286B8D11BC",
+          "cases": 82,
+          "tests": 122,
+          "failures": 0,
+          "errors": 0,
+          "skips": 16,
+          "failed": []
+        }
+      }
+    ],
+    "scoped_non_loopback_attempts": 0,
+    "remaining_owned_runners": 0,
+    "previous_failed_junit_sha256": [
+      "C40CA6CE8F425BB77990838DB1CF27794CECCCA8B0E69BA3BE60803D876A7722",
+      "1C25E36FA25B23717D4F8AAE10D11270194835C56B4EF7187B2DD7712232C036",
+      "9DFF0D19469594588E7B877952B93D7526CC4C6BDC2222BE43ADD321A1F61617",
+      "E103BD8B6345C866EC5125E8807D41B16C0BE244E67DB7C0B77BEEB9D6252A52"
+    ]
+  },
+  "limits": [
+    "Controlled synthetic SQLite enrollment, ordinary worker and mounted API readback. No live employer fetch or production authority change."
+  ],
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "review_source_origin",
+    "reviewed_commit": "1eb5dd6bf3f04ca11b9aa2f94098ee625cb43639",
+    "reviewed_tree": "09abb75c27d22f2a8c7a12a19c8e58a6accc7570",
+    "result": "Scoped GO for normal verified-domain lineage, rollback/retry, distinct-route refusal and exact local receipts."
+  },
+  "recorded_at_utc": "2026-12-14T18:30:53Z"
+}

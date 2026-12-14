@@ -443,6 +443,16 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
             'careers_url': career_url, 'endpoint': endpoint,
             'discovery_method': 'USER_CONFIRMED_ATS_BOARD' if identity_confirmation else 'VERIFIED_OFFICIAL_ATS_BOARD',
             'independent_verification': not bool(identity_confirmation), 'collection_strategy': 'API'}
+        if authorization and authorization.get('authorization') == 'VERIFIED_DOMAIN':
+            request_id = authorization.get('request_id')
+            operation_id = authorization.get('operation_id')
+            if (not isinstance(request_id, str) or not request_id
+                    or not isinstance(operation_id, str) or not operation_id):
+                raise PublicFetchError('DISCOVERY_AUTHORIZATION_CHANGED')
+            source_audit.update(
+                discovery_request_id=request_id,
+                discovery_operation_id=operation_id,
+                discovery_authorization='VERIFIED_DOMAIN')
         if identity_confirmation:
             # A reviewed enrollment is still learned from the exact discovery
             # request/operation that triggered it. Keep that binding so the
