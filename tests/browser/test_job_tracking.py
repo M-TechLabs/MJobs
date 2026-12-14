@@ -123,6 +123,10 @@ class JobTrackingBrowserTests(unittest.TestCase):
                     card.click()
                     detail = page.locator(".job-detail")
                     expect(detail.get_by_role("region", name="Job tracking")).to_contain_text("ACTIVE")
+                    # This fixture exercises route preparation without tailored documents.
+                    tailoring = detail.get_by_role("checkbox", name="Order approved skills for this job")
+                    expect(tailoring).to_be_checked()
+                    tailoring.uncheck()
                     distinct_apply = page.get_by_role(
                         "button", name="Apply via Distinct Routes (2)", exact=True)
                     expect(distinct_apply).to_be_enabled()
