@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-12-14T06:33:51Z",
+  "requirement_id": "MJ-REQ-154",
+  "github_issue": 155,
+  "protected_snapshot": "245d7c5aeb308d628b6791ddda0bedb38b0a3408",
+  "result": "PASS",
+  "criteria": [
+    {
+      "scope": "Notification quiet hours",
+      "protected_pr": 1368,
+      "evidence": "docs/evidence/2026-12-13-protected-source-and-operation-verification.json",
+      "verified": "Opt-in IANA-zone window preserves pending deliveries across restart and permits later delivery."
+    },
+    {
+      "scope": "Browser workers and discovery",
+      "protected_prs": [
+        1396,
+        1448,
+        1476
+      ],
+      "evidence": [
+        "docs/evidence/2026-12-13-protected-local-continuation.json",
+        "docs/evidence/2026-12-14-protected-workflow-checkpoint-1448-1455.json"
+      ],
+      "verified": "Dispatch and claim defer opted-in scheduled browser discovery, application dry run and mock apply, and queued browser diagnostics. Manual discovery and non-browser controls stay eligible.",
+      "diagnostics_junit_sha256": "DC86D812F78BADD7877A9E333A0B13D7F735E52EDEEC215DABCBE07EBCC14BBD"
+    },
+    {
+      "scope": "High-CPU tasks",
+      "protected_prs": [
+        1443,
+        1484
+      ],
+      "evidence": [
+        "docs/evidence/2026-12-14-protected-workflow-continuation.json",
+        "docs/evidence/2026-12-14-mj-req-154-high-cpu.json"
+      ],
+      "verified": "Both dispatch and claim respect the optional window for PREPARE, RESUME_EXTRACT_QUEUED, UPLOADED_RESUME_COMPARE_QUEUED and AI_EVALUATE_QUEUED. Pending work preserves attempts, leases and due times before resuming. The AI operation guard applies regardless of configured provider."
+    },
+    {
+      "scope": "Effective configuration",
+      "protected_prs": [
+        1480,
+        1484
+      ],
+      "verified": "Config-only Compose interpolation for five runtime services covers unset, empty, valid, disabled and malformed input. Browser, document and high-CPU options remain independently configurable."
+    }
+  ],
+  "protected_validation": {
+    "revision": "2f4a9f526de4bd4bd7806a97ddd6a8c866ea9983",
+    "sqlite_cases": 34,
+    "subtests": 46,
+    "skipped": 0,
+    "junit_sha256": "D868AE460E1F51982F36FC7DF5301D34BA26C2B90E4BA74EC9D5A05BC0097F8A",
+    "compose_config_sha256": "B802C0BAF17AB6E744ACE2C4923974009FADCE8BC1897325DBC5C809D10FB5A6"
+  },
+  "limits": [
+    "Compose runtime, Redis, PostgreSQL, live external provider delivery and deployment were not run.",
+    "Quiet hours govern admission of affected queued work. Interactive manual auth and work already in flight are outside that worker admission rule."
+  ]
+}

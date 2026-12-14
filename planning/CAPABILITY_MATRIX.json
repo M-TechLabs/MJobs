@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T05:12:29Z",
+  "timestamp": "2026-12-14T06:37:06Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1809,11 +1809,12 @@
     },
     {
       "requirement_id": "MJ-REQ-136",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-10-08-application-preview.json"
+        "docs/evidence/2026-10-08-application-preview.json",
+        "docs/evidence/2026-12-14-mj-req-136-application-preview-acceptance.json"
       ],
-      "note": "Connected read-only application review screen reads persisted job, route, resume, validated cover letter, reviewed-answer export, blockers and confidence; restores profile-scoped selection after reload. Missing evidence and confidence remain UNKNOWN; opening/reloading has GET-only local side effects and does not start automation. Scoped slice remains PARTIAL; hosted/manual/live ATS checks NOT_RUN.",
+      "note": "Connected read-only application review screen reads persisted job, route, resume, validated cover letter, reviewed-answer export, blockers and confidence; restores profile-scoped selection after reload. Missing evidence and confidence remain UNKNOWN; opening/reloading has GET-only local side effects and does not start automation. Scoped slice remains PARTIAL; hosted/manual/live ATS checks NOT_RUN.\n\n2026-12-14. Protected mounted Chromium verifies the eight authored preview fields, positive qualitative automation confidence after reload and visible blockers for missing evidence. The preview reads persisted profile-bound evidence. A calibrated score remains unavailable and external submission stays off.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -2002,13 +2003,14 @@
     },
     {
       "requirement_id": "MJ-REQ-154",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-12-13-protected-source-and-operation-verification.json",
         "docs/evidence/2026-12-13-protected-local-continuation.json",
-        "docs/evidence/2026-12-14-protected-workflow-continuation.json"
+        "docs/evidence/2026-12-14-protected-workflow-continuation.json",
+        "docs/evidence/2026-12-14-mj-req-154-quiet-hours-acceptance.json"
       ],
-      "note": "Protected #1368 verifies optional IANA-zone notification quiet hours and durable resumption. Other quiet-hours consumers remain open.\n\n2026-12-13. Protected PR #1396 verified a bounded scope. The optional IANA browser quiet window defers scheduled browser discovery in both dispatch and claim without spending an attempt or lease. Manual and non-browser work stays eligible. The existing notification policy is covered by the same local test run. High-CPU work and browser operations outside scheduled discovery remain open.\n\nProtected PR #1443 verified opt-in document quiet hours for preparation, resume extraction and uploaded-resume comparison. Durable due times, leases and attempts are preserved during deferral. Standard Compose pass-through was verified in source. Runtime stack and remaining task types remain open.",
+      "note": "Protected #1368 verifies optional IANA-zone notification quiet hours and durable resumption. Other quiet-hours consumers remain open.\n\n2026-12-13. Protected PR #1396 verified a bounded scope. The optional IANA browser quiet window defers scheduled browser discovery in both dispatch and claim without spending an attempt or lease. Manual and non-browser work stays eligible. The existing notification policy is covered by the same local test run. High-CPU work and browser operations outside scheduled discovery remain open.\n\nProtected PR #1443 verified opt-in document quiet hours for preparation, resume extraction and uploaded-resume comparison. Durable due times, leases and attempts are preserved during deferral. Standard Compose pass-through was verified in source. Runtime stack and remaining task types remain open.\n\n2026-12-14. Protected local tests exercise notification quiet hours and restart, scheduled browser discovery, browser diagnostics, application browser operations, and the four opt-in high-CPU operation kinds. Config-only Compose verification covers the effective service settings. Deployment, Compose runtime, PostgreSQL, Redis, and live external providers remain unverified.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -2614,12 +2616,13 @@
     },
     {
       "requirement_id": "MJ-REQ-196",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-08-application-review-queue.json",
-        "docs/evidence/2026-12-13-mj-req-196-persisted-review-categories.json"
+        "docs/evidence/2026-12-13-mj-req-196-persisted-review-categories.json",
+        "docs/evidence/2026-12-14-mj-req-196-review-queue-acceptance.json"
       ],
-      "note": "Current sensitive-question and unsupported-ATS review labels and navigation are mounted and verified. Broader typed review coverage remains open.",
+      "note": "Current sensitive-question and unsupported-ATS review labels and navigation are mounted and verified. Broader typed review coverage remains open.\n\n2026-12-14. Protected mounted Chromium fixtures exercise all eight authored review blockers and their next actions, persisted reload and profile scope, and explicit consent for sensitive answers. Hosted checks and deployed runtime remain unverified.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
