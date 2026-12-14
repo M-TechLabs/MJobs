@@ -34,6 +34,8 @@ _SOURCE_HISTORY_ACTIONS = (
     "COMPANY_SOURCE_MIGRATION_REVIEW", "COMPANY_SOURCE_MONITORING_REVIEWED",
 )
 _CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,99}$")
+_POSTING_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_SHA256 = re.compile(r"^[a-f0-9]{64}$")
 _MAX_JOBS = 100
 _MAX_APPLICATIONS = 100
 _MAX_NOTES = 100
@@ -302,7 +304,153 @@ def _applications(connection, store, profile_id, profile_version, company_id):
     return result
 
 
-def _discovery_evidence(connection, profile_id, company_id, source_ids):
+def _evidence_origin(value):
+    """Return the canonical origin used by structured discovery receipts."""
+    try:
+        parsed = urlsplit(str(value or ""))
+        if (parsed.scheme.casefold() not in {"http", "https"} or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None):
+            return None
+        scheme = parsed.scheme.casefold()
+        host = parsed.hostname.casefold().rstrip(".")
+        if ":" in host:
+            host = f"[{host}]"
+        port = parsed.port
+        netloc = host if port in (None, 80 if scheme == "http" else 443) else f"{host}:{port}"
+        return urlunsplit((scheme, netloc, "", "", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def _structured_observation_evidence(
+        connection, profile_id, profile_version, company_id, company_name, source_ids):
+    """Project only observations still bound to the current profile/source operation."""
+    if not source_ids:
+        return []
+    rows = connection.execute(select(
+        m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
+    ).where(
+        m.audit.c.entity_id == company_id,
+        m.audit.c.action == "COMPANY_STRUCTURED_JOB_OBSERVED",
+        m.audit.c.payload["profile_id"].as_string() == profile_id,
+        m.audit.c.payload["profile_version"].as_string() == profile_version,
+        m.audit.c.payload["company_source_id"].as_string().in_(source_ids),
+    ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(_MAX_EVIDENCE)).mappings()
+    candidates = []
+    operation_ids = set()
+    source_keys = set()
+    for row in rows:
+        payload = row["payload"] if isinstance(row["payload"], dict) else None
+        if (payload is None or payload.get("kind") != "STRUCTURED_HIRING_ORGANIZATION"
+                or payload.get("profile_id") != profile_id
+                or payload.get("profile_version") != profile_version
+                or payload.get("company_source_id") not in source_ids
+                or not isinstance(payload.get("operation_id"), str)
+                or not payload.get("operation_id")
+                or type(payload.get("operation_attempt")) is not int
+                or payload["operation_attempt"] < 1
+                or not isinstance(payload.get("source_snapshot_sha256"), str)
+                or not _SHA256.fullmatch(payload["source_snapshot_sha256"])
+                or not isinstance(payload.get("origin"), str)
+                or not _POSTING_ID.fullmatch(payload.get("posting_id", ""))
+                or not isinstance(payload.get("hiring_organization_name"), str)
+                or not payload["hiring_organization_name"].strip()
+                or len(payload["hiring_organization_name"]) > 500):
+            continue
+        operation_ids.add(payload["operation_id"])
+        source_keys.add(payload["company_source_id"])
+        candidates.append((row, payload))
+
+    operations = {row["id"]: row for row in connection.execute(select(
+        m.operations.c.id, m.operations.c.kind, m.operations.c.entity_id,
+        m.operations.c.params, m.operations.c.attempt_count, m.operations.c.state,
+        m.operations.c.error, m.operations.c.completed_at, m.operations.c.cancel_requested,
+    ).where(m.operations.c.id.in_(operation_ids))).mappings()} if operation_ids else {}
+    sources = {row["id"]: row for row in connection.execute(select(
+        m.company_sources,
+    ).where(
+        m.company_sources.c.id.in_(source_keys), m.company_sources.c.company_id == company_id,
+    )).mappings()} if source_keys else {}
+    monitoring = {row["source_id"]: row for row in connection.execute(select(
+        m.company_source_monitoring,
+    ).where(m.company_source_monitoring.c.source_id.in_(source_keys))).mappings()} if source_keys else {}
+    from services.normalization.jobs import normalize_company_name
+    from services.company_discovery.monitoring import (
+        _instant as monitor_instant,
+        _snapshot as monitor_source_snapshot,
+        source_version,
+    )
+    expected_company = normalize_company_name(company_name)
+
+    result = []
+    for row, payload in candidates:
+        operation = operations.get(payload["operation_id"])
+        source_id = payload["company_source_id"]
+        source = sources.get(source_id)
+        monitor = monitoring.get(source_id)
+        params = operation["params"] if operation and isinstance(operation["params"], dict) else {}
+        if (operation is None or operation["kind"] != "COMPANY_DISCOVER"
+                or operation["entity_id"] != company_id
+                or operation["state"] != "COMPLETED"
+                or operation["error"] is not None
+                or not operation["completed_at"]
+                or operation["cancel_requested"] is not False
+                or operation["attempt_count"] != payload["operation_attempt"]
+                or params.get("profile_id") != profile_id
+                or params.get("monitoring_source_id") != source_id
+                or type(params.get("monitoring_revision")) is not int
+                or source is None or source["collection_strategy"] != "PUBLIC_HTML"
+                or not isinstance(params.get("monitoring_snapshot"), dict)
+                or monitor is None or monitor["enabled"] is not True
+                or monitor["rediscovery_operation_id"] != payload["operation_id"]
+                or monitor["revision"] != params.get("monitoring_revision")
+                or monitor["source_snapshot"] != monitor_source_snapshot(source)
+                or params["monitoring_snapshot"] != monitor_source_snapshot(source)
+                or payload["origin"] != _evidence_origin(source["career_url"])
+                or payload["origin"] != _evidence_origin(payload["origin"])
+                or not payload["origin"].startswith("https://")
+                or not expected_company
+                or normalize_company_name(payload["hiring_organization_name"]) != expected_company):
+            continue
+        try:
+            observed_at = monitor_instant(row["timestamp"])
+            completed_at = monitor_instant(operation["completed_at"])
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            continue
+        if observed_at > completed_at:
+            continue
+        observed_url = payload.get("hiring_organization_url")
+        if observed_url is not None and (
+                not isinstance(observed_url, str)
+                or _evidence_origin(observed_url) != payload["origin"]
+                or _display_url(observed_url) is None):
+            continue
+        date_posted = payload.get("date_posted")
+        if date_posted is not None:
+            if not isinstance(date_posted, str) or not date_posted or len(date_posted) > 100:
+                continue
+            try:
+                datetime.fromisoformat(date_posted.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+        item = {
+            "id": row["id"], "kind": "COMPANY_STRUCTURED_JOB_OBSERVED",
+            "timestamp": row["timestamp"], "source_id": source_id,
+            "operation_id": payload["operation_id"],
+            "page_sha256": payload["source_snapshot_sha256"],
+            "source_version": source_version(source),
+            "origin": payload["origin"], "posting_id": payload["posting_id"],
+            "hiring_organization_name": " ".join(payload["hiring_organization_name"].split()),
+        }
+        if observed_url is not None:
+            item["hiring_organization_url"] = _display_url(observed_url)
+        if date_posted is not None:
+            item["date_posted"] = date_posted
+        result.append(item)
+    return result
+
+
+def _discovery_evidence(connection, profile_id, profile_version, company_id, company_name, source_ids):
     result = []
     profile_rows = connection.execute(select(
         m.audit.c.id, m.audit.c.action, m.audit.c.payload, m.audit.c.timestamp,
@@ -359,6 +507,9 @@ def _discovery_evidence(connection, profile_id, company_id, source_ids):
             "state": row["state"], "revision": row["revision"],
             "reason_codes": reason_codes, "error_code": None,
         })
+    result.extend(_structured_observation_evidence(
+        connection, profile_id, profile_version, company_id, company_name, source_ids,
+    ))
     result.sort(key=lambda item: (str(item["timestamp"] or ""), item["id"]), reverse=True)
     return result[:_MAX_EVIDENCE]
 
@@ -415,7 +566,8 @@ def build_company_workspace(store, profile_id: str, company_id: str) -> dict:
         )
         applications = _applications(connection, store, profile_id, profile_version, company_id)
         discovery_evidence = _discovery_evidence(
-            connection, profile_id, company_id, {row["id"] for row in sources},
+            connection, profile_id, profile_version, company_id, company["name"],
+            {row["id"] for row in sources},
         )
         notes = _notes(connection, store, profile_id, company_id)
         result = {
