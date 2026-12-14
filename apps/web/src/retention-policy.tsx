@@ -47,6 +47,16 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 const CLEANUP_CONFIRMATION_LABEL = 'I understand cleanup applies only to operator-configured transient rules. File eligibility depends on the server-configured root and path guards.';
 
+const DATA_FLOW_ROWS = [
+  { action: 'SOURCE_VERIFY', trigger: 'EXPLICIT_USER_ACTION', destination: 'SELECTED_VERIFIED_EMPLOYER_ORIGIN', payload_codes: ['PUBLIC_SOURCE_REQUEST'] },
+  { action: 'SOURCE_COLLECTION', trigger: 'MANUAL_OR_CONFIGURED_SCHEDULE', destination: 'CONFIGURED_JOB_SOURCE', payload_codes: ['PUBLIC_SOURCE_REQUEST', 'CONFIGURED_SOURCE_REQUEST_PARAMETERS'] },
+  { action: 'AI_EVALUATION', trigger: 'OPTIONAL_CONFIGURED_USER_ACTION', destination: 'SELECTED_CONFIGURED_PROVIDER', payload_codes: ['job_title', 'company', 'job_description', 'deterministic_match_score'], credential_route: 'SAVED_KEY_TO_OPENAI_PUBLIC_HOST_OR_PROVIDER_RUNTIME_UNKNOWN' },
+  { action: 'GMAIL_OAUTH', trigger: 'AUTHORIZED_GMAIL_CONNECT_OR_SCAN', destination: 'GOOGLE_OAUTH', payload_codes: ['OAUTH_CLIENT_AUTHENTICATION', 'OAUTH_TOKEN_EXCHANGE'] },
+  { action: 'GMAIL_SCAN', trigger: 'EXPLICIT_USER_ACTION', destination: 'GOOGLE_GMAIL', payload_codes: ['GMAIL_METADATA', 'POSSIBLY_MATCHING_MESSAGE_BODIES'] },
+  { action: 'GMAIL_DISCONNECT', trigger: 'EXPLICIT_USER_ACTION', destination: 'GOOGLE_OAUTH', payload_codes: ['OAUTH_TOKEN_REVOCATION'] },
+] as const;
+
+type RetentionDataFlowRow = typeof DATA_FLOW_ROWS[number];
 type RetentionDataFlow = {
   schema_version: 1;
   hosting_scope: 'CONFIGURED_WORKSPACE_AND_DATABASE';
@@ -54,11 +64,7 @@ type RetentionDataFlow = {
   secret_scope: 'SERVER_SIDE_ONLY';
   cleanup_scope: 'MANAGED_TRANSIENT_CATEGORIES_ONLY';
   provider_retention: 'UNKNOWN';
-  transfers: [
-    { action: 'SOURCE_VERIFY'; trigger: 'EXPLICIT_USER_ACTION'; destination: 'SELECTED_VERIFIED_EMPLOYER_ORIGIN'; payload_codes: ['PUBLIC_SOURCE_REQUEST'] },
-    { action: 'AI_EVALUATION'; trigger: 'OPTIONAL_CONFIGURED_USER_ACTION'; destination: 'SELECTED_CONFIGURED_PROVIDER'; payload_codes: ['job_title', 'company', 'job_description', 'deterministic_match_score']; credential_route: 'SAVED_KEY_TO_OPENAI_PUBLIC_HOST_OR_PROVIDER_RUNTIME_UNKNOWN' },
-    { action: 'GMAIL_SCAN'; trigger: 'EXPLICIT_USER_ACTION'; destination: 'GOOGLE_GMAIL'; payload_codes: ['GMAIL_METADATA', 'POSSIBLY_MATCHING_MESSAGE_BODIES'] },
-  ];
+  transfers: RetentionDataFlowRow[];
 };
 
 function isClosedDataFlow(value: unknown): value is RetentionDataFlow {
@@ -70,32 +76,19 @@ function isClosedDataFlow(value: unknown): value is RetentionDataFlow {
       || value.secret_scope !== 'SERVER_SIDE_ONLY'
       || value.cleanup_scope !== 'MANAGED_TRANSIENT_CATEGORIES_ONLY'
       || value.provider_retention !== 'UNKNOWN'
-      || !Array.isArray(value.transfers) || value.transfers.length !== 3) return false;
-  const [source, ai, gmail] = value.transfers;
-  return isRecord(source)
-      && Object.keys(source).sort().join(',') === 'action,destination,payload_codes,trigger'
-      && source.action === 'SOURCE_VERIFY'
-      && source.trigger === 'EXPLICIT_USER_ACTION'
-      && source.destination === 'SELECTED_VERIFIED_EMPLOYER_ORIGIN'
-      && Array.isArray(source.payload_codes) && source.payload_codes.length === 1
-      && source.payload_codes[0] === 'PUBLIC_SOURCE_REQUEST'
-    && isRecord(ai)
-      && Object.keys(ai).sort().join(',') === 'action,credential_route,destination,payload_codes,trigger'
-      && ai.action === 'AI_EVALUATION'
-      && ai.trigger === 'OPTIONAL_CONFIGURED_USER_ACTION'
-      && ai.destination === 'SELECTED_CONFIGURED_PROVIDER'
-      && Array.isArray(ai.payload_codes) && ai.payload_codes.length === 4
-      && ai.payload_codes[0] === 'job_title' && ai.payload_codes[1] === 'company'
-      && ai.payload_codes[2] === 'job_description' && ai.payload_codes[3] === 'deterministic_match_score'
-      && ai.credential_route === 'SAVED_KEY_TO_OPENAI_PUBLIC_HOST_OR_PROVIDER_RUNTIME_UNKNOWN'
-    && isRecord(gmail)
-      && Object.keys(gmail).sort().join(',') === 'action,destination,payload_codes,trigger'
-      && gmail.action === 'GMAIL_SCAN'
-      && gmail.trigger === 'EXPLICIT_USER_ACTION'
-      && gmail.destination === 'GOOGLE_GMAIL'
-      && Array.isArray(gmail.payload_codes) && gmail.payload_codes.length === 2
-      && gmail.payload_codes[0] === 'GMAIL_METADATA'
-      && gmail.payload_codes[1] === 'POSSIBLY_MATCHING_MESSAGE_BODIES';
+      || !Array.isArray(value.transfers) || value.transfers.length !== DATA_FLOW_ROWS.length) return false;
+  return value.transfers.every((row, index) => {
+    const expected = DATA_FLOW_ROWS[index] as unknown as Record<string, unknown>;
+    if (!isRecord(row) || Object.keys(row).sort().join(',') !== Object.keys(expected).sort().join(',')) return false;
+    for (const [key, expectedValue] of Object.entries(expected)) {
+      if (key === 'payload_codes') {
+        if (!Array.isArray(row.payload_codes) || !Array.isArray(expectedValue)
+            || row.payload_codes.length !== expectedValue.length
+            || !row.payload_codes.every((code, codeIndex) => code === expectedValue[codeIndex])) return false;
+      } else if (row[key] !== expectedValue) return false;
+    }
+    return true;
+  });
 }
 
 export async function loadRetentionDataFlow(fetcher: Fetcher = globalThis.fetch): Promise<RetentionDataFlow> {
@@ -130,17 +123,21 @@ function RetentionDataFlowDisclosure({fetcher}: {fetcher: Fetcher}) {
     finally { setLoading(false); }
   }
 
-  return <section aria-label="Configured data flow">
+  return <section aria-label="Data-flow policy">
     <button type="button" onClick={() => { void load(); }} disabled={loading}>
-      {loading ? 'Loading configured data flow…' : dataFlow ? 'Refresh configured data flow' : 'Show configured data flow'}
+      {loading ? 'Loading data-flow policy…' : dataFlow ? 'Refresh data-flow policy' : 'Show data-flow policy'}
     </button>
-    {unavailable && <p role="alert">Configured data-flow details are unavailable or could not be verified.</p>}
-    {dataFlow && <div role="status" aria-label="Verified configured data flow">
+    {unavailable && <p role="alert">The data-flow policy is unavailable or could not be verified.</p>}
+    {dataFlow && <div role="status" aria-label="Verified data-flow policy">
       <p>Storage uses the configured workspace and database. Application browser sessions are isolated. Saved secrets remain server-side. This retention setting covers managed transient categories only. Provider retention is unknown.</p>
+      <p>This is a data-flow policy, not a readout of active settings. Review each workflow’s preview or selected settings for its current choices.</p>
       <ul>
         <li>Source verification is an explicit action. Review the saved origin on the source’s Verify card. The request is a public source request.</li>
+        <li>Source collection can run manually or on a configured schedule. It contacts the configured job source with public-source requests and the configured source request parameters. Review the selected source settings for its destination and request choices.</li>
         <li>AI evaluation is an optional configured action. Review the selected provider in the AI plan. It can receive job title, company, job description, and deterministic match score. Saved OpenAI credentials route to the OpenAI public host; runtime provider destination may be unknown.</li>
+        <li>Connecting or scanning Gmail uses Google OAuth for client authentication and token exchange. This is the external OAuth flow; the saved credential itself remains under server-side encrypted storage.</li>
         <li>Gmail scanning is an explicit action to Google Gmail. It can read Gmail metadata and possibly matching message bodies.</li>
+        <li>Disconnecting Gmail is an explicit action that requests token revocation through Google OAuth.</li>
       </ul>
     </div>}
   </section>;
