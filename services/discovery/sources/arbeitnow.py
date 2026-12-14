@@ -150,12 +150,6 @@ class Arbeitnow:
         self._status_lock = threading.Lock()
         self._last_request = None
         self.status = "NOT_CHECKED"
-        self._http = SourceHttpClient(
-            transport=self.transport, check=self.check, request_timeout=self.request_timeout,
-            rate_limit=self.rate_limit, user_agent="MJobs-Discovery/1.0",
-            accept="application/json", max_body_bytes=MAX_RESPONSE_BYTES,
-            watcher_name="mjobs-arbeitnow-cancellation", log_label="arbeitnow",
-            admit_rate_limit=False)
 
     def capabilities(self):
         return SourceCapabilities(CollectionStrategy.PUBLIC_JSON, frozenset({
@@ -206,11 +200,17 @@ class Arbeitnow:
                 self._wait_for_rate_limit()
                 bounded_check()
 
-            self._http.transport = (self.transport if self.transport is not None
-                                    else SourceTransport(bounded_check))
-            self._http.check = bounded_check
             bounded_check()
-            return self._http.get_json(
+            request_transport = (self.transport if self.transport is not None
+                                 else SourceTransport(bounded_check))
+            request_http = SourceHttpClient(
+                transport=request_transport, check=bounded_check,
+                request_timeout=self.request_timeout, rate_limit=self.rate_limit,
+                user_agent="MJobs-Discovery/1.0", accept="application/json",
+                max_body_bytes=MAX_RESPONSE_BYTES,
+                watcher_name="mjobs-arbeitnow-cancellation", log_label="arbeitnow",
+                admit_rate_limit=False)
+            return request_http.get_json(
                 API_URL, poll_interval=POLL_INTERVAL, content_type="application/json",
                 parse_constant=_invalid_json_constant, parse_float=_finite_json_float,
                 absolute_deadline=deadline)
