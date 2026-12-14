@@ -275,7 +275,8 @@
     "MJ-REQ-137 verified the scoped stored submission-state confirmation fence Evidence docs/evidence/2026-12-14-mj-req-137-confirmation-origin-fence.json.",
     "2026-12-14 MJ-REQ-137 worker log-enrichment fixture corrected. Evidence docs/evidence/2026-12-14-mj-req-137-worker-log-fixture.json.",
     "2026-12-14 MJ-REQ-137 verified application state graph. Evidence docs/evidence/2026-12-14-mj-req-137-application-state-graph.json.",
-    "2026-12-14 MJ-REQ-064 scoped fetched-response ATS observation verified. Evidence docs/evidence/2026-12-14-mj-req-064-fetched-ats-observation.json."
+    "2026-12-14 MJ-REQ-064 scoped fetched-response ATS observation verified. Evidence docs/evidence/2026-12-14-mj-req-064-fetched-ats-observation.json.",
+    "MJ-REQ-060 structured employer observation producer verified on synthetic refresh and reopen Evidence docs/evidence/2026-12-14-mj-req-060-structured-employer-observation.json."
   ],
   "blocked_capabilities": [],
   "active_requirements": [
@@ -624,7 +625,8 @@
     "MJ-REQ-137 targeted state, reconciliation and audit checks passed 52 Python tests and 41 subtests, with six PostgreSQL skips, zero failures and verified cleanup Evidence docs/evidence/2026-12-14-mj-req-137-confirmation-origin-fence.json.",
     "2026-12-14 MJ-REQ-137 worker log isolation. Three focused guarded tests pass with zero skips. Evidence docs/evidence/2026-12-14-mj-req-137-worker-log-fixture.json.",
     "2026-12-14 MJ-REQ-137 unit and reprepare, route and worker, audit recovery, component and mounted Chromium groups passed. Evidence docs/evidence/2026-12-14-mj-req-137-application-state-graph.json.",
-    "2026-12-14 MJ-REQ-064 protected replay passed 75 Python cases and 271 subtests. Evidence docs/evidence/2026-12-14-mj-req-064-fetched-ats-observation.json."
+    "2026-12-14 MJ-REQ-064 protected replay passed 75 Python cases and 271 subtests. Evidence docs/evidence/2026-12-14-mj-req-064-fetched-ats-observation.json.",
+    "MJ-REQ-060 controlled Python discovery replay passed nine targeted cases plus five subtests and 58 regression cases plus ten subtests with zero skips Evidence docs/evidence/2026-12-14-mj-req-060-structured-employer-observation.json."
   ],
   "tests_failed": [
     "MJ-REQ-004 clean-tree guard full local suite: 661 tests, 1 failure, 0 skips. Existing timing-sensitive application-pipeline browser test failed its server-thread shutdown assertion; isolated rerun passed. See docs/evidence/2026-10-06-fact-review-clean-tree.json and %TEMP%\\mjobs-req004-clean-tree-full-suite.log.",
