@@ -325,6 +325,7 @@ class EmployerDiscoveryProvenanceTests(unittest.TestCase):
     def test_reviewed_enrollment_without_verified_domain_reopens_honestly(self):
         collector = configure_source(self.store, "default", provider="remotive")
         payload = dict(RAW_REMOTIVE_PAYLOAD, jobs=[RAW_REMOTIVE_PAYLOAD["jobs"][0]])
+        origin_job_id = str(RAW_REMOTIVE_PAYLOAD["jobs"][0]["id"])
         collect_source(
             self.store,
             collector,
@@ -404,6 +405,111 @@ class EmployerDiscoveryProvenanceTests(unittest.TestCase):
             if event["action"] == "COMPANY_SOURCE_DISCOVERED"
         )
         self.assertEqual(discovered["details"]["discovery_method"], "USER_CONFIRMED_ATS_BOARD")
+        self.assertEqual(discovered["details"]["discovered_from"], {
+            "origin_label": "Remotive",
+            "job_id": origin_job_id,
+        })
+
+        # The same reviewed evidence must stay unknown outside the owning
+        # profile and outside a profile-scoped readback.
+        def reviewed_event(profile_id="fixture"):
+            rows = self._reopen_and_read_view(profile_id=profile_id)
+            view = next(row for row in rows if row["tenant"] == "reviewed")
+            return next(event for event in view["provenance"]["events"]
+                        if event["action"] == "COMPANY_SOURCE_DISCOVERED")
+
+        self.assertNotIn("discovered_from", reviewed_event(None)["details"])
+        other_profile = deepcopy(PROFILE)
+        other_profile["id"] = "other-reviewed"
+        self.store.save_profile(other_profile)
+        self.assertNotIn("discovered_from", reviewed_event("other-reviewed")["details"])
+
+        with self.store.engine.connect() as connection:
+            source_audit = dict(connection.execute(select(m.audit).where(
+                m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+                m.audit.c.payload["company_source_id"].as_string() == source_view["id"])).mappings().one())
+            request_id = source_audit["payload"]["discovery_request_id"]
+            request_row = dict(connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == request_id)).mappings().one())
+            candidate_id = request_row["candidate_id"]
+            authorization = dict(connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == request_id,
+                m.audit.c.action == "COMPANY_DISCOVERY_REQUEST_AUTHORIZED",
+                m.audit.c.payload["authorization"].as_string() == "USER_CONFIRMED_DOMAIN",
+            )).mappings().one())
+            operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == request_row["operation_id"])).mappings().one())
+
+        def with_audit_payload(payload):
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.audit).where(
+                    m.audit.c.id == source_audit["id"]).values(payload=payload))
+            try:
+                return reviewed_event()
+            finally:
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.audit).where(
+                        m.audit.c.id == source_audit["id"]).values(payload=source_audit["payload"]))
+
+        # Legacy unlinked history and a changed request authorization fail
+        # closed instead of borrowing an unrelated request.
+        legacy_payload = dict(source_audit["payload"])
+        legacy_payload.pop("discovery_request_id", None)
+        legacy_payload.pop("discovery_operation_id", None)
+        self.assertNotIn("discovered_from", with_audit_payload(legacy_payload)["details"])
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == request_id).values(authorization="VERIFIED_DOMAIN"))
+        try:
+            self.assertNotIn("discovered_from", reviewed_event()["details"])
+        finally:
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.company_discovery_requests).where(
+                    m.company_discovery_requests.c.id == request_id).values(
+                        authorization=request_row["authorization"]))
+
+        # A foreign candidate source binding is unknown.
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.posting_value_candidates).where(
+                m.posting_value_candidates.c.id == candidate_id).values(
+                    company_source_id=source_view["id"]))
+        try:
+            self.assertNotIn("discovered_from", reviewed_event()["details"])
+        finally:
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.posting_value_candidates).where(
+                    m.posting_value_candidates.c.id == candidate_id).values(
+                        company_source_id=request_row["company_source_id"]))
+
+        # A malformed captured profile version fails the operation binding.
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(m.operations.c.id == operation["id"])
+                .values(params=dict(operation["params"], profile_version="mismatched-captured-version")))
+        try:
+            self.assertNotIn("discovered_from", reviewed_event()["details"])
+        finally:
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.operations).where(m.operations.c.id == operation["id"])
+                    .values(params=operation["params"]))
+
+        # Duplicate authorization receipts are ambiguous and refuse the label.
+        with self.store.engine.connect() as connection:
+            existing_authorization_ids = set(connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id == request_id,
+                m.audit.c.action == "COMPANY_DISCOVERY_REQUEST_AUTHORIZED")).scalars())
+        with self.store.engine.begin() as connection:
+            self.store._audit(connection, request_id, "COMPANY_DISCOVERY_REQUEST_AUTHORIZED",
+                              dict(authorization["payload"]))
+        try:
+            self.assertNotIn("discovered_from", reviewed_event()["details"])
+        finally:
+            with self.store.engine.begin() as connection:
+                duplicate_ids = set(connection.execute(select(m.audit.c.id).where(
+                    m.audit.c.entity_id == request_id,
+                    m.audit.c.action == "COMPANY_DISCOVERY_REQUEST_AUTHORIZED")).scalars()) \
+                    - existing_authorization_ids
+                for duplicate_id in duplicate_ids:
+                    connection.execute(m.audit.delete().where(m.audit.c.id == duplicate_id))
 
     def test_aggregator_origin_is_profile_bound_and_fails_closed_on_lineage_mismatch(self):
         fixture = persist_aggregator_origin_fixture(self.store)
