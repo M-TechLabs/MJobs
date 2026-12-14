@@ -12,6 +12,8 @@ from sqlalchemy import select
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
+from services.audit_history import record_job_discovered, record_match_scored
+from services.discovery.matching import build_explanation
 from services.discovery.sources.collect import persist_posting
 from services.discovery.skill_taxonomy import extract_skills
 from services.discovery.requirement_parsers import parse_certifications, parse_skill_requirements
@@ -417,13 +419,18 @@ def capture_manual_job(store, submitted: dict) -> dict:
     description_skills = extract_skills(description)
     skill_requirements = parse_skill_requirements(description, description_skills["mentions"])
     profile_id = data.get("profile_id")
-    if profile_id:
-        store.profile(profile_id)
 
     created = True
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
+        profile = None
+        if profile_id:
+            if connection.dialect.name != "sqlite":
+                connection.execute(select(m.profiles.c.id).where(
+                    m.profiles.c.id == profile_id
+                ).with_for_update()).scalar_one()
+            profile = store.profile(profile_id, connection=connection)
         # The stable company row serializes concurrent retries with this key.
         upsert(connection, m.companies,
                {"id": company_id, "name": company, "domain": ""})
@@ -457,7 +464,7 @@ def capture_manual_job(store, submitted: dict) -> dict:
                                         if row["strength"] == "NICE_TO_HAVE"],
                 "certifications": parse_certifications(description),
             }
-            upsert(connection, m.jobs, {
+            job_row = {
                 "id": job_id,
                 "company_id": company_id,
                 "requisition": request_id,
@@ -467,7 +474,8 @@ def capture_manual_job(store, submitted: dict) -> dict:
                 "location": data.get("location") or "Unknown",
                 "remote_type": data.get("remote_type") or "UNKNOWN",
                 "attributes": attributes,
-            })
+            }
+            upsert(connection, m.jobs, job_row)
             upsert(connection, m.routes, {
                 "id": route_id,
                 "job_id": job_id,
@@ -501,5 +509,21 @@ def capture_manual_job(store, submitted: dict) -> dict:
                 observed_hops=data.get("observed_hops") or source_details.get("observed_hops"),
                 capture_method="MANUAL_CAPTURE",
             )
+            if profile is not None:
+                explanation = build_explanation(job_row, profile)
+                had_profile_match = connection.execute(select(m.matches.c.id).where(
+                    m.matches.c.job_id == job_id,
+                    m.matches.c.profile_id == profile_id,
+                ).limit(1)).first() is not None
+                if not had_profile_match:
+                    record_job_discovered(connection, profile_id, job_id)
+                record_match_scored(connection, profile_id, job_id, profile["version"])
+                upsert(connection, m.matches, {
+                    "id": identity(job_id, profile_id, profile["version"]),
+                    "job_id": job_id,
+                    "profile_id": profile_id,
+                    "profile_version": profile["version"],
+                    **explanation,
+                }, replace=True)
 
-    return {"job": store.job(job_id), "created": created}
+    return {"job": store.job(job_id, profile_id), "created": created}
