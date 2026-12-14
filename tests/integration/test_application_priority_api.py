@@ -171,30 +171,37 @@ class ApplicationPriorityApiTests(unittest.TestCase):
 
         body = self._read_priority_without_writes()
 
-        self.assertEqual(body["coverage_percent"], 100)
-        self.assertEqual(body["unknowns"], [])
+        self.assertEqual(body["coverage_percent"], round(110 / 120 * 100, 2))
+        self.assertEqual(body["unknowns"], ["update_age", "application_route_state"])
         self.assertEqual(body["priority_score"], 85.0)
         factors = {row["key"]: row for row in body["factors"]}
         self.assertEqual(factors["work_arrangement"]["status"], "KNOWN")
         self.assertEqual(factors["work_arrangement"]["contribution"], 10.0)
         self.assertEqual(factors["company_preference"]["status"], "KNOWN")
-        self.assertTrue(all(row["status"] == "KNOWN" for row in body["factors"]))
+        self.assertEqual(factors["update_age"]["status"], "UNKNOWN")
+        self.assertEqual(factors["application_route_state"]["status"], "UNKNOWN")
+        self.assertTrue(all(
+            row["status"] == "KNOWN"
+            for key, row in factors.items()
+            if key not in {"update_age", "application_route_state"}
+        ))
 
     def test_reviewed_weights_preserve_full_coverage_after_database_reopen(self):
         self._set_coverage_signals()
         preferences_before = self.store.profile("fixture")["preferences"]
         initial = self._read_priority_without_writes()
-        self.assertEqual(initial["coverage_percent"], 100)
+        self.assertEqual(initial["coverage_percent"], round(100 / 110 * 100, 2))
+        self.assertEqual(initial["unknowns"], ["update_age", "application_route_state"])
         final_body = None
-        for category, factor_key, contribution in (
-            ("BAD_SALARY", "salary", 20.0),
-            ("TOO_SENIOR", "seniority", 3.0),
+        for category, factor_key, contribution, covered, total in (
+            ("BAD_SALARY", "salary", 20.0, 105, 115),
+            ("TOO_SENIOR", "seniority", 3.0, 120, 130),
         ):
             self._apply_coverage_feedback(category)
             with self.subTest(category=category):
                 body = self._read_priority_without_writes()
-                self.assertEqual(body["coverage_percent"], 100)
-                self.assertEqual(body["unknowns"], [])
+                self.assertEqual(body["coverage_percent"], round(covered / total * 100, 2))
+                self.assertEqual(body["unknowns"], ["update_age", "application_route_state"])
                 factor = next(row for row in body["factors"] if row["key"] == factor_key)
                 self.assertEqual(factor["contribution"], contribution)
                 self.assertIn("user-reviewed", factor["explanation"].lower())
@@ -212,7 +219,7 @@ class ApplicationPriorityApiTests(unittest.TestCase):
         ))
         with self.subTest(stage="database_reopen"), TestClient(app) as client:
             reopened = self._read_priority_without_writes(client=client)
-            self.assertEqual(reopened["coverage_percent"], 100)
+            self.assertEqual(reopened["coverage_percent"], round(120 / 130 * 100, 2))
             self.assertEqual(reopened, final_body)
 
     def test_added_factors_and_reviewed_weights_do_not_hide_missing_expiration(self):
@@ -224,15 +231,22 @@ class ApplicationPriorityApiTests(unittest.TestCase):
 
         self.assertGreater(body["coverage_percent"], 0)
         self.assertLess(body["coverage_percent"], 100)
-        self.assertEqual(body["coverage_percent"], 96.15)
-        self.assertEqual(body["unknowns"], ["expiration_risk"])
+        self.assertEqual(body["coverage_percent"], round(125 / 140 * 100, 2))
+        self.assertEqual(
+            body["unknowns"],
+            ["update_age", "application_route_state", "expiration_risk"],
+        )
         factors = {row["key"]: row for row in body["factors"]}
-        expiration = factors["expiration_risk"]
-        self.assertEqual(expiration["status"], "UNKNOWN")
-        self.assertIsNone(expiration["score"])
-        self.assertIsNone(expiration["contribution"])
-        self.assertTrue(all(row["status"] == "KNOWN" for key, row in factors.items()
-                            if key != "expiration_risk"))
+        for unknown_key in ("update_age", "application_route_state", "expiration_risk"):
+            unknown_factor = factors[unknown_key]
+            self.assertEqual(unknown_factor["status"], "UNKNOWN")
+            self.assertIsNone(unknown_factor["score"])
+            self.assertIsNone(unknown_factor["contribution"])
+        self.assertTrue(all(
+            row["status"] == "KNOWN"
+            for key, row in factors.items()
+            if key not in {"update_age", "application_route_state", "expiration_risk"}
+        ))
 
     def test_priority_explanation_composes_current_signals_without_changing_match_score(self):
         evidence = [self._evidence()]
@@ -259,8 +273,11 @@ class ApplicationPriorityApiTests(unittest.TestCase):
         self.assertIsInstance(body["priority_score"], float)
         self.assertNotEqual(body["priority_score"], body["match_score"])
         self.assertIn(body["priority_band"], {"LOW", "NORMAL", "HIGH", "UNKNOWN"})
-        self.assertEqual(body["coverage_percent"], 90)
-        self.assertEqual(body["unknowns"], ["company_preference"])
+        self.assertEqual(body["coverage_percent"], round(90 / 110 * 100, 2))
+        self.assertEqual(
+            body["unknowns"],
+            ["update_age", "application_route_state", "company_preference"],
+        )
         self.assertTrue(body["advisory"])
         self.assertFalse(body["affects_match_score"])
         factors = {factor["key"]: factor for factor in body["factors"]}
@@ -389,9 +406,10 @@ class ApplicationPriorityApiTests(unittest.TestCase):
         self.assertEqual(body["match_score"], 80.0)
         self.assertEqual(body["priority_score"], 80.0)
         self.assertEqual(body["priority_band"], "HIGH")
-        self.assertEqual(body["coverage_percent"], 25)
+        self.assertEqual(body["coverage_percent"], round(25 / 110 * 100, 2))
         self.assertEqual(set(body["unknowns"]), {
-            "posting_age", "salary", "company_preference", "direct_employer_availability",
+            "posting_age", "update_age", "application_route_state", "salary",
+            "company_preference", "direct_employer_availability",
             "application_complexity", "source_freshness", "expiration_risk",
         })
         factors = {factor["key"]: factor for factor in body["factors"]}
