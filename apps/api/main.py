@@ -3027,6 +3027,42 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         path = (app_root / relative).resolve() if isinstance(relative, str) else root
         if not app_root.is_relative_to(root) or not path.is_relative_to(app_root) or not path.is_file():
             raise HTTPException(409, "Document unavailable or path invalid; regenerate for review")
+        media = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "txt": "text/plain"}[format]
+        if document["kind"] == "application-answer-export" and format == "txt" and os.name == "nt":
+            from services.documents.history import MAX_ANSWER_EXPORT_HISTORY_BYTES
+            from services.documents.private_storage import (
+                PrivateStorageError,
+                read_private_file_bytes,
+            )
+            try:
+                snapshot = read_private_file_bytes(
+                    root / document["application_id"] / relative,
+                    expected_root=root,
+                    max_bytes=MAX_ANSWER_EXPORT_HISTORY_BYTES,
+                    expected_sha256=document["sha256"].get("txt"),
+                )
+            except PrivateStorageError:
+                raise HTTPException(
+                    409, "Document unavailable or path invalid; regenerate for review"
+                ) from None
+            try:
+                text = snapshot.decode("utf-8")
+            except UnicodeDecodeError:
+                raise HTTPException(
+                    409, "Document integrity check failed; regenerate for review"
+                ) from None
+            from services.documents.avoid_list import validate_content as validate_avoid_list
+            application = store.application(document["application_id"])
+            current_profile = store.profile(application["profile_id"])
+            try:
+                validate_avoid_list(text, current_profile.get("preferences"), "application answer")
+            except ValueError as error:
+                if getattr(error, "code", None) == "AVOID_LIST_BLOCKED":
+                    raise HTTPException(409, {"code": error.code, "message": str(error)}) from error
+                raise
+            filename = f"{document['kind']}-v{document['version']}.{format}"
+            header_response = FileResponse(path, media_type=media, filename=filename)
+            return Response(content=snapshot, headers=dict(header_response.headers))
         if hashlib.sha256(path.read_bytes()).hexdigest() != document["sha256"].get(format):
             raise HTTPException(409, "Document integrity check failed; regenerate for review")
         from services.documents.avoid_list import validate_content as validate_avoid_list
@@ -3045,7 +3081,6 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 if getattr(error, 'code', None) == 'AVOID_LIST_BLOCKED':
                     raise HTTPException(409, {"code": error.code, "message": str(error)}) from error
                 raise
-        media = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "txt": "text/plain"}[format]
         return FileResponse(path, media_type=media, filename=f"{document['kind']}-v{document['version']}.{format}")
 
     @app.get("/profiles/{profile_id}/documents/{document_id}/{format}")
