@@ -161,7 +161,7 @@ class CompanySourceVerify82BrowserTests(unittest.TestCase):
                 origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
                 origin_parts = urlsplit(origin)
                 server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
-                server_thread = threading.Thread(server.run, kwargs={"sockets": [sock]}, daemon=True)
+                server_thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
 
                 def synthetic_fetch(_client, url, _deadline):
                     parsed = urlsplit(url)
