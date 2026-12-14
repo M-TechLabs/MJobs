@@ -35,6 +35,7 @@ LEVER_ADAPTER = LeverDetectionAdapter(
         "EMBEDDED_CONFIGURATION",
         "STRUCTURED_METADATA",
         "BOARD_LINK",
+        "NETWORK_ENDPOINT",
     }),
     application_capabilities=frozenset(),
 )

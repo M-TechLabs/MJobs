@@ -71,13 +71,28 @@ class AtsDetectionProviderDeclarationsD12D21Tests(unittest.TestCase):
              (("URL_STRUCTURE", r"/recruiting/"),),
              {"paylocity"}),
         )
+        expected_html = {
+            "icims": {"icims-careers", "icims-job-board"},
+            "oracle_taleo": {"taleo-careers", "taleo-job-board"},
+            "successfactors": {"successfactors-careers", "successfactors-job-board"},
+            "dayforce": {"dayforce-careers", "dayforce-job-board"},
+            "adp_recruiting": {"adp-recruiting-careers", "adp-job-board"},
+            "jazzhr": {"jazzhr-careers", "jazzhr-job-board"},
+            "applicantpro": {"applicantpro-careers", "applicantpro-job-board"},
+            "ukg": {"ukg-careers", "ultipro-job-board"},
+            "paycom": {"paycom-careers", "paycom-job-board"},
+            "paylocity": {"paylocity-careers", "paylocity-job-board"},
+        }
         for adapter, (provider, hosts, patterns, aliases) in zip(ADAPTERS, expected):
             with self.subTest(provider=provider):
                 self.assertIsInstance(adapter, ProviderDetectionAdapter)
                 self.assertEqual(adapter.provider_id, provider)
                 self.assertEqual(adapter.host_suffixes, hosts)
                 self.assertEqual(adapter.url_patterns, patterns)
-                self.assertEqual(adapter.html_signature_tokens, frozenset())
+                self.assertEqual(adapter.html_signature_tokens,
+                                 frozenset(expected_html[provider]))
+                self.assertIn("HTML_SIGNATURE", adapter.detection_evidence)
+                self.assertIn("NETWORK_ENDPOINT", adapter.detection_evidence)
                 self.assertEqual(adapter.configuration_aliases, frozenset(aliases))
                 self.assertEqual(adapter.application_capabilities, frozenset())
                 self.assertTrue({"HOSTNAME", "REDIRECT_HOSTNAME", "SCRIPT_URL", "FORM_ACTION",

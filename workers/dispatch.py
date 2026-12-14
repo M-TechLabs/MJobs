@@ -21,7 +21,7 @@ from workers.operations import (
 
 
 def enqueue_operation(store, kind, entity_id, params, *, connection=None, preparation_priority=None,
-                      task_key=None):
+                      task_key=None, reuse_saved_tailor_resume=False):
     validate_operation_type(kind)
     if kind not in QUEUES:
         raise ValueError("Unsupported operation kind")
@@ -48,7 +48,10 @@ def enqueue_operation(store, kind, entity_id, params, *, connection=None, prepar
                 if prior:
                     original = {k: v for k, v in prior["params"].items()
                                 if k not in {"preparation_priority", "pipeline_workbench_action_fingerprint"}}
-                    if original != params:
+                    requested = dict(params)
+                    if reuse_saved_tailor_resume and "tailor_resume" in original:
+                        requested["tailor_resume"] = original["tailor_resume"]
+                    if original != requested:
                         raise ValueError("PREPARATION_REQUEST_CONFLICT")
                     return prior["id"]
             if conn.execute(select(m.operations.c.id).where(

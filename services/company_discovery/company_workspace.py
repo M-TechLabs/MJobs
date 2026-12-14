@@ -14,7 +14,13 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import models as m
-from services.company_discovery.domains import VERIFIED_METHODS
+from services.company_discovery.domains import (
+    METHOD_PRIORITY,
+    VERIFIED_METHODS,
+    is_aggregator_domain,
+    normalize_domain,
+    resolve_persisted_company_domain,
+)
 from services.company_discovery.sources import list_company_source_view
 from services.discovery.jobs_query_policy import JobsMembershipQuery, resolve_jobs_membership
 from services.tracking.applications import list_application_tracking
@@ -128,6 +134,51 @@ def _domains(connection, company_id):
         "first_seen_at": row["first_seen_at"],
         "last_verified_at": row["last_verified_at"],
     } for row in rows]
+
+
+def _candidate_domains(connection, company_id):
+    """Rank evidence-backed candidate tiers without granting verification.
+
+    The caller has already proved this profile's ownership of the company.
+    Verified methods stay in ``domains``; this distinct read-only field can
+    surface lower-tier and legacy candidate rows but never writes or
+    authorizes acquisition.
+    """
+    resolution = resolve_persisted_company_domain(
+        None, company_id, connection=connection,
+    )
+    rows = connection.execute(select(m.company_domains).where(
+        m.company_domains.c.company_id == company_id,
+        m.company_domains.c.verification_method.notin_(VERIFIED_METHODS),
+    )).mappings()
+    candidates = [
+        row for row in rows
+        if row["verification_method"] in METHOD_PRIORITY
+        and not row["verified"]
+        and row["evidence"]
+        and normalize_domain(row["domain"])
+        and not is_aggregator_domain(row["domain"])
+    ]
+    candidates.sort(key=lambda row: (
+        METHOD_PRIORITY[row["verification_method"]],
+        -float(row["confidence"]),
+        row["domain"],
+        row["id"],
+    ))
+    selected = (
+        (resolution.get("domain"), resolution.get("method"))
+        if resolution["status"] in {"VERIFIED", "CANDIDATE"} else (None, None)
+    )
+    return [{
+        "id": row["id"], "domain": row["domain"],
+        "verification_method": row["verification_method"],
+        "confidence": float(row["confidence"]),
+        "first_seen_at": row["first_seen_at"],
+        "last_verified_at": row["last_verified_at"],
+        "verified": False,
+        "selected": bool(selected[0] and row["domain"] == selected[0]
+                         and row["verification_method"] == selected[1]),
+    } for row in candidates]
 
 
 def _snapshot_store(store, connection):
@@ -347,6 +398,7 @@ def build_company_workspace(store, profile_id: str, company_id: str) -> dict:
             raise NoResultFound("Company workspace is not associated with this profile")
         company = {"id": company_row["id"], "name": company_row["name"]}
         domains = _domains(connection, company_id)
+        candidate_domains = _candidate_domains(connection, company_id)
         source_views = list_company_source_view(
             store, profile_id, company_id=company_id, connection=connection, at=evaluated_at,
         )
@@ -368,7 +420,8 @@ def build_company_workspace(store, profile_id: str, company_id: str) -> dict:
         notes = _notes(connection, store, profile_id, company_id)
         result = {
             "profile_id": profile_id, "profile_version": profile_version,
-            "company": company, "domains": domains, "sources": sources,
+            "company": company, "domains": domains,
+            "candidate_domains": candidate_domains, "sources": sources,
             "source_health": source_health, "jobs": jobs, "applications": applications,
             "notes": notes, "discovery_evidence": discovery_evidence,
         }
