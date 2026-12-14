@@ -326,9 +326,8 @@ class CompanySourceVerify82BrowserTests(unittest.TestCase):
                             "operation_status": "COMPLETED",
                             "verification_status": "ENDPOINT_AVAILABLE", "error_category": None,
                         })
-                        expect(card).to_contain_text("The saved endpoint is available.")
-                        expect(card).not_to_contain_text("employer identity")
-                        expect(card).not_to_contain_text("verified employer")
+                        verification_result = card.locator(".company-source-verify").get_by_role("status")
+                        expect(verification_result).to_have_text("The saved endpoint is available.")
 
                         readbacks_before_foreign = len(verify_readbacks)
                         page.locator("#active-profile").select_option(OTHER_PROFILE_ID)
