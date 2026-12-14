@@ -57,10 +57,11 @@ function historyText(event: ApplicationHistoryEvent): string {
   return event.text || 'Application note recorded.';
 }
 
-export function JobDetailActivity({ profileId, jobId, applications, client, onOpenApplication }:{
+export function JobDetailActivity({ profileId, jobId, applications, refreshRevision=0, client, onOpenApplication }:{
   profileId: string;
   jobId: string;
   applications: JobDetailApplication[];
+  refreshRevision?: number;
   client: JobDetailActivityClient;
   onOpenApplication(applicationId: string): void;
 }) {
@@ -92,7 +93,7 @@ export function JobDetailActivity({ profileId, jobId, applications, client, onOp
     }
 
     return () => { current = false; };
-  }, [client, jobId, profileId, applicationIdsKey]);
+  }, [client, jobId, profileId, applicationIdsKey, refreshRevision]);
 
   return <section className="panel" aria-label="Job applications">
     <h3>Applications and history</h3>
