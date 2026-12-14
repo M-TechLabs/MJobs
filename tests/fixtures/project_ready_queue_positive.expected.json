@@ -1,0 +1,46 @@
+{
+  "state": "READY",
+  "candidates": [
+    {
+      "issue": 10,
+      "priority": "P0",
+      "title": "Synthetic P0 data repair",
+      "branch": "codex/mjobs-10-<short-scope>",
+      "evidence": [
+        "open MJobs issue",
+        "Project status Ready",
+        "priority and metadata unambiguous",
+        "dependencies and hierarchy complete",
+        "no related open PR",
+        "fresh Orca ownership clear"
+      ],
+      "next_action": "inspect issue contract and current evidence, then implement on an isolated branch"
+    },
+    {
+      "issue": 12,
+      "priority": "P1",
+      "title": "Synthetic P1 matching improvement",
+      "branch": "codex/mjobs-12-<short-scope>",
+      "evidence": [
+        "open MJobs issue",
+        "Project status Ready",
+        "priority and metadata unambiguous",
+        "dependencies and hierarchy complete",
+        "no related open PR",
+        "fresh Orca ownership clear"
+      ],
+      "next_action": "inspect issue contract and current evidence, then implement on an isolated branch"
+    }
+  ],
+  "candidate_count": 2,
+  "limit": 5,
+  "rejected_ready_cards": [
+    {
+      "issue": 13,
+      "reasons": [
+        "outside authorized pilot membership"
+      ]
+    }
+  ],
+  "authorization": "none; /goal alone does not authorize implementation"
+}
