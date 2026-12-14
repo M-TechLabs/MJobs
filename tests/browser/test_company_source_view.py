@@ -16,7 +16,7 @@ import uvicorn
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
-from services.company_discovery.sources import upsert_company_job_source
+from services.company_discovery.sources import list_company_source_view, upsert_company_job_source
 from services.discovery.company_feed import import_company_feed_jobs
 from tests.integration.test_employer_discovery_provenance import persist_aggregator_origin_fixture
 from tests.integration.test_spine import PROFILE
@@ -47,6 +47,10 @@ class CompanySourceBrowserTests(unittest.TestCase):
                 items=[{'guid':'one','title':'Python Engineer','description':'Python','link':'/careers/one'},
                        {'guid':'two','title':'SQL Analyst','description':'SQL','link':'/careers/two'}], profile_id='fixture')
             self.assertEqual(imported, 2)
+            fixture_projection = next(row for row in list_company_source_view(store, 'fixture')
+                                      if row['id'] == source['id'])
+            self.assertEqual(fixture_projection['jobs_found'], 2)
+            self.assertEqual(fixture_projection['relevant_jobs'], 2)
             origin_fixture = persist_aggregator_origin_fixture(store)
             app = create_app(store, 'http://127.0.0.1:1', root, 'redis://127.0.0.1:1/0', operation_mode='PERSONAL')
             sock = bound_browser_socket()
@@ -79,6 +83,31 @@ class CompanySourceBrowserTests(unittest.TestCase):
                     page.get_by_role('button', name='Sources', exact=True).click()
                     card = page.locator(f'[data-source-id="{source["id"]}"]')
                     expect(card).to_be_visible()
+                    required_fields = {
+                        'Company': 'Browser Fixture Employer',
+                        # These are the mounted labels for authored Official Domain and Careers URL.
+                        'Domain': 'Not verified',
+                        'Career Site': 'https://fixture.example/careers',
+                        'ATS': 'rss / browser-fixture',
+                        'Source Type': 'RSS · AUTO_DISCOVERED',
+                        'Confidence': '65%',
+                        # The mounted label is Source Priority in the authored field list.
+                        'Source Priority': 'NORMAL',
+                        'Status': 'COMPANY_SOURCE_REVIEW_REQUIRED',
+                        'Jobs Found': '2',
+                        # Bind the rendered count to the current profile-scoped persisted projection.
+                        'Relevant Jobs': str(fixture_projection['relevant_jobs']),
+                        'Last Checked': 'Not yet',
+                        'Next Check': 'Not scheduled',
+                    }
+                    facts = card.locator('.company-source-facts > div')
+                    rendered_fields = {}
+                    for index in range(facts.count()):
+                        fact = facts.nth(index)
+                        rendered_fields[fact.locator('dt').inner_text()] = fact.locator('dd').inner_text()
+                    for label, expected_value in required_fields.items():
+                        self.assertEqual(rendered_fields.get(label), expected_value,
+                                         f'Mounted source field {label!r} must show its fixture-backed value')
                     expect(card).to_contain_text('Not verified')
                     expect(card).to_contain_text('Not scheduled')
                     capabilities = card.get_by_role('region', name='Source capabilities for Browser Fixture Employer')
