@@ -48,8 +48,14 @@ def test_shipped_schema_matches_the_code_authority():
     shipped = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     assert shipped == contract.REPORT_SCHEMA
     assert shipped["$schema"] == "https://json-schema.org/draft/2020-12/schema"
-    assert shipped["oneOf"] == [{"$ref": "#/$defs/verification"}, {"$ref": "#/$defs/error"}]
-    assert set(shipped["$defs"]) == {"status", "verification", "error"}
+    assert shipped["oneOf"] == [
+        {"$ref": "#/$defs/verification"},
+        {"$ref": "#/$defs/operation"},
+        {"$ref": "#/$defs/error"},
+    ]
+    assert set(shipped["$defs"]) == {
+        "status", "stateCode", "nullableStateCode", "verification", "operation", "error",
+    }
 
 
 def test_verification_envelope_round_trips_through_validation():
@@ -90,7 +96,7 @@ def test_verification_document_rejects_unstable_shapes(mutate):
 
 
 def test_error_document_accepts_every_registered_code_and_rejects_unknown():
-    for code in sorted(contract.ADMISSION_CODES):
+    for code in sorted(contract.ADMISSION_CODES | contract.OPERATION_CODES):
         document = contract.error_envelope(mode="READINESS", code=code,
                                            message=contract.CANONICAL_MESSAGES[code])
         assert contract.validate_document(document) == document
@@ -113,8 +119,8 @@ def test_error_message_is_single_line_bounded_and_never_empty():
     assert empty["error"]["message"] and contract.validate_document(empty) == empty
 
 
-def test_canonical_messages_cover_registered_admission_codes():
-    assert set(contract.CANONICAL_MESSAGES) == set(contract.ADMISSION_CODES)
+def test_canonical_messages_cover_registered_codes():
+    assert set(contract.CANONICAL_MESSAGES) == set(contract.ADMISSION_CODES | contract.OPERATION_CODES)
     for code, message in contract.CANONICAL_MESSAGES.items():
         assert message and message == message.strip()
         assert "\n" not in message and len(message) <= 360

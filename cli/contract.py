@@ -44,12 +44,21 @@ FULL_REPORT_SCHEMA_VERSION = 1
 EXIT_SUCCESS = 0
 EXIT_FAILURE = 1
 EXIT_REFUSED = 2
+EXIT_OPERATION_IN_PROGRESS = 3
 EXIT_INTERRUPTED = 130
 
 STATUS_VALUES = ("PASS", "FAIL", "NOT_RUN", "BLOCKED")
-DOCUMENT_VALUES = ("verification", "error")
+DOCUMENT_VALUES = ("verification", "operation", "error")
 EXECUTION_MODES = ("CONNECTED", "DRY_RUN")
 READINESS_SCOPE = "observed API runtime readiness"
+OPERATION_SCOPE = "one profile-owned durable operation"
+
+# Durable operation lifecycle vocabulary. Kept identical to the service-level
+# terminal set in services/operations/progress.py so a caller sees no drift.
+TERMINAL_OPERATION_STATES = (
+    "COMPLETED", "FAILED", "BLOCKED", "CANCELLED", "DEAD_LETTERED", "DISCARDED",
+)
+OPERATION_SUCCESS_STATES = ("COMPLETED",)
 
 # --- cli.verify_readiness admission and usage gates -------------------------
 ERROR_CODE_USAGE = "CLI_USAGE_INVALID"
@@ -70,6 +79,11 @@ ERROR_CODE_HEALTH_INVALID = "CLI_HEALTH_INVALID"
 ERROR_CODE_SOURCES_INVALID = "CLI_SOURCES_INVALID"
 ERROR_CODE_UNSUPPORTED_COMMAND = "CLI_UNSUPPORTED_COMMAND"
 
+# --- python -m cli.operation_progress status (durable operation reads) ------
+ERROR_CODE_OPERATION_NOT_FOUND = "CLI_OPERATION_NOT_FOUND"
+ERROR_CODE_OPERATION_INVALID = "CLI_OPERATION_PROGRESS_INVALID"
+ERROR_CODE_OPERATION_UNAVAILABLE = "CLI_OPERATION_PROGRESS_UNAVAILABLE"
+
 ADMISSION_CODES = frozenset((
     ERROR_CODE_USAGE,
     ERROR_CODE_MODE_CONFLICT,
@@ -80,6 +94,11 @@ ADMISSION_CODES = frozenset((
     ERROR_CODE_API_INVALID,
     ERROR_CODE_CONNECTED_TIMEOUT_INVALID,
 ))
+OPERATION_CODES = frozenset((
+    ERROR_CODE_OPERATION_NOT_FOUND,
+    ERROR_CODE_OPERATION_INVALID,
+    ERROR_CODE_OPERATION_UNAVAILABLE,
+))
 MAINTENANCE_CODES = frozenset((
     ERROR_CODE_ORIGIN_INVALID,
     ERROR_CODE_REMOTE_UNAVAILABLE,
@@ -89,7 +108,7 @@ MAINTENANCE_CODES = frozenset((
     ERROR_CODE_SOURCES_INVALID,
     ERROR_CODE_UNSUPPORTED_COMMAND,
 ))
-ERROR_CODES = frozenset(ADMISSION_CODES | MAINTENANCE_CODES)
+ERROR_CODES = frozenset(ADMISSION_CODES | OPERATION_CODES | MAINTENANCE_CODES)
 
 # Canonical, input-free messages for failure classes whose text would otherwise
 # echo a caller-supplied value. The ``code`` is the authority; ``message`` stays
@@ -104,6 +123,9 @@ CANONICAL_MESSAGES = {
     ERROR_CODE_TIMEOUT_INVALID: "timeout must be a number from 0 through 30 seconds",
     ERROR_CODE_CONNECTED_TIMEOUT_INVALID: "connected timeout must be from 1 through 120 seconds",
     ERROR_CODE_API_INVALID: "API must be an HTTP(S) origin without credentials, query or path",
+    ERROR_CODE_OPERATION_NOT_FOUND: "operation was not found for this profile",
+    ERROR_CODE_OPERATION_INVALID: "operation progress response is invalid",
+    ERROR_CODE_OPERATION_UNAVAILABLE: "operation progress is unavailable",
 }
 if not set(CANONICAL_MESSAGES).issubset(ERROR_CODES):
     raise AssertionError("canonical messages name an unregistered CLI error code")
@@ -169,19 +191,77 @@ def error_envelope(*, mode, code, message, exit_code=EXIT_REFUSED):
     return document
 
 
+def operation_exit_code(state):
+    """Documented exit code for one observed durable operation state."""
+    if state in OPERATION_SUCCESS_STATES:
+        return EXIT_SUCCESS
+    if state in TERMINAL_OPERATION_STATES:
+        return EXIT_FAILURE
+    return EXIT_OPERATION_IN_PROGRESS
+
+
+def operation_document(*, profile_id, api_origin, observed_at, operation):
+    """Build the versioned single-operation document.
+
+    ``operation`` is the already-validated safe projection (never raw params,
+    errors, recovery metadata or lease internals). ``resumable`` here means the
+    observation can be resumed by re-running the same command for the same
+    operation id; retry/discard eligibility is deliberately not reported.
+    """
+    state = operation["state"]
+    terminal = state in TERMINAL_OPERATION_STATES
+    document = {
+        "schema_version": SCHEMA_VERSION,
+        "document": "operation",
+        "mode": "STATUS",
+        "profile_id": profile_id,
+        "api_origin": api_origin,
+        "observed_at": observed_at,
+        "scope": OPERATION_SCOPE,
+        "operation_id": operation["operation_id"],
+        "operation_type": operation["operation_type"],
+        "entity_id": operation["entity_id"],
+        "state": state,
+        "terminal": terminal,
+        "resumable": not terminal,
+        "current_step": operation.get("current_step"),
+        "progress": operation.get("progress"),
+        "retry_count": operation.get("retry_count"),
+        "recovery_summary": operation.get("recovery_summary"),
+        "error_category": operation.get("error_category"),
+        "provenance": {
+            "source": "live_operation_progress_probe",
+            "read_only": True,
+            "verified_facts_only": True,
+        },
+    }
+    validate_document(document)
+    return document
+
+
 # --- JSON Schema authority ---------------------------------------------------
 REPORT_SCHEMA = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://mjobs.invalid/schemas/cli-machine-contract.schema.json",
     "title": "MJobs agent-facing CLI document",
     "description": (
-        "One document per refused invocation (kind 'error', stderr) or per "
-        "read-only readiness probe (kind 'verification', stdout). Read-only "
-        "commands keep no partial state and are never resumable."
+        "One document per invocation: a refused command (kind 'error', stderr), "
+        "a read-only readiness probe (kind 'verification', stdout), or one "
+        "profile-owned durable operation (kind 'operation', stdout). Reads keep "
+        "no partial state; 'resumable' means the observation can be resumed, "
+        "never that a retry or submission is authorized."
     ),
-    "oneOf": [{"$ref": "#/$defs/verification"}, {"$ref": "#/$defs/error"}],
+    "oneOf": [
+        {"$ref": "#/$defs/verification"},
+        {"$ref": "#/$defs/operation"},
+        {"$ref": "#/$defs/error"},
+    ],
     "$defs": {
         "status": {"enum": list(STATUS_VALUES)},
+        "stateCode": {"type": "string", "pattern": r"[A-Z][A-Z0-9_]{0,63}"},
+        "nullableStateCode": {
+            "oneOf": [{"$ref": "#/$defs/stateCode"}, {"type": "null"}],
+        },
         "verification": {
             "type": "object",
             "additionalProperties": False,
@@ -214,6 +294,67 @@ REPORT_SCHEMA = {
                     "type": "object",
                     "minProperties": 1,
                     "additionalProperties": {"$ref": "#/$defs/status"},
+                },
+            },
+        },
+        "operation": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": [
+                "schema_version", "document", "mode", "profile_id", "api_origin",
+                "observed_at", "scope", "operation_id", "operation_type",
+                "entity_id", "state", "terminal", "resumable", "current_step",
+                "progress", "retry_count", "recovery_summary", "error_category",
+                "provenance",
+            ],
+            "properties": {
+                "schema_version": {"type": "integer", "const": SCHEMA_VERSION},
+                "document": {"const": "operation"},
+                "mode": {"const": "STATUS"},
+                "profile_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "api_origin": {"type": "string", "minLength": 1},
+                "observed_at": {"type": "string", "minLength": 1},
+                "scope": {"const": OPERATION_SCOPE},
+                "operation_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "operation_type": {"$ref": "#/$defs/stateCode"},
+                "entity_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "state": {"$ref": "#/$defs/stateCode"},
+                "terminal": {"type": "boolean"},
+                "resumable": {"type": "boolean"},
+                "current_step": {"$ref": "#/$defs/nullableStateCode"},
+                "progress": {
+                    "oneOf": [
+                        {"type": "integer", "minimum": 0, "maximum": 100},
+                        {"type": "null"},
+                    ],
+                },
+                "retry_count": {
+                    "oneOf": [
+                        {"type": "integer", "minimum": 0, "maximum": 1000000},
+                        {"type": "null"},
+                    ],
+                },
+                "recovery_summary": {
+                    "oneOf": [
+                        {"type": "string", "maxLength": 130},
+                        {"type": "null"},
+                    ],
+                },
+                "error_category": {
+                    "oneOf": [
+                        {"$ref": "#/$defs/stateCode"},
+                        {"type": "null"},
+                    ],
+                },
+                "provenance": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["source", "read_only", "verified_facts_only"],
+                    "properties": {
+                        "source": {"const": "live_operation_progress_probe"},
+                        "read_only": {"type": "boolean", "const": True},
+                        "verified_facts_only": {"type": "boolean", "const": True},
+                    },
                 },
             },
         },
@@ -313,6 +454,14 @@ def _validate(schema, value, root, path):
     if kind == "integer":
         if type(value) is not int:
             _fail(path, "must be an integer")
+        if "minimum" in schema and value < schema["minimum"]:
+            _fail(path, "is below the minimum")
+        if "maximum" in schema and value > schema["maximum"]:
+            _fail(path, "is above the maximum")
+        return
+    if kind == "null":
+        if value is not None:
+            _fail(path, "must be null")
         return
     if kind is None:
         return

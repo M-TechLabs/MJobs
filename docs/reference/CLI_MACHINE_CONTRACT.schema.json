@@ -2,10 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mjobs.invalid/schemas/cli-machine-contract.schema.json",
   "title": "MJobs agent-facing CLI document",
-  "description": "One document per refused invocation (kind 'error', stderr) or per read-only readiness probe (kind 'verification', stdout). Read-only commands keep no partial state and are never resumable.",
+  "description": "One document per invocation: a refused command (kind 'error', stderr), a read-only readiness probe (kind 'verification', stdout), or one profile-owned durable operation (kind 'operation', stdout). Reads keep no partial state; 'resumable' means the observation can be resumed, never that a retry or submission is authorized.",
   "oneOf": [
     {
       "$ref": "#/$defs/verification"
+    },
+    {
+      "$ref": "#/$defs/operation"
     },
     {
       "$ref": "#/$defs/error"
@@ -18,6 +21,20 @@
         "FAIL",
         "NOT_RUN",
         "BLOCKED"
+      ]
+    },
+    "stateCode": {
+      "type": "string",
+      "pattern": "[A-Z][A-Z0-9_]{0,63}"
+    },
+    "nullableStateCode": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/stateCode"
+        },
+        {
+          "type": "null"
+        }
       ]
     },
     "verification": {
@@ -99,6 +116,151 @@
           "minProperties": 1,
           "additionalProperties": {
             "$ref": "#/$defs/status"
+          }
+        }
+      }
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "document",
+        "mode",
+        "profile_id",
+        "api_origin",
+        "observed_at",
+        "scope",
+        "operation_id",
+        "operation_type",
+        "entity_id",
+        "state",
+        "terminal",
+        "resumable",
+        "current_step",
+        "progress",
+        "retry_count",
+        "recovery_summary",
+        "error_category",
+        "provenance"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "document": {
+          "const": "operation"
+        },
+        "mode": {
+          "const": "STATUS"
+        },
+        "profile_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "api_origin": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observed_at": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "const": "one profile-owned durable operation"
+        },
+        "operation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "operation_type": {
+          "$ref": "#/$defs/stateCode"
+        },
+        "entity_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "state": {
+          "$ref": "#/$defs/stateCode"
+        },
+        "terminal": {
+          "type": "boolean"
+        },
+        "resumable": {
+          "type": "boolean"
+        },
+        "current_step": {
+          "$ref": "#/$defs/nullableStateCode"
+        },
+        "progress": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retry_count": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recovery_summary": {
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 130
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error_category": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/stateCode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "read_only",
+            "verified_facts_only"
+          ],
+          "properties": {
+            "source": {
+              "const": "live_operation_progress_probe"
+            },
+            "read_only": {
+              "type": "boolean",
+              "const": true
+            },
+            "verified_facts_only": {
+              "type": "boolean",
+              "const": true
+            }
           }
         }
       }
