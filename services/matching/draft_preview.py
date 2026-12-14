@@ -92,6 +92,9 @@ def preview_draft(store, profile_id, search_id, draft, expected_version):
             if not evaluate_search(criteria, job, at=at)["matched"]:
                 continue
             baseline = build_explanation(job, profile)
+            if baseline.get("score") is None:
+                skipped += 1
+                continue
             current_score = compose_selected_search_match(job, baseline, criteria, candidate_profile=profile)
             draft_score = compose_selected_search_match(job, baseline, draft_criteria, candidate_profile=profile)
             rows.append({
