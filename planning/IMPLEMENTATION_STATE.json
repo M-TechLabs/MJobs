@@ -137,6 +137,7 @@
     "Application priority is distinct from match score, with advisory explanations for supported structured inputs and honest UNKNOWN values. Protected local evidence docs/evidence/2026-12-14-mj-req-118-application-priority.json."
   ],
   "partially_completed_capabilities": [
+    "Protected PRs #1442–#1447 record local scoped ATS routing, document quiet hours, cyclic browser pagination, saved-resume audit, manual-job scoring and explanation-copy verification. Evidence docs/evidence/2026-12-14-protected-workflow-continuation.json. Whole-requirement and deployment status remain unchanged.",
     "Single-user localhost profile and connected screens verified; broader UI, authentication and API requirements remain open",
     "Configured Greenhouse boards support public GET; broader providers and broader automatic employer enrollment remain open",
     "Factual fact-list PDF/DOCX templates verified; import, tailoring, AI and advanced document-quality requirements remain open",
