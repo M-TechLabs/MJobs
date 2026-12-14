@@ -3360,6 +3360,15 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-234-wwr-shared-http.json"
           ]
+        },
+        {
+          "issue_number": 235,
+          "requirement_id": "MJ-REQ-234",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "Ordinary YubHub detail reads reuse a bounded, operation-owned connection with cookie isolation and deterministic cleanup. Governed retry and consistent adoption across remaining adapter paths remain scoped separately.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-234-source-http-pooling.json"
+          ]
         }
       ]
     },

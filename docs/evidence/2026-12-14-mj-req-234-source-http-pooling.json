@@ -1,0 +1,83 @@
+{
+  "requirement_id": "MJ-REQ-234",
+  "github_issue": 235,
+  "status": "PARTIAL",
+  "scope": "Ordinary YubHub search reuses a bounded owned HTTP connection for same-origin detail GETs and closes that pool across normal results, failures, and cancellation. The shared client rejects cookies and retains existing transport injection.",
+  "tested": {
+    "protected_base": "de5d7e92e3702a96dfd1ac0a77ae7fc6bac7f834",
+    "commit": "04e25af56b4d860a304f8fb3856fa945ebedbfbd",
+    "tree": "2e9600a95ab747d40235832d9d2ef9f31b490197",
+    "donor": "51adc1f912e6de55ac423c2cb9ef347259416e7b",
+    "source_sha256": {
+      "services/discovery/sources/collect.py": "9CA32423A922B0597598F75BC5F7566E0DF29526E0BC144B9D25244CDD73378F",
+      "services/discovery/sources/http_client.py": "12CA7F74A69642C97C59B35472BB1AEF92A0CDB8141E4A97D4CC43E0A56CC5CD",
+      "services/discovery/sources/remotive.py": "DBE5BE10E167A4FC5F50E901666ECAB91F8B3A57E35F81E0B8863063A2DD3B06",
+      "services/discovery/sources/wwr.py": "F0360EF342377C0D6D64AAB1550FE4D55502B5D627408852F6DEE4FFFCE54312",
+      "services/discovery/sources/yubhub.py": "47BBD54A5572B8A59C389D4F58947F1E84F8AF72E71DA9FE655DEBB036174254",
+      "tests/integration/test_source_http_pooling_loopback.py": "186417F0423DF1A87CF54BA8A683E0232324E98076AF12AB6B1080A46F8D89BD"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Existing sequential YubHub detail requests reuse the operation-local connection without changing the list, requested details, or origin and body bounds."
+    },
+    {
+      "status": "PASS",
+      "scope": "Cookie and authorization isolation, bounded close, cancellation and source-error behavior pass. The restored sanitized legacy exception has no retained context."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Existing adapters retain some provider-specific pacing. Shared backoff and fresh-response behavior have scoped tests, with broader adaptor parity and ordinary provider acceptance open."
+    }
+  ],
+  "receipt": {
+    "python_version": "3.12.10",
+    "guard_sha256": "BDA15CA52072E28CEB55F459DBFE3DF98FE7F4AB151E71663E6BA3F608A91B17",
+    "start_utc": "2026-12-14T18:04:12.7828810Z",
+    "finish_utc": "2026-12-14T18:04:27.3990502Z",
+    "cleanup_utc": "2026-12-14T18:04:52.9174959Z",
+    "selectors": [
+      "tests/integration/test_source_http_pooling_loopback.py",
+      "tests/unit/test_source_http_client.py",
+      "tests/unit/test_remotive_shared_http_234.py",
+      "tests/unit/test_wwr_shared_http_234.py",
+      "tests/unit/test_yubhub_shared_http_234.py",
+      "tests/unit/test_arbeitnow_shared_http_234.py",
+      "tests/unit/test_yubhub_source.py",
+      "tests/integration/test_source_collection_error_categories.py"
+    ],
+    "counts": {
+      "test_cases": 84,
+      "passing_subtests": 14,
+      "dedicated_loopback": 9
+    },
+    "junit": {
+      "name": "python-junit.xml",
+      "sha": "9B75DEFCFDD5F94568615236FE0A51A41087308516E2E5216D3179DDA0302868",
+      "cases": 84,
+      "tests": 98,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "failed": []
+    },
+    "scoped_non_loopback_attempts": 0,
+    "remaining_owned_runners": 0,
+    "previous_failed_junit_sha256": [
+      "6CFDA2A5216D80C5E90A42FE8762B2D4408B6804F3EF99CE0F19B0744CA0A56A",
+      "70FBD2FD7AD8BDC91D6E9D1B11C8FD361EE232BF5C68BBE08BAEFE9EC7233750"
+    ]
+  },
+  "limits": [
+    "Controlled transport, ordinary synthetic source read paths and local HTTP loopback only. No live provider requests or release evidence."
+  ],
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "adapter_contract_gap",
+    "reviewed_commit": "04e25af56b4d860a304f8fb3856fa945ebedbfbd",
+    "reviewed_tree": "2e9600a95ab747d40235832d9d2ef9f31b490197",
+    "result": "Scoped GO for exact connection pooling, adapter ownership, sanitized error correction and receipt. Whole requirement remains partial."
+  },
+  "recorded_at_utc": "2026-12-14T18:09:07Z"
+}
