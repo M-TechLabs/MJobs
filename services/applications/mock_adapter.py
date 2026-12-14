@@ -823,8 +823,31 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 _stop_for_answer_policy(store, application, preflight, policy_problem)
                 return store.application(application_id)
             if native is not None:
+                from services.applications.application_adapter import (
+                    CurrentAutomationPolicy,
+                    OperationEphemeralBrowserProfile,
+                    normalize_application_context,
+                )
+                native_operation_id = request_id or attempt_id
+                context = normalize_application_context(
+                    application=application,
+                    operation_id=native_operation_id,
+                    profile=profile,
+                    job=store.job(application["job_id"], application["profile_id"]),
+                    route=route,
+                    documents=documents,
+                    answer_bank=answer_bindings,
+                    browser_profile=OperationEphemeralBrowserProfile(
+                        operation_id=native_operation_id,
+                        application_id=application["id"],
+                    ),
+                    automation_policy=CurrentAutomationPolicy(
+                        submission_requested=submit,
+                    ),
+                )
                 return execute_native(
-                    store=store, application=application, route=route, client=client, root=root,
+                    context=context, store=store, application=application, route=route,
+                    client=client, root=root,
                     profile=profile, documents=documents, upload_snapshots=upload_snapshots,
                     preflight=preflight, attempt_id=attempt_id, request_id=request_id, submit=submit,
                     confidence=min(fact.confidence for fact in (*facts, *answers)), check=check,
