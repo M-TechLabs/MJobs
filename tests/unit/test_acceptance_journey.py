@@ -131,12 +131,41 @@ def baseline():
             "acceptance_observations": [observation()]}
 
 
-def recovered():
+@pytest.fixture
+def recovery_project_root(tmp_path, monkeypatch):
+    root = tmp_path.with_name(tmp_path.name + "-synthetic-project").resolve()
+    root.mkdir()
+    monkeypatch.setattr(journey, "ROOT", root)
+    return root
+
+
+def recovered(project_root):
     return {"application_id": IDENTITY["application_id"], "timestamp": journey.utc_now(),
             "result": "PASS", "external_submission_enabled": False,
             "compose_target": {"project_name": TARGET["project_name"], "port": TARGET["port"],
                                "compose_files": RUNTIME["compose_files"], "profile": "fixture",
-                               "project_directory": str(journey.ROOT.resolve())}}
+                               "project_directory": str(Path(project_root).resolve())}}
+
+
+def test_synthetic_recovery_root_omits_checkout_and_rejects_foreign_identity(tmp_path, recovery_project_root):
+    checkout_root = Path(__file__).resolve().parents[2]
+    evidence_dir = tmp_path / "evidence"
+    evidence_dir.mkdir()
+    fixture_path = tmp_path / "recovery.json"
+    emit(fixture_path, recovered(recovery_project_root))
+    serialized = json.loads(fixture_path.read_text(encoding="utf-8"))
+    project_identity = serialized["compose_target"]["project_directory"]
+    assert project_identity == str(recovery_project_root)
+    assert str(checkout_root) not in project_identity
+
+    foreign_root = tmp_path.with_name(tmp_path.name + "-foreign-project").resolve()
+    foreign_root.mkdir()
+    with patch.object(journey, "current_source", return_value=SOURCE), \
+            patch.object(journey, "preflight", return_value=RUNTIME), \
+            patch.object(journey.ui_e2e, "run", side_effect=lambda _, path, **kw: emit(path, baseline())), \
+            patch.object(journey.recovery, "run", side_effect=lambda _, path, *args: emit(path, recovered(foreign_root))):
+        with pytest.raises(ValueError, match="target identity mismatch"):
+            invoke(evidence_dir)
 
 
 def emit(path, value):
@@ -255,7 +284,7 @@ def test_fabricated_or_cross_run_observations_fail_closed(mutate):
                                       source=SOURCE, identity=IDENTITY)
 
 
-def test_connected_run_uses_the_same_baseline_and_does_not_promote_legacy_recovery(tmp_path):
+def test_connected_run_uses_the_same_baseline_and_does_not_promote_legacy_recovery(tmp_path, recovery_project_root):
     def ui(url, path, onboarding=False, acceptance_run_id=None):
         assert url == TARGET["base_url"] and onboarding is True and acceptance_run_id == RUN_ID
         emit(path, baseline())
@@ -264,7 +293,7 @@ def test_connected_run_uses_the_same_baseline_and_does_not_promote_legacy_recove
         assert Path(path) == tmp_path / "ui.json"
         assert json.loads(Path(path).read_text())["profile_id"] == IDENTITY["profile_id"]
         assert (project, port) == (TARGET["project_name"], TARGET["port"])
-        emit(output, recovered())
+        emit(output, recovered(recovery_project_root))
 
     with patch.object(journey, "current_source", return_value=SOURCE), \
             patch.object(journey, "preflight", return_value=RUNTIME), \
@@ -284,7 +313,7 @@ def test_connected_run_uses_the_same_baseline_and_does_not_promote_legacy_recove
     assert ui_mock.call_count == recovery_mock.call_count == 1
 
 
-def test_resume_revalidates_artifact_and_continues_only_recovery(tmp_path):
+def test_resume_revalidates_artifact_and_continues_only_recovery(tmp_path, recovery_project_root):
     with patch.object(journey, "current_source", return_value=SOURCE), \
             patch.object(journey, "preflight", return_value=RUNTIME), \
             patch.object(journey.ui_e2e, "run", side_effect=lambda _, path, **kw: emit(path, baseline())):
@@ -292,7 +321,7 @@ def test_resume_revalidates_artifact_and_continues_only_recovery(tmp_path):
     with patch.object(journey, "current_source", return_value=SOURCE), \
             patch.object(journey, "preflight", return_value=RUNTIME), \
             patch.object(journey.ui_e2e, "run") as ui, \
-            patch.object(journey.recovery, "run", side_effect=lambda _, path, *args: emit(path, recovered())) as recovery:
+            patch.object(journey.recovery, "run", side_effect=lambda _, path, *args: emit(path, recovered(recovery_project_root))) as recovery:
         report = invoke(tmp_path, resume=True)
     ui.assert_not_called()
     assert recovery.call_count == 1
@@ -341,8 +370,8 @@ def test_stale_ui_artifact_cannot_be_presented_as_fresh_run(tmp_path):
     recovery.assert_not_called()
 
 
-def test_step55_requires_nested_inventory_pass_even_if_recovery_passes():
-    artifact = {**recovered(), "acceptance_run_id": RUN_ID, "source": SOURCE,
+def test_step55_requires_nested_inventory_pass_even_if_recovery_passes(recovery_project_root):
+    artifact = {**recovered(recovery_project_root), "acceptance_run_id": RUN_ID, "source": SOURCE,
                 "acceptance_observations": [observation(55)],
                 "public_job_inventory_recovery": {"result": "NOT_RUN"}}
     with pytest.raises(ValueError, match="complete inventory"):
@@ -554,7 +583,7 @@ def test_public_stage_requires_explicit_provider_and_containment_callback(tmp_pa
 
 
 @pytest.mark.parametrize("browser_mode", [None, "legacy", "job-list"])
-def test_public_provider_stage_rebases_only_inventory_and_keeps_mock_application(tmp_path, browser_mode):
+def test_public_provider_stage_rebases_only_inventory_and_keeps_mock_application(tmp_path, browser_mode, recovery_project_root):
     events = []
     state = baseline()
     state["acceptance_observations"].extend(
@@ -590,7 +619,7 @@ def test_public_provider_stage_rebases_only_inventory_and_keeps_mock_application
         value = json.loads(Path(path).read_text())
         assert value["application_id"] == IDENTITY["application_id"]
         assert value["baseline_lineage"]["ui_sha256"] == hashlib.sha256((tmp_path / "ui.json").read_bytes()).hexdigest()
-        emit(output, recovered())
+        emit(output, recovered(recovery_project_root))
 
     with patch.object(journey, "current_source", return_value=SOURCE), \
             patch.object(journey, "preflight", return_value=RUNTIME), \
@@ -816,8 +845,8 @@ def test_report_keeps_browsed_job_scope_separate_from_selected_application_scope
     assert report["steps"][32]["verification"]["continuity"]["document_ids"] == ["resume-1", "letter-1"]
 
 
-def complete_recovery_payload():
-    value = recovered()
+def complete_recovery_payload(project_root):
+    value = recovered(project_root)
     value["compose_target"]["services"] = list(journey.recovery.RECOVERY_RESTART_SERVICES)
     health = {name: {"status": "running", "health": "healthy"} for name in journey.recovery.RECOVERY_RESTART_SERVICES}
     value["container_health"] = {"before": health, "after": copy.deepcopy(health)}
@@ -831,8 +860,8 @@ def recovery_runtime(started):
     return {**RUNTIME, "service_started_at": {name: started for name in journey.recovery.RECOVERY_RESTART_SERVICES}}
 
 
-def test_recovery_credit_requires_real_restart_markers_and_specific_readbacks(tmp_path):
-    raw = complete_recovery_payload()
+def test_recovery_credit_requires_real_restart_markers_and_specific_readbacks(tmp_path, recovery_project_root):
+    raw = complete_recovery_payload(recovery_project_root)
     before = recovery_runtime("2000-01-01T00:00:00+00:00")
     after = recovery_runtime("2001-01-01T00:00:00+00:00")
     state = baseline()
@@ -847,10 +876,10 @@ def test_recovery_credit_requires_real_restart_markers_and_specific_readbacks(tm
     assert {row["step"] for row in bound["acceptance_observations"] if row["status"] == "PASS"} == set(range(54, 59))
 
 
-def test_v4_recovery_receipt_preserves_601_job_manifest_and_schema_neutral_check(tmp_path):
+def test_v4_recovery_receipt_preserves_601_job_manifest_and_schema_neutral_check(tmp_path, recovery_project_root):
     state = baseline()
     state["job_inventory"] = complete_inventory()
-    raw = complete_recovery_payload()
+    raw = complete_recovery_payload(recovery_project_root)
     raw["public_job_inventory_recovery"] = journey.recovery.compare_public_job_inventory(
         state, state["job_inventory"], state["job_inventory"])
     with patch.object(journey, "observe_recovery_readbacks", return_value={
@@ -866,10 +895,10 @@ def test_v4_recovery_receipt_preserves_601_job_manifest_and_schema_neutral_check
 
 @pytest.mark.parametrize("field", ["schema_version", "profile_version", "snapshot_sha256"])
 @pytest.mark.parametrize("mutation", ["missing", "changed"])
-def test_v4_raw_recovery_summary_requires_exact_snapshot_fields(tmp_path, field, mutation):
+def test_v4_raw_recovery_summary_requires_exact_snapshot_fields(tmp_path, field, mutation, recovery_project_root):
     state = baseline()
     state["job_inventory"] = complete_inventory()
-    raw = complete_recovery_payload()
+    raw = complete_recovery_payload(recovery_project_root)
     raw["public_job_inventory_recovery"] = {"result": "PASS", **{
         key: state["job_inventory"][key] for key in (
             "schema_version", "profile_version", "snapshot_sha256", "profile_id", "job_count", "source_copy_count", "sha256")}}
@@ -884,10 +913,10 @@ def test_v4_raw_recovery_summary_requires_exact_snapshot_fields(tmp_path, field,
             recovery_runtime("2000-01-01T00:00:00+00:00"), recovery_runtime("2001-01-01T00:00:00+00:00"))
 
 
-def test_imported_v4_bound_recovery_rechecks_raw_snapshot_binding(tmp_path):
+def test_imported_v4_bound_recovery_rechecks_raw_snapshot_binding(tmp_path, recovery_project_root):
     state = baseline()
     state["job_inventory"] = complete_inventory()
-    raw = complete_recovery_payload()
+    raw = complete_recovery_payload(recovery_project_root)
     raw["public_job_inventory_recovery"] = {"result": "PASS", **{
         key: state["job_inventory"][key] for key in (
             "schema_version", "profile_version", "snapshot_sha256", "profile_id", "job_count", "source_copy_count", "sha256")}}
@@ -917,15 +946,15 @@ def test_recovery_inventory_receipt_rejects_boolean_counts(version, field):
         journey._validate_recovery_inventory_receipt(summary, state)
 
 
-def test_legacy_recovery_overall_pass_does_not_fabricate_54_to_58(tmp_path):
+def test_legacy_recovery_overall_pass_does_not_fabricate_54_to_58(tmp_path, recovery_project_root):
     with patch.object(journey, "observe_recovery_readbacks") as observe:
-        bound = bind_test_recovery(tmp_path, baseline(), recovered(), RUNTIME, RUNTIME)
+        bound = bind_test_recovery(tmp_path, baseline(), recovered(recovery_project_root), RUNTIME, RUNTIME)
     observe.assert_not_called()
     assert {row["status"] for row in bound["acceptance_observations"]} == {"NOT_RUN"}
 
 
-def test_step55_nested_not_run_is_not_promoted_by_persistence_pass(tmp_path):
-    raw = complete_recovery_payload()
+def test_step55_nested_not_run_is_not_promoted_by_persistence_pass(tmp_path, recovery_project_root):
+    raw = complete_recovery_payload(recovery_project_root)
     raw["public_job_inventory_recovery"] = {"result": "NOT_RUN"}
     state = baseline()
     with patch.object(journey, "observe_recovery_readbacks", return_value={
@@ -938,8 +967,8 @@ def test_step55_nested_not_run_is_not_promoted_by_persistence_pass(tmp_path):
     assert by_step[56]["status"] == by_step[57]["status"] == by_step[58]["status"] == "PASS"
 
 
-def test_restart_marker_or_fresh_inventory_drift_cannot_earn_pass(tmp_path):
-    raw = complete_recovery_payload()
+def test_restart_marker_or_fresh_inventory_drift_cannot_earn_pass(tmp_path, recovery_project_root):
+    raw = complete_recovery_payload(recovery_project_root)
     state = baseline()
     readbacks = {"job_inventory": state["job_inventory"], "local_persistence": state["local_persistence"],
                  "application_recovered": True}
@@ -995,7 +1024,7 @@ def monitor_after_artifact(state, prep, receipt):
     return value
 
 
-def test_monitoring_is_opt_in_and_hooks_bracket_actual_recovery(tmp_path):
+def test_monitoring_is_opt_in_and_hooks_bracket_actual_recovery(tmp_path, recovery_project_root):
     clock = [datetime.now(timezone.utc)]
     initial_time = clock[0]
     class Clock(datetime):
@@ -1015,7 +1044,7 @@ def test_monitoring_is_opt_in_and_hooks_bracket_actual_recovery(tmp_path):
         assert "monitoring_preparation" in candidate
         assert candidate["monitoring_preparation"]["artifact_sha256"] == hashlib.sha256((tmp_path / "monitor_prepare.json").read_bytes()).hexdigest()
         clock[0] += timedelta(seconds=10)
-        emit(output, complete_recovery_payload())
+        emit(output, complete_recovery_payload(recovery_project_root))
     def after(url, state, preparation, path, **kwargs):
         events.append("after")
         assert state == retained["baseline"] and preparation == retained["preparation"]
@@ -1411,9 +1440,9 @@ def test_monitoring_rejects_stale_or_mismatched_proof(mutation):
         journey.validate_monitoring_result("monitor_after", after, state, RUN_ID, preparation=prep, recovery_evidence=receipt)
 
 
-def test_bound_recovery_rejects_modified_actual_raw_bytes(tmp_path):
+def test_bound_recovery_rejects_modified_actual_raw_bytes(tmp_path, recovery_project_root):
     state = baseline()
-    bound = bind_test_recovery(tmp_path, state, recovered(), RUNTIME, RUNTIME)
+    bound = bind_test_recovery(tmp_path, state, recovered(recovery_project_root), RUNTIME, RUNTIME)
     assert journey._validate_bound_recovery(bound, state, tmp_path) == bound
     with (tmp_path / "compose-recovery.json").open("ab") as stream:
         stream.write(b" ")
@@ -1421,12 +1450,12 @@ def test_bound_recovery_rejects_modified_actual_raw_bytes(tmp_path):
         journey._validate_bound_recovery(bound, state, tmp_path)
 
 
-def test_default_run_never_loads_monitoring_and_requires_explicit_boolean(tmp_path):
+def test_default_run_never_loads_monitoring_and_requires_explicit_boolean(tmp_path, recovery_project_root):
     with patch.object(journey, "_monitoring_module") as module, \
             patch.object(journey, "current_source", return_value=SOURCE), \
             patch.object(journey, "preflight", return_value=RUNTIME), \
             patch.object(journey.ui_e2e, "run", side_effect=lambda _, path, **kw: emit(path, baseline())), \
-            patch.object(journey.recovery, "run", side_effect=lambda _, path, *args: emit(path, recovered())):
+            patch.object(journey.recovery, "run", side_effect=lambda _, path, *args: emit(path, recovered(recovery_project_root))):
         report = invoke(tmp_path)
         module.assert_not_called()
         assert set(report["segments"]) == {"ui", "recovery"}
@@ -1932,7 +1961,7 @@ def test_employer_discovery_rejects_unrelated_stage_or_job(change):
 
 @pytest.mark.parametrize("cleanup_status", ["RESTORED_DISABLED", "NOT_REQUIRED"])
 @pytest.mark.parametrize("child_count", [0, 1])
-def test_public_release_preserves_latched_live_callback_identity(tmp_path, cleanup_status, child_count):
+def test_public_release_preserves_latched_live_callback_identity(tmp_path, cleanup_status, child_count, recovery_project_root):
     from cli.acceptance_public_source import child_containment_context, CHILD_FIELDS, CHILD_DYNAMIC
     latched = {}
     events = []
@@ -1975,7 +2004,7 @@ def test_public_release_preserves_latched_live_callback_identity(tmp_path, clean
             patch.object(journey, "recapture_public_baseline", side_effect=lambda original, *_: {
                 **original, "job_inventory": inventory(("mock-job-1", "real-job-1"))}), \
             patch.object(journey.ui_e2e, "run", side_effect=lambda _, path, **kw: emit(path, baseline())), \
-            patch.object(journey.recovery, "run", side_effect=lambda _, path, *args: (events.append("recovery"), emit(path, recovered()))):
+            patch.object(journey.recovery, "run", side_effect=lambda _, path, *args: (events.append("recovery"), emit(path, recovered(recovery_project_root)))):
         report = invoke(tmp_path, public_source_provider="wwr", public_source_preflight=containment)
     assert events == ["release", "recovery"]
     assert report["segments"]["public"]["status"] == "COMPLETE"
@@ -2480,7 +2509,7 @@ def test_source_setup_rejects_unbound_or_unclean_evidence(change, provider):
 
 
 @pytest.mark.parametrize("setup_present,release_fails", [(False, False), (True, False), (True, True)])
-def test_optional_source_setup_joins_only_after_successful_release(tmp_path, setup_present, release_fails):
+def test_optional_source_setup_joins_only_after_successful_release(tmp_path, setup_present, release_fails, recovery_project_root):
     def ui_run(url, path, **kwargs):
         value = baseline()
         value["acceptance_observations"].append({"step": 9, "status": "PARTIAL", "observable_result": "Additional source configuration not observed",
@@ -2502,7 +2531,7 @@ def test_optional_source_setup_joins_only_after_successful_release(tmp_path, set
             patch.object(journey, "recapture_public_baseline", side_effect=lambda original, *_: {
                 **original, "job_inventory": inventory(("mock-job-1", "real-job-1"))}), \
             patch.object(journey.ui_e2e, "run", side_effect=ui_run), \
-            patch.object(journey.recovery, "run", side_effect=lambda _, path, *args: emit(path, recovered())) as recovery_run:
+            patch.object(journey.recovery, "run", side_effect=lambda _, path, *args: emit(path, recovered(recovery_project_root))) as recovery_run:
         if release_fails:
             with pytest.raises(RuntimeError, match="release failure"):
                 invoke(tmp_path, public_source_provider="wwr", public_source_preflight=release)
