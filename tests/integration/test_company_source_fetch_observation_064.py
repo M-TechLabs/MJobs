@@ -19,11 +19,12 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
 from services.audit_history import record_company_source_enrolled
 from services.company_discovery.monitoring import (
-    configure_monitoring, queue_verify, source_version,
+    configure_monitoring, queue_verify, read_verify_status, source_version,
 )
-from services.company_discovery.public_client import HTTPStatusError
+from services.company_discovery.public_client import HTTPStatusError, PublicCompanyClient
 from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.search_profiles import save_search_profile
+from services.ats_detection.detector import detect_ats, fetched_url_advisory
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
@@ -145,6 +146,18 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
                 m.audit.c.payload["request_id"].as_string() == request_id)).scalar_one_or_none()
         return queued, result, receipt
 
+    def run_verify_with_request_once(self, request_id, request_once):
+        queued = self.queue(request_id)
+        with patch.dict(os.environ, self.env), patch.object(
+                PublicCompanyClient, "_request_once", request_once):
+            result = execute_operation(queued["operation_id"])
+        with self.store.engine.connect() as connection:
+            receipt = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == self.source["id"],
+                m.audit.c.action == "COMPANY_SOURCE_VERIFIED",
+                m.audit.c.payload["request_id"].as_string() == request_id)).scalar_one_or_none()
+        return queued, result, receipt
+
     def test_actual_workable_response_url_produces_exact_scoped_advisory(self):
         self._configure_source("https://apply.workable.com", "/acme", "/acme/jobs.json")
         self.assertEqual(self.career_url, "https://apply.workable.com/acme")
@@ -172,6 +185,125 @@ class CompanySourceFetchObservation064Tests(unittest.TestCase):
                           "careers_url", "response_text", "tenant", "enrollment"):
             self.assertNotIn(forbidden, serialized)
         self.assertNotIn("ats_observation", result)
+
+    def test_fetched_url_sidecar_does_not_change_detector_classification(self):
+        detection = detect_ats("https://apply.workable.com/acme")
+        original = (detection.status, detection.provider, detection.confidence,
+                    detection.evidence, detection.candidates,
+                    detection.authoritative_enrollment, detection.application_supported)
+        advisory = fetched_url_advisory(detection)
+        self.assertEqual((detection.status, detection.provider, detection.confidence,
+                          detection.evidence, detection.candidates,
+                          detection.authoritative_enrollment, detection.application_supported), original)
+        self.assertIsNotNone(advisory)
+        self.assertEqual((advisory.provider, advisory.signal, advisory.advisory),
+                         ("workable", "FETCHED_URL", True))
+
+    def test_markup_network_endpoint_cannot_become_fetched_url_advisory(self):
+        detection = detect_ats("https://verify.example/careers",
+            '<link rel="preconnect" href="https://boards.greenhouse.io">')
+        self.assertIn("NETWORK_ENDPOINT", detection.evidence)
+        self.assertIsNone(fetched_url_advisory(detection))
+
+    def test_redirect_history_only_provider_is_advisory_without_authority(self):
+        self.career_html = (
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+        )
+        # Drive the real client's redirect loop through its local transport seam.
+        # The final response is the admitted generic career URL, while the
+        # same-origin Workday-shaped hop is captured in completed response history.
+        self.assertEqual(self.career_url, self.origin + "/careers")
+        robots_url = self.origin + "/robots.txt"
+        workday_url = self.origin + "/wday/cxs/employer/jobs"
+        feed_json = json.dumps({"version": "https://jsonfeed.org/version/1.1", "items": [
+            {"id": "fixture-job", "title": "Fixture Engineer",
+             "content_text": "Synthetic source fixture posting",
+             "url": self.career_url + "/jobs/1"},
+        ]})
+        requests = []
+        career_requests = 0
+
+        def request_once(client, url, deadline):
+            nonlocal career_requests
+            requests.append(url)
+            request = httpx.Request("GET", url)
+            if url == robots_url:
+                return httpx.Response(404, request=request)
+            if url == self.career_url:
+                career_requests += 1
+                if career_requests == 1:
+                    return httpx.Response(302, headers={"location": "/wday/cxs/employer/jobs"},
+                                          request=request)
+                if career_requests == 2:
+                    return httpx.Response(200, text=self.career_html,
+                        headers={"content-type": "text/html"}, request=request)
+                raise AssertionError("unexpected repeated careers request")
+            if url == workday_url:
+                return httpx.Response(302, headers={"location": "/careers"}, request=request)
+            if url == self.feed_url:
+                return httpx.Response(200, text=feed_json,
+                    headers={"content-type": "application/feed+json"}, request=request)
+            raise AssertionError("unexpected transport request")
+
+        detections = []
+
+        def capture_detection(*args, **kwargs):
+            result = detect_ats(*args, **kwargs)
+            detections.append((args, kwargs, result))
+            return result
+
+        with patch("services.company_discovery.monitoring.detect_ats",
+                   side_effect=capture_detection):
+            queued, result, receipt = self.run_verify_with_request_once(
+                "ats-observation-redirect-history-only", request_once)
+        self.assertEqual(result["status"], "COMPLETED", result)
+        self.assertEqual(receipt["result"], "ENDPOINT_AVAILABLE")
+        self.assertEqual(len(detections), 2)
+        self.assertEqual(detections[0][0][0], self.career_url)
+        self.assertEqual(detections[0][1]["redirect_chain"], [self.career_url, workday_url])
+        detection = detections[0][2]
+        self.assertEqual(detection.status, "MATCH")
+        self.assertEqual(detection.provider, "workday")
+        self.assertEqual(detection.evidence, ("URL_STRUCTURE",))
+        self.assertFalse(detection.authoritative_enrollment)
+        self.assertFalse(detection.application_supported)
+        self.assertEqual(receipt["ats_observation"], {
+            "version": 1,
+            "role": "VERIFY_CAREER_PAGE",
+            "company_source_id": self.source["id"],
+            "company_id": self.company_id,
+            "profile_id": "fixture",
+            "operation_id": queued["operation_id"],
+            "source_version": source_version(self.source),
+            "monitoring_revision": 1,
+            "provider": "workday",
+            "signal": "FETCHED_URL",
+            "advisory": True,
+        })
+        self.assertEqual(requests, [robots_url, self.career_url, workday_url,
+                                    self.career_url, self.feed_url])
+        self.assertEqual(self.fixture_clients, [])
+        self.assertNotIn("ats_observation", result)
+
+    def test_legacy_verify_receipt_without_observation_reads_neutrally(self):
+        self._configure_source("https://apply.workable.com", "/acme", "/acme/jobs.json")
+        self.career_html = '<link rel="alternate" type="application/feed+json" href="/acme/jobs.json">'
+        queued, _, receipt = self.run_verify("ats-observation-legacy-receipt")
+        self.assertIn("ats_observation", receipt)
+        with self.store.engine.begin() as connection:
+            row = connection.execute(select(m.audit.c.id, m.audit.c.payload).where(
+                m.audit.c.entity_id == self.source["id"],
+                m.audit.c.action == "COMPANY_SOURCE_VERIFIED",
+                m.audit.c.payload["request_id"].as_string() == "ats-observation-legacy-receipt")).one()
+            legacy_payload = dict(row.payload)
+            legacy_payload.pop("ats_observation")
+            connection.execute(update(m.audit).where(m.audit.c.id == row.id).values(
+                payload=legacy_payload))
+        status = read_verify_status(self.store, "fixture", self.source["id"],
+                                    "ats-observation-legacy-receipt")
+        self.assertEqual(status["verification_status"], "ENDPOINT_AVAILABLE")
+        self.assertEqual(status["operation_id"], queued["operation_id"])
+        self.assertNotIn("ats_observation", status)
 
     def _assert_no_observation_for_markup(self, request_id, html):
         self.career_html = html

@@ -1,10 +1,11 @@
 """Deterministic ATS identification from already-fetched public page evidence."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import escape as html_escape
 import json
 import re
+from typing import Literal
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -63,6 +64,33 @@ class ATSDetectionResult:
     def support_status(self) -> str:
         """Detection is never application support; report that explicitly."""
         return "SUPPORTED" if self.application_supported else "UNSUPPORTED"
+
+
+@dataclass(frozen=True)
+class ATSDetectionAdvisory:
+    """Authority-neutral sidecar for a recognized URL from a completed fetch."""
+
+    provider: str
+    signal: Literal["FETCHED_URL"] = field(default="FETCHED_URL", init=False)
+    advisory: Literal[True] = field(default=True, init=False)
+
+
+_FETCHED_URL_SIGNALS = frozenset({"HOSTNAME", "REDIRECT_HOSTNAME", "URL_STRUCTURE"})
+
+
+def fetched_url_advisory(detection: ATSDetectionResult) -> ATSDetectionAdvisory | None:
+    """Return separate advice only for exact URL-only ATS detection evidence.
+
+    This never augments or changes classification, candidates, confidence,
+    evidence, enrollment, or application support.
+    """
+    if (not isinstance(detection, ATSDetectionResult)
+            or detection.status != "MATCH"
+            or detection.provider not in KNOWN_ATS_PROVIDERS
+            or not detection.evidence
+            or not set(detection.evidence).issubset(_FETCHED_URL_SIGNALS)):
+        return None
+    return ATSDetectionAdvisory(provider=detection.provider)
 
 
 _SIGNATURES = (

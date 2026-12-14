@@ -24,7 +24,9 @@ from services.company_discovery.sources import _url
 from services.discovery.source_timing import monotonic_elapsed_ms as _monotonic_elapsed_ms
 from workers.dispatch import enqueue_operation
 from workers.operations import OperationCancelled, timeout
-from services.ats_detection.detector import KNOWN_ATS_PROVIDERS, detect_ats
+from services.ats_detection.detector import (
+    KNOWN_ATS_PROVIDERS, detect_ats, fetched_url_advisory,
+)
 
 
 FIELDS = ('company_id', 'provider', 'tenant', 'endpoint', 'career_url', 'collection_strategy', 'collector_source_id')
@@ -973,11 +975,11 @@ def _verify_career_ats_observation(page_detection, response, source, operation, 
     # made by this VERIFY role. Re-detect from the completed response URL only.
     url_detection = detect_ats(str(response.url), redirect_chain=[
         str(item.url) for item in getattr(response, 'history', ())])
+    fetched_advisory = fetched_url_advisory(url_detection)
     if (page_detection.status != 'MATCH'
             or page_detection.provider not in KNOWN_ATS_PROVIDERS
-            or url_detection.status != 'MATCH'
-            or url_detection.provider != page_detection.provider
-            or not {'HOSTNAME', 'REDIRECT_HOSTNAME', 'URL_STRUCTURE'}.intersection(url_detection.evidence)):
+            or fetched_advisory is None
+            or fetched_advisory.provider != page_detection.provider):
         return None
     return {
         'version': 1,
@@ -988,9 +990,9 @@ def _verify_career_ats_observation(page_detection, response, source, operation, 
         'operation_id': operation['id'],
         'source_version': spec['source_version'],
         'monitoring_revision': spec['monitoring_revision'],
-        'provider': url_detection.provider,
-        'signal': 'FETCHED_URL',
-        'advisory': True,
+        'provider': fetched_advisory.provider,
+        'signal': fetched_advisory.signal,
+        'advisory': fetched_advisory.advisory,
     }
 
 
