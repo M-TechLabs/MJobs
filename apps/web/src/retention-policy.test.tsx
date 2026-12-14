@@ -67,7 +67,7 @@ describe('retention policy controls', () => {
       transfers: [
         { action: 'SOURCE_VERIFY', trigger: 'EXPLICIT_USER_ACTION', destination: 'SELECTED_VERIFIED_EMPLOYER_ORIGIN', payload_codes: ['PUBLIC_SOURCE_REQUEST'] },
         { action: 'SOURCE_COLLECTION', trigger: 'MANUAL_OR_CONFIGURED_SCHEDULE', destination: 'CONFIGURED_JOB_SOURCE', payload_codes: ['PUBLIC_SOURCE_REQUEST', 'CONFIGURED_SOURCE_REQUEST_PARAMETERS'] },
-        { action: 'AI_EVALUATION', trigger: 'OPTIONAL_CONFIGURED_USER_ACTION', destination: 'SELECTED_CONFIGURED_PROVIDER', payload_codes: ['job_title', 'company', 'job_description', 'deterministic_match_score'], credential_route: 'SAVED_KEY_TO_OPENAI_PUBLIC_HOST_OR_PROVIDER_RUNTIME_UNKNOWN' },
+        { action: 'AI_EVALUATION', contract: 'JOB_SCORING_V1', trigger: 'OPTIONAL_CONFIGURED_USER_ACTION', destination: 'SELECTED_CONFIGURED_PROVIDER', payload_codes: ['job_title', 'company', 'job_description', 'deterministic_match_score'], credential_route: 'SAVED_KEY_TO_OPENAI_PUBLIC_HOST_OR_PROVIDER_RUNTIME_UNKNOWN' },
         { action: 'GMAIL_OAUTH', trigger: 'AUTHORIZED_GMAIL_SCAN', destination: 'GOOGLE_OAUTH', payload_codes: ['OAUTH_CLIENT_CREDENTIALS', 'OAUTH_REFRESH_TOKEN'] },
         { action: 'GMAIL_SCAN', trigger: 'EXPLICIT_USER_ACTION', destination: 'GOOGLE_GMAIL', payload_codes: ['GMAIL_METADATA', 'POSSIBLY_MATCHING_MESSAGE_BODIES'] },
         { action: 'GMAIL_DISCONNECT', trigger: 'EXPLICIT_USER_ACTION_IF_CONFIGURED', destination: 'GOOGLE_OAUTH', payload_codes: ['OAUTH_REFRESH_TOKEN'] },
