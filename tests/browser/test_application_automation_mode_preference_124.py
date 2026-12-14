@@ -145,7 +145,7 @@ class ApplicationAutomationModePreferenceBrowserTests(unittest.TestCase):
                 self.assertEqual(saved.value.status, 200, saved.value.text())
                 self.assertEqual(saved.value.json()["mode"], "ASSISTED")
                 self.assertEqual(saved.value.json()["revision"], 1)
-                expect(preference).to_contain_text("Preference saved. This does not enable or submit applications.")
+                expect(preference).to_contain_text("Preference saved.")
                 expect(mode).to_have_value("ASSISTED")
 
                 foreign_path = f"/profiles/other-profile/applications/{application_id}/automation-mode"

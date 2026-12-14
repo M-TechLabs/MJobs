@@ -151,7 +151,7 @@ export function ApplicationAutomationModePreference({
           latest.profile_id !== profileId || latest.application_id !== applicationId) throw new Error('Saved preference was not confirmed by readback.');
       pendingRequestIds.current.delete(idKey);
       setState({scope: actionScope, generation: currentGeneration, projection: latest, draft: latest.mode,
-        loading: false, saving: false, error: null, notice: 'Preference saved. This does not enable or submit applications.'});
+        loading: false, saving: false, error: null, notice: 'Preference saved.'});
     } catch {
       if (!controller.signal.aborted && generation.current === currentGeneration) {
         setState({...current, saving: false, error: 'Preference could not be confirmed. Retry the same choice or reload its saved status.', notice: null});
@@ -160,8 +160,8 @@ export function ApplicationAutomationModePreference({
   }
 
   const visible = state.scope === scope && state.generation === generation.current ? state : null;
-  if (!profileId || !applicationId) return <section aria-label="Application automation mode"><h3>Application automation preference</h3><p>Select a profile and application.</p></section>;
-  if (!visible?.projection) return <section aria-label="Application automation mode"><h3>Application automation preference</h3>
+  if (!profileId || !applicationId) return <section aria-label="Application automation preference"><h3>Application automation preference</h3><p>Select a profile and application.</p></section>;
+  if (!visible?.projection) return <section aria-label="Application automation preference"><h3>Application automation preference</h3>
     {visible?.error ? <><p role="alert">{visible.error}</p><button type="button" onClick={refresh}>Reload saved preference</button></> :
       <p role="status">Loading saved preference.</p>}
   </section>;

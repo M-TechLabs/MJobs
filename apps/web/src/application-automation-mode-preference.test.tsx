@@ -55,7 +55,7 @@ describe('application automation mode preference', () => {
     const region = getByRole(container, 'region', {name: 'Application automation preference'});
     expect(getByText(region, 'No automation mode preference is saved.')).toBeTruthy();
     expect(region.textContent).toContain('EXTERNAL_SUBMISSION_DISABLED');
-    expect(region.textContent).toContain('does not change application execution controls or submit an application');
+    expect(region.textContent).toContain('Application actions use their own approval controls.');
     const select = getByLabelText(region, 'Preferred application mode') as HTMLSelectElement;
     expect(select.querySelector('option[value="AUTO_SUBMIT"]')?.hasAttribute('disabled')).toBe(true);
     const save = getByRole(region, 'button', {name: 'Save preference'}) as HTMLButtonElement;
@@ -70,7 +70,7 @@ describe('application automation mode preference', () => {
     expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toEqual({
       mode: 'ASSISTED', expected_revision: 0, request_id: 'request-id-1',
     });
-    expect(getByRole(region, 'status').textContent).toContain('Preference saved');
+    expect(getByRole(region, 'status').textContent).toBe('Preference saved.');
     expect(region.textContent).toContain('Profile profile-a · application application-a');
   });
 
@@ -99,7 +99,7 @@ describe('application automation mode preference', () => {
     expect(bodies).toHaveLength(2);
     expect(bodies[0]).toEqual(bodies[1]);
     expect(bodies[0]).toEqual({mode: 'REVIEW_BEFORE_SUBMIT', expected_revision: 0, request_id: 'request-id-1'});
-    expect(getByRole(region, 'status').textContent).toContain('Preference saved');
+    expect(getByRole(region, 'status').textContent).toBe('Preference saved.');
   });
 
   it('aborts old profile writes and prevents stale completion from issuing a readback', async () => {
@@ -112,16 +112,16 @@ describe('application automation mode preference', () => {
       return Promise.resolve(projection(profile, 'application-a'));
     });
     await render('profile-a', 'application-a', request);
-    let region = getByRole(container, 'region', {name: 'Application automation mode'});
+    let region = getByRole(container, 'region', {name: 'Application automation preference'});
     await act(async () => fireEvent.change(getByLabelText(region, 'Preferred application mode'), {target: {value: 'ASSISTED'}}));
     await click(getByRole(region, 'button', {name: 'Save preference'}));
     expect(signal?.aborted).toBe(false);
     await render('other', 'application-a', request);
     expect(signal?.aborted).toBe(true);
     await act(async () => resolveWrite({...projection('profile-a', 'application-a', 'ASSISTED', 1), replayed: false}));
-    region = getByRole(container, 'region', {name: 'Application automation mode'});
+    region = getByRole(container, 'region', {name: 'Application automation preference'});
     expect(region.textContent).toContain('Profile other · application application-a');
-    expect(queryByText(region, 'Preference saved. This does not enable or submit applications.')).toBeNull();
+    expect(queryByText(region, 'Preference saved.')).toBeNull();
     expect(request.mock.calls.filter(([path, init]) => path.startsWith('/profiles/profile-a/') && !init?.method))
       .toHaveLength(1);
     expect(request.mock.calls.filter(([path, init]) => path.startsWith('/profiles/other/') && !init?.method))
