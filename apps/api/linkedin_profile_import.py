@@ -21,6 +21,9 @@ class LinkedInClaimReviewInput(BaseModel):
     decision: Literal["APPROVE", "REJECT", "EDIT"]
     expected_text_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     edited_text: str | None = Field(default=None, min_length=1, max_length=4000)
+    confirm_retry: bool = False
+    decision_token: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    expected_current_profile_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 def _invoke(operation, *args, **kwargs):
@@ -76,6 +79,9 @@ def create_linkedin_profile_import_router(store, output_dir) -> APIRouter:
         return _invoke(review_linkedin_claim, store, profile_id, import_id, claim_id,
                        decision=value.decision,
                        expected_sha256=value.expected_text_sha256,
-                       edited_text=value.edited_text)
+                       edited_text=value.edited_text,
+                       confirm_retry=value.confirm_retry,
+                       retry_decision_token=value.decision_token,
+                       expected_current_profile_version=value.expected_current_profile_version)
 
     return router

@@ -253,6 +253,17 @@ class LinkedInExportStagingTests(unittest.TestCase):
         readback = read_linkedin_import(self.store, self.output, "linkedin-owner", imported["import"]["id"])
         self.assertEqual(readback["claims"][0]["state"], "APPROVED")
         self.assertEqual(readback["claims"][0]["fact_id"], result["fact_id"])
+        later_edit = self.store.profile("linkedin-owner")
+        later_edit["facts"][0]["text"] = "Python and automated testing"
+        self.store.save_profile(later_edit, expected_version=later_edit["version"],
+                                require_expected_version=True)
+        historical_receipt = review_linkedin_claim(
+            self.store, "linkedin-owner", imported["import"]["id"], claim["id"],
+            decision="APPROVE", expected_sha256=edited["text_sha256"])
+        self.assertEqual(historical_receipt, result)
+        self.assertEqual(read_linkedin_import(
+            self.store, self.output, "linkedin-owner", imported["import"]["id"])["claims"][0]["state"],
+            "APPROVED")
 
     def test_reject_does_not_create_fact_and_stale_or_duplicate_reviews_fail_closed(self):
         imported = import_linkedin_export(self.store, self.output, "linkedin-owner", "profile.zip", self.raw)
@@ -370,6 +381,7 @@ class LinkedInExportStagingTests(unittest.TestCase):
     def test_retry_after_fact_write_before_receipt_proves_exact_history_without_duplicate(self):
         imported = import_linkedin_export(self.store, self.output, "linkedin-owner", "profile.zip", self.raw)
         claim = imported["claims"][0]
+        base_version = self.store.profile("linkedin-owner")["version"]
         from services.career_profile import linkedin_export as module
         original_save = module._append_approved_fact
 
@@ -384,13 +396,217 @@ class LinkedInExportStagingTests(unittest.TestCase):
         self.assertEqual(len(self.store.profile("linkedin-owner")["facts"]), 1)
         pending = read_linkedin_import(self.store, self.output, "linkedin-owner", imported["import"]["id"])
         self.assertEqual(pending["claims"][0]["state"], "APPROVING")
-        result = review_linkedin_claim(self.store, "linkedin-owner", imported["import"]["id"], claim["id"],
-            decision="APPROVE", expected_sha256=pending["claims"][0]["text_sha256"])
+        approving = pending["claims"][0]
+        self.assertEqual(approving["expected_profile_version"], base_version)
+        changed_profile = self.store.profile("linkedin-owner")
+        changed_profile["facts"][0]["text"] = "Python, edited after approval write"
+        current_version = self.store.save_profile(
+            changed_profile, expected_version=changed_profile["version"],
+            require_expected_version=True)
+        current_profile = self.store.profile("linkedin-owner")
+        before_wrong_token = (
+            list_linkedin_imports(self.store, "linkedin-owner"),
+            read_linkedin_import(self.store, self.output, "linkedin-owner", imported["import"]["id"]),
+            current_profile,
+        )
+        with self.assertRaises(LinkedInExportError) as error:
+            review_linkedin_claim(
+                self.store, "linkedin-owner", imported["import"]["id"], claim["id"],
+                decision="APPROVE", expected_sha256=approving["text_sha256"], confirm_retry=True,
+                retry_decision_token="0" * 64,
+                expected_current_profile_version=current_version)
+        self.assertEqual(error.exception.code, "APPROVAL_INTENT_CONFLICT")
+        self.assertEqual((
+            list_linkedin_imports(self.store, "linkedin-owner"),
+            read_linkedin_import(self.store, self.output, "linkedin-owner", imported["import"]["id"]),
+            self.store.profile("linkedin-owner"),
+        ), before_wrong_token)
+
+        owner_before_foreign = (
+            list_linkedin_imports(self.store, "linkedin-owner"),
+            read_linkedin_import(self.store, self.output, "linkedin-owner", imported["import"]["id"]),
+            self.store.profile("linkedin-owner"),
+        )
+        foreign_before = self.store.profile("linkedin-other")
+        with self.assertRaises(LinkedInExportError) as error:
+            review_linkedin_claim(
+                self.store, "linkedin-other", imported["import"]["id"], claim["id"],
+                decision="APPROVE", expected_sha256=approving["text_sha256"], confirm_retry=True,
+                retry_decision_token=approving["decision_token"],
+                expected_current_profile_version=foreign_before["version"])
+        self.assertEqual(error.exception.code, "CLAIM_NOT_FOUND")
+        self.assertEqual(self.store.profile("linkedin-other"), foreign_before)
+        self.assertEqual(list_linkedin_imports(self.store, "linkedin-other"), [])
+        self.assertEqual((
+            list_linkedin_imports(self.store, "linkedin-owner"),
+            read_linkedin_import(self.store, self.output, "linkedin-owner", imported["import"]["id"]),
+            self.store.profile("linkedin-owner"),
+        ), owner_before_foreign)
+
+        self.store.engine.dispose()
+        self.store = Store(f"sqlite:///{self.database_path.as_posix()}")
+        self.store.migrate()
+        reopened = read_linkedin_import(self.store, self.output, "linkedin-owner", imported["import"]["id"])
+        self.assertEqual(reopened["claims"][0]["state"], "APPROVING")
+        self.assertEqual(reopened["claims"][0]["expected_profile_version"], base_version)
+        self.assertEqual(self.store.profile("linkedin-owner")["version"], current_version)
+
+        result = review_linkedin_claim(
+            self.store, "linkedin-owner", imported["import"]["id"], claim["id"],
+            decision="APPROVE", expected_sha256=reopened["claims"][0]["text_sha256"],
+            confirm_retry=True, retry_decision_token=approving["decision_token"],
+            expected_current_profile_version=current_version)
         self.assertEqual(result["state"], "APPROVED")
         self.assertEqual(len(self.store.profile("linkedin-owner")["facts"]), 1)
+        current_fact = self.store.profile("linkedin-owner")["facts"][0]
+        self.assertEqual(current_fact["fact_id"], approving["fact_id"])
+        self.assertEqual(current_fact["text"], "Python, edited after approval write")
+        receipt = read_linkedin_import(self.store, self.output, "linkedin-owner", imported["import"]["id"])
+        self.assertEqual(receipt["claims"][0]["state"], "APPROVED")
+        self.assertEqual(receipt["claims"][0]["decision_token"], approving["decision_token"])
+        self.assertEqual(receipt["claims"][0]["expected_profile_version"], base_version)
         repeated = review_linkedin_claim(self.store, "linkedin-owner", imported["import"]["id"], claim["id"],
-            decision="APPROVE", expected_sha256=pending["claims"][0]["text_sha256"])
+            decision="APPROVE", expected_sha256=receipt["claims"][0]["text_sha256"])
         self.assertEqual(repeated, result)
+
+    def test_retry_fields_on_pending_claim_refuse_without_any_write(self):
+        imported = import_linkedin_export(self.store, self.output, "linkedin-owner", "profile.zip", self.raw)
+        claim = imported["claims"][0]
+
+        def snapshot():
+            return (
+                list_linkedin_imports(self.store, "linkedin-owner"),
+                read_linkedin_import(self.store, self.output, "linkedin-owner", imported["import"]["id"]),
+                self.store.profile("linkedin-owner"),
+            )
+
+        before = snapshot()
+        with self.assertRaises(LinkedInExportError) as error:
+            review_linkedin_claim(
+                self.store, "linkedin-owner", imported["import"]["id"], claim["id"],
+                decision="APPROVE", expected_sha256=claim["text_sha256"], confirm_retry=True,
+                retry_decision_token="0" * 64,
+                expected_current_profile_version=self.store.profile("linkedin-owner")["version"])
+        self.assertEqual(error.exception.code, "APPROVAL_RETRY_STATE_INVALID")
+        after = snapshot()
+        self.assertEqual(after, before)
+        unchanged_claim = after[1]["claims"][0]
+        self.assertEqual(unchanged_claim["state"], "PENDING")
+        self.assertIsNone(unchanged_claim["decision_token"])
+        self.assertIsNone(unchanged_claim["expected_profile_version"])
+        self.assertIsNone(unchanged_claim["reviewed_at"])
+        self.assertEqual(after[2]["facts"], [])
+
+    def test_explicit_retry_rebinds_only_current_confirmed_version_and_fences_conflicts(self):
+        imported = import_linkedin_export(self.store, self.output, "linkedin-owner", "profile.zip", self.raw)
+        claim = imported["claims"][0]
+        started = threading.Event()
+        release = threading.Event()
+        outcome = {}
+        from services.career_profile import linkedin_export as module
+        original_save = module._append_approved_fact
+
+        def pause_before_fact_write(store, profile, fact):
+            started.set()
+            if not release.wait(5):
+                raise RuntimeError("synthetic approval pause expired")
+            original_save(store, profile, fact)
+
+        def approve():
+            try:
+                outcome["value"] = review_linkedin_claim(
+                    self.store, "linkedin-owner", imported["import"]["id"], claim["id"],
+                    decision="APPROVE", expected_sha256=claim["text_sha256"])
+            except Exception as error:  # Assert the worker result on the test thread.
+                outcome["error"] = error
+
+        with patch("services.career_profile.linkedin_export._append_approved_fact", pause_before_fact_write):
+            worker = threading.Thread(target=approve, name="stale-linkedin-approval")
+            worker.start()
+            self.assertTrue(started.wait(5))
+            approving = read_linkedin_import(
+                self.store, self.output, "linkedin-owner", imported["import"]["id"])["claims"][0]
+            old_version = approving["expected_profile_version"]
+            self.assertEqual(approving["state"], "APPROVING")
+
+            changed = self.store.profile("linkedin-owner")
+            changed["name"] = "Synthetic Owner Updated"
+            current_version = self.store.save_profile(
+                changed, expected_version=old_version, require_expected_version=True)
+            release.set()
+            worker.join(10)
+
+        self.assertFalse(worker.is_alive())
+        self.assertNotIn("value", outcome)
+        self.assertIsInstance(outcome.get("error"), LinkedInExportError)
+        self.assertEqual(outcome["error"].code, "PROFILE_VERSION_CHANGED")
+        self.assertEqual(self.store.profile("linkedin-owner")["facts"], [])
+
+        unchanged_read = read_linkedin_import(
+            self.store, self.output, "linkedin-owner", imported["import"]["id"])["claims"][0]
+        self.assertEqual(unchanged_read["state"], "APPROVING")
+        self.assertEqual(unchanged_read["expected_profile_version"], old_version)
+        with self.assertRaises(LinkedInExportError) as error:
+            review_linkedin_claim(
+                self.store, "linkedin-owner", imported["import"]["id"], claim["id"],
+                decision="APPROVE", expected_sha256=claim["text_sha256"], confirm_retry=True,
+                retry_decision_token=unchanged_read["decision_token"],
+                expected_current_profile_version=old_version)
+        self.assertEqual(error.exception.code, "PROFILE_VERSION_CHANGED")
+        self.assertEqual(read_linkedin_import(
+            self.store, self.output, "linkedin-owner", imported["import"]["id"])["claims"][0]
+            ["expected_profile_version"], old_version)
+
+        result = review_linkedin_claim(
+            self.store, "linkedin-owner", imported["import"]["id"], claim["id"],
+            decision="APPROVE", expected_sha256=claim["text_sha256"], confirm_retry=True,
+            retry_decision_token=unchanged_read["decision_token"],
+            expected_current_profile_version=current_version)
+        profile = self.store.profile("linkedin-owner")
+        self.assertEqual(result["state"], "APPROVED")
+        self.assertEqual(len(profile["facts"]), 1)
+        fact = profile["facts"][0]
+        self.assertEqual(fact["fact_id"], unchanged_read["fact_id"])
+        self.assertEqual(fact["text"], "Python")
+        self.assertTrue(fact["verified"] and fact["user_approved"])
+        receipt = read_linkedin_import(
+            self.store, self.output, "linkedin-owner", imported["import"]["id"])["claims"][0]
+        self.assertEqual(receipt["state"], "APPROVED")
+        self.assertEqual(receipt["decision_token"], unchanged_read["decision_token"])
+        self.assertEqual(receipt["expected_profile_version"], current_version)
+
+        conflicted = import_linkedin_export(
+            self.store, self.output, "linkedin-owner", "conflict.zip",
+            export_zip({"Skills.csv": "Name\nRust\n"}))
+        conflicted_claim = conflicted["claims"][0]
+        with patch("services.career_profile.linkedin_export._append_approved_fact",
+                   side_effect=RuntimeError("synthetic crash before fact write")):
+            with self.assertRaisesRegex(RuntimeError, "before fact write"):
+                review_linkedin_claim(
+                    self.store, "linkedin-owner", conflicted["import"]["id"],
+                    conflicted_claim["id"], decision="APPROVE",
+                    expected_sha256=conflicted_claim["text_sha256"])
+        pending = read_linkedin_import(
+            self.store, self.output, "linkedin-owner", conflicted["import"]["id"])["claims"][0]
+        profile = self.store.profile("linkedin-owner")
+        profile["facts"].append({
+            "id": pending["fact_id"], "fact_id": pending["fact_id"], "kind": "skill",
+            "text": "Different content using this identity", "source": "synthetic conflict",
+            "verified": True, "user_approved": True, "confidence": 100,
+        })
+        conflict_version = self.store.save_profile(
+            profile, expected_version=profile["version"], require_expected_version=True)
+        with self.assertRaises(LinkedInExportError) as error:
+            review_linkedin_claim(
+                self.store, "linkedin-owner", conflicted["import"]["id"], conflicted_claim["id"],
+                decision="APPROVE", expected_sha256=pending["text_sha256"], confirm_retry=True,
+                retry_decision_token=pending["decision_token"],
+                expected_current_profile_version=conflict_version)
+        self.assertEqual(error.exception.code, "FACT_IDENTITY_CONFLICT")
+        final_pending = read_linkedin_import(
+            self.store, self.output, "linkedin-owner", conflicted["import"]["id"])["claims"][0]
+        self.assertEqual(final_pending["state"], "APPROVING")
+        self.assertEqual(final_pending["expected_profile_version"], pending["expected_profile_version"])
 
     def test_readback_detects_modified_private_original_bytes(self):
         imported = import_linkedin_export(self.store, self.output, "linkedin-owner", "profile.zip", self.raw)

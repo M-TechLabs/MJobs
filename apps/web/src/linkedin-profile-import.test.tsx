@@ -97,6 +97,50 @@ describe('LinkedIn profile export review', () => {
     expect(container.textContent).toContain('Approved and linked to a career fact.');
   });
 
+  it('requires an explicit retry confirmation bound to the displayed current profile version', async () => {
+    const approvingClaim = {
+      ...pendingClaim, state: 'APPROVING' as const, reviewed_text: 'Python',
+      decision_token: 'd'.repeat(64), expected_profile_version: 'e'.repeat(64),
+      fact_id: 'fact-one',
+    };
+    let approved = false;
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path === '/profiles/owner/linkedin-exports') {
+        return { profile_id: 'owner', imports: [importRow] } as never;
+      }
+      if (path === '/profiles/owner/linkedin-exports/import-owner') {
+        return { ...importRow, claims: [{ ...approvingClaim, state: approved ? 'APPROVED' : 'APPROVING' }] } as never;
+      }
+      if (path === '/profiles/owner') return { id: 'owner', version: 'f'.repeat(64) } as never;
+      if (path.endsWith('/review')) {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          decision: 'APPROVE', expected_text_sha256: 'b'.repeat(64), edited_text: 'Python',
+          confirm_retry: true, decision_token: 'd'.repeat(64),
+          expected_current_profile_version: 'f'.repeat(64),
+        });
+        approved = true;
+        return { claim_id: approvingClaim.id, state: 'APPROVED', fact_id: 'fact-one' } as never;
+      }
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+    await act(async () => { root.render(<LinkedInProfileImport profileId="owner" saved />); });
+    const openReview = [...container.querySelectorAll('button')].find(button => button.textContent === 'Review claims')!;
+    await act(async () => { openReview.click(); });
+    expect(container.querySelector('[data-claim-state="APPROVING"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Confirm approval retry"]')).toBeNull();
+
+    const checkVersion = [...container.querySelectorAll('button')]
+      .find(button => button.textContent === 'Check current profile version')!;
+    await act(async () => { checkVersion.click(); });
+    expect(container.textContent).toContain(`Current profile version ${'f'.repeat(64)} loaded`);
+    const confirm = [...container.querySelectorAll('button')]
+      .find(button => button.textContent === 'Confirm retry on this version')!;
+    await act(async () => { confirm.click(); });
+    expect(container.querySelector('[data-claim-state="APPROVED"]')).not.toBeNull();
+    expect(container.textContent).toContain('Approved and linked to a career fact.');
+    expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+
   it('does not show claim review for an unsaved profile', async () => {
     await act(async () => { root.render(<LinkedInProfileImport profileId="owner" saved={false} />); });
     expect(container.textContent).toContain('Save this career profile before importing');

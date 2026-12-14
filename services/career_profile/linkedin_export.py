@@ -354,13 +354,42 @@ def list_linkedin_imports(store, profile_id: str) -> list[dict]:
                 for record in imports]
 
 
-def _saved_fact_matches(connection, profile_id: str, fact_id: str, text: str,
-                        source: str, kind: str) -> bool:
+def _expected_approved_fact_version(store, connection, profile_id: str,
+                                   base_version: str, fact: dict) -> str | None:
+    """Recreate the immutable profile version produced by this exact fact write."""
+    exists = connection.execute(select(m.profile_versions.c.id).where(
+        m.profile_versions.c.profile_id == profile_id,
+        m.profile_versions.c.version == base_version)).first()
+    if exists is None:
+        return None
+    profile = store.profile(profile_id, version=base_version, connection=connection)
+    if any(row.get("fact_id", row.get("id")) == fact["id"] for row in profile.get("facts", [])):
+        return None
+    profile["facts"] = [*profile.get("facts", []), fact]
+    return identity(profile)
+
+
+def _saved_fact_status(connection, profile_id: str, fact_id: str, text: str,
+                       source: str, kind: str, expected_fact_version: str | None) -> str:
     rows = connection.execute(select(m.facts).where(
         m.facts.c.profile_id == profile_id, m.facts.c.fact_id == fact_id)).mappings().all()
-    return any(row["text"] == text and row["source"] == source and row["kind"] == kind
-               and row["verified"] is True and row["user_approved"] is True
-               for row in rows)
+    if not rows:
+        return "MISSING"
+    if expected_fact_version is not None and any(row["version"] == expected_fact_version
+           and row["text"] == text and row["source"] == source and row["kind"] == kind
+           and row["verified"] is True and row["user_approved"] is True for row in rows):
+        return "EXACT"
+    return "CONFLICT"
+
+
+def _saved_fact_has_exact_history(connection, profile_id: str, fact_id: str, text: str,
+                                  source: str, kind: str) -> bool:
+    """An approved receipt remains valid when a later profile version edits its fact."""
+    return connection.execute(select(m.facts.c.id).where(
+        m.facts.c.profile_id == profile_id, m.facts.c.fact_id == fact_id,
+        m.facts.c.text == text, m.facts.c.source == source, m.facts.c.kind == kind,
+        m.facts.c.verified.is_(True), m.facts.c.user_approved.is_(True),
+    ).limit(1)).first() is not None
 
 
 def _finish_approval(store, import_id: str, claim_id: str, decision_token: str,
@@ -397,11 +426,97 @@ def _append_approved_fact(store, profile: dict, fact: dict) -> None:
         raise LinkedInExportError("PROFILE_VERSION_CHANGED", 409) from None
 
 
+def _confirm_approval_retry(store, profile_id: str, import_id: str, claim_id: str,
+                            claim: dict, fact_id: str, source_text: str, source: str,
+                            expected_sha256: str, decision_token: str,
+                            expected_current_profile_version: str) -> dict:
+    """Rebind only a user-confirmed stale intent while the current profile is locked."""
+    prior_version = claim["expected_profile_version"]
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        version = connection.execute(select(m.profiles.c.version).where(
+            m.profiles.c.id == profile_id).with_for_update()).scalar_one_or_none()
+        if version is None:
+            raise LinkedInExportError("PROFILE_NOT_FOUND", 404)
+        if version != expected_current_profile_version:
+            raise LinkedInExportError("PROFILE_VERSION_CHANGED", 409)
+
+        current = connection.execute(select(
+            m.linkedin_profile_import_claims,
+            m.linkedin_profile_imports.c.profile_id,
+        ).join(m.linkedin_profile_imports,
+            m.linkedin_profile_imports.c.id == m.linkedin_profile_import_claims.c.import_id
+        ).where(
+            m.linkedin_profile_imports.c.profile_id == profile_id,
+            m.linkedin_profile_imports.c.id == import_id,
+            m.linkedin_profile_import_claims.c.id == claim_id,
+        )).mappings().one_or_none()
+        if current is None:
+            raise LinkedInExportError("CLAIM_NOT_FOUND", 404)
+        current_text = current["reviewed_text"] or current["original_text"]
+        if (current["state"] != "APPROVING"
+                or current["decision_token"] != decision_token
+                or current["fact_id"] != fact_id
+                or current["original_text"] != claim["original_text"]
+                or current["reviewed_text"] != claim["reviewed_text"]
+                or current["expected_profile_version"] not in {prior_version, version}
+                or current_text != source_text
+                or sha256(current_text.encode("utf-8")).hexdigest() != expected_sha256):
+            raise LinkedInExportError("APPROVAL_INTENT_CONFLICT", 409)
+
+        expected_fact_version = _expected_approved_fact_version(
+            store, connection, profile_id, current["expected_profile_version"],
+            {"id": fact_id, "kind": claim["kind"], "text": source_text,
+             "source": source, "verified": True, "user_approved": True, "confidence": 100},
+        )
+        fact_status = _saved_fact_status(
+            connection, profile_id, fact_id, source_text, source, claim["kind"],
+            expected_fact_version,
+        )
+        if fact_status == "CONFLICT":
+            raise LinkedInExportError("FACT_IDENTITY_CONFLICT", 409)
+        if fact_status == "EXACT":
+            return {
+                "state": "SAVED",
+                "expected_profile_version": current["expected_profile_version"],
+            }
+
+        profile = store.profile(profile_id, connection=connection)
+        if len(profile.get("facts", [])) >= 200 and not any(
+                row.get("fact_id") == fact_id for row in profile.get("facts", [])):
+            raise LinkedInExportError("PROFILE_FACT_LIMIT", 409)
+
+        if current["expected_profile_version"] != version:
+            rebound = connection.execute(update(m.linkedin_profile_import_claims).where(
+                m.linkedin_profile_import_claims.c.id == claim_id,
+                m.linkedin_profile_import_claims.c.import_id == import_id,
+                m.linkedin_profile_import_claims.c.state == "APPROVING",
+                m.linkedin_profile_import_claims.c.original_text == claim["original_text"],
+                m.linkedin_profile_import_claims.c.reviewed_text == source_text,
+                m.linkedin_profile_import_claims.c.fact_id == fact_id,
+                m.linkedin_profile_import_claims.c.decision_token == decision_token,
+                m.linkedin_profile_import_claims.c.expected_profile_version == prior_version,
+            ).values(expected_profile_version=version))
+            if rebound.rowcount != 1:
+                raise LinkedInExportError("APPROVAL_RETRY_CONFLICT", 409)
+
+    return {"state": "RETRY", "expected_profile_version": version}
+
+
 def review_linkedin_claim(store, profile_id: str, import_id: str, claim_id: str, *,
-                          decision: str, expected_sha256: str, edited_text: str | None = None) -> dict:
+                          decision: str, expected_sha256: str, edited_text: str | None = None,
+                          confirm_retry: bool = False,
+                          retry_decision_token: str | None = None,
+                          expected_current_profile_version: str | None = None) -> dict:
     if decision not in {"APPROVE", "REJECT", "EDIT"} or (edited_text is not None and
             (not isinstance(edited_text, str) or not edited_text.strip() or len(edited_text) > MAX_FIELD_CHARS)):
         raise LinkedInExportError("INVALID_REVIEW")
+    retry_fields_present = (confirm_retry or retry_decision_token is not None
+                            or expected_current_profile_version is not None)
+    if retry_fields_present and (decision != "APPROVE" or confirm_retry is not True
+            or not retry_decision_token or not expected_current_profile_version):
+        raise LinkedInExportError("APPROVAL_RETRY_CONFIRMATION_INVALID")
     with store.engine.connect() as connection:
         claim = connection.execute(select(m.linkedin_profile_import_claims,
             m.linkedin_profile_imports.c.profile_id, m.linkedin_profile_imports.c.sha256.label("import_sha256"),
@@ -415,6 +530,8 @@ def review_linkedin_claim(store, profile_id: str, import_id: str, claim_id: str,
     current_text = claim["reviewed_text"] or claim["original_text"]
     if expected_sha256 != sha256(current_text.encode("utf-8")).hexdigest():
         raise LinkedInExportError("CLAIM_CONTENT_CHANGED", 409)
+    if retry_fields_present and claim["state"] != "APPROVING":
+        raise LinkedInExportError("APPROVAL_RETRY_STATE_INVALID", 409)
     if decision == "EDIT":
         if claim["state"] != "PENDING":
             raise LinkedInExportError("CLAIM_ALREADY_REVIEWED", 409)
@@ -457,7 +574,8 @@ def review_linkedin_claim(store, profile_id: str, import_id: str, claim_id: str,
         if claim["fact_id"] != fact_id:
             raise LinkedInExportError("FACT_IDENTITY_CONFLICT", 409)
         with store.engine.connect() as connection:
-            if not _saved_fact_matches(connection, profile_id, fact_id, source_text, source, claim["kind"]):
+            if not _saved_fact_has_exact_history(connection, profile_id, fact_id, source_text,
+                                                 source, claim["kind"]):
                 raise LinkedInExportError("APPROVAL_RECEIPT_INVALID", 409)
         return {"claim_id": claim_id, "state": "APPROVED", "fact_id": fact_id}
 
@@ -495,14 +613,34 @@ def review_linkedin_claim(store, profile_id: str, import_id: str, claim_id: str,
         decision_token = claim["decision_token"]
         if not decision_token or not claim["expected_profile_version"]:
             raise LinkedInExportError("APPROVAL_INTENT_INVALID", 409)
+        if retry_fields_present:
+            if decision_token != retry_decision_token:
+                raise LinkedInExportError("APPROVAL_INTENT_CONFLICT", 409)
+            retry = _confirm_approval_retry(
+                store, profile_id, import_id, claim_id, claim, fact_id,
+                source_text, source, expected_sha256, decision_token,
+                expected_current_profile_version,
+            )
+            if retry["state"] == "SAVED":
+                return _finish_approval(
+                    store, import_id, claim_id, decision_token,
+                    retry["expected_profile_version"], fact_id,
+                )
+            claim = dict(claim, expected_profile_version=retry["expected_profile_version"])
     else:
         raise LinkedInExportError("CLAIM_STATE_INVALID", 409)
 
     # First prove a prior attempt committed the exact approved fact. This is
     # read-only recovery after a crash between profile save and receipt write.
     with store.engine.connect() as connection:
-        saved = _saved_fact_matches(connection, profile_id, fact_id, source_text, source, claim["kind"])
-    if saved:
+        expected_fact_version = _expected_approved_fact_version(
+            store, connection, profile_id, claim["expected_profile_version"], fact,
+        )
+        saved = _saved_fact_status(connection, profile_id, fact_id, source_text, source,
+                                   claim["kind"], expected_fact_version)
+    if saved == "CONFLICT":
+        raise LinkedInExportError("FACT_IDENTITY_CONFLICT", 409)
+    if saved == "EXACT":
         return _finish_approval(store, import_id, claim_id, decision_token,
                                 claim["expected_profile_version"], fact_id)
 
@@ -516,14 +654,26 @@ def review_linkedin_claim(store, profile_id: str, import_id: str, claim_id: str,
         if error.code != "PROFILE_VERSION_CHANGED":
             raise
         with store.engine.connect() as connection:
-            saved = _saved_fact_matches(connection, profile_id, fact_id, source_text, source, claim["kind"])
-        if saved:
+            expected_fact_version = _expected_approved_fact_version(
+                store, connection, profile_id, expected_version, fact,
+            )
+            saved = _saved_fact_status(connection, profile_id, fact_id, source_text, source,
+                                       claim["kind"], expected_fact_version)
+        if saved == "CONFLICT":
+            raise LinkedInExportError("FACT_IDENTITY_CONFLICT", 409) from None
+        if saved == "EXACT":
             return _finish_approval(store, import_id, claim_id, decision_token,
                                     expected_version, fact_id)
         raise
     with store.engine.connect() as connection:
-        committed = _saved_fact_matches(connection, profile_id, fact_id, source_text, source, claim["kind"])
-    if not committed:
+        expected_fact_version = _expected_approved_fact_version(
+            store, connection, profile_id, expected_version, fact,
+        )
+        committed = _saved_fact_status(connection, profile_id, fact_id, source_text, source,
+                                       claim["kind"], expected_fact_version)
+    if committed == "CONFLICT":
+        raise LinkedInExportError("FACT_IDENTITY_CONFLICT", 409)
+    if committed != "EXACT":
         raise LinkedInExportError("APPROVED_FACT_NOT_CONFIRMED", 409)
     return _finish_approval(store, import_id, claim_id, decision_token,
                             expected_version, fact_id)

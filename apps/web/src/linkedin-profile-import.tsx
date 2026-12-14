@@ -21,6 +21,8 @@ type Claim = {
   state: 'PENDING' | 'APPROVING' | 'APPROVED' | 'REJECTED';
   text_sha256: string;
   fact_id: string | null;
+  decision_token?: string | null;
+  expected_profile_version?: string | null;
 };
 type ImportDetail = ImportRow & { claims: Claim[] };
 
@@ -36,6 +38,7 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
   const [imports, setImports] = useState<ImportRow[]>([]);
   const [detail, setDetail] = useState<ImportDetail | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [retryVersions, setRetryVersions] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
@@ -58,6 +61,7 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
     if (input.current) input.current.value = '';
     setDetail(null);
     setDrafts({});
+    setRetryVersions({});
     setError('');
     setNotice('');
     if (!saved) {
@@ -92,6 +96,7 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
     setLoading(true);
     setDetail(null);
     setDrafts({});
+    setRetryVersions({});
     setError('');
     try {
       const result = await api<ImportDetail>(`${profilePath(profileId)}/${encodeURIComponent(importId)}`);
@@ -144,13 +149,42 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
     }
   }
 
-  async function review(claim: Claim, decision: 'EDIT' | 'APPROVE' | 'REJECT') {
+  async function prepareApprovalRetry(claim: Claim) {
+    if (!detail || detail.profile_id !== profileId || claim.state !== 'APPROVING'
+        || !claim.decision_token) return;
+    const request = ++sequence.current;
+    setWorking(true);
+    setError('');
+    setNotice('');
+    try {
+      const current = await api<{ id: string; version: string }>(
+        `/profiles/${encodeURIComponent(profileId)}`,
+      );
+      if (request !== sequence.current || activeProfile.current !== profileId) return;
+      if (current.id !== profileId || !current.version) {
+        throw new Error('Current profile readback did not match this profile.');
+      }
+      setRetryVersions(values => ({ ...values, [claim.id]: current.version }));
+      setNotice(`Current profile version ${current.version} loaded. Confirm below to retry this unchanged claim.`);
+    } catch (failure) {
+      if (request === sequence.current) setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      if (request === sequence.current) setWorking(false);
+    }
+  }
+
+  async function review(claim: Claim, decision: 'EDIT' | 'APPROVE' | 'REJECT',
+                        retryCurrentProfileVersion?: string) {
     if (!detail || detail.profile_id !== profileId ||
         (claim.state !== 'PENDING' && claim.state !== 'APPROVING') ||
         (claim.state === 'APPROVING' && decision !== 'APPROVE')) return;
     const text = drafts[claim.id] ?? claim.reviewed_text ?? claim.original_text;
     if (decision !== 'REJECT' && !text.trim()) {
       setError('A claim cannot be empty. Restore or edit its text before saving.');
+      return;
+    }
+    if (retryCurrentProfileVersion && !claim.decision_token) {
+      setError('The saved approval token is missing. Reload the claim before retrying.');
       return;
     }
     const request = ++sequence.current;
@@ -163,6 +197,11 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
           decision,
           expected_text_sha256: claim.text_sha256,
           ...(decision === 'REJECT' ? {} : { edited_text: text }),
+          ...(retryCurrentProfileVersion ? {
+            confirm_retry: true,
+            decision_token: claim.decision_token,
+            expected_current_profile_version: retryCurrentProfileVersion,
+          } : {}),
         }),
       });
       if (request !== sequence.current || activeProfile.current !== profileId) return;
@@ -173,6 +212,7 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
       }
       setDetail(result);
       setDrafts(Object.fromEntries(result.claims.map(row => [row.id, row.reviewed_text ?? row.original_text])));
+      setRetryVersions({});
       setNotice(decision === 'EDIT' ? 'Edit saved. This claim is still pending approval.' :
         decision === 'APPROVE' ? 'Claim approved and saved to the career profile.' : 'Claim rejected and retained in import history.');
     } catch (failure) {
@@ -215,14 +255,23 @@ export function LinkedInProfileImport({ profileId, saved, busy = false }: {
               onChange={event => setDrafts(current => ({ ...current, [claim.id]: event.target.value }))} />
           </label>
           <small>{claim.state === 'APPROVING'
-            ? 'Approval is saved as an intent. Resume the same approval to finish its CareerFact write.'
+            ? 'Approval is saved as an intent. Finish it normally if the saved profile version is current, or check the current version and explicitly confirm a retry.'
             : 'Unverified claim. Saving an edit keeps it pending; approval is a separate action.'}</small>
           <div className="actions">
             {claim.state === 'PENDING' && <button type="button" disabled={working || busy} onClick={() => void review(claim, 'EDIT')}>Save edit</button>}
             <button type="button" className="primary" disabled={working || busy}
               onClick={() => void review(claim, 'APPROVE')}>{claim.state === 'APPROVING' ? 'Finish approval' : 'Approve claim'}</button>
+            {claim.state === 'APPROVING' && <button type="button" disabled={working || busy || !claim.decision_token}
+              onClick={() => void prepareApprovalRetry(claim)}>Check current profile version</button>}
             {claim.state === 'PENDING' && <button type="button" className="quiet" disabled={working || busy} onClick={() => void review(claim, 'REJECT')}>Reject claim</button>}
           </div>
+          {claim.state === 'APPROVING' && retryVersions[claim.id] && <div className="actions" aria-label="Confirm approval retry">
+            <p>This retry preserves the reviewed claim and its saved approval. Current profile version: <code>{retryVersions[claim.id]}</code>.</p>
+            <button type="button" className="primary" disabled={working || busy}
+              onClick={() => void review(claim, 'APPROVE', retryVersions[claim.id])}>Confirm retry on this version</button>
+            <button type="button" className="quiet" disabled={working || busy}
+              onClick={() => setRetryVersions(values => { const next = { ...values }; delete next[claim.id]; return next; })}>Cancel retry</button>
+          </div>}
         </> : <p role="status">{claim.state === 'APPROVED' ? 'Approved and linked to a career fact.' : 'Rejected; original claim retained.'}</p>}
       </article>)}
       {detail.claims.length === 0 && <p>No supported claims were extracted.</p>}
