@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Mapping
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
@@ -63,6 +64,165 @@ _QUESTION_ALIASES = {
 
 def _receipt_id(application_id: str, attempt_id: str) -> str:
     return identity("application-form-classification-receipt-v1", application_id, attempt_id)
+
+
+def has_current_mock_pass(connection, application: dict, route: dict,
+                          attempt_id: object) -> bool:
+    """Validate the exact current ordinary-mock classification before admission.
+
+    This intentionally does not interpret native ATS review receipts. Those
+    use a separate adapter contract and are checked by their existing gate.
+    """
+    if (not isinstance(application, Mapping) or not isinstance(route, Mapping)
+            or application.get("target") != "MOCK"
+            or route.get("provider") != "mock-ats"
+            or not isinstance(attempt_id, str) or not attempt_id
+            or application.get("route_id") != route.get("id")
+            or application.get("job_id") != route.get("job_id")):
+        return False
+
+    # The caller has just validated the exact active attempt and immutable
+    # STARTED snapshot through _route_limit_history in this same transaction.
+    from services.applications.attempt_history import STARTED, _event_id, input_fingerprint
+    started = connection.execute(select(
+        m.audit.c.payload,
+    ).where(
+        m.audit.c.id == _event_id(STARTED, attempt_id),
+        m.audit.c.entity_id == application["id"],
+        m.audit.c.action == STARTED,
+    )).mappings().one_or_none()
+    start_payload = started.get("payload") if started else None
+    snapshot = start_payload.get("snapshot") if isinstance(start_payload, dict) else None
+    try:
+        fingerprint_matches = (
+            isinstance(snapshot, dict)
+            and input_fingerprint(snapshot) == start_payload.get("input_fingerprint")
+        )
+    except (KeyError, TypeError, ValueError, OverflowError):
+        fingerprint_matches = False
+    if (not isinstance(start_payload, dict)
+            or set(start_payload) != {
+                "schema_version", "attempt_id", "adapter", "input_fingerprint",
+                "browser_session", "snapshot",
+            }
+            or start_payload.get("schema_version") != 1
+            or start_payload.get("attempt_id") != attempt_id
+            or start_payload.get("adapter") != "mock-ats"
+            or not isinstance(start_payload.get("input_fingerprint"), str)
+            or not _FINGERPRINT.fullmatch(start_payload["input_fingerprint"])
+            or not isinstance(snapshot, dict)
+            or not fingerprint_matches
+            or snapshot.get("mode") != "MOCK_SUBMISSION"
+            or snapshot.get("route_id") != route.get("id")
+            or snapshot.get("profile_id") != application.get("profile_id")
+            or snapshot.get("profile_version") != application.get("profile_version")
+            or snapshot.get("document_version") != application.get("document_version")
+            or snapshot.get("provider") != route.get("provider")
+            or snapshot.get("tenant") != route.get("tenant")
+            or snapshot.get("requisition") != route.get("requisition")
+            or not isinstance(route.get("url"), str)):
+        return False
+    try:
+        route_url_sha256 = hashlib.sha256(route["url"].encode("utf-8")).hexdigest()
+    except UnicodeError:
+        return False
+    if snapshot.get("route_url_sha256") != route_url_sha256:
+        return False
+
+    receipt_rows = list(connection.execute(select(
+        m.audit.c.id, m.audit.c.entity_id, m.audit.c.action, m.audit.c.payload,
+    ).where(
+        m.audit.c.entity_id == application["id"],
+        m.audit.c.action == ACTION,
+        m.audit.c.payload["attempt_id"].as_string() == attempt_id,
+    ).limit(2)).mappings())
+    if len(receipt_rows) != 1:
+        return False
+    row = receipt_rows[0]
+    receipt = row.get("payload")
+    expected_id = _receipt_id(application["id"], attempt_id)
+    if (row.get("id") != expected_id
+            or row.get("entity_id") != application["id"]
+            or row.get("action") != ACTION
+            or not isinstance(receipt, dict)
+            or set(receipt) != {
+                "schema_version", "application_id", "attempt_id", "route_id",
+                "profile_version", "document_version", "input_sha256",
+                "questionnaire_sha256", "result",
+            }
+            or type(receipt.get("schema_version")) is not int
+            or receipt.get("schema_version") != 1
+            or receipt.get("application_id") != application["id"]
+            or receipt.get("attempt_id") != attempt_id
+            or receipt.get("route_id") != route.get("id")
+            or receipt.get("profile_version") != application.get("profile_version")
+            or type(receipt.get("document_version")) is not int
+            or receipt.get("document_version") != application.get("document_version")
+            or receipt.get("input_sha256") != start_payload["input_fingerprint"]
+            or not isinstance(receipt.get("questionnaire_sha256"), str)
+            or not _FINGERPRINT.fullmatch(receipt["questionnaire_sha256"])
+            or receipt.get("result") != _RESULT
+            or application.get("state") != "READY_TO_SUBMIT"):
+        return False
+
+    profile_version = connection.execute(select(m.profiles.c.version).where(
+        m.profiles.c.id == application["profile_id"],
+    )).scalar_one_or_none()
+    if profile_version != application.get("profile_version"):
+        return False
+    preflight = connection.execute(select(m.audit.c.payload).where(
+        m.audit.c.entity_id == application["id"],
+        m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
+    ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
+    return (isinstance(preflight, dict)
+            and preflight.get("result") == _RESULT
+            and preflight.get("route_id") == route.get("id")
+            and preflight.get("profile_version") == application.get("profile_version")
+            and preflight.get("document_version") == application.get("document_version")
+            and preflight.get("provider") == route.get("provider")
+            and preflight.get("tenant") == route.get("tenant")
+            and preflight.get("requisition") == route.get("requisition")
+            and preflight.get("metadata_fingerprint") == receipt["questionnaire_sha256"])
+
+
+def has_current_native_review(connection, application: Mapping, route: Mapping,
+                              profile: Mapping, attempt_id: object,
+                              native: Mapping) -> bool:
+    """Recognize the native adapter's separate, current reviewed action."""
+    if (not isinstance(attempt_id, str) or not isinstance(native, Mapping)
+            or route.get("provider") != "mock-ats"
+            or application.get("target") != "MOCK"):
+        return False
+    from services.applications.owned_ats_execution import _hash, read_native_reviews
+
+    review_rows = list(connection.execute(select(m.audit.c.payload).where(
+        m.audit.c.entity_id == application["id"],
+        m.audit.c.action == "OWNED_ATS_EXECUTION_REVIEWED",
+        m.audit.c.payload["attempt_id"].as_string() == attempt_id,
+    ).limit(2)).scalars())
+    if len(review_rows) != 1 or not isinstance(review_rows[0], dict) \
+            or review_rows[0].get("submit") is not True:
+        return False
+    review = read_native_reviews(connection, application["id"], [attempt_id]).get(attempt_id)
+    if (not isinstance(review, dict)
+            or review.get("provider") != native.get("provider")
+            or review.get("job_id") != application.get("job_id")
+            or review.get("route_sha256") != _hash(dict(route))
+            or review.get("profile_sha256") != _hash(dict(profile))):
+        return False
+    preflight = connection.execute(select(m.audit.c.payload).where(
+        m.audit.c.entity_id == application["id"],
+        m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
+    ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
+    return (isinstance(preflight, dict)
+            and preflight.get("result") == _RESULT
+            and preflight.get("route_id") == route.get("id")
+            and preflight.get("profile_version") == application.get("profile_version")
+            and preflight.get("document_version") == application.get("document_version")
+            and preflight.get("provider") == route.get("provider")
+            and preflight.get("tenant") == route.get("tenant")
+            and preflight.get("requisition") == route.get("requisition")
+            and preflight.get("metadata_fingerprint") == review.get("metadata_fingerprint"))
 
 
 def _expected_questionnaire(questionnaire: object, fixture_mode: str | None):

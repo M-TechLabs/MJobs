@@ -1666,6 +1666,16 @@
             "build": "PASS",
             "hosted": "NOT_RUN_BY_USER_POLICY"
           }
+        },
+        {
+          "issue_number": 141,
+          "requirement_id": "MJ-REQ-140",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "branch": "codex/mjobs-141-final-classifier-8d6f",
+          "scope": "Final ordinary classification consumption and exact native reviewed-packet check in owned fixtures.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-140-final-classification-admission.json"
+          ]
         }
       ]
     },
