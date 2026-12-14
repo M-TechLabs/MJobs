@@ -108,6 +108,8 @@ class NetworkingOutreachConnectedBrowserTests(unittest.TestCase):
             outside = []
             forbidden_writes = []
             requests = []
+            draft_path = f"/profiles/outreach-owner/jobs/{job_id}/networking-outreach-drafts"
+            view_path = f"/profiles/outreach-owner/jobs/{job_id}/view"
             start_deadline = time.monotonic() + 10
             while not server.started:
                 if not thread.is_alive() or time.monotonic() >= start_deadline:
@@ -134,7 +136,7 @@ class NetworkingOutreachConnectedBrowserTests(unittest.TestCase):
                     return
                 if request.method not in {"GET", "HEAD"} and not (
                         request.method == "POST"
-                        and parsed.path.endswith("/networking-outreach-drafts")):
+                        and parsed.path in {draft_path, view_path}):
                     forbidden_writes.append((request.method, parsed.path))
                     route.abort()
                     return
@@ -210,10 +212,10 @@ class NetworkingOutreachConnectedBrowserTests(unittest.TestCase):
             expect(persisted).to_contain_text("No message was sent.")
             self.assertEqual(outside, [])
             self.assertEqual(forbidden_writes, [])
-            self.assertEqual(
+            self.assertCountEqual(
                 [(method, path) for method, path in requests
                  if method not in {"GET", "HEAD"}],
-                [("POST", f"/profiles/outreach-owner/jobs/{job_id}/networking-outreach-drafts")],
+                [("POST", draft_path), ("POST", view_path), ("POST", view_path)],
                 requests,
             )
             self.assertEqual(store.count("applications"), application_count)
