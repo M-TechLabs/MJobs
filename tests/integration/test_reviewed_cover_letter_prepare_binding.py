@@ -1053,6 +1053,43 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
         self.assertEqual(retry.json()["detail"]["code"],
                          "COVER_LETTER_REVIEW_ORPHAN_MISMATCH")
 
+    def test_orphan_reconcile_preserves_windows_crlf_refusal_and_posix_newline_compat(self):
+        self._crash_after_review_directory_publish()
+        application = self.store.application(self.application_id)
+        review_root = self.output / self.application_id / application["profile_version"]
+        orphan = next(review_root.glob("reviewed-*"))
+        manifest_path = orphan / reviewed_cover_letter._ORPHAN_MANIFEST
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        txt_path = orphan / "cover-letter.txt"
+        crlf_txt = (
+            txt_path.read_bytes()
+            .decode("utf-8")
+            .replace("\r\n", "\n")
+            .replace("\n", "\r\n")
+            .encode("utf-8")
+        )
+        txt_path.write_bytes(crlf_txt)
+        manifest["sha256"]["txt"] = hashlib.sha256(crlf_txt).hexdigest()
+        manifest_path.write_text(
+            json.dumps(manifest, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        if os.name == "nt":
+            win_retry, _base, _profile = self._approve(
+                request_id="reviewed-cover-letter-crash-window",
+            )
+            self.assertEqual(win_retry.status_code, 422, win_retry.text)
+            self.assertEqual(win_retry.json()["detail"]["code"],
+                             "COVER_LETTER_REVIEW_ORPHAN_MISMATCH")
+
+        with patch.object(reviewed_cover_letter, "_uses_windows_confined_reader", return_value=False):
+            posix_retry, _base, _profile = self._approve(
+                request_id="reviewed-cover-letter-crash-window",
+            )
+        self.assertEqual(posix_retry.status_code, 201, posix_retry.text)
+
     def test_pre_publish_alias_refuses_publish_and_cleanup_deletion(self):
         real_check = reviewed_cover_letter._has_reparse_component
         calls = {"count": 0}

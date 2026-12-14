@@ -365,11 +365,9 @@ def _reconcile_matching_orphan(
                     or hashlib.sha256(data).hexdigest() != expected_hash):
                 raise ValueError("review artifact hash differs")
             data_by_ext[extension] = data
-        txt_content = (
-            data_by_ext["txt"].decode("utf-8")
-            .replace("\r\n", "\n")
-            .replace("\r", "\n")
-        )
+        txt_content = data_by_ext["txt"].decode("utf-8")
+        if not windows_reader:
+            txt_content = txt_content.replace("\r\n", "\n").replace("\r", "\n")
         if txt_content != "\n".join(paragraphs) + "\n":
             raise ValueError("review text differs")
         if [paragraph.text for paragraph in Document(io.BytesIO(data_by_ext["docx"])).paragraphs] != paragraphs:
