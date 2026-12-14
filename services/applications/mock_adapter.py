@@ -5,6 +5,7 @@ import hashlib
 import math
 from pathlib import Path
 import re
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 import httpx
 
@@ -22,6 +23,11 @@ from services.applications.preflight import (
 )
 from services.applications.submission_admission import authorize_submission
 from services.applications.form_analysis import analyze_questionnaire
+from services.applications.form_classification_receipts import (
+    analyze_rendered_stages,
+    analyze_visible_questionnaire,
+    record_form_classification_receipt,
+)
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
     bind_mock_answer_slots,
@@ -118,6 +124,7 @@ def _visible_form_controls(page):
             input_type: control.type || null,
             required: control.required === true ||
               control.getAttribute('aria-required') === 'true',
+            multiple: control.multiple === true,
             repeatable: Boolean(control.closest('[data-mjobs-repeatable]')),
             repeatable_group: control.closest('[data-mjobs-repeatable]') ?
               (control.closest('[data-mjobs-repeatable]').getAttribute('data-mjobs-repeatable') || 'group') : null,
@@ -132,6 +139,7 @@ def _visible_form_controls(page):
         if (not isinstance(control, dict)
                 or control.get("tag") not in {"input", "select", "textarea"}
                 or type(control.get("required")) is not bool
+                or type(control.get("multiple")) is not bool
                 or type(control.get("repeatable")) is not bool
                 or type(control.get("conditional")) is not bool
                 or any(value is not None and (not isinstance(value, str) or len(value) > 100)
@@ -369,6 +377,15 @@ def _preflight(store, application, route, profile, document_kinds, client,
     # Internal admission snapshot only: persist_preflight allowlists audit fields
     # and does not store this transient value or any answer values.
     result["_answer_confidence_policy"] = policy
+    dynamic_modes = parse_qs(urlsplit(route.get("url", "")).query).get("dynamic", [])
+    if not dynamic_modes:
+        fixture_mode = None
+    elif len(dynamic_modes) == 1 and dynamic_modes[0] in {"known", "unknown"}:
+        fixture_mode = dynamic_modes[0]
+    else:
+        fixture_mode = "unknown"
+    result["_form_analysis"] = analyze_visible_questionnaire(
+        questionnaire, fixture_mode=fixture_mode)
     return result
 
 
@@ -959,7 +976,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     page.get_by_label("Documents reviewed").check()
                     finish_step("COMPLETED")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    if not page.locator("form").evaluate("form => form.checkValidity()"):
+                    pre_review_form_valid = page.locator("form").evaluate(
+                        "form => form.checkValidity()") is True
+                    if not pre_review_form_valid:
                         raise ApplicationValidationError("Mock form validation failed")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     # Recheck after every autofill event, immediately before the
@@ -974,6 +993,10 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                             page.get_by_label(label, exact=True), snapshots, check=check))
                     record_verified_uploads(store, application_id, attempt_id, upload_manifest)
                     check()
+                    # Capture only the bounded, visible, enabled structural
+                    # controls before the review navigation replaces the form.
+                    pre_review_controls = _visible_form_controls(page)
+                    pre_review_questionnaire_sha256 = preflight.get("metadata_fingerprint")
                     page.get_by_role("button", name="Review application", exact=True).click()
                     check()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
@@ -988,13 +1011,28 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     finish_step("COMPLETED")
                     start_step("VALIDATE")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    if not page.locator("form").evaluate("form => form.checkValidity()"):
+                    confirmation_form_valid = page.locator("form").evaluate(
+                        "form => form.checkValidity()") is True
+                    if not confirmation_form_valid:
                         raise ApplicationValidationError("Mock review validation failed")
+                    confirmation_controls = _visible_form_controls(page)
                     finish_step("COMPLETED")
                     store.transition(application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
                     if not submit:
                         store.transition(application_id, ["READY_TO_SUBMIT"], "DRY_RUN_COMPLETE", "STOP_BEFORE_SUBMIT")
                         return store.application(application_id)
+                    record_form_classification_receipt(
+                        store, application_id=application_id, attempt_id=attempt_id,
+                        route_id=application["route_id"],
+                        profile_version=application["profile_version"],
+                        document_version=application["document_version"],
+                        questionnaire_sha256=pre_review_questionnaire_sha256,
+                        form_valid=pre_review_form_valid,
+                        confirmation_form_valid=confirmation_form_valid,
+                        expected_analysis=preflight.get("_form_analysis"),
+                        observed_analysis=analyze_rendered_stages(
+                            pre_review_controls, confirmation_controls),
+                    )
                     decision = _authorize(
                         store, application_id,
                         min(fact.confidence for fact in (*facts, *answers)),
