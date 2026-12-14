@@ -21,14 +21,14 @@ const profileB = {
   version: 'b'.repeat(64), facts: [], answers: [], contact: {}, preferences: {},
 };
 
-function makeSource(id: string, companyName: string, profileId: string, pinned = false) {
+function makeSource(id: string, companyName: string, profileId: string, pinned = false, monitoring: Record<string, unknown> | null = null) {
   return {
     id, company_id: `${id}-company`, profile_id: profileId, profile_company_associated: true,
     company_name: companyName, official_domain: null, career_url: `https://${id}.example/jobs`,
     provider: 'rss', tenant: id, collection_strategy: 'RSS', confidence: 0.9,
     priority: pinned ? 'USER_PINNED' : 'NORMAL', enabled: true, origin: 'USER_WATCHED',
     discovered_automatically: true, status: 'ENABLED', jobs_found: 2, relevant_jobs: 1,
-    applications: 0, last_checked: null, next_check: null,
+    applications: 0, last_checked: null, next_check: null, monitoring,
     provenance: { events: [], tenant_evidence: [], source_linked_history_available: false },
   };
 }
@@ -227,5 +227,65 @@ describe('mounted company sources pagination', () => {
     });
     expect(region.textContent).toContain('Beta B');
     expect(region.textContent).not.toContain('Stale Acme A2');
+  });
+
+  it('scopes SourceHealthDashboard and Automation company schedules to the active page and shares page navigation', async () => {
+    const page1 = [makeSource('src-1', 'Acme', profileA.id), makeSource('src-2', 'Beta', profileA.id)];
+    const page2 = [makeSource('src-3', 'Gamma', profileA.id, false, {
+      enabled: true, revision: 1, poll_interval: 900, status: 'HEALTHY', next_due: null,
+      failure_count: 0, last_attempt: null,
+    })];
+    const sourceViewRequests: string[] = [];
+
+    activeFetch = vi.fn<typeof fetch>(async input => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+      if (url.pathname === '/company-sources/view') {
+        sourceViewRequests.push(url.search);
+        const cursor = url.searchParams.get('cursor');
+        if (!cursor) {
+          return Response.json({
+            company_sources: page1, total_count: 3, limit: 40, next_cursor: 'cursor-page-2', has_more: true,
+          });
+        }
+        return Response.json({
+          company_sources: page2, total_count: 3, limit: 40, next_cursor: null, has_more: false,
+        });
+      }
+      const bodies = baseBodies(profileA);
+      return Object.hasOwn(bodies, url.pathname)
+        ? Response.json(bodies[url.pathname])
+        : Response.json({ detail: 'Not found' }, { status: 404 });
+    });
+
+    localStorage.setItem('mjobs-profile', profileA.id);
+    await act(async () => root.render(entrypoint.element!.props.children));
+
+    const nav = getByRole(container, 'navigation', { name: 'Main navigation' });
+    await act(async () => fireEvent.click(getByRole(nav, 'button', { name: /^Sources/ })));
+
+    const dashboard = getByRole(container, 'region', { name: 'Source health dashboard' });
+    expect(dashboard.textContent).toContain('Company source tables show Page 1 (2 of 3 total enrolled).');
+    const dashboardPagination = getByRole(dashboard, 'region', { name: 'Source health company pagination' });
+    expect(dashboardPagination.textContent).toContain('Page 1 · showing 2 of 3 sources');
+
+    // Navigating via SourceHealthDashboard advances both the dashboard and CompanySources using the same page state.
+    await act(async () => fireEvent.click(getByRole(dashboardPagination, 'button', { name: 'Next' })));
+    expect(dashboard.textContent).toContain('Company source tables show Page 2 (1 of 3 total enrolled).');
+    expect(dashboard.textContent).toContain('Gamma');
+    expect(getByRole(container, 'region', { name: 'Companies / Sources' }).textContent).toContain('Gamma');
+    expect(sourceViewRequests).toHaveLength(2);
+
+    // Return to Page 1, then switch to Automation and verify Company discovery schedule scope & pagination.
+    await act(async () => fireEvent.click(getByRole(dashboardPagination, 'button', { name: 'Previous' })));
+    await act(async () => fireEvent.click(getByRole(nav, 'button', { name: /^Automation/ })));
+
+    const scheduleSection = getByRole(container, 'region', { name: 'Company discovery schedule' });
+    expect(scheduleSection.textContent).toContain('Showing schedules from Page 1 (2 of 3 total enrolled company sources).');
+    expect(scheduleSection.textContent).toContain('No company discovery schedules are configured on this page (3 total enrolled company sources).');
+    const schedulePagination = getByRole(scheduleSection, 'region', { name: 'Company schedule pagination' });
+    await act(async () => fireEvent.click(getByRole(schedulePagination, 'button', { name: 'Next' })));
+    expect(scheduleSection.textContent).toContain('Showing schedules from Page 2 (1 of 3 total enrolled company sources).');
+    expect(scheduleSection.textContent).toContain('Gamma');
+    expect(scheduleSection.textContent).toContain('Every 15 minutes');
   });
 });

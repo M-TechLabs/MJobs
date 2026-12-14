@@ -2657,10 +2657,36 @@ function App() {
         sourceSchedules={sources.map(source=>({id:source.id,name:source.name,enabled:source.enabled,intervalSeconds:source.poll_interval,status:source.health_status}))}
         savedSearchSchedules={searchProfiles.flatMap(search=>search.scheduler?[{id:search.id,name:search.name,enabled:search.enabled&&search.scheduler.enabled,intervalSeconds:search.scheduler.interval_seconds}]:[])}
         companySchedules={companySources.flatMap(source=>source.monitoring?[{id:source.id,companyName:source.company_name,enabled:source.enabled&&source.monitoring.enabled,intervalSeconds:source.monitoring.poll_interval,status:source.monitoring.status,nextDue:source.monitoring.next_due}]:[])}
+        companySchedulesPagination={{
+          pageRowCount: companySources.length,
+          totalCount: companySourcesTotalCount,
+          pageNumber: companySourcesPageNumber,
+          hasMore: companySourcesHasMore,
+          loading: companySourcesLoading,
+          busy: !!busy,
+          pageError: companySourcesError,
+          canRetryPage: !!companySourcesFailedNavigation&&companySourcesFailedNavigation.profileId===profileId&&companySourcesFailedNavigation.fromPageNumber===companySourcesPageNumber,
+          retryPageLabel: companySourcesFailedNavigation&&companySourcesFailedNavigation.pageNumber<companySourcesPageNumber?'Retry previous page':'Retry next page',
+          onPreviousPage: ()=>void loadCompanySourcesPage(profileId,{cursor:companySourcesPageCursors.current[companySourcesPageNumber-2]??null,pageNumber:companySourcesPageNumber-1}),
+          onNextPage: ()=>{if(companySourcesNextCursor)void loadCompanySourcesPage(profileId,{cursor:companySourcesNextCursor,pageNumber:companySourcesPageNumber+1});},
+          onRetryPage: ()=>{if(companySourcesFailedNavigation)void loadCompanySourcesPage(profileId,{cursor:companySourcesFailedNavigation.cursor,pageNumber:companySourcesFailedNavigation.pageNumber});},
+        }}
         onRefresh={()=>{void refresh().catch(error=>setError(String(error)));void readiness();}}
       />}
       {contentTab==='Sources'&&<>
-        <div id="sources"><SourceRelationshipGraph profileId={profileId||null}/><SourceHealthDashboard globalSources={sources} companySources={companySources}/></div>
+        <div id="sources"><SourceRelationshipGraph profileId={profileId||null}/><SourceHealthDashboard globalSources={sources} companySources={companySources} companyPagination={{
+          totalCount: companySourcesTotalCount,
+          pageNumber: companySourcesPageNumber,
+          hasMore: companySourcesHasMore,
+          loading: companySourcesLoading,
+          busy: !!busy,
+          pageError: companySourcesError,
+          canRetryPage: !!companySourcesFailedNavigation&&companySourcesFailedNavigation.profileId===profileId&&companySourcesFailedNavigation.fromPageNumber===companySourcesPageNumber,
+          retryPageLabel: companySourcesFailedNavigation&&companySourcesFailedNavigation.pageNumber<companySourcesPageNumber?'Retry previous page':'Retry next page',
+          onPreviousPage: ()=>void loadCompanySourcesPage(profileId,{cursor:companySourcesPageCursors.current[companySourcesPageNumber-2]??null,pageNumber:companySourcesPageNumber-1}),
+          onNextPage: ()=>{if(companySourcesNextCursor)void loadCompanySourcesPage(profileId,{cursor:companySourcesNextCursor,pageNumber:companySourcesPageNumber+1});},
+          onRetryPage: ()=>{if(companySourcesFailedNavigation)void loadCompanySourcesPage(profileId,{cursor:companySourcesFailedNavigation.cursor,pageNumber:companySourcesFailedNavigation.pageNumber});},
+        }}/></div>
         <div id="companies"><CompanySources rows={companySources} busy={!!busy} loading={companySourcesLoading}
           profileSelected={!!profileId} selectedProfileId={profileId || null}
           totalCount={companySourcesTotalCount} pageNumber={companySourcesPageNumber} hasMore={companySourcesHasMore}
