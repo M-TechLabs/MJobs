@@ -1,0 +1,161 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T03:51:45Z",
+  "protected_base": "7fd4285840c4bb86d8fa5d57b61a31e3a2af80e4",
+  "scope": "Exact Windows local regression and source-review evidence for protected PRs #1448–#1455. Git verifies tested/merged tree equivalence; JUnit hashes identify retained private test output.",
+  "hosted_execution": "NOT_RUN",
+  "production_deployment": "NOT_RUN",
+  "receipts": [
+    {
+      "source_pr": 1448,
+      "issue": 155,
+      "requirement_id": "MJ-REQ-154",
+      "tested_revision": "b18d57dfcabc9e9486486ec8b1ed158a56c8cc04",
+      "protected_revision": "9f88246bad65dd0255b595e18962a2e1370261c4",
+      "tree": "fba5f02b3e088ff4ae4ecf39935dee28b9c0c0a6",
+      "runs": [
+        {
+          "kind": "local Windows targeted regression",
+          "passed": 21,
+          "subtests": 21,
+          "skipped": 0,
+          "junit_sha256": "170CE5E6989DD5E147A0BC61DE96852CA0787202DF65D059B337C6AA68161261"
+        }
+      ],
+      "verified": "An opt-in application-browser quiet window deferred queued dry runs and mock applications without consuming an attempt. Claim and outbox behavior, cancellation, review-required state and independent browser/document windows were exercised.",
+      "remaining": "No broad browser-worker or high-CPU coverage, live Compose, PostgreSQL or Redis run was shown."
+    },
+    {
+      "source_pr": 1449,
+      "issue": 145,
+      "requirement_id": "MJ-REQ-144",
+      "tested_revision": "2b94cd4ab1dba2845d22d290f18f13366cc0a9d0",
+      "protected_revision": "60b2a0fda4631ab6c632c7b2c787d936c59908b7",
+      "tree": "c881f8d14c1946f447495346099f0faf09d16c38",
+      "runs": [
+        {
+          "kind": "local Windows targeted regression",
+          "passed": 17,
+          "subtests": 12,
+          "skipped": 0,
+          "junit_sha256": "F01CE4B8349F478C830F6612DC3ED78B73BD4F2ABE742567EE47AF7EC611A2BF"
+        }
+      ],
+      "verified": "Synthetic failure immediately after a mock Submit preserved uncertainty and rejected a blind retry. An owned loopback fixture recorded one submit and a later receipt-only reconciliation after reopening SQLite.",
+      "remaining": "This used a fake browser boundary and a delayed first receipt read. Native provider recovery is outside this receipt."
+    },
+    {
+      "source_pr": 1450,
+      "issue": 119,
+      "requirement_id": "MJ-REQ-118",
+      "tested_revision": "1fd2b4e19dbd872f20ac3b20fb2837dc8a30d0b3",
+      "protected_revision": "6494cf910cb3a61ae77a5d58f8c179289db4bddf",
+      "tree": "2bd008224bf57e8877ce453b4e303946521975d6",
+      "runs": [
+        {
+          "kind": "local Windows targeted regression",
+          "passed": 42,
+          "subtests": 8,
+          "skipped": 0,
+          "junit_sha256": "260122814F61DE7CE78D4D855B1738BF45921C825B79C72AA5FB977944690F04"
+        }
+      ],
+      "verified": "The priority API regression expectations use the current 110-weight base, optional weights and covered-over-total arithmetic without changing production scores.",
+      "remaining": "This regression receipt predates the separate complete authored-scope acceptance in PR #1456."
+    },
+    {
+      "source_pr": 1451,
+      "issue": 524,
+      "tested_revision": "50304d99fa1789507106a99f4f28f9aff30f6bf8",
+      "protected_revision": "5815875bc3ec751192824e81407cfc8abb7bdcee",
+      "tree": "002e1e11f3e64d16bd4d914d3e29fa0b19076941",
+      "runs": [
+        {
+          "kind": "local Windows targeted regression",
+          "passed": 55,
+          "subtests": 36,
+          "skipped": 0,
+          "junit_sha256": "57D192297B16DE7084514BE003D4C5A66025176776A911DB17F964EB9F88CEA0"
+        }
+      ],
+      "verified": "Cover-letter recovery validates the confined, hash-checked artifact bytes without a second content read. The test set covers invalid output, Windows strict LF and POSIX newline compatibility.",
+      "remaining": "The publish and cleanup check-use race is unchanged. This receipt does not establish scanner clearance."
+    },
+    {
+      "source_pr": 1452,
+      "issue": 172,
+      "requirement_id": "MJ-REQ-171",
+      "tested_revision": "39ef0c5c79563262e02213873ee8d1c9b2c82120",
+      "protected_revision": "f3dd2f793cfb7de07d72b151954942bae63a30a4",
+      "tree": "06ebc341ca22052cb913373a38faf8972a5a5abe",
+      "runs": [
+        {
+          "kind": "local Windows targeted regression",
+          "passed": 4,
+          "subtests": 0,
+          "skipped": 0,
+          "junit_sha256": "FFEDF6B561466947DC1A9E56069BAEC804C72BD8D27A03B87E0A5B2B2C5E4A26"
+        }
+      ],
+      "verified": "The profile-scoped fact-rejection and role-lens API fixture withholds synthetic private contact, résumé and history values and preserves valid owner readback.",
+      "remaining": "This verifies scoped API projection and refusal behavior. It does not establish all privacy controls or Windows ACL readmission."
+    },
+    {
+      "source_pr": 1453,
+      "issue": 297,
+      "requirement_id": "MJ-REQ-296",
+      "tested_revision": "2bc763ad77aabbe723a70ca8df696c00aeb940b7",
+      "protected_revision": "41b90238d37cfb51087e8224b94d96cded5a0aa3",
+      "tree": "7695495467217181b04e8b813f804fdb30cc373f",
+      "runs": [
+        {
+          "kind": "local Windows targeted regression",
+          "passed": 21,
+          "subtests": 3,
+          "skipped": 0,
+          "junit_sha256": "F6CF2A66D8CF8ED6C892D632B0E7AB9C6101613B30414088EEE7A5C4044A1764"
+        }
+      ],
+      "verified": "A monitored source with an advertised gone feed cannot silently switch to structured HTML. After the advertisement disappears, rediscovery produces only a review proposal and preserves the existing source and the sibling RSS health.",
+      "remaining": "No live provider recovery, PostgreSQL or browser run was part of this receipt."
+    },
+    {
+      "source_pr": 1454,
+      "issue": 235,
+      "requirement_id": "MJ-REQ-234",
+      "tested_revision": "9d6864aa67399d22ce86358502d3e371db21c54a",
+      "protected_revision": "b7155f90a9b2d757c4d2eaf0bc52d5cf51a0bdfd",
+      "tree": "18f4133abcea58776059b321db03ad010517f47f",
+      "runs": [
+        {
+          "kind": "local Windows targeted regression",
+          "passed": 197,
+          "subtests": 0,
+          "skipped": 0,
+          "junit_sha256": "893615EC3F75A1FF5FE6217B6A1E83C1E8428672C7D63DF1C05D7F2BD3DD7ED5"
+        }
+      ],
+      "verified": "Two fixed USAJobs inventory requests use one owned connection on the loopback fixture. Response cookies are not sent to the second request and the pool closes after success, HTTP 503 or a refused redirect.",
+      "remaining": "Other adapters and live USAJobs activity are outside this transport proof."
+    },
+    {
+      "source_pr": 1455,
+      "issue": 225,
+      "requirement_id": "MJ-REQ-224",
+      "tested_revision": "3c20ac915562734f336bfce5737975d2eaea1c3d",
+      "protected_revision": "1115a5e84482835879f6fab71cbf1755190388dc",
+      "tree": "587ac27e3310af61f7fb7de3b6b3977a52a1fb3d",
+      "runs": [
+        {
+          "kind": "local Windows targeted regression",
+          "passed": 16,
+          "subtests": 58,
+          "skipped": 0,
+          "junit_sha256": "17610147B03FB8AEDDB22A643EB8C95C069F16AC414846A7AD43CE65EC83A225"
+        }
+      ],
+      "verified": "The real SmartRecruiters reader recognizes ordinary contact controls in synthetic page metadata and refuses ambiguity, protected fields, unsafe context, challenges and untrusted origins. Cancellation and timeouts propagate.",
+      "remaining": "No live browser, provider, upload, submission or confirmation was proven."
+    }
+  ]
+}
