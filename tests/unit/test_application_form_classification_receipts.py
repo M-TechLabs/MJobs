@@ -7,9 +7,10 @@ from sqlalchemy import update
 
 from packages.persistence import models as m
 from services.applications.attempt_history import start_attempt
-from services.applications.form_analysis import analyze_controls, analyze_questionnaire
+from services.applications.form_analysis import analyze_controls
 from services.applications.form_classification_receipts import (
-    ACTION, classification_result, record_form_classification_receipt,
+    ACTION, analyze_visible_questionnaire, classification_result,
+    record_form_classification_receipt,
 )
 from services.applications.preflight import questionnaire_fingerprint
 from services.documents.generate import prepare
@@ -51,12 +52,18 @@ class FormClassificationReceiptTests(unittest.TestCase):
                               "VALIDATE")
         return attempt_id
 
-    def questionnaire(self, *, label="First name"):
+    def questionnaire(self, *, label="Email"):
         return {
             "provider": self.route["provider"], "tenant": self.route["tenant"],
             "requisition": self.route["requisition"], "revision": 1,
-            "questions": [{"id": "first_name", "label": label,
-                           "required": False, "type": "text"}],
+            "questions": [
+                {"id": "email", "label": label,
+                 "required": False},
+                {"id": "hidden_scaffold", "label": "Internal field",
+                 "required": False, "type": "text", "visible": False},
+                {"id": "disabled_scaffold", "label": "Disabled field",
+                 "required": False, "type": "text", "disabled": True},
+            ],
         }
 
     def persist_preflight(self, fingerprint):
@@ -74,10 +81,10 @@ class FormClassificationReceiptTests(unittest.TestCase):
                application_id=None, route_id=None, profile_version=None,
                document_version=None, expected_analysis=None, observed_analysis=None):
         questionnaire = self.questionnaire()
-        expected_analysis = (analyze_questionnaire(questionnaire)
+        expected_analysis = (analyze_visible_questionnaire(questionnaire)
                              if expected_analysis is None else expected_analysis)
         observed_analysis = (analyze_controls([{
-            "tag": "input", "id": "first_name", "input_type": "text",
+            "tag": "input", "name": "email", "input_type": "email",
         }]) if observed_analysis is None else observed_analysis)
         return record_form_classification_receipt(
             self.store, application_id=application_id or self.application["id"],
@@ -98,9 +105,9 @@ class FormClassificationReceiptTests(unittest.TestCase):
     def test_current_deterministic_validation_creates_one_replay_safe_scoped_receipt(self):
         questionnaire = self.questionnaire()
         fingerprint = questionnaire_fingerprint(questionnaire)
-        expected = analyze_questionnaire(questionnaire)
+        expected = analyze_visible_questionnaire(questionnaire)
         observed = analyze_controls([{
-            "tag": "input", "id": "first_name", "input_type": "text",
+            "tag": "input", "name": "email", "input_type": "email",
         }])
         self.assertEqual(classification_result(expected, observed), "PASS")
         self.persist_preflight(fingerprint)
@@ -123,13 +130,39 @@ class FormClassificationReceiptTests(unittest.TestCase):
             "profile_version", "document_version", "input_sha256",
             "questionnaire_sha256", "result",
         })
+        self.store.engine.dispose()
+        reopened = type(self.store)(
+            f"sqlite:///{(self.fixture.root / 'test.db').as_posix()}")
+        try:
+            with reopened.engine.connect() as connection:
+                after_reopen = list(connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == self.application["id"],
+                    m.audit.c.action == ACTION)).scalars())
+        finally:
+            reopened.engine.dispose()
+        self.assertEqual(after_reopen, rows)
+
+    def test_rendered_control_mismatch_never_mints_pass_receipt(self):
+        questionnaire = self.questionnaire()
+        fingerprint = questionnaire_fingerprint(questionnaire)
+        expected = analyze_visible_questionnaire(questionnaire)
+        changed_render = analyze_controls([{
+            "tag": "input", "name": "other_email", "input_type": "email",
+        }])
+        self.persist_preflight(fingerprint)
+        attempt_id = self.reserve_attempt("form-classification-rendered-mismatch")
+
+        self.assertEqual(classification_result(expected, changed_render), "REVIEW_REQUIRED")
+        self.assertFalse(self.record(attempt_id, fingerprint,
+                                     observed_analysis=changed_render))
+        self.assertEqual(self.receipts(), [])
 
     def test_unknown_malformed_stale_and_unbound_evidence_cannot_pass(self):
         questionnaire = self.questionnaire()
         fingerprint = questionnaire_fingerprint(questionnaire)
-        expected = analyze_questionnaire(questionnaire)
+        expected = analyze_visible_questionnaire(questionnaire)
         observed = analyze_controls([{
-            "tag": "input", "id": "first_name", "input_type": "text",
+            "tag": "input", "name": "email", "input_type": "email",
         }])
         self.persist_preflight(fingerprint)
         attempt_id = self.reserve_attempt()
@@ -142,9 +175,6 @@ class FormClassificationReceiptTests(unittest.TestCase):
         self.assertFalse(self.record(attempt_id, "0" * 64))
         self.assertFalse(self.record("f" * 32, fingerprint))
         self.assertFalse(self.record(attempt_id, fingerprint, form_valid=False))
-        self.assertFalse(self.record(attempt_id, fingerprint, observed_analysis=analyze_controls([{
-            "tag": "input", "id": "last_name", "input_type": "text",
-        }])))
         self.assertFalse(self.record(attempt_id, fingerprint, route_id="wrong-route"))
         self.assertFalse(self.record(attempt_id, fingerprint,
                                      document_version=self.application["document_version"] + 1))
@@ -166,10 +196,10 @@ class FormClassificationReceiptTests(unittest.TestCase):
                                      observed_analysis={
                                          "status": "PASS", "fields": [{
                                              "index": 0, "tag": "input",
-                                             "id": "first_name", "name": None,
-                                             "input_type": "text", "ambiguous": True,
+                                             "id": None, "name": "email",
+                                             "input_type": "email", "ambiguous": True,
                                              "semantic_classification": "standard",
-                                             "semantic_field_id": "first_name",
+                                             "semantic_field_id": "email",
                                              "sensitivity": "STANDARD",
                                          }],
                                      }))

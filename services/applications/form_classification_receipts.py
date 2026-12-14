@@ -12,6 +12,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
 from services.applications.attempt_history import STARTED, _event_id, input_fingerprint
+from services.applications.form_analysis import analyze_questionnaire
 
 
 ACTION = "APPLICATION_FORM_CLASSIFICATION_RECEIPT"
@@ -34,23 +35,58 @@ def _supported_shape(analysis: object):
         if (not isinstance(field, dict) or field.get("ambiguous") is not False
                 or field.get("semantic_classification") not in {"standard", "sensitive"}):
             return None
-        shape.append({key: field.get(key) for key in (
-            "index", "tag", "id", "name", "input_type", "semantic_field_id",
-            "semantic_classification", "sensitivity", "ambiguous",
-        )})
+        input_type = field.get("input_type")
+        if field.get("tag") == "select" and input_type in {"select-one", "select-multiple"}:
+            input_type = "select"
+        identity_value = field.get("id") or field.get("name")
+        if not isinstance(identity_value, str) or not identity_value:
+            return None
+        shape.append({
+            "index": field.get("index"), "identity": identity_value,
+            "tag": field.get("tag"), "input_type": input_type,
+            "semantic_field_id": field.get("semantic_field_id"),
+            "semantic_classification": field.get("semantic_classification"),
+            "sensitivity": field.get("sensitivity"),
+            "ambiguous": field.get("ambiguous"),
+        })
         if shape[-1]["index"] != index:
             return None
     return shape
+
+
+def analyze_visible_questionnaire(questionnaire: object) -> dict:
+    """Classify only explicitly visible, enabled questionnaire controls."""
+    if not isinstance(questionnaire, dict) or not isinstance(questionnaire.get("questions"), list):
+        return {"status": "UNKNOWN", "fields": []}
+    supported = []
+    for question in questionnaire["questions"]:
+        if not isinstance(question, dict):
+            return {"status": "UNKNOWN", "fields": []}
+        visible = question.get("visible", True)
+        disabled = question.get("disabled", False)
+        if type(visible) is not bool or type(disabled) is not bool:
+            return {"status": "UNKNOWN", "fields": []}
+        if visible and not disabled:
+            supported.append(question)
+    if not supported:
+        return {"status": "UNKNOWN", "fields": []}
+    return analyze_questionnaire({**questionnaire, "questions": supported})
 
 
 def classification_result(expected: object, observed: object) -> str:
     """Pass only when current observed controls match the supported preflight shape."""
     expected_shape = _supported_shape(expected)
     observed_shape = _supported_shape(observed)
-    if expected_shape is None or observed_shape is None or expected_shape != observed_shape:
+    if (expected_shape is None or observed_shape is None
+            or len(expected_shape) != len(observed_shape)):
         return "REVIEW_REQUIRED"
-    if not isinstance(expected, dict) or expected.get("status") != "PASS":
-        return "REVIEW_REQUIRED"
+    for wanted, current in zip(expected_shape, observed_shape):
+        if any(wanted[key] != current[key] for key in (
+                "index", "identity", "tag", "semantic_field_id",
+                "semantic_classification", "sensitivity", "ambiguous")):
+            return "REVIEW_REQUIRED"
+        if wanted["input_type"] is not None and wanted["input_type"] != current["input_type"]:
+            return "REVIEW_REQUIRED"
     return _RESULT
 
 

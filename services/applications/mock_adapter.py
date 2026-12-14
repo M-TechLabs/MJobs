@@ -21,8 +21,9 @@ from services.applications.preflight import (
     questionnaire_fingerprint,
 )
 from services.applications.submission_admission import authorize_submission
-from services.applications.form_analysis import analyze_form_page, analyze_questionnaire
+from services.applications.form_analysis import analyze_controls, analyze_questionnaire
 from services.applications.form_classification_receipts import (
+    analyze_visible_questionnaire,
     record_form_classification_receipt,
 )
 from services.applications.mock_answer_bindings import (
@@ -372,7 +373,7 @@ def _preflight(store, application, route, profile, document_kinds, client,
     # Internal admission snapshot only: persist_preflight allowlists audit fields
     # and does not store this transient value or any answer values.
     result["_answer_confidence_policy"] = policy
-    result["_form_analysis"] = form_analysis
+    result["_form_analysis"] = analyze_visible_questionnaire(questionnaire)
     return result
 
 
@@ -978,6 +979,17 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                             page.get_by_label(label, exact=True), snapshots, check=check))
                     record_verified_uploads(store, application_id, attempt_id, upload_manifest)
                     check()
+                    # Capture only the bounded, visible, enabled structural
+                    # controls before the review navigation replaces the form.
+                    pre_review_controls = _visible_form_controls(page)
+                    if isinstance(pre_review_controls, list) and pre_review_controls:
+                        pre_review_analysis = analyze_controls([{
+                            key: control[key] for key in ("tag", "id", "name", "input_type")
+                            if control.get(key) is not None
+                        } for control in pre_review_controls])
+                    else:
+                        pre_review_analysis = {"status": "UNKNOWN", "fields": []}
+                    pre_review_questionnaire_sha256 = preflight.get("metadata_fingerprint")
                     page.get_by_role("button", name="Review application", exact=True).click()
                     check()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
@@ -994,13 +1006,6 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     if not page.locator("form").evaluate("form => form.checkValidity()"):
                         raise ApplicationValidationError("Mock review validation failed")
-                    observed_form_analysis = analyze_form_page(page, check=check)
-                    visible_supported_shape = page.locator("form").evaluate("""form => {
-                      const controls = Array.from(form.querySelectorAll('input,select,textarea'));
-                      return controls.length > 0 && controls.length <= 100 && controls.every(node =>
-                        node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden' &&
-                        getComputedStyle(node).display !== 'none' && !node.disabled);
-                    }""") is True
                     finish_step("COMPLETED")
                     store.transition(application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
                     if not submit:
@@ -1011,11 +1016,10 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                         route_id=application["route_id"],
                         profile_version=application["profile_version"],
                         document_version=application["document_version"],
-                        questionnaire_sha256=preflight.get("metadata_fingerprint"),
+                        questionnaire_sha256=pre_review_questionnaire_sha256,
                         form_valid=True,
                         expected_analysis=preflight.get("_form_analysis"),
-                        observed_analysis=(observed_form_analysis
-                            if visible_supported_shape else {"status": "UNKNOWN", "fields": []}),
+                        observed_analysis=pre_review_analysis,
                     )
                     decision = _authorize(
                         store, application_id,
