@@ -29,6 +29,7 @@ from services.discovery.sources.contract import (
 )
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.http_client import SourceHttpClient
+from services.discovery.sources.http_transport import SourceTransport
 from services.discovery.sources.locale import ARBEITNOW_LOCALE
 from services.discovery.sources.retry_after import retry_after_seconds
 from services.discovery.sources.structured_text import structured_text
@@ -205,8 +206,9 @@ class Arbeitnow:
                 self._wait_for_rate_limit()
                 bounded_check()
 
-            self._http.transport = self.transport
-            self._http.check = self.check
+            self._http.transport = (self.transport if self.transport is not None
+                                    else SourceTransport(bounded_check))
+            self._http.check = bounded_check
             bounded_check()
             return self._http.get_json(
                 API_URL, poll_interval=POLL_INTERVAL, content_type="application/json",

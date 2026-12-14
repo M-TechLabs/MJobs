@@ -142,6 +142,9 @@ class SourceHttpClient:
             watcher.start()
             try:
                 try:
+                    self.check()
+                    if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
+                        raise SourceError("SOURCE_TIME_LIMIT")
                     with client.stream(method, url, params=params) as response:
                         active_response.append(response)
                         if absolute_deadline is not None and time.monotonic() >= absolute_deadline:

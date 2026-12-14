@@ -98,6 +98,8 @@ def test_pacing_expiry_prevents_get_and_success_admits_exactly_once(monkeypatch)
     monkeypatch.setattr(arbeitnow_module.time, "monotonic", lambda: now[0])
     monkeypatch.setattr("services.discovery.sources.http_client.SourceTransport",
                         lambda _check: httpx.MockTransport(respond))
+    monkeypatch.setattr(arbeitnow_module, "SourceTransport",
+                        lambda _check: httpx.MockTransport(respond))
 
     expired = Arbeitnow(request_timeout=2)
     def expire_during_admission():
@@ -116,3 +118,24 @@ def test_pacing_expiry_prevents_get_and_success_admits_exactly_once(monkeypatch)
     assert successful.search().items == ()
     assert admission_calls == ["admitted"]
     assert len(requests) == 1
+
+
+def test_client_setup_expiry_prevents_dispatch_and_releases_slot(monkeypatch):
+    now = [0.0]
+    requests = []
+    real_client = httpx.Client
+
+    def setup_expiring_client(*args, **kwargs):
+        client = real_client(*args, **kwargs)
+        now[0] = 2.0
+        return client
+
+    monkeypatch.setattr(arbeitnow_module.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr("services.discovery.sources.http_client.httpx.Client", setup_expiring_client)
+    adapter = Arbeitnow(request_timeout=2, transport=httpx.MockTransport(
+        lambda request: requests.append(request) or httpx.Response(200, json={"data": []})))
+    with pytest.raises(SourceError, match="^SOURCE_TIME_LIMIT$"):
+        adapter.search()
+    assert requests == []
+    assert adapter._request_slots.acquire(blocking=False)
+    adapter._request_slots.release()
