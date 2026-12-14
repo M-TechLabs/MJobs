@@ -1,10 +1,11 @@
 """Connected MJ-REQ-155 / #156 continuous company pipeline browser test.
 
-Exercises one deterministic mounted SQLite + local mock ATS fixture scenario
-from company discovery and ATS enrollment through advisory priority shortlist,
-reviewed document preparation, blocked preflight review gate, re-preparation,
-explicit-consent mock confirmation, separate manual tracking, SQLite reopen,
-and analytics linkage.
+Exercises two deterministic mounted SQLite + local mock ATS fixture scenarios:
+the original explicit company enrollment path and an aggregator posting that
+triggers verified first-party bootstrap and dedupes onto the selected job.
+Both proceed through advisory priority shortlist, reviewed document
+preparation, blocked preflight review gate, re-preparation, explicit-consent
+mock confirmation, separate manual tracking, SQLite reopen, and analytics.
 
 Bounded oracle note: in ``FIXTURE`` mode, ``mock-ats`` company enrollment and
 discovery persist ``company_sources``, ``company_ats_tenants``, ``postings``,
@@ -13,22 +14,31 @@ and ``job_lifecycle_observations`` without creating ``job_sources`` or
 links discovered jobs, created applications, ``CONFIRMED`` ATS success rate, and
 tracking outcome denominators, and ``/analytics/source-attribution`` links
 ``application_state="CONFIRMED"``, while per-source attribution fields remain
-unlinked (empty ``company_source_effectiveness`` and ``source=None``).
+unlinked in the original explicit-enrollment case. The aggregator-origin case
+also retains its real global posting and first-party posting on the selected
+canonical job throughout the application and tracking path.
 """
 from copy import deepcopy
 import os
 import unittest
+from unittest.mock import patch
+from uuid import uuid4
 
+import httpx
 from playwright.sync_api import expect
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from cli.ui_navigation import navigate_to_tab
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.company_discovery.public_client import PublicCompanyClient
+from services.discovery.sources.collect import collect_source, configure_source
+from services.discovery.sources.greenhouse import Greenhouse
 from services.applications.attempt_history import read_attempt_history
 from services.tracking.applications import read_application_tracking
 from tests.browser.test_mock_run_controls import MockRunBrowserHarness, ROOT
 from tests.browser.encrypted_mock_session_runner import EncryptedMockSessionMixin
+from tests.integration.test_remotive import RAW_REMOTIVE_PAYLOAD
 from tests.integration.test_spine import PROFILE
 
 
@@ -85,9 +95,257 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
             f"/profiles/fixture/applications/{self.app_id}/mock-runs/{request_id}"
         )
 
-    def test_company_enrollment_shortlist_review_confirmation_tracking_and_analytics(
-        self,
-    ):
+    def _import_aggregator_trigger_through_verified_bootstrap(self):
+        """Create one local-only aggregator-to-employer causal lineage.
+
+        The collector and COMPANY_DISCOVER worker use their real persistence
+        paths. Only their HTTP boundaries are replaced with bounded synthetic
+        responses; neither public HTTP nor external submission is enabled.
+        """
+        from workers.dispatch import enqueue_operation
+        from workers.operations import claim
+        from workers.tasks import execute_operation
+
+        profile = deepcopy(self.store.profile("fixture"))
+        preferences = deepcopy(profile["preferences"])
+        preferences.setdefault("company_discovery", {}).update(
+            company_discovery_enabled=True,
+            employer_verification={
+                "version": 1,
+                "mode": "GREENHOUSE_RECIPROCAL_V1",
+                "activation_id": None,
+            },
+        )
+        profile["preferences"] = preferences
+        self.store.save_profile(profile, expected_version=profile["version"])
+
+        source_id = configure_source(self.store, "default", provider="remotive")
+        with self.store.engine.begin() as connection:
+            connection.execute(
+                update(m.job_sources)
+                .where(m.job_sources.c.id == source_id)
+                .values(rate_limit=1)
+            )
+        row = deepcopy(RAW_REMOTIVE_PAYLOAD["jobs"][0])
+        row["company_name"] = "Example Systems Inc."
+        row["description"] += (
+            '<p><a href="https://job-boards.greenhouse.io/acme/jobs/1001">'
+            "Apply to this job</a></p>"
+        )
+        feed_requests = []
+
+        def feed(request):
+            feed_requests.append(str(request.url))
+            self.assertEqual(
+                (request.method, request.url.host, request.url.path),
+                ("GET", "remotive.com", "/api/remote-jobs"),
+            )
+            return httpx.Response(
+                200, json={"jobs": [row], "job-count": 1}, request=request
+            )
+
+        parent_request_id = "pipeline-156-" + uuid4().hex
+        parent_id = enqueue_operation(
+            self.store,
+            "DISCOVER",
+            "fixture",
+            {
+                "source_id": source_id,
+                "profile_version": self.store.profile("fixture")["version"],
+                "request_id": parent_request_id,
+            },
+        )
+        parent = claim(self.store, parent_id)
+        self.assertIsNotNone(parent)
+        collected = collect_source(
+            self.store,
+            source_id,
+            "fixture",
+            transport=httpx.MockTransport(feed),
+            parent_operation_id=parent_id,
+            parent_operation_attempt=parent["attempt_count"],
+        )
+        self.assertEqual(collected["jobs_seen"], 1)
+        self.assertEqual(len(feed_requests), 1)
+
+        with self.store.engine.connect() as connection:
+            request_row = dict(
+                connection.execute(
+                    select(m.company_discovery_requests).where(
+                        m.company_discovery_requests.c.authorization
+                        == "AGGREGATOR_BOOTSTRAP_PENDING"
+                    )
+                ).mappings().one()
+            )
+            parent_posting = dict(
+                connection.execute(
+                    select(m.postings)
+                    .where(
+                        m.postings.c.source == "remotive",
+                        m.postings.c.source_job_id == "1001",
+                    )
+                ).mappings().one()
+            )
+        self.assertEqual(request_row["authorization"], "AGGREGATOR_BOOTSTRAP_PENDING")
+        self.assertEqual(request_row["trigger_job_id"], parent_posting["job_id"])
+        pending_binding = request_row["domain_evidence"][0]["binding"]
+        self.assertEqual(pending_binding["parent_operation_id"], parent_id)
+        self.assertEqual(pending_binding["parent_request_id"], parent_request_id)
+        self.assertEqual(pending_binding["request_id"], request_row["id"])
+
+        title = "Senior Python Engineer"
+        job_url = "https://acme.example/careers/listing/senior-python-engineer/1001"
+        apply_url = "https://acme.example/careers/apply/senior-python-engineer/1001"
+        from tests.integration.test_official_domain_canonical_apply_proof import (
+            _apply_page,
+            _job_page,
+        )
+
+        native_job = {
+            "id": 1001,
+            "title": title,
+            "absolute_url": job_url,
+            "content": "<p>Build Python SQL backend services.</p>",
+        }
+        inventory = [
+            dict(native_job),
+            {
+                "id": 1002,
+                "title": "Python Engineer",
+                "content": "<p>Build Python and SQL services for the employer.</p>",
+                "absolute_url": "https://boards.greenhouse.io/acme/jobs/1002",
+            },
+            {
+                "id": 1003,
+                "title": "Data Engineer",
+                "content": "<p>Build Python and SQL data pipelines for the employer.</p>",
+                "absolute_url": "https://boards.greenhouse.io/acme/jobs/1003",
+            },
+        ]
+        public_requests = []
+
+        def public_request(url, _deadline):
+            public_requests.append(url)
+            request = httpx.Request("GET", url)
+            parsed = request.url
+            if parsed.path == "/robots.txt":
+                return httpx.Response(
+                    200, text="User-agent: *\nAllow: /", request=request
+                )
+            if (
+                parsed.host == "boards-api.greenhouse.io"
+                and parsed.path == "/v1/boards/acme/jobs/1001"
+            ):
+                return httpx.Response(200, json=native_job, request=request)
+            if url == job_url:
+                return httpx.Response(
+                    200,
+                    text=_job_page(
+                        canonical=job_url,
+                        job_url=job_url,
+                        job_id="1001",
+                        title=title,
+                        company="Example Systems Inc.",
+                        apply_href=apply_url,
+                    ).replace("https://employer.example", "https://acme.example"),
+                    request=request,
+                )
+            if url == apply_url:
+                return httpx.Response(
+                    200,
+                    text=_apply_page(
+                        iframe_src=(
+                            "https://job-boards.greenhouse.io/embed/"
+                            "job_app?for=acme&token=1001"
+                        )
+                    ),
+                    request=request,
+                )
+            return httpx.Response(404, request=request)
+
+        def greenhouse_get(_greenhouse, suffix, params=None):
+            if not suffix:
+                return {"name": "Example Systems Inc."}
+            return {"jobs": deepcopy(inventory)}
+
+        from services.company_discovery.aggregator_bootstrap import BudgetedPublicClient
+        from services.company_discovery.aggregator_workflow import corroborate_aggregator_job
+
+        real_resolver = corroborate_aggregator_job
+
+        def controlled_resolver(*args, **kwargs):
+            return real_resolver(
+                *args, client_factory=BudgetedPublicClient, **kwargs
+            )
+
+        environment = {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_OUTPUT_DIR": str(self.root),
+        }
+        with patch.dict(os.environ, environment), patch.object(
+            PublicCompanyClient, "_request_once", public_request
+        ), patch.object(Greenhouse, "_get", greenhouse_get), patch(
+            "services.company_discovery.aggregator_workflow.corroborate_aggregator_job",
+            controlled_resolver,
+        ):
+            bootstrap = execute_operation(request_row["operation_id"])
+
+        self.assertEqual(bootstrap["status"], "COMPLETED", bootstrap)
+        self.assertTrue(public_requests)
+        self.assertEqual(self.posts, [])
+        self.assertFalse(self.external)
+        with self.store.engine.connect() as connection:
+            completed_operation = connection.execute(
+                select(m.operations).where(
+                    m.operations.c.id == request_row["operation_id"]
+                )
+            ).mappings().one()
+        self.assertEqual(completed_operation["kind"], "COMPANY_DISCOVER")
+        self.assertEqual(completed_operation["state"], "COMPLETED")
+        source_view = self._api_json("/company-sources/view?profile_id=fixture")
+        self.assertEqual(len(source_view["company_sources"]), 1)
+        source = source_view["company_sources"][0]
+        self.assertEqual(source["provider"], "greenhouse")
+        self.assertEqual(source["tenant"], "acme")
+        self.assertEqual(source["company_id"], request_row["company_id"])
+        self.assertTrue(source["enabled"])
+
+        # The source-native 1001 posting must dedupe onto the exact same
+        # canonical job selected from the imported aggregator trigger.
+        self.job = next(
+            row
+            for row in self.store.jobs("fixture")
+            if row["id"] == request_row["trigger_job_id"]
+        )
+        self.assertEqual(str(self.job["requisition"]), "1001")
+        self.assertEqual(self.job["title"], title)
+        self.assertIsNotNone(self.job["match_score"])
+        self.assertGreater(self.job["match_score"], 0)
+        postings = self.store.job(self.job["id"], profile_id="fixture")["postings"]
+        self.assertEqual(
+            {posting["source"] for posting in postings},
+            {"remotive", source["endpoint"]},
+        )
+        self.assertEqual(self.job["posting_count"], 2)
+        self.aggregator_company_id = request_row["company_id"]
+        self.aggregator_request_id = request_row["id"]
+
+        # This existing deterministic negative proves missing employer
+        # verification consent blocks the queued bootstrap before any fetch:
+        # tests/integration/test_aggregator_bootstrap_worker.py::
+        # AggregatorBootstrapWorkerTests.test_queued_v1_without_employer_verification_consent_blocks_before_egress
+        self.assertEqual(self.store.count("applications"), 0)
+        return request_row, source
+
+    def test_company_enrollment_shortlist_review_confirmation_tracking_and_analytics(self):
+        self._run_connected_pipeline(aggregator_origin=False)
+
+    def test_aggregator_bootstrap_dedupes_into_reviewed_mock_confirmation_and_tracking(self):
+        self._run_connected_pipeline(aggregator_origin=True)
+
+    def _run_connected_pipeline(self, *, aggregator_origin):
         settings = self._api_json("/settings")
         self.assertEqual(settings["operation_mode"], "FIXTURE")
         self.assertFalse(settings["external_submission_enabled"])
@@ -95,38 +353,57 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         self.assertEqual(self.store.count("company_job_sources"), 0)
         self.assertEqual(self.store.count("applications"), 0)
 
-        # 1. Queue company discovery & ATS enrollment through the mounted API,
-        # then execute the real COMPANY_DISCOVER worker against mock-ats.
-        discovery_response = self.context.request.post(
-            f"{self.origin}/companies/discovery",
-            data={
-                "company_name": "Example Systems Inc.",
-                "company_website": f"{self.fixture}/company",
-                "reason": "USER_ADDED_COMPANY",
-                "profile_id": "fixture",
-                "request_id": "mj-req-156-company-enrollment",
-            },
-        )
-        try:
-            self.assertEqual(discovery_response.status, 202, discovery_response.text())
-            discovery_queued = discovery_response.json()
-        finally:
-            discovery_response.dispose()
-        self.assertEqual(discovery_queued["status"], "QUEUED", discovery_queued)
-        self.run_worker(discovery_queued["operation_id"], refresh_panel=False)
+        # 1. Keep the original explicit company-enrollment path, and add a
+        # second case whose upstream operation is the real aggregator collector
+        # followed by verified first-party bootstrap on the same fixture DB.
+        if aggregator_origin:
+            request_row, seeded_source = (
+                self._import_aggregator_trigger_through_verified_bootstrap()
+            )
+            discovery_queued = {
+                "status": "COMPLETED",
+                "company_id": request_row["company_id"],
+                "operation_id": request_row["operation_id"],
+            }
+            expected_jobs, expected_postings = 3, 4
+            self.assertIsNotNone(self.job["match_score"])
+            self.assertGreater(self.job["match_score"], 0)
+            company_source_expectation = seeded_source
+        else:
+            discovery_response = self.context.request.post(
+                f"{self.origin}/companies/discovery",
+                data={
+                    "company_name": "Example Systems Inc.",
+                    "company_website": f"{self.fixture}/company",
+                    "reason": "USER_ADDED_COMPANY",
+                    "profile_id": "fixture",
+                    "request_id": "mj-req-156-company-enrollment",
+                },
+            )
+            try:
+                self.assertEqual(discovery_response.status, 202, discovery_response.text())
+                discovery_queued = discovery_response.json()
+            finally:
+                discovery_response.dispose()
+            self.assertEqual(discovery_queued["status"], "QUEUED", discovery_queued)
+            self.run_worker(discovery_queued["operation_id"], refresh_panel=False)
+            expected_jobs, expected_postings = 2, 4
+            self.job = None
+            company_source_expectation = None
 
         self.assertEqual(self.store.count("companies"), 1)
         self.assertEqual(self.store.count("company_job_sources"), 1)
         self.assertEqual(self.store.count("company_ats_tenants"), 1)
-        self.assertEqual(self.store.count("canonical_jobs"), 2)
-        self.assertEqual(self.store.count("job_postings"), 4)
+        self.assertEqual(self.store.count("canonical_jobs"), expected_jobs)
+        self.assertEqual(self.store.count("job_postings"), expected_postings)
 
-        self.job = next(
-            row for row in self.store.jobs("fixture") if row["requisition"] == "B"
-        )
-        self.assertEqual(self.job["title"], "Data Engineer")
-        self.assertEqual(self.job["match_score"], 100)
-        self.assertEqual(self.job["posting_count"], 1)
+        if not aggregator_origin:
+            self.job = next(
+                row for row in self.store.jobs("fixture") if row["requisition"] == "B"
+            )
+            self.assertEqual(self.job["title"], "Data Engineer")
+            self.assertEqual(self.job["match_score"], 100)
+            self.assertEqual(self.job["posting_count"], 1)
 
         # Verify the enrolled company source in Sources UI and API readback.
         self.page.reload(wait_until="domcontentloaded")
@@ -139,9 +416,19 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         company_source = sources_view["company_sources"][0]
         self.assertEqual(company_source["company_id"], discovery_queued["company_id"])
         self.assertEqual(company_source["company_name"], "Example Systems Inc.")
-        self.assertEqual(company_source["provider"], "mock-ats")
-        self.assertEqual(company_source["tenant"], "example")
-        self.assertEqual(company_source["collection_strategy"], "FIXTURE")
+        self.assertEqual(
+            company_source["provider"],
+            "greenhouse" if aggregator_origin else "mock-ats",
+        )
+        self.assertEqual(
+            company_source["tenant"], "acme" if aggregator_origin else "example"
+        )
+        if company_source_expectation is not None:
+            self.assertEqual(company_source["id"], company_source_expectation["id"])
+        self.assertEqual(
+            company_source["collection_strategy"],
+            "API" if aggregator_origin else "FIXTURE",
+        )
         self.assertTrue(company_source["discovered_automatically"])
         self.assertTrue(company_source["enabled"])
         self.assertTrue(
@@ -153,7 +440,9 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         source_card = self.page.locator(f'[data-source-id="{company_source["id"]}"]')
         expect(source_card).to_be_visible()
         expect(source_card).to_contain_text("Example Systems Inc.")
-        expect(source_card).to_contain_text("mock-ats / example")
+        expect(source_card).to_contain_text(
+            "greenhouse / acme" if aggregator_origin else "mock-ats / example"
+        )
 
         # 2. Shortlist ranking via application_priority and Pipeline readiness.
         navigate_to_tab(self.page, "Jobs")
@@ -399,6 +688,27 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
             persisted = reopened.application(self.app_id)
             self.assertEqual(persisted["state"], "CONFIRMED")
             self.assertEqual(persisted["confirmation"], final_app["confirmation"])
+            if aggregator_origin:
+                with reopened.engine.connect() as connection:
+                    lineage = connection.execute(
+                        select(m.company_discovery_requests).where(
+                            m.company_discovery_requests.c.id
+                            == self.aggregator_request_id
+                        )
+                    ).mappings().one()
+                    linked_postings = list(
+                        connection.execute(
+                            select(m.postings).where(
+                                m.postings.c.job_id == persisted["job_id"]
+                            )
+                        ).mappings()
+                    )
+                self.assertEqual(lineage["company_id"], self.aggregator_company_id)
+                self.assertEqual(lineage["trigger_job_id"], persisted["job_id"])
+                self.assertEqual(
+                    {row["source"] for row in linked_postings},
+                    {"remotive", company_source["endpoint"]},
+                )
             history = read_attempt_history(reopened, "fixture", self.app_id)
             self.assertFalse(history["external_submission_enabled"])
             submitted = [
@@ -495,22 +805,23 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         expect(
             analytics_panel.get_by_role("article", name="ATS success rate", exact=True)
         ).to_contain_text("100.0%")
-        expect(
-            analytics_panel.get_by_role(
-                "region", name="Company-source effectiveness", exact=True
-            )
-        ).to_contain_text(
-            "Source attribution is unavailable for 2 jobs; effectiveness is unknown."
-        )
         attribution_panel = analytics_panel.get_by_role(
             "region", name="Source attribution analytics", exact=True
         )
-        expect(attribution_panel).to_contain_text(
-            "Unknown source · saved state CONFIRMED"
-        )
+        if not aggregator_origin:
+            expect(
+                analytics_panel.get_by_role(
+                    "region", name="Company-source effectiveness", exact=True
+                )
+            ).to_contain_text(
+                "Source attribution is unavailable for 2 jobs; effectiveness is unknown."
+            )
+            expect(attribution_panel).to_contain_text(
+                "Unknown source · saved state CONFIRMED"
+            )
 
         report = self._api_json("/profiles/fixture/analytics?days=90")
-        self.assertEqual(report["jobs"]["total"], 2)
+        self.assertEqual(report["jobs"]["total"], expected_jobs)
         self.assertEqual(report["applications"]["total"], 1)
         self.assertEqual(
             report["ats_success_rate"],
@@ -522,38 +833,52 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
             report["manual_intervention_rate"],
             {"value": 0.0, "numerator": 0, "denominator": 1},
         )
-        self.assertEqual(report["company_source_effectiveness"], [])
-        self.assertEqual(report["source_effectiveness"], [])
-        self.assertEqual(
-            report["source_attribution_coverage"],
-            {
-                "jobs_with_global_source": 0,
-                "jobs_without_global_source": 2,
-                "jobs_with_company_source": 0,
-                "jobs_without_company_source": 2,
-            },
-        )
+        if not aggregator_origin:
+            self.assertEqual(report["company_source_effectiveness"], [])
+            self.assertEqual(report["source_effectiveness"], [])
+            self.assertEqual(
+                report["source_attribution_coverage"],
+                {
+                    "jobs_with_global_source": 0,
+                    "jobs_without_global_source": 2,
+                    "jobs_with_company_source": 0,
+                    "jobs_without_company_source": 2,
+                },
+            )
+        else:
+            coverage = report["source_attribution_coverage"]
+            self.assertEqual(
+                coverage["jobs_with_company_source"]
+                + coverage["jobs_without_company_source"],
+                expected_jobs,
+            )
 
         attribution = self._api_json("/analytics/source-attribution?profile_id=fixture")
         job_analytics = next(
             row for row in attribution["jobs"] if row["job_id"] == self.job["id"]
         )
-        self.assertIsNone(job_analytics["first_discovered"])
-        self.assertIsNone(job_analytics["authoritative_posting"])
         self.assertEqual(
-            job_analytics["application_source"],
-            {"source": None, "application_state": "CONFIRMED"},
+            job_analytics["application_source"]["application_state"], "CONFIRMED"
         )
-        self.assertEqual(
-            attribution["coverage"],
-            {
-                "total_jobs": 2,
-                "sampled_jobs": 2,
-                "first_discovered": 0,
-                "authoritative_posting": 0,
-                "application_source": 0,
-            },
-        )
+        if not aggregator_origin:
+            self.assertIsNone(job_analytics["first_discovered"])
+            self.assertIsNone(job_analytics["authoritative_posting"])
+            self.assertEqual(
+                job_analytics["application_source"],
+                {"source": None, "application_state": "CONFIRMED"},
+            )
+            self.assertEqual(
+                attribution["coverage"],
+                {
+                    "total_jobs": 2,
+                    "sampled_jobs": 2,
+                    "first_discovered": 0,
+                    "authoritative_posting": 0,
+                    "application_source": 0,
+                },
+            )
+        else:
+            self.assertEqual(attribution["coverage"]["total_jobs"], expected_jobs)
 
         # Profile isolation across applications, company sources, and analytics.
         other_apps = self._api_json("/applications?profile_id=other")
@@ -561,19 +886,30 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
             any(row["id"] == self.app_id for row in other_apps["applications"])
         )
         other_sources = self._api_json("/company-sources/view?profile_id=other")
-        self.assertEqual(other_sources["company_sources"][0]["applications"], 0)
+        if aggregator_origin:
+            self.assertTrue(
+                all(row["applications"] == 0 for row in other_sources["company_sources"])
+            )
+        else:
+            self.assertEqual(other_sources["company_sources"][0]["applications"], 0)
         other_report = self._api_json("/profiles/other/analytics?days=90")
-        self.assertEqual(other_report["jobs"]["total"], 0)
         self.assertEqual(other_report["applications"]["total"], 0)
         other_attribution = self._api_json(
             "/analytics/source-attribution?profile_id=other"
         )
         other_job = next(
-            row
-            for row in other_attribution["jobs"]
-            if row["job_id"] == self.job["id"]
+            (
+                row
+                for row in other_attribution["jobs"]
+                if row["job_id"] == self.job["id"]
+            ),
+            None,
         )
-        self.assertIsNone(other_job["application_source"])
+        if other_job is not None:
+            self.assertIsNone(other_job["application_source"])
+        if not aggregator_origin:
+            self.assertEqual(other_report["jobs"]["total"], 0)
+            self.assertIsNone(other_job)
 
         self.assertEqual(self.counts()["submit"], 1)
         self.assertEqual(len(self.posts), 3)
