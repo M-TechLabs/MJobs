@@ -784,8 +784,36 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         self.assertEqual(first_request_after_rollback['domain_evidence'], original_domain_evidence)
         self.assertEqual([row['id'] for row in sources_after_rollback], [original_source_id])
 
-        self.assertEqual(retry_dead_letter(self.case.store, second_operation['id'])['state'], 'QUEUED')
-        second = self._execute(operation_id=second_operation['id'], operation_mode='PERSONAL')
+        from datetime import datetime, timedelta, timezone
+        from packages.persistence import store as persistence_store
+        from services.company_discovery import ats_enrollment
+        from services.discovery.sources import collect as source_collect
+        from workers import operations as worker_operations
+
+        with self.case.store.engine.connect() as connection:
+            collector_source = dict(connection.execute(select(m.job_sources).where(
+                m.job_sources.c.id == greenhouse_source['collector_source_id']
+            )).mappings().one())
+        persisted_last_attempt = datetime.fromisoformat(collector_source['last_attempt'])
+        retry_at = persisted_last_attempt + timedelta(
+            seconds=collector_source['poll_interval'], microseconds=1)
+
+        class FixedRetryClock(datetime):
+            instant = retry_at
+
+            @classmethod
+            def now(cls, tz=None):
+                return cls.instant.astimezone(tz) if tz is not None else cls.instant.replace(tzinfo=None)
+
+        # Retry admission, worker lease, and guarded enrollment/collection all
+        # observe one instant derived from the persisted collector cooldown.
+        with patch.object(persistence_store, 'datetime', FixedRetryClock), \
+             patch.object(worker_operations, 'datetime', FixedRetryClock), \
+             patch.object(source_collect, 'datetime', FixedRetryClock), \
+             patch.object(ats_enrollment, 'datetime', FixedRetryClock):
+            self.assertEqual(retry_dead_letter(
+                self.case.store, second_operation['id'])['state'], 'QUEUED')
+            second = self._execute(operation_id=second_operation['id'], operation_mode='PERSONAL')
         self.assertEqual(second['status'], 'COMPLETED', second)
         self.assertIn('https://acme.example/', self.network)
         with self.case.store.engine.connect() as connection:
