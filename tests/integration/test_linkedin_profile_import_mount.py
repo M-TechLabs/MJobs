@@ -166,6 +166,122 @@ class LinkedInProfileImportMountTests(unittest.TestCase):
         finally:
             reopened_store.engine.dispose()
 
+    def test_mounted_explicit_retry_recovers_crash_after_fact_save_without_overwriting_edit(self):
+        """The mounted retry finalizes only the exact saved fact after reopen."""
+        from services.career_profile import linkedin_export as importer
+
+        owner_collection = self._collection("linkedin-owner")
+        uploaded = self.client.post(
+            owner_collection, content=self.raw,
+            headers={"content-type": "application/zip", "x-filename": "synthetic-profile.zip"},
+        )
+        self.assertEqual(uploaded.status_code, 201, uploaded.text)
+        imported = uploaded.json()
+        claim = imported["claims"][0]
+        review_path = (
+            f"{owner_collection}/{imported['import']['id']}/claims/{claim['id']}/review"
+        )
+        base_version = self.store.profile("linkedin-owner")["version"]
+        original_append = importer._append_approved_fact
+
+        def save_then_crash(store, profile, fact):
+            original_append(store, profile, fact)
+            raise RuntimeError("synthetic crash after profile fact save")
+
+        with patch.object(importer, "_append_approved_fact", save_then_crash):
+            with self.assertRaisesRegex(RuntimeError, "after profile fact save"):
+                self.client.post(review_path, json={
+                    "decision": "APPROVE",
+                    "expected_text_sha256": claim["text_sha256"],
+                })
+
+        after_crash = self.client.get(
+            f"{owner_collection}/{imported['import']['id']}"
+        )
+        self.assertEqual(after_crash.status_code, 200, after_crash.text)
+        approving = after_crash.json()["claims"][0]
+        self.assertEqual(approving["state"], "APPROVING")
+        self.assertEqual(approving["expected_profile_version"], base_version)
+        self.assertEqual(len(self.store.profile("linkedin-owner")["facts"]), 1)
+
+        # A later user edit creates a newer immutable fact version. Retry may
+        # close the historical approval receipt, but must not rewrite this row.
+        edited_profile = self.store.profile("linkedin-owner")
+        edited_profile["facts"][0]["text"] = "Synthetic systems testing, edited later"
+        current_version = self.store.save_profile(
+            edited_profile, expected_version=edited_profile["version"],
+            require_expected_version=True,
+        )
+
+        def durable_snapshot():
+            listed = self.client.get(owner_collection)
+            readback = self.client.get(f"{owner_collection}/{imported['import']['id']}")
+            return (
+                listed.status_code, listed.json(), readback.status_code, readback.json(),
+                self.store.profile("linkedin-owner"),
+            )
+
+        before_refusal = durable_snapshot()
+        refused = self.client.post(review_path, json={
+            "decision": "APPROVE",
+            "expected_text_sha256": approving["text_sha256"],
+            "confirm_retry": True,
+            "decision_token": "0" * 64,
+            "expected_current_profile_version": current_version,
+        })
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.assertEqual(refused.json()["detail"]["code"], "APPROVAL_INTENT_CONFLICT")
+        self.assertEqual(durable_snapshot(), before_refusal)
+
+        self.client.close()
+        self.store.engine.dispose()
+        reopened_store = Store(self.database_url)
+        self.store = reopened_store
+        self.addCleanup(reopened_store.engine.dispose)
+        reopened_app = create_app(
+            reopened_store, "http://127.0.0.1:1", self.output,
+            operation_mode="PERSONAL",
+        )
+        with TestClient(reopened_app) as reopened_client:
+            self.client = reopened_client
+            readback = reopened_client.get(f"{owner_collection}/{imported['import']['id']}")
+            self.assertEqual(readback.status_code, 200, readback.text)
+            reopened_claim = readback.json()["claims"][0]
+            self.assertEqual(reopened_claim["state"], "APPROVING")
+            self.assertEqual(reopened_claim["decision_token"], approving["decision_token"])
+            self.assertEqual(reopened_claim["expected_profile_version"], base_version)
+
+            recovered = reopened_client.post(review_path, json={
+                "decision": "APPROVE",
+                "expected_text_sha256": reopened_claim["text_sha256"],
+                "confirm_retry": True,
+                "decision_token": reopened_claim["decision_token"],
+                "expected_current_profile_version": current_version,
+            })
+            self.assertEqual(recovered.status_code, 200, recovered.text)
+            receipt = recovered.json()
+            expected_fact_id = identity(
+                "linkedin-profile-fact", imported["import"]["id"], claim["id"],
+            )
+            self.assertEqual(receipt, {
+                "claim_id": claim["id"], "state": "APPROVED", "fact_id": expected_fact_id,
+            })
+
+            durable = reopened_client.get(f"{owner_collection}/{imported['import']['id']}")
+            self.assertEqual(durable.status_code, 200, durable.text)
+            approved = durable.json()["claims"][0]
+            self.assertEqual(approved["state"], "APPROVED")
+            self.assertEqual(approved["fact_id"], expected_fact_id)
+            self.assertEqual(approved["expected_profile_version"], base_version)
+            self.assertIsNotNone(approved["reviewed_at"])
+            saved_profile = reopened_store.profile("linkedin-owner")
+            self.assertEqual(saved_profile["version"], current_version)
+            self.assertEqual(len(saved_profile["facts"]), 1)
+            self.assertEqual(saved_profile["facts"][0]["fact_id"], expected_fact_id)
+            self.assertEqual(saved_profile["facts"][0]["text"],
+                             "Synthetic systems testing, edited later")
+            self.assertEqual(reopened_client.get(self._collection("linkedin-other")).json()["imports"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
