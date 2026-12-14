@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-13T23:19:42Z",
+  "timestamp": "2026-12-14T03:29:56Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1610,9 +1610,11 @@
     },
     {
       "requirement_id": "MJ-REQ-118",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-req-118-application-priority.json"
+      ],
+      "note": "Protected local acceptance verifies distinct advisory application priority and all eight optional structured inputs. Missing or invalid inputs remain UNKNOWN. No production complexity producer, live provider inference, hosted check or deployment is claimed.",
       "priority": "P3",
       "area": "matching_ai",
       "category": "major-feature"

@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T03:29:56Z",
+  "requirement_id": "MJ-REQ-118",
+  "issue": 119,
+  "result": "PASS",
+  "source_prs": [
+    1450
+  ],
+  "tested": {
+    "protected_revision": "b7155f90a9b2d757c4d2eaf0bc52d5cf51a0bdfd",
+    "tree": "18f4133abcea58776059b321db03ad010517f47f",
+    "platform": "Windows",
+    "runs": [
+      {
+        "kind": "Python unit and SQLite API",
+        "testcases": 45,
+        "subtests": 8,
+        "failures": 0,
+        "skips": 0,
+        "junit_sha256": "CC633471DE893752AC7370589CE685FEBC72E9A6904B64BCBF079559EE220D19",
+        "selectors": [
+          "tests/unit/test_application_priority.py",
+          "tests/unit/test_application_priority_467.py",
+          "tests/unit/test_matching_application_priority.py",
+          "tests/integration/test_application_priority_api.py",
+          "tests/integration/test_application_priority_app_mount.py",
+          "tests/integration/test_application_priority_467_api.py"
+        ],
+        "command": "python -m pytest -q <six recorded selectors> --junitxml <private receipt>"
+      },
+      {
+        "kind": "Vitest",
+        "testcases": 22,
+        "subtests": 0,
+        "failures": 0,
+        "skips": 0,
+        "junit_sha256": "03546E18FA21407872D36A1D7E629EF72AAB73999195F5F0070B819E8922DC7D",
+        "selectors": [
+          "apps/web/src/application-priority.test.tsx",
+          "apps/web/src/application-priority-panel.test.tsx",
+          "apps/web/src/application-priority-client.test.ts"
+        ],
+        "command": "node ./node_modules/vitest/vitest.mjs run --no-cache --coverage.enabled=false --maxWorkers=1 --no-file-parallelism --reporter=default --reporter=junit --outputFile <private receipt> <three recorded selectors>"
+      },
+      {
+        "kind": "Windows Chromium on owned loopback fixtures",
+        "testcases": 3,
+        "subtests": 0,
+        "failures": 0,
+        "skips": 0,
+        "junit_sha256": "F15BF8E7BF69660066CC119902E23BCE1DE90990BCF0D3176334BA0BF77B408A",
+        "selectors": [
+          "tests/browser/test_application_priority_mount.py::ApplicationPriorityMountedPanelBrowserTests::test_mounted_panel_hides_misscoped_data_and_retries_read_only",
+          "tests/browser/test_application_priority_467.py",
+          "tests/browser/test_application_confirmation_recovery.py::ConfirmationRecoveryBrowserTests::test_lost_receipt_restart_and_connected_check_never_resubmit"
+        ],
+        "requirement_testcases": 2,
+        "command": "python -m pytest -q -ra --tb=short -o faulthandler_timeout=55 --junitxml <private receipt> <three recorded selectors>"
+      }
+    ],
+    "git_blobs": {
+      "apps/api/application_priority.py": "6a4b914477920176f86c8c582c10aaa5e1716d51",
+      "apps/api/main.py": "efe73c6958a48326f8a188c2f2a40c97f7c4b2dd",
+      "apps/web/package-lock.json": "2c71a747e40d2d25a2f5abfa039ae7dd1efc0f37",
+      "apps/web/src/application-priority-client.test.ts": "a1c0001b7efb7b082faf586a52a61dc9e9a05f75",
+      "apps/web/src/application-priority-client.ts": "1037b69241e69d71915d3412406cc1be2943281e",
+      "apps/web/src/application-priority-panel.test.tsx": "79e2ac6b10ca98b7ef07472eceda81488b2085d7",
+      "apps/web/src/application-priority-panel.tsx": "360f408fbcb38b5f7c49b830d52f253d35c7b8bd",
+      "apps/web/src/application-priority.test.tsx": "1ceb4ba50879695c6e1e1e649f91f60d80bb755b",
+      "apps/web/src/application-priority.tsx": "271df0a501d401060b95be0abc0a1ab0b8551add",
+      "apps/web/src/main.tsx": "51eb6bd2fa863b7780d035e5ad845aee06c0c7e6",
+      "services/discovery/application_priority.py": "04f8c56d0b878e7547bf28bd1b5bd8a713a8d142",
+      "tests/browser/test_application_priority_467.py": "9f38abaf129e200a807925c9961d0c9153c733c2",
+      "tests/browser/test_application_priority_mount.py": "550a2fde70e1693b1b1a5ff7fd5a4c92b63d235c",
+      "tests/integration/test_application_priority_467_api.py": "e8259520ba41b7564bb03e4b322a0dc55dcfa0ed",
+      "tests/integration/test_application_priority_api.py": "085c7a6fe93ec346cb3b197887d1d6ab628fd44d",
+      "tests/integration/test_application_priority_app_mount.py": "ca6abdaa222357f3b7bcec3a501cc6e435d5660e",
+      "tests/unit/test_application_priority.py": "169d79540e8a58251b95dc253ce2bee3b009ef45",
+      "tests/unit/test_application_priority_467.py": "50138b3c4e8b780a96017bcbebd45bd48e22ef9b",
+      "tests/unit/test_matching_application_priority.py": "1e3bfd590dd1c65802ba676ec30e04e8c885924f"
+    }
+  },
+  "criteria": {
+    "separate_priority": "The composed, profile-scoped API exposes advisory priority and its reasoned contribution breakdown alongside an unchanged match score. A closed posting is suppressed in a distinct priority rule; the browser checks that ordering and the mounted panel's stale response/retry behavior.",
+    "deterministic_optional_factors": "The unit and API fixtures supply and exercise match, posting age, salary, company preference, direct-employer availability, application complexity, source freshness and expiration risk. The production API reads explicit supported input; missing and invalid signals remain UNKNOWN and lower coverage. The mounted panel shows factor explanations."
+  },
+  "additional_verification": {
+    "web_build_source": "d1d7c5c172c04e722380a27953b2a690b0d925ce",
+    "web_tree": "21d2b79d1c4bdb296a63950519d22faf5e725da1",
+    "dist_sha256": {
+      "index.html": "A556C8C80D882653FF936F9DD7F6F4703B836A2F8C70D5E7D7C5A54F15B74EC4",
+      "assets/index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "assets/index-CiMCuIm8.js": "89598CBAD2169DD0D8E45CC6FBB3D6C929CFC27F6393013444E860B1A9F2C430"
+    },
+    "build": "Reused the previously tested TypeScript/Vite output from protected PR #1447. Git confirmed all web inputs are byte-identical at the tested revision.",
+    "chromium_admission": {
+      "mean_cpu_percent": 20.48,
+      "free_ram_gib": 27.72,
+      "other_owned_heavy_processes": 0
+    }
+  },
+  "review": "Independent local source review confirmed the literal may-consider clauses, named selectors, truthful UNKNOWN behavior and separation from match score. The coordinator additionally checked the recorded JUnit digests and parsed results.",
+  "scope": "Authored advisory priority contract for supported structured inputs with synthetic SQLite and owned local Chromium. No ordinary job-source producer for application complexity or recruiter classification was verified; production keeps those factors UNKNOWN unless explicit supported evidence is supplied.",
+  "external_provider": "NOT_RUN",
+  "postgresql": "NOT_RUN",
+  "hosted_execution": "NOT_RUN",
+  "production_deployment": "NOT_RUN"
+}
