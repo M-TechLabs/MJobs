@@ -1,0 +1,300 @@
+"""The agent-facing CLI document contract must stay stable and fail closed (MJ-REF-040)."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+
+import pytest
+
+from cli import contract
+from cli import verify_readiness as cli
+from cli.verification_checks import new_report
+
+ROOT = Path(__file__).resolve().parents[2]
+SCHEMA_PATH = ROOT / "docs" / "reference" / "CLI_MACHINE_CONTRACT.schema.json"
+REVISION = "a" * 40
+DIGEST = "b" * 64
+RUN_CONNECTED = "cli.verification_checks.run_connected"
+
+
+def _payload(ready=True, **overrides):
+    checks = {
+        "configuration": True, "schema": True, "database": True, "queue": True,
+        "scheduler": True, "worker": True,
+        "workers": {name: True for name, _ in cli._QUEUE_LABELS},
+    }
+    payload = {"status": "ready" if ready else "degraded", "db_backend": "postgresql",
+               "checks": checks}
+    payload.update(overrides)
+    return payload
+
+
+def observed(ready=True):
+    """One complete readiness result, shaped exactly like collect_readiness."""
+    result = cli.evaluate_readiness(_payload(ready))
+    result.update(observed_at="2026-12-14T00:00:00+00:00",
+                  scope=contract.READINESS_SCOPE, api_origin="http://127.0.0.1:18700")
+    return result
+
+
+def forbidden(*_args, **_kwargs):
+    pytest.fail("a refused invocation reached execution")
+
+
+# --- shipped schema and document shapes -------------------------------------
+
+def test_shipped_schema_matches_the_code_authority():
+    shipped = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    assert shipped == contract.REPORT_SCHEMA
+    assert shipped["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+    assert shipped["oneOf"] == [
+        {"$ref": "#/$defs/verification"},
+        {"$ref": "#/$defs/operation"},
+        {"$ref": "#/$defs/error"},
+    ]
+    assert set(shipped["$defs"]) == {
+        "status", "stateCode", "nullableStateCode", "verification", "operation", "error",
+    }
+
+
+def test_verification_envelope_round_trips_through_validation():
+    document = cli.readiness_document(observed(ready=True))
+    assert contract.validate_document(document) == document
+    assert document["document"] == "verification"
+    assert document["status"] == "PASS" and document["exit_code"] == 0
+    assert document["resumable"] is False
+    assert document["provenance"] == {
+        "source": "live_api_runtime_probe", "read_only": True, "verified_facts_only": True}
+    assert json.loads(json.dumps(document)) == document
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda d: d.pop("provenance"),
+    lambda d: d.update(extra="unexpected"),
+    lambda d: d.update(status="ERROR"),
+    lambda d: d.update(exit_code=7),
+    lambda d: d.update(evidence="MAYBE"),
+    lambda d: d.update(evidence=None),
+    lambda d: d.update(document="error"),
+    lambda d: d.update(scope="whole-product acceptance"),
+    lambda d: d.update(resumable=True),
+    lambda d: d.update(resumable=0),
+    lambda d: d.update(schema_version=2),
+    lambda d: d.update(schema_version=True),
+    lambda d: d.update(exit_code=True),
+    lambda d: d.update(checks={}),
+    lambda d: d.update(checks={"Configuration valid": "ready"}),
+    lambda d: d.update(checks=["Configuration valid"]),
+    lambda d: d["provenance"].update(read_only=False),
+    lambda d: d["provenance"].update(verified_facts_only="yes"),
+    lambda d: d["provenance"].update(source="synthetic"),
+])
+def test_verification_document_rejects_unstable_shapes(mutate):
+    document = cli.readiness_document(observed())
+    mutate(document)
+    with pytest.raises(ValueError):
+        contract.validate_document(document)
+
+
+def test_error_document_accepts_every_registered_code_and_rejects_unknown():
+    for code in sorted(contract.ADMISSION_CODES | contract.OPERATION_CODES):
+        document = contract.error_envelope(mode="READINESS", code=code,
+                                           message=contract.CANONICAL_MESSAGES[code])
+        assert contract.validate_document(document) == document
+        assert document["exit_code"] == 2 and document["resumable"] is False
+        assert document["status"] == "ERROR"
+    for code in ("CLI_NOT_REGISTERED", "", "lower_case"):
+        with pytest.raises(ValueError):
+            contract.error_envelope(mode="READINESS", code=code, message="x")
+
+
+def test_error_message_is_single_line_bounded_and_never_empty():
+    document = contract.error_envelope(
+        mode="READINESS", code=contract.ERROR_CODE_USAGE,
+        message="line\nbreak\x00 and\tspaces" + "x" * 500)
+    message = document["error"]["message"]
+    assert "\n" not in message and "\x00" not in message and "\t" not in message
+    assert len(message) <= 360
+    empty = contract.error_envelope(mode="READINESS", code=contract.ERROR_CODE_USAGE,
+                                    message="")
+    assert empty["error"]["message"] and contract.validate_document(empty) == empty
+
+
+def test_canonical_messages_cover_registered_codes():
+    assert set(contract.CANONICAL_MESSAGES) == set(contract.ADMISSION_CODES | contract.OPERATION_CODES)
+    for code, message in contract.CANONICAL_MESSAGES.items():
+        assert message and message == message.strip()
+        assert "\n" not in message and len(message) <= 360
+        document = contract.error_envelope(mode="READINESS", code=code, message=message)
+        assert document["error"] == {"code": code, "message": message}
+
+
+# --- registry completeness against the real entry points --------------------
+
+_LITERAL = re.compile(r'"(CLI_[A-Z0-9_]+)"')
+
+
+def _literals(relative):
+    return set(_LITERAL.findall((ROOT / relative).read_text(encoding="utf-8")))
+
+
+def test_maintenance_client_codes_are_all_registered():
+    emitted = _literals("cli/__main__.py")
+    assert emitted == set(contract.MAINTENANCE_CODES)
+    assert emitted <= contract.ERROR_CODES
+
+
+def test_verification_cli_emits_no_unregistered_literal():
+    assert _literals("cli/verify_readiness.py") <= contract.ERROR_CODES
+
+
+# --- readiness --json behavior ---------------------------------------------
+
+@pytest.mark.parametrize(("ready", "status", "exit_code"), [
+    (True, "PASS", 0), (False, "FAIL", 1),
+])
+def test_readiness_json_emits_one_versioned_document(monkeypatch, capsys, ready, status, exit_code):
+    monkeypatch.setattr(cli, "collect_readiness", lambda *_a, **_k: observed(ready))
+    assert cli.main(["--json"]) == exit_code
+    captured = capsys.readouterr()
+    document = json.loads(captured.out)
+    assert contract.validate_document(document) == document
+    assert (document["status"], document["exit_code"]) == (status, exit_code)
+    assert document["document"] == "verification" and document["resumable"] is False
+    assert captured.err == ""
+
+
+def test_readiness_json_keeps_private_response_fields_out(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "collect_readiness", lambda *_a, **_k: observed(True))
+    assert cli.main(["--json"]) == 0
+    document = json.loads(capsys.readouterr().out)
+    serialized = json.dumps(document)
+    assert "private" not in serialized and "DO_NOT_PRINT" not in serialized
+    assert set(document["checks"]) == set(observed(True)["checks"])
+
+
+def test_readiness_text_mode_is_unchanged(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "collect_readiness", lambda *_a, **_k: observed(False))
+    assert cli.main([]) == 1
+    output = capsys.readouterr()
+    assert output.out.startswith("Job Platform Verification\n")
+    assert not output.out.lstrip().startswith("{")
+
+
+# --- structured refusal of every admission class ---------------------------
+
+REFUSALS = (
+    (["--json", "--full"], contract.ERROR_CODE_FIXTURE_REQUIRED,
+     "requires explicit --fixture admission"),
+    (["--json", "--dry-run"], contract.ERROR_CODE_FIXTURE_REQUIRED,
+     "requires explicit --fixture admission"),
+    (["--json", "--fixture"], contract.ERROR_CODE_FLAG_REQUIRES_MODE, "--fixture"),
+    (["--json", "--connected-timeout", "60"], contract.ERROR_CODE_FLAG_REQUIRES_MODE, "timeout"),
+    (["--json", "--full", "--dry-run"], contract.ERROR_CODE_MODE_CONFLICT, "one execution mode"),
+    (["--json", "--dry-run", "--fixture", "--api", "http://127.0.0.1:18801"],
+     contract.ERROR_CODE_API_NOT_ALLOWED, "fixture target"),
+    (["--json", "--api", "http://127.0.0.1:99999"], contract.ERROR_CODE_API_INVALID, "origin"),
+    (["--json", "--timeout", "0"], contract.ERROR_CODE_TIMEOUT_INVALID, "timeout"),
+    (["--json", "--full", "--fixture", "--connected-timeout", "0"],
+     contract.ERROR_CODE_CONNECTED_TIMEOUT_INVALID, "connected timeout"),
+    (["--json", "--unknown-flag"], contract.ERROR_CODE_USAGE, "invalid"),
+)
+
+
+@pytest.mark.parametrize(("argv", "code", "hint"), REFUSALS)
+def test_json_refusal_is_structured_and_touches_no_service(monkeypatch, capsys, argv, code, hint):
+    monkeypatch.setattr(cli, "collect_readiness", forbidden)
+    monkeypatch.setattr(RUN_CONNECTED, forbidden)
+    with pytest.raises(SystemExit) as result:
+        cli.main(argv)
+    assert result.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    document = json.loads(captured.err)
+    assert contract.validate_document(document) == document
+    assert document["document"] == "error" and document["exit_code"] == 2
+    assert document["error"] == {"code": code, "message": contract.CANONICAL_MESSAGES[code]}
+    assert hint in document["error"]["message"]
+
+
+def test_json_refusal_never_echoes_caller_supplied_values(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "collect_readiness", forbidden)
+    secret = "https://agent:synthetic-secret@employer.invalid"
+    with pytest.raises(SystemExit) as result:
+        cli.main(["--json", "--api", secret])
+    assert result.value.code == 2
+    stderr = capsys.readouterr().err
+    assert json.loads(stderr)["error"]["code"] == contract.ERROR_CODE_API_INVALID
+    for fragment in ("synthetic-secret", "agent", "employer.invalid"):
+        assert fragment not in stderr
+
+
+def test_refusal_without_json_keeps_the_legacy_text_surface(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "collect_readiness", forbidden)
+    with pytest.raises(SystemExit) as result:
+        cli.main(["--full"])
+    assert result.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("verify_readiness.py: error: ")
+
+
+def test_help_still_exits_zero(capsys):
+    with pytest.raises(SystemExit) as result:
+        cli.main(["--help"])
+    assert result.value.code == 0
+    assert "usage:" in capsys.readouterr().out
+
+
+# --- execution report invariants -------------------------------------------
+
+@pytest.mark.parametrize("mode", ["CONNECTED", "DRY_RUN"])
+def test_execution_report_invariants_accept_current_reports(mode):
+    report = new_report("synthetic-invocation", REVISION, DIGEST, mode=mode)
+    assert contract.validate_execution_report(report) == report
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda r: r.update(external_submission_enabled=True),
+    lambda r: r.update(execution_mode="LIVE"),
+    lambda r: r.update(scope=""),
+    lambda r: r.update(invocation_id=""),
+    lambda r: r.update(revision="short"),
+    lambda r: r.update(source_sha256="n" * 40),
+    lambda r: r.update(checks={}),
+    lambda r: next(iter(r["checks"].values())).update(status="OK"),
+    lambda r: next(iter(r["checks"].values())).update(reason=""),
+    lambda r: r.update(schema_version=3),
+])
+def test_execution_report_invariants_reject_unstable_reports(mutate):
+    report = new_report("synthetic-invocation", REVISION, DIGEST)
+    mutate(report)
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
+def test_full_execution_report_invariants_accept_and_reject():
+    functional = new_report("synthetic-invocation", REVISION, DIGEST)
+    full = {
+        "schema_version": 1, "mode": "FULL", "started_at": "2026-12-14T00:00:00+00:00",
+        "finished_at": "2026-12-14T00:00:01+00:00", "status": "PASS", "exit_code": 0,
+        "runtime_before": {}, "runtime_after": {}, "functional": functional,
+        "revision_identity": {},
+    }
+    assert contract.validate_execution_report(full) == full
+    for change in ({"status": "PARTIAL"}, {"exit_code": 7}, {"functional": None},
+                   {"status": None}):
+        mutated = dict(full, **change)
+        with pytest.raises(ValueError):
+            contract.validate_execution_report(mutated)
+
+
+def test_no_document_claims_resumption_or_submission():
+    verification = cli.readiness_document(observed())
+    error = contract.error_envelope(mode="READINESS", code=contract.ERROR_CODE_USAGE,
+                                    message=contract.CANONICAL_MESSAGES[contract.ERROR_CODE_USAGE])
+    for document in (verification, error):
+        assert document["resumable"] is False
+        assert "resume_token" not in document and "cursor" not in document
+        assert document.get("external_submission_enabled") is not True
