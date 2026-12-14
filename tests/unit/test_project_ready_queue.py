@@ -75,6 +75,7 @@ class ProjectReadyQueueTests(unittest.TestCase):
 
     def test_candidate_specific_inventory_ignores_known_unrelated_fleet_churn(self):
         reconcile_owner_inventory({"old": {701}}, {"new": {702}}, {389})
+        reconcile_owner_inventory({"old": set()}, {"new": set()}, {389})
         with self.assertRaises(OwnershipRace):
             reconcile_owner_inventory({"old": {389}}, {}, {389})
         with self.assertRaises(OwnershipRace):
@@ -162,7 +163,7 @@ class ProjectReadyQueueTests(unittest.TestCase):
             "A reference to Same #61 owner. Own only apps/browser-companion/src/a.ts.", "dispatched")
         self.assertEqual(cited["kind"], "unknown_write_scope")
 
-    def test_explicit_nonoverlapping_owner_clause_paths_do_not_block_pilot(self):
+    def test_same_owner_contract_has_explicit_nonoverlapping_paths(self):
         spec = ("Use mjobs-delivery. Same #134 owner. Fresh registered worktree. Sole owned paths "
                 "fixtures/mock_server.py and tests/browser/test_dynamic_form_134_review.py. "
                 "No tests/imports/runtime/setup/provider/network.")
@@ -171,6 +172,37 @@ class ProjectReadyQueueTests(unittest.TestCase):
         self.assertEqual(result["issue_numbers"], [134])
         self.assertEqual(result["owned_paths"], [
             "fixtures/mock_server.py", "tests/browser/test_dynamic_form_134_review.py"])
+
+    def test_actual_stage_only_contract_proves_nonoverlap(self):
+        spec = ("Use mjobs-delivery. Fresh combined fixtures lane at exact base. Stage only "
+                "fixtures/mock_server.py Git 66aca8cf77ee3b3ac172de3812c21cdb61a8580f/raw "
+                "0E542EE33F8C45AB1406CE593002A500F721B902682D20B9797E5DBC56A67738 and "
+                "tests/browser/test_dynamic_form_134_review.py Git "
+                "2835c1cf0d11b6fcae14abd175ac95192e9437f8/raw "
+                "799F8095A7593D49FC9E3FEE59524F611898AFE5B965EB003A6DF8879FA3F308. "
+                "Other seven product pins and unchanged binder exact. No other edits, imports, "
+                "tests/runtime/setup/provider/network/publication.")
+        result = classify_task_scope("ctx", "task", "Commit exact reviewed fixtures", spec, "dispatched")
+        self.assertEqual(result["kind"], "path_scoped_nonoverlap")
+        self.assertEqual(result["issue_numbers"], [])
+        self.assertEqual(result["owned_paths"], [
+            "fixtures/mock_server.py", "tests/browser/test_dynamic_form_134_review.py"])
+
+    def test_actual_sole_writer_contract_proves_nonoverlap(self):
+        spec = ("Continue as sole writer of packages/persistence/profile_restore.py "
+                "on your same owned donor, with no other paths.")
+        result = classify_task_scope("ctx", "task", "Continue profile restore", spec, "dispatched")
+        self.assertEqual(result["kind"], "path_scoped_nonoverlap")
+        self.assertEqual(result["owned_paths"], ["packages/persistence/profile_restore.py"])
+
+    def test_third_writable_path_after_clause_blocks(self):
+        for spec in (
+            "Stage only fixtures/mock_server.py. Also edit apps/browser-companion/src/extra.ts.",
+            "Stage only fixtures/mock_server.py. Additionally edit apps/browser-companion/src/extra.ts.",
+        ):
+            with self.subTest(spec=spec):
+                result = classify_task_scope("ctx", "task", "mixed fixture work", spec, "dispatched")
+                self.assertEqual(result["kind"], "unknown_write_scope")
 
     def test_path_overlap_and_issue_overlap_both_claim_pilot_scope(self):
         path_claim = classify_task_scope("ctx", "task", "browser selector",
@@ -190,7 +222,7 @@ class ProjectReadyQueueTests(unittest.TestCase):
                 "Own only apps/browser-companion/src/a.ts and tests/other/b.test.ts.", "dispatched")
         unknown = classify_task_scope("ctx", "task", "selector",
             "Own only services/discovery/sources/remoteok.py.", "dispatched")
-        self.assertEqual(unknown["kind"], "path_scoped_unmapped")
+        self.assertEqual(unknown["kind"], "path_scoped_nonoverlap")
 
     def test_unsafe_or_ambiguous_owned_paths_block(self):
         for clause in (
@@ -208,6 +240,9 @@ class ProjectReadyQueueTests(unittest.TestCase):
             "dispatched")
         self.assertEqual(result["kind"], "unknown_write_scope")
         self.assertEqual(result["owned_paths"], [])
+        denied = classify_task_scope("ctx", "task", "denied",
+            "Do not modify apps/browser-companion/src/selector.ts.", "dispatched")
+        self.assertEqual(denied["kind"], "unknown_write_scope")
 
     def test_ownership_reader_has_no_claim_command(self):
         observed = {}

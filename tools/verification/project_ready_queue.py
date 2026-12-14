@@ -321,16 +321,23 @@ def _task_issue_refs(spec: str) -> set[int]:
 
 
 def _owner_clause_paths(spec: str) -> tuple[list[str], bool]:
-    """Extract relative file paths only from one explicit owner clause."""
-    clauses = list(re.finditer(r"(?i)\b(?:own only|sole owned paths?)\b", spec))
+    """Extract relative file paths only from one explicitly bounded owner clause."""
+    clauses = list(re.finditer(r"(?i)\b(?:own only|stage only|sole owned paths?|sole writer of)\b", spec))
     if len(clauses) != 1:
         return [], bool(clauses)
     marker = clauses[0]
     tail = spec[marker.end():]
     stop = re.search(r"\.\s+[A-Z]|\n", tail)
     clause = tail[:stop.start()] if stop else tail
+    explicitly_closed = bool(re.search(r"(?i)\bno (?:other|additional) paths\b", clause))
+    sentence_closed = bool(stop) or tail.rstrip().endswith(".")
+    if not sentence_closed and not explicitly_closed:
+        return [], True
     if any(char in clause for char in "*?[]{}"):
         return [], True
+    # Coordinator task contracts may attach exact Git/raw blob digests to each
+    # staged path; these are provenance references, not additional paths.
+    clause = re.sub(r"(?i)\bGit\s+[0-9a-f]{40}/raw\s+[0-9a-f]{64}\b", " ", clause)
     matches = list(re.finditer(
         r"(?i)(?:\.agents|apps|services|tests|tools|docs|planning|fixtures|workers|packages)/[\w./-]+",
         clause))
@@ -348,6 +355,12 @@ def _owner_clause_paths(spec: str) -> tuple[list[str], bool]:
             return [], True
         paths.add(raw)
     if not paths or "/" in unmatched or "\\" in unmatched:
+        return [], True
+    remainder = tail[stop.start():] if stop else ""
+    if re.search(
+            r"(?is)\b(?:also|additionally|plus)\s+(?:edit|modify|write|stage|change|implement|add|update|own)\b.{0,200}"
+            r"(?:\.agents|apps|services|tests|tools|docs|planning|fixtures|workers|packages)/[\w./*?-]+",
+            remainder):
         return [], True
     return sorted(paths), False
 
@@ -466,7 +479,7 @@ def classify_task_scope(dispatch_id: str, task_id: str, title: str, spec: str,
         if path_issue is not None:
             return {"kind": "issue_scoped", "issue_numbers": [path_issue],
                     "owned_paths": owned_paths}
-        return {"kind": "path_scoped_unmapped", "issue_numbers": [], "owned_paths": owned_paths}
+        return {"kind": "path_scoped_nonoverlap", "issue_numbers": [], "owned_paths": owned_paths}
     return {"kind": "unknown_write_scope", "issue_numbers": [], "owned_paths": owned_paths}
 
 
@@ -477,8 +490,6 @@ def reconcile_owner_inventory(initial: dict[str, set[int]], final: dict[str, set
         if candidate_numbers.intersection(initial[dispatch_id]):
             raise OwnershipRace("a candidate issue owner exited during the ownership scan")
     for dispatch_id in set(final) - set(initial):
-        if not final[dispatch_id]:
-            raise SourceError("new active MJobs worker has ambiguous issue ownership")
         if candidate_numbers.intersection(final[dispatch_id]):
             raise OwnershipRace("a candidate issue owner appeared during the ownership scan")
     for dispatch_id in set(initial).intersection(final):
@@ -509,7 +520,7 @@ def _owners_from_rows(rows: list[dict[str, Any]], candidate_numbers: set[int]) -
                                     task["spec"], str(task.get("status") or ""))
         if scope["kind"] in {"settled", "read_only", "tooling_only"}:
             continue
-        if scope["kind"] != "issue_scoped":
+        if scope["kind"] not in {"issue_scoped", "path_scoped_nonoverlap"}:
             paths = ", ".join(scope.get("owned_paths", [])) or "none declared"
             raise SourceError(f"active Orca task {dispatch_id}/{task_id} has unknown writable scope; owned paths: {paths}")
         refs = set(scope["issue_numbers"])
