@@ -1013,8 +1013,12 @@ def recover_expired(store):
                         state, error = "BLOCKED", blocker
                         if blocker == "APPLICATION_REVIEW_REQUIRED":
                             error = "PRE_SUBMIT_REVIEW_REQUIRED"
-                            connection.execute(update(m.applications).where(
-                                m.applications.c.id == application["id"]).values(state="REVIEW_REQUIRED"))
+                            from services.applications.state_machine import is_transition_allowed
+                            if is_transition_allowed(application["state"], "REVIEW_REQUIRED"):
+                                connection.execute(update(m.applications).where(
+                                    m.applications.c.id == application["id"],
+                                    m.applications.c.state == application["state"],
+                                ).values(state="REVIEW_REQUIRED"))
             result_saved = company_refresh_saved(connection, row) or dry_run_saved(connection, row)
             if row["kind"] == "APPLICATION_FORM_REVIEW":
                 from workers.application_form_review import form_review_saved

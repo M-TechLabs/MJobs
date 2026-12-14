@@ -38,7 +38,10 @@ class FleetT10ConfirmationTimeoutTests(unittest.TestCase):
         discover(self.store, self.origin, PROFILE["id"])
         self.application_id = prepare(
             self.store, self.store.jobs(PROFILE["id"])[0]["id"], PROFILE["id"], self.root)
-        self.store.transition(self.application_id, ["PREPARED"], "SUBMISSION_UNCONFIRMED")
+        self.store.transition(self.application_id, ["PREPARED"], "FILLING", "NAVIGATE")
+        self.store.transition(self.application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition(self.application_id, ["READY_TO_SUBMIT"], "SUBMITTING")
+        self.store.transition(self.application_id, ["SUBMITTING"], "SUBMISSION_UNCONFIRMED")
         self.endpoint = f"/profiles/{PROFILE['id']}/applications/{self.application_id}/confirmation-check"
 
     def test_timeout_is_durable_unconfirmed_evidence_after_store_reopen(self):

@@ -567,7 +567,9 @@ print(json.dumps(tasks.execute_operation(operation_id)), flush=True)
 
     def test_reserved_submission_only_reconciles_and_cannot_cancel(self):
         application, operation = self.application_operation()
-        self.store.transition(application, ["PREPARED"], "SUBMITTING")
+        self.store.transition(application, ["PREPARED"], "FILLING", "NAVIGATE")
+        self.store.transition(application, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition(application, ["READY_TO_SUBMIT"], "SUBMITTING")
         result = request_cancel(self.store, operation)
         self.assertEqual(result["reason"], "RECONCILIATION_REQUIRED")
         self.assertFalse(result["cancel_requested"])
@@ -580,7 +582,9 @@ print(json.dumps(tasks.execute_operation(operation_id)), flush=True)
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
             application = prepare(self.store, self.store.jobs()[0]["id"], "fixture", self.root)
-            self.store.transition(application, ["PREPARED"], "SUBMITTING")
+            self.store.transition(application, ["PREPARED"], "FILLING", "NAVIGATE")
+            self.store.transition(application, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+            self.store.transition(application, ["READY_TO_SUBMIT"], "SUBMITTING")
             operation = enqueue_operation(self.store, "APPLY_MOCK", application, {"submit": True})
             with patch.dict("os.environ", MJOBS_DATABASE_URL=self.store.url, MJOBS_MOCK_ORIGIN=origin, MJOBS_OUTPUT_DIR=str(self.root), MJOBS_OPERATION_MODE="FIXTURE"):
                 result = execute_operation(operation)

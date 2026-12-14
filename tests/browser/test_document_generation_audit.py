@@ -39,7 +39,9 @@ class DocumentGenerationAuditBrowserTests(unittest.TestCase):
                 discover(store, fixture_origin, "fixture")
             job_id = store.jobs("fixture")[0]["id"]
             application_id = prepare(store, job_id, "fixture", root)
-            store.transition(application_id, ['PREPARED'], 'SUBMITTING', 'SUBMIT')
+            store.transition(application_id, ["PREPARED"], "FILLING", "NAVIGATE")
+            store.transition(application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+            store.transition(application_id, ["READY_TO_SUBMIT"], "SUBMITTING", "SUBMIT")
             record_mock_application_submitted(store, application_id)
             store.transition(application_id, ['SUBMITTING'], 'CONFIRMED',
                              'VERIFY_CONFIRMATION',

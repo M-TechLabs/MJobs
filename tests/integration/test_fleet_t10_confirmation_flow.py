@@ -33,7 +33,10 @@ class FleetT10ConfirmationFlowTests(unittest.TestCase):
         self.addCleanup(self.fixture.__exit__, None, None, None)
         discover(self.store, self.origin, "fixture")
         self.app_id = prepare(self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
-        self.store.transition(self.app_id, ["PREPARED"], "SUBMISSION_UNCONFIRMED")
+        self.store.transition(self.app_id, ["PREPARED"], "FILLING", "NAVIGATE")
+        self.store.transition(self.app_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition(self.app_id, ["READY_TO_SUBMIT"], "SUBMITTING")
+        self.store.transition(self.app_id, ["SUBMITTING"], "SUBMISSION_UNCONFIRMED")
         self.path = f"/profiles/fixture/applications/{self.app_id}/confirmation-check"
         self.client = self._client()
         self.addCleanup(lambda: self.client.close())

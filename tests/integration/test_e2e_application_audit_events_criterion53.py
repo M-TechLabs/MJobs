@@ -43,12 +43,20 @@ class ApplicationAuditEventsCriterion53Tests(unittest.TestCase):
                 other_application = prepare(
                     store, store.jobs("other-profile")[0]["id"], "other-profile", root,
                 )
+                store.transition(fixture_application, ["PREPARED"], "FILLING", "NAVIGATE")
                 store.transition(
-                    fixture_application, ["PREPARED"], "SUBMISSION_UNCONFIRMED",
-                )
+                    fixture_application, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
                 store.transition(
-                    other_application, ["PREPARED"], "SUBMISSION_UNCONFIRMED",
-                )
+                    fixture_application, ["READY_TO_SUBMIT"], "SUBMITTING", "SUBMIT")
+                store.transition(
+                    fixture_application, ["SUBMITTING"], "SUBMISSION_UNCONFIRMED")
+                store.transition(other_application, ["PREPARED"], "FILLING", "NAVIGATE")
+                store.transition(
+                    other_application, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+                store.transition(
+                    other_application, ["READY_TO_SUBMIT"], "SUBMITTING", "SUBMIT")
+                store.transition(
+                    other_application, ["SUBMITTING"], "SUBMISSION_UNCONFIRMED")
 
                 private_request_id = "criterion53-private-token"
                 result = reconcile_confirmation(

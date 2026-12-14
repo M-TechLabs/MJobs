@@ -1566,6 +1566,13 @@ class Store:
                     raise ValueError(f"{row['state']} requires receipt-bearing confirmation")
             if exact_replay:
                 return
+            # MJ-REQ-137: the guards above preserve long-standing precondition
+            # messages; this explicit table closes every remaining illegal edge
+            # (terminal reopen, phase skip, backward move) fail-closed. Import
+            # lazily to keep persistence free of a module-level services edge,
+            # matching the existing _audit/service import precedent.
+            from services.applications.state_machine import assert_transition_allowed
+            assert_transition_allowed(row["state"], state)
             trace = [*row["trace"], *([step] if step else [])]
             values = {"state": state, "trace": trace}
             if confirmation is not None:
