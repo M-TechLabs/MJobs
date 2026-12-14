@@ -11,8 +11,8 @@
   },
   "reference": {
     "pass": 29,
-    "partial": 6,
-    "not_run": 24,
+    "partial": 7,
+    "not_run": 23,
     "total": 59,
     "accepted_percent": 49.2,
     "as_of": "2026-12-14T09:03:19Z"
