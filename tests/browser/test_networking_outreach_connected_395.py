@@ -40,6 +40,10 @@ class NetworkingOutreachConnectedBrowserTests(unittest.TestCase):
 
             store = Store(database_url)
             stack.callback(store.engine.dispose)
+            # Bind the migrated empty workspace before the normal profile/job
+            # seed path, matching the mounted integration fixture.
+            app = create_app(store, "http://127.0.0.1:1", root,
+                             operation_mode="PERSONAL")
             store.save_profile({
                 "id": "outreach-owner", "name": "Synthetic Outreach Owner",
                 "email": "owner@example.test", "answers": [{
@@ -67,8 +71,6 @@ class NetworkingOutreachConnectedBrowserTests(unittest.TestCase):
                 "id": "outreach-other", "name": "Other Synthetic Owner",
                 "email": "other@example.test", "answers": [], "facts": [],
             })
-            app = create_app(store, "http://127.0.0.1:1", root,
-                             operation_mode="PERSONAL")
             with TestClient(app) as seed_client:
                 captured = seed_client.post("/jobs/manual", json={
                     "request_id": "networking-outreach-browser-job",
