@@ -404,6 +404,11 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         self.assertEqual(len(feed_requests), 1)
 
         with self.store.engine.connect() as connection:
+            aggregator_endpoint = connection.execute(
+                select(m.job_sources.c.endpoint).where(
+                    m.job_sources.c.id == source_id
+                )
+            ).scalar_one()
             request_row = dict(
                 connection.execute(
                     select(m.company_discovery_requests).where(
@@ -416,7 +421,9 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
                 connection.execute(
                     select(m.postings)
                     .where(
-                        m.postings.c.source == "remotive",
+                        # Persisted postings record the adapter feed endpoint
+                        # (see collect_source), not the provider label.
+                        m.postings.c.source == aggregator_endpoint,
                         m.postings.c.source_job_id == "1001",
                     )
                 ).mappings().one()
@@ -1143,11 +1150,12 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
             ),
             None,
         )
-        if other_job is not None:
-            self.assertIsNone(other_job["application_source"])
         if not aggregator_origin:
             self.assertEqual(other_report["jobs"]["total"], 0)
-            self.assertIsNone(other_job)
+            # The attribution endpoint intentionally enumerates shared jobs;
+            # profile-specific application state must still remain absent.
+            self.assertIsNotNone(other_job)
+            self.assertIsNone(other_job["application_source"])
 
         self.assertEqual(self.counts()["submit"], 1)
         self.assertEqual(len(self.posts), 3)
