@@ -2,7 +2,8 @@
 
 Public HTTP producers and real operation handlers use a private synthetic store.
 Only external HTTP responses are controlled; this is not Redis/RQ or live-provider
-evidence. No verified domain is seeded and no application endpoint is called.
+evidence. The acquisition class seeds no verified domain and calls no application
+endpoint; the persisted-reconciliation class seeds only synthetic local domains.
 """
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -20,7 +21,7 @@ from sqlalchemy import select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity, upsert
 from services.company_discovery.public_client import PublicCompanyClient
 from services.discovery.scheduler import schedule_due_sources, source_due_at
 from tests.fixtures.company_dns import owned_resolvers
@@ -440,3 +441,214 @@ class OfficialDomainAcquisitionTests(unittest.TestCase):
         outcome = self._run_company(request)
         self.assertEqual(outcome['error_category'], 'DISCOVERY_SOURCE_CHANGED', outcome)
         self.assertEqual(self.employer_requests, [])
+
+
+class PersistedOfficialDomainReconciliationTests(unittest.TestCase):
+    """MJ-REQ-060: seven-tier reconciliation without weakening VERIFIED trust."""
+
+    LADDER = (
+        ("FIRST_PARTY_JOB_LINK", "VERIFIED", 0.99),
+        ("VERIFIED_EXISTING_DOMAIN", "VERIFIED", 0.99),
+        ("ATS_COMPANY_METADATA", "VERIFIED", 0.98),
+        ("OFFICIAL_CAREER_REDIRECT", "VERIFIED", 0.96),
+        ("OFFICIAL_STRUCTURED_METADATA", "VERIFIED", 0.92),
+        ("CONFIGURED_WEB_SEARCH", "CANDIDATE", 0.65),
+        ("PUBLIC_METADATA", "CANDIDATE", 0.55),
+    )
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='mjobs-domain-reconcile-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.url = 'sqlite:///' + (self.root / 'proof.db').as_posix()
+        self.store = Store(self.url)
+        self.addCleanup(lambda: self.store.engine.dispose())
+        self.store.migrate()
+
+    def _company(self, company_id):
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                'id': company_id, 'name': 'Reopened Synthetic Employer', 'domain': '',
+            })
+
+    def _record(self, company_id, domain, method):
+        from services.company_discovery.domains import record_company_domain
+
+        return record_company_domain(
+            self.store, company_id, f'https://{domain}/careers', method,
+            [f'synthetic:{method}'],
+        )
+
+    def _reopen(self):
+        from services.company_discovery.domains import (  # noqa: F401
+            resolve_persisted_company_domain, resolve_verified_company_domain,
+        )
+
+        self.store.engine.dispose()
+        reopened = Store(self.url)
+        self.addCleanup(lambda: reopened.engine.dispose())
+        return reopened
+
+    def test_all_seven_persisted_tiers_reconcile_after_reopen(self):
+        from services.company_discovery.domains import (
+            resolve_persisted_company_domain, resolve_verified_company_domain,
+        )
+
+        company = 'seven-tier-company'
+        self._company(company)
+        for index, (method, _status, _confidence) in enumerate(self.LADDER):
+            self.assertIsNotNone(self._record(company, f'tier-{index}.example', method))
+
+        reopened = self._reopen()
+        result = resolve_persisted_company_domain(reopened, company)
+        self.assertEqual(result['status'], 'VERIFIED')
+        self.assertEqual(result['domain'], 'tier-0.example')
+        self.assertEqual(result['method'], 'FIRST_PARTY_JOB_LINK')
+        self.assertEqual(result['confidence'], 0.99)
+        self.assertEqual(resolve_verified_company_domain(reopened, company)['domain'],
+                         'tier-0.example')
+
+        with reopened.engine.connect() as connection:
+            rows = {row['verification_method']: row for row in connection.execute(
+                select(m.company_domains)).mappings()}
+        for method, _status, _confidence in self.LADDER[5:]:
+            self.assertFalse(rows[method]['verified'])
+
+    def test_each_tier_ladder_subset_wins_across_reopen(self):
+        from services.company_discovery.domains import (
+            resolve_persisted_company_domain, resolve_verified_company_domain,
+        )
+
+        companies = {}
+        for start, (method, _status, _confidence) in enumerate(self.LADDER):
+            company = f'ladder-subset-{start}'
+            companies[start] = company
+            self._company(company)
+            for index in range(start, len(self.LADDER)):
+                self.assertIsNotNone(self._record(
+                    company, f'ladder-{start}-{index}.example', self.LADDER[index][0]))
+
+        reopened = self._reopen()
+        for start, (method, status, confidence) in enumerate(self.LADDER):
+            with self.subTest(method=method):
+                company = companies[start]
+                result = resolve_persisted_company_domain(reopened, company)
+                self.assertEqual(result['status'], status)
+                self.assertEqual(result['domain'], f'ladder-{start}-{start}.example')
+                self.assertEqual(result['method'], method)
+                self.assertEqual(result['confidence'], confidence)
+                verified = resolve_verified_company_domain(reopened, company)
+                self.assertEqual(verified['status'],
+                                 'VERIFIED' if status == 'VERIFIED' else 'NOT_FOUND')
+
+    def test_same_tier_persisted_conflict_is_ambiguous_after_reopen(self):
+        from services.company_discovery.domains import resolve_persisted_company_domain
+
+        company = 'conflicting-company'
+        self._company(company)
+        self.assertIsNotNone(self._record(company, 'bravo.example', 'ATS_COMPANY_METADATA'))
+        self.assertIsNotNone(self._record(company, 'alpha.example', 'ATS_COMPANY_METADATA'))
+        self.assertIsNotNone(self._record(company, 'fallback.example', 'PUBLIC_METADATA'))
+
+        reopened = self._reopen()
+        result = resolve_persisted_company_domain(reopened, company)
+        self.assertEqual(result['status'], 'AMBIGUOUS')
+        self.assertEqual(result['domain'], '')
+        self.assertEqual(result['confidence'], 0.98)
+        self.assertEqual(result['evidence'], ['EQUAL_RANK_DOMAIN_CANDIDATES'])
+        self.assertEqual(result['candidates'], ['alpha.example', 'bravo.example'])
+
+    def test_candidate_only_evidence_never_gains_verified_trust(self):
+        from services.company_discovery.domains import (
+            resolve_persisted_company_domain, resolve_verified_company_domain,
+        )
+
+        company = 'candidate-only-company'
+        self._company(company)
+        self.assertIsNotNone(self._record(company, 'search.example',
+                                          'CONFIGURED_WEB_SEARCH'))
+        self.assertIsNotNone(self._record(company, 'public.example', 'PUBLIC_METADATA'))
+
+        reopened = self._reopen()
+        result = resolve_persisted_company_domain(reopened, company)
+        self.assertEqual(result['status'], 'CANDIDATE')
+        self.assertEqual(result['domain'], 'search.example')
+        self.assertEqual(result['method'], 'CONFIGURED_WEB_SEARCH')
+        self.assertEqual(result['confidence'], 0.65)
+
+        # Negative control: the VERIFIED-only trust gate must not accept this
+        # evidence, and no verified-domain field may be populated.
+        self.assertEqual(resolve_verified_company_domain(reopened, company)['status'],
+                         'NOT_FOUND')
+        with reopened.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.companies.c.domain).where(
+                m.companies.c.id == company)).scalar_one(), '')
+            rows = list(connection.execute(select(m.company_domains).where(
+                m.company_domains.c.company_id == company)).mappings())
+        self.assertEqual({row['verified'] for row in rows}, {False})
+
+    def test_configured_search_double_candidate_survives_reopen(self):
+        from services.company_discovery.domains import (
+            resolve_persisted_company_domain, resolve_verified_company_domain,
+        )
+        from services.company_discovery.search import search_company_careers
+
+        class ConfiguredSearchDouble:
+            provider_id = 'synthetic-configured-search'
+
+            def search(self, query, *, limit):
+                return [
+                    {'url': 'https://www.employer.example/careers',
+                     'title': 'Example Employer careers',
+                     'snippet': 'Synthetic controlled search result.'},
+                    {'url': 'https://www.linkedin.com/company/example',
+                     'title': 'Intermediary result',
+                     'snippet': 'Synthetic controlled intermediary result.'},
+                ]
+
+        results = search_company_careers('Example Employer', ConfiguredSearchDouble())
+        company = 'search-double-company'
+        self._company(company)
+        for item in results:
+            from services.company_discovery.domains import record_company_domain
+
+            record_company_domain(self.store, company, item.url,
+                                  'CONFIGURED_WEB_SEARCH', list(item.evidence))
+
+        reopened = self._reopen()
+        result = resolve_persisted_company_domain(reopened, company)
+        self.assertEqual(result['status'], 'CANDIDATE')
+        self.assertEqual(result['domain'], 'employer.example')
+        self.assertEqual(resolve_verified_company_domain(reopened, company)['status'],
+                         'NOT_FOUND')
+
+    def test_intermediary_hosts_are_not_persisted_or_surfaced_after_reopen(self):
+        from services.company_discovery.domains import (
+            record_company_domain, resolve_persisted_company_domain,
+            resolve_verified_company_domain,
+        )
+
+        company = 'intermediary-company'
+        self._company(company)
+        for host in ('linkedin.com', 'indeed.com', 'crunchbase.com', 'glassdoor.com',
+                     'ziprecruiter.com'):
+            self.assertIsNone(record_company_domain(
+                self.store, company, f'https://{host}/company/acme',
+                'FIRST_PARTY_JOB_LINK', ['synthetic intermediary evidence']))
+
+        # A corrupt legacy row must still be terminally rejected by the resolver.
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.company_domains, {
+                'id': identity(company, 'linkedin.com'), 'company_id': company,
+                'domain': 'linkedin.com', 'confidence': 0.99, 'verified': True,
+                'verification_method': 'FIRST_PARTY_JOB_LINK',
+                'first_seen_at': '2026-01-01T00:00:00Z',
+                'last_verified_at': '2026-01-01T00:00:00Z',
+                'evidence': ['synthetic legacy intermediary row'],
+            })
+
+        reopened = self._reopen()
+        self.assertEqual(resolve_persisted_company_domain(reopened, company)['status'],
+                         'NOT_FOUND')
+        self.assertEqual(resolve_verified_company_domain(reopened, company)['status'],
+                         'NOT_FOUND')

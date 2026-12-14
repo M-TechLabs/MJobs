@@ -499,8 +499,9 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         # Supported official APIs keep priority. An unsupported ATS does not
         # invalidate an independently advertised same-origin job feed, while
         # conflicting ATS identities still require explicit review.
-        supported_api = (native_apply_proof is not None or (detected.status == "MATCH"
-                         and detected.provider in {"greenhouse", "lever"}))
+        supported_api = (native_apply_proof is not None
+                         or (detected.status == "MATCH" and detected.authoritative_enrollment
+                             and detected.provider in {"greenhouse", "lever"}))
         feeds = (_career_feed_candidates(careers, homepage.url,
                  require_explicit_job_feed=detected.status == "MATCH")
                  if not supported_api and detected.status != "AMBIGUOUS" else [])
@@ -839,7 +840,8 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 raise PublicFetchError("COMPANY_ATS_TENANT_REVIEW_REQUIRED") from None
             if (detected.status == "AMBIGUOUS" or conflicting_lever
                     or (page_tenants and page_tenants != {native_apply_proof['tenant']})
-                    or (detected.status == "MATCH" and detected.provider != "greenhouse")):
+                    or (detected.authoritative_enrollment
+                        and detected.provider != "greenhouse")):
                 raise PublicFetchError("COMPANY_ATS_TENANT_REVIEW_REQUIRED")
             native_provider = "greenhouse"
         if (detected.status != "MATCH" or not detected.provider) and not native_provider:

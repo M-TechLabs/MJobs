@@ -100,8 +100,10 @@ def _pending_operations(connection):
         application_browser_clause,
         browser_diagnostic_clause,
         document_worker_clause,
+        high_cpu_clause,
         is_application_browser_quiet,
         is_document_quiet,
+        is_high_cpu_quiet,
         is_quiet,
         scheduled_browser_discovery_clause,
     )
@@ -116,6 +118,8 @@ def _pending_operations(connection):
         statement = statement.where(~document_worker_clause())
     if is_application_browser_quiet():
         statement = statement.where(~application_browser_clause())
+    if is_high_cpu_quiet():
+        statement = statement.where(~high_cpu_clause())
     rows = list(connection.execute(
         statement.order_by(priority, m.operations.c.updated_at, m.operations.c.id),
     ).mappings())

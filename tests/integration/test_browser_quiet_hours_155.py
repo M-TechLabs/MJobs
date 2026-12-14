@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import yaml
 from sqlalchemy import select, update
 
 from packages.persistence import models as m
@@ -20,10 +21,15 @@ from workers.browser_quiet_hours import (
     APPLICATION_BROWSER_CONFIG_ENV,
     CONFIG_ENV,
     DOCUMENT_CONFIG_ENV,
+    HIGH_CPU_CONFIG_ENV,
+    HIGH_CPU_KINDS,
+    high_cpu_clause,
     is_application_browser_quiet,
     is_document_quiet,
+    is_high_cpu_quiet,
     is_quiet,
     quiet_hours_policy,
+    should_defer_high_cpu,
 )
 from workers.dispatch import _pending_operations, enqueue_operation
 from workers.operations import claim
@@ -31,6 +37,10 @@ from tests.integration.test_spine import PROFILE
 
 
 _WINDOW = '{"enabled":true,"time_zone":"UTC","start_local":"22:00","end_local":"07:00"}'
+_CHICAGO_WINDOW = (
+    '{"enabled":true,"time_zone":"America/Chicago",'
+    '"start_local":"22:00","end_local":"07:00"}'
+)
 _QUIET_START = datetime(2026, 12, 13, 22, tzinfo=timezone.utc)
 _QUIET_MIDDLE = datetime(2026, 12, 14, 6, 59, tzinfo=timezone.utc)
 _QUIET_END = datetime(2026, 12, 14, 7, tzinfo=timezone.utc)
@@ -671,6 +681,330 @@ class BrowserQuietHours155Tests(unittest.TestCase):
             self.assertEqual(claim(self.store, form_review_id)["id"], form_review_id)
             self.assertEqual(claim(self.store, prepare_id)["id"], prepare_id)
             self.assertEqual(claim(self.store, scheduled_browser_id)["id"], scheduled_browser_id)
+
+    def test_high_cpu_quiet_hours_is_opt_in_and_kind_scoped(self):
+        target_kinds = sorted(HIGH_CPU_KINDS)
+        non_target_queued = [
+            "DISCOVER",
+            "COMPANY_DISCOVER",
+            "COMPANY_SOURCE_REFRESH",
+            "BROWSER_COLLECTION_DIAGNOSTIC",
+            "APPLICATION_DRY_RUN",
+            "APPLICATION_FORM_REVIEW",
+        ]
+        non_target_inline = [
+            "AI_EVALUATE",
+            "RESUME_EXTRACT",
+            "UPLOADED_RESUME_COMPARE",
+            "MANUAL_AUTH",
+        ]
+        target_rows = [{"kind": kind} for kind in target_kinds]
+        non_target_rows = [{"kind": kind} for kind in non_target_queued + non_target_inline]
+
+        # Unset, explicit Compose-style empty, and explicitly disabled keep the
+        # declared kinds eligible; they also do not affect the other policies.
+        for environment in (
+            {},
+            {HIGH_CPU_CONFIG_ENV: ""},
+            {HIGH_CPU_CONFIG_ENV: '{"enabled":false}'},
+        ):
+            with self.subTest(environment=environment), patch.dict(os.environ):
+                os.environ.pop(HIGH_CPU_CONFIG_ENV, None)
+                os.environ.update(environment)
+                with patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+                    self.assertFalse(is_high_cpu_quiet())
+                    for row in target_rows:
+                        self.assertFalse(should_defer_high_cpu(row))
+
+        # Inside the configured window only the declared compute-bound kinds are
+        # deferred; manual, HTTP-only, browser and discovery paths are untouched.
+        for instant in (_QUIET_START, _QUIET_MIDDLE):
+            with patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: _WINDOW}), \
+                    patch("workers.browser_quiet_hours._utc_now", return_value=instant):
+                self.assertTrue(is_high_cpu_quiet())
+                self.assertFalse(is_document_quiet())
+                self.assertFalse(is_quiet())
+                self.assertFalse(is_application_browser_quiet())
+                for row in target_rows:
+                    self.assertTrue(should_defer_high_cpu(row), row["kind"])
+                for row in non_target_rows:
+                    self.assertFalse(should_defer_high_cpu(row), row["kind"])
+
+        # The exclusive end instant resumes work.
+        with patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_END):
+            self.assertFalse(is_high_cpu_quiet())
+            for row in target_rows:
+                self.assertFalse(should_defer_high_cpu(row))
+
+        # The document policy stays independent: enabling it does not enable the
+        # high-CPU class, and enabling high-CPU does not enable the document policy.
+        with patch.dict(os.environ, {DOCUMENT_CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+            self.assertTrue(is_document_quiet())
+            self.assertFalse(is_high_cpu_quiet())
+        with patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+            self.assertTrue(is_high_cpu_quiet())
+            self.assertFalse(is_document_quiet())
+
+        # The SQL clause selects exactly the declared class from persisted rows.
+        queued_ids = {}
+        for kind in target_kinds + non_target_queued:
+            queued_ids[kind] = enqueue_operation(
+                self.store, kind, "fixture", {}, task_key=f"high-cpu-clause-{kind.lower()}",
+            )
+        with self.store.engine.connect() as connection:
+            selected = {
+                row["kind"] for row in connection.execute(
+                    select(m.operations.c.kind).where(high_cpu_clause()),
+                ).mappings()
+            }
+        self.assertEqual(selected, set(target_kinds))
+
+    def test_high_cpu_malformed_opt_in_fails_closed_for_target_kinds_only(self):
+        target_rows = [{"kind": kind} for kind in sorted(HIGH_CPU_KINDS)]
+        safe_rows = [
+            {"kind": kind} for kind in (
+                "DISCOVER",
+                "MANUAL_AUTH",
+                "APPLICATION_FORM_REVIEW",
+                "APPLICATION_DRY_RUN",
+            )
+        ]
+        malformed_inputs = (
+            " ",
+            '{"enabled":true,"time_zone":"Private/Value","start_local":"22:00","end_local":"07:00"}',
+        )
+        for malformed in malformed_inputs:
+            with self.subTest(malformed=malformed), \
+                    patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: malformed}), \
+                    patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
+                self.assertTrue(is_high_cpu_quiet())
+                for row in target_rows:
+                    self.assertTrue(should_defer_high_cpu(row), row["kind"])
+                for row in safe_rows:
+                    self.assertFalse(should_defer_high_cpu(row), row["kind"])
+
+    def test_high_cpu_quiet_hours_follows_iana_dst_boundary(self):
+        # America/Chicago springs forward at 2027-03-14 02:00 CST (08:00Z):
+        # 01:59 local jumps to 03:00 local. The 22:00-07:00 window remains
+        # quiet across the skipped hour and ends exactly at 07:00 CDT (12:00Z).
+        instants = (
+            (datetime(2027, 3, 14, 4, 0, tzinfo=timezone.utc), True),    # 22:00 CST start
+            (datetime(2027, 3, 14, 7, 30, tzinfo=timezone.utc), True),    # 01:30 CST
+            (datetime(2027, 3, 14, 8, 30, tzinfo=timezone.utc), True),    # 03:30 CDT
+            (datetime(2027, 3, 14, 11, 59, tzinfo=timezone.utc), True),   # 06:59 CDT
+            (datetime(2027, 3, 14, 12, 0, tzinfo=timezone.utc), False),   # 07:00 CDT end
+            (datetime(2027, 3, 14, 15, 0, tzinfo=timezone.utc), False),   # 10:00 CDT
+        )
+        with patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: _CHICAGO_WINDOW}):
+            for instant, expected in instants:
+                with self.subTest(instant=instant):
+                    self.assertEqual(is_high_cpu_quiet(at=instant), expected)
+
+    def test_high_cpu_quiet_hours_defers_dispatch_and_claim_without_state_change(self):
+        target_ids = {
+            kind: enqueue_operation(
+                self.store, kind, "fixture", {}, task_key=f"high-cpu-run-{kind.lower()}",
+            )
+            for kind in sorted(HIGH_CPU_KINDS)
+        }
+        cancel_id = enqueue_operation(
+            self.store, "PREPARE", "fixture", {}, task_key="high-cpu-cancelled",
+        )
+        terminal_id = enqueue_operation(
+            self.store, "AI_EVALUATE_QUEUED", "fixture", {}, task_key="high-cpu-terminal",
+        )
+        scheduled_browser_id = self.enqueue(
+            self.browser_source_id, scheduler="source-policy-v1",
+            task_key="high-cpu-scheduled-browser",
+        )
+        manual_discover_id = self.enqueue(
+            self.browser_source_id, task_key="high-cpu-manual-discover",
+        )
+        company_id = enqueue_operation(
+            self.store, "COMPANY_DISCOVER", "company-high-cpu", {},
+            task_key="high-cpu-company",
+        )
+        form_review_id = enqueue_operation(
+            self.store, "APPLICATION_FORM_REVIEW", "fixture", {},
+            task_key="high-cpu-form-review",
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == cancel_id,
+            ).values(cancel_requested=True))
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == terminal_id,
+            ).values(state="COMPLETED", attempt_count=1, completed_at=_QUIET_START.isoformat()))
+        initial_rows = {
+            op_id: self.operation(op_id) for op_id in (*target_ids.values(), cancel_id)
+        }
+        controls = [scheduled_browser_id, manual_discover_id, company_id, form_review_id]
+
+        def pending_ids(instant):
+            with self.store.engine.connect() as connection:
+                return {row["id"] for row in _pending_operations(connection)}
+
+        # Unset, Compose-style empty, and explicitly disabled keep the class eligible.
+        for environment in (
+            {},
+            {HIGH_CPU_CONFIG_ENV: ""},
+            {HIGH_CPU_CONFIG_ENV: '{"enabled":false}'},
+        ):
+            with self.subTest(environment=environment), patch.dict(os.environ):
+                os.environ.pop(HIGH_CPU_CONFIG_ENV, None)
+                os.environ.update(environment)
+                with patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START), \
+                        patch("workers.dispatch.now", return_value=_QUIET_START.isoformat()), \
+                        patch("workers.operations.now", return_value=_QUIET_START.isoformat()):
+                    pending = pending_ids(_QUIET_START)
+                    self.assertTrue(set(target_ids.values()) <= pending)
+                    self.assertTrue(set(controls) <= pending)
+
+        # Inside the window the class is neither dispatched nor claimed, while
+        # browser discovery, HTTP-only and manual controls remain available.
+        for instant in (_QUIET_START, _QUIET_MIDDLE):
+            with patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: _WINDOW}), \
+                    patch("workers.browser_quiet_hours._utc_now", return_value=instant), \
+                    patch("workers.dispatch.now", return_value=instant.isoformat()), \
+                    patch("workers.operations.now", return_value=instant.isoformat()):
+                pending = pending_ids(instant)
+                self.assertFalse(set(target_ids.values()) & pending)
+                self.assertTrue(set(controls) <= pending)
+                for op_id in target_ids.values():
+                    self.assertIsNone(claim(self.store, op_id))
+
+        # Deferral consumed no attempt, lease, due time, timestamp or cancellation.
+        for op_id, before in initial_rows.items():
+            after = self.operation(op_id)
+            self.assertEqual(after["state"], "QUEUED")
+            self.assertEqual(after["attempt_count"], 0)
+            self.assertIsNone(after["last_attempt_at"])
+            self.assertIsNone(after["lease_expires_at"])
+            self.assertIsNone(after["next_attempt_at"])
+            self.assertEqual(after["updated_at"], before["updated_at"])
+        # A cancelled operation is never revived; terminal work is never redispatched.
+        with patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_MIDDLE), \
+                patch("workers.operations.now", return_value=_QUIET_MIDDLE.isoformat()):
+            self.assertIsNone(claim(self.store, cancel_id))
+            self.assertIsNone(claim(self.store, terminal_id))
+            self.assertNotIn(terminal_id, pending_ids(_QUIET_MIDDLE))
+            self.assertIsNone(claim(self.store, cancel_id))
+
+        # At the exclusive end the class resumes once and controls stay eligible.
+        with patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_END), \
+                patch("workers.dispatch.now", return_value=_QUIET_END.isoformat()), \
+                patch("workers.operations.now", return_value=_QUIET_END.isoformat()):
+            pending = pending_ids(_QUIET_END)
+            self.assertTrue(set(target_ids.values()) <= pending)
+            claimed = claim(self.store, company_id)
+            self.assertEqual(claimed["id"], company_id)
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.operations).where(
+                    m.operations.c.id == company_id,
+                ).values(state="COMPLETED"))
+            for op_id in target_ids.values():
+                claimed = claim(self.store, op_id)
+                self.assertEqual(claimed["id"], op_id)
+                self.assertEqual(claimed["attempt_count"], 1)
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.operations).where(
+                        m.operations.c.id == op_id,
+                    ).values(state="COMPLETED"))
+
+    def test_high_cpu_quiet_hours_preserves_future_due_time_and_replays(self):
+        due_in_quiet = _QUIET_START + timedelta(minutes=30)
+        due_after_quiet = _QUIET_END + timedelta(minutes=30)
+        in_quiet_id = enqueue_operation(
+            self.store, "PREPARE", "fixture", {}, task_key="high-cpu-due-in-quiet",
+        )
+        after_quiet_id = enqueue_operation(
+            self.store, "AI_EVALUATE_QUEUED", "fixture", {}, task_key="high-cpu-due-after-quiet",
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == in_quiet_id,
+            ).values(next_attempt_at=due_in_quiet.isoformat()))
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == after_quiet_id,
+            ).values(next_attempt_at=due_after_quiet.isoformat()))
+
+        with patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=due_in_quiet), \
+                patch("workers.dispatch.now", return_value=due_in_quiet.isoformat()), \
+                patch("workers.operations.now", return_value=due_in_quiet.isoformat()):
+            with self.store.engine.connect() as connection:
+                self.assertEqual(_pending_operations(connection), [])
+            self.assertIsNone(claim(self.store, in_quiet_id))
+            self.assertEqual(
+                self.operation(in_quiet_id)["next_attempt_at"], due_in_quiet.isoformat(),
+            )
+            self.assertEqual(self.operation(in_quiet_id)["attempt_count"], 0)
+
+        with patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: _WINDOW}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_END), \
+                patch("workers.dispatch.now", return_value=_QUIET_END.isoformat()), \
+                patch("workers.operations.now", return_value=_QUIET_END.isoformat()):
+            with self.store.engine.connect() as connection:
+                self.assertEqual(
+                    [row["id"] for row in _pending_operations(connection)], [in_quiet_id],
+                )
+            claimed = claim(self.store, in_quiet_id)
+            self.assertEqual(claimed["id"], in_quiet_id)
+            self.assertEqual(
+                self.operation(after_quiet_id)["next_attempt_at"],
+                due_after_quiet.isoformat(),
+            )
+
+    def test_high_cpu_malformed_policy_defers_only_target_kinds_in_dispatch_and_claim(self):
+        target_id = enqueue_operation(
+            self.store, "AI_EVALUATE_QUEUED", "fixture", {}, task_key="high-cpu-malformed-ai",
+        )
+        manual_discover_id = self.enqueue(
+            self.browser_source_id, task_key="high-cpu-malformed-manual",
+        )
+        form_review_id = enqueue_operation(
+            self.store, "APPLICATION_FORM_REVIEW", "fixture", {},
+            task_key="high-cpu-malformed-form",
+        )
+        with patch.dict(os.environ, {HIGH_CPU_CONFIG_ENV: " "}), \
+                patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START), \
+                patch("workers.dispatch.now", return_value=_QUIET_START.isoformat()), \
+                patch("workers.operations.now", return_value=_QUIET_START.isoformat()):
+            with self.store.engine.connect() as connection:
+                pending = {row["id"] for row in _pending_operations(connection)}
+            self.assertNotIn(target_id, pending)
+            self.assertIn(manual_discover_id, pending)
+            self.assertIn(form_review_id, pending)
+            self.assertIsNone(claim(self.store, target_id))
+            self.assertEqual(claim(self.store, manual_discover_id)["id"], manual_discover_id)
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.operations).where(
+                    m.operations.c.id == manual_discover_id,
+                ).values(state="COMPLETED"))
+            self.assertEqual(claim(self.store, form_review_id)["id"], form_review_id)
+
+    def test_compose_interpolates_quiet_hours_with_expected_unset_semantics(self):
+        compose = yaml.safe_load(Path("compose.yml").read_text(encoding="utf-8"))
+        environment = compose["x-runtime"]["environment"]
+        # Browser collection keeps its protected pass-through: unset stays absent
+        # and an explicit empty value is forwarded to fail closed.
+        self.assertIsNone(environment["MJOBS_BROWSER_COLLECTION_QUIET_HOURS"])
+        for name in (
+            "MJOBS_DOCUMENT_WORKER_QUIET_HOURS",
+            "MJOBS_APPLICATION_BROWSER_QUIET_HOURS",
+            "MJOBS_HIGH_CPU_QUIET_HOURS",
+        ):
+            self.assertEqual(environment[name], "${%s:-}" % name)
+        for service in ("worker", "source-worker", "ai-worker", "document-worker", "scheduler"):
+            self.assertEqual(
+                compose["services"][service]["environment"]["MJOBS_HIGH_CPU_QUIET_HOURS"],
+                "${MJOBS_HIGH_CPU_QUIET_HOURS:-}",
+            )
 
 
 if __name__ == "__main__":
