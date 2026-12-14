@@ -24,8 +24,8 @@ from services.discovery.search_semantics import (
 )
 from services.discovery.skill_taxonomy import extract_skills
 from services.discovery.sources.contract import (
-    CollectionStrategy, SearchBatch, SourceCapabilities, SourceCapability,
-    SourceCompany, SourceItem,
+    CollectionStrategy, LocaleCapabilityState, SearchBatch, SourceCapabilities,
+    SourceCapability, SourceCompany, SourceItem, SourceLocaleCapabilities,
 )
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.http_transport import SourceTransport
@@ -150,7 +150,16 @@ class Arbeitnow:
         return SourceCapabilities(CollectionStrategy.PUBLIC_JSON, frozenset({
             SourceCapability.DISCOVERY, SourceCapability.REMOTE_METADATA,
             SourceCapability.APPLICATION_REDIRECT,
-        }))
+        }), locale_metadata=SourceLocaleCapabilities(
+            # Only explicit, recognized location-field facts are projected.
+            # Unrecognized, ambiguous, or omitted locations remain unknown.
+            country=LocaleCapabilityState.PARTIAL,
+            # This adapter has no salary field and does not infer currency.
+            currency=LocaleCapabilityState.UNSUPPORTED,
+            # The provider remote boolean is retained, but residence-region
+            # scope is emitted only for explicit recognized location evidence.
+            remote=LocaleCapabilityState.PARTIAL,
+        ))
 
     def health(self):
         with self._status_lock:
