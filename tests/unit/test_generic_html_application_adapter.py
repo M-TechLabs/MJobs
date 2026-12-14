@@ -3,6 +3,7 @@ import json
 import unittest
 
 from services.applications.adapters.generic_html import GenericHTMLApplicationAdapter
+from services.applications.form_review_providers import analyze_application_form
 
 
 class GenericHTMLApplicationAdapterTests(unittest.TestCase):
@@ -14,7 +15,7 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
             "route_normalization": True,
             "bounded_control_recognition": True,
             "human_review_for_unknown_fields": True,
-            "form_metadata_extraction": False,
+            "form_metadata_extraction": True,
             "autofill": False,
             "document_upload": False,
             "live_form_interaction": False,
@@ -77,6 +78,49 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
                 self.assertTrue(self.adapter.requires_human_review(report))
         self.assertEqual(oversized["reason"], "CONTROL_LIMIT_EXCEEDED")
         self.assertEqual(malformed["status"], "UNKNOWN")
+
+    def test_supplied_html_projects_only_safe_fields_for_human_review(self):
+        markup = (
+            "<form>"
+            "<label for='custom_q'>Why do you want this synthetic role?</label>"
+            "<input id='custom_q' name='custom_question' type='text' required "
+            "value='PRIVATE_FORM_VALUE'>"
+            "<label for='ssn'>Social Security number</label>"
+            "<input id='ssn' name='ssn' type='text' value='PRIVATE_SSN'>"
+            "</form>"
+        )
+        report = analyze_application_form(
+            "generic_html", markup,
+            route_url="https://careers.example/jobs/42",
+        )
+
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(report["fields"], [
+            {"id": "custom_q", "name": "custom_question", "type": "text",
+             "required": True, "review_reason": "UNKNOWN_QUESTION"},
+            {"id": "ssn", "name": "ssn", "type": "text",
+             "required": False, "review_reason": "SENSITIVE_FIELD"},
+        ])
+        serialized = json.dumps(report, sort_keys=True)
+        for private in (
+            "PRIVATE_FORM_VALUE", "PRIVATE_SSN", "Why do you want",
+            "Social Security number", "<form", "value=",
+        ):
+            self.assertNotIn(private, serialized)
+
+    def test_malformed_and_oversized_html_return_bounded_unknown(self):
+        malformed = self.adapter.analyze_form("<form><form><input name='x'></form>")
+        oversized = self.adapter.analyze_form(
+            "<form><input name='x'></form>" + (" " * (2 * 1024 * 1024))
+        )
+
+        self.assertEqual(malformed, {
+            "status": "UNKNOWN", "reason": "FORM_STRUCTURE_UNSUPPORTED", "fields": [],
+        })
+        self.assertEqual(oversized, {
+            "status": "UNKNOWN", "reason": "HTML_TOO_LARGE", "fields": [],
+        })
 
 
 if __name__ == "__main__":
