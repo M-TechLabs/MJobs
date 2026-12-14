@@ -6,7 +6,8 @@ from services.discovery.search_locale_admission import (
 )
 from services.discovery.sources.contract import LocaleCapabilityState
 from services.discovery.sources.locale import (
-    PROVIDER_LOCALE_METADATA, declared_locale_metadata,
+    PROVIDER_LOCALE_METADATA, declared_locale_filter_allowlist,
+    declared_locale_metadata,
 )
 
 
@@ -55,6 +56,48 @@ class SearchLocaleAdmissionTests(unittest.TestCase):
         validate_search_locale_filters(
             {"countries": [], "remote_regions": []},
             [{"provider": "testedrecruits"}])
+
+    def test_partial_providers_expose_only_emittable_filter_values(self):
+        for provider in ("arbeitnow", "remoteok", "wwr"):
+            with self.subTest(provider=provider):
+                allowlist = declared_locale_filter_allowlist(provider)
+                self.assertEqual(allowlist.countries, frozenset({"US", "CA", "GB"}))
+                self.assertIn("WORLDWIDE", allowlist.remote_regions)
+                self.assertNotIn("FR", allowlist.remote_regions)
+        remoteok = declared_locale_filter_allowlist("remoteok")
+        self.assertIn("California", remoteok.remote_regions)
+        self.assertIn("TX", remoteok.remote_regions)
+        self.assertIsNone(declared_locale_filter_allowlist("testedrecruits"))
+        self.assertIsNone(declared_locale_filter_allowlist("remotive"))
+
+    def test_partial_providers_reject_values_they_never_emit(self):
+        for provider in ("remoteok", "arbeitnow", "wwr"):
+            with self.subTest(provider=provider, field="countries"):
+                with self.assertRaisesRegex(
+                        SearchLocaleAdmissionError,
+                        rf"provider {provider} does not support requested "
+                        rf"country values: DE$"):
+                    validate_search_locale_filters(
+                        {"countries": ["DE"]}, [{"provider": provider}])
+            with self.subTest(provider=provider, field="remote_regions"):
+                with self.assertRaisesRegex(
+                        SearchLocaleAdmissionError,
+                        rf"provider {provider} does not support requested "
+                        rf"remote-region values: FR$"):
+                    validate_search_locale_filters(
+                        {"remote_regions": ["FR"]}, [{"provider": provider}])
+            # Emittable controls, including case-insensitive user input, pass.
+            validate_search_locale_filters(
+                {"countries": ["us", "ca", "gb"], "remote_regions": ["worldwide"]},
+                [{"provider": provider}])
+        # "DE" is a US state region token for the two adapters that emit state
+        # codes; WWR keeps state scope out of the remote-region list.
+        validate_search_locale_filters(
+            {"remote_regions": ["DE"]},
+            [{"provider": "remoteok"}, {"provider": "arbeitnow"}])
+        with self.assertRaises(SearchLocaleAdmissionError):
+            validate_search_locale_filters(
+                {"remote_regions": ["DE"]}, [{"provider": "wwr"}])
 
     def test_malformed_criteria_values_are_ignored_not_inferred(self):
         validate_search_locale_filters(

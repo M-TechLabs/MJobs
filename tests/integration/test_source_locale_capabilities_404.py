@@ -8,11 +8,11 @@ from unittest.mock import patch
 
 import httpx
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import insert, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store, identity
+from packages.persistence.store import Store, identity, now
 from services.discovery.sources.collect import collect_source
 from services.discovery.sources.errors import SourceError
 from services.discovery.search_semantics import evaluate_search
@@ -311,6 +311,105 @@ class SourceLocaleCapabilities404Tests(unittest.TestCase):
             "locale_metadata",
             {row["provider"]: row for row in
              self.client.get("/sources").json()["sources"]}["remotive"]["capabilities"])
+
+    def test_partial_provider_supported_values_are_admitted(self):
+        for payload in (
+            {"provider": "remoteok", "tenant": "default"},
+            {"provider": "arbeitnow", "tenant": "default"},
+            {"provider": "wwr", "tenant": "default"},
+            {"provider": "remotive", "tenant": "default"},
+        ):
+            configured = self.client.put("/sources", json=payload)
+            self.assertEqual(configured.status_code, 200, configured.text)
+        source_ids = {provider: identity(provider, "default")
+                      for provider in ("remoteok", "arbeitnow", "wwr", "remotive")}
+
+        allowed = (
+            ("remoteok", {"countries": ["GB"], "remote_regions": ["WORLDWIDE"]}),
+            ("arbeitnow", {"countries": ["CA"], "remote_regions": ["TX"]}),
+            ("wwr", {"countries": ["US"], "remote_regions": ["GB"]}),
+        )
+        for provider, locale in allowed:
+            search_id = f"locale-allowed-{provider}"
+            saved = self.client.put("/search-profiles", json={
+                "id": search_id, "profile_id": "fixture", "name": f"{provider} allowed",
+                "source_ids": [source_ids[provider]], **locale,
+            })
+            self.assertEqual(saved.status_code, 200, saved.text)
+            readback = self.client.get(f"/search-profiles/{search_id}").json()
+            self.assertEqual(readback["criteria"]["countries"], locale["countries"])
+            self.assertEqual(readback["criteria"]["remote_regions"], locale["remote_regions"])
+
+        # Reviewed bug: a PARTIAL provider must not accept a requested country
+        # or region it has no structured normalization path for.
+        for provider in ("remoteok", "arbeitnow", "wwr"):
+            for field, value, label in (
+                ("countries", "DE", "country"),
+                ("remote_regions", "FR", "remote-region"),
+            ):
+                search_id = f"locale-bad-{label}-{provider}"
+                rejected = self.client.put("/search-profiles", json={
+                    "id": search_id, "profile_id": "fixture",
+                    "name": "Unsupported requested value",
+                    "source_ids": [source_ids[provider]], field: [value],
+                })
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+                self.assertIn(provider, rejected.text)
+                self.assertIn(value, rejected.text)
+                self.assertEqual(
+                    self.client.get(f"/search-profiles/{search_id}").status_code, 404)
+
+        # Rejecting an update must not mutate the allowed saved row.
+        rejected_update = self.client.put("/search-profiles", json={
+            "id": "locale-allowed-remoteok", "profile_id": "fixture",
+            "name": "remoteok allowed", "countries": ["DE"],
+        })
+        self.assertEqual(rejected_update.status_code, 422, rejected_update.text)
+        readback = self.client.get("/search-profiles/locale-allowed-remoteok").json()
+        self.assertEqual(readback["criteria"]["countries"], ["GB"])
+        self.assertEqual(readback["criteria"]["remote_regions"], ["WORLDWIDE"])
+
+        # A saved row persisted before this validation stays readable, but an
+        # update that revalidates its stored DE filter is still refused.
+        with self.store.engine.begin() as connection:
+            connection.execute(insert(m.search_profiles).values(
+                id="locale-old-remoteok", profile_id="fixture", name="Older row",
+                enabled=False,
+                criteria={"countries": ["DE"], "remote": "ANY", "remote_regions": []},
+                source_ids=[source_ids["remoteok"]],
+                created_at=now(), updated_at=now(),
+            ))
+        older = self.client.get("/search-profiles/locale-old-remoteok")
+        self.assertEqual(older.status_code, 200, older.text)
+        self.assertEqual(older.json()["criteria"]["countries"], ["DE"])
+        blocked_rename = self.client.put("/search-profiles", json={
+            "id": "locale-old-remoteok", "profile_id": "fixture", "name": "Renamed",
+        })
+        self.assertEqual(blocked_rename.status_code, 422, blocked_rename.text)
+        older = self.client.get("/search-profiles/locale-old-remoteok").json()
+        self.assertEqual(older["name"], "Older row")
+        self.assertEqual(older["criteria"]["countries"], ["DE"])
+
+        # No reviewed declaration still means UNDECLARED, not UNSUPPORTED.
+        undeclared = self.client.put("/search-profiles", json={
+            "id": "locale-undeclared-de", "profile_id": "fixture", "name": "Undeclared DE",
+            "countries": ["DE"], "source_ids": [source_ids["remotive"]],
+        })
+        self.assertEqual(undeclared.status_code, 200, undeclared.text)
+
+        # Admission changes must not alter raw location or salary/unit provenance.
+        provenance = RemoteOK().normalize({
+            "id": "locale-provenance-1", "position": "Platform Engineer",
+            "company": "Synthetic Provenance Co",
+            "description": "Build reliable distributed systems.",
+            "location": "Canada Only", "salary_min": 120000, "salary_max": 150000,
+            "apply_url": "https://remoteok.com/remote-jobs/locale-provenance-1",
+            "date": "2026-11-03T00:00:00+00:00", "tags": ["python"],
+        })
+        self.assertEqual(provenance["location"], "Canada Only")
+        self.assertEqual(provenance["attributes"]["country"], "CA")
+        self.assertEqual(provenance["attributes"]["salary_period"], "YEAR")
+        self.assertEqual(provenance["attributes"]["salary_source"], "SOURCE_PROVIDED")
 
 
 if __name__ == "__main__":

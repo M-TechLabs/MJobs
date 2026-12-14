@@ -6,8 +6,10 @@ UNDECLARED: MJobs neither claims support nor infers that it is unsupported.
 Declarations describe provider capability, never a specific job's facts and
 never a country/currency by inference from unrelated text.
 """
+from dataclasses import dataclass
 from types import MappingProxyType
 
+from services.discovery.search_semantics import US_STATES
 from services.discovery.sources.contract import (
     LocaleCapabilityState, SourceLocaleCapabilities,
 )
@@ -59,6 +61,50 @@ PROVIDER_LOCALE_METADATA = MappingProxyType({
 })
 
 
+@dataclass(frozen=True)
+class LocaleFilterAllowlist:
+    """Values a provider can actually emit for saved-search locale filters."""
+
+    countries: frozenset[str]
+    remote_regions: frozenset[str]
+
+
+# Every PARTIAL provider in this slice normalizes only these ISO 3166-1
+# alpha-2 countries from explicit structured evidence.
+_SUPPORTED_COUNTRIES = frozenset({"US", "CA", "GB"})
+_WORLDWIDE = frozenset({"WORLDWIDE"})
+
+# Arbeitnow delegates to classify_location, which emits US state postal codes
+# for restricted state lists plus US/CA/GB and WORLDWIDE.
+_ARBEITNOW_REGIONS = _SUPPORTED_COUNTRIES | _WORLDWIDE | US_STATES
+
+# Remote OK emits US/CA/GB and WORLDWIDE plus US state tokens. It spells the
+# ambiguous California state as "California" (CA always means Canada here) and
+# only emits other postal codes as state codes.
+_REMOTEOK_REGIONS = (
+    _SUPPORTED_COUNTRIES | _WORLDWIDE | (US_STATES - {"CA"})
+    | frozenset({"California"})
+)
+
+# We Work Remotely emits country-level regions only; an explicit state scope is
+# kept in the separate state field and produces no remote-region token.
+_WWR_REGIONS = _SUPPORTED_COUNTRIES | _WORLDWIDE
+
+PROVIDER_LOCALE_FILTER_ALLOWLISTS = MappingProxyType({
+    "arbeitnow": LocaleFilterAllowlist(_SUPPORTED_COUNTRIES, _ARBEITNOW_REGIONS),
+    "remoteok": LocaleFilterAllowlist(_SUPPORTED_COUNTRIES, _REMOTEOK_REGIONS),
+    "wwr": LocaleFilterAllowlist(_SUPPORTED_COUNTRIES, _WWR_REGIONS),
+})
+
+
 def declared_locale_metadata(provider):
     """Return the reviewed declaration for one provider, or None if undeclared."""
     return PROVIDER_LOCALE_METADATA.get(provider) if isinstance(provider, str) else None
+
+
+def declared_locale_filter_allowlist(provider):
+    """Return the emittable filter values for a PARTIAL provider, or None."""
+    return (
+        PROVIDER_LOCALE_FILTER_ALLOWLISTS.get(provider)
+        if isinstance(provider, str) else None
+    )
