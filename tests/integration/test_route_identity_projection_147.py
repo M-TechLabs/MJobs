@@ -43,6 +43,7 @@ class RouteIdentityProjection147Tests(unittest.TestCase):
 
             for tenant_id, company_id, provider, tenant_ident in (
                 ("cat-gh-acme", "company-a", "greenhouse", "acme"),
+                ("cat-gh-acme-eu", "company-a", "greenhouse", "acme-eu"),
                 ("cat-lever-acme", "company-a", "lever", "global:acme"),
                 ("cat-ashby-acme", "company-a", "ashby", "acme"),
                 ("cat-mock-acme", "company-a", "mock-ats", "acme"),
@@ -93,6 +94,13 @@ class RouteIdentityProjection147Tests(unittest.TestCase):
                 "provider": "greenhouse", "tenant": "acme",
                 "requisition": "424242",
                 "url": "https://boards.greenhouse.io/acme/jobs/424242",
+            })
+            # Same company, same provider, same native requisition, DIFFERENT verified tenant
+            upsert(connection, m.routes, {
+                "id": "route-gh-a1-eu", "job_id": "job-a1", "company_id": "company-a",
+                "provider": "greenhouse", "tenant": "acme-eu",
+                "requisition": "424242",
+                "url": "https://boards.greenhouse.io/acme-eu/jobs/424242",
             })
             # Lever /apply vs canonical URL spelling
             upsert(connection, m.routes, {
@@ -255,8 +263,16 @@ class RouteIdentityProjection147Tests(unittest.TestCase):
         # 2. Same requisition with different verified provider or different verified tenant do not share it
         ashby_identity = by_id_a1["route-ashby-a1"].get("canonical_ats_identity")
         beta_identity = by_id_b1["route-gh-b1"].get("canonical_ats_identity")
+        same_company_other_tenant_identity = by_id_a1["route-gh-a1-eu"].get("canonical_ats_identity")
         self.assertIsNotNone(ashby_identity)
         self.assertIsNotNone(beta_identity)
+        self.assertEqual(same_company_other_tenant_identity, {
+            "company_id": "company-a",
+            "provider": "greenhouse",
+            "tenant": "acme-eu",
+            "requisition": "424242",
+        })
+        self.assertNotEqual(same_company_other_tenant_identity, expected_gh_identity)
         self.assertNotEqual(ashby_identity, expected_gh_identity)
         self.assertNotEqual(beta_identity, expected_gh_identity)
         self.assertEqual(ashby_identity["requisition"], "424242")
