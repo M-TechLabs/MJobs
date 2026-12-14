@@ -443,6 +443,21 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
             'careers_url': career_url, 'endpoint': endpoint,
             'discovery_method': 'USER_CONFIRMED_ATS_BOARD' if identity_confirmation else 'VERIFIED_OFFICIAL_ATS_BOARD',
             'independent_verification': not bool(identity_confirmation), 'collection_strategy': 'API'}
+        if identity_confirmation:
+            # A reviewed enrollment is still learned from the exact discovery
+            # request/operation that triggered it. Keep that binding so the
+            # source view can explain "Discovered from" without inferring any
+            # missing history. The authorization guard already revalidated it.
+            reference = identity_confirmation.get('source_authorization')
+            if isinstance(reference, dict):
+                request_id = reference.get('request_id')
+                operation_id = reference.get('operation_id')
+                if (isinstance(request_id, str) and request_id
+                        and isinstance(operation_id, str) and operation_id):
+                    source_audit.update(
+                        discovery_request_id=request_id,
+                        discovery_operation_id=operation_id,
+                        discovery_authorization='USER_CONFIRMED_DOMAIN')
         if aggregator_bootstrap_authorization is None:
             verified_search_origin = _validated_web_search_origin(web_search_origin, career_url)
             if verified_search_origin is not None:
@@ -458,7 +473,10 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
             if envelope['version'] == 2:
                 source_audit['verification_policy_sha256'] = envelope['binding']['verification_policy_sha256']
         existing_enrollment = []
-        if aggregator_bootstrap_authorization is not None:
+        if (isinstance(source_audit.get('discovery_request_id'), str)
+                and source_audit.get('discovery_request_id')
+                and isinstance(source_audit.get('discovery_operation_id'), str)
+                and source_audit.get('discovery_operation_id')):
             # Enrollment owns the source across attempts. Reuse the exact
             # durable audit on recovery so containment readback stays stable.
             existing_enrollment = connection.execute(select(m.audit).where(

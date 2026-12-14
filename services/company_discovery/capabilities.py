@@ -1,6 +1,7 @@
 """Declarations for existing company-source consumers, independent of authorization."""
 from services.discovery.sources.contract import (
-    CollectionStrategy, SourceCapabilities, SourceCapability,
+    CollectionStrategy, LocaleCapabilityState, SourceCapabilities, SourceCapability,
+    SourceLocaleCapabilities,
 )
 
 
@@ -33,8 +34,21 @@ def _stored_declaration(value):
             or any(not isinstance(feature, str) for feature in value["capabilities"])):
         return UNSUPPORTED
     try:
-        result = SourceCapabilities(CollectionStrategy(value["strategy"]), frozenset(
-            SourceCapability(feature) for feature in value["capabilities"]))
+        locale = None
+        if "locale_metadata" in value:
+            metadata = value["locale_metadata"]
+            if not isinstance(metadata, dict) or type(metadata.get("version")) is not int:
+                return UNSUPPORTED
+            locale = SourceLocaleCapabilities(
+                country=LocaleCapabilityState(metadata["country"]),
+                currency=LocaleCapabilityState(metadata["currency"]),
+                remote=LocaleCapabilityState(metadata["remote"]),
+            )
+        result = SourceCapabilities(
+            CollectionStrategy(value["strategy"]),
+            frozenset(SourceCapability(feature) for feature in value["capabilities"]),
+            locale_metadata=locale,
+        )
     except (KeyError, TypeError, ValueError):
         return UNSUPPORTED
     if any(type(value.get(feature.value.casefold())) is not bool for feature in SourceCapability):

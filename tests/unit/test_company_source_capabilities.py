@@ -11,16 +11,22 @@ from services.discovery.sources.registry import DEFAULT_SOURCE_ADAPTER_REGISTRY,
 
 
 class CompanySourceCapabilityTests(unittest.TestCase):
-    def assert_declaration(self, declaration):
+    def assert_declaration(self, declaration, *, has_locale=False):
         flags = {feature.value.casefold() for feature in SourceCapability}
-        self.assertEqual(set(declaration), flags | {"strategy", "capabilities"})
+        expected_keys = flags | {"strategy", "capabilities"}
+        if has_locale:
+            expected_keys.add("locale_metadata")
+        self.assertEqual(set(declaration), expected_keys)
         self.assertIn(declaration["strategy"], {strategy.value for strategy in CollectionStrategy})
         self.assertTrue(all(type(declaration[flag]) is bool for flag in flags))
         self.assertEqual(declaration["capabilities"], sorted(
             feature.value for feature in SourceCapability if declaration[feature.value.casefold()]))
 
     def test_feed_declarations_include_supported_and_unsupported_flags(self):
-        for strategy, expected in (("RSS", "FEED"), ("FEED", "FEED"), ("PUBLIC_JSON", "PUBLIC_JSON")):
+        for strategy, expected in (
+            ("RSS", "FEED"), ("FEED", "FEED"), ("PUBLIC_JSON", "PUBLIC_JSON"),
+            ("PUBLIC_HTML", "PUBLIC_HTML"),
+        ):
             with self.subTest(strategy=strategy):
                 declaration = feed_capabilities(strategy).as_dict()
                 self.assert_declaration(declaration)
@@ -29,7 +35,7 @@ class CompanySourceCapabilityTests(unittest.TestCase):
                     "DISCOVERY", "JOB_DETAIL", "SALARY", "REMOTE_METADATA", "APPLICATION_REDIRECT"})
                 self.assertFalse(declaration["direct_application"])
                 self.assertFalse(declaration["application_status"])
-        for strategy in (None, [], {}, 1, "API", "PUBLIC_HTML", "UNKNOWN"):
+        for strategy in (None, [], {}, 1, "API", "UNKNOWN"):
             with self.subTest(unsupported=strategy):
                 declaration = feed_capabilities(strategy).as_dict()
                 self.assert_declaration(declaration)
@@ -40,9 +46,10 @@ class CompanySourceCapabilityTests(unittest.TestCase):
         providers = set(DEFAULT_SOURCE_ADAPTER_REGISTRY.providers())
         self.assertEqual(providers, {
             "greenhouse", "lever", "remotive", "remoteok", "wwr", "arbeitnow", "usajobs", "testedrecruits",
-            "yubhub", "browser",
+            "yubhub", "browser", "remoterocketship",
         })
-        for provider in sorted(providers):
+        # The explicit Remote Rocketship preview never becomes a linked collector.
+        for provider in sorted(providers - {"remoterocketship"}):
             with self.subTest(provider=provider):
                 tenant = ("default" if provider in {"arbeitnow", "usajobs", "yubhub"} else
                           "global:acme" if provider == "lever" else
@@ -55,7 +62,7 @@ class CompanySourceCapabilityTests(unittest.TestCase):
                 source = dict(provider=provider, tenant=tenant, collector_source_id="collector",
                               collection_strategy=declaration["strategy"], enabled=False)
                 actual = company_source_capabilities(source, collector).as_dict()
-                self.assert_declaration(actual)
+                self.assert_declaration(actual, has_locale="locale_metadata" in declaration)
                 self.assertEqual(actual, declaration)
                 if provider in {"wwr", "arbeitnow", "usajobs", "yubhub"}:
                     self.assertFalse(actual["salary"])
@@ -81,6 +88,12 @@ class CompanySourceCapabilityTests(unittest.TestCase):
                   {**declaration, "capabilities": [{}]}, {**declaration, "capabilities": [[]]},
                   {**declaration, "capabilities": ["INVENTED"]}, {**declaration, "strategy": "UNKNOWN"},
                   {**declaration, "direct_application": True}, {**declaration, "private": "not public"}]
+        locale = dict(version=1, country="PARTIAL", currency="UNSUPPORTED", remote="PARTIAL")
+        malformed_locale = [
+            None, [], {**locale, "version": True}, {**locale, "version": 2},
+            {**locale, "remote": "INVENTED"}, {**locale, "unexpected": "private"},
+        ]
+        broken.extend({**declaration, "locale_metadata": value} for value in malformed_locale)
         for value in broken:
             with self.subTest(declaration=value):
                 self.assertEqual(company_source_capabilities(
