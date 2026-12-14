@@ -128,3 +128,75 @@ def test_mounted_ordinary_mock_dry_run_uses_the_shared_application_context():
                 reopened.engine.dispose()
         finally:
             store.engine.dispose()
+
+
+def test_mounted_ordinary_mock_explicit_fixture_submit_uses_context_and_reopens_receipt():
+    with tempfile.TemporaryDirectory(prefix="mjobs-context-122-submit-") as temporary:
+        root = Path(temporary)
+        store = Store(f"sqlite:///{(root / 'ordinary-submit.db').as_posix()}")
+        store.migrate()
+        store.bind_workspace_mode("FIXTURE")
+        store.save_profile(dict(PROFILE))
+        try:
+            with fixture_server() as origin:
+                discover(store, origin, "fixture")
+                job = next(row for row in store.jobs("fixture")
+                           if row["requisition"] == "B")
+                application_id = prepare(store, job["id"], "fixture", root)
+                with TestClient(create_app(
+                        store, origin, root, operation_mode="FIXTURE")) as client:
+                    response = client.post(
+                        f"/profiles/fixture/applications/{application_id}/mock-run",
+                        json={"submit": True, "request_id": "ordinary-context-122-submit"},
+                    )
+                    assert response.status_code == 202, response.text
+                    operation_id = response.json()["operation_id"]
+                    contexts = []
+                    normalize = mock_adapter.normalize_application_context
+
+                    def capture_context(**values):
+                        context = normalize(**values)
+                        contexts.append(context)
+                        return context
+
+                    with patch.dict("os.environ", {
+                            "MJOBS_DATABASE_URL": store.url,
+                            "MJOBS_OUTPUT_DIR": str(root),
+                            "MJOBS_MOCK_ORIGIN": origin,
+                            "MJOBS_OPERATION_MODE": "FIXTURE",
+                    }), patch.object(mock_adapter, "normalize_application_context",
+                                     side_effect=capture_context):
+                        outcome = execute_operation(operation_id)
+                    assert outcome["status"] == "COMPLETED"
+                    assert store.application(application_id)["state"] == "CONFIRMED"
+                    assert httpx.get(origin + "/_test/request-counts").json() == {
+                        "review": 1, "submit": 1,
+                    }
+                    receipt = httpx.get(
+                        origin + f"/ats/receipts/{application_id}").json()
+                    assert receipt["application_id"] == application_id
+                    assert receipt["submission_count"] == 1
+
+            assert len(contexts) == 1
+            assert contexts[0].automation_policy.submission_requested is True
+            assert contexts[0].browser_profile.scope == "CONFIGURED_PRIVATE_PROFILE"
+            database_url = store.url
+            store.engine.dispose()
+            reopened = Store(database_url)
+            try:
+                with TestClient(create_app(
+                        reopened, "http://127.0.0.1:1", root,
+                        operation_mode="FIXTURE")) as client:
+                    detail = client.get(
+                        f"/profiles/fixture/applications/{application_id}")
+                    history = client.get(
+                        f"/profiles/fixture/applications/{application_id}/attempt-history")
+                assert detail.status_code == 200, detail.text
+                assert detail.json()["state"] == "CONFIRMED"
+                assert history.status_code == 200, history.text
+                assert history.json()["attempts"][0]["state"] == "CONFIRMED"
+                assert history.json()["external_submission_enabled"] is False
+            finally:
+                reopened.engine.dispose()
+        finally:
+            store.engine.dispose()
