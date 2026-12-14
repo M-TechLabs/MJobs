@@ -345,6 +345,12 @@ def resolve_job_values(connection, job_id, *, at, seen_at=None, profile=None):
     connection.execute(update(m.jobs).where(m.jobs.c.id == job_id).values(**values))
     job.update(values)
     _refresh_match(connection, job, profile)
+    if profile is not None:
+        # The append-only event shares the import transaction and retains its
+        # stable profile/job identity; the helper gates it on current version.
+        from services.audit_history import record_job_discovered
+        record_job_discovered(connection, profile['id'], job_id,
+                              profile_version=profile['version'])
     capture_revision(connection, job, recorded_at=at, candidate_id=winner['id'], observed_at=winner['observed_at'])
     resolve_lifecycle(connection, job_id)
     return job
