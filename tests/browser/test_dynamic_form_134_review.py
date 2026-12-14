@@ -118,6 +118,27 @@ class DynamicForm134FixtureTests(unittest.TestCase):
             self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
                              {"review": 0, "submit": 0})
 
+    def test_late_shapes_follow_supported_country_preflight(self):
+        with fixture_server(scenario="dynamic-134-late") as origin:
+            questions = httpx.get(origin + "/ats/questions/B").json()
+            self.assertEqual(len(questions["questions"]), 10)
+            country = next(row for row in questions["questions"] if row["id"] == "country")
+            self.assertEqual(country["tag"], "select")
+            self.assertEqual(country["options"], ["United States", "Canada"])
+            result = build_preflight_result(
+                PROFILE, {"provider": "mock-ats", "tenant": "example", "requisition": "B",
+                          "url": origin + "/ats/apply/B"}, questions,
+                {"resume", "cover-letter"}, application_id="synthetic-134-late",
+            )
+            self.assertEqual(result["result"], "PASS")
+            html = httpx.get(origin + "/ats/apply/B?dynamic=late").text
+            self.assertIn('id="country-dependent" hidden', html)
+            self.assertIn('data-mjobs-optional-section="optional-details"', html)
+            self.assertIn('data-mjobs-repeatable="experience"', html)
+            self.assertIn("event.target.value !== 'United States'", html)
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+
 
 @unittest.skipUnless(os.environ.get("MJOBS_RUN_DYNAMIC_134_WORKFLOW") == "1",
                      "explicit normal-workflow slot required")
@@ -219,6 +240,23 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
                              "MOCK_DYNAMIC_REVIEW_UNAVAILABLE")
             self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
                              {"review": 0, "submit": 0})
+
+    def test_late_country_shapes_use_ordinary_observation_without_submit(self):
+        with fixture_server(scenario="dynamic-134-late") as origin:
+            application_id = self._prepared(origin)
+            result = apply_mock(self.store, application_id, origin, self.root)
+            self.assertEqual(result["state"], "REVIEW_REQUIRED")
+            preflight = latest_preflight(self.store, application_id)
+            self.assertEqual(preflight["result"], "PASS")
+            self.assertEqual(preflight["dynamic_form_metadata"]["optional_sections"], [
+                {"section_id": "optional-details", "field_ids": ["optional-details"]},
+            ])
+            self.assertEqual(preflight["dynamic_form_metadata"]["repeatable_groups"][0]["group_id"],
+                             "experience")
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+            self.assertEqual(httpx.get(origin + "/ats/receipts/" + application_id).json(),
+                             {"status": "not_found"})
 
 
 if __name__ == "__main__":
