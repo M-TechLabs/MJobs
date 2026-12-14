@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+import httpx
 from playwright.sync_api import sync_playwright, expect
 import uvicorn
 
@@ -21,6 +22,11 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 
 ROOT = Path(__file__).resolve().parents[2]
+
+APPLICATION_STEPS = [
+    "NAVIGATE", "DETECT_FORM", "UPLOAD_RESUME", "FILL_CONTACT", "FILL_LOCATION",
+    "ANSWER_STANDARD", "ANSWER_CUSTOM", "VALIDATE", "SUBMIT", "VERIFY_CONFIRMATION",
+]
 
 
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(), "Build apps/web before browser acceptance")
@@ -42,12 +48,41 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
             history = read_attempt_history(store, "fixture", app_id)
             self.assertEqual(len(history["attempts"]), 1)
             attempt = history["attempts"][0]
+            self.assertEqual(
+                [step.split(":", 1)[0] for step in attempt["steps"]], APPLICATION_STEPS[:8])
+            self.assertEqual([step.split(":", 1)[1] for step in attempt["steps"]],
+                             ["COMPLETED"] * 8)
             self.assertEqual(attempt["current_step"], "VALIDATE")
+            self.assertEqual(attempt["state"], "DRY_RUN_COMPLETE")
             self.assertIsNone(attempt["confirmation"])
             self.assertTrue(attempt["finished_at"])
+            self.assertEqual(httpx.get(fixture + "/ats/receipts/" + app_id).json(),
+                             {"status": "not_found"})
             store.engine.dispose()
             reopened = Store(url)
             self.assertEqual(read_attempt_history(reopened, "fixture", app_id), history)
+            submitted = apply_mock(reopened, app_id, fixture, root, submit=True,
+                                   request_id="browser-synthetic-submit")
+            self.assertEqual(submitted["state"], "CONFIRMED")
+            self.assertEqual(submitted["trace"][-2:], ["SUBMIT", "VERIFY_CONFIRMATION"])
+            self.assertIsNotNone(submitted["confirmation"])
+            with patch("services.applications.mock_adapter.sync_playwright",
+                       side_effect=AssertionError("Replay opened a browser")):
+                replay = apply_mock(reopened, app_id, fixture, root, submit=True,
+                                    request_id="browser-synthetic-submit")
+            self.assertEqual(replay["confirmation"], submitted["confirmation"])
+            self.assertEqual(httpx.get(fixture + "/ats/receipts/" + app_id).json()["submission_count"], 1)
+            history = read_attempt_history(reopened, "fixture", app_id)
+            self.assertEqual(len(history["attempts"]), 2)
+            dry_attempt, submit_attempt = history["attempts"]
+            self.assertEqual(dry_attempt["state"], "DRY_RUN_COMPLETE")
+            self.assertEqual(dry_attempt["steps"][-1], "VALIDATE:COMPLETED")
+            self.assertEqual(submit_attempt["state"], "CONFIRMED")
+            self.assertEqual([step.split(":", 1)[0] for step in submit_attempt["steps"]],
+                             APPLICATION_STEPS)
+            self.assertEqual([step.split(":", 1)[1] for step in submit_attempt["steps"]],
+                             ["COMPLETED"] * len(APPLICATION_STEPS))
+            self.assertEqual(submit_attempt["confirmation"], submitted["confirmation"])
             app = create_app(reopened, fixture, root, "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
             sock = bound_browser_socket()
             origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
