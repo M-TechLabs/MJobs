@@ -130,7 +130,7 @@ import {
   profileDraftFingerprint,
   type FactRejections,
 } from './career-fact-rejection';
-import { ApplicationRouteDiscovery, type ApplicationRouteDiscoveryResult } from './application-route-discovery';
+import { ApplicationRouteDiscovery, type ApplicationRouteDiscoveryResult, type BlockedAtsDiscoveryReceipt } from './application-route-discovery';
 import { ApplicationMultipageWorkspace, type ApplicationMultipagePage } from './application-multipage-workspace';
 import { DynamicApplicationFormConnected } from './dynamic-application-form-connected';
 import { MatchingExplanationWorkflow } from './matching-explanation-workflow';
@@ -190,7 +190,7 @@ type Profile = {id:string; name:string; email:string; version?:string; facts:Fac
 type Match = {score:number; missing:string[]; components:{method?:string; matched?:string[]; detected?:string[]; limitation?:string;skill_evidence_coverage?:{covered_weight:number;possible_weight:number;percentage:number};fit_factors?:{id:string;label:string;status:'ALIGNS'|'NO_DIRECT_MATCH'|'UNKNOWN';explanation:string;score_effect:'NONE'}[];requirements?:{skill:string;strength:'REQUIRED'|'PREFERRED'|'NICE_TO_HAVE'|'UNKNOWN';profile_evidence:'APPROVED'|'NO_APPROVED_EVIDENCE';weight?:number;covered_weight?:number;explanation:string}[]}};
 type JobTracking = {disposition:'ACTIVE'|'SAVED'|'HIDDEN'|'NOT_INTERESTED';notes?:{id:string;text:string;sequence:number;timestamp:string}[];history?:{type:'disposition'|'note';disposition?:string;id?:string;text?:string;sequence:number;timestamp:string}[]};
 type JobRoutePlan = {distinct_count:number;all_options:{preferred_route:{authority:string}}[]};
-type Job = SalaryFields & {id:string; company_id:string; title:string; company:string; provider:string; location:string; remote_type:string; description:string; skills:string[]; alignment_fingerprint?:string; cover_letter_preview_fingerprint?:string; application_url:string; match_score:number|null; application_priority_score?:number|null; application_priority_band?:'UNKNOWN'|'LOW'|'NORMAL'|'HIGH'; posting_count:number; posting_sources?:string[];search_evidence?:{remote_residence?:RemoteResidenceEvidence;work_arrangement?:string|null}; routes?:{id:string;provider:string;tenant:string;url:string;preferred_by_profile?:boolean;authority?:'VERIFIED_EMPLOYER'|'VERIFIED_ATS'|'TRUSTED_INTEGRATED_BOARD'|'DIRECT_EMPLOYER'|'AGGREGATOR'|'UNKNOWN';adapter_knowledge?:{provider:string|null;adapter_status:'FIXTURE_ONLY'|'UNSUPPORTED'|'REVIEW_REQUIRED'|'UNKNOWN';external_submission_enabled:boolean};direct_employer_resolution?:{status:'ATS_CANDIDATE_FOUND'|'UNRESOLVED'|'AMBIGUOUS'|'NOT_AGGREGATOR';source_route_id:string;candidate_route_ids:string[]}}[]; tracking?:JobTracking; attributes:SalaryFields & {fictional?:boolean; captured_at?:string; source_type?:string; company_identity?:string; skill_evidence?:string; reported_posted_at?:string|null; certifications?:{id:string;name:string;strength:'REQUIRED'|'PREFERRED'|'NICE_TO_HAVE'|'UNKNOWN'}[]; salary?:{min:number;max:number;currency:string;period:string}[]; salary_source?:string; last_collected_at?:string; source_resolution?:SourceValueResolution|null}; match?:Match|null; postings?:{source:string;source_job_id:string;source_url?:string;application_url?:string;fetched_at:string;raw?:{submitted_fields?:{application_url?:string;reference_url?:string;source_details?:Record<string,unknown>}};snapshots:{sha256:string;retrieved_at:string}[]}[]};
+type Job = SalaryFields & {id:string; company_id:string; title:string; company:string; provider:string; location:string; remote_type:string; description:string; skills:string[]; alignment_fingerprint?:string; cover_letter_preview_fingerprint?:string; application_url:string; match_score:number|null; application_priority_score?:number|null; application_priority_band?:'UNKNOWN'|'LOW'|'NORMAL'|'HIGH'; posting_count:number; posting_sources?:string[];search_evidence?:{remote_residence?:RemoteResidenceEvidence;work_arrangement?:string|null}; routes?:{id:string;provider:string;tenant:string;url:string;preferred_by_profile?:boolean;authority?:'VERIFIED_EMPLOYER'|'VERIFIED_ATS'|'TRUSTED_INTEGRATED_BOARD'|'DIRECT_EMPLOYER'|'AGGREGATOR'|'UNKNOWN';canonical_ats_identity?:{company_id:string;provider:string;tenant:string;requisition:string};adapter_knowledge?:{provider:string|null;adapter_status:'FIXTURE_ONLY'|'UNSUPPORTED'|'REVIEW_REQUIRED'|'UNKNOWN';external_submission_enabled:boolean};direct_employer_resolution?:{status:'ATS_CANDIDATE_FOUND'|'UNRESOLVED'|'AMBIGUOUS'|'NOT_AGGREGATOR';source_route_id:string;candidate_route_ids:string[]}}[]; tracking?:JobTracking; attributes:SalaryFields & {fictional?:boolean; captured_at?:string; source_type?:string; company_identity?:string; skill_evidence?:string; reported_posted_at?:string|null; certifications?:{id:string;name:string;strength:'REQUIRED'|'PREFERRED'|'NICE_TO_HAVE'|'UNKNOWN'}[]; salary?:{min:number;max:number;currency:string;period:string}[]; salary_source?:string; last_collected_at?:string; source_resolution?:SourceValueResolution|null}; match?:Match|null; postings?:{source:string;source_job_id:string;source_url?:string;application_url?:string;fetched_at:string;raw?:{submitted_fields?:{application_url?:string;reference_url?:string;source_details?:Record<string,unknown>}};snapshots:{sha256:string;retrieved_at:string}[]}[]};
 type ApplicationTracking = {status:string|null;attribution:'USER_REPORTED'|'EXTERNAL_USER_REPORTED'|null;notes:{id:string;text:string;sequence:number;timestamp:string}[];external_reports?:{source:string;applied_at:string;application_url?:string;sequence:number;timestamp:string}[];history:{type:'status'|'note'|'external_application';status?:string;attribution?:string;text?:string;source?:string;applied_at?:string;sequence:number;timestamp:string}[]};
 type Application = {id:string; title:string; company:string; state:string; target:string; job_id:string; profile_id:string; route_id?:string; route_choices?:{route_id:string;underlying_key:string;requested_mode:string;state:string}[]; adapter_knowledge?:{provider:string|null;tenant_identifier:string|null;basis:string;adapter_status:string;external_submission_enabled:boolean}; document_version:number; profile_version:string; fact_ids:string[]; trace:string[]; confirmation:Record<string,unknown>|null; question_preflight?:{result:'PASS'|'FAIL'|'UNKNOWN';reason:string|null;observed_at:string;is_current?:boolean|null;missing:{question_id:string;question:string;fact_ids?:string[];answer_ids?:string[];profile_paths?:string[];document_kinds?:string[];application_context?:string[]}[]}|null; pipeline_status?:string|null; pipeline_attribution?:string|null; external_reports?:{source:string;applied_at:string;application_url?:string;sequence:number;timestamp:string}[]; answer_bank?:Answer[]; attempts?:{id:string;state:string;started_at:string;steps:string[]}[]};
 type AnswerConfidencePolicy = {minimum_saved_answer_confidence:number;minimum_question_match_confidence:number};
@@ -433,10 +433,38 @@ function App() {
   const [aiUsageRefresh,setAIUsageRefresh] = useState(0);
   const [aiDocumentReviewConsent,setAIDocumentReviewConsent] = useState<Record<string,boolean>>({});
   const [aiDocumentPreparation,setAIDocumentPreparation] = useState<{runId:string;jobId:string}|null>(null);
+  const COMPANY_SOURCES_PAGE_SIZE = 40;
   const [companySources,setCompanySources] = useState<CompanySourceView[]>([]);
+  const [companySourcesTotalCount,setCompanySourcesTotalCount] = useState<number|null>(null);
+  const [companySourcesPageNumber,setCompanySourcesPageNumber] = useState(1);
+  const companySourcesPageCursors = useRef<(string|null)[]>([null]);
+  const companySourcesPageNumberRef = useRef(1);
+  const companySourcesScopeProfileRef = useRef('');
+  const [companySourcesNextCursor,setCompanySourcesNextCursor] = useState<string|null>(null);
+  const [companySourcesHasMore,setCompanySourcesHasMore] = useState(false);
+  const [companySourcesLoading,setCompanySourcesLoading] = useState(false);
+  const companySourcesLoadingRef = useRef(false);
+  const [companySourcesError,setCompanySourcesError] = useState('');
+  const [companySourcesFailedNavigation,setCompanySourcesFailedNavigation] = useState<{
+    profileId:string;cursor:string|null;pageNumber:number;fromPageNumber:number;
+  }|null>(null);
   const [discoveryRequests,setDiscoveryRequests] = useState<DiscoveryRequest[]>([]);
   const [companyRequestsLoading,setCompanyRequestsLoading] = useState(false);
   const companySourcesSequence = useRef(0);
+  function resetCompanySourcesPagination() {
+    companySourcesPageCursors.current=[null];
+    companySourcesPageNumberRef.current=1;
+    companySourcesScopeProfileRef.current='';
+    companySourcesLoadingRef.current=false;
+    setCompanySources([]);
+    setCompanySourcesTotalCount(null);
+    setCompanySourcesPageNumber(1);
+    setCompanySourcesNextCursor(null);
+    setCompanySourcesHasMore(false);
+    setCompanySourcesLoading(false);
+    setCompanySourcesError('');
+    setCompanySourcesFailedNavigation(null);
+  }
   const [operationMode,setOperationMode] = useState<OperationMode|null>(null);
   const [ops,setOps] = useState<Operation[]>([]);
   const [notificationsEnabled,setNotificationsEnabled] = useState(false);
@@ -717,13 +745,40 @@ function App() {
     const restoreClaim=restoreApplication!==null?{profileId:id,navigation}:null;
     if(restoreClaim)pendingApplicationRestore.current=restoreClaim;
     const companySequence = ++companySourcesSequence.current;
+    // This refresh supersedes any pending page read, whose stale finally
+    // cannot release the shared navigation lock after the sequence advances.
+    if(companySourcesLoadingRef.current){
+      companySourcesLoadingRef.current=false;
+      setCompanySourcesLoading(false);
+    }
+    const preserveCompanyPage = id === companySourcesScopeProfileRef.current;
+    const activeCompanyPage = preserveCompanyPage ? companySourcesPageNumberRef.current : 1;
+    const activeCompanyCursor = activeCompanyPage > 1 ? (companySourcesPageCursors.current[activeCompanyPage - 1] ?? null) : null;
     setCompanyRequestsLoading(true);
     try {
       const suffix = id ? `?profile_id=${encodeURIComponent(id)}` : '';
+      const companySourcesParams = new URLSearchParams();
+      if (id) companySourcesParams.set('profile_id', id);
+      companySourcesParams.set('limit', String(COMPANY_SOURCES_PAGE_SIZE));
+      if (activeCompanyCursor) companySourcesParams.set('cursor', activeCompanyCursor);
       const dailySubmissionSuffix=includeDailySubmissionCount?`${suffix?'&':'?'}include_daily_submission_count=true`:'';
-      const [p,a,s,o,sp,cs,dr,sc,automation] = await Promise.all([api<{profiles:Profile[]}>('/profiles'),api<{applications:Application[];pending_count:number;daily_submission_count?:number|null}>('/applications'+suffix+dailySubmissionSuffix),api<{sources:Source[]}>('/sources'),api<{operations:Operation[];queue_depth:AutomationQueueDepth}>('/operations'+suffix),id?api<{search_profiles:SearchProfile[]}>('/search-profiles'+suffix):Promise.resolve({search_profiles:[]} as {search_profiles:SearchProfile[]}),api<{company_sources:CompanySourceView[]}>('/company-sources/view'+suffix),api<{requests:DiscoveryRequest[]}>('/company-discovery/requests'+suffix),id?api<{candidates:SourceCandidate[]}>('/source-candidates'+suffix):Promise.resolve({candidates:[]} as {candidates:SourceCandidate[]}),api<{external_submission_enabled:boolean;submission_limits:{hourly:number;daily:number;company:number}}>('/settings')]);
+      const [p,a,s,o,sp,cs,dr,sc,automation] = await Promise.all([api<{profiles:Profile[]}>('/profiles'),api<{applications:Application[];pending_count:number;daily_submission_count?:number|null}>('/applications'+suffix+dailySubmissionSuffix),api<{sources:Source[]}>('/sources'),api<{operations:Operation[];queue_depth:AutomationQueueDepth}>('/operations'+suffix),id?api<{search_profiles:SearchProfile[]}>('/search-profiles'+suffix):Promise.resolve({search_profiles:[]} as {search_profiles:SearchProfile[]}),api<{company_sources:CompanySourceView[];total_count?:number;next_cursor?:string|null;has_more?:boolean}>('/company-sources/view?'+companySourcesParams),api<{requests:DiscoveryRequest[]}>('/company-discovery/requests'+suffix),id?api<{candidates:SourceCandidate[]}>('/source-candidates'+suffix):Promise.resolve({candidates:[]} as {candidates:SourceCandidate[]}),api<{external_submission_enabled:boolean;submission_limits:{hourly:number;daily:number;company:number}}>('/settings')]);
       setAutomationSettings(automation);
-      if(companySequence===companySourcesSequence.current&&id===profileRef.current)setCompanySources(cs.company_sources);
+      if(companySequence===companySourcesSequence.current&&id===profileRef.current){
+        companySourcesScopeProfileRef.current=id;
+        setCompanySources(cs.company_sources);
+        setCompanySourcesTotalCount(typeof cs.total_count==='number'?cs.total_count:null);
+        const nextCursor=typeof cs.next_cursor==='string'&&cs.next_cursor?cs.next_cursor:null;
+        setCompanySourcesNextCursor(nextCursor);
+        setCompanySourcesHasMore(Boolean(cs.has_more&&nextCursor));
+        setCompanySourcesError('');
+        setCompanySourcesFailedNavigation(null);
+        if(!activeCompanyCursor){
+          companySourcesPageCursors.current=[null];
+          companySourcesPageNumberRef.current=1;
+          setCompanySourcesPageNumber(1);
+        }
+      }
       if(discoveryRequestReadbackIsCurrent(id,profileRef.current,companySequence,companySourcesSequence.current))setDiscoveryRequests(dr.requests);
       if(profileListRequest===profileListSequence.current)setProfiles(p.profiles);setSources(s.sources);if(id===profileRef.current){setApps(a.applications);setOps(o.operations);if(countsRequest!==null&&countsRequest===automationCountsSequence.current)setAutomationCounts({profileId:id,queueDepth:o.queue_depth??null,pendingApplications:Number.isSafeInteger(a.pending_count)?a.pending_count:null,dailySubmissionCount:typeof a.daily_submission_count==='number'&&Number.isSafeInteger(a.daily_submission_count)&&a.daily_submission_count>=0?a.daily_submission_count:null});setOpsProfileId(id);setSearchProfiles(sp.search_profiles.map(search=>({...search,scheduler:search.criteria.scheduler??search.scheduler})));setSearchProfilesLoadedFor(id);clearSearchScheduleDrafts();setSourceCandidates(sc.candidates);
         if(restoreClaim&&pendingApplicationRestore.current===restoreClaim&&navigation===navigationSequence.current&&applicationRestoreProfile.current!==id){
@@ -736,6 +791,44 @@ function App() {
       if(companySequence===companySourcesSequence.current)setCompanyRequestsLoading(false);
       // Failed reads release only this claim; explicit navigation remains authoritative.
       if(restoreClaim&&pendingApplicationRestore.current===restoreClaim)pendingApplicationRestore.current=null;
+    }
+  }
+  async function loadCompanySourcesPage(id:string, navigation:{cursor:string|null;pageNumber:number}) {
+    if(companySourcesLoadingRef.current)return;
+    const companySequence=++companySourcesSequence.current;
+    companySourcesLoadingRef.current=true;
+    setCompanySourcesLoading(true);
+    setCompanySourcesError('');
+    const params=new URLSearchParams();
+    if(id)params.set('profile_id',id);
+    params.set('limit',String(COMPANY_SOURCES_PAGE_SIZE));
+    if(navigation.cursor)params.set('cursor',navigation.cursor);
+    try {
+      const cs=await api<{company_sources:CompanySourceView[];total_count?:number;next_cursor?:string|null;has_more?:boolean}>('/company-sources/view?'+params);
+      if(companySequence!==companySourcesSequence.current||id!==profileRef.current)return;
+      companySourcesScopeProfileRef.current=id;
+      companySourcesPageCursors.current=companySourcesPageCursors.current.slice(0,navigation.pageNumber-1);
+      companySourcesPageCursors.current[navigation.pageNumber-1]=navigation.cursor;
+      companySourcesPageNumberRef.current=navigation.pageNumber;
+      setCompanySourcesPageNumber(navigation.pageNumber);
+      setCompanySources(cs.company_sources);
+      setCompanySourcesTotalCount(typeof cs.total_count==='number'?cs.total_count:null);
+      const nextCursor=typeof cs.next_cursor==='string'&&cs.next_cursor?cs.next_cursor:null;
+      setCompanySourcesNextCursor(nextCursor);
+      setCompanySourcesHasMore(Boolean(cs.has_more&&nextCursor));
+      setCompanySourcesFailedNavigation(null);
+    } catch(error) {
+      if(companySequence!==companySourcesSequence.current||id!==profileRef.current)return;
+      setCompanySourcesError(error instanceof Error?error.message:String(error));
+      setCompanySourcesFailedNavigation({
+        profileId:id,cursor:navigation.cursor,pageNumber:navigation.pageNumber,
+        fromPageNumber:companySourcesPageNumberRef.current,
+      });
+    } finally {
+      if(companySequence===companySourcesSequence.current){
+        companySourcesLoadingRef.current=false;
+        setCompanySourcesLoading(false);
+      }
     }
   }
   async function loadDeadLetters(id=profileId) {
@@ -1230,7 +1323,7 @@ function App() {
       .catch(error=>{if(current&&profileRef.current===selected)setError(String(error));});
     return()=>{current=false;};
   },[profileId]);
-  useEffect(() => {const sequence=++editorSequence.current;++appSequence.current;profileBaselineRef.current=null;localStorage.setItem('mjobs-profile',profileId);setApplicationLoading(null);setSearchProfiles([]);setHistoryReopen(null);setSearchProfilesLoadedFor('');searchSelectionHydratedProfile.current='';clearSearchScheduleDrafts();setSelectedSearchProfileId('');setJobSourceId('');setShowDismissed(false);setShowBlacklisted(false);setApplicationPipelineStatus('');setApplicationCapability('');setDetail(null);setSelectedApp(null);setRequestedApplicationReadback(null);setSuccessfulApplicationReadback(null);setApplicationTracking(null);setApplicationStatusDraft('');setApplicationNoteDraft('');setApplicationNoteRequestId(crypto.randomUUID());externalCaptureRequestId.current=crypto.randomUUID();setExternalCompany('');setExternalTitle('');setExternalUrl('');setExternalDescription('');setExternalAppliedAt(localDateTimeInput());setDocs([]);setResumes([]);setApps([]);setOps([]);setCompanySources([]);setAITaskSettings(defaultAITaskSettings());setAITaskFallbacks({});setAISettingsProfileId('');setAISettingsReadError(null);setAISettingsLoading(!!profileId);void refresh(profileId).catch(e=>setError(String(e)));if(profileId){void api<Profile>('/profiles/'+encodeURIComponent(profileId)).then(p=>{if(sequence===editorSequence.current&&p.id===profileRef.current){const loaded={...p,contact:p.contact||{},preferences:p.preferences||{},facts:(p.facts||[]).map(f=>({...f,id:f.fact_id||f.id}))};setEditor(loaded);profileBaselineRef.current=loaded;}}).catch(e=>setError(String(e)));void api<{resumes:Resume[]}>('/profiles/'+encodeURIComponent(profileId)+'/resumes').then(r=>{if(sequence===editorSequence.current&&profileId===profileRef.current)setResumes(r.resumes);}).catch(e=>setError(String(e)));void api<{tasks:AITaskSettings;fallback_capabilities:AITaskFallbacks}>(`/profiles/${encodeURIComponent(profileId)}/ai-task-settings`).then(r=>{if(sequence===editorSequence.current&&profileId===profileRef.current){setAITaskSettings(r.tasks);setAITaskFallbacks(r.fallback_capabilities);setAISettingsProfileId(profileId);}}).catch(e=>{if(sequence===editorSequence.current&&profileId===profileRef.current)setAISettingsReadError({profileId,message:e instanceof Error?e.message:String(e)});}).finally(()=>{if(sequence===editorSequence.current)setAISettingsLoading(false);});}else setAISettingsLoading(false);},[profileId]);
+  useEffect(() => {const sequence=++editorSequence.current;++appSequence.current;profileBaselineRef.current=null;localStorage.setItem('mjobs-profile',profileId);setApplicationLoading(null);setSearchProfiles([]);setHistoryReopen(null);setSearchProfilesLoadedFor('');searchSelectionHydratedProfile.current='';clearSearchScheduleDrafts();setSelectedSearchProfileId('');setJobSourceId('');setShowDismissed(false);setShowBlacklisted(false);setApplicationPipelineStatus('');setApplicationCapability('');setDetail(null);setSelectedApp(null);setRequestedApplicationReadback(null);setSuccessfulApplicationReadback(null);setApplicationTracking(null);setApplicationStatusDraft('');setApplicationNoteDraft('');setApplicationNoteRequestId(crypto.randomUUID());externalCaptureRequestId.current=crypto.randomUUID();setExternalCompany('');setExternalTitle('');setExternalUrl('');setExternalDescription('');setExternalAppliedAt(localDateTimeInput());setDocs([]);setResumes([]);setApps([]);setOps([]);resetCompanySourcesPagination();setAITaskSettings(defaultAITaskSettings());setAITaskFallbacks({});setAISettingsProfileId('');setAISettingsReadError(null);setAISettingsLoading(!!profileId);void refresh(profileId).catch(e=>setError(String(e)));if(profileId){void api<Profile>('/profiles/'+encodeURIComponent(profileId)).then(p=>{if(sequence===editorSequence.current&&p.id===profileRef.current){const loaded={...p,contact:p.contact||{},preferences:p.preferences||{},facts:(p.facts||[]).map(f=>({...f,id:f.fact_id||f.id}))};setEditor(loaded);profileBaselineRef.current=loaded;}}).catch(e=>setError(String(e)));void api<{resumes:Resume[]}>('/profiles/'+encodeURIComponent(profileId)+'/resumes').then(r=>{if(sequence===editorSequence.current&&profileId===profileRef.current)setResumes(r.resumes);}).catch(e=>setError(String(e)));void api<{tasks:AITaskSettings;fallback_capabilities:AITaskFallbacks}>(`/profiles/${encodeURIComponent(profileId)}/ai-task-settings`).then(r=>{if(sequence===editorSequence.current&&profileId===profileRef.current){setAITaskSettings(r.tasks);setAITaskFallbacks(r.fallback_capabilities);setAISettingsProfileId(profileId);}}).catch(e=>{if(sequence===editorSequence.current&&profileId===profileRef.current)setAISettingsReadError({profileId,message:e instanceof Error?e.message:String(e)});}).finally(()=>{if(sequence===editorSequence.current)setAISettingsLoading(false);});}else setAISettingsLoading(false);},[profileId]);
   useEffect(()=>{
     if(!profileId||searchProfilesLoadedFor!==profileId||searchSelectionHydratedProfile.current===profileId)return;
     searchSelectionHydratedProfile.current=profileId;
@@ -1837,7 +1930,7 @@ function App() {
     pendingApplicationRestore.current=null;
     setDetail(null);resetJobsListState();setJobNoteDraft('');setJobNoteRequestId(crypto.randomUUID());setAIDocumentPreparation(null);setAIDocumentReviewConsent({});setSourceCandidates([]);setSourceReportUrl('');setSourceReportOrigin('');
     jobDispositionRequestIds.current.clear();applicationStatusRequestIds.current.clear();setSelectedApp(null);setRequestedApplicationReadback(null);setSuccessfulApplicationReadback(null);setAnswerExportText(null);applicationRestoreProfile.current='';setApplicationTracking(null);setApplicationStatusDraft('');setApplicationNoteDraft('');setApplicationNoteRequestId(crypto.randomUUID());externalCaptureRequestId.current=crypto.randomUUID();setExternalCompany('');setExternalTitle('');setExternalUrl('');setExternalSourceUrl('');setExternalOrigin('');setExternalDescription('');setExternalAppliedAt(localDateTimeInput());setAnswerDrafts([]);
-    setApps([]);setDocs([]);setResumes([]);setOps([]);setCompanySources([]);
+    setApps([]);setDocs([]);setResumes([]);setOps([]);resetCompanySourcesPagination();
     setDiscoveryRequests([]);setSearchProfiles([]);clearSearchScheduleDrafts();setActiveOp('');
     setSearchName('');setSearchTitles('');setSearchRemote('ANY');setSearchEmployment('FULL_TIME');setSearchSource('all');setSearchOptionalSkills([]);setSearchRemoteResidenceState('');setSearchStates('');setSearchCities('');setSearchWorkArrangements([]);setEditingSearchId('');
     setEditor(newProfile());setError('');setNotice('');setProfileId(id);
@@ -2462,7 +2555,7 @@ function App() {
             <select aria-label="Choose the application route for this job" value={selectedApplicationRouteId} disabled={!!busy||!profileId}
               onChange={event=>setApplicationRouteSelection({profileId,jobId:detail.id,routeId:event.currentTarget.value})}>
               <option value="">{applicationRoutePreference==='USER_CHOICE'?'Select a route before preparing':'No preferred route saved'}</option>
-              {(detail.routes||[]).map(route=>{const resolved=route.direct_employer_resolution?.status==='ATS_CANDIDATE_FOUND'?detail.routes?.find(candidate=>candidate.id===route.direct_employer_resolution?.candidate_route_ids[0]):undefined;const authority=route.authority||'UNKNOWN';const authorityLabel=authority.startsWith('VERIFIED_')?'verified identity evidence':authority==='TRUSTED_INTEGRATED_BOARD'?'trusted integrated board evidence':authority==='DIRECT_EMPLOYER'?'direct employer route':'route not verified';return <option key={route.id} value={route.id}>{route.provider} · {route.tenant||'tenant unknown'} · {authorityLabel}{route.preferred_by_profile?' · preferred for this employer':''}{resolved?` · same employer requisition has verified ATS route: ${resolved.provider} · ${resolved.tenant}`:''}</option>;})}
+              {(detail.routes||[]).map(route=>{const resolved=route.direct_employer_resolution?.status==='ATS_CANDIDATE_FOUND'?detail.routes?.find(candidate=>candidate.id===route.direct_employer_resolution?.candidate_route_ids[0]):undefined;const authority=route.authority||'UNKNOWN';const authorityLabel=authority.startsWith('VERIFIED_')?'verified identity evidence':authority==='TRUSTED_INTEGRATED_BOARD'?'trusted integrated board evidence':authority==='DIRECT_EMPLOYER'?'direct employer route':'route not verified';const requisitionLabel=authority==='VERIFIED_ATS'&&route.canonical_ats_identity?.requisition?` · Requisition ${route.canonical_ats_identity.requisition}`:'';return <option key={route.id} value={route.id}>{route.provider} · {route.tenant||'tenant unknown'}{requisitionLabel} · {authorityLabel}{route.preferred_by_profile?' · preferred for this employer':''}{resolved?` · same employer requisition has verified ATS route: ${resolved.provider} · ${resolved.tenant}`:''}</option>;})}
             </select>
             <span className="muted">MJobs preserves every known route. A saved preference affects only default ordering for this employer; a verified employer or ATS route keeps its evidence-based priority. This does not submit an application.</span>
           </label>
@@ -2475,9 +2568,23 @@ function App() {
           })}>{(detail.routes||[]).some(route=>route.id===selectedApplicationRouteId&&route.preferred_by_profile)?'Clear employer route preference':'Prefer this route for this employer'}</button>
           </>}
           {(detail.routes||[]).filter(route=>route.authority==='AGGREGATOR').map(route=><ApplicationRouteDiscovery
-            key={`${detail.id}:${route.id}`} routeId={route.id} routeLabel={`${route.provider} · ${route.tenant||'tenant unknown'}`}
+            key={`${detail.id}:${route.id}:${profileId||''}:${editor.version||''}`} routeId={route.id} routeLabel={`${route.provider} · ${route.tenant||'tenant unknown'}`}
+            profileId={profileId||undefined} jobId={detail.id}
             disabled={!!busy} onCheck={routeId=>api<ApplicationRouteDiscoveryResult>(
               `/jobs/${encodeURIComponent(detail.id)}/routes/${encodeURIComponent(routeId)}/resolve`, {method:'POST'})}
+            onDiscoverBlockedAts={profileId&&editor.id===profileId&&editor.version?async routeId=>{
+              const selectedProfile=profileId, selectedVersion=editor.version!, selectedJobId=detail.id, sequence=detailSequence.current;
+              const isCurrent=()=>selectedProfile===profileRef.current&&sequence===detailSequence.current;
+              if(!isCurrent())throw new Error('STALE_SCOPE');
+              const receipt=await api<BlockedAtsDiscoveryReceipt>(
+                `/profiles/${encodeURIComponent(selectedProfile)}/jobs/${encodeURIComponent(selectedJobId)}/routes/${encodeURIComponent(routeId)}/discover-blocked-ats`,
+                {method:'POST', body:JSON.stringify({expected_profile_version:selectedVersion})},
+              );
+              if(!isCurrent()||receipt.profile_id!==selectedProfile||receipt.job_id!==selectedJobId||receipt.route_id!==routeId){
+                throw new Error('STALE_OR_FOREIGN_RECEIPT');
+              }
+              return receipt;
+            }:undefined}
             onSaveDestination={async routeId=>{
               const selectedProfile=profileId, selectedJobId=detail.id, sequence=detailSequence.current;
               const isCurrent=()=>selectedProfile===profileRef.current&&sequence===detailSequence.current;
@@ -2570,22 +2677,58 @@ function App() {
         sourceSchedules={sources.map(source=>({id:source.id,name:source.name,enabled:source.enabled,intervalSeconds:source.poll_interval,status:source.health_status}))}
         savedSearchSchedules={searchProfiles.flatMap(search=>search.scheduler?[{id:search.id,name:search.name,enabled:search.enabled&&search.scheduler.enabled,intervalSeconds:search.scheduler.interval_seconds}]:[])}
         companySchedules={companySources.flatMap(source=>source.monitoring?[{id:source.id,companyName:source.company_name,enabled:source.enabled&&source.monitoring.enabled,intervalSeconds:source.monitoring.poll_interval,status:source.monitoring.status,nextDue:source.monitoring.next_due}]:[])}
+        companySchedulesPagination={{
+          pageRowCount: companySources.length,
+          totalCount: companySourcesTotalCount,
+          pageNumber: companySourcesPageNumber,
+          hasMore: companySourcesHasMore,
+          loading: companySourcesLoading,
+          busy: !!busy,
+          pageError: companySourcesError,
+          canRetryPage: !!companySourcesFailedNavigation&&companySourcesFailedNavigation.profileId===profileId&&companySourcesFailedNavigation.fromPageNumber===companySourcesPageNumber,
+          retryPageLabel: companySourcesFailedNavigation&&companySourcesFailedNavigation.pageNumber<companySourcesPageNumber?'Retry previous page':'Retry next page',
+          onPreviousPage: ()=>void loadCompanySourcesPage(profileId,{cursor:companySourcesPageCursors.current[companySourcesPageNumber-2]??null,pageNumber:companySourcesPageNumber-1}),
+          onNextPage: ()=>{if(companySourcesNextCursor)void loadCompanySourcesPage(profileId,{cursor:companySourcesNextCursor,pageNumber:companySourcesPageNumber+1});},
+          onRetryPage: ()=>{if(companySourcesFailedNavigation)void loadCompanySourcesPage(profileId,{cursor:companySourcesFailedNavigation.cursor,pageNumber:companySourcesFailedNavigation.pageNumber});},
+        }}
         onRefresh={()=>{void refresh().catch(error=>setError(String(error)));void readiness();}}
       />}
       {contentTab==='Sources'&&<>
-        <div id="sources"><SourceRelationshipGraph profileId={profileId||null}/><SourceHealthDashboard globalSources={sources} companySources={companySources}/></div>
-        <div id="companies"><CompanySources rows={companySources} busy={!!busy} profileSelected={!!profileId} selectedProfileId={profileId || null}
+        <div id="sources"><SourceRelationshipGraph profileId={profileId||null}/><SourceHealthDashboard globalSources={sources} companySources={companySources} companyPagination={{
+          totalCount: companySourcesTotalCount,
+          pageNumber: companySourcesPageNumber,
+          hasMore: companySourcesHasMore,
+          loading: companySourcesLoading,
+          busy: !!busy,
+          pageError: companySourcesError,
+          canRetryPage: !!companySourcesFailedNavigation&&companySourcesFailedNavigation.profileId===profileId&&companySourcesFailedNavigation.fromPageNumber===companySourcesPageNumber,
+          retryPageLabel: companySourcesFailedNavigation&&companySourcesFailedNavigation.pageNumber<companySourcesPageNumber?'Retry previous page':'Retry next page',
+          onPreviousPage: ()=>void loadCompanySourcesPage(profileId,{cursor:companySourcesPageCursors.current[companySourcesPageNumber-2]??null,pageNumber:companySourcesPageNumber-1}),
+          onNextPage: ()=>{if(companySourcesNextCursor)void loadCompanySourcesPage(profileId,{cursor:companySourcesNextCursor,pageNumber:companySourcesPageNumber+1});},
+          onRetryPage: ()=>{if(companySourcesFailedNavigation)void loadCompanySourcesPage(profileId,{cursor:companySourcesFailedNavigation.cursor,pageNumber:companySourcesFailedNavigation.pageNumber});},
+        }}/></div>
+        <div id="companies"><CompanySources rows={companySources} busy={!!busy} loading={companySourcesLoading}
+          profileSelected={!!profileId} selectedProfileId={profileId || null}
+          totalCount={companySourcesTotalCount} pageNumber={companySourcesPageNumber} hasMore={companySourcesHasMore}
+          pageError={companySourcesError}
+          canRetryPage={!!companySourcesFailedNavigation&&companySourcesFailedNavigation.profileId===profileId&&companySourcesFailedNavigation.fromPageNumber===companySourcesPageNumber}
+          retryPageLabel={companySourcesFailedNavigation&&companySourcesFailedNavigation.pageNumber<companySourcesPageNumber?'Retry previous page':'Retry next page'}
+          onPreviousPage={()=>void loadCompanySourcesPage(profileId,{cursor:companySourcesPageCursors.current[companySourcesPageNumber-2]??null,pageNumber:companySourcesPageNumber-1})}
+          onNextPage={()=>{if(companySourcesNextCursor)void loadCompanySourcesPage(profileId,{cursor:companySourcesNextCursor,pageNumber:companySourcesPageNumber+1});}}
+          onRetryPage={()=>{if(companySourcesFailedNavigation)void loadCompanySourcesPage(profileId,{cursor:companySourcesFailedNavigation.cursor,pageNumber:companySourcesFailedNavigation.pageNumber});}}
           onMonitor={(row,interval)=>action('Saving source monitoring',async()=>{
+            if(companySourcesLoadingRef.current||(row.profile_id??null)!==(profileRef.current||null))return;
             await api('/company-sources/'+encodeURIComponent(row.id)+'/monitoring',{method:'PUT',body:JSON.stringify({source_version:row.source_version,revision:row.monitoring?.revision||0,poll_interval:interval})});
             setNotice('Monitoring saved. Automatic checks use enabled search profiles covering all sources.');
           })}
           onRun={row=>action('Refreshing employer source',async()=>{
+            if(companySourcesLoadingRef.current||(row.profile_id??null)!==(profileRef.current||null))return;
             try {await queue('/company-sources/'+encodeURIComponent(row.id)+'/refresh',{profile_id:profileRef.current});}
             finally {await refresh(profileRef.current);}
           })}
           onRediscover={async(row,requestId)=>{
             const selectedProfile=profileRef.current;
-            if(busy||!selectedProfile||selectedProfile!==row.profile_id)return false;
+            if(busy||companySourcesLoadingRef.current||!selectedProfile||selectedProfile!==row.profile_id)return false;
             setBusy('Rediscovering monitored source');setError('');setNotice('');
             try {
               await api('/company-sources/'+encodeURIComponent(row.id)+'/rediscover',{method:'POST',body:JSON.stringify({
@@ -2601,6 +2744,7 @@ function App() {
             } finally {setBusy('');setActiveOp('');}
           }}
         onSet={async(row,control,value)=>{
+          if(companySourcesLoadingRef.current||(row.profile_id??null)!==(profileRef.current||null))return;
           await action('Updating company source',async()=>{
             const field=control==='pin'?'pinned':control==='watch'?'watched':'enabled';
             await api('/company-sources/'+encodeURIComponent(row.id)+'/'+control,{method:'PUT',body:JSON.stringify({[field]:value})});

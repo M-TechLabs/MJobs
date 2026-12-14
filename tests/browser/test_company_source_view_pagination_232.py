@@ -1,0 +1,178 @@
+"""Mounted browser acceptance for bounded company source pagination (MJ-REQ-231)."""
+import copy
+import os
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
+from urllib.parse import parse_qsl, urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+import uvicorn
+
+from apps.api.main import create_app
+from fixtures.browser_ports import bound_browser_socket
+from packages.persistence import models as m
+from packages.persistence.store import Store, upsert
+from services.company_discovery.sources import upsert_company_job_source
+from tests.integration.test_spine import PROFILE
+
+
+ROOT = Path(__file__).resolve().parents[2]
+_OPT_IN = "MJOBS_RUN_COMPANY_SOURCE_PAGINATION_232"
+
+
+@unittest.skipUnless(os.environ.get(_OPT_IN) == "1", f"Set {_OPT_IN}=1 for guarded browser acceptance")
+@unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(), "Build apps/web before browser acceptance")
+class CompanySourcePagination232BrowserTests(unittest.TestCase):
+    def test_bounded_source_pages_replace_rows_and_share_navigation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = Store(f"sqlite:///{(root / 'company-source-pagination.db').as_posix()}")
+            store.migrate()
+            store.bind_workspace_mode("PERSONAL")
+            store.save_profile(copy.deepcopy(PROFILE))
+
+            sources = []
+            for index in range(42):
+                company_id = f"pagination-company-{index:03d}"
+                # The last three rows share a name and span the page boundary.
+                # Their stable source IDs make tie ordering observable.
+                name = "Tie Employer" if index >= 39 else f"Company {index:03d}"
+                with store.engine.begin() as connection:
+                    upsert(connection, m.companies, {"id": company_id, "name": name, "domain": ""})
+                source = upsert_company_job_source(
+                    store, company_id=company_id, provider="rss", tenant_identifier=f"tenant-{index:03d}",
+                    career_url=f"https://{company_id}.example.invalid/jobs", collection_strategy="RSS",
+                    confidence=0.8, discovered_automatically=True, profile_id="fixture",
+                )
+                sources.append(source)
+
+            tied_sources = sorted(sources[39:], key=lambda source: source["id"])
+            # Give the last row a read-only synthetic schedule so Automation can
+            # show that its company schedule follows the same page state.
+            scheduled = tied_sources[-1]
+            with store.engine.begin() as connection:
+                upsert(connection, m.company_source_monitoring, {
+                    "id": scheduled["id"], "source_id": scheduled["id"], "source_snapshot": {},
+                    "authorization": "USER_REVIEWED", "domain_evidence": ["USER_REVIEWED"],
+                    "revision": 1, "enabled": True, "poll_interval": 900, "request_timeout": 5,
+                    "rate_limit": 15, "concurrency": 1, "jitter_seconds": 0,
+                    "status": "SCHEDULED", "last_attempt": None, "next_due": "2026-12-13T12:00:00+00:00",
+                    "last_error": None, "failure_count": 0, "operation_id": None,
+                    "rediscovery_operation_id": None, "completed_operation_id": None,
+                    "last_collection_duration_ms": None, "last_collection_new_postings": None,
+                    "last_collection_duplicates": None, "created_at": "2026-12-13T12:00:00+00:00",
+                    "updated_at": "2026-12-13T12:00:00+00:00",
+                })
+
+            app = create_app(store, "http://127.0.0.1:1", root / "outputs",
+                             redis_url="redis://127.0.0.1:1/0", operation_mode="PERSONAL")
+            sock = bound_browser_socket()
+            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+            server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+            api_pages = []
+            try:
+                thread.start()
+                deadline = time.monotonic() + 10
+                while not server.started:
+                    if not thread.is_alive() or time.monotonic() > deadline:
+                        self.fail("Isolated browser API did not start")
+                    time.sleep(0.02)
+
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(headless=True)
+                    context = browser.new_context(viewport={"width": 1365, "height": 1000})
+                    external_requests = []
+
+                    def local_only(route):
+                        if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
+                            external_requests.append(route.request.url)
+                            route.abort()
+                        else:
+                            route.continue_()
+
+                    context.route("**/*", local_only)
+                    page = context.new_page()
+                    page_errors = []
+                    page.on("pageerror", lambda error: page_errors.append(str(error)))
+
+                    def record_company_page(response):
+                        if (response.request.method == "GET"
+                                and "/company-sources/view" in response.url):
+                            query = dict(parse_qsl(urlsplit(response.url).query))
+                            api_pages.append((query, response.json()))
+
+                    page.on("response", record_company_page)
+                    page.goto(origin, wait_until="domcontentloaded")
+                    page.locator("#active-profile").select_option("fixture")
+                    page.get_by_role("button", name="Sources", exact=True).click()
+
+                    health = page.get_by_role("region", name="Source health dashboard")
+                    health_pagination = health.get_by_role("region", name="Source health company pagination")
+                    sources_region = page.get_by_role("region", name="Companies / Sources")
+                    expect(health).to_contain_text("Company source tables show Page 1 (40 of 42 total enrolled).")
+                    expect(sources_region.locator(f'[data-source-id="{tied_sources[0]["id"]}"]')).to_be_visible()
+                    expect(sources_region.locator(f'[data-source-id="{tied_sources[1]["id"]}"]')).to_have_count(0)
+
+                    # Source Health advances both mounted views, replacing the
+                    # first page while keeping the name tie ordered by source ID.
+                    health_pagination.get_by_role("button", name="Next", exact=True).click()
+                    expect(health).to_contain_text("Company source tables show Page 2 (2 of 42 total enrolled).")
+                    expect(sources_region.locator(f'[data-source-id="{tied_sources[0]["id"]}"]')).to_have_count(0)
+                    expect(sources_region.locator(f'[data-source-id="{tied_sources[1]["id"]}"]')).to_be_visible()
+                    expect(sources_region.locator(f'[data-source-id="{tied_sources[2]["id"]}"]')).to_be_visible()
+                    health_pagination.get_by_role("button", name="Previous", exact=True).click()
+                    expect(health).to_contain_text("Company source tables show Page 1 (40 of 42 total enrolled).")
+                    expect(sources_region.locator(f'[data-source-id="{tied_sources[0]["id"]}"]')).to_be_visible()
+                    expect(sources_region.locator(f'[data-source-id="{tied_sources[1]["id"]}"]')).to_have_count(0)
+
+                    # Automation sees only schedules from its active page and
+                    # shares Next/Previous with the source listing.
+                    page.get_by_role("button", name="Automation", exact=True).click()
+                    schedule = page.get_by_role("region", name="Company discovery schedule")
+                    expect(schedule).to_contain_text("Showing schedules from Page 1 (40 of 42 total enrolled company sources).")
+                    expect(schedule).not_to_contain_text("Tie Employer")
+                    schedule_pagination = schedule.get_by_role("region", name="Company schedule pagination")
+                    schedule_pagination.get_by_role("button", name="Next", exact=True).click()
+                    expect(schedule).to_contain_text("Showing schedules from Page 2 (2 of 42 total enrolled company sources).")
+                    expect(schedule).to_contain_text("Tie Employer")
+                    expect(schedule).to_contain_text("Every 15 minutes")
+
+                    # Only one workspace is mounted at a time. Reopen Sources
+                    # to verify the page that Automation selected persists.
+                    page.get_by_role("button", name="Sources", exact=True).click()
+                    expect(health).to_contain_text("Company source tables show Page 2 (2 of 42 total enrolled).")
+                    expect(sources_region.locator(f'[data-source-id="{tied_sources[0]["id"]}"]')).to_have_count(0)
+                    expect(sources_region.locator(f'[data-source-id="{tied_sources[1]["id"]}"]')).to_be_visible()
+                    expect(sources_region.locator(f'[data-source-id="{tied_sources[2]["id"]}"]')).to_be_visible()
+                    page.get_by_role("button", name="Automation", exact=True).click()
+                    expect(schedule).to_contain_text("Showing schedules from Page 2 (2 of 42 total enrolled company sources).")
+                    schedule_pagination.get_by_role("button", name="Previous", exact=True).click()
+                    expect(schedule).to_contain_text("Showing schedules from Page 1 (40 of 42 total enrolled company sources).")
+                    page.get_by_role("button", name="Sources", exact=True).click()
+                    expect(health).to_contain_text("Company source tables show Page 1 (40 of 42 total enrolled).")
+                    expect(sources_region.locator(f'[data-source-id="{tied_sources[0]["id"]}"]')).to_be_visible()
+                    expect(sources_region.locator(f'[data-source-id="{tied_sources[1]["id"]}"]')).to_have_count(0)
+
+                    self.assertTrue(api_pages, "Mounted UI did not request company source pages")
+                    for query, payload in api_pages:
+                        self.assertEqual(query.get("limit"), "40")
+                        self.assertEqual(payload.get("total_count"), 42)
+                        self.assertLessEqual(len(payload.get("company_sources", [])), 40)
+                    self.assertEqual(page_errors, [])
+                    self.assertEqual(external_requests, [])
+                    context.close()
+                    browser.close()
+            finally:
+                server.should_exit = True
+                thread.join(timeout=10)
+                sock.close()
+                store.engine.dispose()
+                self.assertFalse(thread.is_alive(), "Isolated test API must stop")
+
+
+if __name__ == "__main__":
+    unittest.main()

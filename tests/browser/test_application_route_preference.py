@@ -173,9 +173,11 @@ class ApplicationRoutePreferenceBrowserTests(unittest.TestCase):
                     route_picker = page.get_by_label("Choose the application route for this job")
                     expect(route_picker).to_be_visible()
                     expect(route_picker.locator("option").nth(1)).to_contain_text(
-                        "greenhouse · routechoice · verified identity evidence")
+                        "greenhouse · routechoice · Requisition 1 · verified identity evidence")
                     expect(route_picker.locator("option").nth(2)).to_contain_text(
                         "job-board · integrated-board · route not verified")
+                    expect(route_picker.locator("option").nth(2)).not_to_contain_text(
+                        "Requisition ")
                     expect(route_picker.locator("option").nth(2)).to_contain_text(
                         "same employer requisition has verified ATS route: greenhouse · routechoice")
                     expect(route_picker.locator("option").nth(3)).to_contain_text(
@@ -221,7 +223,7 @@ class ApplicationRoutePreferenceBrowserTests(unittest.TestCase):
                     )).to_be_visible()
                     expect(route_picker).to_have_value("browser-route-board")
                     expect(route_picker.locator(f"option[value='{saved_route_id}']")).to_contain_text(
-                        "greenhouse · routechoice · verified identity evidence",
+                        "greenhouse · routechoice · Requisition 1 · verified identity evidence",
                     )
                     with page.expect_response(lambda response: response.request.method == "PUT"
                                                and urlsplit(response.url).path == (
