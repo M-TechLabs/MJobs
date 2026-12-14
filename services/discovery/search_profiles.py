@@ -14,6 +14,10 @@ from services.discovery.search_locale_admission import validate_search_locale_fi
 from services.discovery.skill_taxonomy import normalize_skill_list
 from services.discovery.requirement_parsers import CLEARANCE_LEVELS, WORK_AUTHORIZATION_FLAGS
 from services.discovery.negative_filters import NEGATIVE_CONDITIONS
+from services.discovery.campaign_configuration import (
+    build_campaign_configuration, editable_campaign_settings,
+    normalize_campaign_settings,
+)
 from services.discovery.skill_taxonomy import canonical_skill_id
 from services.tracking.applications import PIPELINE_STATUSES
 
@@ -367,6 +371,18 @@ def save_search_profile(store, data):
         if existing:
             # Partial updates preserve criteria not included in the request.
             criteria = dict(existing["criteria"])
+            previous_campaign_configuration = criteria.get("campaign_configuration")
+            if previous_campaign_configuration is not None:
+                if (isinstance(previous_campaign_configuration, dict)
+                        and "configuration_version" in previous_campaign_configuration):
+                    previous_campaign_configuration = editable_campaign_settings(
+                        previous_campaign_configuration,
+                        criteria=criteria,
+                        source_ids=existing["source_ids"],
+                    )
+                criteria["campaign_configuration"] = normalize_campaign_settings(
+                    previous_campaign_configuration,
+                )
             previous_filters = criteria.get("job_filters") or {}
             for key in new_criteria:
                 if key in data:
@@ -380,6 +396,13 @@ def save_search_profile(store, data):
                     criteria["job_filters"] = job_filters
         else:
             criteria = new_criteria
+        if "campaign_configuration" in data:
+            # This stays inside the existing JSON criteria column.  Omitted
+            # campaign fields retain the previous configuration on partial
+            # search edits; explicit null resets to the restrictive defaults.
+            criteria["campaign_configuration"] = normalize_campaign_settings(
+                data["campaign_configuration"],
+            )
         if scheduler is not None:
             criteria["scheduler"] = scheduler
         if enabled is None:
@@ -390,6 +413,10 @@ def save_search_profile(store, data):
             raise ValueError("Saved Jobs filters must be disabled for provider scheduling")
         if source_ids is None:
             source_ids = existing["source_ids"] if existing else []
+        if "campaign_configuration" in criteria:
+            criteria["campaign_configuration"] = build_campaign_configuration(
+                criteria, source_ids,
+            )
         if source_ids and _locale_admission_required(
                 existing, criteria, source_ids, enabled):
             selected_sources = [

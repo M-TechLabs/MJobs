@@ -861,6 +861,7 @@ class SearchProfileInput(BaseModel):
     enabled: bool = True
     job_filters: dict[str, object] | None = None
     scheduler: dict[str, object] | None = None
+    campaign_configuration: dict[str, object] | None = None
     include_titles: list[str] = Field(default_factory=list, max_length=100)
     exclude_titles: list[str] = Field(default_factory=list, max_length=100)
     required_keywords: list[str] = Field(default_factory=list, max_length=100)
@@ -1078,6 +1079,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_application_supporting_documents_router(store))
     from apps.api.application_attempt_history import create_application_attempt_history_router
     app.include_router(create_application_attempt_history_router(store))
+    from apps.api.daily_review_inbox_routes import create_daily_review_inbox_router
+    app.include_router(create_daily_review_inbox_router(store))
     from apps.api.resume_outcomes import create_resume_outcomes_router
     app.include_router(create_resume_outcomes_router(store))
     from apps.api.application_confirmation_recovery import create_application_confirmation_recovery_router

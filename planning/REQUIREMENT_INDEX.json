@@ -425,7 +425,7 @@
       "priority": "P4",
       "area": "orchestration_data_security",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REF-049",
@@ -441,7 +441,7 @@
       "priority": "P4",
       "area": "web_api_analytics",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REF-051",
@@ -3446,8 +3446,8 @@
   ],
   "summary": {
     "PASS": 305,
-    "NOT_RUN": 56,
-    "PARTIAL": 64
+    "NOT_RUN": 54,
+    "PARTIAL": 66
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }
