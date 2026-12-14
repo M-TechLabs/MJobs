@@ -278,7 +278,8 @@
     "2026-12-14 MJ-REQ-064 scoped fetched-response ATS observation verified. Evidence docs/evidence/2026-12-14-mj-req-064-fetched-ats-observation.json.",
     "MJ-REQ-060 structured employer observation producer verified on synthetic refresh and reopen Evidence docs/evidence/2026-12-14-mj-req-060-structured-employer-observation.json.",
     "MJ-REQ-234 guarded source HTTP pooling and error-lifecycle compatibility verified Evidence docs/evidence/2026-12-14-mj-req-234-source-http-pooling.json.",
-    "MJ-REQ-140 threshold comparison and durable confirmation verified for two owned browser fixtures Evidence docs/evidence/2026-12-14-mj-req-140-native-confidence-threshold.json."
+    "MJ-REQ-140 threshold comparison and durable confirmation verified for two owned browser fixtures Evidence docs/evidence/2026-12-14-mj-req-140-native-confidence-threshold.json.",
+    "MJ-REQ-079 ordinary verified-domain source lineage and reopened readback verified Evidence docs/evidence/2026-12-14-mj-req-079-verified-domain-lineage.json."
   ],
   "blocked_capabilities": [],
   "active_requirements": [
@@ -630,7 +631,8 @@
     "2026-12-14 MJ-REQ-064 protected replay passed 75 Python cases and 271 subtests. Evidence docs/evidence/2026-12-14-mj-req-064-fetched-ats-observation.json.",
     "MJ-REQ-060 controlled Python discovery replay passed nine targeted cases plus five subtests and 58 regression cases plus ten subtests with zero skips Evidence docs/evidence/2026-12-14-mj-req-060-structured-employer-observation.json.",
     "MJ-REQ-234 eight guarded source HTTP files passed 84 cases and 14 subtests with zero skips Evidence docs/evidence/2026-12-14-mj-req-234-source-http-pooling.json.",
-    "MJ-REQ-140 two guarded local Chromium cases passed with zero skips and no scoped non-loopback attempts Evidence docs/evidence/2026-12-14-mj-req-140-native-confidence-threshold.json."
+    "MJ-REQ-140 two guarded local Chromium cases passed with zero skips and no scoped non-loopback attempts Evidence docs/evidence/2026-12-14-mj-req-140-native-confidence-threshold.json.",
+    "MJ-REQ-079 exact local two-case lineage proof passed; bootstrap regressions passed 70 cases and 36 subtests with 16 PostgreSQL-only skips Evidence docs/evidence/2026-12-14-mj-req-079-verified-domain-lineage.json."
   ],
   "tests_failed": [
     "MJ-REQ-004 clean-tree guard full local suite: 661 tests, 1 failure, 0 skips. Existing timing-sensitive application-pipeline browser test failed its server-thread shutdown assertion; isolated rerun passed. See docs/evidence/2026-10-06-fact-review-clean-tree.json and %TEMP%\\mjobs-req004-clean-tree-full-suite.log.",

@@ -627,7 +627,18 @@
       "initial_head": "d2904868dbe9d5d28b6d6c5965dc2ccb3ca78bd0",
       "head": "9d5a452f74815d2c726c4c911cc3b0df3c467f29",
       "merge_commit": "566bbf9cdebf882cc80bbb65b803ca3996fa9beb",
-      "ci_evidence": "docs/evidence/2026-10-02-ci-449.json"
+      "ci_evidence": "docs/evidence/2026-10-02-ci-449.json",
+      "slice_history": [
+        {
+          "issue_number": 80,
+          "requirement_id": "MJ-REQ-079",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "An ordinary verified-domain second operation now records its locked request and operation lineage without adding authority or replacing prior source evidence. Other learned-source families and PostgreSQL ordering remain open.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-079-verified-domain-lineage.json"
+          ]
+        }
+      ]
     },
     {
       "id": "MJ-PR-023",
