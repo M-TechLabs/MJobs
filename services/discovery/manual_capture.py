@@ -517,7 +517,9 @@ def capture_manual_job(store, submitted: dict) -> dict:
                 ).limit(1)).first() is not None
                 if not had_profile_match:
                     record_job_discovered(connection, profile_id, job_id)
-                record_match_scored(connection, profile_id, job_id, profile["version"])
+                score = explanation["score"]
+                if type(score) in (int, float) and math.isfinite(score):
+                    record_match_scored(connection, profile_id, job_id, profile["version"])
                 upsert(connection, m.matches, {
                     "id": identity(job_id, profile_id, profile["version"]),
                     "job_id": job_id,

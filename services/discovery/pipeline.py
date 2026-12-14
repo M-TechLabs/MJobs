@@ -2,6 +2,7 @@
 from urllib.parse import urljoin, urlsplit
 import os
 import threading
+from math import isfinite
 
 from bs4 import BeautifulSoup
 import httpx
@@ -357,7 +358,9 @@ def discover(store, mock_origin, profile_id, check=None, profile_version=None, *
                     ).limit(1)).first() is not None
                     if not had_profile_match:
                         record_job_discovered(connection, profile_id, job_id)
-                    record_match_scored(connection, profile_id, job_id, profile["version"])
+                    score = explanation["score"]
+                    if type(score) in (int, float) and isfinite(score):
+                        record_match_scored(connection, profile_id, job_id, profile["version"])
                     upsert(connection, m.matches, {"id": identity(job_id, profile_id, profile["version"]), "job_id": job_id,
                         "profile_id": profile_id, "profile_version": profile["version"], **explanation}, replace=True)
             client.check()

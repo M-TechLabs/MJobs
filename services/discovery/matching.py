@@ -14,7 +14,7 @@ from services.audit_history import record_job_discovered, record_match_scored
 from services.matching.skill_evidence import collect_positive_skill_evidence, EXPERIENCE_KINDS
 
 
-_STRENGTH_WEIGHT = {"REQUIRED": 1.0, "PREFERRED": 0.5, "NICE_TO_HAVE": 0.25, "UNKNOWN": 0.25}
+_STRENGTH_WEIGHT = {"REQUIRED": 1.0, "PREFERRED": 0.5, "NICE_TO_HAVE": 0.25, "UNKNOWN": 0.0}
 _CURRENCY_CODES = re.compile(r"\b(?:USD|CAD|AUD|NZD|EUR|GBP|JPY|CNY|INR|CHF|MXN|BRL|SEK|NOK|DKK|ZAR)\b", re.I)
 _SALARY_RANGE = re.compile(
     r"\$?\s*\d[\d,]*(?:\.\d+)?\s*(?P<low_scale>[kK])?\s*"
@@ -611,7 +611,7 @@ def build_explanation(job, profile):
         })
     matched = sorted(row["skill"] for row in rows if row["profile_evidence"] == "APPROVED")
     missing = sorted(row["skill"] for row in rows if row["profile_evidence"] != "APPROVED")
-    score = round(100 * weighted_covered / weighted_total, 2) if weighted_total else 0
+    score = round(100 * weighted_covered / weighted_total, 2) if weighted_total else None
     has_classified_skills = bool(required or preferred or nice_to_have)
     structured_full = all_are_required and not preferred and not nice_to_have
     method = ("structured_required_skills" if structured_full else
@@ -679,6 +679,11 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
         for job in _candidate_jobs(connection, candidate_job_ids):
             check()
             explanation = build_explanation(job, profile)
+            # A selected-search profile cannot turn an unsupported baseline into
+            # a numeric score. Leave prior mutable rows and immutable snapshots
+            # alone until this job has a positive possible-skill denominator.
+            if scoring_criteria is not None and explanation["score"] is None:
+                continue
             if scoring_criteria is not None:
                 from services.matching.selected_search_scoring import compose_selected_search_match
                 composed = compose_selected_search_match(
@@ -697,7 +702,9 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
             ).limit(1)).first() is not None
             if not had_profile_match:
                 record_job_discovered(connection, profile_id, job["id"])
-            record_match_scored(connection, profile_id, job["id"], profile["version"])
+            score = explanation["score"]
+            if type(score) in (int, float) and isfinite(score):
+                record_match_scored(connection, profile_id, job["id"], profile["version"])
             upsert(connection, m.matches, {"id": identity(job["id"], profile_id, profile["version"]), "job_id": job["id"],
                 "profile_id": profile_id, "profile_version": profile["version"], **explanation}, replace=True)
             job_ids.append(job['id'])
