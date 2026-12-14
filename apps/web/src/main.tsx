@@ -509,7 +509,7 @@ function App() {
   const [applicationRoutePlan,setApplicationRoutePlan]=useState<{scope:string;plan:JobRoutePlan}|null>(null);
   const [applicationRouteSelection,setApplicationRouteSelection]=useState<{profileId:string;jobId:string;routeId:string}|null>(null);
   const [roleLensSelection,setRoleLensSelection]=useState<(RoleLensChoice & {profileId:string;jobId:string})|null>(null);
-  const [tailorResume,setTailorResume]=useState(false);
+  const [tailorResume,setTailorResume]=useState(true);
   const [includeResumeContact,setIncludeResumeContact]=useState(false);
   const [coverLetterLength,setCoverLetterLength]=useState<'VERY_SHORT'|'CONCISE'|'NORMAL'|'DETAILED'>('NORMAL');
   const [coverLetterStyle,setCoverLetterStyle]=useState<'professional'|'warm'|'technical'|'direct'|'conversational'|'formal'>('professional');
