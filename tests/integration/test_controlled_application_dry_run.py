@@ -56,7 +56,7 @@ class ControlledApplicationDryRunTests(unittest.TestCase):
         self.assertEqual(queued.status_code, 202, queued.text)
         return preview, body, queued.json()
 
-    def test_both_providers_review_run_reload_and_replay_without_submission(self):
+    def test_all_providers_review_run_reload_and_replay_without_submission(self):
         for provider, url in (
             ("greenhouse", "https://boards.greenhouse.io/example/jobs/12345"),
             ("lever", "https://jobs.lever.co/example/01234567-89ab-cdef-0123-456789abcdef"),
@@ -71,8 +71,17 @@ class ControlledApplicationDryRunTests(unittest.TestCase):
                 preview, body, queued = self.review_and_queue(provider)
                 if provider == "workday":
                     self.assertEqual(preview["provider"], "workday")
-                    self.assertEqual({field["source"] for field in preview["fields"]},
-                                     {"CONTACT", "VERIFIED_ANSWER", "DOCUMENT"})
+                    self.assertEqual(
+                        {field["key"]: field["source"] for field in preview["fields"]},
+                        {
+                            "full_name": "CONTACT",
+                            "email": "CONTACT",
+                            "weekend_availability": "VERIFIED_ANSWER",
+                            "resume": "DOCUMENT",
+                            "cover_letter": "DOCUMENT",
+                            "supporting_documents": "DOCUMENT",
+                        },
+                    )
                 result = self.execute(queued["operation_id"])
                 self.assertEqual(result["status"], "COMPLETED", result)
                 receipt = self.client.get(self.path()+"/runs/"+body["request_id"]).json()
