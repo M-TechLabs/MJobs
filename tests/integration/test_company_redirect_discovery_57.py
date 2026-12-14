@@ -226,10 +226,11 @@ class CompanyRedirectDiscovery57Tests(unittest.TestCase):
         self.assertEqual(body["ats_hint"], {
             "provider": "greenhouse",
             "tenant": "newco",
-            "host": "boards.greenhouse.io",
-            "candidate_url": "https://boards.greenhouse.io/newco/jobs/42",
             "verified": False,
         })
+        self.assertNotIn("candidate_url", body)
+        self.assertNotIn("host", body["ats_hint"])
+        self.assertNotIn("candidate_url", body["ats_hint"])
         self.assertEqual(body["discovery_request"]["state"], "NEEDS_ORIGIN_REVIEW")
         self.assertEqual(body["discovery_request"]["status"], "NEEDS_ORIGIN_REVIEW")
         self.assertEqual(body["discovery_request"]["revision"], 1)
@@ -281,7 +282,8 @@ class CompanyRedirectDiscovery57Tests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200, resp.text)
         data = resp.json()
         self.assertEqual(data["status"], "RESOLVED_ATS_ROUTE")
-        self.assertEqual(data["candidate_url"], "https://boards.greenhouse.io/newco/jobs/42")
+        self.assertNotIn("candidate_url", data)
+        self.assertNotIn("host", data)
         self.assertEqual(data["provider"], "greenhouse")
         self.assertEqual(data["tenant"], "newco")
         self.assertNotIn("ats_hint", data)

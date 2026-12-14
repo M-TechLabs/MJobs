@@ -172,8 +172,8 @@ def _sanitized_resolver_payload(result: dict[str, Any]) -> dict[str, Any]:
     payload: dict[str, Any] = {"status": status}
     if status == "BLOCKED" and isinstance(result.get("reason"), str) and result["reason"]:
         payload["reason"] = result["reason"]
-    if status in {"RESOLVED_EMPLOYER_ROUTE", "RESOLVED_ATS_ROUTE"}:
-        for key in ("candidate_url", "provider", "tenant"):
+    if status == "RESOLVED_ATS_ROUTE":
+        for key in ("provider", "tenant"):
             if key in result:
                 payload[key] = result[key]
     return payload
@@ -231,7 +231,11 @@ def create_company_route_discovery_router(
             ats_hint = _validate_blocked_ats_hint(raw_hint)
         except ValueError:
             return response_payload
-        response_payload["ats_hint"] = ats_hint
+        response_payload["ats_hint"] = {
+            "provider": ats_hint["provider"],
+            "tenant": ats_hint["tenant"],
+            "verified": False,
+        }
 
         with store.engine.begin() as connection:
             current = _load_bound_context(

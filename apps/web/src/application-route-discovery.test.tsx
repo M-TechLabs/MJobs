@@ -224,11 +224,10 @@ describe('application route discovery', () => {
     const blockedResult: ApplicationRouteDiscoveryResult = {
       source_route_id: destinationA.source_route_id,
       status: 'BLOCKED',
-      reason: 'REDIRECT_BLOCKED',
     };
     const pending = deferred<BlockedAtsDiscoveryReceipt>();
     const onDiscoverBlockedAts = vi.fn(() => pending.promise);
-    const discoverLabel = 'Record blocked ATS for origin review';
+    const discoverLabel = 'Request ATS discovery review';
 
     // Without onDiscoverBlockedAts (e.g., stale/missing profile version), no button is offered.
     await render(props({onCheck: vi.fn(async () => blockedResult)}));
@@ -246,19 +245,16 @@ describe('application route discovery', () => {
     const discoverBtn = button(discoverLabel);
     await act(async () => { fireEvent.click(discoverBtn); fireEvent.click(discoverBtn); });
     expect(onDiscoverBlockedAts).toHaveBeenCalledTimes(1);
-    expect(button('Recording blocked ATS for origin review…').disabled).toBe(true);
+    expect(button('Requesting ATS discovery review…').disabled).toBe(true);
 
     await act(async () => pending.resolve({
       profile_id: 'prof-1',
       job_id: 'job-1',
       route_id: destinationA.source_route_id,
       status: 'BLOCKED',
-      reason: 'REDIRECT_BLOCKED',
       ats_hint: {
         provider: 'greenhouse',
         tenant: 'newco',
-        host: 'boards.greenhouse.io',
-        candidate_url: 'https://boards.greenhouse.io/newco/jobs/42',
         verified: false,
       },
       discovery_request: {
@@ -269,19 +265,19 @@ describe('application route discovery', () => {
         reasons: ['NEW_ATS_TENANT'],
       },
     }));
-    expect(container.textContent).toContain('NEEDS_ORIGIN_REVIEW');
+    expect(container.textContent).toContain('ATS discovery review requested');
     expect(container.textContent).toContain('still requires origin review');
     expect(container.textContent).toContain('newco');
+    expect(container.textContent).not.toContain('NEEDS_ORIGIN_REVIEW');
     expect(queryByRole(container, 'link')).toBeNull();
   });
 
-  it('rejects foreign or malformed blocked-ATS receipts and handles unavailable/existing statuses', async () => {
+  it('rejects foreign or incoherent blocked-ATS receipts and handles unavailable/existing statuses', async () => {
     const blockedResult: ApplicationRouteDiscoveryResult = {
       source_route_id: destinationA.source_route_id,
       status: 'BLOCKED',
-      reason: 'REDIRECT_BLOCKED',
     };
-    const discoverLabel = 'Record blocked ATS for origin review';
+    const discoverLabel = 'Request ATS discovery review';
     const onDiscoverBlockedAts = vi.fn<NonNullable<Props['onDiscoverBlockedAts']>>()
       .mockResolvedValueOnce({
         profile_id: 'foreign-profile',
@@ -289,6 +285,19 @@ describe('application route discovery', () => {
         route_id: destinationA.source_route_id,
         status: 'BLOCKED',
         discovery_request: null,
+      })
+      .mockResolvedValueOnce({
+        profile_id: 'prof-1',
+        job_id: 'job-1',
+        route_id: destinationA.source_route_id,
+        status: 'BLOCKED',
+        discovery_request: {
+          id: 'req-1',
+          state: 'NEEDS_ORIGIN_REVIEW',
+          status: 'NEEDS_ORIGIN_REVIEW',
+          revision: 1,
+          reasons: ['NEW_ATS_TENANT'],
+        },
       })
       .mockResolvedValueOnce({
         profile_id: 'prof-1',
@@ -319,12 +328,17 @@ describe('application route discovery', () => {
     }));
     await click(checkLabel);
     await click(discoverLabel);
-    expect(getByRole(container, 'alert').textContent).toContain('Blocked-ATS discovery failed.');
+    expect(getByRole(container, 'alert').textContent).toContain('ATS discovery review could not be requested.');
+
+    // NEEDS_ORIGIN_REVIEW without validated ats_hint is incoherent and rejected.
+    await click(discoverLabel);
+    expect(getByRole(container, 'alert').textContent).toContain('ATS discovery review could not be requested.');
 
     await click(discoverLabel);
-    expect(container.textContent).toContain('An existing company discovery request is already recorded (DISMISSED)');
+    expect(container.textContent).toContain('An existing discovery review is already recorded.');
+    expect(container.textContent).not.toContain('DISMISSED');
 
     await click(discoverLabel);
-    expect(container.textContent).toContain('Blocked-ATS discovery is unavailable for this route.');
+    expect(container.textContent).toContain('ATS discovery review is unavailable for this route.');
   });
 });

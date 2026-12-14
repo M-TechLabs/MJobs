@@ -248,7 +248,7 @@ class CompanyRedirectDiscovery57BrowserTests(unittest.TestCase):
                         self.assertEqual(discover_posts, [])
 
                         # Step 2: Explicit click records NEEDS_ORIGIN_REVIEW for NEW_ATS_TENANT.
-                        discover_btn = page.get_by_role("button", name="Record blocked ATS for origin review", exact=True)
+                        discover_btn = page.get_by_role("button", name="Request ATS discovery review", exact=True)
                         expect(discover_btn).to_be_enabled()
                         expected_path = f"/profiles/fixture/jobs/{job_id}/routes/{route_id}/discover-blocked-ats"
                         with page.expect_response(lambda response:
@@ -263,12 +263,16 @@ class CompanyRedirectDiscovery57BrowserTests(unittest.TestCase):
                         payload = discover_resp.value.json()
                         self.assertEqual(payload["status"], "BLOCKED")
                         self.assertEqual(payload["reason"], "REDIRECT_BLOCKED")
-                        self.assertEqual(payload["ats_hint"]["tenant"], "newco")
-                        self.assertFalse(payload["ats_hint"]["verified"])
+                        self.assertEqual(payload["ats_hint"], {
+                            "provider": "greenhouse",
+                            "tenant": "newco",
+                            "verified": False,
+                        })
+                        self.assertNotIn("candidate_url", payload)
                         self.assertEqual(payload["discovery_request"]["state"], "NEEDS_ORIGIN_REVIEW")
 
                         region = page.get_by_role("region", name="Employer route check for job-board · tenant unknown")
-                        expect(region).to_contain_text("NEEDS_ORIGIN_REVIEW")
+                        expect(region).to_contain_text("ATS discovery review requested")
                         expect(region).to_contain_text("still requires origin review")
                         self.assertEqual(region.locator('a[href*="greenhouse.io"]').count(), 0)
 
