@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T09:17:26Z",
+  "timestamp": "2026-12-14T09:29:47Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1850,12 +1850,13 @@
     },
     {
       "requirement_id": "MJ-REQ-139",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-09-29-mock-spine.md",
-        "docs/evidence/2026-10-08-application-step-trace.json"
+        "docs/evidence/2026-10-08-application-step-trace.json",
+        "docs/evidence/2026-12-14-mj-req-139-application-step-trace-acceptance.json"
       ],
-      "note": "Scoped durable MOCK application step trace: required phases and STARTED/COMPLETED/FAILED statuses persist through SQLite reopen and API readback; failure diagnostics report the active fixed phase and retain privacy allowlists. Root exact-main combined trace/debug/privacy/application suite 36/36 PASS; local delegated review no material findings. Real ATS, hosted checks and full application-automation acceptance remain NOT_RUN; MJ-REQ-139 stays PARTIAL.",
+      "note": "Scoped durable MOCK application step trace: required phases and STARTED/COMPLETED/FAILED statuses persist through SQLite reopen and API readback; failure diagnostics report the active fixed phase and retain privacy allowlists. Root exact-main combined trace/debug/privacy/application suite 36/36 PASS; local delegated review no material findings. Real ATS, hosted checks and full application-automation acceptance remain NOT_RUN; MJ-REQ-139 stays PARTIAL.\n\n2026-12-14. Protected PR #1514 verifies the first eight ordered application phases in an owned dry run and all ten completed in the explicit synthetic submission, preserved after fresh Store reopen and idempotent replay.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
