@@ -648,6 +648,16 @@ def reconcile_owner_inventory(initial: dict[str, set[int]], final: dict[str, set
             raise OwnershipRace("candidate issue ownership changed during the scan")
 
 
+def _scope_candidate_claims(scope: dict[str, Any], candidate_numbers: set[int]) -> set[int]:
+    claims = set(scope.get("issue_numbers", [])) & candidate_numbers
+    paths = scope.get("owned_paths", [])
+    if paths:
+        path_issue = _pilot_path_issue(paths)
+        if path_issue is not None and path_issue in candidate_numbers:
+            claims.add(path_issue)
+    return claims
+
+
 def _owners_from_rows(rows: list[dict[str, Any]], candidate_numbers: set[int],
                       reviewed_ownership_file: str | None = None) -> list[dict[str, Any]]:
     owners: list[dict[str, Any]] = []
@@ -671,16 +681,40 @@ def _owners_from_rows(rows: list[dict[str, Any]], candidate_numbers: set[int],
         task = next((candidate for candidate in tasks if candidate.get("id") == task_id), None)
         if not isinstance(task, dict) or not isinstance(task.get("spec"), str):
             raise SourceError(f"Orca task contract missing for active dispatch {dispatch_id}/{task_id}")
-        scope = classify_task_scope(dispatch_id, task_id, str(task.get("task_title") or ""),
-                                    task["spec"], str(task.get("status") or ""))
         reviewed_record = reviewed.get((dispatch_id, task_id))
         if reviewed_record is not None:
-            if scope["kind"] != "unknown_write_scope":
-                raise SourceError("reviewed ownership records may only resolve matching legacy unknown scopes")
             workspace = str(row.get("workspace") or "")
-            scope = _reviewed_task_scope(reviewed_record, dispatch_id=dispatch_id, task_id=task_id,
-                                         spec=task["spec"], workspace=workspace)
-        elif scope["kind"] == "unknown_write_scope":
+            reviewed_scope = _reviewed_task_scope(
+                reviewed_record, dispatch_id=dispatch_id, task_id=task_id,
+                spec=task["spec"], workspace=workspace)
+            fresh_live = (dispatch.get("status") == "dispatched"
+                          and observation.get("status") == "live"
+                          and observation.get("exactWorker") is True
+                          and row.get("liveness") == "live"
+                          and row.get("terminalState") == "active")
+            if not fresh_live:
+                raise OwnershipRace(f"reviewed ownership requires a live exact worker for {dispatch_id}/{task_id}")
+            try:
+                legacy_scope = classify_task_scope(
+                    dispatch_id, task_id, str(task.get("task_title") or ""),
+                    task["spec"], str(task.get("status") or ""))
+            except SourceError as exc:
+                # Only the prose-triggered read-only/write marker collision is
+                # resolvable by an exact, fresh, coordinator-reviewed receipt.
+                if str(exc) != "Orca task contract mixes read-only and write instructions":
+                    raise
+            else:
+                if legacy_scope["kind"] == "settled":
+                    raise SourceError("reviewed ownership record refers to a settled Orca task")
+                legacy_claims = _scope_candidate_claims(legacy_scope, candidate_numbers)
+                reviewed_claims = _scope_candidate_claims(reviewed_scope, candidate_numbers)
+                if legacy_claims and not legacy_claims.issubset(reviewed_claims):
+                    raise SourceError("reviewed ownership contradicts an explicit candidate-overlapping legacy scope")
+            scope = reviewed_scope
+        else:
+            scope = classify_task_scope(dispatch_id, task_id, str(task.get("task_title") or ""),
+                                        task["spec"], str(task.get("status") or ""))
+        if reviewed_record is None and scope["kind"] == "unknown_write_scope":
             raise SourceError(f"active Orca task {dispatch_id}/{task_id} has unknown writable scope; "
                               f"owned paths: {', '.join(scope.get('owned_paths', [])) or 'none declared'}")
         if scope["kind"] in {"settled", "read_only", "tooling_only"}:

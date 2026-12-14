@@ -482,6 +482,70 @@ class ProjectReadyQueueTests(unittest.TestCase):
             with self.assertRaisesRegex(SourceError, "stale or different"):
                 _owners_from_rows([], {389}, str(path))
 
+    def test_exact_reviewed_read_only_receipts_resolve_only_legacy_prose_collisions(self):
+        examples = (
+            ("ctx_d1fc92c23a08", "task_d1fc92c23a08",
+             "Use mjobs-delivery read only. Read the dirty file rather than an immutable commit blob."),
+            ("ctx_59b3121cecc7", "task_59b3121cecc7",
+             "Use mjobs-delivery read only. Read-only independent review; inspect stage-one behavior."),
+        )
+        for dispatch_id, task_id, spec in examples:
+            with self.subTest(dispatch=dispatch_id), tempfile.TemporaryDirectory() as directory:
+                workspace = "worktree-id::C:/Users/Dylan/orca/workspaces/MJobs/review"
+                row = {"workspace": workspace, "dispatchId": dispatch_id, "taskId": task_id,
+                       "liveness": "live", "terminalState": "active"}
+                task_response = {"result": {"tasks": [{"id": task_id, "spec": spec,
+                    "task_title": "Read-only review", "status": "dispatched"}]}}
+                show_response = {"result": {"dispatch": {"taskId": task_id, "runId": "run-review",
+                    "status": "dispatched"}, "observation": {"status": "live", "exactWorker": True}}}
+                record = {"dispatch_id": dispatch_id, "task_id": task_id,
+                    "spec_sha256": hashlib.sha256(spec.encode("utf-8")).hexdigest(),
+                    "workspace": workspace, "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+                    "kind": "read_only", "issues": [], "paths": []}
+                path = Path(directory) / "reviewed.json"
+                path.write_text(json.dumps({"version": 1, "records": [record]}), encoding="utf-8")
+                def fake_orca_json(*args):
+                    return show_response if args[0] == "worker-show" else task_response
+                with patch("tools.verification.project_ready_queue.orca_json", side_effect=fake_orca_json):
+                    self.assertEqual(_owners_from_rows([row], {389}, str(path)), [])
+
+                with patch("tools.verification.project_ready_queue.orca_json", side_effect=fake_orca_json):
+                    with self.assertRaisesRegex(SourceError, "mixes read-only and write"):
+                        _owners_from_rows([row], {389})
+
+    def test_reviewed_receipt_cannot_override_known_candidate_claims_or_bad_binding(self):
+        dispatch_id, task_id = "ctx_123456789abc", "task_123456789abc"
+        workspace = "worktree-id::C:/Users/Dylan/orca/workspaces/MJobs/legacy"
+        spec = "Owned issue: #389\nOwn only apps/browser-companion/src/owned.ts."
+        row = {"workspace": workspace, "dispatchId": dispatch_id, "taskId": task_id,
+               "liveness": "live", "terminalState": "active"}
+        task_response = {"result": {"tasks": [{"id": task_id, "spec": spec,
+            "task_title": "Known overlapping owner", "status": "dispatched"}]}}
+        show_response = {"result": {"dispatch": {"taskId": task_id, "runId": "run-review",
+            "status": "dispatched"}, "observation": {"status": "live", "exactWorker": True}}}
+        record = {"dispatch_id": dispatch_id, "task_id": task_id,
+            "spec_sha256": hashlib.sha256(spec.encode("utf-8")).hexdigest(),
+            "workspace": workspace, "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+            "kind": "issues", "issues": [134], "paths": []}
+        def fake_orca_json(*args):
+            return show_response if args[0] == "worker-show" else task_response
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reviewed.json"
+            for change, expected in (
+                ({}, "contradicts an explicit candidate-overlapping"),
+                ({"kind": "read_only", "issues": []}, "contradicts an explicit candidate-overlapping"),
+                ({"expires_at": (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()}, "expired"),
+                ({"spec_sha256": "0" * 64}, "spec SHA-256"),
+                ({"workspace": "different"}, "workspace"),
+                ({"dispatch_id": "ctx_000000000000"}, "stale or different"),
+            ):
+                with self.subTest(expected=expected):
+                    path.write_text(json.dumps({"version": 1,
+                        "records": [{**record, **change}]}), encoding="utf-8")
+                    with patch("tools.verification.project_ready_queue.orca_json", side_effect=fake_orca_json):
+                        with self.assertRaisesRegex(SourceError, expected):
+                            _owners_from_rows([row], {389}, str(path))
+
     def test_reviewed_schema_rejects_duplicate_and_untyped_records(self):
         record = {"dispatch_id": "ctx_123456789abc", "task_id": "task_123456789abc",
                   "spec_sha256": hashlib.sha256(b"legacy").hexdigest(),
