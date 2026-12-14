@@ -1,0 +1,517 @@
+"""Synthetic API tests for the isolated daily review inbox route factory."""
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from apps.api.daily_review_inbox import record_review_decision as persist_daily_review_decision
+from apps.api.daily_review_inbox_routes import create_daily_review_inbox_router
+from packages.persistence import models as m
+from packages.persistence.store import Store, identity
+
+
+NOW = datetime(2026, 12, 14, 20, 0, tzinfo=timezone.utc)
+DAY = "2026-12-14"
+ZONE = "America/Chicago"
+
+
+class DailyReviewInboxRouteTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix="mjobs-daily-review-inbox-")
+        self.root = Path(self.directory.name)
+        self.database_url = f"sqlite:///{(self.root / 'inbox.sqlite').as_posix()}"
+        self.store = Store(self.database_url)
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        self.store.save_profile({"id": "profile-a", "name": "Fixture A",
+                                 "email": "a@example.invalid", "facts": [], "answers": []})
+        self.store.save_profile({"id": "profile-b", "name": "Fixture B",
+                                 "email": "b@example.invalid", "facts": [], "answers": []})
+        self.store.save_profile({"id": "profile-empty", "name": "Fixture Empty",
+                                 "email": "empty@example.invalid", "facts": [], "answers": []})
+        with self.store.engine.begin() as connection:
+            connection.execute(m.companies.insert(), {
+                "id": "company-1", "name": "Fixture Employer", "domain": "example.invalid",
+                "parent_company_id": None, "relationship_type": None,
+            })
+            connection.execute(m.jobs.insert(), {
+                "id": "job-1", "company_id": "company-1", "requisition": "req-1",
+                "title": "Systems Engineer", "description": "Synthetic role description",
+                "skills": ["Python"], "location": "Remote", "remote_type": "REMOTE",
+                "attributes": {},
+            })
+            connection.execute(m.routes.insert(), {
+                "id": "route-1", "job_id": "job-1", "company_id": "company-1",
+                "provider": "fixture", "tenant": "fixture", "requisition": "req-1",
+                "url": "https://jobs.example.invalid/job-1",
+            })
+            connection.execute(m.postings.insert(), {
+                "id": "posting-1", "job_id": "job-1", "source": "Fixture Board",
+                "source_job_id": "source-job-1", "source_url": "https://jobs.example.invalid/job-1",
+                "application_url": "https://jobs.example.invalid/job-1",
+                "raw": {"posted_at": "2026-12-14"}, "fetched_at": "2026-12-14T14:00:00Z",
+            })
+            for profile_id in ("profile-a", "profile-b"):
+                profile = self.store.profile(profile_id)
+                connection.execute(m.matches.insert(), {
+                    "id": f"match-{profile_id}", "job_id": "job-1", "profile_id": profile_id,
+                    "profile_version": profile["version"], "score": 80,
+                    "missing": ["salary not provided"],
+                    "components": {"matched": ["Python matches approved evidence"]},
+                })
+                connection.execute(m.audit.insert(), {
+                    "id": identity("profile-audit", "MATCH_SCORED", profile_id,
+                                    "job-1", profile["version"]),
+                    "entity_id": profile_id, "action": "MATCH_SCORED",
+                    "payload": {"job_id": "job-1", "profile_version": profile["version"]},
+                    "timestamp": "2026-12-14T15:00:00+00:00",
+                })
+        self._mount()
+        self.before_state = self._application_and_operation_state()
+
+    def _mount(self):
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: NOW,
+        ))
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        self.client.close()
+        self.store.engine.dispose()
+        self.directory.cleanup()
+
+    def _application_and_operation_state(self):
+        with self.store.engine.connect() as connection:
+            applications = [tuple(row) for row in connection.execute(
+                select(m.applications.c.id, m.applications.c.profile_id,
+                       m.applications.c.job_id).order_by(m.applications.c.id))]
+            operations = [tuple(row) for row in connection.execute(
+                select(m.operations.c.id, m.operations.c.kind, m.operations.c.entity_id)
+                .order_by(m.operations.c.id))]
+        return applications, operations
+
+    def _decision_event_state(self):
+        with self.store.engine.connect() as connection:
+            return [tuple(row) for row in connection.execute(
+                select(m.audit.c.id, m.audit.c.entity_id, m.audit.c.payload,
+                       m.audit.c.timestamp).where(
+                    m.audit.c.action == "DAILY_REVIEW_DECISION",
+                ).order_by(m.audit.c.id))]
+
+    def _read_state(self):
+        with self.store.engine.connect() as connection:
+            return {
+                "audit": [dict(row) for row in connection.execute(
+                    select(m.audit).order_by(m.audit.c.id)).mappings()],
+                "matches": [dict(row) for row in connection.execute(
+                    select(m.matches).order_by(m.matches.c.id)).mappings()],
+                "revisions": [dict(row) for row in connection.execute(
+                    select(m.job_description_revisions).order_by(
+                        m.job_description_revisions.c.job_id,
+                        m.job_description_revisions.c.sequence)).mappings()],
+                "jobs": [dict(row) for row in connection.execute(
+                    select(m.jobs.c.id, m.jobs.c.attributes).order_by(m.jobs.c.id)).mappings()],
+                "applications_operations": self._application_and_operation_state(),
+            }
+
+    def _get(self, profile_id):
+        return self.client.get(f"/profiles/{profile_id}/daily-review-inbox", params={
+            "day": DAY, "timezone": ZONE, "limit": 25,
+        })
+
+    def _decision(self, profile_id, *, status="REVIEWED", request_id="review-1",
+                  profile_version=None, job_id="job-1", snooze_until=None):
+        if profile_version is None:
+            profile_version = self.store.profile(profile_id)["version"]
+        body = {
+            "status": status,
+            "request_id": request_id,
+            "expected_profile_version": profile_version,
+            "day": DAY,
+            "timezone": ZONE,
+        }
+        if snooze_until is not None:
+            body["snooze_until"] = snooze_until
+        return self.client.put(
+            f"/profiles/{profile_id}/daily-review-inbox/{job_id}/decision", json=body,
+        )
+
+    def _assert_no_application_or_operation_side_effect(self):
+        self.assertEqual(self._application_and_operation_state(), self.before_state)
+        self.assertEqual(self.before_state, ([], []))
+
+    def _create_application(self, profile_id, job_id, application_id):
+        profile = self.store.profile(profile_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.applications.insert().values(
+                id=application_id, job_id=job_id,
+                route_id="route-1" if job_id == "job-1" else f"route-{job_id}",
+                profile_id=profile_id, profile_version=profile["version"],
+                state="DRAFT", target="MOCK", fact_ids=[], trace=[],
+                document_version=1, confirmation=None,
+                created_at="2026-12-14T17:00:00+00:00", submitted_at=None,
+            ))
+
+    def _transition_at(self, application_id, state, step, occurred_at):
+        application = self.store.application(application_id)
+        with patch("packages.persistence.store.now", return_value=occurred_at):
+            self.store.transition(application_id, [application["state"]], state, step)
+
+    def _transition_to(self, application_id, state, step, start_at):
+        path = [("QUEUED", "QUEUE"), ("STARTED", "START"),
+                ("FILLING", "NAVIGATE")]
+        if state == "SUBMISSION_UNCONFIRMED":
+            path.extend([("SUBMITTING", "SUBMIT"),
+                         ("SUBMISSION_UNCONFIRMED", step)])
+        else:
+            path.append((state, step))
+        for offset, (next_state, next_step) in enumerate(path):
+            self._transition_at(
+                application_id, next_state, next_step,
+                (start_at + timedelta(seconds=offset)).isoformat(),
+            )
+
+    def test_current_typed_attention_is_profile_scoped_and_survives_reopen(self):
+        self._create_application("profile-a", "job-1", "application-a")
+        self._transition_to(
+            "application-a", "USER_INTERVENTION_REQUIRED", "CHALLENGE_DETECTED",
+            datetime(2026, 12, 14, 19, 0, tzinfo=timezone.utc),
+        )
+        # Generic intervention remains unknown until the exact persisted marker.
+        self.assertEqual(self._get("profile-a").json()["items"][0]["kind"], "NEW_MATCH")
+        self._transition_at(
+            "application-a", "USER_INTERVENTION_REQUIRED", "CAPTCHA_REQUIRED",
+            "2026-12-14T19:30:00+00:00",
+        )
+
+        self._create_application("profile-b", "job-1", "application-b")
+        self._transition_to(
+            "application-b", "SUBMISSION_UNCONFIRMED", "RECONCILE_CONFIRMATION",
+            datetime(2026, 12, 14, 19, 1, tzinfo=timezone.utc),
+        )
+
+        profile_a = self._get("profile-a")
+        profile_b = self._get("profile-b")
+        self.assertEqual(profile_a.status_code, 200, profile_a.text)
+        self.assertEqual(profile_b.status_code, 200, profile_b.text)
+        self.assertEqual(len(profile_a.json()["items"]), 1)
+        self.assertEqual(profile_a.json()["items"][0]["kind"], "ATTENTION")
+        self.assertEqual(profile_a.json()["items"][0]["event_at"],
+                         "2026-12-14T19:30:00+00:00")
+        self.assertEqual(profile_b.json()["items"][0]["kind"], "ATTENTION")
+        self.assertEqual(profile_b.json()["items"][0]["event_at"],
+                         "2026-12-14T19:01:04+00:00")
+        self.assertNotIn("CAPTCHA_REQUIRED", profile_a.text)
+        self.assertNotIn("SUBMISSION_UNCONFIRMED", profile_b.text)
+        self.assertEqual(self._decision_event_state(), [])
+
+        before_reopen = (profile_a.json(), profile_b.json())
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        self._mount()
+        self.assertEqual(self._get("profile-a").json(), before_reopen[0])
+        self.assertEqual(self._get("profile-b").json(), before_reopen[1])
+
+        # A later ordinary state transition resolves the earlier blocker.
+        self._transition_at(
+            "application-a", "PREPARED", "REPREPARED",
+            "2026-12-14T19:45:00+00:00",
+        )
+        state_after_transition = self._application_and_operation_state()
+        resolved = self._get("profile-a").json()["items"]
+        self.assertEqual(len(resolved), 1)
+        self.assertEqual(resolved[0]["kind"], "NEW_MATCH")
+        self.assertEqual(len(self._get("profile-b").json()["items"]), 1)
+        self.assertEqual(self._application_and_operation_state(), state_after_transition)
+        self.assertEqual(state_after_transition[1], [])
+        self.assertEqual(self._decision_event_state(), [])
+
+    def test_attention_does_not_guess_from_generic_review_required_or_payloads(self):
+        self._create_application("profile-a", "job-1", "application-generic-review")
+        self._transition_to(
+            "application-generic-review", "REVIEW_REQUIRED", "UNCLASSIFIED_FAILURE",
+            datetime(2026, 12, 14, 19, 0, tzinfo=timezone.utc),
+        )
+        response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(response.json()["items"]), 1)
+        self.assertEqual(response.json()["items"][0]["kind"], "NEW_MATCH")
+        self.assertNotIn("UNCLASSIFIED_FAILURE", response.text)
+        self.assertEqual(self._application_and_operation_state()[1], [])
+        self.assertEqual(self._decision_event_state(), [])
+
+    def test_candidate_scan_truncation_is_separate_from_eligible_has_more(self):
+        profile = self.store.profile("profile-a")
+        job_rows = []
+        route_rows = []
+        match_rows = []
+        audit_rows = []
+        for index in range(500):
+            job_id = f"overflow-{index:03d}"
+            job_rows.append({
+                "id": job_id, "company_id": "company-1", "requisition": job_id,
+                "title": f"Overflow role {index:03d}",
+                "description": "Synthetic overflow description", "skills": [],
+                "location": "Remote", "remote_type": "REMOTE", "attributes": {},
+            })
+            route_rows.append({
+                "id": f"route-{job_id}", "job_id": job_id, "company_id": "company-1",
+                "provider": "fixture", "tenant": "fixture", "requisition": job_id,
+                "url": f"https://jobs.example.invalid/{job_id}",
+            })
+            match_rows.append({
+                "id": f"match-profile-a-{job_id}", "job_id": job_id,
+                "profile_id": "profile-a", "profile_version": profile["version"],
+                "score": 50, "missing": [], "components": {"matched": ["Python"]},
+            })
+            audit_rows.append({
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                job_id, profile["version"]),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {"job_id": job_id, "profile_version": profile["version"]},
+                "timestamp": "2026-12-13T15:00:00+00:00",
+            })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), job_rows)
+            connection.execute(m.routes.insert(), route_rows)
+            connection.execute(m.matches.insert(), match_rows)
+            connection.execute(m.audit.insert(), audit_rows)
+
+        with patch("apps.api.daily_review_inbox_routes._source_evidence", return_value=[]):
+            response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertTrue(payload["candidate_scan_truncated"])
+        self.assertFalse(payload["has_more"])
+        self.assertEqual([item["job_id"] for item in payload["items"]], ["job-1"])
+        self.assertEqual(self._decision_event_state(), [])
+
+    def test_profile_scoped_get_and_empty_batch_are_stable(self):
+        read_state = self._read_state()
+        first = self._get("profile-a")
+        second = self._get("profile-a")
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(first.json(), second.json())
+        payload = first.json()
+        self.assertEqual(payload["profile_version"], self.store.profile("profile-a")["version"])
+        self.assertFalse(payload["candidate_scan_truncated"])
+        self.assertEqual([item["job_id"] for item in payload["items"]], ["job-1"])
+        self.assertEqual(payload["items"][0]["source_evidence"], [{
+            "source": "Fixture Board", "url": "https://jobs.example.invalid/job-1",
+            "posted_at": "2026-12-14",
+        }])
+        self.assertEqual(payload["items"][0]["match_rationale"], ["Python matches approved evidence"])
+
+        empty_first = self._get("profile-empty")
+        empty_second = self._get("profile-empty")
+        self.assertEqual(empty_first.status_code, 200, empty_first.text)
+        self.assertEqual(empty_first.json(), empty_second.json())
+        self.assertFalse(empty_first.json()["candidate_scan_truncated"])
+        self.assertEqual(empty_first.json()["items"], [])
+        self.assertFalse(empty_first.json()["has_more"])
+        self._assert_no_application_or_operation_side_effect()
+        self.assertEqual(self._read_state(), read_state)
+
+    def test_selection_uses_current_match_audit_and_exact_later_material_revision(self):
+        profile_a = self.store.profile("profile-a")
+        profile_b = self.store.profile("profile-b")
+        with self.store.engine.begin() as connection:
+            for job_id, title, attributes in (
+                ("job-material", "Durable material update", {}),
+                ("job-revision-mismatch", "Mismatched revision only", {
+                    "material_changed_at": "2026-12-14T19:00:00Z",
+                }),
+                ("job-legacy", "Legacy hint only", {
+                    "first_matched_at": "2026-12-14T16:00:00Z",
+                    "material_changed_at": "2026-12-14T19:00:00Z",
+                }),
+                ("job-stale", "Stale version only", {"first_matched_at": "2026-12-14T17:00:00Z"}),
+                ("job-foreign", "Foreign profile only", {"first_matched_at": "2026-12-14T18:00:00Z"}),
+            ):
+                connection.execute(m.jobs.insert(), {
+                    "id": job_id, "company_id": "company-1", "requisition": job_id,
+                    "title": title, "description": "Synthetic job description",
+                    "skills": [], "location": "Remote", "remote_type": "REMOTE",
+                    "attributes": attributes,
+                })
+                connection.execute(m.routes.insert(), {
+                    "id": f"route-{job_id}", "job_id": job_id, "company_id": "company-1",
+                    "provider": "fixture", "tenant": "fixture", "requisition": job_id,
+                    "url": f"https://jobs.example.invalid/{job_id}",
+                })
+                connection.execute(m.matches.insert(), {
+                    "id": f"match-profile-a-{job_id}", "job_id": job_id,
+                    "profile_id": "profile-a", "profile_version": profile_a["version"],
+                    "score": 70, "missing": [], "components": {"matched": [title]},
+                })
+
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                "job-material", profile_a["version"]),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {"job_id": "job-material", "profile_version": profile_a["version"]},
+                "timestamp": "2026-12-13T12:00:00+00:00",
+            })
+            connection.execute(m.job_description_revisions.insert(), [{
+                "id": identity("job-description", "job-material", sequence),
+                "job_id": "job-material", "sequence": sequence, "candidate_id": None,
+                "description_hash": str(sequence) * 64, "material_hash": str(sequence) * 64,
+                "description": f"Synthetic revision {sequence}", "salary": {},
+                "location": None, "remote_policy": {}, "observed_at": None,
+                "recorded_at": recorded_at,
+            } for sequence, recorded_at in (
+                (1, "2026-12-13T11:00:00+00:00"),
+                (2, "2026-12-14T18:00:00+00:00"),
+            )])
+            for sequence, recorded_at in (
+                (1, "2026-12-13T11:00:00+00:00"),
+                (2, "2026-12-14T19:00:00+00:00"),
+            ):
+                connection.execute(m.job_description_revisions.insert(), {
+                    "id": (identity("job-description", "job-revision-mismatch", sequence)
+                           if sequence == 1 else "wrong-material-revision-id"),
+                    "job_id": "job-revision-mismatch", "sequence": sequence,
+                    "candidate_id": None, "description_hash": str(sequence + 2) * 64,
+                    "material_hash": str(sequence + 2) * 64,
+                    "description": f"Mismatched synthetic revision {sequence}", "salary": {},
+                    "location": None, "remote_policy": {}, "observed_at": None,
+                    "recorded_at": recorded_at,
+                })
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                "job-revision-mismatch", profile_a["version"]),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {"job_id": "job-revision-mismatch",
+                            "profile_version": profile_a["version"]},
+                "timestamp": "2026-12-13T12:00:00+00:00",
+            })
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                "job-stale", "0" * 64),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {"job_id": "job-stale", "profile_version": "0" * 64},
+                "timestamp": "2026-12-14T17:00:00+00:00",
+            })
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-b",
+                                "job-foreign", profile_b["version"]),
+                "entity_id": "profile-b", "action": "MATCH_SCORED",
+                "payload": {"job_id": "job-foreign", "profile_version": profile_a["version"]},
+                "timestamp": "2026-12-14T18:00:00+00:00",
+            })
+
+        self._create_application("profile-a", "job-material", "application-material")
+        self._transition_to(
+            "application-material", "AUTH_REQUIRED", "AUTH_REQUIRED",
+            datetime(2026, 12, 14, 17, 59, 57, tzinfo=timezone.utc),
+        )
+
+        before_read = self._read_state()
+        response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertEqual(set(items), {"job-1", "job-material"})
+        self.assertEqual(items["job-1"]["kind"], "NEW_MATCH")
+        # On an exact timestamp tie the batch's existing lexical kind
+        # precedence selects MATERIAL_CHANGE over ATTENTION.
+        self.assertEqual(items["job-material"]["kind"], "MATERIAL_CHANGE")
+        self.assertEqual(items["job-material"]["event_at"], "2026-12-14T18:00:00+00:00")
+        self.assertEqual(len(response.json()["items"]), 2)
+        self.assertEqual(self._decision_event_state(), [])
+        self.assertEqual(self._read_state(), before_read)
+        self.assertEqual(self._application_and_operation_state()[1], [])
+
+    def test_decision_replay_conflict_scope_and_database_reopen(self):
+        selected = self._get("profile-a")
+        self.assertEqual(selected.status_code, 200, selected.text)
+        version = selected.json()["profile_version"]
+
+        first = self._decision("profile-a", profile_version=version)
+        replay = self._decision("profile-a", profile_version=version)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(first.json(), replay.json())
+        self.assertEqual(first.json()["status"], "REVIEWED")
+        conflict = self._decision("profile-a", status="SNOOZED", profile_version=version,
+                                  snooze_until="2026-12-15T06:00:00Z")
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+
+        profile_a = self._get("profile-a").json()
+        profile_b = self._get("profile-b").json()
+        self.assertEqual(profile_a["items"], [])
+        self.assertEqual([item["job_id"] for item in profile_b["items"]], ["job-1"])
+        snoozed = self._decision("profile-b", status="SNOOZED", request_id="snooze-b",
+                                 snooze_until="2026-12-15T06:00:00Z")
+        snooze_replay = self._decision("profile-b", status="SNOOZED", request_id="snooze-b",
+                                       snooze_until="2026-12-15T06:00:00Z")
+        self.assertEqual(snoozed.status_code, 200, snoozed.text)
+        self.assertEqual(snooze_replay.status_code, 200, snooze_replay.text)
+        self.assertEqual(snoozed.json(), snooze_replay.json())
+        self.assertEqual(snoozed.json()["status"], "SNOOZED")
+        self.assertEqual(self._get("profile-b").json()["items"], [])
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        self._mount()
+        self.assertEqual(self._get("profile-a").json()["items"], [])
+        self.assertEqual(self._get("profile-b").json()["items"], [])
+        self.assertEqual(self._decision("profile-a", profile_version=version).status_code, 200)
+        self._assert_no_application_or_operation_side_effect()
+
+    def test_foreign_ineligible_stale_and_invalid_decisions_are_refused_without_writes(self):
+        selected = self._get("profile-a")
+        self.assertEqual(selected.status_code, 200, selected.text)
+        version = selected.json()["profile_version"]
+
+        foreign = self._decision("profile-empty", profile_version=self.store.profile("profile-empty")["version"])
+        self.assertEqual(foreign.status_code, 404, foreign.text)
+        nonexistent = self._decision("profile-a", profile_version=version, job_id="missing-job")
+        self.assertEqual(nonexistent.status_code, 404, nonexistent.text)
+        stale = self._decision("profile-a", profile_version="0" * 64)
+        self.assertEqual(stale.status_code, 409, stale.text)
+        missing_snooze = self._decision("profile-a", status="SNOOZED", profile_version=version)
+        self.assertEqual(missing_snooze.status_code, 422, missing_snooze.text)
+        invalid_status = self.client.put(
+            "/profiles/profile-a/daily-review-inbox/job-1/decision",
+            json={"status": "SUBMITTED", "request_id": "bad", "expected_profile_version": version,
+                  "day": DAY, "timezone": ZONE},
+        )
+        self.assertEqual(invalid_status.status_code, 422, invalid_status.text)
+        self._assert_no_application_or_operation_side_effect()
+
+    def test_profile_change_after_outer_check_is_rejected_inside_decision_transaction(self):
+        selected = self._get("profile-a")
+        self.assertEqual(selected.status_code, 200, selected.text)
+        expected_version = selected.json()["profile_version"]
+        audit_before = self._decision_event_state()
+        original_name = self.store.profile("profile-a")["name"]
+
+        def change_profile_then_persist(*args, **kwargs):
+            current = self.store.profile("profile-a")
+            changed = {**current, "name": "Fixture A changed between check and write"}
+            self.store.save_profile(changed, expected_version=current["version"])
+            return persist_daily_review_decision(*args, **kwargs)
+
+        with patch("apps.api.daily_review_inbox_routes.record_review_decision",
+                   side_effect=change_profile_then_persist):
+            response = self._decision("profile-a", profile_version=expected_version)
+
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertNotEqual(self.store.profile("profile-a")["version"], expected_version)
+        self.assertNotEqual(self.store.profile("profile-a")["name"], original_name)
+        self.assertEqual(self._decision_event_state(), audit_before)
+        self._assert_no_application_or_operation_side_effect()
+
+
+if __name__ == "__main__":
+    unittest.main()

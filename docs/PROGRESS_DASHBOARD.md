@@ -4,10 +4,10 @@
 > Only the integration owner refreshes this at accepted batches/session closeout. See [tracker policy](PROGRESS_TRACKING.md).
 
 Original requirements: **274 PASS / 56 PARTIAL / 36 NOT_RUN** (366 total; 74.9% fully accepted).
-Additional reference gaps: **31 PASS / 8 PARTIAL / 20 NOT_RUN** (59 total; 52.5% fully accepted).
+Additional reference gaps: **31 PASS / 9 PARTIAL / 19 NOT_RUN** (59 total; 52.5% fully accepted).
 Full-spec release readiness: **UNKNOWN** (separate from local slice tests).
 
-Original matrix as of: `2026-12-14T12:29:56Z`. Reference matrix as of: `2026-12-14T13:35:30Z`.
+Original matrix as of: `2026-12-14T12:29:56Z`. Reference matrix as of: `2026-12-14T13:52:20Z`.
 Latest recorded implementation milestone: `20261214-guarded-synthetic-confirmation`.
 
 PASS requires evidence for the whole acceptance contract of that ID. PARTIAL is not a percentage. NOT_RUN does not necessarily mean no code exists. Local PASS is not hosted CI or full release acceptance.
