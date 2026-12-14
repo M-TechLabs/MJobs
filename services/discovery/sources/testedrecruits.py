@@ -20,6 +20,7 @@ from services.discovery.sources.contract import (
     SourceCompany, SourceItem,
 )
 from services.discovery.sources.errors import SourceError
+from services.discovery.sources.locale import TESTEDRECRUITS_LOCALE
 from services.discovery.sources.structured_text import structured_text
 from services.discovery.search_semantics import (
     normalize_employment_type, normalize_experience_level, normalize_title,
@@ -75,7 +76,7 @@ class TestedRecruits:
     def capabilities(self):
         return SourceCapabilities(CollectionStrategy.PUBLIC_HTML, frozenset({
             SourceCapability.DISCOVERY,
-        }))
+        }), locale_metadata=TESTEDRECRUITS_LOCALE)
 
     def health(self):
         with self._status_lock:

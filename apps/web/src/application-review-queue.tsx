@@ -10,6 +10,20 @@ type MissingQuestion = {
   application_context?:string[];
 };
 
+export type ReviewBlockerCategory = 'CAPTCHA'|'LOGIN'|'UNKNOWN_QUESTION'|'SENSITIVE_QUESTION'|
+  'LOW_CONFIDENCE_FIELD'|'UNSUPPORTED_ATS'|'AMBIGUOUS_SUBMISSION'|'DOCUMENT_VALIDATION';
+
+export type ReviewQueueBlocker = {
+  category:ReviewBlockerCategory;
+  label:string;
+  explanation:string;
+  action:string;
+  source?:string;
+  persisted_codes?:string[];
+  questions?:Array<{question_id?:string;question?:string;field_id?:string;label?:string;missing?:string}>;
+  preflight?:{result:string;reason:string|null}|null;
+};
+
 export type ReviewQueueApplication = {
   id:string;
   profile_id:string;
@@ -24,6 +38,7 @@ export type ReviewQueueApplication = {
     is_current?:boolean|null;
     missing:MissingQuestion[];
   }|null;
+  review_blockers?:ReviewQueueBlocker[]|null;
 };
 
 type StateBlocker = {label:string;nextStep:string};
@@ -34,6 +49,7 @@ type ReviewQueueItem = {
   preflight:ReviewQueueApplication['question_preflight'];
   preflightUnavailable:boolean;
   preflightCategory:PreflightCategory|null;
+  typedBlockers:ReviewQueueBlocker[]|null;
 };
 type PreflightCategory = {
   label:string;
@@ -101,7 +117,14 @@ export function selectApplicationReviewItems(applications:ReviewQueueApplication
     // A missing preparation check is unavailable evidence, not a persisted failure.
     // Finished, cancelled and externally reported applications do not need a new check.
     const preflightUnavailable=!saved&&['PREPARED','REVIEW_REQUIRED','DRY_RUN_COMPLETE'].includes(application.state||'');
-    return stateBlocker||preflight||preflightUnavailable?[{application,stateBlocker,preflight,preflightUnavailable,preflightCategory}]:[];
+    // Typed blockers come from the persisted application record. When the API
+    // supplies that projection it is authoritative, including an empty list.
+    const typedBlockers=Array.isArray(application.review_blockers)?application.review_blockers:null;
+    const item={application,stateBlocker,preflight,preflightUnavailable,preflightCategory,typedBlockers};
+    // A supplied typed list is the server's complete persisted projection, so
+    // an empty list means no blocker even when legacy fields are unavailable.
+    return typedBlockers!==null?(typedBlockers.length?[item]:[])
+      :(stateBlocker||preflight||preflightUnavailable?[item]:[]);
   });
 }
 
@@ -117,14 +140,27 @@ export function ApplicationReviewQueue({applications,profileId,onReview,operatio
   const pending=selectApplicationReviewItems(applications,profileId,operationMode);
   const emptyMessage=loading?null:loadError?<p>No successfully read applications currently need review; the queue is incomplete, and unread applications may still need review.</p>:<p>No saved applications currently need review.</p>;
   return <section className="panel" aria-label="Application review queue">
-    <div className="toolbar"><div><h2>Applications needing review</h2><p>Saved login or intervention needs, unconfirmed submission results, and question preflight issues. Select an item to inspect its existing application review.</p></div><span className="tag">{pending.length} known blocker{pending.length===1?'':'s'}</span></div>
-    <p className="muted">This queue only opens saved application details. It does not answer questions, change application state, start browser automation, or submit anything. Sensitive-question and unsupported-ATS categories appear only when the current persisted preflight records their exact reason code. Low-confidence fields and document validation are not separately categorized because this queue receives no current persisted typed outcome for either.</p>
+    <div className="toolbar"><div><h2>Applications needing review</h2><p>Saved login or intervention needs, unconfirmed submission results, question preflight issues, low-confidence fields, and document validation problems. Select an item to inspect its existing application review.</p></div><span className="tag">{pending.length} known blocker{pending.length===1?'':'s'}</span></div>
+    <p className="muted">This queue only opens saved application details. It does not answer questions, change application state, start browser automation, or submit anything. Each category appears only when the current persisted record carries that typed outcome. The API sends a typed blocker list for every saved application; the queue does not infer categories from free text.</p>
     {!profileId?<p>Select a profile to view its applications needing review.</p>:<>
       {loading&&<p role="status">Loading saved application review details…</p>}
       {loadError&&<p role="alert">Some saved application details could not be read. Only successfully read blockers are shown and counted below; refresh the workspace and reopen this queue to check for the unread applications.</p>}
-      {pending.length===0?emptyMessage:<ul className="review-queue-items">{pending.map(({application,stateBlocker,preflight,preflightUnavailable,preflightCategory})=>{
+      {pending.length===0?emptyMessage:<ul className="review-queue-items">{pending.map(({application,stateBlocker,preflight,preflightUnavailable,preflightCategory,typedBlockers})=>{
       return <li key={application.id} className="fact">
         <h3>{application.company||'Company UNKNOWN'} — {application.title||'Job title UNKNOWN'}</h3>
+        {typedBlockers?<ul aria-label={`Typed review blockers for ${application.title}`}>{typedBlockers.map((blocker,index)=><li key={`${blocker.category}-${index}`}>
+          <p><strong>{blocker.category==='LOGIN'||blocker.category==='UNKNOWN_QUESTION'?'Typed review':'Review category'}:</strong> {blocker.label}</p>
+          <p><strong>Reason:</strong> {blocker.explanation}</p>
+          {blocker.preflight&&<p><strong>Question preflight:</strong> {blocker.preflight.result}</p>}
+          <p><strong>What to do next:</strong> {blocker.action}</p>
+          {blocker.questions?.length?<ul aria-label={`Typed review details for ${application.title}`}>{blocker.questions.map((detail,detailIndex)=><li key={`${blocker.category}-detail-${detailIndex}`}>
+            {detail.question&&<p><strong>Question:</strong> {detail.question}</p>}
+            {detail.question_id&&<p><strong>Question ID:</strong> {detail.question_id}</p>}
+            {detail.label&&<p><strong>Field:</strong> {detail.label}</p>}
+            {detail.field_id&&<p><strong>Field ID:</strong> {detail.field_id}</p>}
+            {detail.missing&&<p><strong>What needs review:</strong> {detail.missing}</p>}
+          </li>)}</ul>:null}
+        </li>)}</ul>:<>
         {stateBlocker&&<><p><strong>{stateBlocker.label}</strong></p><p><strong>What to do next:</strong> {stateBlocker.nextStep}</p></>}
         {preflight&&<><p><strong>Reason:</strong> {preflight.reason||'No reason was saved for this result.'}</p>
         <p><strong>Question preflight:</strong> {preflight.result}</p>
@@ -136,6 +172,7 @@ export function ApplicationReviewQueue({applications,profileId,onReview,operatio
         </li>)}</ul>:<p><strong>What needs review:</strong> Inspect the saved application’s question-preflight details; no unresolved question mapping was recorded.</p>}
         <p><strong>What to do next:</strong> Open the application review, inspect the unresolved questions and their evidence, and explicitly review any answer before saving it.</p></>}
         {preflightUnavailable&&<><p><strong>Question preflight unavailable</strong></p><p>No supported question preflight result is saved. Open the application review to inspect available question checks and manual review options before proceeding.</p></>}
+        </>}
         <button type="button" aria-label={`Review application: ${application.title} at ${application.company}`} onClick={()=>onReview(application.id)}>Review application</button>
       </li>;
       })}</ul>}
