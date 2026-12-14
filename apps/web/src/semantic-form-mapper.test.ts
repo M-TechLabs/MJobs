@@ -22,6 +22,21 @@ describe('shared semantic form mapper', () => {
     ]).map(field => field?.field_id)).toEqual(['email', 'professional_profile_url', 'first_name']);
   });
 
+  it('keeps LinkedIn distinct from generic professional profiles and offline cache', () => {
+    const matches = mapSemanticFormFields([
+      { name: 'linkedin', label: 'LinkedIn URL' },
+      { label: 'Professional profile URL' },
+      { name: 'linkedin', aria_label: 'GitHub profile' },
+    ]);
+    expect(matches.map(field => field?.field_id ?? null)).toEqual([
+      'linkedin', 'professional_profile_url', null,
+    ]);
+    expect(matches[0]).toMatchObject({
+      classification: 'standard', offline_eligible: false,
+      online_suggestion_requires_review: false,
+    });
+  });
+
   it.each([
     { input_type: 'password' },
     { inputType: ' password ' },
@@ -72,6 +87,7 @@ describe('shared semantic form mapper', () => {
       entries: [
         { field_id: 'first_name', value: 'Morgan', verified: true, captured_at_ms: now - 1_000 },
         { field_id: 'professional_profile_url', value: 'https://profiles.example/morgan', verified: true, captured_at_ms: now - 1_000 },
+        { field_id: 'linkedin', value: 'https://linkedin.example/morgan', verified: true, captured_at_ms: now - 1_000 },
         { field_id: 'work_authorization', value: 'yes', verified: true, captured_at_ms: now - 1_000 },
         { field_id: 'email', value: 'morgan@example.test', verified: true, captured_at_ms: now - 1_000 },
         { field_id: 'experience', value: 'Engineer', verified: false, captured_at_ms: now - 1_000 },

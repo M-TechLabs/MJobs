@@ -36,6 +36,60 @@ class SemanticFormTaxonomyTests(unittest.TestCase):
         self.assertEqual(fields[2]["sensitivity"], "SENSITIVE")
         self.assertNotIn("value", json.dumps(result).lower())
 
+    def test_authored_field_taxonomy_classifies_each_supported_label(self):
+        labels = {
+            "first_name": "First name",
+            "middle_name": "Middle name",
+            "last_name": "Last name",
+            "full_name": "Full name",
+            "email": "Email address",
+            "phone": "Phone number",
+            "address": "Street address",
+            "city": "City",
+            "state": "State",
+            "postal_code": "Postal code",
+            "country": "Country of residence",
+            "linkedin": "LinkedIn profile",
+            "github": "GitHub profile",
+            "portfolio": "Portfolio URL",
+            "current_company": "Current employer",
+            "current_title": "Current job title",
+            "work_authorization": "Are you authorized to work in this country?",
+            "sponsorship": "Visa sponsorship",
+            "desired_salary": "Desired salary",
+            "travel": "Willing to travel",
+            "relocation": "Willing to relocate",
+            "remote": "Remote work",
+            "education": "Education history",
+            "experience": "Years of experience",
+            "resume_upload": "Upload resume",
+            "cover_letter_upload": "Upload cover letter",
+        }
+        sensitive_fields = {
+            "work_authorization", "sponsorship", "desired_salary", "travel",
+            "relocation", "resume_upload", "cover_letter_upload",
+        }
+        upload_fields = {"resume_upload", "cover_letter_upload"}
+        report = analyze_controls([
+            {
+                "tag": "input",
+                "input_type": "file" if field_id in upload_fields else "text",
+                "labels": [label],
+            }
+            for field_id, label in labels.items()
+        ])
+
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(len(report["fields"]), len(labels))
+        for field_id, result in zip(labels, report["fields"], strict=True):
+            with self.subTest(field_id=field_id):
+                self.assertEqual(result["semantic_field_id"], field_id)
+                is_sensitive = field_id in sensitive_fields
+                self.assertEqual(result["sensitivity"], "SENSITIVE" if is_sensitive else "STANDARD")
+                if is_sensitive:
+                    self.assertFalse(result["offline_eligible"])
+        self.assertNotIn("value", json.dumps(report).lower())
+
     def test_conflicting_semantic_metadata_fails_closed_without_guessing(self):
         result = analyze_controls([{
             "tag": "input", "name": "first_name", "labels": ["Last name"],
@@ -43,6 +97,25 @@ class SemanticFormTaxonomyTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "PASS")
         self.assertIsNone(result["fields"][0].get("semantic_field_id"))
+
+    def test_linkedin_is_distinct_contact_metadata_and_never_offline_eligible(self):
+        result = analyze_controls([{
+            "tag": "input", "name": "linkedin", "labels": ["LinkedIn URL"],
+        }])
+        generic = map_semantic_field({"label": "Professional profile URL"})
+        conflict = map_semantic_field({
+            "name": "linkedin", "aria_label": "GitHub profile",
+        })
+
+        self.assertEqual(result["status"], "PASS")
+        field = result["fields"][0]
+        self.assertEqual(field["semantic_field_id"], "linkedin")
+        self.assertEqual(field["sensitivity"], "STANDARD")
+        self.assertFalse(field["offline_eligible"])
+        self.assertEqual(generic["id"], "professional_profile_url")
+        self.assertTrue(generic["offline_allowed"])
+        self.assertIsNone(conflict)
+        self.assertNotIn("value", json.dumps(result).lower())
 
     def test_sensitive_alias_stays_behind_the_online_human_review_gate(self):
         report = analyze_form_html(
