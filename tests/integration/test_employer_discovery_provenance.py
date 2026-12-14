@@ -1,5 +1,7 @@
 """MJ-REQ-079: Employer discovery provenance, origin, and redaction across restart."""
 from copy import deepcopy
+from contextlib import ExitStack
+import html
 import json
 import os
 from pathlib import Path
@@ -681,6 +683,145 @@ class EmployerDiscoveryProvenanceTests(unittest.TestCase):
         view = next(row for row in self._reopen_and_read_view(profile_id="other-fixture") if row["id"] == learned["id"])
         event = next(item for item in view["provenance"]["events"] if item["action"] == "COMPANY_SOURCE_DISCOVERED")
         self.assertNotIn("discovered_from", event["details"])
+
+    def test_wwr_and_yubhub_origins_use_production_worker_lineage(self):
+        """Supported aggregator origins survive their real collector/worker path."""
+        from tests.integration.test_acceptance_public_employer import employer_context
+        from tests.integration.test_aggregator_bootstrap_collection import AggregatorBootstrapCollectionTests
+        from tests.integration.test_aggregator_bootstrap_worker import AggregatorBootstrapWorkerTests
+        from services.discovery.sources.collect import collect_source, configure_source
+
+        def read_view(store, root, profile_id):
+            app = create_app(store, "http://127.0.0.1:9", root / "outputs",
+                             operation_mode="FIXTURE")
+            with TestClient(app) as client:
+                response = client.get("/company-sources/view", params={"profile_id": profile_id})
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()["company_sources"]
+
+        def verify_actual_context(store, root, source_id, provider, expected_job_id):
+            rows = read_view(store, root, "fixture")
+            row = next(item for item in rows if any(
+                event["action"] == "COMPANY_SOURCE_DISCOVERED"
+                and event["details"].get("discovered_from", {}).get("job_id") == expected_job_id
+                for event in item["provenance"]["events"]))
+            company_source_id = row["id"]
+            with store.engine.connect() as connection:
+                audit = dict(connection.execute(select(m.audit).where(
+                    m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+                    m.audit.c.payload["company_source_id"].as_string() == company_source_id,
+                )).mappings().one())
+                request_id = audit["payload"]["discovery_request_id"]
+                request = dict(connection.execute(select(m.company_discovery_requests).where(
+                    m.company_discovery_requests.c.id == request_id)).mappings().one())
+                origin_source = dict(connection.execute(select(m.company_sources).where(
+                    m.company_sources.c.id == request["company_source_id"])).mappings().one())
+            self.assertEqual(request["profile_id"], "fixture")
+            self.assertEqual((origin_source["provider"], origin_source["collector_source_id"]),
+                             (provider, source_id))
+            discovered = next(item for item in row["provenance"]["events"]
+                              if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+            self.assertEqual(discovered["details"]["discovered_from"], {
+                "origin_label": {"wwr": "We Work Remotely", "yubhub": "YubHub"}[provider],
+                "job_id": expected_job_id,
+            })
+            # The profile association is necessary; an unscoped view and a
+            # different profile never receive the source-job attribution.
+            app = create_app(store, "http://127.0.0.1:9", root / "outputs",
+                             operation_mode="FIXTURE")
+            with TestClient(app) as client:
+                unscoped = client.get("/company-sources/view")
+                self.assertEqual(unscoped.status_code, 200, unscoped.text)
+                unscoped_rows = unscoped.json()["company_sources"]
+                unscoped_row = next(item for item in unscoped_rows if item["id"] == company_source_id)
+                unscoped_event = next(item for item in unscoped_row["provenance"]["events"]
+                                      if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+                self.assertNotIn("discovered_from", unscoped_event["details"])
+                other_profile = deepcopy(PROFILE)
+                other_profile.update(id="not-the-owner", name="Other owner")
+                store.save_profile(other_profile)
+                other = client.get("/company-sources/view", params={"profile_id": "not-the-owner"})
+                self.assertEqual(other.status_code, 200, other.text)
+                other_row = next((item for item in other.json()["company_sources"]
+                                  if item["id"] == company_source_id), None)
+                if other_row is not None:
+                    other_event = next(item for item in other_row["provenance"]["events"]
+                                       if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+                    self.assertNotIn("discovered_from", other_event["details"])
+
+                # A real production receipt with broken original request/op
+                # binding becomes unknown; no label is guessed from the feed.
+                with store.engine.begin() as connection:
+                    payload = dict(audit["payload"])
+                    payload["discovery_request_id"] = "unrelated-request"
+                    connection.execute(update(m.audit).where(m.audit.c.id == audit["id"])
+                                       .values(payload=payload))
+                mismatched = client.get("/company-sources/view", params={"profile_id": "fixture"})
+                self.assertEqual(mismatched.status_code, 200, mismatched.text)
+                mismatch_row = next(item for item in mismatched.json()["company_sources"]
+                                    if item["id"] == company_source_id)
+                mismatch_event = next(item for item in mismatch_row["provenance"]["events"]
+                                      if item["action"] == "COMPANY_SOURCE_DISCOVERED")
+                self.assertNotIn("discovered_from", mismatch_event["details"])
+
+        # YubHub uses the real adapter, its bounded MockTransport collection,
+        # the ordinary controlled worker and reopened mounted readback.
+        yubhub = employer_context("yubhub")
+        fixture, _reader, source, _initial, _evidence = next(yubhub)
+        reopened = Store(fixture.case.url)
+        try:
+            verify_actual_context(reopened, fixture.output_dir,
+                                  source["id"], "yubhub", "job_325efb42-19c")
+        finally:
+            reopened.engine.dispose()
+            yubhub.close()
+
+        # WWR is admitted through the same production collector/worker path.
+        # Only the remote RSS transport is replaced by a fixed local fixture.
+        original_parent = AggregatorBootstrapCollectionTests.parent_operation
+
+        def parent(case, *args, **kwargs):
+            case.source_id = configure_source(case.store, "default", provider="wwr", rate_limit=1)
+            return original_parent(case, *args, **kwargs)
+
+        def collect_wwr(case, profile_id="fixture", check=None, **lineage):
+            description = html.escape(case.rows[0]["description"], quote=False)
+            feed = f'''<?xml version="1.0"?><rss version="2.0"><channel>
+              <title>We Work Remotely</title><link>https://weworkremotely.com/remote-jobs.rss</link>
+              <description>Fixture feed</description><item>
+                <title>Acme Cloud: Senior Python Engineer</title>
+                <description>{description}</description>
+                <guid>https://weworkremotely.com/remote-jobs/acme-cloud-senior-python-engineer</guid>
+                <link>https://weworkremotely.com/remote-jobs/acme-cloud-senior-python-engineer</link>
+                <pubDate>Tue, 06 Oct 2026 12:00:00 +0000</pubDate>
+                <country>United States</country><state>California</state>
+              </item></channel></rss>'''
+            transport = httpx.MockTransport(lambda request: httpx.Response(
+                200, content=feed.encode("utf-8"), headers={"content-type": "application/rss+xml"}))
+            with patch.object(PublicCompanyClient, "_request_once",
+                              side_effect=AssertionError("No employer network during WWR collection")):
+                return collect_source(case.store, case.source_id, profile_id,
+                                      check=check, transport=transport, **lineage)
+
+        worker = AggregatorBootstrapWorkerTests()
+        reopened = None
+        try:
+            with ExitStack() as patches:
+                patches.enter_context(patch.object(AggregatorBootstrapCollectionTests,
+                                                   "parent_operation", parent))
+                patches.enter_context(patch.object(AggregatorBootstrapCollectionTests,
+                                                   "collect", collect_wwr))
+                worker.setUp()
+            self.assertEqual(worker._execute()["status"], "COMPLETED")
+            reopened = Store(worker.case.url)
+            verify_actual_context(reopened, worker.output_dir,
+                                  worker.case.source_id, "wwr",
+                                  "acme-cloud-senior-python-engineer")
+        finally:
+            if reopened is not None:
+                reopened.engine.dispose()
+            worker.doCleanups()
+
 
     def test_malformed_boolean_revision_cannot_hide_behind_valid_sibling(self):
         fixture = persist_aggregator_origin_fixture(self.store)

@@ -306,12 +306,17 @@ queued browser-collection diagnostic reruns) to a
 JSON object with `enabled`, `time_zone` (IANA name), `start_local` (`HH:MM`),
 and `end_local` (`HH:MM`), for example
 `{"enabled":true,"time_zone":"America/Chicago","start_local":"22:00","end_local":"07:00"}`.
-Compose sets `MJOBS_DOCUMENT_WORKER_QUIET_HOURS` and
-`MJOBS_APPLICATION_BROWSER_QUIET_HOURS` on the shared `x-runtime` environment
-anchor (`worker`, `source-worker`, `ai-worker`, `document-worker`, and
+Compose passes `MJOBS_BROWSER_COLLECTION_QUIET_HOURS` through unchanged when set
+on the shared `x-runtime` environment anchor; when unset it remains absent, so
+browser collection quiet hours are disabled. Compose sets
+`MJOBS_DOCUMENT_WORKER_QUIET_HOURS` and `MJOBS_APPLICATION_BROWSER_QUIET_HOURS`
+on the same anchor (`worker`, `source-worker`, `ai-worker`, `document-worker`, and
 `scheduler`), defaulting omitted variables to an empty string (`""`) so every
-outbox dispatcher and worker claimer shares the same policy.
-Unset, empty (`""`), or `{"enabled":false}` keeps immediate dispatch; during an
+outbox dispatcher and worker claimer shares each policy.
+Unset, empty (`""`), or `{"enabled":false}` keeps immediate dispatch for document
+and application-browser policies; browser collection must be unset or explicitly
+disabled with `{"enabled":false}`. An explicitly empty browser value is passed
+through and fails closed. During an
 active `MJOBS_BROWSER_COLLECTION_QUIET_HOURS` window configured scheduled browser
 discovery and queued `BROWSER_COLLECTION_DIAGNOSTIC` reruns remain `QUEUED` without
 spending an attempt or lease. A diagnostic rerun revalidates its parent and source
