@@ -24,7 +24,7 @@ from services.company_discovery.sources import _url
 from services.discovery.source_timing import monotonic_elapsed_ms as _monotonic_elapsed_ms
 from workers.dispatch import enqueue_operation
 from workers.operations import OperationCancelled, timeout
-from services.ats_detection.detector import detect_ats
+from services.ats_detection.detector import KNOWN_ATS_PROVIDERS, detect_ats
 
 
 FIELDS = ('company_id', 'provider', 'tenant', 'endpoint', 'career_url', 'collection_strategy', 'collector_source_id')
@@ -960,6 +960,59 @@ def _verify_result_id(source_id, profile_id, request_id):
     return identity('company-source-verify-result-v1', source_id, profile_id, request_id)
 
 
+_VERIFY_ATS_OBSERVATION_KEYS = {
+    'version', 'role', 'company_source_id', 'company_id', 'profile_id',
+    'operation_id', 'source_version', 'monitoring_revision', 'provider',
+    'signal', 'advisory',
+}
+
+
+def _verify_career_ats_observation(page_detection, response, source, operation, spec):
+    """Project only ATS identity visible in the URL of the fetched response."""
+    # Resource hints and embeds in HTML describe possible requests, not requests
+    # made by this VERIFY role. Re-detect from the completed response URL only.
+    url_detection = detect_ats(str(response.url), redirect_chain=[
+        str(item.url) for item in getattr(response, 'history', ())])
+    if (page_detection.status != 'MATCH'
+            or page_detection.provider not in KNOWN_ATS_PROVIDERS
+            or url_detection.status != 'MATCH'
+            or url_detection.provider != page_detection.provider
+            or not {'HOSTNAME', 'REDIRECT_HOSTNAME', 'URL_STRUCTURE'}.intersection(url_detection.evidence)):
+        return None
+    return {
+        'version': 1,
+        'role': 'VERIFY_CAREER_PAGE',
+        'company_source_id': source['id'],
+        'company_id': source['company_id'],
+        'profile_id': spec['profile_id'],
+        'operation_id': operation['id'],
+        'source_version': spec['source_version'],
+        'monitoring_revision': spec['monitoring_revision'],
+        'provider': url_detection.provider,
+        'signal': 'FETCHED_URL',
+        'advisory': True,
+    }
+
+
+def _valid_verify_ats_observation(value, operation, spec, source):
+    if (not isinstance(value, dict) or set(value) != _VERIFY_ATS_OBSERVATION_KEYS
+            or type(value.get('version')) is not int or value['version'] != 1
+            or value.get('role') != 'VERIFY_CAREER_PAGE'
+            or value.get('company_source_id') != operation['entity_id']
+            or value.get('company_id') != source['company_id']
+            or value.get('profile_id') != spec['profile_id']
+            or value.get('operation_id') != operation['id']
+            or value.get('source_version') != spec['source_version']
+            or type(value.get('monitoring_revision')) is not int
+            or value['monitoring_revision'] != spec['monitoring_revision']
+            or not isinstance(value.get('provider'), str)
+            or value['provider'] not in KNOWN_ATS_PROVIDERS
+            or value.get('signal') != 'FETCHED_URL'
+            or value.get('advisory') is not True):
+        return False
+    return True
+
+
 def _read_verify_receipt(connection, operation, spec):
     row = connection.execute(select(m.audit).where(
         m.audit.c.id == _verify_result_id(operation['entity_id'], spec['profile_id'], spec['request_id']),
@@ -972,6 +1025,7 @@ def _read_verify_receipt(connection, operation, spec):
             'source_version', 'monitoring_revision', 'fingerprint', 'prior_operation_id',
             'prior_status', 'prior_operation_state', 'prior_operation_attempt_count',
             'result', 'error_code'}
+    observed_keys = keys | {'ats_observation'}
     expected = {'version': 1, 'company_source_id': operation['entity_id'],
         'operation_id': operation['id'], 'profile_id': spec['profile_id'],
         'request_id': spec['request_id'], 'source_version': spec['source_version'],
@@ -979,7 +1033,10 @@ def _read_verify_receipt(connection, operation, spec):
         'prior_operation_id': spec['prior_operation_id'], 'prior_status': spec['prior_status'],
         'prior_operation_state': spec['prior_operation_state'],
         'prior_operation_attempt_count': spec['prior_operation_attempt_count']}
-    if (not isinstance(payload, dict) or set(payload) != keys
+    source = connection.execute(select(m.company_sources).where(
+        m.company_sources.c.id == operation['entity_id'])).mappings().one_or_none()
+    has_observation = isinstance(payload, dict) and 'ats_observation' in payload
+    if (not isinstance(payload, dict) or set(payload) not in (keys, observed_keys)
             or type(payload.get('version')) is not int
             or type(payload.get('monitoring_revision')) is not int
             or (payload.get('prior_operation_attempt_count') is not None
@@ -989,7 +1046,10 @@ def _read_verify_receipt(connection, operation, spec):
             or not isinstance(payload.get('error_code'), (str, type(None)))
             or (payload['result'] == 'ENDPOINT_AVAILABLE' and payload.get('error_code') is not None)
             or (payload['result'] != 'ENDPOINT_AVAILABLE'
-                and payload.get('error_code') not in _VERIFY_ERRORS)):
+                and payload.get('error_code') not in _VERIFY_ERRORS)
+            or (has_observation and (payload['result'] != 'ENDPOINT_AVAILABLE' or source is None
+                or not _valid_verify_ats_observation(payload.get('ats_observation'),
+                                                     operation, spec, source)))):
         return None
     return dict(source_id=operation['entity_id'], operation_id=operation['id'],
         profile_id=spec['profile_id'], request_id=spec['request_id'],
@@ -1071,6 +1131,7 @@ def _verify_company_source(store, operation, check):
             raise PublicFetchError('MONITOR_POLICY_CHANGED')
         available = False
         outcome, code = 'ENDPOINT_UNAVAILABLE', None
+        ats_observation = None
         try:
             with closing(PublicCompanyClient(source['career_url'], check=authorized,
                     total_timeout=min(90, timeout()-5), policy=policy,
@@ -1079,10 +1140,13 @@ def _verify_company_source(store, operation, check):
                 careers = client.get(source['career_url'])
                 if _url(str(careers.url), 'CAREER_URL') != source['career_url']:
                     outcome, code = 'ENDPOINT_CHANGED', 'MONITOR_CAREER_URL_CHANGED'
-                elif source['collection_strategy'] == 'PUBLIC_HTML':
-                    feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
+                else:
                     detected = detect_ats(str(careers.url), careers.text,
                         redirect_chain=[str(response.url) for response in getattr(careers, 'history', ())])
+                    ats_observation = _verify_career_ats_observation(
+                        detected, careers, source, operation, spec)
+                if outcome == 'ENDPOINT_UNAVAILABLE' and source['collection_strategy'] == 'PUBLIC_HTML':
+                    feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
                     media_type = (careers.headers.get('content-type') or '').split(';', 1)[0].strip().casefold()
                     if feeds or detected.status != 'NO_MATCH' or source['endpoint'] != source['career_url']:
                         outcome, code = 'ENDPOINT_CHANGED', 'MONITOR_FEED_CHANGED'
@@ -1094,7 +1158,7 @@ def _verify_company_source(store, operation, check):
                                 m.companies.c.id == source['company_id'])).scalar_one_or_none()
                         parse_structured_html_jobs(careers.text, str(careers.url), company_name)
                         available, outcome = True, 'ENDPOINT_AVAILABLE'
-                else:
+                elif outcome == 'ENDPOINT_UNAVAILABLE':
                     feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
                     if not any(_url(feed['url'], 'ENDPOINT') == source['endpoint']
                                and feed['strategy'] == source['collection_strategy'] for feed in feeds):
@@ -1118,6 +1182,8 @@ def _verify_company_source(store, operation, check):
             code = 'SOURCE_CHANGED' if outcome == 'ENDPOINT_CHANGED' else 'ENDPOINT_UNAVAILABLE'
         if available:
             code = None
+        else:
+            ats_observation = None
         check()
         payload = dict(version=1, company_source_id=source_id, operation_id=operation['id'],
             profile_id=spec['profile_id'], request_id=spec['request_id'],
@@ -1135,6 +1201,9 @@ def _verify_company_source(store, operation, check):
             _authorize(c, operation, lock_operation=True)
             if source_version(source) != spec['source_version']:
                 raise PublicFetchError('MONITOR_SOURCE_VERSION_CONFLICT')
+            if ats_observation is not None and _valid_verify_ats_observation(
+                    ats_observation, operation, spec, source):
+                payload['ats_observation'] = ats_observation
             existing = _read_verify_receipt(c, operation, spec)
             if existing is not None:
                 return existing

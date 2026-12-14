@@ -1,0 +1,86 @@
+{
+  "requirement_id": "MJ-REQ-064",
+  "github_issue": 65,
+  "status": "PARTIAL",
+  "scope": "When an admitted company source verification succeeds, its bounded receipt may record the ATS identity visible in the exact fetched career response as advisory evidence. Unvisited page hints do not stand in for an observed endpoint. The event grants no enrollment, fetch or application authority.",
+  "tested": {
+    "protected_base": "c7b724f5728a760ca84a682cde412f817f69057c",
+    "commit": "d75d8d6a82503c65dd9e535ae4401201a6d9578d",
+    "tree": "cdb31aa4c20fe1922f6607f98c142ecce0d24020",
+    "source_sha256": {
+      "services/company_discovery/monitoring.py": "B7CED264FF0952FCE016192325BC958E93BD3FA2C65C68C00413BACCA357D657",
+      "tests/integration/test_company_source_fetch_observation_064.py": "1DA8A67A0CC961A69004A26B5C4853FAFA6475B2CD54845AB08270FC5D3A0426"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "The successful synthetic Workable response records a minimal typed observation bound to the verified company, source, profile, operation, version and monitoring revision."
+    },
+    {
+      "status": "PASS",
+      "scope": "Generic or ambiguous markup, unvisited resource hints, failed fetches, foreign profiles, stale source versions and expired ownership do not record an observation."
+    },
+    {
+      "status": "PASS",
+      "scope": "Existing detector signals, ordinary flywheel and source verification behavior remain green in the named local regressions."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "A downstream detector consumer of actual observed endpoint evidence, and live provider and deployment acceptance, remain open."
+    }
+  ],
+  "receipt": {
+    "start_utc": "2026-12-14T17:42:55.7015463Z",
+    "finish_utc": "2026-12-14T17:43:09.1526468Z",
+    "cleanup_utc": "2026-12-14T17:43:32.5506328Z",
+    "scoped_parent_non_loopback_attempts": 0,
+    "remaining_owned_runners": 0,
+    "python_selectors": [
+      "tests/integration/test_company_source_fetch_observation_064.py",
+      "tests/unit/test_ats_detection.py",
+      "tests/unit/test_ats_detection_signals_064.py",
+      "tests/integration/test_ats_detection_flywheel_signals_064.py",
+      "tests/integration/test_company_source_verification_82.py"
+    ],
+    "counts": {
+      "python": 75,
+      "passing_subtests": 271
+    },
+    "results": [
+      {
+        "name": "python-junit.xml",
+        "sha": "A8BE2B73C2592909840ECD1CC68EFD92A60760C2041DEB445946F2D168D7304C",
+        "cases": 75,
+        "tests": 346,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    ]
+  },
+  "retained_earlier_receipts": [
+    {
+      "commit": "5b1d7d3ea1d1beaae086b9b5e52ac8936b716191",
+      "sha": "1A286E0FDD267BF070F59EE186C65A79DC46FE0D126BFFBEC5215B1648FEB49D",
+      "scope": "The first fixture conflated separate verifier cooldown cases and expected the wrong expired-ownership response."
+    },
+    {
+      "commit": "30f561a0949798d057280269d3c79df880d3b388",
+      "sha": "F1C3D389D15FF45B46ADE0DA347401576826A51B173D8C325ABB7D6EC62E8142",
+      "scope": "Independent readback of the same two source blobs on the prior protected base."
+    }
+  ],
+  "limits": [
+    "Windows Python and owned synthetic fixtures. The saved observation is advisory and no downstream consumer uses it. No extra request, provider traffic, enrollment, submission, browser or release action."
+  ],
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "p2_adp_detector_gap",
+    "reviewed_source": "30f561a0949798d057280269d3c79df880d3b388",
+    "tested_replay": "d75d8d6a82503c65dd9e535ae4401201a6d9578d",
+    "result": "Source and prior JUnit scopes verified. The protected replay preserves the two reviewed executable blobs and repeats the affected tests."
+  },
+  "recorded_at_utc": "2026-12-14T17:44:03Z"
+}
