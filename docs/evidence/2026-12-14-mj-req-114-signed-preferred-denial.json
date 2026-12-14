@@ -1,0 +1,139 @@
+{
+  "requirement_id": "MJ-REQ-114",
+  "github_issue": 115,
+  "status": "PASS",
+  "scope": "Explain ordinary saved and selected-search match scores using the exact persisted scoring evidence, including actual deductions from verified user-approved explicit preferred skill denials.",
+  "tested": {
+    "protected_base": "8bb77619948fd74293c59c42f4952b6e671d9d63",
+    "commit": "2fa977a484690c71953b75c31dba24d55eb2926a",
+    "tree": "38e970d6ca7ef05cd54283d4668904aeefbec89e",
+    "donor": "5b85665509944c91cf46ca25a5257d5f5858cd9d",
+    "source_sha256": {
+      "apps/api/matching_explanations.py": "F44F50CEF0A7A885AA2075F5A5DAF2639E3B2480C90730598B1207CB7019168D",
+      "services/discovery/matching.py": "EDF9C468B7BD7B38D91BB3272A7A1EEBFCB18CC6521A1527A69A4F7942FD5891",
+      "services/matching/explainable_breakdown.py": "B3989B35404BDBD138D97314A2DDA9932F81B2651BCFEFAF3D4A6351BBF9B886",
+      "services/matching/skill_evidence.py": "75768CFFC62DC26BC84FE11C7E255A8BFB2C530B7C764C7D07A581AC7450A20C",
+      "tests/browser/test_matching_explanation_workflow.py": "38419C5D5B5F596A81384B425951D396432D47C0F9E0E578B16804C54A5A2AF2",
+      "tests/integration/test_explainable_matching.py": "3D5CFAE2A857178295C1F864A79127679CEAD9F27FB1B7A9470801DF9A2C541E",
+      "tests/unit/test_matching_explainable_breakdown.py": "AF1DAD967782AAF79663080E6301876AF788FDDD1E065F839722FE621A7361E2",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980"
+    },
+    "web_tree": "f2811b0b6e621d88a73e4d815bfe7734ca78687f"
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "The ordinary recompute applies three points for each distinct approved verified explicit preferred skill denial, at most eight points and never below zero. Unknown and conflicting evidence do not generate deductions."
+    },
+    {
+      "status": "PASS",
+      "scope": "Ordinary and selected-search scoring apply the rule once to the original pre-deduction amount. The selected-search explanation preserves existing named persisted positive lines, totals, and copy behavior. Historical results retain their original method."
+    },
+    {
+      "status": "PASS",
+      "scope": "Mounted Refresh matches runs the ordinary worker and reopens the Store. The visible result shows the saved 63.67 score from positive coverage 66.67 with the named negative factor of three points. Stale and malformed receipts remain unavailable rather than acquiring reconstructed contributions."
+    }
+  ],
+  "receipt": {
+    "python_version": "3.12.10",
+    "node_major": 24,
+    "guard_sha256": "BDA15CA52072E28CEB55F459DBFE3DF98FE7F4AB151E71663E6BA3F608A91B17",
+    "browser_batch": {
+      "preflight_utc": "2026-12-14T19:06:54.3789152Z",
+      "cleanup_utc": "2026-12-14T19:07:33.7377071Z",
+      "python_selectors": [
+        "tests/integration/test_explainable_matching.py",
+        "tests/unit/test_matching_explainable_breakdown.py"
+      ],
+      "web_selectors": [
+        "src/explainable-matching-breakdown.test.tsx",
+        "src/matching-explanation-workflow.test.tsx"
+      ],
+      "browser_selectors": [
+        "tests/browser/test_matching_explanation_workflow.py"
+      ],
+      "counts": {
+        "python_cases": 54,
+        "python_subtests": 54,
+        "web_cases": 18,
+        "chromium_cases": 4
+      },
+      "junit": [
+        {
+          "name": "signed-preferred-deduction-115-browser-junit.xml",
+          "sha": "BD1AA3294C6CC5F7EC0072DE23681444D569FAA3740F5AC6E824E9F0E76A927F",
+          "cases": 4,
+          "tests": 4,
+          "failures": 0,
+          "errors": 0,
+          "skips": 0,
+          "failed": []
+        },
+        {
+          "name": "signed-preferred-deduction-115-junit.xml",
+          "sha": "90202145DC9E68EFAF33288702AED188D42361D8D47E56E45CE003E439F93108",
+          "cases": 54,
+          "tests": 108,
+          "failures": 0,
+          "errors": 0,
+          "skips": 0,
+          "failed": []
+        },
+        {
+          "name": "signed-preferred-deduction-115-web-junit.xml",
+          "sha": "4FB454274879859636E208D96454629705C4AE77AF670261084BE61CAA8CAC9A",
+          "cases": 18,
+          "tests": 18,
+          "failures": 0,
+          "errors": 0,
+          "skips": 0,
+          "failed": []
+        }
+      ],
+      "typecheck": "PASS",
+      "build": "PASS"
+    },
+    "adjacent_readers": {
+      "start_utc": "2026-12-14T19:07:52.3212600Z",
+      "finish_utc": "2026-12-14T19:08:04.2386544Z",
+      "cleanup_utc": "2026-12-14T19:08:10.7606663Z",
+      "selectors": [
+        "tests/integration/test_matching_explanations_api.py",
+        "tests/integration/test_matching_explanation_contributions.py",
+        "tests/integration/test_matching_explanation_stale_context_recovery.py",
+        "tests/integration/test_match_score_search_filter.py"
+      ],
+      "passing_cases": 17,
+      "passing_subtests": 6,
+      "junit": {
+        "name": "python-junit.xml",
+        "sha": "2219363CA3567137B69BE7713F4F02294ED3FA393FAA63273369CE7D81C193C0",
+        "cases": 17,
+        "tests": 23,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    },
+    "scoped_non_loopback_attempts": 0,
+    "remaining_owned_runners": 0,
+    "previous_failed_junit_sha256": [
+      "B7BBDF33D666088B5E65A1B5FFD00BF319AF2173127EFE60F2CD21AC78E6CF6E",
+      "62CDCD6E198556CBC630799BC35C2219BDECC41494DAEA86262510CC3EC3337A",
+      "43B8BFBA1F147B052D87ABC69D3F701EE1BE23ED4DA732F41C455C85B64C3FE5"
+    ]
+  },
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "p0_acceptance_trace",
+    "reviewed_commit": "2fa977a484690c71953b75c31dba24d55eb2926a",
+    "reviewed_tree": "38e970d6ca7ef05cd54283d4668904aeefbec89e",
+    "result": "GO. Independent source and literal-scope review confirmed the exact candidate and all four JUnit hashes and counters with zero failures, errors or skips."
+  },
+  "limits": [
+    "Synthetic SQLite, browserless Node and mounted local Chromium. No provider scoring, real applicant records, live submissions, PostgreSQL runtime or release claim."
+  ],
+  "literal_scope": "MJ-REQ-114 requires truthful, named explanations of the saved score, including actual negative factors when applied. The example dimensions in the matching specification illustrate the explanation format. Separate factor policy under MJ-REQ-113 remains partial.",
+  "recorded_at_utc": "2026-12-14T19:12:33Z"
+}

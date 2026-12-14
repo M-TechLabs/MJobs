@@ -1225,6 +1225,280 @@ class ExplainableMatchingTests(unittest.TestCase):
         self.assertTrue(all(row["score_effect"] == "NONE" for row in factors.values()))
         self.assertNotIn("formatted_text", preferred_gap_result["components"])
 
+    def test_preferred_denial_isolated_from_unknown_conflict_aspiration_and_unapproved_facts(self):
+        from services.discovery.matching import (
+            SCORING_METHOD_VERSION,
+            build_explanation,
+        )
+        from services.matching.skill_evidence import collect_positive_skill_evidence
+
+        def fact(fact_id, text, *, approved=True):
+            return {
+                "id": fact_id, "kind": "skill", "text": text,
+                "source": "synthetic approved profile fact",
+                "confidence": 100, "verified": True, "user_approved": approved,
+            }
+
+        profile = {"facts": [
+            fact("active-directory", "Administered Active Directory"),
+            fact("kubernetes-denial", "No experience with Kubernetes"),
+            fact("terraform-positive", "Used Terraform in production"),
+            fact("terraform-denial", "No experience with Terraform"),
+            fact("aws-aspiration", "Learning AWS"),
+            fact("azure-unapproved", "No experience with Azure", approved=False),
+            fact("powershell-denial", "No experience with PowerShell"),
+            fact("python-ambiguous", "Not learning Python"),
+        ]}
+        job = {
+            "skills": ["Active Directory", "Kubernetes", "Terraform", "AWS", "Azure", "PowerShell"],
+            "attributes": {
+                "required_skills": ["Active Directory", "PowerShell"],
+                "preferred_skills": ["Kubernetes", "Terraform", "AWS", "Azure"],
+                "skill_evidence": "structured_requirements",
+            },
+        }
+
+        result = build_explanation(
+            job, profile, scoring_method_version=SCORING_METHOD_VERSION,
+        )
+
+        self.assertEqual(result["score"], 22.0)
+        self.assertEqual(result["components"]["score_before_preferred_denial"], 25.0)
+        self.assertEqual(result["components"]["preferred_skill_deduction_points"], 3.0)
+        self.assertEqual(
+            result["components"]["preferred_skill_deductions"], [{
+                "canonical_id": "KUBERNETES", "skill": "Kubernetes",
+                "evidence_reason": "EXPLICIT_APPROVED_DENIAL",
+                "requested_points": 3.0, "applied_points": 3.0,
+            }],
+        )
+        unknown = build_explanation({
+            "skills": ["Linux"],
+            "attributes": {"preferred_skills": ["Linux"]},
+        }, {"facts": []}, scoring_method_version=SCORING_METHOD_VERSION)
+        self.assertEqual(unknown["components"]["preferred_skill_deductions"], [])
+        self.assertEqual(unknown["components"]["preferred_skill_deduction_points"], 0.0)
+        self.assertNotIn(
+            "PYTHON",
+            collect_positive_skill_evidence(profile["facts"], {"skill"})["explicit_denial_ids"],
+        )
+
+    def test_preferred_denial_aliases_cap_partial_floor_and_zero_controls(self):
+        from services.discovery.matching import (
+            SCORING_METHOD_VERSION,
+            build_explanation,
+        )
+
+        positive = {
+            "id": "active-directory", "kind": "skill",
+            "text": "Administered Active Directory", "source": "synthetic profile fact",
+            "confidence": 100, "verified": True, "user_approved": True,
+        }
+        denial_facts = [
+            {"id": name, "kind": "skill", "text": f"No experience with {name}",
+             "source": "synthetic profile fact", "confidence": 100,
+             "verified": True, "user_approved": True}
+            for name in ("Kubernetes", "Terraform", "AWS", "Azure")
+        ]
+        job = {
+            "skills": ["Active Directory", "K8s", "Kubernetes", "Terraform", "AWS", "Azure"],
+            "attributes": {
+                "required_skills": ["Active Directory"],
+                "preferred_skills": ["K8s", "Kubernetes", "Terraform", "AWS", "Azure"],
+                "skill_evidence": "structured_requirements",
+            },
+        }
+        capped = build_explanation(
+            job, {"facts": [positive, *denial_facts]},
+            scoring_method_version=SCORING_METHOD_VERSION,
+        )
+        self.assertEqual(capped["components"]["score_before_preferred_denial"], 33.33)
+        self.assertEqual(capped["components"]["preferred_skill_deduction_points"], 8.0)
+        self.assertEqual(capped["score"], 25.33)
+        self.assertEqual(
+            [(row["canonical_id"], row["applied_points"])
+             for row in capped["components"]["preferred_skill_deductions"]],
+            [("AWS", 3.0), ("AZURE", 3.0), ("KUBERNETES", 2.0), ("TERRAFORM", 0.0)],
+        )
+
+        low_job = {
+            "skills": ["Active Directory", "Kubernetes", *[f"Fixture Skill {i}" for i in range(40)]],
+            "attributes": {
+                "required_skills": ["Active Directory", *[f"Fixture Skill {i}" for i in range(40)]],
+                "preferred_skills": ["Kubernetes"],
+                "skill_evidence": "structured_requirements",
+            },
+        }
+        floored = build_explanation(
+            low_job, {"facts": [positive, denial_facts[0]]},
+            scoring_method_version=SCORING_METHOD_VERSION,
+        )
+        self.assertEqual(floored["components"]["score_before_preferred_denial"], 2.41)
+        self.assertEqual(floored["components"]["preferred_skill_deduction_points"], 2.41)
+        self.assertEqual(floored["components"]["preferred_skill_deductions"][0]["applied_points"], 2.41)
+        self.assertEqual(floored["score"], 0.0)
+
+    def test_explicit_denial_ordinary_and_selected_scores_survive_reopen_and_api_readback(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from sqlalchemy import select
+
+        from apps.api.matching_explanations import create_matching_explanations_router
+        from packages.persistence import models as m
+        from packages.persistence.store import Store
+        from services.discovery.matching import (
+            LEGACY_SCORING_METHOD_VERSION,
+            SCORING_METHOD_VERSION,
+            build_explanation,
+            recalculate,
+        )
+        from services.discovery.search_profiles import save_search_profile
+        from services.matching.explainable_breakdown import build_saved_match_breakdown
+
+        profile = copy.deepcopy(self.profile)
+        profile["facts"].append({
+            "id": "preferred-kubernetes-denial", "kind": "skill",
+            "text": "No experience with Kubernetes", "source": "synthetic user-approved fact",
+            "confidence": 100, "verified": True, "user_approved": True,
+        })
+        self.store.save_profile(profile)
+        company_id = "preferred-denial-company"
+        job_id = "preferred-denial-job"
+        with self.store.engine.begin() as connection:
+            connection.execute(m.companies.insert().values(
+                id=company_id, name="Synthetic Employer", domain="employer.example.invalid",
+            ))
+            connection.execute(m.jobs.insert().values(
+                id=job_id, company_id=company_id, requisition="preferred-denial-req",
+                title="Systems Engineer", description="Synthetic preferred skill fixture",
+                skills=["Active Directory", "K8s", "Kubernetes"], location="Remote",
+                remote_type="REMOTE", attributes={
+                    "required_skills": ["Active Directory"],
+                    "preferred_skills": ["K8s", "Kubernetes"],
+                    "skill_evidence": "structured_requirements",
+                },
+            ))
+            connection.execute(m.routes.insert().values(
+                id="preferred-denial-route", job_id=job_id, company_id=company_id,
+                provider="SYNTHETIC", tenant="preferred-denial-fixture",
+                requisition="preferred-denial-req",
+                url="https://employer.example.invalid/apply/preferred-denial-job",
+            ))
+        save_search_profile(self.store, {
+            "id": "preferred-denial-search", "profile_id": "fixture",
+            "name": "Preferred denial synthetic", "enabled": False,
+            "include_titles": [], "exclude_titles": [], "required_keywords": [],
+            "optional_keywords": [], "excluded_keywords": [], "exact_phrases": [],
+            "technology_aliases": {}, "remote": "ANY", "employment_types": [],
+            "source_ids": [],
+        })
+
+        recalculate(self.store, "fixture", candidate_job_ids=[job_id])
+        ordinary = self.store.job(job_id, profile_id="fixture")["match"]
+        self.assertEqual(ordinary["score"], 63.67)
+        self.assertEqual(ordinary["components"]["scoring_method_version"], SCORING_METHOD_VERSION)
+        self.assertEqual(ordinary["components"]["scoring_method_scope"], "ordinary")
+        self.assertEqual(ordinary["components"]["score_before_preferred_denial"], 66.67)
+        self.assertEqual(ordinary["components"]["preferred_skill_deduction_points"], 3.0)
+        self.assertEqual(ordinary["components"]["skill_evidence_coverage"]["percentage"], 66.67)
+        self.assertEqual(len(ordinary["components"]["preferred_skill_deductions"]), 1)
+
+        self.store.engine.dispose()
+        reopened = Store(self.store.url)
+        try:
+            stored = reopened.job(job_id, profile_id="fixture")["match"]
+            breakdown = build_saved_match_breakdown(stored["score"], stored["components"])
+            self.assertEqual(stored["score"], 63.67)
+            self.assertEqual(breakdown["state"], "READY")
+            self.assertEqual(breakdown["total_score"], 63.67)
+            self.assertEqual(breakdown["negative_points_deduction"], 3.0)
+            self.assertEqual(breakdown["negative_factors"][0]["description"],
+                             "Kubernetes preferred skill denial")
+
+            app = FastAPI()
+            app.include_router(create_matching_explanations_router(reopened))
+            with TestClient(app) as client:
+                url = "/profiles/fixture/search-profiles/preferred-denial-search/jobs/preferred-denial-job/match-explanation"
+                ordinary_response = client.get(url)
+                self.assertEqual(ordinary_response.status_code, 200, ordinary_response.text)
+                self.assertEqual(ordinary_response.json()["score"], 63.67)
+                self.assertEqual(ordinary_response.json()["preferred_skill_deduction_points"], 3.0)
+
+                legacy = build_explanation(
+                    reopened.job(job_id), reopened.profile("fixture"),
+                    scoring_method_version=LEGACY_SCORING_METHOD_VERSION,
+                )
+                with reopened.engine.begin() as connection:
+                    connection.execute(m.matches.update().where(
+                        m.matches.c.job_id == job_id,
+                        m.matches.c.profile_id == "fixture",
+                    ).values(score=legacy["score"], missing=legacy["missing"],
+                             components=legacy["components"]))
+                legacy_response = client.get(url)
+                self.assertEqual(legacy_response.status_code, 200, legacy_response.text)
+                self.assertEqual(legacy_response.json()["score"], 66.67)
+                self.assertNotIn("scoring_method_version", legacy_response.json())
+                recalculate(reopened, "fixture", candidate_job_ids=[job_id])
+
+                with reopened.engine.begin() as connection:
+                    row = connection.execute(select(m.search_profiles).where(
+                        m.search_profiles.c.id == "preferred-denial-search",
+                    )).mappings().one()
+                    criteria = dict(row["criteria"])
+                    criteria["role_scoring_profile"] = {
+                        "id": "systems-denial-profile", "version": "synthetic-v1",
+                        "schema_version": 1, "role_family": "Systems",
+                        "weights": {"skills": 100}, "thresholds": {},
+                    }
+                    connection.execute(m.search_profiles.update().where(
+                        m.search_profiles.c.id == "preferred-denial-search",
+                    ).values(criteria=criteria))
+                recalculate(
+                    reopened, "fixture", candidate_job_ids=[job_id],
+                    scoring_criteria=criteria,
+                )
+                selected = reopened.job(job_id, profile_id="fixture")["match"]
+                self.assertEqual(selected["components"]["scoring_method_scope"], "selected_search")
+                self.assertEqual(selected["components"]["score_before_preferred_denial"], 66.67)
+                self.assertEqual(selected["components"]["preferred_skill_deduction_points"], 3.0)
+                self.assertEqual(selected["score"], 63.67)
+                selected_breakdown = build_saved_match_breakdown(
+                    selected["score"], selected["components"],
+                )
+                self.assertEqual(selected_breakdown["state"], "READY")
+                self.assertEqual(selected_breakdown["negative_points_deduction"], 3.0)
+                selected_response = client.get(url)
+                self.assertEqual(selected_response.status_code, 200, selected_response.text)
+                self.assertEqual(selected_response.json()["score"], 63.67)
+                self.assertEqual(selected_response.json()["scoring_method_scope"], "selected_search")
+                self.assertEqual(selected_response.json()["preferred_skill_deduction_points"], 3.0)
+
+                valid_components = selected["components"]
+                for field, value in (
+                    ("scoring_method_scope", []),
+                    ("method", []),
+                    ("preferred_skill_deduction_points", 10 ** 1000),
+                ):
+                    malformed = {**valid_components, field: value}
+                    with reopened.engine.begin() as connection:
+                        connection.execute(m.matches.update().where(
+                            m.matches.c.job_id == job_id,
+                            m.matches.c.profile_id == "fixture",
+                        ).values(components=malformed))
+                    malformed_response = client.get(url)
+                    self.assertEqual(malformed_response.status_code, 409, malformed_response.text)
+                    self.assertEqual(
+                        malformed_response.json()["detail"]["code"],
+                        "MATCH_EXPLANATION_STALE_CONTEXT",
+                    )
+                    with reopened.engine.begin() as connection:
+                        connection.execute(m.matches.update().where(
+                            m.matches.c.job_id == job_id,
+                            m.matches.c.profile_id == "fixture",
+                        ).values(components=valid_components))
+        finally:
+            reopened.engine.dispose()
+
 
 if __name__ == "__main__":
     unittest.main()

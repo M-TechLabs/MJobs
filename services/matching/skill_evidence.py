@@ -79,9 +79,14 @@ def collect_positive_skill_evidence(facts, kinds):
                 exact.add(text.strip().casefold())
     supported=positive-negative
     exact={text for text in exact if canonical_skill_id(text) not in negative}
+    # Scoring may act only on an unambiguous denial. A simultaneous positive
+    # assertion is a conflict; an aspirational clause keeps the result uncertain.
+    explicit_denial = negative-positive-uncertain
     return {
         "labels":sorted(skill_label(identifier) for identifier in supported),
         "exact":exact,
         "withheld_ids":(negative|uncertain)-supported,
         "conflicting_ids":positive&negative,
+        "explicit_denial_ids": explicit_denial,
+        "uncertain_ids": uncertain-positive,
     }

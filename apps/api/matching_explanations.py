@@ -9,7 +9,14 @@ from sqlalchemy import select
 from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import models as m
-from services.discovery.matching import build_explanation
+from services.discovery.matching import (
+    LEGACY_SCORING_METHOD_VERSION,
+    PREFERRED_DENIAL_POINTS,
+    PREFERRED_DENIAL_TOTAL_CAP,
+    SCORING_METHOD_VERSION,
+    apply_preferred_denial_penalty,
+    build_explanation,
+)
 from services.discovery.skill_taxonomy import canonical_skill_id
 from services.matching.selected_search_scoring import compose_selected_search_match
 from services.matching.scoring_profiles import resolve_role_scoring_profile
@@ -51,7 +58,91 @@ def _requirements_by_skill(rows: Any) -> dict[str, dict] | None:
 def _number(value: Any, *, nullable=False) -> bool:
     if nullable and value is None:
         return True
-    return type(value) in (int, float) and isfinite(value) and 0 <= value <= 100
+    if type(value) not in (int, float) or not 0 <= value <= 100:
+        return False
+    try:
+        return isfinite(value)
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+
+def _scoring_method_receipt(components: Any) -> tuple[str, str, float]:
+    if not isinstance(components, dict):
+        _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+    version = components.get("scoring_method_version")
+    if version is None:
+        if any(key in components for key in (
+            "scoring_method_scope", "score_before_preferred_denial",
+            "preferred_skill_deductions", "preferred_skill_deduction_points",
+        )):
+            _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+        scope = "selected_search" if "scoring_contributions" in components else "ordinary"
+        return LEGACY_SCORING_METHOD_VERSION, scope, 0.0
+    if version != SCORING_METHOD_VERSION:
+        _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+    scope = components.get("scoring_method_scope")
+    before = components.get("score_before_preferred_denial")
+    deductions = components.get("preferred_skill_deductions")
+    total = components.get("preferred_skill_deduction_points")
+    method = components.get("method")
+    if (not isinstance(scope, str) or scope not in {"ordinary", "selected_search"}
+            or not _number(before, nullable=True)
+            or not isinstance(deductions, list)
+            or not isinstance(components.get("requirements"), list)
+            or not isinstance(method, str) or method not in {
+                "structured_required_skills", "weighted_skill_evidence_coverage",
+                "description_skill_mentions",
+            }
+            or type(total) not in (int, float)
+            or not 0 <= total <= PREFERRED_DENIAL_TOTAL_CAP
+            or not isfinite(total)
+            or (scope == "selected_search" and "scoring_contributions" not in components)
+            or (scope == "ordinary" and (
+                "scoring_contributions" in components or "scoring_profile" in components
+            ))):
+        _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+    seen = set()
+    canonical_ids = []
+    preferred_ids = {
+        canonical_skill_id(row.get("skill"))
+        for row in components["requirements"]
+        if isinstance(row, dict) and row.get("strength") == "PREFERRED"
+        and isinstance(row.get("skill"), str)
+    }
+    actual_total = 0.0
+    applied_rows = []
+    for row in deductions:
+        if (not isinstance(row, dict)
+                or not isinstance(row.get("canonical_id"), str)
+                or not row["canonical_id"]
+                or row["canonical_id"] not in preferred_ids
+                or row["canonical_id"] in seen
+                or not isinstance(row.get("skill"), str) or not row["skill"].strip()
+                or row.get("evidence_reason") != "EXPLICIT_APPROVED_DENIAL"
+                or row.get("requested_points") != PREFERRED_DENIAL_POINTS
+                or type(row.get("applied_points")) not in (int, float)
+                or not 0 <= row["applied_points"] <= PREFERRED_DENIAL_POINTS
+                or not isfinite(row["applied_points"])):
+            _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+        seen.add(row["canonical_id"])
+        canonical_ids.append(row["canonical_id"])
+        actual_total += row["applied_points"]
+        applied_rows.append(row)
+    if canonical_ids != sorted(canonical_ids) or round(actual_total, 2) != round(total, 2):
+        _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+    if before is None:
+        if total != 0 or deductions:
+            _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+    else:
+        remaining_cap = PREFERRED_DENIAL_TOTAL_CAP
+        remaining_score = float(before)
+        for row in applied_rows:
+            expected = round(min(PREFERRED_DENIAL_POINTS, remaining_cap, remaining_score), 2)
+            if row["applied_points"] != expected:
+                _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+            remaining_cap = round(remaining_cap - expected, 2)
+            remaining_score = round(remaining_score - expected, 2)
+    return version, scope, round(float(total), 2)
 
 
 def _current_resolution(criteria: Any):
@@ -150,7 +241,9 @@ def _stored_contributions(components: Any, resolution) -> list[dict]:
     return result
 
 
-def _validate_contribution_score(score: float, contributions: list[dict], resolution) -> None:
+def _validate_contribution_score(
+    score: float, contributions: list[dict], resolution, *, deduction_points=0.0,
+) -> None:
     """Fail closed when persisted explanations cannot reproduce the saved score."""
     profile = resolution.profile
     expected_weights = None
@@ -180,6 +273,8 @@ def _validate_contribution_score(score: float, contributions: list[dict], resolu
 
     if not active_weight:
         # An all-UNKNOWN configured profile intentionally preserves the legacy score.
+        if deduction_points:
+            _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
         return
 
     for row in contributions:
@@ -194,6 +289,8 @@ def _validate_contribution_score(score: float, contributions: list[dict], resolu
             _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
 
     recomposed_score = round(weighted_points / active_weight, 2)
+    if deduction_points:
+        recomposed_score = round(max(0.0, recomposed_score - deduction_points), 2)
     if score != recomposed_score:
         _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
 
@@ -256,12 +353,19 @@ def _has_confirmed_zero_denominator_coverage(
     )
 
 
-def _validate_current_evidence(job: Any, profile: dict, criteria: Any, match: Any) -> None:
+def _validate_current_evidence(
+    job: Any, profile: dict, criteria: Any, match: Any, *, method_version: str, scope: str,
+) -> None:
     """Reject saved component reasons that no longer describe current source evidence."""
     stored = match["components"].get("scoring_contributions", [])
     stored_by_dimension = {row["dimension"]: row for row in stored}
     try:
-        skill_evidence = build_explanation(job, profile)
+        skill_evidence = build_explanation(
+            job, profile,
+            scoring_method_version=(
+                method_version if scope == "ordinary" else LEGACY_SCORING_METHOD_VERSION
+            ),
+        )
         current_components = skill_evidence["components"]
         if match["missing"] != skill_evidence["missing"]:
             _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
@@ -277,23 +381,48 @@ def _validate_current_evidence(job: Any, profile: dict, criteria: Any, match: An
             current_by_skill = _requirements_by_skill(current_components["requirements"])
             if saved_by_skill is None or saved_by_skill != current_by_skill:
                 _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
-        current = compose_selected_search_match(
-            job,
-            {"score": skill_evidence["score"]},
-            criteria,
-            candidate_profile=profile,
-        )
+        if scope == "selected_search":
+            composed = compose_selected_search_match(
+                job,
+                {"score": skill_evidence["score"]},
+                criteria,
+                candidate_profile=profile,
+            )
+            current_score = composed["score"]
+            if method_version == SCORING_METHOD_VERSION:
+                current_score, current_components = apply_preferred_denial_penalty(
+                    job, profile, current_score, current_components,
+                    scope="selected_search",
+                )
+            current_components = {
+                **current_components,
+                "scoring_profile": composed["scoring_profile"],
+                "scoring_contributions": composed["scoring_contributions"],
+            }
+            current_by_dimension = {
+                row["dimension"]: row for row in composed["scoring_contributions"]
+            }
+        else:
+            current_score = skill_evidence["score"]
+            current_by_dimension = {}
     except (AttributeError, TypeError, ValueError):
         _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
 
-    current_by_dimension = {
-        row["dimension"]: row for row in current["scoring_contributions"]
-    }
-    # The scorer includes the skills fallback when every signal is unknown.
-    # Disabled dimensions never produce reasons, even when they add zero points.
-    if (match["score"] != current["score"]
+    if (match["score"] != current_score
             or stored_by_dimension.keys() - current_by_dimension.keys()):
         _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+    if method_version == SCORING_METHOD_VERSION:
+        if (match["components"].get("method") != current_components.get("method")
+                or match["components"].get("skill_evidence_coverage")
+                != current_components.get("skill_evidence_coverage")):
+            _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+        for field in (
+            "scoring_method_version", "scoring_method_scope",
+            "score_before_preferred_denial", "preferred_skill_deductions",
+            "preferred_skill_deduction_points",
+        ):
+            if match["components"].get(field) != current_components.get(field):
+                _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
     fields = ("weight", "raw_score", "weighted_contribution", "explanation", "provenance")
     for dimension, expected in current_by_dimension.items():
         saved = stored_by_dimension.get(dimension)
@@ -348,6 +477,8 @@ def create_matching_explanations_router(store) -> APIRouter:
 
         if match["profile_version"] != profile["version"]:
             _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
+        components = match["components"]
+        method_version, method_scope, deduction_points = _scoring_method_receipt(components)
         if match["score"] is None:
             if _has_confirmed_zero_denominator_coverage(match, job, profile):
                 return {
@@ -362,9 +493,6 @@ def create_matching_explanations_router(store) -> APIRouter:
             _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
 
         resolution = _current_resolution(search["criteria"])
-        components = match["components"]
-        if not isinstance(components, dict):
-            _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
         saved_profile = components.get("scoring_profile")
         if saved_profile is not None and not isinstance(saved_profile, dict):
             _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
@@ -391,20 +519,32 @@ def create_matching_explanations_router(store) -> APIRouter:
         contributions = _stored_contributions(components, resolution)
         if resolution.profile is None:
             if not contributions:
+                baseline = (
+                    components.get("score_before_preferred_denial")
+                    if method_version == SCORING_METHOD_VERSION else match["score"]
+                )
+                if not _number(baseline):
+                    _error(409, "MATCH_EXPLANATION_STALE_CONTEXT")
                 contributions = [{
                     "dimension": "skills",
                     "weight": 100.0,
-                    "raw_score": match["score"],
-                    "weighted_contribution": match["score"],
+                    "raw_score": baseline,
+                    "weighted_contribution": baseline,
                     "explanation": (
                         "The saved deterministic match score is preserved because no scoring profile was selected."
                     ),
                     "provenance": {"source": "LEGACY_MATCH_BASELINE"},
                 }]
-        else:
-            _validate_current_evidence(job, profile, search["criteria"], match)
-        _validate_contribution_score(match["score"], contributions, resolution)
-        return {
+        if resolution.profile is not None or method_version == SCORING_METHOD_VERSION:
+            _validate_current_evidence(
+                job, profile, search["criteria"], match,
+                method_version=method_version, scope=method_scope,
+            )
+        _validate_contribution_score(
+            match["score"], contributions, resolution,
+            deduction_points=deduction_points,
+        )
+        response = {
             "profile_id": profile_id,
             "search_profile_id": search_profile_id,
             "job_id": job_id,
@@ -414,5 +554,13 @@ def create_matching_explanations_router(store) -> APIRouter:
             "scoring_profile": scoring_profile,
             "scoring_contributions": contributions,
         }
+        if method_version == SCORING_METHOD_VERSION:
+            response.update({
+                "scoring_method_version": method_version,
+                "scoring_method_scope": method_scope,
+                "preferred_skill_deductions": components["preferred_skill_deductions"],
+                "preferred_skill_deduction_points": deduction_points,
+            })
+        return response
 
     return router

@@ -39,6 +39,12 @@ from typing import Any, Literal, Mapping, Sequence, TypedDict
 
 from services.matching.components import evaluate_match_components
 from services.matching.engine import classify_match_category, MatchCategory
+from services.discovery.matching import (
+    PREFERRED_DENIAL_POINTS,
+    PREFERRED_DENIAL_TOTAL_CAP,
+    SCORING_METHOD_VERSION,
+)
+from services.discovery.skill_taxonomy import canonical_skill_id
 
 
 _LINE_RE = re.compile(r"^([+-])(\d+(?:\.\d+)?)\s+(.+)$")
@@ -61,8 +67,18 @@ def _number(value: Any, *, nullable: bool = False) -> bool:
     try:
         return isfinite(value)
     except (OverflowError, TypeError, ValueError):
-        # Arbitrarily large JSON integers cannot be converted to a float and
-        # are outside the supported producer contract.
+        # Arbitrarily large JSON integers cannot be converted to a float.
+        return False
+
+
+def _bounded_finite(value: Any, minimum: float, maximum: float | None) -> bool:
+    """Check persisted bounded numbers before any float conversion."""
+    if (type(value) not in (int, float) or value < minimum
+            or (maximum is not None and value > maximum)):
+        return False
+    try:
+        return isfinite(value)
+    except (OverflowError, TypeError, ValueError):
         return False
 
 
@@ -501,9 +517,10 @@ def build_saved_match_breakdown(
 
     This is a read-only projection over the saved snapshot. It never re-scores
     the match, never consults a changed current profile, and never infers prior
-    contributions. Only the persisted ``scoring_contributions`` are used. A
-    missing or invalid contribution list yields an explicit ``UNAVAILABLE``
-    state while the exact saved score is preserved.
+    contributions. Recognized scoring methods use only their persisted
+    contribution and deduction receipts; legacy snapshots retain their
+    historical projection. A missing or invalid receipt yields an explicit
+    ``UNAVAILABLE`` state while the exact saved score is preserved.
     """
     if not _number(score) or not 0 <= score <= 100:
         raise ValueError("SAVED_MATCH_SCORE_INVALID")
@@ -513,6 +530,173 @@ def build_saved_match_breakdown(
         return _assemble(
             [], [], [], explicit_score=saved_score,
             unavailable_reason="the saved match snapshot has no explanation components",
+        )
+
+    method_version = components.get("scoring_method_version")
+    if method_version is None and any(key in components for key in (
+        "scoring_method_scope", "score_before_preferred_denial",
+        "preferred_skill_deductions", "preferred_skill_deduction_points",
+    )):
+        return _unavailable_breakdown(
+            saved_score, "the saved match scoring method receipt is incomplete",
+        )
+    if method_version is not None:
+        if method_version != SCORING_METHOD_VERSION:
+            return _unavailable_breakdown(
+                saved_score, "the saved match scoring method version is unsupported",
+            )
+        scope = components.get("scoring_method_scope")
+        requirements = components.get("requirements")
+        baseline = components.get("score_before_preferred_denial")
+        deductions = components.get("preferred_skill_deductions")
+        total = components.get("preferred_skill_deduction_points")
+        coverage = components.get("skill_evidence_coverage")
+        covered_weight = coverage.get("covered_weight") if isinstance(coverage, Mapping) else None
+        possible_weight = coverage.get("possible_weight") if isinstance(coverage, Mapping) else None
+        coverage_percent = coverage.get("percentage") if isinstance(coverage, Mapping) else None
+        method = components.get("method")
+        if (not isinstance(scope, str) or scope not in {"ordinary", "selected_search"}
+                or not _bounded_finite(baseline, 0, 100)
+                or not isinstance(deductions, list)
+                or not isinstance(requirements, list)
+                or not isinstance(method, str) or method not in {
+                    "structured_required_skills", "weighted_skill_evidence_coverage",
+                    "description_skill_mentions",
+                }
+                or not _bounded_finite(total, 0, PREFERRED_DENIAL_TOTAL_CAP)
+                or not isinstance(coverage, Mapping)
+                or not _bounded_finite(possible_weight, 0.0000001, None)
+                or not _bounded_finite(covered_weight, 0, possible_weight)
+                or not _bounded_finite(coverage_percent, 0, 100)
+                or round(100 * covered_weight / possible_weight, 2) != coverage_percent
+                or (scope == "ordinary" and baseline != coverage_percent)
+                or (scope == "ordinary" and (
+                    "scoring_contributions" in components
+                    or "scoring_profile" in components
+                ))
+                or (scope == "selected_search" and not isinstance(
+                    components.get("scoring_contributions"), list
+                ))
+                or (scope == "selected_search" and not isinstance(
+                    components.get("scoring_profile"), Mapping
+                ))):
+            return _unavailable_breakdown(
+                saved_score, "the saved preferred-denial receipt is invalid",
+            )
+
+        seen_ids: set[str] = set()
+        preferred_ids = {
+            canonical_skill_id(row.get("skill"))
+            for row in requirements
+            if isinstance(row, Mapping) and row.get("strength") == "PREFERRED"
+            and isinstance(row.get("skill"), str)
+        }
+        applied_total = 0.0
+        previous_ids = []
+        negatives: list[MatchFactorItem] = []
+        for row in deductions:
+            if (not isinstance(row, Mapping)
+                    or not isinstance(row.get("canonical_id"), str)
+                    or not row["canonical_id"]
+                    or row["canonical_id"] not in preferred_ids
+                    or row["canonical_id"] in seen_ids
+                    or not isinstance(row.get("skill"), str) or not row["skill"].strip()
+                    or row.get("evidence_reason") != "EXPLICIT_APPROVED_DENIAL"
+                    or row.get("requested_points") != PREFERRED_DENIAL_POINTS
+                    or not _bounded_finite(row.get("applied_points"), 0, PREFERRED_DENIAL_POINTS)):
+                return _unavailable_breakdown(
+                    saved_score, "the saved preferred-denial receipt is invalid",
+                )
+            canonical_id = row["canonical_id"]
+            seen_ids.add(canonical_id)
+            previous_ids.append(canonical_id)
+            applied = float(row["applied_points"])
+            applied_total += applied
+            if applied:
+                negatives.append(MatchFactorItem(
+                    points=-applied,
+                    description=f"{row['skill']} preferred skill denial",
+                    factor_type="preferred_skill_denial",
+                    dimension="preferred_skills",
+                    evidence="EXPLICIT_APPROVED_DENIAL",
+                ))
+        if previous_ids != sorted(previous_ids) or round(applied_total, 2) != round(total, 2):
+            return _unavailable_breakdown(
+                saved_score, "the saved preferred-denial receipt is inconsistent",
+            )
+        remaining_cap = PREFERRED_DENIAL_TOTAL_CAP
+        remaining_score = float(baseline)
+        for row in deductions:
+            expected = round(min(PREFERRED_DENIAL_POINTS, remaining_cap, remaining_score), 2)
+            if row["applied_points"] != expected:
+                return _unavailable_breakdown(
+                    saved_score, "the saved preferred-denial receipt is inconsistent",
+                )
+            remaining_cap = round(remaining_cap - expected, 2)
+            remaining_score = round(remaining_score - expected, 2)
+        if round(max(0.0, float(baseline) - float(total)), 2) != saved_score:
+            return _unavailable_breakdown(
+                saved_score, "the saved score cannot be reproduced from its denial receipt",
+            )
+
+        contributions = components.get("scoring_contributions")
+        if contributions is not None:
+            if not isinstance(contributions, list):
+                return _unavailable_breakdown(
+                    saved_score, "the saved match contributions are invalid",
+                )
+            contribution_dimensions = set()
+            for row in contributions:
+                if (not _valid_contribution(row)
+                        or row["dimension"].strip() in contribution_dimensions):
+                    return _unavailable_breakdown(
+                        saved_score, "the saved match contributions are invalid",
+                    )
+                contribution_dimensions.add(row["dimension"].strip())
+
+        if scope == "selected_search":
+            positives: list[MatchFactorItem] = []
+            contribution_negatives: list[MatchFactorItem] = []
+            unknowns: list[MatchFactorItem] = []
+            for row in contributions:
+                dimension = row["dimension"].strip()
+                evidence = _evidence_text(row["provenance"])
+                if row["raw_score"] is None:
+                    unknowns.append(MatchFactorItem(
+                        points=0,
+                        description=_humanize(dimension),
+                        factor_type="unknown",
+                        dimension=dimension,
+                        evidence=evidence,
+                        unknown=True,
+                    ))
+                    continue
+                weighted = float(row["weighted_contribution"])
+                item = MatchFactorItem(
+                    points=weighted,
+                    description=_humanize(dimension),
+                    factor_type="contribution",
+                    dimension=dimension,
+                    evidence=evidence,
+                )
+                if weighted < 0:
+                    contribution_negatives.append(item)
+                else:
+                    positives.append(item)
+            positives.sort(key=lambda item: (-item.points, item.dimension))
+            contribution_negatives.sort(key=lambda item: (item.points, item.dimension))
+            unknowns.sort(key=lambda item: item.dimension)
+            negatives = contribution_negatives + negatives
+        else:
+            positives = [MatchFactorItem(
+                points=float(baseline),
+                description="Positive skill evidence coverage",
+                factor_type="scoring_baseline",
+                dimension="skills",
+            )] if baseline else []
+            unknowns = []
+        return _assemble(
+            positives, negatives, unknowns, explicit_score=saved_score,
         )
 
     contributions = components.get("scoring_contributions")

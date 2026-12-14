@@ -158,7 +158,8 @@
     "2026-12-14. MJ-REQ-188 / #189 verifies all thirteen requested Job Detail fields through the normal Jobs UI and API. The exact linked application remains visible beyond the profile list cap and foreign document reads are refused. Evidence docs/evidence/2026-12-14-mj-req-188-job-detail-acceptance.json.",
     "2026-12-14. MJ-REQ-121 / #122 verifies the eight-field application adapter context in mounted native and ordinary owned flows with existing policy gates and scoped audit projection. Evidence docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json.",
     "2026-12-14. MJ-REF-025 / #395 verifies local networking draft creation from selected approved facts and job/company evidence, generic role guidance, contact-detail scrubbing and durable private versions through the normal Jobs UI. Evidence docs/evidence/2026-12-14-mj-ref-025-networking-outreach-drafts.json.",
-    "MJ-REF-042 verified the bounded mounted user-facing data-flow disclosure Evidence docs/evidence/2026-12-14-mj-ref-042-data-flow-disclosure.json."
+    "MJ-REF-042 verified the bounded mounted user-facing data-flow disclosure Evidence docs/evidence/2026-12-14-mj-ref-042-data-flow-disclosure.json.",
+    "2026-12-14. MJ-REQ-114 PASS for signed saved match explanations through recompute, reopen and mounted UI. Evidence docs/evidence/2026-12-14-mj-req-114-signed-preferred-denial.json."
   ],
   "partially_completed_capabilities": [
     "Protected PRs #1500 and #1502 through #1506 add scoped Lever strategy, submission-denial, PREPARE default, durable iCIMS form review, connected pipeline and POSIX reader proof. Whole issue, hosted execution and scanner disposition remain open where recorded. Evidence docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json.",
@@ -640,7 +641,8 @@
     "MJ-REQ-060 guarded connected workspace test and four scoped controls passed with no failures or skips Evidence docs/evidence/2026-12-14-mj-req-060-structured-workspace-readback.json.",
     "MJ-REQ-124 16 Windows cases plus six subtests and eight focused Linux mode checks passed, with zero remaining owned workloads Evidence docs/evidence/2026-12-14-mj-req-124-private-restore-prerequisite.json.",
     "MJ-REQ-124 guarded form preparation replay passed 24 Python cases and six subtests, 39 web cases, two Chromium cases, typecheck and build Evidence docs/evidence/2026-12-14-mj-req-124-local-form-preparation.json.",
-    "MJ-REQ-234 controlled RemoteOK plus source client regression passed 45 cases and 404 subtests with no failures or skips Evidence docs/evidence/2026-12-14-mj-req-234-remoteok-shared-client.json."
+    "MJ-REQ-234 controlled RemoteOK plus source client regression passed 45 cases and 404 subtests with no failures or skips Evidence docs/evidence/2026-12-14-mj-req-234-remoteok-shared-client.json.",
+    "MJ-REQ-114 54 targeted Python cases and 54 subtests, 17 reader cases and six subtests, 18 web tests and four Chromium cases passed with no skips Evidence docs/evidence/2026-12-14-mj-req-114-signed-preferred-denial.json."
   ],
   "tests_failed": [
     "MJ-REQ-004 clean-tree guard full local suite: 661 tests, 1 failure, 0 skips. Existing timing-sensitive application-pipeline browser test failed its server-thread shutdown assertion; isolated rerun passed. See docs/evidence/2026-10-06-fact-review-clean-tree.json and %TEMP%\\mjobs-req004-clean-tree-full-suite.log.",
