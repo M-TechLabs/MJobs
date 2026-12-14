@@ -111,8 +111,19 @@ class FleetT05ProviderDispatchTests(unittest.TestCase):
                     "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
                     "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
                     "MJOBS_OUTPUT_DIR": str(self.root / "documents"),
-                }), patch("workers.tasks.PublicCompanyClient", FakePublicClient):
+                }), patch("workers.tasks.PublicCompanyClient", FakePublicClient), \
+                    patch("services.applications.owned_ats_execution.sync_playwright",
+                          side_effect=AssertionError("review-only route launched browser")) as native_browser, \
+                    patch("services.applications.mock_adapter.sync_playwright",
+                          side_effect=AssertionError("review-only route launched mock browser")) as mock_browser, \
+                    patch("playwright.sync_api.sync_playwright",
+                          side_effect=AssertionError("review-only route launched controlled browser")) as controlled_browser, \
+                    patch("services.applications.adapters.recruitee.RecruiteeApplicationAdapter.upload_mock_fixture_documents",
+                          side_effect=AssertionError("review-only route attempted adapter upload")) as adapter_upload:
                     result = execute_operation(operation_id)
+
+                for effect in (native_browser, mock_browser, controlled_browser, adapter_upload):
+                    effect.assert_not_called()
 
                 self.assertEqual(result["status"], "COMPLETED")
                 exact = self.client.get(f"{path}/{request_id}")
