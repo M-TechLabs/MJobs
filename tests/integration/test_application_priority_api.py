@@ -443,17 +443,28 @@ class ApplicationPriorityApiTests(unittest.TestCase):
                 self.assertEqual(result.json()["match_score"], 80.0)
 
     def test_confirmed_zero_denominator_match_keeps_priority_factor_unknown(self):
-        coverage = {
-            "detected": [], "requirements": [], "matched": [],
-            "skill_evidence_coverage": {
-                "covered_weight": 0, "possible_weight": 0, "percentage": None,
-            },
-        }
+        from services.discovery.matching import build_explanation
+
         self._set_job_signals(attributes={}, components=self._components())
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(m.jobs.c.id == "job").values(
+                skills=[], attributes={},
+            ))
+            current_job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == "job",
+            )).mappings().one())
+        current_evidence = build_explanation(current_job, self.store.profile("fixture"))
+        self.assertIsNone(current_evidence["score"])
+        self.assertEqual(current_evidence["missing"], [])
+        self.assertEqual(current_evidence["components"]["matched"], [])
+        self.assertEqual(current_evidence["components"]["skill_evidence_coverage"]["possible_weight"], 0)
+        coverage = current_evidence["components"] | {
+            "fit_factors": self._components()["fit_factors"],
+        }
         with self.store.engine.begin() as connection:
             connection.execute(m.matches.update().where(
                 m.matches.c.job_id == "job", m.matches.c.profile_id == "fixture",
-            ).values(score=None, components=coverage | {"fit_factors": self._components()["fit_factors"]}))
+            ).values(score=None, components=coverage, missing=current_evidence["missing"]))
         before = self._snapshot()
 
         response = self.client.get(self._url())

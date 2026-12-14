@@ -222,16 +222,25 @@ class JobComparisonApiTests(unittest.TestCase):
         self.assertEqual(self.service_calls, [])
 
     def test_confirmed_zero_denominator_match_flows_to_comparison_as_unknown(self):
-        unavailable = {
-            "detected": [], "requirements": [], "matched": [],
-            "skill_evidence_coverage": {
-                "covered_weight": 0, "possible_weight": 0, "percentage": None,
-            },
-        }
+        from services.discovery.matching import build_explanation
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(
+                m.jobs.c.id == "job-two",
+            ).values(skills=[], attributes={}))
+            current_job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == "job-two",
+            )).mappings().one())
+        current_evidence = build_explanation(current_job, self.profile)
+        self.assertIsNone(current_evidence["score"])
+        self.assertEqual(current_evidence["missing"], [])
+        self.assertEqual(current_evidence["components"]["matched"], [])
+        self.assertEqual(current_evidence["components"]["skill_evidence_coverage"]["possible_weight"], 0)
+        unavailable = current_evidence["components"]
         with self.store.engine.begin() as connection:
             connection.execute(m.matches.update().where(
                 m.matches.c.id == "match-job-two",
-            ).values(score=None, components=unavailable))
+            ).values(score=None, missing=current_evidence["missing"], components=unavailable))
         before = self._snapshot()
 
         response = self.client.post(self._url(), json={"job_ids": ["job-one", "job-two"]})
