@@ -68,6 +68,19 @@ class ProfileFormPreparationPreferenceTests(unittest.TestCase):
                 for table in (m.operations, m.job_sources, m.company_sources)
             }
 
+    def _read_with_current_snapshot(self, profile_id):
+        profile = self._read(profile_id)
+        with self.store.engine.connect() as connection:
+            current = connection.execute(select(m.profiles.c.version).where(
+                m.profiles.c.id == profile_id,
+            )).scalar_one()
+            snapshot = connection.execute(select(m.profile_versions.c.contact).where(
+                m.profile_versions.c.profile_id == profile_id,
+                m.profile_versions.c.version == current,
+            )).scalar_one()
+        self.assertEqual(profile["version"], current)
+        return profile, snapshot
+
     def test_new_legacy_on_no_work(self):
         profile = self._read()
         self.assertIs(profile["preferences"]["form_preparation_enabled"], True)
@@ -140,16 +153,23 @@ class ProfileFormPreparationPreferenceTests(unittest.TestCase):
     def test_restore_legacy_on_off_preserved(self):
         backup = export_profile_backup(self.store, self.profile_id)
         legacy_backup = deepcopy(backup)
-        legacy_backup["profile"]["preferences"].pop("form_preparation_enabled")
+        legacy_version = legacy_backup["profile"]["version"]
+        legacy_snapshot = next(
+            row for row in legacy_backup["profile_versions"]
+            if row["version"] == legacy_version
+        )
+        legacy_snapshot["contact"]["preferences"].pop("form_preparation_enabled")
         legacy_plan = build_restore_plan(legacy_backup, "restored-form-preparation-legacy")
         apply_profile_restore(
             self.store, legacy_plan, self.root / "legacy-restore", "legacy-restore-request",
         )
-        self.assertIs(self._read("restored-form-preparation-legacy")["preferences"]
-                      ["form_preparation_enabled"], True)
+        legacy_restored, legacy_current = self._read_with_current_snapshot(
+            "restored-form-preparation-legacy",
+        )
+        self.assertIs(legacy_restored["preferences"]["form_preparation_enabled"], True)
+        self.assertIs(legacy_current["preferences"]["form_preparation_enabled"], True)
 
         off_backup = deepcopy(backup)
-        off_backup["profile"]["preferences"]["form_preparation_enabled"] = False
         current_version = off_backup["profile"]["version"]
         current_snapshot = next(
             row for row in off_backup["profile_versions"]
@@ -160,17 +180,8 @@ class ProfileFormPreparationPreferenceTests(unittest.TestCase):
         apply_profile_restore(
             self.store, off_plan, self.root / "off-restore", "off-restore-request",
         )
-        restored = self._read("restored-form-preparation-off")
+        restored, snapshot = self._read_with_current_snapshot("restored-form-preparation-off")
         self.assertIs(restored["preferences"]["form_preparation_enabled"], False)
-        with self.store.engine.connect() as connection:
-            current = connection.execute(select(m.profiles.c.version).where(
-                m.profiles.c.id == "restored-form-preparation-off",
-            )).scalar_one()
-            snapshot = connection.execute(select(m.profile_versions.c.contact).where(
-                m.profile_versions.c.profile_id == "restored-form-preparation-off",
-                m.profile_versions.c.version == current,
-            )).scalar_one()
-        self.assertEqual(restored["version"], current)
         self.assertIs(snapshot["preferences"]["form_preparation_enabled"], False)
 
 
