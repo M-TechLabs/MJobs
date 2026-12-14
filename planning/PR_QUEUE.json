@@ -450,7 +450,18 @@
       "exact_head_checks": {
         "pull_request_verification": 36943693601,
         "push_verification": 36943692049
-      }
+      },
+      "slice_history": [
+        {
+          "issue_number": 65,
+          "requirement_id": "MJ-REQ-064",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "Scoped local verification records a bounded advisory observation for the actual fetched endpoint. Detector use of observed endpoint evidence remains PARTIAL.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-064-fetched-ats-observation.json"
+          ]
+        }
+      ]
     },
     {
       "id": "MJ-PR-019",
