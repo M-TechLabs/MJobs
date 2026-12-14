@@ -6,11 +6,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 
-from apps.api.company_route_discovery import create_company_route_discovery_router
+from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
 from services.company_discovery.requests import record_discovery_request
@@ -128,8 +127,10 @@ class CompanyRedirectDiscovery57Tests(unittest.TestCase):
                 "url": "https://board.example/redirect/57",
             })
 
-        self.app = FastAPI()
-        self.app.include_router(create_company_route_discovery_router(self.store))
+        self.app = create_app(
+            self.store, "http://127.0.0.1:8090", self.root,
+            "redis://127.0.0.1:1/0", operation_mode="PERSONAL",
+        )
         self.client = TestClient(self.app)
         self.endpoint = (
             f"/profiles/{self.profile['id']}/jobs/job-57/routes/route-57/discover-blocked-ats"
@@ -363,26 +364,20 @@ class CompanyRedirectDiscovery57Tests(unittest.TestCase):
             self.assertEqual(row["reasons"], ["USER_SAVED_COMPANY"])
 
     def test_snapshot_change_during_resolver_aborts_intent_write(self):
-        def mutating_resolver(*args, **kwargs):
+        def request_once(client, url, deadline):
             updated = copy.deepcopy(self.profile)
             updated["preferences"]["company_discovery"]["minimum_match_for_discovery"] = 70
             self.store.save_profile(updated)
-            return {
-                "status": "BLOCKED",
-                "reason": "REDIRECT_BLOCKED",
-                "ats_hint": {
-                    "provider": "greenhouse",
-                    "tenant": "newco",
-                    "host": "boards.greenhouse.io",
-                    "candidate_url": "https://boards.greenhouse.io/newco/jobs/42",
-                    "verified": False,
-                },
-            }
+            return httpx.Response(
+                302,
+                headers={"location": "https://boards.greenhouse.io/newco/jobs/42"},
+                request=httpx.Request("GET", url),
+            )
 
-        app = FastAPI()
-        app.include_router(create_company_route_discovery_router(self.store, resolver=mutating_resolver))
-        client = TestClient(app)
-        resp = client.post(self.endpoint, json={"expected_profile_version": self.profile["version"]})
+        with patch.object(RouteRedirectProbeClient, "_load_robots"), \
+                patch.object(RouteRedirectProbeClient, "_request_once", request_once), \
+                patch("services.company_discovery.public_client.MIN_REQUEST_INTERVAL", 0):
+            resp = self.client.post(self.endpoint, json={"expected_profile_version": self.profile["version"]})
         self.assertEqual(resp.status_code, 409)
         self.assertEqual(self._counts(), {"requests": 0, "operations": 0, "tenants": 0, "routes": 1})
 
@@ -410,7 +405,7 @@ class CompanyRedirectDiscovery57Tests(unittest.TestCase):
         self.assertEqual(self._counts(), {"requests": 0, "operations": 0, "tenants": 0, "routes": 2})
 
     def test_post_probe_authority_snapshot_change_aborts_intent_write(self):
-        def tenant_mutating_resolver(*args, **kwargs):
+        def request_once(client, url, deadline):
             with self.store.engine.begin() as connection:
                 upsert(connection, m.company_ats_tenants, {
                     "id": "tenant-midflight-57",
@@ -424,22 +419,16 @@ class CompanyRedirectDiscovery57Tests(unittest.TestCase):
                     "first_seen_at": "2026-12-13T00:00:00Z",
                     "last_seen_at": "2026-12-13T00:00:00Z",
                 })
-            return {
-                "status": "BLOCKED",
-                "reason": "REDIRECT_BLOCKED",
-                "ats_hint": {
-                    "provider": "greenhouse",
-                    "tenant": "newco",
-                    "host": "boards.greenhouse.io",
-                    "candidate_url": "https://boards.greenhouse.io/newco/jobs/42",
-                    "verified": False,
-                },
-            }
+            return httpx.Response(
+                302,
+                headers={"location": "https://boards.greenhouse.io/newco/jobs/42"},
+                request=httpx.Request("GET", url),
+            )
 
-        app = FastAPI()
-        app.include_router(create_company_route_discovery_router(self.store, resolver=tenant_mutating_resolver))
-        client = TestClient(app)
-        resp = client.post(self.endpoint, json={"expected_profile_version": self.profile["version"]})
+        with patch.object(RouteRedirectProbeClient, "_load_robots"), \
+                patch.object(RouteRedirectProbeClient, "_request_once", request_once), \
+                patch("services.company_discovery.public_client.MIN_REQUEST_INTERVAL", 0):
+            resp = self.client.post(self.endpoint, json={"expected_profile_version": self.profile["version"]})
         self.assertEqual(resp.status_code, 409)
         self.assertEqual(self._counts(), {"requests": 0, "operations": 0, "tenants": 1, "routes": 1})
 
