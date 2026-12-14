@@ -1378,6 +1378,12 @@ class ExplainableMatchingTests(unittest.TestCase):
                     "skill_evidence": "structured_requirements",
                 },
             ))
+            connection.execute(m.routes.insert().values(
+                id="preferred-denial-route", job_id=job_id, company_id=company_id,
+                provider="SYNTHETIC", tenant="preferred-denial-fixture",
+                requisition="preferred-denial-req",
+                url="https://employer.example.invalid/apply/preferred-denial-job",
+            ))
         save_search_profile(self.store, {
             "id": "preferred-denial-search", "profile_id": "fixture",
             "name": "Preferred denial synthetic", "enabled": False,
