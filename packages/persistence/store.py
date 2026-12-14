@@ -1553,24 +1553,17 @@ class Store:
                 if exact_replay:
                     return
                 raise ValueError("Unsafe application transition from CONFIRMED")
-            if row["state"] == "DRAFT" and state == "CONFIRMED":
-                raise ValueError("Unsafe application transition from DRAFT")
-            if row["state"] == "PREPARED" and state == "CONFIRMED":
-                raise ValueError("Unsafe application transition from PREPARED")
             if row["state"] == "READY_TO_SUBMIT" and state == "FILLING":
                 raise ValueError("Unsafe application transition from READY_TO_SUBMIT")
-            if row["state"] == "SUBMISSION_UNCONFIRMED":
-                if state != "CONFIRMED":
-                    raise ValueError("Unsafe application transition from SUBMISSION_UNCONFIRMED; reconcile before retry")
+            if row["state"] == "SUBMISSION_UNCONFIRMED" and state != "CONFIRMED":
+                raise ValueError("Unsafe application transition from SUBMISSION_UNCONFIRMED; reconcile before retry")
+            if state == "CONFIRMED":
+                if row["state"] not in {"SUBMITTING", "SUBMISSION_UNCONFIRMED"}:
+                    raise ValueError(f"Unsafe application transition from {row['state']}")
                 if (not isinstance(confirmation, dict)
                         or not isinstance(confirmation.get("receipt"), str)
                         or not confirmation["receipt"].strip()):
-                    raise ValueError("SUBMISSION_UNCONFIRMED requires receipt-bearing confirmation")
-            if state == "CONFIRMED" and (
-                    not isinstance(confirmation, dict)
-                    or not isinstance(confirmation.get("receipt"), str)
-                    or not confirmation["receipt"].strip()):
-                raise ValueError(f"{row['state']} requires receipt-bearing confirmation")
+                    raise ValueError(f"{row['state']} requires receipt-bearing confirmation")
             if exact_replay:
                 return
             trace = [*row["trace"], *([step] if step else [])]
