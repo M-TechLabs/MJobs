@@ -13,7 +13,7 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
-from http.cookiejar import CookieJar, CookiePolicy
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 
 import httpx
 
@@ -30,7 +30,7 @@ _MAX_HEADER_VALUE_CHARS = 200
 _POOL_MAX_ACTIVE_REQUESTS = 8
 
 
-class _RejectAllCookiePolicy(CookiePolicy):
+class _RejectAllCookiePolicy(DefaultCookiePolicy):
     """Reject response cookies and refuse to return any stored cookie."""
 
     def set_ok(self, cookie, request):
