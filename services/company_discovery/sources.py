@@ -755,6 +755,26 @@ def _project_discovered_origins_batch(connection, event_contexts, profile_id):
 
 def list_company_source_view(store, profile_id=None, *, company_id=None, connection=None, at=None):
     """Project persisted evidence without fabricating official identity or scheduling."""
+    return _list_company_source_view_impl(
+        store, profile_id, company_id=company_id, connection=connection, at=at,
+    )["company_sources"]
+
+
+def list_company_source_view_page(store, profile_id=None, *, company_id=None, connection=None, at=None,
+                                  limit=40, offset=0):
+    """Project a bounded page of company sources with exact total_count."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("COMPANY_SOURCE_PAGE_LIMIT_INVALID")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError("COMPANY_SOURCE_PAGE_OFFSET_INVALID")
+    return _list_company_source_view_impl(
+        store, profile_id, company_id=company_id, connection=connection, at=at,
+        limit=limit, offset=offset,
+    )
+
+
+def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, connection=None, at=None,
+                                   limit=None, offset=0):
     from services.company_discovery.quality import company_source_quality
     profile = store.profile(profile_id, connection=connection) if profile_id is not None else None
     with store.engine.connect() if connection is None else nullcontext(connection) as c:
@@ -769,9 +789,20 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
             .join(m.companies, m.company_sources.c.company_id == m.companies.c.id)
         if company_id is not None:
             rows_query = rows_query.where(m.company_sources.c.company_id == company_id)
-        rows = list(c.execute(rows_query.order_by(m.companies.c.name, m.company_sources.c.id)).mappings())
+        total_count = None
+        if limit is not None:
+            count_base = select(func.count()).select_from(
+                m.company_sources.join(m.companies, m.company_sources.c.company_id == m.companies.c.id)
+            )
+            if company_id is not None:
+                count_base = count_base.where(m.company_sources.c.company_id == company_id)
+            total_count = int(c.execute(count_base).scalar_one())
+            ordered_query = rows_query.order_by(m.companies.c.name, m.company_sources.c.id).limit(limit).offset(offset)
+        else:
+            ordered_query = rows_query.order_by(m.companies.c.name, m.company_sources.c.id)
+        rows = list(c.execute(ordered_query).mappings())
         if not rows:
-            return []
+            return {"company_sources": [], "total_count": 0 if total_count is None else total_count}
         ids = [row["id"] for row in rows]
         rows_by_id = {row["id"]: row for row in rows}
         company_ids = {row["company_id"] for row in rows}
@@ -786,7 +817,8 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
             m.postings.c.source == ("company-feed:" + m.company_sources.c.id),
             m.posting_value_candidates.c.company_source_id == m.company_sources.c.id)).join(m.jobs,
             (m.jobs.c.id == m.postings.c.job_id) & (m.jobs.c.company_id == m.company_sources.c.company_id))
-        count_query = select(m.company_sources.c.id, func.count(func.distinct(m.jobs.c.id))).select_from(linked).group_by(m.company_sources.c.id)
+        count_query = select(m.company_sources.c.id, func.count(func.distinct(m.jobs.c.id))).select_from(linked) \
+            .where(m.company_sources.c.id.in_(ids)).group_by(m.company_sources.c.id)
         if company_id is not None:
             count_query = count_query.where(m.company_sources.c.company_id == company_id)
         found = dict(c.execute(count_query).all())
@@ -803,7 +835,10 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
             matched = linked.join(m.matches, (m.matches.c.job_id == m.jobs.c.id)
                 & (m.matches.c.profile_id == profile_id) & (m.matches.c.profile_version == profile["version"]))
             matched_query = select(m.company_sources.c.id, func.count(func.distinct(m.jobs.c.id))) \
-                .select_from(matched).where(m.matches.c.score >= _RELEVANT_MATCH_MINIMUM_SCORE) \
+                .select_from(matched).where(
+                    m.company_sources.c.id.in_(ids),
+                    m.matches.c.score >= _RELEVANT_MATCH_MINIMUM_SCORE,
+                ) \
                 .group_by(m.company_sources.c.id)
             if company_id is not None:
                 matched_query = matched_query.where(m.company_sources.c.company_id == company_id)
@@ -971,4 +1006,7 @@ def list_company_source_view(store, profile_id=None, *, company_id=None, connect
                 "source_linked_history_available": bool(events.get(row["id"])),
             },
         })
-    return result
+    return {
+        "company_sources": result,
+        "total_count": len(result) if total_count is None else total_count,
+    }

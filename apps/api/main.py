@@ -73,8 +73,8 @@ from apps.api.credential_errors import credential_error_boundary
 from services.credentials.vault import CredentialCipher
 from services.company_discovery.public_client import PublicFetchError
 from services.company_discovery.sources import (list_company_job_sources, set_company_source_watch,
-    list_company_source_view, set_company_source_pin, set_company_source_enabled,
-    list_company_catalog)
+    list_company_source_view, list_company_source_view_page, set_company_source_pin,
+    set_company_source_enabled, list_company_catalog)
 from services.documents.uploads import MAX_UPLOAD_BYTES, UploadIntegrityError, list_resumes, save_resume, read_resume
 from services.documents.alignment_preview import build_alignment_preview
 from services.documents.tailor import target_fingerprint
@@ -967,6 +967,47 @@ class JobsListQuery(JobsMembershipQuery):
             raise HTTPException(422, "Invalid jobs pagination cursor") from None
 
 
+def _company_sources_pagination_scope(profile_id: str | None) -> str:
+    payload = {"profile_id": profile_id, "sort": "company_name,id"}
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _encode_company_sources_cursor(scope: str, offset: int) -> str:
+    import base64
+
+    raw = json.dumps(
+        {"v": 1, "scope": scope, "offset": offset},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii")
+
+
+def _decode_company_sources_cursor(cursor: str, expected_scope: str, *, max_offset: int = 1_000_000) -> int:
+    import base64
+    import binascii
+
+    try:
+        raw_bytes = cursor.encode("ascii")
+        decoded = base64.b64decode(raw_bytes, altchars=b"-_", validate=True)
+        if base64.urlsafe_b64encode(decoded).decode("ascii") != cursor:
+            raise ValueError()
+        payload = json.loads(decoded.decode("utf-8"))
+        if (
+            not isinstance(payload, dict)
+            or set(payload) != {"v", "scope", "offset"}
+            or type(payload["v"]) is not int
+            or payload["v"] != 1
+            or payload["scope"] != expected_scope
+            or type(payload["offset"]) is not int
+            or not 1 <= payload["offset"] <= max_offset
+        ):
+            raise ValueError()
+        return payload["offset"]
+    except (ValueError, TypeError, UnicodeDecodeError, binascii.Error):
+        raise HTTPException(422, "Invalid company sources pagination cursor") from None
+
+
 def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379/0",
                operation_mode="PERSONAL", *,
                source_registry: SourceAdapterRegistry = DEFAULT_SOURCE_ADAPTER_REGISTRY,
@@ -1791,9 +1832,28 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         }
 
     @app.get("/company-sources/view")
-    def company_source_view(profile_id: str | None = Query(default=None, min_length=1, max_length=128)):
+    def company_source_view(
+        profile_id: str | None = Query(default=None, min_length=1, max_length=128),
+        limit: int | None = Query(default=None, ge=1, le=100),
+        cursor: str | None = Query(default=None, min_length=1, max_length=512),
+    ):
         from services.company_discovery.company_context import list_company_contexts
-        rows = list_company_source_view(store, profile_id)
+        paginated = limit is not None or cursor is not None
+        if not paginated:
+            rows = list_company_source_view(store, profile_id)
+            total_count = None
+        else:
+            page_size = 40 if limit is None else limit
+            scope = _company_sources_pagination_scope(profile_id)
+            offset = _decode_company_sources_cursor(cursor, scope) if cursor is not None else 0
+            page = list_company_source_view_page(store, profile_id, limit=page_size, offset=offset)
+            rows = page["company_sources"]
+            total_count = page["total_count"]
+            if cursor is not None and (total_count == 0 or offset >= total_count):
+                raise HTTPException(
+                    409,
+                    "Company sources pagination cursor points past available results; refresh the listing",
+                )
         if operation_mode == "FIXTURE" and profile_id:
             from apps.api.fixture_company_monitoring_view import fixture_company_monitoring_view
             for row in rows:
@@ -1802,7 +1862,17 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     row.update(overlay)
         for row in rows:
             row["company_contexts"] = list_company_contexts(store, row["id"])
-        return {"company_sources": rows}
+        if not paginated:
+            return {"company_sources": rows}
+        has_more = (offset + len(rows)) < total_count
+        next_cursor = _encode_company_sources_cursor(scope, offset + len(rows)) if (has_more and rows) else None
+        return {
+            "company_sources": rows,
+            "total_count": total_count,
+            "limit": page_size,
+            "next_cursor": next_cursor,
+            "has_more": has_more,
+        }
 
     @app.post("/company-sources/{source_id}/contexts", status_code=201)
     def company_context_save(source_id: str, value: CompanyContextInput):
