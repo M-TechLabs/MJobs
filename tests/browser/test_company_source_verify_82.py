@@ -258,12 +258,18 @@ class CompanySourceVerify82BrowserTests(unittest.TestCase):
                         self.assertIs(owned_row["monitoring"]["enabled"], True)
                         card = page.locator(f'.company-source-card[data-source-id="{source["id"]}"]')
                         verify_button = card.get_by_role("button", name="Verify", exact=True)
+                        disclosure = card.locator(".company-source-verify")
+                        expect(disclosure).to_contain_text("https://verify.example")
+                        expect(disclosure).to_contain_text(
+                            "Employer-site requests do not include your profile, résumé, or application answers."
+                        )
                         expect(verify_button).to_be_enabled()
                         run_now = card.get_by_role("button", name="Run now", exact=True)
                         expect(run_now).to_be_enabled()
                         self.assertEqual(verify_button.inner_text(), "Verify")
                         self.assertEqual(run_now.inner_text(), "Run now")
                         self.assertEqual(verification_posts, [], "Verify must be click-triggered")
+                        self.assertEqual(provider_requests, [], "No employer request before explicit Verify click")
 
                         with page.expect_response(lambda response:
                             response.request.method == "POST"
