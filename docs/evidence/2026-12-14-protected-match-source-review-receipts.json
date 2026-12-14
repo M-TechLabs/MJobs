@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-12-14T09:03:19Z",
+  "protected_base": "7218763c933cc2613fce61485ea03dbd5928d15a",
+  "scoped_receipts": [
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REF-021",
+          "issue": 391
+        }
+      ],
+      "source_pr": 1508,
+      "revision": "c890f3e288a0fcdbce4042b2f67111261d342379",
+      "protected_revision": "cd04dd92ba7c5bef01423bbe5a06e775288bd0e9",
+      "tree": "31f0dbd399d9d794ee98a3b1922c959b0247d7c6",
+      "runs": [
+        {
+          "kind": "pinned Node 24 component",
+          "passed": 2,
+          "skipped": 0,
+          "sha256": "2CBE22024A1C7A94221B25A6FF3BBF038D10ED3DD7D6741F7BFAD09827A88B29",
+          "selectors": [
+            "apps/web/src/company-context-history.test.tsx"
+          ]
+        }
+      ],
+      "scope": "The current source-scoped Restore action appends a new unapproved company context version. It preserves prior history and keeps the same retry identity after a failed save.",
+      "remaining": "Broader company intelligence and advisor workflow acceptance and mounted Chromium remain open.",
+      "review": "Independent local review verified the scoped source and exact receipt before protected integration."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-234",
+          "issue": 235
+        }
+      ],
+      "source_pr": 1509,
+      "revision": "6c1552c3fc6dad7a93f9103e92d5d5baa8ce9e8c",
+      "protected_revision": "65a955280bf06eb3453edd5d0977009a7bd1c3d1",
+      "tree": "202735f6d776241d1a3eaf24bce6debc93a12aa1",
+      "runs": [
+        {
+          "kind": "offline guarded Arbeitnow, Remotive and shared-client Python tests",
+          "passed": 269,
+          "subtests": 3,
+          "skipped": 0,
+          "sha256": "07CFC6F4A9EAE81BDCFF99F094019761D6D9056B55FE948D95B9172535C8856E"
+        }
+      ],
+      "scope": "The normal Arbeitnow collector uses the shared HTTP request helper with one provider pace, a post-semaphore absolute deadline, strict media and finite JSON handling, response bounds, cancellation and stable retry outcomes.",
+      "remaining": "The full cross-adapter policy, appropriate caching and live-provider behavior remain open. The earlier unstubbed public feed GET was diagnostic and excluded. The exact final replay denied external connections and DNS and observed zero such attempts.",
+      "review": "Independent local review verified the scoped source and exact receipt before protected integration."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-114",
+          "issue": 115
+        }
+      ],
+      "source_pr": 1510,
+      "revision": "094a276705c983a97daf345929c5e0163baf972d",
+      "protected_revision": "90805d2436e6b54c2a07ac22e9540a355b71d122",
+      "tree": "90138227e4ffb0b412b0386b6bf00396951ddc87",
+      "runs": [
+        {
+          "kind": "focused Python",
+          "passed": 28,
+          "subtests": 15,
+          "skipped": 0,
+          "sha256": "4B117375F4820A52CCA618A0C3AA5EF0665D4A5326E800ACD6954A868FD675D0"
+        },
+        {
+          "kind": "owned Chromium",
+          "passed": 3,
+          "skipped": 0,
+          "sha256": "6970DD0E9542BDFE624E399512BE6D2CA2193B27B1844EA91DA1660338C643FA",
+          "build_manifest_sha256": "4A96A88FF0E8E490E414097EFC6F15F5636705FD35386E3654B5FE3F654E7616",
+          "selectors": [
+            "tests/browser/test_matching_explanation_workflow.py::MatchingExplanationWorkflowBrowserTests::test_saved_match_explanation_scope_stale_retry_and_read_only",
+            "tests/browser/test_matching_explanation_workflow.py::SignedMatchEvidenceBrowserTests::test_producer_persisted_signed_breakdown_mounted_order_and_copy",
+            "tests/browser/test_matching_explanation_workflow.py::SignedMatchEvidenceBrowserTests::test_seeded_corrupt_contribution_stays_unavailable_control"
+          ]
+        }
+      ],
+      "scope": "The job-detail UI reads exact persisted match evidence for the selected profile. The normal producer reconciles 90 with +50 and +40, the weighted view remains available, and corrupt data shows an explicit unavailable state with saved 91/100 and no inferred factors.",
+      "remaining": "The ordinary producer has no persisted negative deduction contract. Earlier mounted mapping and wording failures are retained as diagnostics.",
+      "review": "Independent local review verified the scoped source and exact receipt before protected integration."
+    },
+    {
+      "result": "PARTIAL",
+      "requirements": [
+        {
+          "requirement_id": "MJ-REQ-140",
+          "issue": 141
+        }
+      ],
+      "source_pr": 1511,
+      "revision": "792959d6cd0a0195d67f6dfd358b4cbef064b722",
+      "protected_revision": "7218763c933cc2613fce61485ea03dbd5928d15a",
+      "tree": "f8c947324d706ba669e2fec4fc8042946837878c",
+      "runs": [
+        {
+          "kind": "focused Python",
+          "passed": 4,
+          "subtests": 3,
+          "skipped": 0,
+          "sha256": "13F1271281E42B5A723CC6288FCEAEF3B3AA2681FE4CADB9FD3294628DAC0C72"
+        },
+        {
+          "kind": "owned Chromium",
+          "passed": 2,
+          "skipped": 0,
+          "sha256": "0383DFF2DCE1BA11FF5798E3DD371DA00A29561C5198A6AB8D4BB97D9AEEBE2C",
+          "selectors": [
+            "tests/browser/test_mj_req_140_form_classification.py::MJReq140FormClassificationBrowserTests::test_mock_submission_writes_one_replay_safe_value_free_two_stage_pass",
+            "tests/browser/test_mj_req_140_form_classification.py::MJReq140FormClassificationBrowserTests::test_rendered_workflow_category_mismatch_writes_no_pass_receipt"
+          ]
+        }
+      ],
+      "scope": "A normal owned mock form writes a value-free categorical PASS receipt from its two rendered stages, bound to the exact current attempt and questionnaire, route, profile and document inputs. A rendered mismatch writes no PASS receipt.",
+      "remaining": "The producer does not enforce the final submission gate. The browser mismatch control exercises existing owned synthetic confirmation.",
+      "review": "Independent local review verified the scoped source and exact receipt before protected integration."
+    }
+  ]
+}
