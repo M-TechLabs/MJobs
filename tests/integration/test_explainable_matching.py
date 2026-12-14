@@ -207,7 +207,7 @@ class ExplainableMatchingTests(unittest.TestCase):
             if row["id"].startswith("certification:")
         }
 
-        self.assertEqual(result["score"], 0)
+        self.assertIsNone(result["score"])
         self.assertEqual(
             {row["id"]: row["strength"] for row in captured["attributes"]["certifications"]},
             {"CCNA": "REQUIRED", "COMPTIA_SECURITY_PLUS": "PREFERRED",
@@ -254,7 +254,7 @@ class ExplainableMatchingTests(unittest.TestCase):
         self.assertEqual(required["status"], "ALIGNS")
         self.assertIn("REQUIRED", required["label"])
         self.assertEqual(required["score_effect"], "NONE")
-        self.assertEqual(result["score"], 0)
+        self.assertIsNone(result["score"])
 
         _, preferred = factor("BACHELORS_PREFERRED", [approved_bachelors])
         self.assertEqual(preferred["status"], "ALIGNS")
@@ -335,7 +335,7 @@ class ExplainableMatchingTests(unittest.TestCase):
         self.assertEqual(factor["status"], "UNKNOWN")
         self.assertIn("conflict", factor["explanation"].lower())
         self.assertEqual(factor["score_effect"], "NONE")
-        self.assertEqual(result["score"], 0)
+        self.assertIsNone(result["score"])
 
     def test_education_fit_is_durably_rescored_and_isolated_by_profile(self):
         from services.discovery.matching import recalculate
@@ -1116,7 +1116,7 @@ class ExplainableMatchingTests(unittest.TestCase):
             self.assertEqual(unknown["components"]["skill_evidence_coverage"], {
                 "covered_weight": 0.0, "possible_weight": 0.0, "percentage": None,
             })
-            self.assertIn("not a qualification", unknown["components"]["limitation"].lower())
+            self.assertIn("not qualification", unknown["components"]["limitation"].lower())
 
             self.assertIsNotNone(measured_zero)
             self.assertEqual(measured_zero["score"], 0.0)
