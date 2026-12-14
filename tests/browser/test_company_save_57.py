@@ -7,7 +7,7 @@ import threading
 import time
 import unittest
 from contextlib import ExitStack
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from fixtures.browser_ports import bound_browser_socket
 from playwright.sync_api import expect, sync_playwright
@@ -131,12 +131,28 @@ class CompanySave57BrowserTests(unittest.TestCase):
                         if path.endswith(f"/jobs/{job_id}/tracking/disposition") and request.method == "PUT":
                             tracking_writes.append(request.post_data_json)
 
+                    def switch_profile_and_open_job(profile_id):
+                        with page.expect_response(lambda response:
+                                response.request.method == "GET"
+                                and urlsplit(response.url).path == "/jobs"
+                                and parse_qs(urlsplit(response.url).query).get("profile_id") == [profile_id]
+                        ) as scoped_jobs:
+                            page.locator("#active-profile").select_option(profile_id)
+                        self.assertEqual(scoped_jobs.value.status, 200)
+                        expect(page.locator("#active-profile")).to_have_value(profile_id)
+                        card = page.locator(f'[data-job-id="{job_id}"]')
+                        expect(card).to_be_visible()
+                        with page.expect_response(lambda response:
+                                response.request.method == "GET"
+                                and urlsplit(response.url).path == f"/jobs/{job_id}"
+                                and parse_qs(urlsplit(response.url).query).get("profile_id") == [profile_id]
+                        ) as scoped_detail:
+                            card.click()
+                        self.assertEqual(scoped_detail.value.status, 200)
+
                     page.on("request", capture_save_request)
                     page.goto(origin, wait_until="domcontentloaded")
-                    page.locator("#active-profile").select_option("fixture")
-                    card = page.locator(f'[data-job-id="{job_id}"]')
-                    expect(card).to_be_visible()
-                    card.click()
+                    switch_profile_and_open_job("fixture")
                     expect(page.get_by_role("region", name="Company save")).to_contain_text(
                         "Company is not saved for this profile.")
                     expect(page.get_by_role("region", name="Company preference")).to_contain_text(
@@ -188,20 +204,14 @@ class CompanySave57BrowserTests(unittest.TestCase):
                     expect(page.get_by_role("region", name="Job tracking")).to_contain_text(
                         "Current status: ACTIVE")
 
-                    page.locator("#active-profile").select_option(" fixture ")
-                    foreign_card = page.locator(f'[data-job-id="{job_id}"]')
-                    expect(foreign_card).to_be_visible()
-                    foreign_card.click()
+                    switch_profile_and_open_job(" fixture ")
                     expect(page.get_by_role("region", name="Company save")).to_contain_text(
                         "Company is not saved for this profile.")
                     expect(page.get_by_role("button", name="Save company", exact=True)).to_be_enabled()
                     self.assertIn(("GET", f"/profiles/%20fixture%20/companies/{company_id}/saved", None),
                                   save_requests)
 
-                    page.locator("#active-profile").select_option("fixture")
-                    card = page.locator(f'[data-job-id="{job_id}"]')
-                    expect(card).to_be_visible()
-                    card.click()
+                    switch_profile_and_open_job("fixture")
                     with page.expect_response(lambda response:
                             urlsplit(response.url).path == save_path and
                             response.request.method == "PUT") as unsaved_response:
