@@ -1790,9 +1790,10 @@
       "evidence": [
         "docs/evidence/2026-10-08-dynamic-form-conditional-field.json",
         "docs/evidence/2026-10-09-dynamic-form-review.json",
-        "docs/evidence/2026-10-09-dynamic-form-device-draft.json"
+        "docs/evidence/2026-10-09-dynamic-form-device-draft.json",
+        "docs/evidence/2026-12-14-mj-req-133-mounted-dynamic-shapes.json"
       ],
-      "note": "Profile-scoped dynamic-fields API and connected mock-ATS review support conditional questions, dependent choices, optional sections, bounded repeatable rows, sensitive-field manual review, and fingerprint staleness. New browser recovery: explicit opt-in keeps reviewed answer text in local browser storage scoped to profile/application/form fingerprint; a restarted browser restores text without review approval; the saved copy can be cleared. Storage failures keep the form recoverable; browser verification records same-origin GET-only traffic and no ATS writes/submission. Evidence: docs/evidence/2026-10-09-dynamic-form-device-draft.json. Full requirement remains PARTIAL for broader ATS/provider support; hosted/live ATS/PostgreSQL checks NOT_RUN.",
+      "note": "Profile-scoped dynamic-fields API and connected mock-ATS review support conditional questions, dependent choices, optional sections, bounded repeatable rows, sensitive-field manual review, and fingerprint staleness. New browser recovery: explicit opt-in keeps reviewed answer text in local browser storage scoped to profile/application/form fingerprint; a restarted browser restores text without review approval; the saved copy can be cleared. Storage failures keep the form recoverable; browser verification records same-origin GET-only traffic and no ATS writes/submission. Evidence: docs/evidence/2026-10-09-dynamic-form-device-draft.json. Full requirement remains PARTIAL for broader ATS/provider support; hosted/live ATS/PostgreSQL checks NOT_RUN.\n\nThe mounted MOCK application review shows validated optional-section and repeatable-group identifiers and directs users to manual review. Existing conditional consent still applies to the supported dry-run field. The broader automation for optional section visibility and repeatable data remains unverified.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"

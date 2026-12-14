@@ -1638,6 +1638,15 @@
             "build": "PASS",
             "hosted": "NOT_RUN_BY_USER_POLICY"
           }
+        },
+        {
+          "issue_number": 134,
+          "requirement_id": "MJ-REQ-133",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "The mounted MOCK application review shows validated optional-section and repeatable-group identifiers and directs users to manual review. Existing conditional consent still applies to the supported dry-run field. The broader automation for optional section visibility and repeatable data remains unverified.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-133-mounted-dynamic-shapes.json"
+          ]
         }
       ]
     },
