@@ -1,0 +1,104 @@
+{
+  "requirement_id": "MJ-REF-058",
+  "github_issue": 469,
+  "status": "PARTIAL",
+  "scope": "The ordinary Interview Prep view supports timed sessions, editable responses, timestamps, bounded browser-local text history and user-controlled retention/export/deletion. Microphone access requires an explicit action and attaches to the exact active profile, job and session. Denial preserves text. Recorded audio remains volatile, clears or is stopped on transitions, and can be explicitly exported while available. Durable private audio retention remains open.",
+  "tested": {
+    "protected_base": "7fe0ea6aa23a257b2accefe88be996e3a5f65186",
+    "commit": "4a69de0adebd36f3060d518b0304be0c5fada50d",
+    "tree": "63972d9dc893377a196c7948fe505e1642a2801a",
+    "web_tree": "79e41c19636ed706b22f2edce2882c588cd4cdb5",
+    "source_sha256": {
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980",
+      "apps/web/src/interview-preparation.tsx": "3B0FB827DAAF6E8379A537C6BF7AF4FCE1BA21C6A3E091E73AC9C95206457D54",
+      "apps/web/src/mock-interview-history.test.ts": "FD1E19A995A0532F0952FD8EAA8990F26469C5EBDEB591CC5240BFA16F5218A5",
+      "apps/web/src/mock-interview-history.ts": "D8CB57C4CEE044426056148063C93B2AA42BFA31452F3E94E3BF2EEF42E08886",
+      "apps/web/src/mock-interview-session.test.tsx": "5425A7E30F2311CC1B6F55BC609326BFA31FB9551EA70E46A373C28639153897",
+      "tests/browser/test_mock_interview_session_connected_469.py": "F35DFED7F30BE44B49E9247A32CD5CD04F77AEC8ADE68989A2D4B999DA4B3296"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Normal UI creates and stops timed sessions, preserves exact text and chronological timestamps across reload, and isolates history by profile/job."
+    },
+    {
+      "status": "PASS",
+      "scope": "Synthetic microphone starts only after opt-in; denial, late permission, scope switches, interrupted capture and deletion preserve text and clear/revoke owned audio."
+    },
+    {
+      "status": "PASS",
+      "scope": "Retention, bounded history, text export and deletion are covered by dedicated browserless and mounted tests."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Durable private retention of optional audio and broader acceptance remain open."
+    }
+  ],
+  "receipt": {
+    "start_utc": "2026-12-14T15:27:23.2239186Z",
+    "cleanup_utc": "2026-12-14T15:27:56.7952293Z",
+    "mean_cpu_percent": 15.49,
+    "free_ram_gib": 17.63,
+    "remaining_owned_runners": 0,
+    "scoped_parent_non_loopback_attempts": 0,
+    "results": [
+      {
+        "name": "interview-text-and-media-consent-469-browser-junit.xml",
+        "sha": "C82F33224AC923BF1D2C09F07582FCF1AC84C8EBF9F9385C02E6CC90FC13F394",
+        "cases": 1,
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      },
+      {
+        "name": "interview-text-and-media-consent-469-web-junit.xml",
+        "sha": "9239CA838620C4070B04FD372069D14F603496F42DF64DA7175B1EC2D10C628C",
+        "cases": 19,
+        "tests": 19,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "failed": []
+      }
+    ],
+    "counts": {
+      "vitest": 19,
+      "chromium": 1
+    },
+    "python_selectors": [],
+    "component_selectors": [
+      "src/mock-interview-history.test.ts",
+      "src/mock-interview-session.test.tsx"
+    ],
+    "browser_selector": "tests/browser/test_mock_interview_session_connected_469.py::MockInterviewSession469BrowserTests::test_text_answers_survive_denial_and_reopen_with_scoped_history",
+    "typecheck_exit": 0,
+    "build_exit": 0,
+    "asset_sha256": {
+      "index.html": "64398F619B303BA1BA3FD446EB63F94DD86F9F06EE7336E11DA781CB177A563F",
+      "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+      "index-DV5JC7sE.js": "12883D2B856466EF5CC47BCCAB7E4D95B175A7154DAABC3ECD2D248ED63600B8"
+    }
+  },
+  "iterations": [
+    {
+      "phase": "ambiguous_browser_status",
+      "junit_sha256": "BB7308432B07F8D9F4728DA9D23F4CEC1EE912302060DE98A31A1965B73D0A4E",
+      "cause": "The fixture selected both timer status and audio permission status. It now scopes to the exact permission or recording message and active article."
+    }
+  ],
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "review_mock_intervention",
+    "reviewed_commit": "c29a9e2087af580331e79c9cccc5c40a483d1b04",
+    "reviewed_source_paths": 5,
+    "result": "GO for the scoped source and retained replay receipts; all reviewed feature files unchanged in the provenance-normalized protected replay"
+  },
+  "limits": [
+    "Browser text history is unencrypted local storage visible in the browser profile. Optional audio is memory-only until the user exports it.",
+    "Chromium uses synthetic permission/media and temporary synthetic data. No real microphone, external network/provider or deployment proof."
+  ],
+  "recorded_at_utc": "2026-12-14T15:27:57Z"
+}

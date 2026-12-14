@@ -503,7 +503,7 @@
       "priority": "P5",
       "area": "operations_ux_ci",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REF-059",
@@ -3444,8 +3444,8 @@
   ],
   "summary": {
     "PASS": 306,
-    "NOT_RUN": 51,
-    "PARTIAL": 68
+    "NOT_RUN": 50,
+    "PARTIAL": 69
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }
