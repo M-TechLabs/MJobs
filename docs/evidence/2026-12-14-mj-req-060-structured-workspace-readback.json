@@ -1,0 +1,68 @@
+{
+  "requirement_id": "MJ-REQ-060",
+  "github_issue": 61,
+  "status": "PARTIAL",
+  "scope": "The normal company workspace projects current scoped advisory structured employer observations created by an ordinarily admitted rediscovery operation.",
+  "tested": {
+    "protected_base": "41e963a2e0d785c82b261d69e9eb62243fca82c3",
+    "commit": "c4ecef79dd693fcb66de0e1d6e1949bec3fdb4e3",
+    "tree": "c776a44a51c75d6eca78a4c724b120a7c6b7f24e",
+    "donor": "ef65a4ef4d1d635092a21cddb724a623acacb041",
+    "source_sha256": {
+      "services/company_discovery/company_workspace.py": "D8E7A5EEC4D4B603F89108EF9DE97A37E5027FF182C417E4995F79A2F23FF446",
+      "tests/integration/test_company_workspace_structured_observation_060.py": "6BF82EC08F2780D08BCEB84B016901DA568B7B50C4FE1A37A7933E78A2762079"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Ordinary monitoring setup and admitted rediscovery create the structured observation through the worker. The normal scoped company workspace GET projects it after Store reopen."
+    },
+    {
+      "status": "PASS",
+      "scope": "The projection requires the exact current company, profile, operation attempt, source version and monitoring revision, and excludes foreign or stale observations. It leaves existing authority fields unchanged."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Configured search-provider discovery and broader evidence-order acceptance remain open. These checks do not prove rendering in the workspace UI."
+    }
+  ],
+  "receipt": {
+    "python_version": "3.12.10",
+    "guard_sha256": "BDA15CA52072E28CEB55F459DBFE3DF98FE7F4AB151E71663E6BA3F608A91B17",
+    "start_utc": "2026-12-14T18:34:07.8762814Z",
+    "finish_utc": "2026-12-14T18:34:16.2406830Z",
+    "cleanup_utc": "2026-12-14T18:35:09.0844184Z",
+    "selectors": [
+      "tests/integration/test_company_workspace_structured_observation_060.py"
+    ],
+    "passing_cases": 5,
+    "junit": {
+      "name": "python-junit.xml",
+      "sha": "BA6FF16044EB6AB4B9FCFDC653ECA06DC1C168FC8CA8CF15085604F4DF62A277",
+      "cases": 5,
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "failed": []
+    },
+    "scoped_non_loopback_attempts": 0,
+    "remaining_owned_runners": 0,
+    "previous_failed_junit_sha256": [
+      "82662BF12D0B29A829A5436D6292BA80D3BB00DC88ECF233F91A7F2F3F3137C0",
+      "B9E0936BECE90AC4909D3A0F3061A605CD5B18027967B48675198867AD48FB8C"
+    ]
+  },
+  "limits": [
+    "Controlled synthetic SQLite and the normal mounted API only. No provider lookup, deployed UI or browser rendering."
+  ],
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "review_source_origin",
+    "reviewed_commit": "c4ecef79dd693fcb66de0e1d6e1949bec3fdb4e3",
+    "reviewed_tree": "c776a44a51c75d6eca78a4c724b120a7c6b7f24e",
+    "result": "Scoped GO for exact connected rediscovery-to-workspace projection and four additional scoped controls."
+  },
+  "recorded_at_utc": "2026-12-14T18:40:33Z"
+}

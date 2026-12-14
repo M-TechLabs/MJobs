@@ -426,6 +426,15 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-060-structured-employer-observation.json"
           ]
+        },
+        {
+          "issue_number": 61,
+          "requirement_id": "MJ-REQ-060",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "The normal company workspace now projects current scoped advisory employer evidence from an admitted rediscovery operation. Configured provider discovery and other literal evidence priorities remain open.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-060-structured-workspace-readback.json"
+          ]
         }
       ]
     },
