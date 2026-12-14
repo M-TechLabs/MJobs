@@ -46,6 +46,7 @@ class ApplicationPreviewIntegrationTests(unittest.TestCase):
 
         with TestClient(app) as client:
             application = client.get(f"/profiles/fixture/applications/{application_id}")
+            listing = client.get("/applications", params={"profile_id": "fixture"})
             documents = client.get(f"/profiles/fixture/applications/{application_id}/documents")
             answers = client.get(f"/profiles/fixture/applications/{application_id}/answers")
             tracking = client.get(f"/profiles/fixture/applications/{application_id}/tracking")
@@ -54,18 +55,54 @@ class ApplicationPreviewIntegrationTests(unittest.TestCase):
             answer_text = client.get(f"/profiles/fixture/documents/{answer_export['id']}/txt")
 
         self.assertEqual(application.status_code, 200)
-        self.assertEqual(application.json()["id"], application_id)
-        self.assertTrue(application.json()["route_id"])
-        self.assertTrue(application.json()["route_choices"])
-        self.assertIsNone(application.json()["question_preflight"])
-        self.assertIn("adapter_status", application.json()["adapter_knowledge"])
+        readback = application.json()
+        self.assertEqual(readback["id"], application_id)
+        self.assertIsNone(readback["question_preflight"])
+        # The review screen fills Job and Company from the profile-scoped application
+        # list, because the durable application row keeps only ids and state.
+        listed = next(row for row in listing.json()["applications"] if row["id"] == application_id)
+        self.assertEqual(listed["title"], "Data Engineer")
+        self.assertEqual(listed["title"], job["title"])
+        self.assertEqual(listed["company"], "Example Systems Inc.")
+        self.assertEqual(listed["document_version"], 1)
+        # Route is the exact saved choice for this application, not a re-derived guess.
+        self.assertEqual(len(readback["route_choices"]), 1)
+        choice = readback["route_choices"][0]
+        self.assertEqual(choice["route_id"], readback["route_id"])
+        self.assertEqual(choice["requested_mode"], "DEFAULT")
+        self.assertEqual(choice["state"], "PLANNED")
+        knowledge = readback["adapter_knowledge"]
+        self.assertEqual(knowledge["provider"], "mock-ats")
+        self.assertEqual(knowledge["tenant_identifier"], "example")
+        self.assertEqual(knowledge["adapter_status"], "FIXTURE_ONLY")
+        self.assertFalse(knowledge["external_submission_enabled"])
         self.assertEqual(answers.status_code, 200)
         self.assertEqual(answers.json()["answers"], PROFILE["answers"])
         self.assertEqual(tracking.status_code, 200)
         self.assertEqual({row["kind"] for row in stored}, {
             "resume", "cover-letter", "application-answer-export"})
+        by_kind = {row["kind"]: row for row in stored}
+        # Resume and cover letter are the documents for the application's current
+        # document revision, with validated previews rather than raw stored bytes.
+        resume = by_kind["resume"]
+        letter = by_kind["cover-letter"]
+        self.assertEqual(resume["version"], readback["document_version"])
+        self.assertEqual(letter["version"], readback["document_version"])
+        self.assertEqual(resume["fact_ids"], ["python", "sql"])
+        self.assertEqual(set(resume["files"]), {"docx", "pdf", "txt"})
+        self.assertIsNone(resume["preview_error"])
+        self.assertEqual(resume["missing_fact_ids"], [])
+        self.assertTrue(resume["preview_text"])
+        self.assertIsNone(letter["preview_error"])
+        self.assertIn("Application for Data Engineer at Example Systems Inc.",
+                      letter["preview_text"])
+        self.assertIn("Build and support Python and SQL systems.", letter["preview_text"])
+        self.assertEqual(answer_export["version"], 1)
         self.assertIn("Describe a fictional project.", answer_text.text)
         self.assertIn("I built a small synthetic Python project.", answer_text.text)
+        # No calibrated application-automation confidence is persisted anywhere, so
+        # the review screen must keep reporting UNKNOWN instead of inventing a score.
+        self.assertNotIn("automation_confidence", readback)
         self.assertEqual(self.store.application(application_id), state_before)
         self.assertEqual(self.store.count("documents"), documents_before)
         self.assertEqual(self.store.count("application_attempts"), attempts_before)

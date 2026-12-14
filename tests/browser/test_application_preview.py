@@ -108,22 +108,40 @@ class ApplicationPreviewBrowserTests(unittest.TestCase):
                 expect(review).to_contain_text(self.job["title"])
                 expect(review).to_contain_text("Example Systems Inc.")
                 expect(review).to_contain_text("Route")
+                expect(review).to_contain_text("mock-ats · example · DEFAULT · PLANNED")
                 expect(review).to_contain_text("Resume")
+                expect(review).to_contain_text("Saved version 1 · 2 source facts · files docx, pdf, txt")
                 expect(review).to_contain_text("Cover letter")
+                expect(review).to_contain_text("Validated saved preview · version 1")
+                expect(review).to_contain_text("Application for Data Engineer at Example Systems Inc.")
+                expect(review).to_contain_text("Reviewed export version 1")
                 expect(review).to_contain_text("I built a small synthetic Python project.")
                 expect(review).to_contain_text("Outstanding issues")
                 expect(review).to_contain_text("UNKNOWN")
                 expect(review).to_contain_text("Automation confidence")
+                expect(review).to_contain_text(
+                    "UNKNOWN — no calibrated application-confidence score is saved. "
+                    "External submission remains OFF.")
                 expect(page.get_by_role("region", name="ATS question preflight")).to_contain_text("PASS")
                 issues = review.get_by_role("list", name="Outstanding application issues")
+                expect(issues).to_contain_text(
+                    "No blockers were returned by the saved application and document records.")
                 expect(issues).not_to_contain_text("Required employer questions")
                 expect(issues).not_to_contain_text("supported preflight evidence")
 
                 page.reload(wait_until="domcontentloaded")
                 review = page.get_by_role("region", name="Application review", exact=True)
                 expect(review).to_contain_text(self.job["title"])
+                expect(review).to_contain_text("Example Systems Inc.")
+                expect(review).to_contain_text("mock-ats · example · DEFAULT · PLANNED")
+                expect(review).to_contain_text("Saved version 1 · 2 source facts · files docx, pdf, txt")
+                expect(review).to_contain_text("Application for Data Engineer at Example Systems Inc.")
+                expect(review).to_contain_text("Reviewed export version 1")
                 expect(review).to_contain_text("I built a small synthetic Python project.")
                 expect(review).to_contain_text("Automation confidence")
+                expect(review).to_contain_text(
+                    "UNKNOWN — no calibrated application-confidence score is saved. "
+                    "External submission remains OFF.")
                 expect(page.get_by_role("region", name="ATS question preflight")).to_contain_text("PASS")
                 expect(review.get_by_role("list", name="Outstanding application issues")).not_to_contain_text("supported preflight evidence")
                 expect(page.get_by_role("button", name="Run dry-run")).to_have_count(1)
@@ -166,6 +184,15 @@ class ApplicationPreviewBrowserTests(unittest.TestCase):
                 expect(review).to_contain_text("Cover letter is missing")
                 expect(review).to_contain_text("Selected application route: UNKNOWN.")
                 expect(review).to_contain_text("UNKNOWN — no calibrated application-confidence score is saved.")
+                # Saved resume and reviewed answers remain readable and are not
+                # reported as blockers just because the letter and route are unknown.
+                expect(review).to_contain_text("Saved version 1 · 2 source facts · files docx, pdf, txt")
+                expect(review).to_contain_text("Reviewed export version 1")
+                expect(review).to_contain_text("I built a small synthetic Python project.")
+                issues = review.get_by_role("list", name="Outstanding application issues")
+                expect(issues).not_to_contain_text("Resume is missing from this application.")
+                expect(issues).not_to_contain_text(
+                    "No blockers were returned by the saved application and document records.")
                 browser.close()
         finally:
             server.should_exit = True
