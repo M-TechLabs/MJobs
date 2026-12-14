@@ -1,0 +1,584 @@
+"""Connected MJ-REQ-155 / #156 continuous company pipeline browser test.
+
+Exercises one deterministic mounted SQLite + local mock ATS fixture scenario
+from company discovery and ATS enrollment through advisory priority shortlist,
+reviewed document preparation, blocked preflight review gate, re-preparation,
+explicit-consent mock confirmation, separate manual tracking, SQLite reopen,
+and analytics linkage.
+
+Bounded oracle note: in ``FIXTURE`` mode, ``mock-ats`` company enrollment and
+discovery persist ``company_sources``, ``company_ats_tenants``, ``postings``,
+and ``job_lifecycle_observations`` without creating ``job_sources`` or
+``posting_value_candidates`` rows. Consequently, ``/profiles/{id}/analytics``
+links discovered jobs, created applications, ``CONFIRMED`` ATS success rate, and
+tracking outcome denominators, and ``/analytics/source-attribution`` links
+``application_state="CONFIRMED"``, while per-source attribution fields remain
+unlinked (empty ``company_source_effectiveness`` and ``source=None``).
+"""
+from copy import deepcopy
+import os
+import unittest
+
+from playwright.sync_api import expect
+from sqlalchemy import select
+
+from cli.ui_navigation import navigate_to_tab
+from packages.persistence import models as m
+from packages.persistence.store import Store
+from services.applications.attempt_history import read_attempt_history
+from services.tracking.applications import read_application_tracking
+from tests.browser.test_mock_run_controls import MockRunBrowserHarness, ROOT
+from tests.browser.encrypted_mock_session_runner import EncryptedMockSessionMixin
+from tests.integration.test_spine import PROFILE
+
+
+@unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file() and os.environ.get("MJOBS_RUN_ENCRYPTED_MOCK_JOURNEY_156") == "1", "Build apps/web and set MJOBS_RUN_ENCRYPTED_MOCK_JOURNEY_156=1 to run this fixture proof")
+class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBrowserHarness):
+    def seed_workflow(self):
+        # Start with zero jobs/sources so company enrollment produces the
+        # canonical job inside the test, while withholding fixture_question
+        # approval to prove the preflight review gate before mock confirmation.
+        profile = deepcopy(PROFILE)
+        answer = next(
+            row for row in profile["answers"] if row["id"] == "fixture_question"
+        )
+        answer["question"] = "Approved fixture answer"
+        answer["verified"] = False
+        answer["user_approved"] = False
+        self.store.save_profile(profile)
+        self.store.save_profile(
+            {**deepcopy(PROFILE), "id": "other", "email": "other@example.test"}
+        )
+        self.job = None
+        self.app_id = None
+
+    def open_initial_view(self):
+        self.page.reload(wait_until="domcontentloaded")
+        expect(self.page.get_by_label("Active profile", exact=True)).to_have_value(
+            "fixture"
+        )
+        expect(
+            self.page.get_by_text("External submission OFF", exact=True)
+        ).to_be_visible()
+
+    def _api_json(self, path):
+        response = self.context.request.get(self.origin + path)
+        try:
+            self.assertEqual(response.status, 200, response.text())
+            return response.json()
+        finally:
+            response.dispose()
+
+    def client_application(self):
+        return self._api_json(f"/profiles/fixture/applications/{self.app_id}")
+
+    def client_documents(self):
+        return self._api_json(
+            f"/profiles/fixture/applications/{self.app_id}/documents"
+        )["documents"]
+
+    def client_profile(self):
+        return self._api_json("/profiles/fixture")
+
+    def client_receipt(self, request_id):
+        return self._api_json(
+            f"/profiles/fixture/applications/{self.app_id}/mock-runs/{request_id}"
+        )
+
+    def test_company_enrollment_shortlist_review_confirmation_tracking_and_analytics(
+        self,
+    ):
+        settings = self._api_json("/settings")
+        self.assertEqual(settings["operation_mode"], "FIXTURE")
+        self.assertFalse(settings["external_submission_enabled"])
+        self.assertEqual(self.store.count("canonical_jobs"), 0)
+        self.assertEqual(self.store.count("company_job_sources"), 0)
+        self.assertEqual(self.store.count("applications"), 0)
+
+        # 1. Queue company discovery & ATS enrollment through the mounted API,
+        # then execute the real COMPANY_DISCOVER worker against mock-ats.
+        discovery_response = self.context.request.post(
+            f"{self.origin}/companies/discovery",
+            data={
+                "company_name": "Example Systems Inc.",
+                "company_website": f"{self.fixture}/company",
+                "reason": "USER_ADDED_COMPANY",
+                "profile_id": "fixture",
+                "request_id": "mj-req-156-company-enrollment",
+            },
+        )
+        try:
+            self.assertEqual(discovery_response.status, 202, discovery_response.text())
+            discovery_queued = discovery_response.json()
+        finally:
+            discovery_response.dispose()
+        self.assertEqual(discovery_queued["status"], "QUEUED", discovery_queued)
+        self.run_worker(discovery_queued["operation_id"], refresh_panel=False)
+
+        self.assertEqual(self.store.count("companies"), 1)
+        self.assertEqual(self.store.count("company_job_sources"), 1)
+        self.assertEqual(self.store.count("company_ats_tenants"), 1)
+        self.assertEqual(self.store.count("canonical_jobs"), 2)
+        self.assertEqual(self.store.count("job_postings"), 4)
+
+        self.job = next(
+            row for row in self.store.jobs("fixture") if row["requisition"] == "B"
+        )
+        self.assertEqual(self.job["title"], "Data Engineer")
+        self.assertEqual(self.job["match_score"], 100)
+        self.assertEqual(self.job["posting_count"], 1)
+
+        # Verify the enrolled company source in Sources UI and API readback.
+        self.page.reload(wait_until="domcontentloaded")
+        expect(self.page.get_by_label("Active profile", exact=True)).to_have_value(
+            "fixture"
+        )
+        navigate_to_tab(self.page, "Sources")
+        sources_view = self._api_json("/company-sources/view?profile_id=fixture")
+        self.assertEqual(len(sources_view["company_sources"]), 1)
+        company_source = sources_view["company_sources"][0]
+        self.assertEqual(company_source["company_id"], discovery_queued["company_id"])
+        self.assertEqual(company_source["company_name"], "Example Systems Inc.")
+        self.assertEqual(company_source["provider"], "mock-ats")
+        self.assertEqual(company_source["tenant"], "example")
+        self.assertEqual(company_source["collection_strategy"], "FIXTURE")
+        self.assertTrue(company_source["discovered_automatically"])
+        self.assertTrue(company_source["enabled"])
+        self.assertTrue(
+            any(
+                event["action"] == "COMPANY_SOURCE_DISCOVERED"
+                for event in company_source["provenance"]["events"]
+            )
+        )
+        source_card = self.page.locator(f'[data-source-id="{company_source["id"]}"]')
+        expect(source_card).to_be_visible()
+        expect(source_card).to_contain_text("Example Systems Inc.")
+        expect(source_card).to_contain_text("mock-ats / example")
+
+        # 2. Shortlist ranking via application_priority and Pipeline readiness.
+        navigate_to_tab(self.page, "Jobs")
+        with self.page.expect_response(
+            lambda response: response.request.method == "GET"
+            and "/jobs" in response.url
+            and "sort=application_priority" in response.url
+        ) as shortlisted:
+            self.page.get_by_label("Sort", exact=True).select_option(
+                "application_priority"
+            )
+        self.assertEqual(shortlisted.value.status, 200, shortlisted.value.text())
+        shortlisted_job = next(
+            row
+            for row in shortlisted.value.json()["jobs"]
+            if row["id"] == self.job["id"]
+        )
+        self.assertIsNotNone(shortlisted_job["application_priority_score"])
+        self.assertIn(shortlisted_job["application_priority_band"], {"HIGH", "NORMAL"})
+
+        job_card = self.page.locator(".job-card").filter(has_text=self.job["title"])
+        expect(job_card).to_be_visible()
+        job_card.click()
+        priority_panel = self.page.get_by_role(
+            "region", name="Application priority explanation", exact=True
+        )
+        expect(priority_panel).to_be_visible()
+        expect(priority_panel).to_contain_text("Priority band")
+        expect(priority_panel).to_contain_text("Match score")
+        expect(priority_panel).to_contain_text("Application priority is advisory only.")
+        priority_api = self._api_json(
+            f"/profiles/fixture/jobs/{self.job['id']}/application-priority"
+        )
+        self.assertEqual(priority_api["job_id"], self.job["id"])
+        self.assertTrue(priority_api["advisory"])
+        self.assertFalse(priority_api["affects_match_score"])
+
+        navigate_to_tab(self.page, "Pipeline")
+        self.workbench = self.page.get_by_role("region", name="Pipeline workbench")
+        expect(self.workbench).to_be_visible()
+        expect(self.workbench).to_contain_text(self.job["title"])
+        expect(self.workbench).to_contain_text("Ready to prepare")
+        workbench_snapshot = self._api_json("/profiles/fixture/pipeline-workbench")
+        workbench_item = next(
+            row
+            for row in workbench_snapshot["items"]
+            if row["job_id"] == self.job["id"]
+        )
+        self.assertEqual(workbench_item["stage"], "READY_TO_PREPARE")
+        self.assertTrue(workbench_item["can_prepare"])
+
+        # 3. Reviewed document preparation, blocked preflight gate, and re-prepare.
+        row = self.workbench.locator("li.fact").filter(
+            has=self.page.get_by_role("heading", name=self.job["title"], exact=True)
+        )
+        with self.page.expect_response(
+            lambda response: response.request.method == "POST"
+            and "/pipeline-workbench/" in response.url
+            and response.url.endswith("/prepare")
+        ) as preparing:
+            row.get_by_role(
+                "button", name="Prepare application documents", exact=True
+            ).click()
+        self.assertEqual(preparing.value.status, 202, preparing.value.text())
+        self.run_worker(preparing.value.json()["operation_id"], refresh_panel=False)
+        expect(
+            row.get_by_role("button", name="Open existing application", exact=True)
+        ).to_be_visible()
+        with self.store.engine.connect() as connection:
+            self.app_id = connection.execute(
+                select(m.applications.c.id).where(
+                    m.applications.c.job_id == self.job["id"],
+                    m.applications.c.profile_id == "fixture",
+                )
+            ).scalar_one()
+
+        self.assertEqual(
+            {item["kind"] for item in self.client_documents()},
+            {"resume", "cover-letter"},
+        )
+        self.open_application()
+        expect(
+            self.panel.get_by_role("button", name="Submit to local mock", exact=True)
+        ).to_be_disabled()
+        consent = self.panel.get_by_label(
+            "I approve one fictional mock submission", exact=True
+        )
+        expect(consent).not_to_be_checked()
+        self.assertEqual(self.counts()["submit"], 0)
+
+        self.panel.get_by_role("button", name="Run dry-run", exact=True).click()
+        expect(self.panel).to_contain_text("QUEUED")
+        blocked_request = self.posts[0]["request_id"]
+        blocked_operation = self.operations()[0]["id"]
+        self.open_application()
+        expect(self.panel).to_contain_text("QUEUED")
+        self.assertEqual(len(self.posts), 1, "Reload duplicated the queued request")
+        self.run_worker(
+            blocked_operation,
+            expected_status="BLOCKED",
+            expected_receipt_state="BLOCKED",
+        )
+        expect(
+            self.page.get_by_role("status", name="Application state", exact=True)
+        ).to_have_text("REVIEW_REQUIRED")
+        self.assertEqual(
+            self.client_application()["question_preflight"]["result"], "UNKNOWN"
+        )
+        self.assertEqual(self.client_receipt(blocked_request)["state"], "BLOCKED")
+        self.assertEqual(self.counts()["submit"], 0)
+
+        preflight = self.page.get_by_role(
+            "region", name="ATS question preflight", exact=True
+        )
+        preflight.get_by_role("button", name="Review this question", exact=True).click()
+        question = self.page.get_by_role(
+            "region", name="Application answers", exact=True
+        ).get_by_role("group", name="Question 1")
+        question.get_by_role("textbox", name="Answer", exact=True).fill(
+            "Controlled fictional test application."
+        )
+        question.get_by_label(
+            "I reviewed this exact answer for this job", exact=True
+        ).check()
+        question.get_by_role("button", name="Save to Answer Bank", exact=True).click()
+        confirmation = self.page.locator(
+            '[aria-label="Answer Bank confirmation for question 1"]'
+        )
+        confirmation.get_by_label(
+            "I confirm this answer is accurate and may be reused", exact=True
+        ).check()
+        with self.page.expect_response(
+            lambda response: response.request.method == "PUT"
+            and response.url == self.origin + "/profiles"
+        ) as saved:
+            confirmation.get_by_role(
+                "button", name="Confirm and save to Answer Bank", exact=True
+            ).click()
+        self.assertEqual(saved.value.status, 200, saved.value.text())
+        saved_profile = self.client_profile()
+        reviewed = next(
+            item
+            for item in saved_profile["answers"]
+            if item["text"] == "Controlled fictional test application."
+        )
+        self.assertTrue(reviewed["verified"] and reviewed["user_approved"])
+
+        old_app = self.client_application()
+        old_documents = self.client_documents()
+        with self.page.expect_response(
+            lambda response: response.request.method == "POST"
+            and response.url.endswith("/reprepare")
+        ) as resumed:
+            self.page.get_by_role(
+                "button", name="Resume and prepare current revision", exact=True
+            ).click()
+        self.assertEqual(resumed.value.status, 200, resumed.value.text())
+        self.assertEqual(resumed.value.json()["profile_version"], saved_profile["version"])
+        self.assertEqual(
+            resumed.value.json()["document_version"], old_app["document_version"] + 1
+        )
+        self.assertGreaterEqual(len(self.client_documents()), len(old_documents) + 2)
+
+        # 4. Fresh reviewed dry-run -> explicit consent -> single local mock confirm.
+        self.panel.get_by_role(
+            "button", name="Start a new reviewed run", exact=True
+        ).click()
+        expect(
+            self.panel.get_by_role("button", name="Run dry-run", exact=True)
+        ).to_be_enabled()
+        expect(
+            self.panel.get_by_role("button", name="Submit to local mock", exact=True)
+        ).to_be_disabled()
+        with self.page.expect_response(
+            lambda response: response.request.method == "POST"
+            and response.url.endswith("/mock-run")
+        ) as dry_run:
+            self.panel.get_by_role("button", name="Run dry-run", exact=True).click()
+        self.assertEqual(dry_run.value.status, 202, dry_run.value.text())
+        self.assertFalse(dry_run.value.json().get("submit", False))
+        self.run_worker(
+            dry_run.value.json()["operation_id"], expected_receipt_state="COMPLETED"
+        )
+        valid_app = self.client_application()
+        self.assertEqual(valid_app["state"], "DRY_RUN_COMPLETE")
+        self.assertEqual(valid_app["question_preflight"]["result"], "PASS")
+        self.assertEqual(self.counts()["submit"], 0)
+
+        self.panel.get_by_role(
+            "button", name="Start a new reviewed run", exact=True
+        ).click()
+        consent = self.panel.get_by_label(
+            "I approve one fictional mock submission", exact=True
+        )
+        submit = self.panel.get_by_role(
+            "button", name="Submit to local mock", exact=True
+        )
+        expect(consent).not_to_be_checked()
+        expect(submit).to_be_disabled()
+        consent.check()
+        expect(submit).to_be_enabled()
+        with self.page.expect_response(
+            lambda response: response.request.method == "POST"
+            and response.url.endswith("/mock-run")
+        ) as admitted:
+            submit.click()
+        self.assertEqual(admitted.value.status, 202, admitted.value.text())
+        submission_request = self.posts[-1]["request_id"]
+        self.assertTrue(self.posts[-1]["submit"])
+        submission_operation = admitted.value.json()["operation_id"]
+        self.assertEqual([item["submit"] for item in self.posts], [False, False, True])
+
+        self.open_application()
+        expect(self.panel).to_contain_text("QUEUED")
+        self.assertEqual(len(self.posts), 3, "Reload duplicated a mock submission")
+        try:
+            self.run_worker(submission_operation)
+        except AssertionError as error:
+            failed_app = self.store.application(self.app_id)
+            failed_history = read_attempt_history(self.store, "fixture", self.app_id)
+            phase_summary = [
+                {
+                    "state": item["state"],
+                    "steps": item["steps"],
+                    "error_code": item["error_code"],
+                }
+                for item in failed_history["attempts"]
+            ]
+            self.fail(
+                f"{error}; persisted_state={failed_app['state']}; "
+                f"attempt_phases={phase_summary}"
+            )
+        expect(
+            self.page.get_by_role("status", name="Application state", exact=True)
+        ).to_have_text("CONFIRMED")
+        final_app = self.client_application()
+        self.assertEqual(final_app["state"], "CONFIRMED")
+        self.assertEqual(final_app["confirmation"]["submission_count"], 1)
+        self.assertEqual(self.client_receipt(submission_request)["state"], "COMPLETED")
+
+        reopened = Store(self.store.url)
+        try:
+            persisted = reopened.application(self.app_id)
+            self.assertEqual(persisted["state"], "CONFIRMED")
+            self.assertEqual(persisted["confirmation"], final_app["confirmation"])
+            history = read_attempt_history(reopened, "fixture", self.app_id)
+            self.assertFalse(history["external_submission_enabled"])
+            submitted = [
+                item for item in history["attempts"] if item["mode"] == "MOCK_SUBMISSION"
+            ]
+            self.assertEqual(len(submitted), 1)
+            attempt = submitted[0]
+            self.assertEqual(attempt["state"], "CONFIRMED")
+            self.assertEqual(len(attempt["verified_uploads"]), 2)
+            for phase in (
+                "NAVIGATE",
+                "DETECT_FORM",
+                "UPLOAD_RESUME",
+                "FILL_CONTACT",
+                "FILL_LOCATION",
+                "ANSWER_STANDARD",
+                "ANSWER_CUSTOM",
+                "VALIDATE",
+                "SUBMIT",
+                "VERIFY_CONFIRMATION",
+            ):
+                self.assertIn(f"{phase}:COMPLETED", attempt["steps"])
+            self.assertEqual(
+                attempt["confirmation"]["reference_number"],
+                final_app["confirmation"]["reference_number"],
+            )
+        finally:
+            reopened.engine.dispose()
+
+        # 5. Separate durable human-reported tracking and SQLite reopen readback.
+        self.open_application()
+        expect(
+            self.page.get_by_role("status", name="Application state", exact=True)
+        ).to_have_text("CONFIRMED")
+        tracking = self.page.get_by_role(
+            "region", name="Application tracking", exact=True
+        )
+        tracking.get_by_label("Manual application status", exact=True).select_option(
+            "APPLIED"
+        )
+        with self.page.expect_response(
+            lambda response: response.request.method == "PUT"
+            and response.url
+            == (
+                self.origin
+                + f"/profiles/fixture/applications/{self.app_id}/tracking/status"
+            )
+        ) as status_update:
+            tracking.get_by_role("button", name="Update status", exact=True).click()
+        self.assertEqual(status_update.value.status, 200, status_update.value.text())
+        expect(tracking).to_contain_text("Applied")
+
+        reopened = Store(self.store.url)
+        try:
+            persisted_tracking = read_application_tracking(
+                reopened, "fixture", self.app_id
+            )
+            self.assertEqual(persisted_tracking["status"], "APPLIED")
+            self.assertEqual(persisted_tracking["attribution"], "USER_REPORTED")
+            self.assertEqual(
+                len(
+                    [
+                        event
+                        for event in persisted_tracking["history"]
+                        if event["type"] == "status"
+                    ]
+                ),
+                1,
+            )
+            self.assertEqual(reopened.application(self.app_id)["state"], "CONFIRMED")
+        finally:
+            reopened.engine.dispose()
+
+        self.open_application()
+        expect(
+            self.page.get_by_role("status", name="Application state", exact=True)
+        ).to_have_text("CONFIRMED")
+        expect(
+            tracking.get_by_label("Manual application status", exact=True)
+        ).to_have_value("APPLIED")
+        listed = self._api_json("/applications?profile_id=fixture")
+        listed_app = next(
+            row for row in listed["applications"] if row["id"] == self.app_id
+        )
+        self.assertEqual(listed_app["pipeline_status"], "APPLIED")
+        self.assertEqual(listed_app["pipeline_attribution"], "USER_REPORTED")
+        updated_sources = self._api_json("/company-sources/view?profile_id=fixture")
+        self.assertEqual(updated_sources["company_sources"][0]["applications"], 1)
+
+        # 6. Analytics UI & API linkage, bounded to persisted fixture evidence.
+        navigate_to_tab(self.page, "Analytics")
+        analytics_panel = self.page.locator("#analytics")
+        expect(analytics_panel).to_be_visible()
+        expect(
+            analytics_panel.get_by_role("article", name="ATS success rate", exact=True)
+        ).to_contain_text("100.0%")
+        expect(
+            analytics_panel.get_by_role(
+                "region", name="Company-source effectiveness", exact=True
+            )
+        ).to_contain_text(
+            "Source attribution is unavailable for 2 jobs; effectiveness is unknown."
+        )
+        attribution_panel = analytics_panel.get_by_role(
+            "region", name="Source attribution analytics", exact=True
+        )
+        expect(attribution_panel).to_contain_text(
+            "Unknown source · saved state CONFIRMED"
+        )
+
+        report = self._api_json("/profiles/fixture/analytics?days=90")
+        self.assertEqual(report["jobs"]["total"], 2)
+        self.assertEqual(report["applications"]["total"], 1)
+        self.assertEqual(
+            report["ats_success_rate"],
+            {"value": 100.0, "numerator": 1, "denominator": 1},
+        )
+        self.assertEqual(report["interview_rate"]["denominator"], 1)
+        self.assertEqual(report["rejection_rate"]["denominator"], 1)
+        self.assertEqual(
+            report["manual_intervention_rate"],
+            {"value": 0.0, "numerator": 0, "denominator": 1},
+        )
+        self.assertEqual(report["company_source_effectiveness"], [])
+        self.assertEqual(report["source_effectiveness"], [])
+        self.assertEqual(
+            report["source_attribution_coverage"],
+            {
+                "jobs_with_global_source": 0,
+                "jobs_without_global_source": 2,
+                "jobs_with_company_source": 0,
+                "jobs_without_company_source": 2,
+            },
+        )
+
+        attribution = self._api_json("/analytics/source-attribution?profile_id=fixture")
+        job_analytics = next(
+            row for row in attribution["jobs"] if row["job_id"] == self.job["id"]
+        )
+        self.assertIsNone(job_analytics["first_discovered"])
+        self.assertIsNone(job_analytics["authoritative_posting"])
+        self.assertEqual(
+            job_analytics["application_source"],
+            {"source": None, "application_state": "CONFIRMED"},
+        )
+        self.assertEqual(
+            attribution["coverage"],
+            {
+                "total_jobs": 2,
+                "sampled_jobs": 2,
+                "first_discovered": 0,
+                "authoritative_posting": 0,
+                "application_source": 0,
+            },
+        )
+
+        # Profile isolation across applications, company sources, and analytics.
+        other_apps = self._api_json("/applications?profile_id=other")
+        self.assertFalse(
+            any(row["id"] == self.app_id for row in other_apps["applications"])
+        )
+        other_sources = self._api_json("/company-sources/view?profile_id=other")
+        self.assertEqual(other_sources["company_sources"][0]["applications"], 0)
+        other_report = self._api_json("/profiles/other/analytics?days=90")
+        self.assertEqual(other_report["jobs"]["total"], 0)
+        self.assertEqual(other_report["applications"]["total"], 0)
+        other_attribution = self._api_json(
+            "/analytics/source-attribution?profile_id=other"
+        )
+        other_job = next(
+            row
+            for row in other_attribution["jobs"]
+            if row["job_id"] == self.job["id"]
+        )
+        self.assertIsNone(other_job["application_source"])
+
+        self.assertEqual(self.counts()["submit"], 1)
+        self.assertEqual(len(self.posts), 3)
+        self.assertFalse(self.external)
+
+
+if __name__ == "__main__":
+    unittest.main()
