@@ -13,6 +13,8 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
             "What is your race or ethnicity?",
             "What is your faith tradition?",
             "What is your gender identity?",
+            "What are your pronouns?",
+            "Which pronouns do you use?",
             "Do you have a disability?",
             "Have you served in the armed forces?",
             "What is your national origin?",
@@ -36,6 +38,12 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertIsNone(match_answer_question(question, question))
                 self.assertIsNone(match_answer_question(question.upper(), question))
+
+    def test_language_discussion_of_pronouns_stays_ordinary(self):
+        question = "How do pronouns work in TypeScript?"
+        self.assertEqual(match_answer_question(question, question), {
+            "method": "EXACT_NORMALIZATION", "score": 1.0,
+        })
 
     def test_either_side_of_a_high_overlap_pair_can_require_individual_review(self):
         ordinary = "How many years of cloud service experience do you have?"

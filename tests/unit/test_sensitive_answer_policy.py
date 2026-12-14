@@ -14,6 +14,9 @@ class SensitiveAnswerPolicyTests(unittest.TestCase):
             "What is your race or ethnicity?": "race_ethnicity",
             "Please state your religious affiliation.": "religion",
             "What is your gender identity?": "sex_gender",
+            "What are your pronouns?": "sex_gender",
+            "Which pronouns do you use?": "sex_gender",
+            "How do pronouns work in TypeScript?": None,
             "Do you have a disability?": "disability",
             "Are you a veteran?": "veteran_status",
             "What is your date of birth?": "other_voluntary_demographics",
@@ -98,6 +101,25 @@ class SensitiveAnswerPolicyTests(unittest.TestCase):
         self.assertEqual(result, {
             "response": "",
             "mode": ALWAYS_REQUIRE_REVIEW,
+            "review_required": True,
+        })
+
+    def test_pronoun_proposal_requires_explicit_sex_gender_policy(self):
+        category = classify_sensitive_category("What are your pronouns?")
+        self.assertEqual(category, "sex_gender")
+        self.assertEqual(resolve_sensitive_answer(category, {}), {
+            "response": "",
+            "mode": ALWAYS_REQUIRE_REVIEW,
+            "review_required": True,
+        })
+
+        configured = resolve_sensitive_answer(category, {
+            category: {"mode": "USE_CONFIGURED_RESPONSE", "response": "They/them"},
+        })
+        self.assertEqual(configured, {
+            "response": "They/them",
+            "mode": "USE_CONFIGURED_RESPONSE",
+            "source": PROFILE_POLICY_SOURCE,
             "review_required": True,
         })
 

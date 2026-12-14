@@ -19,6 +19,8 @@ from tests.integration.test_spine import PROFILE
 
 PARAPHRASES = (
     "Have you served in the armed forces?",
+    "What are your pronouns?",
+    "Which pronouns do you use?",
     "What is your national origin?",
     "What is your expected salary?",
     "Do you have restrictive covenants?",
@@ -265,25 +267,30 @@ class AnswerExportSensitiveBoundaryTests(unittest.TestCase):
                 self.assertEqual(allowed.json()["external_submission"], "OFF")
 
     def test_explicit_policy_modes_do_not_authorize_sensitive_bank_id_reuse(self):
-        question = PARAPHRASES[0]
-        for policy, expected_response in (
-            ({"mode": "ALWAYS_REQUIRE_REVIEW"}, ""),
-            ({"mode": "PREFER_NOT_TO_ANSWER"}, "Prefer not to answer"),
-            ({"mode": "USE_CONFIGURED_RESPONSE", "response": "SYNTHETIC_CONFIGURED_CHOICE"},
-             "SYNTHETIC_CONFIGURED_CHOICE"),
-        ):
-            with self.subTest(mode=policy["mode"]):
-                self._save_answers([approved_answer("military", question)], {"VETERAN_STATUS": policy})
-                before = self._snapshot()
-                suggestion = self.client.post(self.base + "/sensitive-answer-suggestion",
-                                               json={"question": question})
-                self.assertEqual(suggestion.status_code, 200, suggestion.text)
-                self.assertEqual(suggestion.json()["response"], expected_response)
-                self.assertEqual(suggestion.json()["mode"], policy["mode"])
-                self.assertTrue(suggestion.json()["review_required"])
-                result = self._export(question, "SYNTHETIC_SAVED_ANSWER", "military")
-                self.assertEqual(result.status_code, 422, result.text)
-                self.assertEqual(self._snapshot(), before)
+        cases = (
+            (PARAPHRASES[0], "VETERAN_STATUS", "military"),
+            (PARAPHRASES[1], "SEX_GENDER", "pronouns"),
+        )
+        for question, category, answer_id in cases:
+            for policy, expected_response in (
+                ({"mode": "ALWAYS_REQUIRE_REVIEW"}, ""),
+                ({"mode": "PREFER_NOT_TO_ANSWER"}, "Prefer not to answer"),
+                ({"mode": "USE_CONFIGURED_RESPONSE", "response": "SYNTHETIC_CONFIGURED_CHOICE"},
+                 "SYNTHETIC_CONFIGURED_CHOICE"),
+            ):
+                with self.subTest(question=question, mode=policy["mode"]):
+                    self._save_answers([approved_answer(answer_id, question)], {category: policy})
+                    before = self._snapshot()
+                    suggestion = self.client.post(self.base + "/sensitive-answer-suggestion",
+                                                   json={"question": question})
+                    self.assertEqual(suggestion.status_code, 200, suggestion.text)
+                    self.assertEqual(suggestion.json()["category"], category)
+                    self.assertEqual(suggestion.json()["response"], expected_response)
+                    self.assertEqual(suggestion.json()["mode"], policy["mode"])
+                    self.assertTrue(suggestion.json()["review_required"])
+                    result = self._export(question, "SYNTHETIC_SAVED_ANSWER", answer_id)
+                    self.assertEqual(result.status_code, 422, result.text)
+                    self.assertEqual(self._snapshot(), before)
 
     def test_ordinary_reuse_and_explicit_manual_sensitive_answers_remain_private_and_durable(self):
         ordinary = "Have you implemented military-grade encryption for stored data?"
