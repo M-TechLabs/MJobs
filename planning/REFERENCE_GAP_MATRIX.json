@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-14T14:33:27Z",
+  "generated_at": "2026-12-14T15:17:31Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -331,9 +331,10 @@
       "note": "Protected PR #1445 verifies literal saved-text coverage with exact document and receipt binding. Invalid present metadata withholds the audit and substring boundaries preserve lexical accuracy. Broader quality and prerequisite acceptance remain open."
     },
     "MJ-REF-042": {
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-12-13-protected-local-continuation.json"
+        "docs/evidence/2026-12-13-protected-local-continuation.json",
+        "docs/evidence/2026-12-14-mj-ref-042-data-flow-disclosure.json"
       ]
     },
     "MJ-REF-043": {

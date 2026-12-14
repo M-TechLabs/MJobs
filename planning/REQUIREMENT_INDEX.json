@@ -373,10 +373,9 @@
       "id": "MJ-REF-042",
       "issue": 426,
       "priority": "P3",
-      "area": "untriaged",
+      "area": "orchestration_data_security",
       "category": "subfeature",
-      "status": "PARTIAL",
-      "triage_required": true
+      "status": "PASS"
     },
     {
       "id": "MJ-REF-043",
@@ -3444,9 +3443,9 @@
     }
   ],
   "summary": {
-    "PASS": 305,
+    "PASS": 306,
     "NOT_RUN": 52,
-    "PARTIAL": 68
+    "PARTIAL": 67
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

@@ -6,6 +6,10 @@
 
 MJ-REF-023 meets all five issue criteria in local synthetic tests. Gmail reads use the exact read-only scope, fetch minimal headers before selected bodies, and show candidates for the user to review without changing the mailbox or continuing an application. The scan audit retains counts. The current product revision passed 26 Python and mounted Chromium checks, including the false-positive regression. The unchanged web source passed eight focused frontend checks and the offline production build. Live Gmail and OAuth qualification remain pending. [Acceptance evidence](evidence/2026-12-13-mj-ref-023-gmail-verification-acceptance.json)
 
+## Privacy and data-flow policy on 2026-12-14
+
+The Activity retention panel exposes a versioned, read-only policy for six named data flows. It identifies configured storage, isolated sessions and server-managed encrypted credentials, when source requests, AI scoring and Gmail traffic can occur, their destination and data categories, and where retention is unknown. The panel distinguishes the policy from active integration settings. Scoped, synthetic mounted validation passed. [Acceptance evidence](evidence/2026-12-14-mj-ref-042-data-flow-disclosure.json)
+
 ## Preserved October 7 snapshot
 
 # Current feature accounting — 2026-10-07

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   RetentionPolicyControls,
   RetentionPolicyEditor,
+  loadRetentionDataFlow,
   loadRetentionPolicy,
   saveRetentionPolicy,
   type RetentionPolicy,
@@ -53,6 +54,37 @@ describe('retention policy controls', () => {
       method: 'GET', signal: expect.any(AbortSignal),
       headers: { Accept: 'application/json' },
     });
+  });
+
+  it('loads only the closed v1 data-flow contract and rejects unexpected fields without echoing them', async () => {
+    const dataFlow = {
+      schema_version: 1,
+      hosting_scope: 'CONFIGURED_WORKSPACE_AND_DATABASE',
+      session_scope: 'APPLICATION_ISOLATED',
+      secret_scope: 'SERVER_SIDE_ONLY',
+      cleanup_scope: 'MANAGED_TRANSIENT_CATEGORIES_ONLY',
+      provider_retention: 'UNKNOWN',
+      transfers: [
+        { action: 'SOURCE_VERIFY', trigger: 'EXPLICIT_USER_ACTION', destination: 'SELECTED_VERIFIED_EMPLOYER_ORIGIN', payload_codes: ['PUBLIC_SOURCE_REQUEST'] },
+        { action: 'SOURCE_COLLECTION', trigger: 'MANUAL_OR_CONFIGURED_SCHEDULE', destination: 'CONFIGURED_JOB_SOURCE', payload_codes: ['PUBLIC_SOURCE_REQUEST', 'CONFIGURED_SOURCE_REQUEST_PARAMETERS'] },
+        { action: 'AI_EVALUATION', contract: 'JOB_SCORING_V1', trigger: 'OPTIONAL_CONFIGURED_USER_ACTION', destination: 'SELECTED_CONFIGURED_PROVIDER', payload_codes: ['job_title', 'company', 'job_description', 'deterministic_match_score'], credential_route: 'SAVED_KEY_TO_OPENAI_PUBLIC_HOST_OR_PROVIDER_RUNTIME_UNKNOWN' },
+        { action: 'GMAIL_OAUTH', trigger: 'AUTHORIZED_GMAIL_SCAN', destination: 'GOOGLE_OAUTH', payload_codes: ['OAUTH_CLIENT_CREDENTIALS', 'OAUTH_REFRESH_TOKEN'] },
+        { action: 'GMAIL_SCAN', trigger: 'EXPLICIT_USER_ACTION', destination: 'GOOGLE_GMAIL', payload_codes: ['GMAIL_METADATA', 'POSSIBLY_MATCHING_MESSAGE_BODIES'] },
+        { action: 'GMAIL_DISCONNECT', trigger: 'EXPLICIT_USER_ACTION_IF_CONFIGURED', destination: 'GOOGLE_OAUTH', payload_codes: ['OAUTH_REFRESH_TOKEN'] },
+      ],
+    } as const;
+    const fetcher = vi.fn(async () => response(dataFlow));
+
+    await expect(loadRetentionDataFlow(fetcher)).resolves.toEqual(dataFlow);
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith('/retention/data-flow', {
+      method: 'GET', signal: expect.any(AbortSignal),
+      headers: { Accept: 'application/json' },
+    });
+
+    const invalidFetcher = vi.fn(async () => response({ ...dataFlow, diagnostic: 'synthetic secret sentinel' }));
+    await expect(loadRetentionDataFlow(invalidFetcher)).rejects.toThrow('RETENTION_DATA_FLOW_UNAVAILABLE');
+    await expect(loadRetentionDataFlow(vi.fn(async () => response(dataFlow, 503))))
+      .rejects.toThrow('RETENTION_DATA_FLOW_UNAVAILABLE');
   });
 
   it('saves only explicit bounded ages and scheduled-cleanup consent', async () => {
@@ -242,6 +274,7 @@ describe('retention policy controls', () => {
     />);
 
     expect(html).toContain('Data storage, external transfers, and secret handling');
+    expect(html).toContain('Show data-flow policy');
     expect(html).toContain('Workspace files and application records.');
     expect(html).toContain('Workspace files such as generated documents and transient artifacts use the configured workspace root.');
     expect(html).toContain('Application records use the configured database, which your deployment can host locally or remotely.');
@@ -249,12 +282,21 @@ describe('retention policy controls', () => {
     expect(html).toContain('Scheduled cleanup remains off until these settings are reviewed and saved.');
     expect(html).toContain('Actual retention eligibility depends on the server-configured root, path guards, and rules. This view shows the configured rules. The server determines which files match when it evaluates those rules.');
     expect(html).toContain('External transfers.');
-    expect(html).toContain('Viewing or saving retention settings uses the MJobs settings API.');
-    expect(html).toContain('Whether data leaves the local workspace depends on your active deployment and integration settings.');
-    expect(html).toContain('Local retention settings apply only to files covered by the configured transient rules.');
+    expect(html).toContain('Viewing or saving these settings calls the MJobs settings API.');
+    expect(html).toContain('Employer-source Verify cards show the saved HTTPS origin before you choose Verify; collection can contact configured source endpoints when you run it or scheduled monitoring runs.');
+    expect(html).toContain('A saved OpenAI credential sends requests to https://api.openai.com only when an OpenAI evaluation is explicitly requested.');
+    expect(html).toContain('The AI plan shows its selected provider.');
+    expect(html).toContain('A disabled AI provider makes no model calls during preview.');
+    expect(html).toContain('Runtime-configured AI plans identify the provider but do not record its destination, so review the configured service before evaluation.');
+    expect(html).toContain('Gmail verification uses Google’s Gmail service only after a read-only connection is configured and you choose Scan.');
+    expect(html).toContain('A scan checks up to 10 recent message headers and may fetch matching message bodies.');
+    expect(html).toContain('Local retention rules cover only the configured transient files. For AI scoring, provider retention and deletion are unknown. MJobs cleanup does not establish deletion of data sent to a provider.');
+    expect(html).toContain('A local fictional-job fixture does not contact an employer.');
     expect(html).toContain('Secrets and sessions.');
-    expect(html).toContain('Saved credentials and tokens use server-side encrypted storage controls.');
-    expect(html).toContain('Transient-rule validation rejects paths containing protected names such as &quot;tokens&quot; and &quot;sessions&quot;.');
+    expect(html).toContain('Saved credentials and tokens use server-side encrypted storage, and credential values are not returned to this page.');
+    expect(html).toContain('Chromium session data is kept in an MJobs-managed browser profile isolated by application.');
+    expect(html).toContain('Transient cleanup rules reject protected path components such as &quot;tokens&quot; and &quot;sessions&quot;, so this cleanup setting does not manage browser sessions or credentials.');
+    expect(html).toContain('This panel does not describe operator or system backup settings.');
     expect(html).not.toContain('Unconfigured local files and core application records are never eligible for cleanup here.');
     expect(html).not.toContain('browser session paths are excluded from transient retention cleanup');
     expect(html).not.toContain('debug-images');

@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 
 from fastapi import APIRouter, HTTPException, Request
 
+from services.ai.data_flow import JOB_SCORING_CONTRACT, public_job_scoring_data_flow
 from services.privacy.retention_policy import read_retention_policy, save_retention_policy
 from workers.transient_retention import (
     CONFIG_ENV,
@@ -105,6 +106,75 @@ def _read_policy(store, config: Mapping) -> dict:
         _raise_policy_error(getattr(error, "code", "RETENTION_POLICY_READ_FAILED"))
 
 
+def _public_data_flow() -> dict:
+    """Return a closed, value-free summary of known data handling boundaries."""
+    scoring = public_job_scoring_data_flow({
+        "data_flow_contract": JOB_SCORING_CONTRACT,
+        "provider": "openai",
+        "source": "SAVED_PROFILE",
+    })
+    prompt_fields = scoring.get("prompt_fields")
+    if (scoring.get("status") != "RECORDED"
+            or scoring.get("contract") != JOB_SCORING_CONTRACT
+            or not isinstance(prompt_fields, list)
+            or any(not isinstance(field, str) for field in prompt_fields)):
+        _raise_policy_error("RETENTION_POLICY_INVALID_RESULT")
+    return {
+        "schema_version": 1,
+        "hosting_scope": "CONFIGURED_WORKSPACE_AND_DATABASE",
+        "session_scope": "APPLICATION_ISOLATED",
+        "secret_scope": "SERVER_SIDE_ONLY",
+        "cleanup_scope": "MANAGED_TRANSIENT_CATEGORIES_ONLY",
+        "provider_retention": "UNKNOWN",
+        "transfers": [
+            {
+                "action": "SOURCE_VERIFY",
+                "trigger": "EXPLICIT_USER_ACTION",
+                "destination": "SELECTED_VERIFIED_EMPLOYER_ORIGIN",
+                "payload_codes": ["PUBLIC_SOURCE_REQUEST"],
+            },
+            {
+                "action": "SOURCE_COLLECTION",
+                "trigger": "MANUAL_OR_CONFIGURED_SCHEDULE",
+                "destination": "CONFIGURED_JOB_SOURCE",
+                "payload_codes": [
+                    "PUBLIC_SOURCE_REQUEST", "CONFIGURED_SOURCE_REQUEST_PARAMETERS",
+                ],
+            },
+            {
+                "action": "AI_EVALUATION",
+                "trigger": "OPTIONAL_CONFIGURED_USER_ACTION",
+                "destination": "SELECTED_CONFIGURED_PROVIDER",
+                "contract": JOB_SCORING_CONTRACT,
+                "payload_codes": list(prompt_fields),
+                "credential_route": (
+                    "SAVED_KEY_TO_OPENAI_PUBLIC_HOST_OR_PROVIDER_RUNTIME_UNKNOWN"
+                ),
+            },
+            {
+                "action": "GMAIL_OAUTH",
+                "trigger": "AUTHORIZED_GMAIL_SCAN",
+                "destination": "GOOGLE_OAUTH",
+                "payload_codes": [
+                    "OAUTH_CLIENT_CREDENTIALS", "OAUTH_REFRESH_TOKEN",
+                ],
+            },
+            {
+                "action": "GMAIL_SCAN",
+                "trigger": "EXPLICIT_USER_ACTION",
+                "destination": "GOOGLE_GMAIL",
+                "payload_codes": ["GMAIL_METADATA", "POSSIBLY_MATCHING_MESSAGE_BODIES"],
+            },
+            {
+                "action": "GMAIL_DISCONNECT",
+                "trigger": "EXPLICIT_USER_ACTION_IF_CONFIGURED",
+                "destination": "GOOGLE_OAUTH",
+                "payload_codes": ["OAUTH_REFRESH_TOKEN"],
+            },
+        ],
+    }
+
+
 def _cleanup_control(config: Mapping, policy: Mapping | None) -> dict:
     """Disclose permission at this preview's snapshot, not a sweep outcome.
 
@@ -165,6 +235,10 @@ def create_transient_retention_router(*, store=None, environ=None, engine=None) 
         _require_store(store)
         config = _config_from_environment(environment())
         return _read_policy(store, config)
+
+    @router.get("/retention/data-flow")
+    def retention_data_flow():
+        return _public_data_flow()
 
     @router.put("/retention/policy")
     async def save_policy(request: Request):
