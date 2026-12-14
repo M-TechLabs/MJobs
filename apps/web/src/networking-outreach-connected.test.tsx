@@ -180,6 +180,86 @@ describe('networking outreach client', () => {
     await act(async () => root.unmount()); host.remove();
   });
 
+  it('rejects an old successful create after A-B-A and gives the new scope a new request identity', async () => {
+    const pending = deferred<Response>();
+    let started!: () => void;
+    const postStarted = new Promise<void>(resolve => { started = resolve; });
+    const staleDraft = {...draft, draft_id: 'stale-a-draft', subject: 'Stale A-B-A response'};
+    const currentDraft = {...draft, draft_id: 'current-a-draft', draft_version: 2};
+    const posts: Array<{body: Record<string, unknown>; signal?: AbortSignal}> = [];
+    const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') {
+        posts.push({body: JSON.parse(String(init.body)), signal: init.signal as AbortSignal | undefined});
+        if (posts.length === 1) { started(); return pending.promise; }
+        return new Response(JSON.stringify(currentDraft), {status: 201});
+      }
+      if (url.endsWith('/current-a-draft')) return new Response(JSON.stringify(currentDraft), {status: 200});
+      const scoped = scopedResponse(url);
+      if (url === networkingDraftPath('profile-a', 'job-a') && posts.length > 1) {
+        return new Response(JSON.stringify({schema_version: 1, profile_id: 'profile-a', job_id: 'job-a',
+          profile_version: 'profile-v1', job_fingerprint: 'a'.repeat(64), drafts: [draft, currentDraft]}), {status: 200});
+      }
+      return scoped;
+    };
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    await renderScoped(host, root, 'profile-a', 'job-a', fetcher);
+    await act(async () => { fireEvent.click(getByRole(host, 'checkbox')); });
+    await act(async () => { fireEvent.click(getByRole(host, 'button', {name: 'Create networking draft'})); });
+    await postStarted;
+    const firstRequestId = posts[0].body.request_id;
+
+    await renderScoped(host, root, 'profile-b', 'job-a', fetcher);
+    expect(queryByText(host, draft.subject)).toBeNull();
+    expect(queryByRole(host, 'alert')).toBeNull();
+    await renderScoped(host, root, 'profile-a', 'job-a', fetcher);
+    await act(async () => { fireEvent.click(getByRole(host, 'checkbox')); });
+    await act(async () => { fireEvent.click(getByRole(host, 'button', {name: 'Create networking draft'})); });
+    await waitFor(() => expect(getByRole(host, 'heading', {name: 'Draft only · Version 2'})).toBeTruthy());
+    expect(posts).toHaveLength(2);
+    expect(posts[1].body.request_id).not.toBe(firstRequestId);
+    expect(posts[0].signal?.aborted).toBe(true);
+
+    await act(async () => {
+      pending.resolve(new Response(JSON.stringify(staleDraft), {status: 201}));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(queryByText(host, staleDraft.subject)).toBeNull();
+    expect(queryByRole(host, 'alert')).toBeNull();
+    expect(getByRole(host, 'heading', {name: 'Draft only · Version 2'})).toBeTruthy();
+    await act(async () => root.unmount()); host.remove();
+  });
+
+  it('aborts owned application readback when the connected view unmounts', async () => {
+    const pending = deferred<Response>();
+    let started!: () => void;
+    const readbackStarted = new Promise<void>(resolve => { started = resolve; });
+    let readbackSignal: AbortSignal | undefined;
+    const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/draft-1')) {
+        readbackSignal = init?.signal as AbortSignal | undefined;
+        started();
+        return pending.promise;
+      }
+      return scopedResponse(String(input));
+    };
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    await renderScoped(host, root, 'profile-a', 'job-a', fetcher);
+    await act(async () => { fireEvent.click(getByRole(host, 'button', {name: 'Version 1'})); });
+    await readbackStarted;
+    await act(async () => root.unmount());
+    expect(readbackSignal?.aborted).toBe(true);
+    await act(async () => {
+      pending.resolve(new Response(JSON.stringify({...draft, subject: 'Late unmounted response'}), {status: 201}));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(host.textContent).toBe('');
+    host.remove();
+  });
+
   it('reuses the request identity after an uncertain failure and creates a fresh identity for a new action', async () => {
     const calls: Array<{url: string; init?: RequestInit}> = [];
     let posts = 0;

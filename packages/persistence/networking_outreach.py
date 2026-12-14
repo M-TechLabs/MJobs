@@ -8,7 +8,7 @@ import json
 from typing import Callable, Mapping
 from uuid import uuid4
 
-from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Integer, JSON, String, Table, UniqueConstraint, select, text
+from sqlalchemy import select, text
 from sqlalchemy.engine import Connection
 
 from packages.persistence import models as m
@@ -16,25 +16,9 @@ from packages.persistence.store import identity
 from services.career_profile.story_bank import _fact_eligible
 
 
-networking_outreach_drafts = Table(
-    "networking_outreach_drafts",
-    m.metadata,
-    Column("id", String(128), primary_key=True),
-    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
-    Column("job_id", ForeignKey("canonical_jobs.id", ondelete="CASCADE"), nullable=False),
-    Column("version", Integer, nullable=False),
-    Column("profile_version", String(64), nullable=False),
-    Column("job_fingerprint", String(64), nullable=False),
-    Column("request_id", String(128), nullable=False),
-    Column("payload_fingerprint", String(64), nullable=False),
-    Column("content", JSON, nullable=False),
-    Column("created_at", DateTime(timezone=True), nullable=False),
-    UniqueConstraint("profile_id", "job_id", "version",
-                     name="uq_networking_outreach_profile_job_version"),
-    UniqueConstraint("profile_id", "job_id", "request_id",
-                     name="uq_networking_outreach_profile_job_request"),
-    CheckConstraint("version > 0", name="ck_networking_outreach_version_positive"),
-)
+networking_outreach_drafts = m.networking_outreach_drafts
+
+
 class NetworkingOutreachRepositoryError(ValueError):
     """Stable repository refusal for stale authority or invalid retries."""
 
@@ -43,7 +27,7 @@ class NetworkingOutreachRepositoryError(ValueError):
         self.code = code
 
 
-SelectedJobAuthority = Callable[[Connection, str, str], Mapping]
+SelectedJobAuthority = Callable[[Connection, str, str], Mapping | None]
 
 
 def _reject(code: str, message: str):

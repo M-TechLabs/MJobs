@@ -55,16 +55,22 @@ function newRequestId(): string | null {
 export function NetworkingOutreachConnected({profileId, jobId, jobTitle, companyName, fetcher = fetch}: {
   profileId: string; jobId: string; jobTitle: string; companyName: string; fetcher?: Fetcher;
 }) {
-  const bindingRef = React.useRef({profileId, jobId});
-  bindingRef.current = {profileId, jobId};
+  const bindingRef = React.useRef({profileId, jobId, generation: 0});
+  if (bindingRef.current.profileId !== profileId || bindingRef.current.jobId !== jobId) {
+    bindingRef.current = {profileId, jobId, generation: bindingRef.current.generation + 1};
+  }
   const [state, setState] = React.useState<NetworkingOutreachState>({
     scope: '', profileVersion: '', jobFingerprint: '', facts: [], drafts: [], active: null, busy: true, error: '',
   });
   const createIntentRef = React.useRef<CreateIntent | null>(null);
-  const scope = `${profileId}\0${jobId}`;
-  const isCurrentBinding = () => bindingRef.current.profileId === profileId && bindingRef.current.jobId === jobId;
-  const setBoundState = (update: (previous: NetworkingOutreachState) => NetworkingOutreachState) => {
-    setState(previous => isCurrentBinding() ? update(previous) : previous);
+  const operationControllersRef = React.useRef(new Map<AbortController, number>());
+  const scopeGeneration = bindingRef.current.generation;
+  const scope = `${profileId}\0${jobId}\0${scopeGeneration}`;
+  const isCurrentBinding = React.useCallback((generation = scopeGeneration) => bindingRef.current.profileId === profileId
+    && bindingRef.current.jobId === jobId && bindingRef.current.generation === generation,
+  [jobId, profileId, scopeGeneration]);
+  const setBoundState = (generation: number, update: (previous: NetworkingOutreachState) => NetworkingOutreachState) => {
+    setState(previous => isCurrentBinding(generation) ? update(previous) : previous);
   };
   const facts = state.scope === scope ? state.facts : [];
   const drafts = state.scope === scope ? state.drafts : [];
@@ -74,7 +80,9 @@ export function NetworkingOutreachConnected({profileId, jobId, jobTitle, company
 
   React.useEffect(() => {
     const controller = new AbortController();
-    let current = true;
+    const generation = scopeGeneration;
+    operationControllersRef.current.set(controller, generation);
+    const isCurrent = () => isCurrentBinding(generation) && !controller.signal.aborted;
     const path = networkingDraftPath(profileId, jobId);
     void withRequestDeadline(async request => {
       const [profileResponse, historyResponse] = await Promise.all([
@@ -93,15 +101,30 @@ export function NetworkingOutreachConnected({profileId, jobId, jobTitle, company
       return {profileVersion: history.profile_version, jobFingerprint: history.job_fingerprint,
         facts: eligibleFacts(profile, profileId), drafts: rows};
     }, fetcher, {signal: controller.signal}).then(value => {
-      if (current) setState({scope, ...value, active: value.drafts.at(-1) || null, busy: false, error: ''});
+      if (isCurrent()) setState({scope, ...value, active: value.drafts.at(-1) || null, busy: false, error: ''});
     }).catch(failure => {
-      if (current) setState({scope, profileVersion: '', jobFingerprint: '', facts: [], drafts: [], active: null, busy: false, error: failure instanceof Error ? failure.message : 'Request failed.'});
+      if (isCurrent()) setState({scope, profileVersion: '', jobFingerprint: '', facts: [], drafts: [], active: null, busy: false, error: failure instanceof Error ? failure.message : 'Request failed.'});
+    }).finally(() => {
+      operationControllersRef.current.delete(controller);
     });
-    return () => { current = false; controller.abort(); };
-  }, [fetcher, jobId, profileId, scope]);
+    return () => { controller.abort(); operationControllersRef.current.delete(controller); };
+  }, [fetcher, isCurrentBinding, jobId, profileId, scope, scopeGeneration]);
+
+  React.useEffect(() => {
+    const generation = scopeGeneration;
+    return () => {
+      for (const [controller, ownedGeneration] of operationControllersRef.current) {
+        if (ownedGeneration === generation) {
+          controller.abort();
+          operationControllersRef.current.delete(controller);
+        }
+      }
+    };
+  }, [scopeGeneration]);
 
   async function create(factIds: string[]) {
-    if (!isCurrentBinding() || state.scope !== scope || !state.profileVersion || !state.jobFingerprint) return;
+    const generation = scopeGeneration;
+    if (!isCurrentBinding(generation) || state.scope !== scope || !state.profileVersion || !state.jobFingerprint) return;
     const normalizedFactIds = [...factIds];
     const priorIntent = createIntentRef.current;
     let intent = priorIntent;
@@ -111,7 +134,7 @@ export function NetworkingOutreachConnected({profileId, jobId, jobTitle, company
         || intent.factIds.some((id, index) => id !== normalizedFactIds[index])) {
       const requestId = newRequestId();
       if (!requestId) {
-        setBoundState(previous => ({...previous, scope, busy: false, error: 'Secure request identity is unavailable.'}));
+        setBoundState(generation, previous => ({...previous, scope, busy: false, error: 'Secure request identity is unavailable.'}));
         return;
       }
       intent = {requestId, scope, profileVersion: state.profileVersion,
@@ -120,7 +143,10 @@ export function NetworkingOutreachConnected({profileId, jobId, jobTitle, company
     }
     if (!intent) return;
     const requestIntent = intent;
-    setBoundState(previous => ({...previous, scope, busy: true, error: ''}));
+    const controller = new AbortController();
+    operationControllersRef.current.set(controller, generation);
+    const isCurrent = () => isCurrentBinding(generation) && !controller.signal.aborted;
+    setBoundState(generation, previous => ({...previous, scope, busy: true, error: ''}));
     try {
       await withRequestDeadline(async request => {
         const path = networkingDraftPath(profileId, jobId);
@@ -129,45 +155,52 @@ export function NetworkingOutreachConnected({profileId, jobId, jobTitle, company
           expected_profile_version: requestIntent.profileVersion,
           expected_job_fingerprint: requestIntent.jobFingerprint,
         })});
-        if (!isCurrentBinding()) return;
+        if (!isCurrent()) return;
         const created = await response.json();
-        if (!isCurrentBinding()) return;
+        if (!isCurrent()) return;
         if (!response.ok || !validDraft(created, profileId, jobId)) throw new Error('Networking draft creation failed.');
         const exact = await request(`${path}/${encodeURIComponent(created.draft_id)}`);
-        if (!isCurrentBinding()) return;
+        if (!isCurrent()) return;
         const saved = await exact.json();
-        if (!isCurrentBinding()) return;
+        if (!isCurrent()) return;
         if (!exact.ok || !validDraft(saved, profileId, jobId) || !sameDraftContent(saved, created)) throw new Error('Saved networking draft did not match its readback.');
         const historyResponse = await request(path);
-        if (!isCurrentBinding()) return;
+        if (!isCurrent()) return;
         const history = await historyResponse.json();
-        if (!isCurrentBinding()) return;
+        if (!isCurrent()) return;
         if (!historyResponse.ok || history.profile_id !== profileId || history.job_id !== jobId || !Array.isArray(history.drafts)
             || history.profile_version !== requestIntent.profileVersion
             || history.job_fingerprint !== requestIntent.jobFingerprint
             || !history.drafts.some((row: unknown) => validDraft(row, profileId, jobId) && row.draft_id === saved.draft_id)) throw new Error('Saved networking draft was missing from version history.');
         if (createIntentRef.current === requestIntent) createIntentRef.current = null;
-        setBoundState(previous => ({...previous, scope, profileVersion: history.profile_version,
+        setBoundState(generation, previous => ({...previous, scope, profileVersion: history.profile_version,
           jobFingerprint: history.job_fingerprint, drafts: history.drafts.filter((row: unknown) => validDraft(row, profileId, jobId)), active: saved, busy: false, error: ''}));
-      }, fetcher);
+      }, fetcher, {signal: controller.signal});
     } catch (failure) {
-      setBoundState(previous => ({...previous, scope, busy: false, error: failure instanceof Error ? failure.message : 'Request failed.'}));
+      if (isCurrent()) setBoundState(generation, previous => ({...previous, scope, busy: false, error: failure instanceof Error ? failure.message : 'Request failed.'}));
+    } finally {
+      operationControllersRef.current.delete(controller);
     }
   }
 
   async function open(draft: NetworkingOutreachDraft) {
-    if (!isCurrentBinding()) return;
+    const generation = scopeGeneration;
+    if (!isCurrentBinding(generation)) return;
+    const controller = new AbortController();
+    operationControllersRef.current.set(controller, generation);
+    const isCurrent = () => isCurrentBinding(generation) && !controller.signal.aborted;
     const path = `${networkingDraftPath(profileId, jobId)}/${encodeURIComponent(draft.draft_id)}`;
     try {
       await withRequestDeadline(async request => {
         const response = await request(path);
-        if (!isCurrentBinding()) return;
+        if (!isCurrent()) return;
         const saved = await response.json();
-        if (!isCurrentBinding()) return;
+        if (!isCurrent()) return;
         if (!response.ok || !validDraft(saved, profileId, jobId) || saved.draft_id !== draft.draft_id) throw new Error('Saved networking draft could not be read.');
-        setBoundState(previous => ({...previous, scope, active: saved, error: ''}));
-      }, fetcher);
-    } catch (failure) { setBoundState(previous => ({...previous, scope, error: failure instanceof Error ? failure.message : 'Readback failed.'})); }
+        setBoundState(generation, previous => ({...previous, scope, active: saved, error: ''}));
+      }, fetcher, {signal: controller.signal});
+    } catch (failure) { if (isCurrent()) setBoundState(generation, previous => ({...previous, scope, error: failure instanceof Error ? failure.message : 'Readback failed.'})); }
+    finally { operationControllersRef.current.delete(controller); }
   }
 
   return <>
