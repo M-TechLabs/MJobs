@@ -79,6 +79,28 @@ class CompanySourceBrowserTests(unittest.TestCase):
                     page.get_by_role('button', name='Sources', exact=True).click()
                     card = page.locator(f'[data-source-id="{source["id"]}"]')
                     expect(card).to_be_visible()
+                    required_fields = {
+                        'Company': 'Browser Fixture Employer',
+                        'Official Domain': 'Not verified',
+                        'Careers URL': 'https://fixture.example/careers',
+                        'ATS': 'rss / browser-fixture',
+                        'Source Type': 'RSS · AUTO_DISCOVERED',
+                        'Confidence': '65%',
+                        'Priority': 'NORMAL',
+                        'Status': 'COMPANY_SOURCE_REVIEW_REQUIRED',
+                        'Jobs Found': '2',
+                        'Relevant Jobs': '2',
+                        'Last Checked': 'Not yet',
+                        'Next Check': 'Not scheduled',
+                    }
+                    facts = card.locator('.company-source-facts > div')
+                    rendered_fields = {}
+                    for index in range(facts.count()):
+                        fact = facts.nth(index)
+                        rendered_fields[fact.locator('dt').inner_text()] = fact.locator('dd').inner_text()
+                    for label, expected_value in required_fields.items():
+                        self.assertEqual(rendered_fields.get(label), expected_value,
+                                         f'Mounted source field {label!r} must show its fixture-backed value')
                     expect(card).to_contain_text('Not verified')
                     expect(card).to_contain_text('Not scheduled')
                     capabilities = card.get_by_role('region', name='Source capabilities for Browser Fixture Employer')
