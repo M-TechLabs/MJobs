@@ -1,5 +1,6 @@
 """Read document evidence from its original immutable profile snapshot."""
 import hashlib
+import os
 import re
 from pathlib import Path
 
@@ -10,7 +11,20 @@ from services.documents.avoid_list import validate_content as validate_avoid_lis
 from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter
 from services.documents.errors import PreparationError
 from services.documents.quality_audit import audit_saved_resume
+from services.documents.private_storage import (
+    PrivateStorageError,
+    read_private_file_bytes,
+)
 from services.documents.validation import validate_assertions, validate_formats
+
+
+# API input permits 100 items of up to 2,000 question and 10,000 answer
+# characters each. Five MiB covers worst-case four-byte UTF-8 encoding plus
+# the fixed labels and separators without admitting unbounded legacy files.
+MAX_ANSWER_EXPORT_HISTORY_BYTES = 5 * 1024 * 1024
+ANSWER_EXPORT_STORAGE_REFUSAL = (
+    "Saved answer export could not be checked because private storage was not verified."
+)
 
 
 def validated_resume_preview(store, document, output_dir):
@@ -172,7 +186,20 @@ def application_documents(store, application_id, output_dir=None):
                     path = (application_root / relative).resolve() if isinstance(relative, str) else root
                     if not application_root.is_relative_to(root) or not path.is_relative_to(application_root):
                         raise PreparationError('DOCUMENT_CONTENT_MISMATCH', 'Document storage path is invalid')
-                    if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == row['sha256'].get('txt'):
+                    if row['kind'] == 'application-answer-export' and os.name == 'nt':
+                        try:
+                            snapshot = read_private_file_bytes(
+                                root / application_id / relative, expected_root=root,
+                                max_bytes=MAX_ANSWER_EXPORT_HISTORY_BYTES,
+                                expected_sha256=row['sha256'].get('txt'),
+                            )
+                            text = snapshot.decode('utf-8')
+                        except (PrivateStorageError, UnicodeDecodeError):
+                            row['avoid_list_error'] = ANSWER_EXPORT_STORAGE_REFUSAL
+                            text = None
+                        if text is not None:
+                            validate_avoid_list(text, current_preferences, 'application answer')
+                    elif path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == row['sha256'].get('txt'):
                         text = path.read_text(encoding='utf-8')
                         validate_avoid_list(text, current_preferences,
                                             'application answer' if row['kind'] == 'application-answer-export'
