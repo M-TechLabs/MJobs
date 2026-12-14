@@ -55,12 +55,13 @@ class ApplicationFormReviewFlowTests(unittest.TestCase):
         self.store.engine.dispose()
         self.temp.cleanup()
 
-    def _complete_review(self, request_id, field_name="review_field"):
+    def _complete_review(self, request_id, field_name="review_field", *, html=None, expected_url=None):
         path = f"/profiles/fixture/applications/{self.application_id}/form-reviews"
         queued = self.client.post(path, json={"request_id": request_id})
         self.assertEqual(queued.status_code, 202, queued.text)
         operation_id = queued.json()["operation_id"]
-        html = (f"<form><input id='{field_name}' name='{field_name}' type='text'></form>").encode()
+        if html is None:
+            html = (f"<form><input id='{field_name}' name='{field_name}' type='text'></form>").encode()
 
         class FakeResponse:
             headers = {"content-type": "text/html; charset=utf-8"}
@@ -73,7 +74,7 @@ class ApplicationFormReviewFlowTests(unittest.TestCase):
 
             def get(self, url):
                 self.check()
-                if url != self.website:
+                if url != self.website or (expected_url is not None and url != expected_url):
                     raise AssertionError("Worker requested a different URL")
                 response = FakeResponse()
                 response.url = url
@@ -95,6 +96,66 @@ class ApplicationFormReviewFlowTests(unittest.TestCase):
             result = execute_operation(operation_id)
         self.assertEqual(result["status"], "COMPLETED")
         return path
+
+    def test_icims_required_question_review_is_value_free_and_survives_reopen(self):
+        route_url = "https://careers-example.icims.com/jobs/6534/hr-it-project-manager/job"
+        application = self.store.application(self.application_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == application["route_id"],
+            ).values(provider="icims", tenant="example", requisition="6534", url=route_url))
+
+        self.store.save_profile({**PROFILE, "id": "other"})
+        request_id = "icims-durable-review"
+        path = self._complete_review(
+            request_id,
+            html=(
+                b"<form><label for='email'>Email address</label>"
+                b"<input id='email' name='email' type='email' required value='SYNTHETIC_ICIMS_VALUE'>"
+                b"</form>"
+            ),
+            expected_url=route_url,
+        )
+        expected = {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [{
+                "id": "email", "name": "email", "type": "email",
+                "required": True, "review_reason": "REQUIRED_FIELD_REVIEW",
+            }],
+        }
+
+        reopened = Store(self.database_url)
+        try:
+            with TestClient(create_app(
+                reopened, "http://127.0.0.1:1", self.root,
+                "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
+            )) as client:
+                response = client.get(f"{path}/{request_id}")
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["state"], "COMPLETED")
+                self.assertEqual(response.json()["analysis"], expected)
+                self.assertEqual(client.get(f"{path}/latest").json(), response.json())
+                self.assertNotIn("SYNTHETIC_ICIMS_VALUE", response.text)
+                self.assertNotIn("Email address", response.text)
+                foreign_path = f"/profiles/other/applications/{self.application_id}/form-reviews"
+                foreign = client.get(f"{foreign_path}/{request_id}")
+                self.assertEqual(foreign.status_code, 404)
+
+            with reopened.engine.connect() as connection:
+                receipt = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == self.application_id,
+                    m.audit.c.action == "APPLICATION_FORM_REVIEW",
+                )).scalar_one()
+                attempts = connection.execute(select(m.attempts.c.id).where(
+                    m.attempts.c.application_id == self.application_id,
+                )).all()
+            self.assertEqual(receipt["analysis"], expected)
+            self.assertNotIn("SYNTHETIC_ICIMS_VALUE", str(receipt))
+            self.assertEqual(attempts, [])
+            self.assertEqual(reopened.application(self.application_id)["state"], application["state"])
+        finally:
+            reopened.engine.dispose()
 
     def test_latest_hides_old_analysis_after_profile_version_changes_but_request_id_is_historical(self):
         request_id = "freshness-profile-version"

@@ -35,6 +35,7 @@ from services.discovery.sources.errors import SourceError
 from tests.integration.test_greenhouse import RAW as GREENHOUSE_RAW
 from tests.integration.test_spine import PROFILE
 from tests.unit.test_source_adapter_contract_sustain_223 import FIXTURES
+from tests.unit.test_lever_source import posting as LEVER_RAW
 
 
 def _fixture_store(tmp_path, name: str, *, mode: str = "FIXTURE") -> Store:
@@ -234,6 +235,94 @@ def test_discovery_prefers_official_ats_api_over_advertised_feeds_without_browse
         assert sources[0]["provider"] == "greenhouse"
         assert sources[0]["collection_strategy"] == "API"
         assert store.count("job_postings") == 1
+        assert client.requests == [f"{origin}/", f"{origin}/careers"]
+    finally:
+        store.engine.dispose()
+
+
+def test_discovery_prefers_authoritative_lever_api_over_advertised_feeds_without_browser(
+    tmp_path, monkeypatch
+):
+    """A verified Lever board API outranks same-origin JSON Feed and Atom links."""
+    _forbid_browser(monkeypatch)
+    store = _fixture_store(tmp_path, "discover-lever-api-precedence.db", mode="PERSONAL")
+    origin = "https://employer.example"
+    api_requests = []
+    try:
+        company_id = identity("company", "employer-example")
+        with store.engine.begin() as connection:
+            connection.execute(insert(m.companies).values(
+                id=company_id,
+                name="Employer Example",
+                domain="employer.example",
+            ))
+            connection.execute(insert(m.company_domains).values(
+                id=identity("company_domain", company_id, "employer.example"),
+                company_id=company_id,
+                domain="employer.example",
+                confidence=0.99,
+                verified=True,
+                verification_method="VERIFIED_EXISTING_DOMAIN",
+                first_seen_at="2026-12-12T00:00:00Z",
+                last_verified_at="2026-12-12T00:00:00Z",
+                evidence=["synthetic:verified-domain"],
+            ))
+        client = _OfflinePublicClient({
+            f"{origin}/": '<html><body><a href="/careers">Careers</a></body></html>',
+            f"{origin}/careers": (
+                "<html><head>"
+                '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+                '<link rel="alternate" type="application/atom+xml" href="/jobs.atom">'
+                "</head><body>"
+                '<a href="https://jobs.lever.co/example">Open jobs</a>'
+                "</body></html>"
+            ),
+        })
+
+        lever_job = LEVER_RAW(1801)
+
+        def _lever_api(request: httpx.Request) -> httpx.Response:
+            assert request.method == "GET"
+            assert request.url.scheme == "https"
+            assert request.url.host == "api.lever.co"
+            assert request.url.path == "/v0/postings/example"
+            api_requests.append(str(request.url))
+            return httpx.Response(200, json=[lever_job], request=request)
+
+        real_collect = collect_source
+
+        def _offline_collect(s, sid, pid, pv=None, *, check=None, transport=None, **kwargs):
+            return real_collect(
+                s,
+                sid,
+                pid,
+                pv,
+                check=check,
+                transport=transport or httpx.MockTransport(_lever_api),
+                **kwargs,
+            )
+
+        monkeypatch.setattr("services.discovery.sources.collect.collect_source", _offline_collect)
+        result = discover_company_source(
+            store,
+            {"company_name": "Employer Example", "company_website": f"{origin}/"},
+            client,
+            profile_id=PROFILE["id"],
+        )
+
+        assert result["provider"] == "lever"
+        assert result["tenant"] == "global:example"
+        assert result["endpoint"] == "https://api.lever.co/v0/postings/example"
+        sources = list_company_job_sources(store, result["company"]["company_id"])
+        assert len(sources) == 1
+        assert sources[0]["provider"] == "lever"
+        assert sources[0]["tenant"] == "global:example"
+        assert sources[0]["endpoint"] == result["endpoint"]
+        assert sources[0]["collection_strategy"] == "API"
+        assert store.count("job_postings") == 1
+        assert api_requests == [
+            "https://api.lever.co/v0/postings/example?mode=json&skip=0&limit=100"
+        ]
         assert client.requests == [f"{origin}/", f"{origin}/careers"]
     finally:
         store.engine.dispose()
