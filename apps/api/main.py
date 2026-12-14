@@ -411,7 +411,7 @@ class ApplicationInput(DiscoveryBaseInput):
     job_id: str = Field(min_length=64, max_length=64)
     route_mode: Literal["DEFAULT", "THIS_ROUTE", "EMPLOYER_SITE", "ALL_DISTINCT"] = "DEFAULT"
     route_id: str | None = Field(default=None, min_length=1, max_length=128)
-    tailor_resume: bool = Field(default=False, strict=True)
+    tailor_resume: bool = Field(default=True, strict=True)
     include_resume_contact: bool = Field(default=False, strict=True)
     cover_letter_length: Literal["VERY_SHORT", "CONCISE", "NORMAL", "DETAILED"] = "NORMAL"
     cover_letter_style: Literal["professional", "warm", "technical", "direct", "conversational", "formal"] = "professional"
@@ -1250,10 +1250,12 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     )
     app.router.routes.extend(runtime_router.routes)
 
-    def queued(kind, entity_id, params, *, connection=None, preparation_priority=None):
+    def queued(kind, entity_id, params, *, connection=None, preparation_priority=None,
+               reuse_saved_tailor_resume=False):
         try:
             operation_id = enqueue_operation(store, kind, entity_id, params, connection=connection,
-                                             preparation_priority=preparation_priority)
+                                             preparation_priority=preparation_priority,
+                                             reuse_saved_tailor_resume=reuse_saved_tailor_resume)
         except ValueError as error:
             if str(error) == "SAVED_SEARCH_DELETED":
                 raise HTTPException(409, "Saved search was deleted") from None
@@ -2788,7 +2790,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             **({'role_lens_id': value.role_lens_id,
                 'expected_role_lens_version': value.expected_role_lens_version}
                if value.role_lens_id is not None else {}),
-        }, connection=operation_connection, preparation_priority=priority)
+        }, connection=operation_connection, preparation_priority=priority,
+            reuse_saved_tailor_resume="tailor_resume" not in value.model_fields_set)
         return {**operation, "application_id": identity(value.job_id, value.profile_id),
                 "route_mode": route_plan["mode"], "route_ids": [route["id"] for route in selected_routes]}
 
@@ -3040,6 +3043,45 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         path = (app_root / relative).resolve() if isinstance(relative, str) else root
         if not app_root.is_relative_to(root) or not path.is_relative_to(app_root) or not path.is_file():
             raise HTTPException(409, "Document unavailable or path invalid; regenerate for review")
+        media = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "txt": "text/plain"}[format]
+        if document["kind"] == "application-answer-export" and format == "txt" and os.name == "nt":
+            from services.documents.history import MAX_ANSWER_EXPORT_HISTORY_BYTES
+            from services.documents.private_storage import (
+                PrivateStorageError,
+                read_private_file_bytes,
+            )
+            try:
+                snapshot = read_private_file_bytes(
+                    root / document["application_id"] / relative,
+                    expected_root=root,
+                    max_bytes=MAX_ANSWER_EXPORT_HISTORY_BYTES,
+                    expected_sha256=document["sha256"].get("txt"),
+                )
+            except PrivateStorageError:
+                raise HTTPException(
+                    409, "Document unavailable or path invalid; regenerate for review"
+                ) from None
+            try:
+                text = snapshot.decode("utf-8")
+            except UnicodeDecodeError:
+                raise HTTPException(
+                    409, "Document integrity check failed; regenerate for review"
+                ) from None
+            from services.documents.avoid_list import validate_content as validate_avoid_list
+            application = store.application(document["application_id"])
+            current_profile = store.profile(application["profile_id"])
+            try:
+                validate_avoid_list(text, current_profile.get("preferences"), "application answer")
+            except ValueError as error:
+                if getattr(error, "code", None) == "AVOID_LIST_BLOCKED":
+                    raise HTTPException(409, {"code": error.code, "message": str(error)}) from error
+                raise
+            filename = f"{document['kind']}-v{document['version']}.{format}"
+            header_response = FileResponse(path, media_type=media, filename=filename)
+            return Response(
+                content=snapshot, media_type=media,
+                headers={"Content-Disposition": header_response.headers["content-disposition"]},
+            )
         if hashlib.sha256(path.read_bytes()).hexdigest() != document["sha256"].get(format):
             raise HTTPException(409, "Document integrity check failed; regenerate for review")
         from services.documents.avoid_list import validate_content as validate_avoid_list
@@ -3058,7 +3100,6 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 if getattr(error, 'code', None) == 'AVOID_LIST_BLOCKED':
                     raise HTTPException(409, {"code": error.code, "message": str(error)}) from error
                 raise
-        media = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "txt": "text/plain"}[format]
         return FileResponse(path, media_type=media, filename=f"{document['kind']}-v{document['version']}.{format}")
 
     @app.get("/profiles/{profile_id}/documents/{document_id}/{format}")

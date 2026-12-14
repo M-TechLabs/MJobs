@@ -8,11 +8,12 @@ WORKDAY_ADAPTER = ProviderDetectionAdapter(
     url_patterns=(
         ("URL_STRUCTURE", r"/wday/cxs/|/hcmui/candidateexperience|/job/[^/]+/[^/]+_r\d+"),
     ),
-    html_signature_tokens=frozenset(),
+    html_signature_tokens=frozenset({"workday-candidate-experience", "myworkday-job-board"}),
     configuration_aliases=frozenset({"workday", "myworkdayjobs"}),
     detection_evidence=frozenset({
         "HOSTNAME", "REDIRECT_HOSTNAME", "URL_STRUCTURE", "SCRIPT_URL",
         "FORM_ACTION", "EMBEDDED_CONFIGURATION", "STRUCTURED_METADATA",
+        "HTML_SIGNATURE", "NETWORK_ENDPOINT",
     }),
     application_capabilities=frozenset(),
 )

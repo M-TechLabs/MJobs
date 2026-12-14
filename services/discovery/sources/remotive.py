@@ -1,18 +1,13 @@
 """Documented public GET adapter for Remotive. No credentials or application submission."""
 from html import unescape
-import json
-import math
 import re
 import threading
-import time
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
-import httpx
 
 from services.discovery.sources.errors import SourceError
-from services.discovery.sources.retry_after import retry_after_seconds
-from services.discovery.sources.http_transport import SourceTransport
+from services.discovery.sources.http_client import SourceHttpClient
 from services.discovery.sources.structured_text import structured_text
 
 from services.discovery.sources.contract import (
@@ -96,11 +91,14 @@ class Remotive:
         self.request_timeout = request_timeout
         self.rate_limit = rate_limit
         self.concurrency = concurrency
-        self._last_request = None
-        self._rate_limit_lock = threading.Lock()
         self._status_lock = threading.Lock()
         self._request_failed = False
         self.status = "NOT_CHECKED"
+        self._http = SourceHttpClient(
+            transport=self.transport, check=self.check,
+            request_timeout=self.request_timeout, rate_limit=self.rate_limit,
+            watcher_name="mjobs-remotive-cancellation", log_label="remotive",
+        )
 
     def capabilities(self):
         return SourceCapabilities(CollectionStrategy.PUBLIC_JSON, frozenset({
@@ -118,174 +116,31 @@ class Remotive:
             self.status = "NOT_CHECKED"
             self._request_failed = False
 
-    def _wait_for_rate_limit(self):
-        interval = 60.0 / self.rate_limit
-        with self._rate_limit_lock:
-            now_mono = time.monotonic()
-            scheduled = now_mono if self._last_request is None else max(now_mono, self._last_request + interval)
-            self._last_request = scheduled
-        wait = scheduled - time.monotonic()
-        while wait > 0:
-            self.check()
-            time.sleep(min(wait, CANCELLATION_POLL_INTERVAL))
-            wait = scheduled - time.monotonic()
-        self.check()
-
     def _request(self, params=None):
         self.check()
-        if self.transport is None:
-            self._wait_for_rate_limit()
-
-        remaining_budget = getattr(self.check, "remaining_seconds", None)
-        request_timeout = float(self.request_timeout)
-        if callable(remaining_budget):
-            request_timeout = min(request_timeout, remaining_budget())
-
-        with httpx.Client(transport=self.transport if self.transport is not None else SourceTransport(self.check), timeout=request_timeout,
-                          follow_redirects=False, trust_env=False,
-                          headers={"User-Agent": "MJobs-Discovery/1.0", "Accept": "application/json"}) as client:
-            stop_watcher = threading.Event()
-            cancellation_errors = []
-            active_response = []
-
-            def interrupt_request():
-                # Close the transport first so a blocked body read is woken
-                # before response cleanup can wait on that same stream.
-                try:
-                    client.close()
-                except Exception:
-                    pass
-                if active_response:
-                    try:
-                        active_response[0].close()
-                    except Exception:
-                        pass
-
-            def watch_cancellation():
-                while not stop_watcher.wait(CANCELLATION_POLL_INTERVAL):
-                    try:
-                        self.check()
-                    except BaseException as error:
-                        cancellation_errors.append(error)
-                        interrupt_request()
-                        return
-
-            watcher = threading.Thread(target=watch_cancellation,
-                                       name="mjobs-remotive-cancellation", daemon=True)
-            watcher.start()
-            try:
-                try:
-                    with client.stream("GET", API_URL, params=params) as response:
-                        active_response.append(response)
-                        if response.is_redirect:
-                            with self._status_lock:
-                                self.status = "SOURCE_REDIRECT_BLOCKED"
-                                self._request_failed = True
-                            raise SourceError("SOURCE_REDIRECT_BLOCKED")
-
-                        if response.status_code == 429:
-                            retry_after = retry_after_seconds(response.headers.get("retry-after"))
-                            with self._status_lock:
-                                self.status = "SOURCE_RATE_LIMITED"
-                                self._request_failed = True
-                            raise SourceError("SOURCE_RATE_LIMITED", retry_seconds=retry_after)
-
-                        if response.status_code >= 500:
-                            with self._status_lock:
-                                self.status = "SOURCE_SERVER_ERROR"
-                                self._request_failed = True
-                            raise SourceError("SOURCE_SERVER_ERROR", retry_seconds=retry_after_seconds(
-                                response.headers.get("retry-after"), default=300, minimum=300))
-
-                        if response.status_code != 200:
-                            with self._status_lock:
-                                self.status = "SOURCE_UNAVAILABLE"
-                                self._request_failed = True
-                            raise SourceError("SOURCE_UNAVAILABLE", retry_seconds=300)
-
-                        content = bytearray()
-                        body_budget = max(5, min(120, self.request_timeout * 2))
-                        if callable(remaining_budget):
-                            body_budget = min(body_budget, remaining_budget())
-                        deadline = time.monotonic() + body_budget
-
-                        def enforce_body_deadline():
-                            if time.monotonic() >= deadline:
-                                with self._status_lock:
-                                    self.status = "SOURCE_TIME_LIMIT"
-                                    self._request_failed = True
-                                try:
-                                    response.close()
-                                except Exception:
-                                    pass
-                                raise SourceError("SOURCE_TIME_LIMIT")
-
-                        # Do not let HTTPX aggregate a 64 KiB body chunk before
-                        # observing cancellation/deadline checks. Slow-drip
-                        # responses may otherwise postpone the worker check for
-                        # many seconds while yielding individually small parts.
-                        for chunk in response.iter_bytes(chunk_size=None):
-                            enforce_body_deadline()
-                            self.check()
-                            enforce_body_deadline()
-                            content.extend(chunk)
-                            if len(content) > 5_000_000:
-                                with self._status_lock:
-                                    self.status = "SOURCE_PAYLOAD_LIMIT"
-                                    self._request_failed = True
-                                raise SourceError("SOURCE_PAYLOAD_LIMIT")
-                        enforce_body_deadline()
-                        self.check()
-                        if cancellation_errors:
-                            raise cancellation_errors[0]
-                        try:
-                            payload = json.loads(content)
-                        except Exception as exc:
-                            with self._status_lock:
-                                self.status = "SOURCE_PAYLOAD_INVALID"
-                                self._request_failed = True
-                            raise SourceError("SOURCE_PAYLOAD_INVALID") from exc
-                except httpx.TimeoutException as exc:
-                    if cancellation_errors:
-                        raise cancellation_errors[0]
-                    with self._status_lock:
-                        self.status = "SOURCE_TIMEOUT"
-                        self._request_failed = True
-                    raise SourceError("SOURCE_TIMEOUT", retry_seconds=120) from exc
-                except httpx.HTTPError as exc:
-                    if cancellation_errors:
-                        raise cancellation_errors[0]
-                    with self._status_lock:
-                        self.status = "SOURCE_NETWORK_ERROR"
-                        self._request_failed = True
-                    raise SourceError("SOURCE_NETWORK_ERROR", retry_seconds=120) from exc
-            except BaseException:
-                if cancellation_errors:
-                    raise cancellation_errors[0]
-                raise
-            finally:
-                stop_watcher.set()
-                if watcher.is_alive():
-                    # Closing an HTTPX response/client may contend with the
-                    # active body read. Do not let that cleanup extend the
-                    # worker operation deadline by a full second.
-                    watcher.join(timeout=CANCELLATION_POLL_INTERVAL)
-
-            if cancellation_errors:
-                raise cancellation_errors[0]
-            self.check()
-
-            if not isinstance(payload, dict) or "jobs" not in payload or not isinstance(payload["jobs"], list):
-                with self._status_lock:
-                    self.status = "SOURCE_PAYLOAD_INVALID"
-                    self._request_failed = True
-                raise SourceError("SOURCE_PAYLOAD_INVALID")
-
+        try:
+            payload = self._http.get_json(
+                API_URL, params=params,
+                poll_interval=CANCELLATION_POLL_INTERVAL,
+            )
+        except SourceError as failure:
             with self._status_lock:
-                if not self._request_failed:
-                    self.status = "HEALTHY"
+                self.status = failure.code
+                self._request_failed = True
+            raise
 
-            return payload
+        if (not isinstance(payload, dict) or "jobs" not in payload
+                or not isinstance(payload["jobs"], list)):
+            with self._status_lock:
+                self.status = "SOURCE_PAYLOAD_INVALID"
+                self._request_failed = True
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+
+        with self._status_lock:
+            if not self._request_failed:
+                self.status = "HEALTHY"
+
+        return payload
 
     def search(self, category=None, search_term=None, limit=None):
         self._reset_request_status()

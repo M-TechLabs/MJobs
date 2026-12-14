@@ -568,7 +568,8 @@ def _project_discovered_origins_batch(connection, event_contexts, profile_id):
     pairs = list(pair_context_counts)
     pair_terms = [and_(m.audit.c.entity_id == request_id,
         m.audit.c.payload["operation_id"].as_string() == operation_id,
-        m.audit.c.payload["authorization"].as_string() == AGGREGATOR_BOOTSTRAP_PENDING,
+        m.audit.c.payload["authorization"].as_string().in_(
+            (AGGREGATOR_BOOTSTRAP_PENDING, "USER_CONFIRMED_DOMAIN")),
         cast(m.audit.c.payload["new_revision"].as_string(), String) == str(revision))
         for request_id, operation_id, revision in pairs]
     authorized = connection.execute(select(m.audit).where(
@@ -584,7 +585,7 @@ def _project_discovered_origins_batch(connection, event_contexts, profile_id):
     # endpoint into an unbounded audit scan. Any overflow is ambiguous evidence.
     if len(authorized) > len(pairs) or len(verified) > len(pairs):
         return {}
-    authorized_by_pair, verified_by_pair = {}, {}
+    authorized_by_pair, verified_by_pair, authorization_by_pair = {}, {}, {}
     # SQL JSON scalar accessors differ across dialects (some extractors coerce
     # JSON values to text). Revalidate the exact persisted JSON types in Python
     # before using any receipt field as a dictionary key or candidate ID.
@@ -594,14 +595,20 @@ def _project_discovered_origins_batch(connection, event_contexts, profile_id):
     for row in authorized:
         payload = row["payload"] if isinstance(row["payload"], dict) else {}
         operation_id, revision = payload.get("operation_id"), payload.get("new_revision")
+        authorization = payload.get("authorization")
         if (not isinstance(row["entity_id"], str) or not isinstance(operation_id, str)
                 or type(revision) is not int
-                or payload.get("authorization") != AGGREGATOR_BOOTSTRAP_PENDING):
+                or authorization not in (AGGREGATOR_BOOTSTRAP_PENDING, "USER_CONFIRMED_DOMAIN")):
             return {}
         pair = (row["entity_id"], operation_id, revision)
         if pair not in pair_context_counts:
             return {}
         authorized_by_pair[pair] = authorized_by_pair.get(pair, 0) + 1
+        if pair in authorization_by_pair and authorization_by_pair[pair] != authorization:
+            # Mixed authorizations for one exact request/operation/revision are
+            # ambiguous and must never be turned into a positive attribution.
+            return {}
+        authorization_by_pair[pair] = authorization
     for row in verified:
         payload = row["payload"] if isinstance(row["payload"], dict) else {}
         revision, candidate_id = payload.get("revision"), payload.get("candidate_id")
@@ -631,13 +638,32 @@ def _project_discovered_origins_batch(connection, event_contexts, profile_id):
             operation_id = next(iter(matching_operations))
             pair = (row["entity_id"], operation_id, revision)
             if (pair_context_counts.get(pair) == 1 and authorized_by_pair.get(pair) == 1
+                    and authorization_by_pair.get(pair) == AGGREGATOR_BOOTSTRAP_PENDING
                     and pair not in verified_candidates):
                 verified_candidates[pair] = payload
+    # A reviewed enrollment keeps the exact triggering request/operation in its
+    # source audit. It has no aggregator verifier receipt, so accept it only
+    # when the whole request/operation/revision pair is unique and carries the
+    # matching reviewed authorization and no stray verifier row.
+    reviewed_candidates = {}
+    for pair, authorization in authorization_by_pair.items():
+        if authorization != "USER_CONFIRMED_DOMAIN":
+            continue
+        request_id, operation_id, revision = pair
+        request = requests.get(request_id)
+        if (request is None or request.get("authorization") != "USER_CONFIRMED_DOMAIN"
+                or pair_context_counts.get(pair) != 1 or authorized_by_pair.get(pair) != 1
+                or verified_by_pair.get((request_id, None, revision)) is not None):
+            continue
+        candidate_id = request.get("candidate_id")
+        if isinstance(candidate_id, str) and candidate_id:
+            reviewed_candidates[pair] = candidate_id
     candidate_ids = set()
     for pair, payload in verified_candidates.items():
         candidate_id = payload.get("candidate_id") if isinstance(payload, dict) else None
         if isinstance(candidate_id, str) and candidate_id:
             candidate_ids.add(candidate_id)
+    candidate_ids.update(reviewed_candidates.values())
     if not candidate_ids:
         return {}
 
@@ -660,6 +686,7 @@ def _project_discovered_origins_batch(connection, event_contexts, profile_id):
     # Validate lineage and hashes per candidate. Malformed historical JSON is
     # treated as unknown rather than escaping into the API error boundary.
     valid_candidate_payloads = {}
+    candidate_id_by_pair = {}
     for pair in verified_candidates:
         receipt = verified_candidates.get(pair)
         if not isinstance(receipt, dict):
@@ -710,13 +737,57 @@ def _project_discovered_origins_batch(connection, event_contexts, profile_id):
         if not hashes_match:
             continue
         valid_candidate_payloads[pair] = {"origin_label": label, "job_id": requisition}
+        candidate_id_by_pair[pair] = candidate_id
+
+    # Reviewed enrollments have no verifier receipt to hash. Their exact
+    # request/operation/revision binding is the proof; the candidate must still
+    # belong to the triggering source and expose the same allowlisted public
+    # identity. Anything absent or malformed stays unknown.
+    for pair, candidate_id in reviewed_candidates.items():
+        request = requests.get(pair[0])
+        candidate = candidates.get(candidate_id)
+        if request is None or candidate is None:
+            continue
+        if candidate["posting_company_id"] != request["company_id"]:
+            continue
+        if candidate["company_source_id"] != request["company_source_id"]:
+            continue
+        source = sources.get(candidate["company_source_id"])
+        if source is None or source["company_id"] != candidate["posting_company_id"]:
+            continue
+        persisted_normalized = candidate["normalized"]
+        if not isinstance(persisted_normalized, dict):
+            continue
+        normalized = dict(persisted_normalized, application_url=candidate["application_url"])
+        attributes = normalized.get("attributes")
+        if not isinstance(attributes, dict):
+            continue
+        provider, tenant = attributes.get("provider"), attributes.get("tenant")
+        if not isinstance(provider, str) or not isinstance(tenant, str):
+            continue
+        label = _DISCOVERED_FROM_LABELS.get(provider)
+        requisition, native_id = normalized.get("requisition"), attributes.get("native_job_id")
+        source_id, source_endpoint = attributes.get("source_id"), attributes.get("source_endpoint")
+        if (label is None or source["provider"] != provider or source["tenant"] != tenant
+                or tenant != "default" or not isinstance(source_id, str) or not source_id
+                or not isinstance(source_endpoint, str) or not source_endpoint
+                or not isinstance(requisition, str) or not _PUBLIC_JOB_ID.fullmatch(requisition)
+                or type(native_id) not in (str, int) or str(native_id) != requisition
+                or candidate["posting_source"] != candidate["source_url"]):
+            continue
+        raw = snapshots.get(candidate["posting_snapshot_id"])
+        if raw is None:
+            continue
+        try:
+            canonical_digest(normalized)
+            canonical_digest(raw)
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            continue
+        valid_candidate_payloads[pair] = {"origin_label": label, "job_id": requisition}
+        candidate_id_by_pair[pair] = candidate_id
 
     collector_ids = set()
-    for pair in valid_candidate_payloads:
-        receipt = verified_candidates.get(pair)
-        candidate_id = receipt.get("candidate_id") if isinstance(receipt, dict) else None
-        if not isinstance(candidate_id, str) or not candidate_id:
-            continue
+    for pair, candidate_id in candidate_id_by_pair.items():
         candidate = candidates.get(candidate_id)
         normalized = candidate.get("normalized") if candidate is not None else None
         attributes = normalized.get("attributes") if isinstance(normalized, dict) else None
@@ -732,8 +803,7 @@ def _project_discovered_origins_batch(connection, event_contexts, profile_id):
         result = valid_candidate_payloads.get(pair)
         if result is None:
             continue
-        receipt = verified_candidates.get(pair)
-        candidate_id = receipt.get("candidate_id") if isinstance(receipt, dict) else None
+        candidate_id = candidate_id_by_pair.get(pair)
         if not isinstance(candidate_id, str) or not candidate_id:
             continue
         candidate = candidates.get(candidate_id)
