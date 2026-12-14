@@ -386,7 +386,7 @@
       "priority": "P3",
       "area": "career_profile_documents",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REF-044",
@@ -2626,7 +2626,7 @@
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-204",
@@ -3446,8 +3446,8 @@
     }
   ],
   "summary": {
-    "PASS": 300,
-    "NOT_RUN": 59,
+    "PASS": 302,
+    "NOT_RUN": 57,
     "PARTIAL": 66
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."

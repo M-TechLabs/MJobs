@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T10:52:20Z",
+  "timestamp": "2026-12-14T12:29:56Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -2717,9 +2717,11 @@
     },
     {
       "requirement_id": "MJ-REQ-203",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-req-203-first-party-freshness.json"
+      ],
+      "note": "The earliest observed time overall, earliest first-party time, and per-source earliest times survive synthetic ingestion and SQLite reopen and are returned by the normal Jobs API. Capture-time authority, legacy unknown values and UTC ordering are covered. The additional Source Attribution display has separate scope.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
