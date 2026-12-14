@@ -335,6 +335,35 @@ with patch.object(answers.os, "fsync", side_effect=crash):
             self.assertEqual(owned.status_code, 200, owned.text)
             self.assertEqual(owned.content, CONTENT)
             self.assertEqual(owned.headers.get("cache-control"), "no-store")
+            self.assertEqual(owned.headers.get("content-type"), "text/plain; charset=utf-8")
+            self.assertEqual(owned.headers.get("content-disposition"),
+                             'attachment; filename="application-answer-export-v1.txt"')
+            ranged = client.get(download, headers={"Range": "bytes=0-0"})
+            self.assertEqual(ranged.status_code, 200)
+            self.assertEqual(ranged.content, CONTENT)
+            self.assertEqual(ranged.headers.get("content-length"), str(len(CONTENT)))
+            self.assertIsNone(ranged.headers.get("accept-ranges"))
             denied = client.get(download.replace("/profiles/fixture/", "/profiles/other/"))
             self.assertEqual(denied.status_code, 404)
             self.assertNotIn(ANSWER, denied.text)
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACL admission required")
+    def test_windows_answer_download_refuses_before_path_read_and_redacts_details(self):
+        from services.documents.private_storage import PrivateStorageError
+
+        exported = self.export()
+        self.assertEqual(exported.status_code, 201, exported.text)
+        document = self.rows()[0]
+        endpoint = f"/profiles/fixture/documents/{document['id']}/txt"
+        with patch("services.documents.private_storage.read_private_file_bytes",
+                   side_effect=PrivateStorageError("SYNTHETIC_PRIVATE_ACL_PATH")) as reader:
+            with patch.object(Path, "read_bytes",
+                              side_effect=AssertionError("path read bypassed")):
+                response = self.client.get(endpoint)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"],
+                         "Document unavailable or path invalid; regenerate for review")
+        self.assertNotIn(ANSWER, response.text)
+        self.assertNotIn(str(self.root), response.text)
+        self.assertNotIn("SYNTHETIC_PRIVATE_ACL_PATH", response.text)
+        reader.assert_called_once()

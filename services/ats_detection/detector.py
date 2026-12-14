@@ -55,6 +55,13 @@ class ATSDetectionResult:
     evidence: tuple[str, ...]
     candidates: tuple[ATSDetectionCandidate, ...]
     application_supported: bool = False
+    tenant: str | None = None
+    authoritative_enrollment: bool = False
+
+    @property
+    def support_status(self) -> str:
+        """Detection is never application support; report that explicitly."""
+        return "SUPPORTED" if self.application_supported else "UNSUPPORTED"
 
 
 _SIGNATURES = (
@@ -111,7 +118,10 @@ _WEIGHTS = {
     "FORM_ACTION": 0.88, "PUBLIC_API": 0.88, "URL_STRUCTURE": 0.60,
     "EMBEDDED_CONFIGURATION": 0.82, "HTML_SIGNATURE": 0.78,
     "STRUCTURED_METADATA": 0.75, "BOARD_LINK": 0.88,
+    "NETWORK_ENDPOINT": 0.86,
 }
+# Public, stable names for the evidence labels a detection can report.
+DETECTION_SIGNALS = frozenset(_WEIGHTS)
 # URL paths are supporting evidence only. Common `/jobs/<id>` and
 # `/recruiting/` routes must not identify an ATS without another signal.
 _MIN_CONFIDENCE = 0.72
@@ -121,12 +131,33 @@ _METADATA_KEYS = {"ats", "atsprovider", "provider", "boardprovider", "recruiting
 # Stable, provider-specific DOM hooks. Match complete id/class tokens rather
 # than prose or substrings, which are easy for unrelated pages to contain.
 _HTML_SIGNATURE_TOKENS = {
-    GREENHOUSE_ADAPTER.provider_id: set(GREENHOUSE_ADAPTER.html_signature_tokens),
-    LEVER_ADAPTER.provider_id: set(LEVER_ADAPTER.html_signature_tokens),
-    ASHBY_ADAPTER.provider_id: set(ASHBY_ADAPTER.html_signature_tokens),
-    SMARTRECRUITERS_ADAPTER.provider_id: set(SMARTRECRUITERS_ADAPTER.html_signature_tokens),
-    WORKABLE_ADAPTER.provider_id: set(WORKABLE_ADAPTER.html_signature_tokens),
+    GREENHOUSE_ADAPTER.provider_id: frozenset(GREENHOUSE_ADAPTER.html_signature_tokens),
+    LEVER_ADAPTER.provider_id: frozenset(LEVER_ADAPTER.html_signature_tokens),
+    ASHBY_ADAPTER.provider_id: frozenset(ASHBY_ADAPTER.html_signature_tokens),
+    SMARTRECRUITERS_ADAPTER.provider_id: frozenset(SMARTRECRUITERS_ADAPTER.html_signature_tokens),
+    WORKABLE_ADAPTER.provider_id: frozenset(WORKABLE_ADAPTER.html_signature_tokens),
+    WORKDAY_ADAPTER.provider_id: frozenset(WORKDAY_ADAPTER.html_signature_tokens),
+    JOBVITE_ADAPTER.provider_id: frozenset(JOBVITE_ADAPTER.html_signature_tokens),
+    BAMBOOHR_ADAPTER.provider_id: frozenset(BAMBOOHR_ADAPTER.html_signature_tokens),
+    RECRUITEE_ADAPTER.provider_id: frozenset(RECRUITEE_ADAPTER.html_signature_tokens),
+    TEAMTAILOR_ADAPTER.provider_id: frozenset(TEAMTAILOR_ADAPTER.html_signature_tokens),
+    BREEZY_ADAPTER.provider_id: frozenset(BREEZY_ADAPTER.html_signature_tokens),
+    ICIMS_ADAPTER.provider_id: frozenset(ICIMS_ADAPTER.html_signature_tokens),
+    ORACLE_TALEO_ADAPTER.provider_id: frozenset(ORACLE_TALEO_ADAPTER.html_signature_tokens),
+    SUCCESSFACTORS_ADAPTER.provider_id: frozenset(SUCCESSFACTORS_ADAPTER.html_signature_tokens),
+    DAYFORCE_ADAPTER.provider_id: frozenset(DAYFORCE_ADAPTER.html_signature_tokens),
+    ADP_RECRUITING_ADAPTER.provider_id: frozenset(ADP_RECRUITING_ADAPTER.html_signature_tokens),
+    JAZZHR_ADAPTER.provider_id: frozenset(JAZZHR_ADAPTER.html_signature_tokens),
+    APPLICANTPRO_ADAPTER.provider_id: frozenset(APPLICANTPRO_ADAPTER.html_signature_tokens),
+    UKG_ADAPTER.provider_id: frozenset(UKG_ADAPTER.html_signature_tokens),
+    PAYCOM_ADAPTER.provider_id: frozenset(PAYCOM_ADAPTER.html_signature_tokens),
+    PAYLOCITY_ADAPTER.provider_id: frozenset(PAYLOCITY_ADAPTER.html_signature_tokens),
+    NEOGOV_ADAPTER.provider_id: frozenset(NEOGOV_ADAPTER.html_signature_tokens),
 }
+_NETWORK_ENDPOINT_RELS = frozenset({
+    "preconnect", "dns-prefetch", "preload", "modulepreload", "prefetch",
+})
+_NETWORK_ENDPOINT_EMBEDS = (("iframe", "src"), ("object", "data"), ("embed", "src"))
 
 
 def _host(url: str) -> str:
@@ -206,6 +237,57 @@ def _html_signature_providers(soup: BeautifulSoup) -> set[str]:
             if tokens.intersection(signatures)}
 
 
+def _network_endpoint_providers(soup: BeautifulSoup, visible_host: str) -> set[str]:
+    """Project already-captured endpoint evidence onto declared provider hosts.
+
+    The only accepted endpoints are the ones the captured page itself declares
+    it will contact through resource hints and embedded frames. Endpoints are
+    never fetched here, and an endpoint must resolve to a declared provider
+    host that differs from the visible page host, so a same-origin path cannot
+    impersonate a vendor. Callers cannot inject arbitrary observations: there
+    is no trusted already-captured request producer yet, so this stays an
+    advisory projection of captured markup.
+    """
+    providers: set[str] = set()
+
+    def consider(value: object) -> None:
+        host = _host(str(value or ""))
+        if not host or host == visible_host:
+            return
+        providers.update(_vendor_for_host(host))
+
+    for link in soup.find_all("link", href=True):
+        rel = link.get("rel") or ()
+        if isinstance(rel, str):
+            rel = rel.split()
+        if {str(item).casefold() for item in rel}.intersection(_NETWORK_ENDPOINT_RELS):
+            consider(link.get("href"))
+    for tag_name, attribute in _NETWORK_ENDPOINT_EMBEDS:
+        for tag in soup.find_all(tag_name, attrs={attribute: True}):
+            consider(tag.get(attribute))
+
+    return providers
+
+
+def _exact_tenants(visible_url: str, html: str) -> dict[str, str]:
+    """Return native board tenants only when the captured markup proves exactly one.
+
+    This mirrors the enrollment boundary's derivation from exact public board
+    URLs. It does not read names, prose or script text, and malformed or
+    conflicting markup yields no tenant so enrollment stays review-gated.
+    """
+    tenants: dict[str, str] = {}
+    for provider, parser in (("greenhouse", greenhouse_board_tenants),
+                             ("lever", lever_board_tenants)):
+        try:
+            found = parser(visible_url, html)
+        except ValueError:
+            continue
+        if len(found) == 1:
+            tenants[provider] = next(iter(found))
+    return tenants
+
+
 def detect_ats(visible_careers_url: str, html: str = "", *,
                redirect_chain=()) -> ATSDetectionResult:
     """Identify a platform from corroborating URL/page evidence, without fetching."""
@@ -239,6 +321,9 @@ def detect_ats(visible_careers_url: str, html: str = "", *,
     soup = BeautifulSoup(str(html or "")[:2_000_000], "html.parser")
     for provider in _html_signature_providers(soup):
         add(provider, "HTML_SIGNATURE")
+    for provider in _network_endpoint_providers(soup, current_host):
+        add(provider, "NETWORK_ENDPOINT")
+    exact_tenants = _exact_tenants(current_url, html)
 
     for provider, parser in (('greenhouse', greenhouse_board_tenants), ('lever', lever_board_tenants)):
         try:
@@ -319,5 +404,8 @@ def detect_ats(visible_careers_url: str, html: str = "", *,
         return ATSDetectionResult("AMBIGUOUS", None, candidates[0].confidence,
                                   current_url, (), candidates)
     best = candidates[0]
+    tenant = exact_tenants.get(best.provider)
     return ATSDetectionResult("MATCH", best.provider, best.confidence, current_url,
-                              best.evidence, candidates)
+                              best.evidence, candidates,
+                              tenant=tenant,
+                              authoritative_enrollment=tenant is not None)

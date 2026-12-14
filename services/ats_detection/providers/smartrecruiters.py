@@ -19,6 +19,7 @@ SMARTRECRUITERS_ADAPTER = ProviderDetectionAdapter(
         "HTML_SIGNATURE",
         "EMBEDDED_CONFIGURATION",
         "STRUCTURED_METADATA",
+        "NETWORK_ENDPOINT",
     }),
     application_capabilities=frozenset(),
 )
