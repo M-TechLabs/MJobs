@@ -19,6 +19,10 @@ from packages.persistence import resume_workspace as workspace
 from packages.persistence.recovery_history import (
     MAX_HISTORY_ROWS, insert_recovery_history, _safe_payload as _safe_recovery_payload,
 )
+from services.documents.private_storage import (
+    PrivateStorageError, create_private_directory, require_private_directory,
+    require_private_file_descriptor, require_private_file_path,
+)
 from services.documents.uploads import validate_resume
 
 
@@ -391,7 +395,8 @@ def _uploads_directory(output_dir: str | Path) -> Path:
         if not root.is_dir():
             raise OSError
         uploads = root / "uploads"
-        uploads.mkdir(mode=0o700, exist_ok=True)
+        create_private_directory(uploads)
+        require_private_directory(uploads)
         if uploads.is_symlink() or uploads.resolve().parent != root:
             raise OSError
         return uploads
@@ -409,21 +414,23 @@ def _stage_files(uploads: list[dict], documents: list[dict], output_dir: str | P
             with tempfile.NamedTemporaryFile(dir=directory, prefix=".restore-", delete=False) as handle:
                 staged_path = Path(handle.name)
                 staged.append(("upload", item, staged_path))
+                require_private_file_descriptor(handle.fileno())
                 handle.write(item["content"])
                 handle.flush()
                 os.fsync(handle.fileno())
         if documents:
-            root = Path(output_dir).resolve(strict=True)
             for document in documents:
                 for file_format, content in document["files"].items():
-                    with tempfile.NamedTemporaryFile(dir=root, prefix=".restore-document-", delete=False) as handle:
+                    with tempfile.NamedTemporaryFile(
+                            dir=directory, prefix=".restore-document-", delete=False) as handle:
                         staged_path = Path(handle.name)
                         staged.append(("document", {"document": document, "format": file_format}, staged_path))
+                        require_private_file_descriptor(handle.fileno())
                         handle.write(content)
                         handle.flush()
                         os.fsync(handle.fileno())
         return directory, staged
-    except OSError:
+    except (OSError, PrivateStorageError):
         for _, _, path in staged:
             path.unlink(missing_ok=True)
         raise ProfileRestoreFileError("Restore file could not be staged") from None
@@ -618,13 +625,15 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                 document = item["document"]
                 app_id = app_ids[document["application_id"]]
                 app_dir = root / app_id
-                app_dir.mkdir(mode=0o700, exist_ok=True)
+                create_private_directory(app_dir)
+                require_private_directory(app_dir)
                 if app_dir.is_symlink() or app_dir.resolve().parent != root:
                     raise ProfileRestoreFileError("Restore document destination is unsafe")
                 destination = app_dir / f"{doc_ids[document['id']]}.{item['format']}"
                 try:
+                    require_private_file_path(staged_path, expected_root=staged_directory)
                     os.link(staged_path, destination)
-                except (FileExistsError, OSError):
+                except (FileExistsError, OSError, PrivateStorageError):
                     raise ProfileRestoreFileError("Restore document could not be installed") from None
                 created_paths.append(destination)
                 os.chmod(destination, 0o600)
@@ -751,10 +760,11 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                 upload_ids[item["source_id"]] = upload_id
                 destination = staged_directory / f"{upload_id}.{item['format']}"
                 try:
+                    require_private_file_path(staged_path, expected_root=staged_directory)
                     os.link(staged_path, destination)
                 except FileExistsError:
                     raise ProfileRestoreFileError("Restore file destination already exists") from None
-                except OSError:
+                except (OSError, PrivateStorageError):
                     raise ProfileRestoreFileError("Restore file could not be installed") from None
                 created_paths.append(destination)
                 os.chmod(destination, 0o600)
