@@ -60,7 +60,7 @@ const fetchFixture: typeof fetch = async input => {
 };
 const failure = (detail: string) => Response.json({ detail }, { status: 503 });
 const page = (jobs: (typeof first)[]) => Response.json({ jobs, next_cursor: null, has_more: false });
-const more = () => screen.getByRole('button', { name: /load more jobs/i });
+const more = () => screen.getByRole('button', { name: 'Next jobs' });
 const selection = () => screen.getByRole('checkbox', { name: /Select Example Analyst/ }) as HTMLInputElement;
 const cards = () => screen.getAllByRole('button', { name: /^Example / });
 const continuations = () => queries.filter(query => query.has('cursor')).map(query => query.get('cursor'));
@@ -98,15 +98,18 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it('requests one continuation on demand and appends only unseen jobs in order', async () => {
+it('requests one continuation on demand and replaces the visible page', async () => {
   const button = more();
   await act(async () => { button.click(); button.click(); });
   expect(continuations()).toEqual([cursor]);
   expect((button as HTMLButtonElement).disabled).toBe(true);
-  await settle(page([first, next]));
-  expect(cards().map(card => card.dataset.jobId)).toEqual(['a', 'b']);
+  await settle(page([next]));
+  expect(cards().map(card => card.dataset.jobId)).toEqual(['b']);
+  expect(screen.queryByRole('button', { name: 'Next jobs' })).toBeNull();
+  await click(screen.getByRole('button', { name: 'Previous jobs' }));
+  expect(continuations()).toEqual([cursor]);
+  expect(cards().map(card => card.dataset.jobId)).toEqual(['a']);
   expect(selection().checked).toBe(true);
-  expect(screen.queryByRole('button', { name: /load more jobs/i })).toBeNull();
 });
 
 it('retries the failed cursor, preserving selection and the separate detail error', async () => {
@@ -117,13 +120,13 @@ it('retries the failed cursor, preserving selection and the separate detail erro
   expect(screen.getAllByRole('alert').some(alert => alert.textContent?.includes('Page unavailable'))).toBe(true);
   expect(selection().checked).toBe(true);
   expect(cards()).toHaveLength(1);
-  await click(screen.getByRole('button', { name: 'Retry loading more jobs' }));
+  await click(screen.getByRole('button', { name: 'Retry next jobs page' }));
   expect(continuations()).toEqual([cursor, cursor]);
   await settle(page([next]));
   expect(document.body.textContent).not.toContain('Page unavailable');
   expect(document.body.textContent).toContain('Detail unavailable');
-  expect(cards().map(card => card.dataset.jobId)).toEqual(['a', 'b']);
-  expect(selection().checked).toBe(true);
+  expect(cards().map(card => card.dataset.jobId)).toEqual(['b']);
+  expect((screen.getByRole('checkbox', { name: /Select Example Engineer/ }) as HTMLInputElement).checked).toBe(false);
 });
 
 it('keeps the chosen comparison pair when a saved search gains another scored job', async () => {
@@ -169,5 +172,5 @@ it('discards a late page after the search changes, including its continuation', 
   expect(selection().checked).toBe(false);
   await settle(Response.json({ jobs: [next], next_cursor: 'stale', has_more: true }));
   expect(cards().map(card => card.dataset.jobId)).toEqual(['a', 'b']);
-  expect(screen.queryByRole('button', { name: /load more jobs/i })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Next jobs' })).toBeNull();
 });
