@@ -293,10 +293,9 @@
       "id": "MJ-REF-033",
       "issue": 403,
       "priority": "P3",
-      "area": "untriaged",
+      "area": "test_harness",
       "category": "subfeature",
-      "status": "PARTIAL",
-      "triage_required": true
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REF-034",

@@ -606,6 +606,7 @@ def test_exited_child_with_owned_pipe_still_open_has_finite_deadline(monkeypatch
 def test_combined_output_limit_accepts_exact_boundary_only(owned_git_child, monkeypatch, extra):
     import sys
     _, children = owned_git_child
+    monkeypatch.setattr(audit, 'COMMAND_TIMEOUT_SECONDS', 2)
     monkeypatch.setattr(audit, 'MAX_COMMAND_OUTPUT_BYTES', 8192)
     script = f'import sys;sys.stdout.buffer.write(b"o"*4096);sys.stdout.flush();sys.stderr.buffer.write(b"e"*{4096+extra});sys.stderr.flush()'
     if extra:
