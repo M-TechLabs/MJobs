@@ -33,7 +33,10 @@ _CATEGORY_PATTERNS = (
     ("religion", re.compile(
         r"\b(?:religion|religious affiliation|faith tradition)\b", re.IGNORECASE)),
     ("sex_gender", re.compile(
-        r"\b(?:sex|gender(?: identity)?|sexual orientation)\b", re.IGNORECASE)),
+        r"\b(?:sex|gender(?: identity)?|sexual orientation)\b"
+        r"|\b(?:what|which)\s+(?:are\s+)?(?:your\s+)?(?:preferred\s+)?pronouns?\b"
+        r"|\b(?:what|which)\s+pronouns?\s+(?:do|would|should)\s+you\b",
+        re.IGNORECASE)),
     ("disability", re.compile(
         r"\b(?:disabilit\w*|disabled)\b", re.IGNORECASE)),
     ("veteran_status", re.compile(
