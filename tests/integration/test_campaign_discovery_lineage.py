@@ -7,7 +7,9 @@ import unittest
 from unittest.mock import patch
 
 from sqlalchemy import select, update
+from fastapi.testclient import TestClient
 
+from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.scheduler import schedule_due_search_profiles
@@ -281,6 +283,213 @@ class CampaignDiscoveryLineageTests(unittest.TestCase):
             self.store, self.source_id, "fixture", "campaign-search",
         )
         self.assertEqual(loaded["id"], "campaign-search")
+
+    def test_manual_legacy_snapshot_uses_current_search_after_edit(self):
+        self.save_search(allow_scheduled_discovery=False)
+        with self.store.engine.begin() as connection:
+            row = connection.execute(select(m.search_profiles.c.criteria).where(
+                m.search_profiles.c.id == "campaign-search",
+            )).scalar_one()
+            criteria = dict(row)
+            criteria.pop("campaign_configuration")
+            connection.execute(update(m.search_profiles).where(
+                m.search_profiles.c.id == "campaign-search",
+            ).values(criteria=criteria))
+        saved = get_search_profile(self.store, "campaign-search")
+        app = create_app(
+            self.store, "http://127.0.0.1:8090", self.root,
+            "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
+        )
+        with TestClient(app) as client:
+            accepted = client.post(f"/sources/{self.source_id}/collect", json={
+                "profile_id": "fixture", "request_id": "legacy-manual-collect-success",
+                "search_profile_id": "campaign-search",
+            })
+            self.assertEqual(accepted.status_code, 202, accepted.text)
+            operation_id = accepted.json()["operation_id"]
+            snapshot = self.operation_params(operation_id)["campaign_snapshot"]
+            self.assertEqual(set(snapshot), {
+                "id", "name", "criteria", "source_ids", "updated_at",
+            })
+            self.assertEqual(snapshot, {
+                key: saved[key] for key in ("id", "name", "criteria", "source_ids", "updated_at")
+            })
+            self.assertNotIn("campaign_configuration", snapshot["criteria"])
+
+            edited = client.put("/search-profiles", json={
+                "id": "campaign-search", "profile_id": "fixture",
+                "name": "Current legacy campaign",
+                "include_titles": ["Data Engineer"], "remote": "EXCLUDED",
+                "source_ids": [self.source_id],
+            })
+            self.assertEqual(edited.status_code, 200, edited.text)
+            current_search = get_search_profile(self.store, "campaign-search")
+            self.assertEqual(current_search["name"], "Current legacy campaign")
+            self.assertEqual(current_search["profile_id"], "fixture")
+            self.assertTrue(current_search["enabled"])
+            self.assertEqual(current_search["source_ids"], [self.source_id])
+            self.assertEqual(current_search["criteria"]["include_titles"], ["Data Engineer"])
+            self.assertEqual(current_search["criteria"]["remote"], "EXCLUDED")
+            self.assertNotIn("campaign_configuration", current_search["criteria"])
+
+            environment = {
+                "MJOBS_DATABASE_URL": self.store.url,
+                "MJOBS_OPERATION_MODE": "FIXTURE",
+                "MJOBS_OUTPUT_DIR": str(self.root),
+                "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:8090",
+            }
+            observed_searches = []
+
+            def capture_current_search(_store, source_id, search_profile):
+                observed_searches.append((source_id, search_profile))
+                return ()
+
+            with patch.dict("os.environ", environment), \
+                    patch("workers.tasks.revalidate_browser_discovery_admission"), \
+                    patch("workers.tasks.record_running_operation_progress", return_value=True), \
+                    patch("workers.tasks.collect_source", return_value={
+                        "jobs_seen": 0, "duplicates": 0, "posting_activity": {},
+                        "collection_result": None,
+                    }) as collect, \
+                    patch("workers.tasks._record_supported_collection_candidates"), \
+                    patch("workers.tasks._saved_search_candidate_job_ids",
+                          side_effect=capture_current_search), \
+                    patch("workers.tasks.recalculate") as recalculate:
+                completed = execute_operation(operation_id)
+            self.assertEqual(completed["status"], "COMPLETED")
+            collect.assert_called_once()
+            self.assertEqual(collect.call_args.args[1:3], (self.source_id, "fixture"))
+            self.assertEqual(len(observed_searches), 1)
+            admitted_source, admitted_search = observed_searches[0]
+            self.assertEqual(admitted_source, self.source_id)
+            self.assertEqual(admitted_search["profile_id"], "fixture")
+            self.assertTrue(admitted_search["enabled"])
+            self.assertEqual(admitted_search["source_ids"], [self.source_id])
+            self.assertEqual(admitted_search["criteria"]["include_titles"], ["Data Engineer"])
+            self.assertEqual(admitted_search["criteria"]["remote"], "EXCLUDED")
+            recalculate.assert_called_once()
+            self.assertEqual(
+                recalculate.call_args.kwargs["scoring_criteria"]["include_titles"],
+                ["Data Engineer"],
+            )
+            self.assertEqual(
+                recalculate.call_args.kwargs["scoring_criteria"]["remote"], "EXCLUDED",
+            )
+            with self.store.engine.connect() as connection:
+                completed_rows = [row["payload"] for row in connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == "fixture",
+                    m.audit.c.action == "SEARCH_RUN_COMPLETED",
+                )).mappings()]
+            completed_payload, = [row for row in completed_rows
+                                  if row.get("run_id", "").startswith(operation_id + ":")]
+            self.assertEqual(completed_payload["filters"]["include_titles"], ["Data Engineer"])
+            self.assertEqual(completed_payload["filters"]["remote"], "EXCLUDED")
+            self.assertEqual(completed_payload["campaign_snapshot"], snapshot)
+
+            failed_accepted = client.post(f"/sources/{self.source_id}/collect", json={
+                "profile_id": "fixture", "request_id": "legacy-manual-collect-failure",
+                "search_profile_id": "campaign-search",
+            })
+            self.assertEqual(failed_accepted.status_code, 202, failed_accepted.text)
+            failed_operation_id = failed_accepted.json()["operation_id"]
+            failed_snapshot = self.operation_params(failed_operation_id)["campaign_snapshot"]
+            with patch.dict("os.environ", environment), \
+                    patch("workers.tasks.revalidate_browser_discovery_admission"), \
+                    patch("workers.tasks.record_running_operation_progress", return_value=True), \
+                    patch("workers.tasks.collect_source", side_effect=RuntimeError("synthetic failure")) as collect:
+                failed = execute_operation(failed_operation_id)
+            self.assertEqual(failed["status"], "FAILED")
+            collect.assert_called_once()
+
+        with self.store.engine.connect() as connection:
+            failed_rows = [dict(row) for row in connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == "fixture",
+                m.audit.c.action == "SEARCH_RUN_FAILED",
+            )).mappings()]
+        failure_payload, = [row["payload"] for row in failed_rows
+                             if row["payload"].get("run_id", "").startswith(
+                                 failed_operation_id + ":")]
+        self.assertEqual(failure_payload["search_profile_id"], "campaign-search")
+        self.assertEqual(failure_payload["campaign_id"], "campaign-search")
+        self.assertEqual(failure_payload["campaign_snapshot"], failed_snapshot)
+
+    def test_configured_legacy_snapshot_mismatches_block_before_collection(self):
+        self.save_search(allow_scheduled_discovery=False)
+        legacy = get_search_profile(self.store, "campaign-search")
+        with self.store.engine.begin() as connection:
+            criteria = dict(legacy["criteria"])
+            criteria.pop("campaign_configuration")
+            connection.execute(update(m.search_profiles).where(
+                m.search_profiles.c.id == "campaign-search",
+            ).values(criteria=criteria))
+        app = create_app(
+            self.store, "http://127.0.0.1:8090", self.root,
+            "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
+        )
+        environment = {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_OUTPUT_DIR": str(self.root),
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:8090",
+        }
+        with TestClient(app) as client:
+            legacy_accepted = client.post(f"/sources/{self.source_id}/collect", json={
+                "profile_id": "fixture", "request_id": "legacy-configured-mismatch",
+                "search_profile_id": "campaign-search",
+            })
+            self.assertEqual(legacy_accepted.status_code, 202, legacy_accepted.text)
+            legacy_operation_id = legacy_accepted.json()["operation_id"]
+            legacy_snapshot = self.operation_params(legacy_operation_id)["campaign_snapshot"]
+            self.save_search()
+            with patch.dict("os.environ", environment), \
+                    patch("workers.tasks.revalidate_browser_discovery_admission") as browser, \
+                    patch("workers.tasks.record_running_operation_progress") as progress, \
+                    patch("workers.tasks.collect_source") as collect:
+                legacy_result = execute_operation(legacy_operation_id)
+            self.assertEqual(legacy_result["error_category"], "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID")
+            browser.assert_not_called()
+            progress.assert_not_called()
+            collect.assert_not_called()
+
+            configured_accepted = client.post(f"/sources/{self.source_id}/collect", json={
+                "profile_id": "fixture", "request_id": "configured-legacy-mismatch",
+                "search_profile_id": "campaign-search",
+            })
+            self.assertEqual(configured_accepted.status_code, 202, configured_accepted.text)
+            configured_operation_id = configured_accepted.json()["operation_id"]
+            configured_snapshot = self.operation_params(configured_operation_id)["campaign_snapshot"]
+            with self.store.engine.begin() as connection:
+                current = connection.execute(select(m.search_profiles.c.criteria).where(
+                    m.search_profiles.c.id == "campaign-search",
+                )).scalar_one()
+                criteria = dict(current)
+                criteria.pop("campaign_configuration")
+                connection.execute(update(m.search_profiles).where(
+                    m.search_profiles.c.id == "campaign-search",
+                ).values(criteria=criteria))
+            with patch.dict("os.environ", environment), \
+                    patch("workers.tasks.revalidate_browser_discovery_admission") as browser, \
+                    patch("workers.tasks.record_running_operation_progress") as progress, \
+                    patch("workers.tasks.collect_source") as collect:
+                configured_result = execute_operation(configured_operation_id)
+            self.assertEqual(configured_result["error_category"], "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID")
+            browser.assert_not_called()
+            progress.assert_not_called()
+            collect.assert_not_called()
+
+        self.assertNotIn("campaign_configuration", legacy_snapshot["criteria"])
+        self.assertIn("campaign_configuration", configured_snapshot["criteria"])
+        with self.store.engine.connect() as connection:
+            mismatch_history = [row["payload"] for row in connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == "fixture",
+                m.audit.c.action.in_(("SEARCH_RUN_FAILED", "SEARCH_RUN_COMPLETED")),
+            )).mappings()]
+        for operation_id in (legacy_operation_id, configured_operation_id):
+            self.assertFalse(any(
+                isinstance(row.get("run_id"), str)
+                and row["run_id"].startswith(operation_id + ":")
+                for row in mismatch_history
+            ))
 
 
 if __name__ == "__main__":

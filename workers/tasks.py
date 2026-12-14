@@ -188,32 +188,42 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
     if current_configured or snapshot_configured or campaign_snapshot is not None:
         expected_fields = {"id", "name", "criteria", "source_ids", "updated_at"}
         try:
-            if (not current_configured or not isinstance(campaign_snapshot, dict)
+            if (not isinstance(campaign_snapshot, dict)
                     or set(campaign_snapshot) != expected_fields
                     or campaign_snapshot.get("id") != search_profile_id
                     or not isinstance(campaign_snapshot.get("name"), str)
                     or not isinstance(campaign_snapshot.get("criteria"), dict)
                     or not isinstance(campaign_snapshot.get("source_ids"), list)
-                    or not isinstance(campaign_snapshot.get("updated_at"), str)):
+                    or not isinstance(campaign_snapshot.get("updated_at"), str)
+                    or current_configured != snapshot_configured):
                 raise ValueError("Campaign snapshot fields are invalid")
             from services.discovery.search_history import normalize_campaign_snapshot
             normalize_campaign_snapshot(campaign_snapshot, search_profile_id)
             current_snapshot = {key: search_profile.get(key) for key in expected_fields}
-            queued_criteria = dict(campaign_snapshot["criteria"])
-            queued_configuration = queued_criteria.pop("campaign_configuration", None)
-            current_configuration = dict(current_criteria).pop("campaign_configuration", None)
-            current_effective_criteria = dict(current_criteria)
-            current_effective_criteria.pop("campaign_configuration", None)
-            validate_campaign_configuration(
-                queued_configuration,
-                criteria=queued_criteria,
-                source_ids=campaign_snapshot["source_ids"],
-            )
-            validate_campaign_configuration(
-                current_configuration,
-                criteria=current_effective_criteria,
-                source_ids=search_profile["source_ids"],
-            )
+            # Versioned campaigns pin their full queued policy. Legacy manual
+            # selections keep using the current validated search after edits.
+            if current_configured:
+                queued_criteria = dict(campaign_snapshot["criteria"])
+                queued_configuration = queued_criteria.pop("campaign_configuration")
+                current_configuration = dict(current_criteria).pop("campaign_configuration")
+                current_effective_criteria = dict(current_criteria)
+                current_effective_criteria.pop("campaign_configuration")
+                validate_campaign_configuration(
+                    queued_configuration,
+                    criteria=queued_criteria,
+                    source_ids=campaign_snapshot["source_ids"],
+                )
+                validate_campaign_configuration(
+                    current_configuration,
+                    criteria=current_effective_criteria,
+                    source_ids=search_profile["source_ids"],
+                )
+                if campaign_snapshot != current_snapshot:
+                    from services.discovery.search_profiles import FixtureSearchUnavailable
+                    raise FixtureSearchUnavailable(
+                        "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
+                        "Configured campaign snapshot is stale",
+                    )
         except (TypeError, ValueError):
             from services.discovery.search_profiles import FixtureSearchUnavailable
             failure = FixtureSearchUnavailable(
@@ -222,12 +232,6 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
             )
             failure.malformed_campaign_snapshot = True
             raise failure from None
-        if campaign_snapshot != current_snapshot:
-            from services.discovery.search_profiles import FixtureSearchUnavailable
-            raise FixtureSearchUnavailable(
-                "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
-                "Configured campaign snapshot is stale",
-            )
     if search_profile["source_ids"] and source_id not in search_profile["source_ids"]:
         raise ValueError("DISCOVER_SEARCH_PROFILE_SOURCE_MISMATCH")
     return search_profile
