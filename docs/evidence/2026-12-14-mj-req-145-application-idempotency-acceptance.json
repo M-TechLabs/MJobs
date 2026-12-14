@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-12-14T09:17:26Z",
+  "requirement_id": "MJ-REQ-145",
+  "github_issue": 146,
+  "result": "PASS",
+  "tested_revision": "7218763c933cc2613fce61485ea03dbd5928d15a",
+  "tested_tree": "f8c947324d706ba669e2fec4fc8042946837878c",
+  "criteria": {
+    "concurrent_duplicate_prevention": "Two independent worker subprocesses race for the same mock requisition in a disposable SQLite workspace. One operation completes and submits once to the owned fixture; the competing operation is durably blocked as APPLICATION_ROUTE_IN_PROGRESS.",
+    "database_locks": "The supported SQLite path uses BEGIN IMMEDIATE. The production code also locks the scoped application and canonical job rows in PostgreSQL. Independent SQLite stores preserve route ownership across restart and reject a takeover after unrelated route-state edits.",
+    "unique_constraints": "Deterministic operation and attempt identities are protected by primary-key uniqueness. Separate jobs and profiles retain their own application identities. The canonical route digest is enforced by the job lock and durable reservation.",
+    "task_idempotency": "Same-request replay produces no additional attempt or audit. The previously blocked operation cannot execute again. The second applicant has a distinct explicit request after the first completes.",
+    "application_route_identity": "The submission history checks the canonical route and matches the bounded durable reservation under the same job lock."
+  },
+  "runs": [
+    {
+      "kind": "guarded SQLite and owned two-worker Chromium fixture",
+      "passed": 4,
+      "skipped": 0,
+      "sha256": "8B7B6E054E8C0679DA88C8DF9586660B709C1835371156D6ED449F777041502F",
+      "selectors": [
+        "tests/integration/test_route_attempt_concurrency.py::RouteAttemptConcurrencyTests::test_two_real_workers_only_one_submits_then_explicit_retry_is_safe",
+        "tests/integration/test_route_attempt_concurrency.py::RouteAttemptConcurrencyTests::test_independent_connections_race_and_restart_cannot_steal_route",
+        "tests/integration/test_application_attempt_history.py::AttemptHistoryTests::test_successful_request_replay_creates_no_attempt_or_audit",
+        "tests/integration/test_database_constraints_sustain_164.py::DatabaseConstraintsSustainTests::test_valid_rows_reopen_with_sqlite_foreign_keys_enabled"
+      ]
+    }
+  ],
+  "limits": [
+    "Closure covers the currently supported same-requisition mock submission path. A separately reviewed request is for a different applicant profile.",
+    "PostgreSQL, Redis, live external submission and unsupported cross-adapter aliases were not exercised. A historical PostgreSQL/RQ dead-letter result remains historical evidence."
+  ]
+}

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-14T09:15:17Z",
+  "timestamp": "2026-12-14T09:17:26Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1920,13 +1920,14 @@
     },
     {
       "requirement_id": "MJ-REQ-145",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-09-29-mock-spine.md",
         "docs/evidence/2026-10-10-durable-application-attempts.json",
-        "docs/evidence/2026-10-10-application-recovery-transfer-validation.json"
+        "docs/evidence/2026-10-10-application-recovery-transfer-validation.json",
+        "docs/evidence/2026-12-14-mj-req-145-application-idempotency-acceptance.json"
       ],
-      "note": "Durable caller request identity is connected to worker and browser attempt identity with immutable input snapshots, replay/readback, and competing-operation fences. Exact current-main local integration passed the scoped suite; dedicated PostgreSQL recovery was skipped because its isolated URL was not configured. Automatic takeover of active browser attempts and broader requirement remain PARTIAL.",
+      "note": "Durable caller request identity is connected to worker and browser attempt identity with immutable input snapshots, replay/readback, and competing-operation fences. Exact current-main local integration passed the scoped suite; dedicated PostgreSQL recovery was skipped because its isolated URL was not configured. Automatic takeover of active browser attempts and broader requirement remain PARTIAL.\n\n2026-12-14. The protected guarded two-worker test permits one synthetic Submit and blocks the competing same-requisition worker. Independent-store restart, same-request replay and SQLite uniqueness controls also pass.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
