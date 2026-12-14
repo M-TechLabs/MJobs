@@ -17,6 +17,7 @@ from services.discovery.pipeline import MockClient
 from services.audit_history import record_mock_application_submitted
 from services.applications.preflight import (
     build_preflight_result,
+    latest_preflight,
     persist_preflight,
     questionnaire_fingerprint,
 )
@@ -508,6 +509,25 @@ def _include_question_shape(result, questionnaire, form_analysis=None):
 
 
 def _record_dynamic_review(store, application_id, preflight, problem):
+    # Persist a separate, value-free shape observation from actual bounded DOM
+    # descriptors. It is not a rehearsal acknowledgement and cannot authorize
+    # refill or submission.
+    descriptors = problem.get("fields") if isinstance(problem, dict) else None
+    if (isinstance(descriptors, list) and 1 <= len(descriptors) <= MAX_DYNAMIC_REQUIRED_FIELDS
+            and any(isinstance(field, dict) and
+                    (field.get("optional") is True or field.get("repeatable") is True)
+                    for field in descriptors)):
+        current = latest_preflight(store, application_id)
+        if (current is not None and current.get("is_current") is True
+                and current.get("metadata_fingerprint") == preflight.get("metadata_fingerprint")):
+            from services.applications.mock_dynamic_review import observe
+            from services.applications.rehearsal_store import RehearsalStoreError
+            try:
+                observe(store, application_id, preflight, descriptors)
+            except RehearsalStoreError:
+                # A malformed or stale observation remains review-required and
+                # must not turn into a passing observation or authorize action.
+                pass
     report = dict(preflight)
     mappings = list(report.get("mappings", []))
     known = {row.get("question_id") for row in mappings if isinstance(row, dict)}

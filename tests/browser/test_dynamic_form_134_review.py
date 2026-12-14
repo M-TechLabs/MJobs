@@ -7,6 +7,7 @@ POST is made.
 """
 import hashlib
 import os
+import copy
 from pathlib import Path
 import shutil
 import unittest
@@ -14,8 +15,10 @@ from unittest.mock import patch
 import uuid
 
 import httpx
+from sqlalchemy import select
 
 from fixtures.mock_server import fixture_server
+from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import mock_dynamic_review
 from services.applications.form_analysis import analyze_questionnaire
@@ -253,6 +256,33 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
             ])
             self.assertEqual(preflight["dynamic_form_metadata"]["repeatable_groups"][0]["group_id"],
                              "experience")
+            reviewed = mock_dynamic_review.read(self.store, "fixture", application_id)
+            self.assertIs(reviewed["ready"], False)
+            self.assertIs(reviewed["latest_review"], None)
+            self.assertIs(reviewed["submission_enabled"], False)
+            self.assertEqual(reviewed["observations"], [
+                {"question_id": "optional-details", "kind": "OPTIONAL", "group": "optional-details"},
+                {"question_id": "experience-role", "kind": "REPEAT", "group": "experience"},
+            ])
+            with self.store.engine.connect() as connection:
+                payload = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == mock_dynamic_review.ACTION,
+                ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one()
+            self.assertIs(payload["submission_enabled"], False)
+            self.assertEqual(set(payload), {"version", "context", "metadata_fingerprint",
+                                            "fields", "shapes", "submission_enabled"})
+            self.assertNotIn("value", repr(payload).lower())
+            self.assertNotIn("United States", repr(payload))
+            self.assertNotIn("Engineer", repr(payload))
+            changed_profile = copy.deepcopy(PROFILE)
+            changed_profile["answers"][0]["text"] = "Canada"
+            self.store.save_profile(changed_profile)
+            stale = mock_dynamic_review.read(self.store, "fixture", application_id)
+            self.assertIs(stale["ready"], False)
+            self.assertIsNone(stale["latest_review"])
+            self.assertIs(stale["submission_enabled"], False)
+            self.assertIn("MOCK_DYNAMIC_INPUTS_CHANGED", stale["blockers"])
             self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
                              {"review": 0, "submit": 0})
             self.assertEqual(httpx.get(origin + "/ats/receipts/" + application_id).json(),
