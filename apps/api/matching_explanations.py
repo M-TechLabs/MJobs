@@ -233,9 +233,19 @@ def _has_confirmed_zero_denominator_coverage(
         current_components.get("skill_evidence_coverage")
         if isinstance(current_components, Mapping) else None
     )
+    stored_matched = components.get("matched")
+    stored_missing = match.get("missing")
+    current_matched = current_components.get("matched") if isinstance(current_components, Mapping) else None
+    current_missing = current.get("missing") if isinstance(current, Mapping) else None
     return bool(
         isinstance(current_coverage, Mapping)
         and current.get("score") is None
+        and isinstance(stored_matched, list)
+        and isinstance(stored_missing, list)
+        and isinstance(current_matched, list)
+        and isinstance(current_missing, list)
+        and stored_matched == current_matched == []
+        and stored_missing == current_missing == []
         and current_components.get("detected") == []
         and current_components.get("requirements") == []
         and type(current_coverage.get("possible_weight")) in (int, float)

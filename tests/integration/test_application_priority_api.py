@@ -444,7 +444,7 @@ class ApplicationPriorityApiTests(unittest.TestCase):
 
     def test_confirmed_zero_denominator_match_keeps_priority_factor_unknown(self):
         coverage = {
-            "detected": [], "requirements": [],
+            "detected": [], "requirements": [], "matched": [],
             "skill_evidence_coverage": {
                 "covered_weight": 0, "possible_weight": 0, "percentage": None,
             },
@@ -469,6 +469,22 @@ class ApplicationPriorityApiTests(unittest.TestCase):
         self.assertEqual(factors["salary"]["score"], 100.0)
         self.assertIn("match", body["unknowns"])
         self.assertEqual(self._snapshot(), before)
+
+        inconsistent = coverage | {"matched": ["PYTHON"]}
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.update().where(
+                m.matches.c.job_id == "job", m.matches.c.profile_id == "fixture",
+            ).values(components=inconsistent, missing=["PYTHON"]))
+        before_inconsistent = self._snapshot()
+        inconsistent_response = self.client.get(self._url())
+        self.assertEqual(inconsistent_response.status_code, 409, inconsistent_response.text)
+        self.assertEqual(inconsistent_response.json()["detail"]["code"], "APPLICATION_PRIORITY_STALE_CONTEXT")
+        self.assertEqual(self._snapshot(), before_inconsistent)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.update().where(
+                m.matches.c.job_id == "job", m.matches.c.profile_id == "fixture",
+            ).values(components=coverage | {"fit_factors": self._components()["fit_factors"]}, missing=[]))
 
         with self.store.engine.begin() as connection:
             connection.execute(m.jobs.update().where(m.jobs.c.id == "job").values(

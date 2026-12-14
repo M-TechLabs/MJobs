@@ -223,7 +223,7 @@ class JobComparisonApiTests(unittest.TestCase):
 
     def test_confirmed_zero_denominator_match_flows_to_comparison_as_unknown(self):
         unavailable = {
-            "detected": [], "requirements": [],
+            "detected": [], "requirements": [], "matched": [],
             "skill_evidence_coverage": {
                 "covered_weight": 0, "possible_weight": 0, "percentage": None,
             },
@@ -246,6 +246,22 @@ class JobComparisonApiTests(unittest.TestCase):
         self.assertEqual(next(row for row in self.service_calls[-1]["snapshots"]
                               if row["job_id"] == "job-two")["scoring_contributions"], [])
         self.assertEqual(self._snapshot(), before)
+
+        inconsistent = {**unavailable, "matched": ["PYTHON"]}
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.update().where(
+                m.matches.c.id == "match-job-two",
+            ).values(components=inconsistent, missing=["PYTHON"]))
+        before_inconsistent = self._snapshot()
+        inconsistent_response = self.client.post(self._url(), json={"job_ids": ["job-one", "job-two"]})
+        self.assertEqual(inconsistent_response.status_code, 409, inconsistent_response.text)
+        self.assertEqual(inconsistent_response.json()["detail"]["code"], "JOB_COMPARISON_STALE_CONTEXT")
+        self.assertEqual(self._snapshot(), before_inconsistent)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.update().where(
+                m.matches.c.id == "match-job-two",
+            ).values(components=unavailable, missing=[]))
 
         with self.store.engine.begin() as connection:
             connection.execute(m.jobs.update().where(
