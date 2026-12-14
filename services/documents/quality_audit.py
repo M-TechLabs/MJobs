@@ -19,6 +19,14 @@ MAX_VERSION = 2**53 - 1
 METHOD = "CASEFOLD_LITERAL_TERMS_V1"
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 _SHA256 = re.compile(r"[0-9a-fA-F]{64}\Z")
+_VALID_CLAIM_STRATEGIES = frozenset({
+    "DETERMINISTIC_EXACT_FACT_PRESERVATION",
+    "USER_REVIEWED_FACTUAL_PARAPHRASE_WITH_EXACT_NUMERIC_PRESERVATION",
+})
+_VALID_CLAIM_DECISIONS = frozenset({
+    "PRESERVED_EXACT",
+    "USER_ATTESTED_FACTUAL_PARAPHRASE",
+})
 
 
 def _unavailable(reason: str, *, validated: bool) -> dict:
@@ -81,14 +89,59 @@ def _joined_identifier(text: str, position: int, direction: int) -> bool:
 def _contains_literal_term(text: str, term: str) -> bool:
     pattern = re.compile(re.escape(term))
     position = 0
+    dot_prefixed = not term.startswith(".")
     while (match := pattern.search(text, position)) is not None:
         start, end = match.span()
-        if (not _joined_identifier(text, start - 1, -1)
+        if (not (dot_prefixed and start > 0 and text[start - 1] == ".")
+                and not _joined_identifier(text, start - 1, -1)
                 and not _joined_identifier(text, end, 1)):
             return True
         # Rejected matches can overlap a later valid multiword occurrence.
         position = start + 1
     return False
+
+
+def _valid_claim_validation(value: object) -> bool:
+    if type(value) is not dict:
+        return False
+    strategy = value.get("strategy")
+    if type(strategy) is not str or strategy not in _VALID_CLAIM_STRATEGIES:
+        return False
+    claims = value.get("claims")
+    if type(claims) is not list:
+        return False
+    return all(
+        type(claim) is dict
+        and _identifier(claim.get("fact_id"))
+        and type(claim.get("decision")) is str
+        and claim["decision"] in _VALID_CLAIM_DECISIONS
+        for claim in claims
+    )
+
+
+def _valid_jd_quality_audit(audit: object, document: dict, context: dict) -> str | None:
+    if type(audit) is not dict:
+        return "TARGET_SNAPSHOT_INVALID"
+    factual_validation = audit.get("factual_validation")
+    if type(factual_validation) is not str or factual_validation != "PASS":
+        return "DOCUMENT_NOT_VALIDATED"
+    if (type(audit.get("job_id")) is not str
+            or audit["job_id"] != document["job_id"]
+            or type(audit.get("profile_version")) is not str
+            or audit["profile_version"] != document["profile_version"]
+            or not _digest(audit.get("job_fingerprint"))
+            or audit["job_fingerprint"].lower() != context["target_fingerprint"].lower()
+            or type(audit.get("document_id")) is not str
+            or audit["document_id"] != document["id"]
+            or type(audit.get("document_version")) is not int
+            or audit["document_version"] != document["version"]):
+        return "TARGET_SNAPSHOT_INVALID"
+    artifact_sha256 = audit.get("artifact_sha256")
+    if (type(artifact_sha256) is not dict
+            or not _digest(artifact_sha256.get("txt"))
+            or artifact_sha256["txt"].lower() != document["sha256"]["txt"].lower()):
+        return "TARGET_SNAPSHOT_INVALID"
+    return None
 
 
 def audit_saved_resume(document: object, preview_text: object, *, validation_state: object) -> dict:
@@ -124,7 +177,7 @@ def audit_saved_resume(document: object, preview_text: object, *, validation_sta
         return _unavailable("DOCUMENT_NOT_VALIDATED", validated=False)
     if len(text) > MAX_PREVIEW_CHARS:
         return _unavailable("AUDIT_INPUT_LIMIT_EXCEEDED", validated=True)
-    if document.get("responsibility_context_valid") is False:
+    if "responsibility_context_valid" in document and document["responsibility_context_valid"] is not True:
         return _unavailable("TARGET_SNAPSHOT_INVALID", validated=True)
 
     context = document.get("generation_context")
@@ -140,6 +193,15 @@ def audit_saved_resume(document: object, preview_text: object, *, validation_sta
             or context["job_id"] != document["job_id"]
             or type(context.get("job_skills")) is not list):
         return _unavailable("TARGET_SNAPSHOT_INVALID", validated=True)
+    if "claim_validation" in context and not _valid_claim_validation(context["claim_validation"]):
+        return _unavailable("DOCUMENT_NOT_VALIDATED", validated=False)
+    if "jd_quality_audit" in context:
+        jd_audit_error = _valid_jd_quality_audit(context["jd_quality_audit"], document, context)
+        if jd_audit_error is not None:
+            return _unavailable(
+                jd_audit_error,
+                validated=(jd_audit_error != "DOCUMENT_NOT_VALIDATED"),
+            )
 
     recorded_terms = context["job_skills"]
     if len(recorded_terms) > MAX_TARGET_TERMS:
