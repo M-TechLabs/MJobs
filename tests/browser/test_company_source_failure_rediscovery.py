@@ -93,9 +93,10 @@ class FailedCompanySourceRediscoveryBrowserTests(unittest.TestCase):
                     card = page.locator(f'[data-source-id="{source["id"]}"]')
                     expect(card).to_contain_text("Failed")
                     expect(card).to_contain_text("3 (automatic retries stopped)")
-                    expected_notice = "Repeated failures queued an employer-source rediscovery"
+                    expected_notice = "Employer-source rediscovery is queued."
                     expect(card.get_by_role("status").filter(has_text=expected_notice)).to_be_visible()
-                    expect(card).to_contain_text("existing failed source and its settings remain unchanged")
+                    expect(card).to_contain_text(
+                        "The saved source and its settings remain unchanged until you review any findings.")
 
                     page.reload(wait_until="domcontentloaded")
                     page.locator("#active-profile").select_option("fixture")

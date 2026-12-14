@@ -16,7 +16,7 @@ import uvicorn
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
-from services.company_discovery.sources import upsert_company_job_source
+from services.company_discovery.sources import list_company_source_view, upsert_company_job_source
 from services.discovery.company_feed import import_company_feed_jobs
 from tests.integration.test_employer_discovery_provenance import persist_aggregator_origin_fixture
 from tests.integration.test_spine import PROFILE
@@ -47,6 +47,10 @@ class CompanySourceBrowserTests(unittest.TestCase):
                 items=[{'guid':'one','title':'Python Engineer','description':'Python','link':'/careers/one'},
                        {'guid':'two','title':'SQL Analyst','description':'SQL','link':'/careers/two'}], profile_id='fixture')
             self.assertEqual(imported, 2)
+            fixture_projection = next(row for row in list_company_source_view(store, 'fixture')
+                                      if row['id'] == source['id'])
+            self.assertEqual(fixture_projection['jobs_found'], 2)
+            self.assertEqual(fixture_projection['relevant_jobs'], 2)
             origin_fixture = persist_aggregator_origin_fixture(store)
             app = create_app(store, 'http://127.0.0.1:1', root, 'redis://127.0.0.1:1/0', operation_mode='PERSONAL')
             sock = bound_browser_socket()
@@ -91,8 +95,8 @@ class CompanySourceBrowserTests(unittest.TestCase):
                         'Source Priority': 'NORMAL',
                         'Status': 'COMPANY_SOURCE_REVIEW_REQUIRED',
                         'Jobs Found': '2',
-                        # This feed fixture does not create profile match rows.
-                        'Relevant Jobs': '0',
+                        # Bind the rendered count to the current profile-scoped persisted projection.
+                        'Relevant Jobs': str(fixture_projection['relevant_jobs']),
                         'Last Checked': 'Not yet',
                         'Next Check': 'Not scheduled',
                     }
