@@ -274,8 +274,11 @@ class JobDetailLiteral188BrowserTests(unittest.TestCase):
                             # Literal salary, location and remote restrictions.
                             salary = detail.get_by_label("Salary range", exact=True)
                             expect(salary).to_be_visible()
-                            expect(salary).to_contain_text(f"{job_payload['attributes']['salary_min']:,}")
-                            expect(salary).to_contain_text(f"{job_payload['attributes']['salary_max']:,}")
+                            self.assertEqual(job_payload["attributes"]["salary_min"], 100_000)
+                            self.assertEqual(job_payload["attributes"]["salary_max"], 120_000)
+                            self.assertEqual(job_payload["attributes"]["salary_currency"], "USD")
+                            self.assertEqual(job_payload["attributes"]["salary_period"], "YEAR")
+                            expect(salary).to_contain_text("USD 100,000–120,000 per year")
                             expect(salary).to_contain_text("Source-reported salary range")
                             expect(detail).to_contain_text(job_payload["location"])
                             restrictions = detail.get_by_role("region", name="Remote restrictions")
