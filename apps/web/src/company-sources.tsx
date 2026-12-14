@@ -203,6 +203,7 @@ function CompanyContextPanel({row}: {row: CompanySourceView}) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const requestId = useRef<string | null>(null);
+  const restoreRequestIds = useRef(new Map<string, string>());
 
   useEffect(() => { setContexts(row.company_contexts || []); }, [row.company_contexts]);
 
@@ -235,13 +236,40 @@ function CompanyContextPanel({row}: {row: CompanySourceView}) {
     } finally { setSaving(false); }
   }
 
+  async function restore(context: CompanyContext) {
+    if (saving) return;
+    let restoreRequestId = restoreRequestIds.current.get(context.id);
+    if (!restoreRequestId) {
+      restoreRequestId = crypto.randomUUID();
+      restoreRequestIds.current.set(context.id, restoreRequestId);
+    }
+    setSaving(true); setError('');
+    try {
+      const value = await api<CompanyContext>(`/company-sources/${encodeURIComponent(row.id)}/contexts`, {
+        method: 'POST', body: JSON.stringify({
+          text: context.content, source_url: context.source_url, request_id: restoreRequestId,
+        }),
+      });
+      setContexts(current => [value, ...current.filter(item => item.id !== value.id)]
+        .sort((left, right) => right.version - left.version));
+      restoreRequestIds.current.delete(context.id);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Company context could not be restored.');
+    } finally { setSaving(false); }
+  }
+
+  const latestVersion = Math.max(0, ...contexts.map(context => context.version));
+
   return <section className="company-context" aria-label={`Company context for ${row.company_name}`}>
     <h4>Company context</h4>
     <p className="muted">Context is user-provided and unverified until its source identity is verified and you review and approve it.</p>
+    <p className="muted">Restore creates a new version from a saved snapshot; it does not erase history and must be reviewed again.</p>
     {contexts.length === 0 ? <p className="muted">No company context saved.</p> :
       <ol>{contexts.map(context => <li key={context.id}>
         <p>{context.content}</p>
         <p><small>{context.content_origin} · CONTENT {context.content_status} · SOURCE IDENTITY {context.identity_status} · Version {context.version} · Source: {context.source_url}</small></p>
+        {context.version < latestVersion && <button type="button" disabled={saving}
+          onClick={() => void restore(context)}>Restore version {context.version} as new version</button>}
         {context.identity_status !== 'VERIFIED' && <p role="status">Unverified source identity; this context will not be used in letters.</p>}
         {context.user_approved
           ? <p role="status">Reviewed and approved for job-specific letters.</p>
