@@ -51,6 +51,26 @@ describe('user-reviewed cover letter preview',()=>{
     expect(result.job_id).toBe('job-exact');
   });
 
+  it('preserves the exact owner when encoding a profile ID with boundary spaces',async()=>{
+    const profileId=' profile-exact ';
+    const api=vi.fn(async()=>preview({profile_id:profileId}));
+    const client=createCoverLetterPreviewClient({...selection,profileId,api});
+
+    const result=await client.generate({style:'professional',length:'NORMAL'});
+
+    expect(api).toHaveBeenCalledWith('/profiles/%20profile-exact%20/jobs/job-exact/cover-letter-preview',expect.anything());
+    expect(result.profile_id).toBe(profileId);
+    expect(()=>validateCoverLetterPreview(preview(),{...selection,profileId})).toThrow(CoverLetterPreviewError);
+  });
+
+  it('keeps the job detail renderable when preview cannot use its profile route',()=>{
+    const api=vi.fn();
+    expect(renderToStaticMarkup(<CoverLetterReviewPreview
+      {...selection} profileId=".." approvedFacts={facts} api={api}/>)).toContain('Preview cover letter');
+    expect(()=>createCoverLetterPreviewClient({...selection,profileId:'..',api})).toThrow(CoverLetterPreviewError);
+    expect(api).not.toHaveBeenCalled();
+  });
+
   it('maps every user-visible length to the mounted API vocabulary',async()=>{
     const api=vi.fn(async(_path:string,_init:RequestInit)=>preview());
     const client=createCoverLetterPreviewClient({...selection,api});
