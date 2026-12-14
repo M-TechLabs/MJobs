@@ -1,6 +1,8 @@
 """Synthetic parity controls for Arbeitnow's shared bounded HTTP path."""
 import json
 import socket
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
@@ -24,6 +26,7 @@ def deny_real_sockets(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", denied)
     monkeypatch.setattr(socket.socket, "connect_ex", denied)
     monkeypatch.setattr(socket, "create_connection", denied)
+    monkeypatch.setattr(socket, "getaddrinfo", denied)
     yield
     assert attempts == [], "synthetic suite attempted a real socket connection"
 
@@ -156,3 +159,56 @@ def test_client_setup_expiry_prevents_dispatch_and_releases_slot(monkeypatch):
     assert requests == []
     assert adapter._request_slots.acquire(blocking=False)
     adapter._request_slots.release()
+
+
+def test_concurrent_requests_construct_isolated_http_clients(monkeypatch):
+    entered = threading.Barrier(2)
+    constructed = []
+    transports = []
+    dispatched = []
+
+    class SyntheticTransport:
+        def __init__(self, check):
+            self.check = check
+            transports.append(self)
+
+        def handle_request(self, request):
+            self.check()
+            dispatched.append((self, request))
+            return httpx.Response(200, json={"data": []}, request=request)
+
+    class RecordingClient:
+        def __init__(self, **kwargs):
+            self.transport = kwargs["transport"]
+            self.check = kwargs["check"]
+            constructed.append(self)
+
+        def get_json(self, *_args, **_kwargs):
+            entered.wait(timeout=2)
+            self.check()
+            request = httpx.Request("GET", API_URL)
+            return self.transport.handle_request(request).json()
+
+    monkeypatch.setattr(arbeitnow_module, "SourceHttpClient", RecordingClient)
+    monkeypatch.setattr(arbeitnow_module, "SourceTransport", SyntheticTransport)
+    adapter = Arbeitnow(concurrency=2)
+    pace_waits = []
+    adapter._wait_for_rate_limit = lambda: pace_waits.append(True)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(workers.map(lambda _index: adapter.search(), range(2)))
+
+    assert [result.items for result in results] == [(), ()]
+    assert len(constructed) == 2
+    assert constructed[0] is not constructed[1]
+    assert constructed[0].check is not constructed[1].check
+    assert len(transports) == 2
+    assert constructed[0].transport is not constructed[1].transport
+    assert all(transport.check is client.check
+               for client in constructed for transport in (client.transport,))
+    assert all(transport in [client.transport for client in constructed]
+               for transport in transports)
+    assert len(dispatched) == 2
+    assert all(transport in [client.transport for client in constructed]
+               and request.url == API_URL for transport, request in dispatched)
+    assert len(pace_waits) == 2
