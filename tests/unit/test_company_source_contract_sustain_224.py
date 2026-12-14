@@ -16,6 +16,7 @@ COMPANY_ATS_PROVIDERS = frozenset({"greenhouse", "lever"})
 GLOBAL_SOURCE_PROVIDERS = frozenset({"remotive", "wwr", "remoteok", "arbeitnow", "usajobs", "yubhub"})
 PUBLIC_LISTING_PROVIDERS = frozenset({"testedrecruits"})
 BROWSER_SOURCE_PROVIDERS = frozenset({"browser"})
+SANDBOX_PREVIEW_SOURCE_PROVIDERS = frozenset({"remoterocketship"})
 
 
 def _registered_provider_names() -> frozenset[str]:
@@ -100,15 +101,18 @@ class CompanySourceContractSustain224Tests(unittest.TestCase):
         self.assertEqual(
             registered,
             (COMPANY_ATS_PROVIDERS | GLOBAL_SOURCE_PROVIDERS | PUBLIC_LISTING_PROVIDERS
-             | BROWSER_SOURCE_PROVIDERS),
+             | BROWSER_SOURCE_PROVIDERS | SANDBOX_PREVIEW_SOURCE_PROVIDERS),
         )
         self.assertEqual(
             {provider for provider in registered
              if provider not in (GLOBAL_SOURCE_PROVIDERS | PUBLIC_LISTING_PROVIDERS
-                                 | BROWSER_SOURCE_PROVIDERS)},
+                                 | BROWSER_SOURCE_PROVIDERS
+                                 | SANDBOX_PREVIEW_SOURCE_PROVIDERS)},
             COMPANY_ATS_PROVIDERS,
         )
         self.assertEqual(registered & PUBLIC_LISTING_PROVIDERS, PUBLIC_LISTING_PROVIDERS)
+        self.assertEqual(registered & SANDBOX_PREVIEW_SOURCE_PROVIDERS,
+                         SANDBOX_PREVIEW_SOURCE_PROVIDERS)
 
     def test_each_company_ats_has_canonical_identity_bounded_jobs_and_stable_urls(self):
         for provider in sorted(COMPANY_ATS_PROVIDERS):
