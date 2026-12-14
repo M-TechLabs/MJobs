@@ -1,0 +1,230 @@
+{
+  "requirement_id": "MJ-REQ-137",
+  "github_issue": 138,
+  "status": "PARTIAL",
+  "scope": "The explicit application state graph enumerates durable application states and their allowed transitions. Store transitions, transactional submission reservation, receipt reconciliation and expired-worker recovery check the graph. Existing document regeneration has its own locked expected state and allows only the same three preparation origins. Initial capture and restore use their existing insert and normalization contracts.",
+  "tested": {
+    "protected_base": "36f392be06910c71858be2ff121a19be0dbd0fca",
+    "commit": "59929de7717be4d03734ddfe23507273690e679f",
+    "tree": "9a595dfc5ff37b17484cb396028ad814878e917f",
+    "web_tree": "79e41c19636ed706b22f2edce2882c588cd4cdb5",
+    "source_sha256": {
+      "packages/persistence/store.py": "97E28882A7BBDF67ED5C65D7FEC6BA746FF52C0BF749CDDFD1AF3466261636EA",
+      "services/applications/confirmation_recovery.py": "D8202C2F8EC52691673A77D60647B99D884BD48A205A543FAF502443C85AC075",
+      "services/applications/state_machine.py": "E4F6BC606CB73771E69D5BBC90D4659C64552A021309A091C5EFB34ECD0BC723",
+      "services/applications/submission_admission.py": "2654936DB3209DDBD0F7810256BF2C5FA966223BF061020132A6B967A2166863",
+      "tests/browser/test_document_generation_audit.py": "DDB8A5BD84C2F89341B3F8D447F5920ED5960A20CBCBE3C60180A90EBEEA69AA",
+      "tests/browser/test_fleet_t10_confirmation_reload.py": "4D905E1EC32DF423D019DABEB5C78E2B892D7B01FAD305DC2F49B813EB8E3961",
+      "tests/browser/test_mj_req_140_form_classification.py": "54BAB58AE71C4E94CDB29DABFA6B8CCED46F1850FB9179A24EA79D0E2016C112",
+      "tests/browser/test_mock_application.py": "BDDF9CB37900FE4C6B8C677C92D0F4A6F1A9E5B0105D2A2E42F4B32CD58CE951",
+      "tests/integration/mock_admission_review_fixture.py": "759A55562395FC7144E0C98ACE1E7D0AB6AD2D0CC259F87EA733F48188E5D9BD",
+      "tests/integration/test_application_attempt_history.py": "A811D0A15FF06740C11B6350090D54CCF8EDDD60FA330F4DE031A5DEDC04FAB9",
+      "tests/integration/test_application_attempt_literal_fields_139.py": "D9B9D939AAADCAF6C877C98A024547EFD273F3FEF9691EE701CD70ECB42BAF97",
+      "tests/integration/test_application_audit_subject_history.py": "0D532BD357911B00B4A15B3D912C20877DCD150971606D59C35C685583239716",
+      "tests/integration/test_application_confirmation_recovered_attempt.py": "7F586DC87A5C3112A4F2EAEAAA6E8AEF7E52F5201B6718B1B9AF6591F60521B5",
+      "tests/integration/test_application_confirmation_recovery.py": "B23176E9E8E1391FEE96F7E290AD568A8710A855F65B372F4B5B863C3BB03D3B",
+      "tests/integration/test_application_state_machine_postgres.py": "56AC5FD9A90C95B1E1F056E5D99F116CDC24DCE4F192D93933305699FCF08201",
+      "tests/integration/test_configured_submission_limits.py": "8FC2833A6B2FE250E4AE2684ECF52338B7CC2AFBA3897D4BD06119BFDDD4D9AC",
+      "tests/integration/test_e2e_application_audit_events_criterion53.py": "725C13D4730D56569AC78D08EA35625A50C13BDFF640BCA6B5E42EBB5F91819A",
+      "tests/integration/test_fleet_t09_connected_admission.py": "6A0902C33D594B36D05AA4AB6BD736F2B71905D913D35F721B2A4AD48095C403",
+      "tests/integration/test_fleet_t10_confirmation_flow.py": "548320D81397BB98949EC85D6106AD1BE92A930132E76C48BE3F02AB3D8FD26F",
+      "tests/integration/test_fleet_t10_confirmation_timeout.py": "119C08B074E7F6AFCD0AFB738E6DA3FDF04F2D3DF2169635F376B8C380606546",
+      "tests/integration/test_live_submission_intent_admission.py": "E05475BA92C5800D24AD7765F80DCAE924E3F395EE0EE8A5932F03352586D0F0",
+      "tests/integration/test_local_persistence_acceptance.py": "3D43C2C0CFF916812B8AFE9D8ADB4FF6BD80CA85A8BF52E983C221DEE9659A84",
+      "tests/integration/test_process_restart_recovery_sustain_275.py": "94ECDD7028E2D4F2BA1B913CACE1F0B5EFCA06F196179409C71C1E50D81AD0FE",
+      "tests/integration/test_route_attempt_concurrency.py": "C9A2799C3471D097B6F66C475AAF2FEA1AAA2DC214705E9A855DE9DAD1881A20",
+      "tests/integration/test_submission_route_preflight.py": "96B9821CA6F6AB96F9DF700D93B0DA0AABBFFD62788822BC9E7E881C24137098",
+      "tests/integration/test_worker_lifecycle.py": "4D4AE2ADBABE8BCF19C1AE8839E0AD3AEE7E932FB05FC678E45910EB532A0F58",
+      "tests/unit/test_application_attempt_state_contract_sustain_221.py": "607DABCB0C1083E74CDB3F7E88D848B4E067A6C283E57DDFB9EA90E42238F951",
+      "tests/unit/test_application_form_classification_receipts.py": "61BC53A363B716CF1476D7BCFF47721739B94E1C1A4A8A3244AE428E65DD0DB7",
+      "tests/unit/test_application_state_contract.py": "AAB5CD82206D497823787BAAAF0FF4BF4B64F95B984B48C9EBCF1F6AB4027924",
+      "tests/unit/test_application_state_machine_137.py": "7EA4709ED202B76FCF629877B5CA59636F4F5ED4BCB82B2D506223EFC5BD9563",
+      "workers/operations.py": "F2969ED86675CFCF9A04CD81FE3E1E02EFC0FD1450B7C1FCE7CB79C7243DEB61",
+      "apps/web/package-lock.json": "C4B647FB70E0FAA1534B37AD13C285ECF6A32687A910A396A0D03F57EDCB7980"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "The state vocabulary and legal edges are explicit and closed over the database states. The issue's illustrative names map to durable application states, trace stages or separate job and tracking records."
+    },
+    {
+      "status": "PASS",
+      "scope": "Preparation proceeds through filling and validation before readiness or dry-run completion. Submission uncertainty is retained until in-transaction receipt reconciliation."
+    },
+    {
+      "status": "PASS",
+      "scope": "Guarded SQLite storage and normal mounted fixture flows preserve confirmation, audit history, restart, reprepare and existing user admission checks."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "The separately selected PostgreSQL recovery and application audit lifecycle checks are still unexecuted."
+    }
+  ],
+  "receipt": {
+    "groups": [
+      {
+        "name": "unit_state_and_reprepare",
+        "selectors": [
+          "tests/unit/test_application_attempt_state_contract_sustain_221.py",
+          "tests/unit/test_application_form_classification_receipts.py",
+          "tests/unit/test_application_state_contract.py",
+          "tests/unit/test_application_state_machine_137.py",
+          "tests/integration/test_application_reprepare.py"
+        ],
+        "cleanup_utc": "2026-12-14T17:35:09.8292045Z",
+        "remaining_owned_runners": 0,
+        "junit": [
+          {
+            "name": "python-junit.xml",
+            "sha": "DF3DD4832EA35C566AB52CBA56C5002D59222DDE6DAF5928D2C251D2F04D58D0",
+            "cases": 50,
+            "tests": 346,
+            "failures": 0,
+            "errors": 0,
+            "skips": 0,
+            "failed": []
+          }
+        ]
+      },
+      {
+        "name": "route_admission_and_worker",
+        "selectors": [
+          "tests/integration/test_submission_route_preflight.py::SubmissionRoutePreflightTests",
+          "tests/integration/test_worker_lifecycle.py::WorkerLifecycleTests::test_apply_mock_context_lookup_failure_does_not_change_outcome_or_log_diagnostics",
+          "tests/integration/test_worker_lifecycle.py::WorkerLifecycleTests::test_reserved_submission_only_reconciles_and_cannot_cancel",
+          "tests/integration/test_live_submission_intent_admission.py"
+        ],
+        "cleanup_utc": "2026-12-14T16:58:59.5407665Z",
+        "remaining_owned_runners": 0,
+        "junit": [
+          {
+            "name": "python-junit.xml",
+            "sha": "B3433311D4BC6957FE2459AE899E154BDFF4E622A349195BFE5C10A1388FFADB",
+            "cases": 34,
+            "tests": 60,
+            "failures": 0,
+            "errors": 0,
+            "skips": 0,
+            "failed": []
+          }
+        ]
+      },
+      {
+        "name": "audit_history_and_reconciliation",
+        "selectors": [
+          "tests/integration/test_application_audit_subject_history.py::ApplicationAuditSubjectHistoryTests",
+          "tests/integration/test_fleet_t09_connected_admission.py",
+          "tests/integration/test_fleet_t10_confirmation_flow.py",
+          "tests/integration/test_fleet_t10_confirmation_timeout.py",
+          "tests/integration/test_e2e_application_audit_events_criterion53.py",
+          "tests/integration/test_local_persistence_acceptance.py"
+        ],
+        "cleanup_utc": "2026-12-14T17:11:10.8208702Z",
+        "remaining_owned_runners": 0,
+        "junit": [
+          {
+            "name": "python-junit.xml",
+            "sha": "D1394EC80A85552AC222696E45A5F0D82C5EDB1D71499FDBFCBE873902046ECD",
+            "cases": 28,
+            "tests": 30,
+            "failures": 0,
+            "errors": 0,
+            "skips": 0,
+            "failed": []
+          }
+        ]
+      },
+      {
+        "name": "mounted_and_component",
+        "selectors": [
+          "src/application-confirmation-recovery.test.tsx",
+          "tests/browser/test_document_generation_audit.py",
+          "tests/browser/test_fleet_t10_confirmation_reload.py",
+          "tests/browser/test_mock_application.py::MockApplicationTests::test_uncertain_submission_without_receipt_does_not_retry",
+          "tests/browser/test_mock_application.py::MockApplicationTests::test_receipt_network_failure_is_persisted_as_uncertain",
+          "tests/browser/test_mj_req_140_form_classification.py"
+        ],
+        "cleanup_utc": "2026-12-14T17:25:15.7577595Z",
+        "remaining_owned_runners": 0,
+        "junit": [
+          {
+            "name": "application-state-graph-138-final-browser-junit.xml",
+            "sha": "583D0CF4B1EF74D287928E441233B5BA43F76B0BA237C8EDC47BD38BB3A20ECD",
+            "cases": 7,
+            "tests": 7,
+            "failures": 0,
+            "errors": 0,
+            "skips": 0,
+            "failed": []
+          },
+          {
+            "name": "application-state-graph-138-final-web-junit.xml",
+            "sha": "8760B4EECF1AB4E9F093DE4B5CB6FEE38C82CDE7CD71FB6EB5C1C784B7ED7CEF",
+            "cases": 14,
+            "tests": 14,
+            "failures": 0,
+            "errors": 0,
+            "skips": 0,
+            "failed": []
+          }
+        ]
+      }
+    ],
+    "scoped_parent_non_loopback_attempts": 0,
+    "web": {
+      "typecheck": "PASS",
+      "offline_build": "PASS",
+      "assets": {
+        "index.html": "64398F619B303BA1BA3FD446EB63F94DD86F9F06EE7336E11DA781CB177A563F",
+        "index-1fkrXbOS.css": "EE90E4C616EC8CAB229EDB810C5781D3DE49AC75ECF6D235D905BC6223A99587",
+        "index-DV5JC7sE.js": "12883D2B856466EF5CC47BCCAB7E4D95B175A7154DAABC3ECD2D248ED63600B8"
+      }
+    },
+    "postgresql": {
+      "status": "NOT_RUN",
+      "selected_cases": 9,
+      "attempts": [
+        {
+          "runner_revision": "R3",
+          "reason": "Reviewed daemon architecture label differed before fixture mutation",
+          "test_cases_run": 0,
+          "cleanup": "NOT_REQUIRED_NO_DOCKER_MUTATION"
+        },
+        {
+          "runner_revision": "R4",
+          "reason": "Watchdog rejected the image-ID representation before fixture mutation",
+          "test_cases_run": 0,
+          "cleanup": "NOT_REQUIRED_NO_DOCKER_MUTATION"
+        }
+      ],
+      "latest_offline_runner": {
+        "revision": "R5",
+        "passed_fake_tests": 19
+      }
+    }
+  },
+  "retained_red": [
+    {
+      "commit": "692305967b964d89a0972f20cf58dd46b6cd2a76",
+      "sha": "2E97AB6AC557105811CC974388CE14E5555D39445A8DA56B71A846F499DDC857",
+      "scope": "Logging test used a missing application. Same failure reproduced on protected base before fix and the fixture repair was integrated in PR #1553."
+    },
+    {
+      "commit": "97da595b0b1dad2683985350a35d254efd8d13bd",
+      "sha": "0A4EBC14E204DBB65F5C2E16F4F8D0BDFD1BB05C7692D6EFF827B61E40CCD79F",
+      "scope": "Route preflight fixture reused a real route without a valid controlled mock classification. The equivalent protected baseline reproduced the failure. The final scope uses the original mock route and the ordinary classification fixture before the existing admission call."
+    }
+  ],
+  "limits": [
+    "Controlled Windows SQLite, loopback, Chromium and Node component evidence. No real submissions, provider calls, deployed verification, hosted checks or complete release proof. Report groups separately because selectors may exercise adjacent contracts."
+  ],
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "p0_deliverables_inventory_1_23",
+    "reviewed_commit": "59929de7717be4d03734ddfe23507273690e679f",
+    "reviewed_tree": "9a595dfc5ff37b17484cb396028ad814878e917f",
+    "result": "Scoped GO after correction and exact graph-source readback. The review covered phase rules, uncertainty, existing authority and the classified mock fixture."
+  },
+  "recorded_at_utc": "2026-12-14T17:39:53Z"
+}

@@ -1739,6 +1739,15 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-137-worker-log-fixture.json"
           ]
+        },
+        {
+          "issue_number": 138,
+          "requirement_id": "MJ-REQ-137",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "Explicit application state transitions verified in SQLite and mounted fixture flows. PostgreSQL recovery and audit cases remain NOT_RUN.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-137-application-state-graph.json"
+          ]
         }
       ]
     },
