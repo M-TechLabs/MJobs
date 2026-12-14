@@ -386,6 +386,63 @@ class CompanyRedirectDiscovery57Tests(unittest.TestCase):
         self.assertEqual(resp.status_code, 409)
         self.assertEqual(self._counts(), {"requests": 0, "operations": 0, "tenants": 0, "routes": 1})
 
+    def test_alternate_aggregator_route_under_same_job_is_rejected_without_probe_or_writes(self):
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.routes, {
+                "id": "route-alt-57",
+                "job_id": "job-57",
+                "company_id": "comp-57",
+                "provider": "job-board",
+                "tenant": "",
+                "requisition": "req-57-alt",
+                "url": "https://other-board.example/redirect/99",
+            })
+        alt_endpoint = (
+            f"/profiles/{self.profile['id']}/jobs/job-57/routes/route-alt-57/discover-blocked-ats"
+        )
+        with patch("apps.api.company_route_discovery.resolve_aggregator_redirect") as mocked:
+            resp = self.client.post(
+                alt_endpoint,
+                json={"expected_profile_version": self.profile["version"]},
+            )
+            self.assertEqual(resp.status_code, 409)
+            mocked.assert_not_called()
+        self.assertEqual(self._counts(), {"requests": 0, "operations": 0, "tenants": 0, "routes": 2})
+
+    def test_post_probe_authority_snapshot_change_aborts_intent_write(self):
+        def tenant_mutating_resolver(*args, **kwargs):
+            with self.store.engine.begin() as connection:
+                upsert(connection, m.company_ats_tenants, {
+                    "id": "tenant-midflight-57",
+                    "company_id": "comp-57",
+                    "provider": "greenhouse",
+                    "tenant_identifier": "newco",
+                    "organization_identifier": "",
+                    "board_identifier": "",
+                    "confidence": 0.95,
+                    "evidence": ["PUBLIC_API_BOARD"],
+                    "first_seen_at": "2026-12-13T00:00:00Z",
+                    "last_seen_at": "2026-12-13T00:00:00Z",
+                })
+            return {
+                "status": "BLOCKED",
+                "reason": "REDIRECT_BLOCKED",
+                "ats_hint": {
+                    "provider": "greenhouse",
+                    "tenant": "newco",
+                    "host": "boards.greenhouse.io",
+                    "candidate_url": "https://boards.greenhouse.io/newco/jobs/42",
+                    "verified": False,
+                },
+            }
+
+        app = FastAPI()
+        app.include_router(create_company_route_discovery_router(self.store, resolver=tenant_mutating_resolver))
+        client = TestClient(app)
+        resp = client.post(self.endpoint, json={"expected_profile_version": self.profile["version"]})
+        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(self._counts(), {"requests": 0, "operations": 0, "tenants": 1, "routes": 1})
+
     def test_record_discovery_request_rejects_direct_new_ats_tenant_trigger(self):
         with self.store.engine.begin() as connection:
             with self.assertRaisesRegex(ValueError, "DISCOVERY_TRIGGER_INVALID"):

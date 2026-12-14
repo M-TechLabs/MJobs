@@ -109,6 +109,11 @@ def _load_bound_context(
     posting = connection.execute(posting_query).mappings().one_or_none()
     if posting is None or posting["job_id"] != job_id:
         raise HTTPException(409, "POSTING_BINDING_INVALID")
+    if (
+        candidate["application_url"] != route["url"]
+        or posting["application_url"] != route["url"]
+    ):
+        raise HTTPException(409, "ROUTE_POSTING_URL_MISMATCH")
 
     source_query = select(m.company_sources).where(
         m.company_sources.c.id == candidate["company_source_id"]
@@ -121,38 +126,53 @@ def _load_bound_context(
     if source["enabled"] is not True:
         raise HTTPException(409, "DISCOVERY_SOURCE_DISABLED")
 
-    domains = connection.execute(
-        select(m.company_domains.c.domain)
-        .where(
-            m.company_domains.c.company_id == job["company_id"],
-            m.company_domains.c.verified.is_(True),
-        )
-        .order_by(m.company_domains.c.domain)
-    ).scalars().all()
-    tenants = [
-        dict(row)
-        for row in connection.execute(
-            select(m.company_ats_tenants)
-            .where(m.company_ats_tenants.c.company_id == job["company_id"])
-            .order_by(m.company_ats_tenants.c.id)
-        ).mappings()
-    ]
+    domain_query = select(m.company_domains.c.domain).where(
+        m.company_domains.c.company_id == job["company_id"],
+        m.company_domains.c.verified.is_(True),
+    )
+    if lock and connection.dialect.name == "postgresql":
+        domain_query = domain_query.with_for_update(read=True, skip_locked=True)
+    domains = sorted(connection.execute(domain_query).scalars().all())
+    tenant_query = select(m.company_ats_tenants).where(
+        m.company_ats_tenants.c.company_id == job["company_id"]
+    )
+    if lock and connection.dialect.name == "postgresql":
+        tenant_query = tenant_query.with_for_update(read=True, skip_locked=True)
+    tenants = sorted(
+        (dict(row) for row in connection.execute(tenant_query).mappings()),
+        key=lambda row: (
+            str(row.get("provider") or ""),
+            str(row.get("tenant_identifier") or ""),
+            str(row.get("id") or ""),
+        ),
+    )
     return {
         "profile": profile,
         "job": dict(job),
         "route": route,
         "selected_candidate_id": selected_candidate_id,
         "source_id": source["id"],
-        "domains": list(domains),
+        "domains": domains,
         "tenants": tenants,
     }
 
 
+_ALLOWED_RESOLVER_STATUSES = frozenset({
+    "RESOLVED_EMPLOYER_ROUTE",
+    "RESOLVED_ATS_ROUTE",
+    "UNRESOLVED",
+    "BLOCKED",
+})
+
+
 def _sanitized_resolver_payload(result: dict[str, Any]) -> dict[str, Any]:
-    payload: dict[str, Any] = {"status": result.get("status")}
-    if "reason" in result:
+    status = result.get("status")
+    if status not in _ALLOWED_RESOLVER_STATUSES:
+        raise HTTPException(502, "DISCOVERY_RESOLVER_STATUS_INVALID")
+    payload: dict[str, Any] = {"status": status}
+    if status == "BLOCKED" and isinstance(result.get("reason"), str) and result["reason"]:
         payload["reason"] = result["reason"]
-    if result.get("status") in {"RESOLVED_EMPLOYER_ROUTE", "RESOLVED_ATS_ROUTE"}:
+    if status in {"RESOLVED_EMPLOYER_ROUTE", "RESOLVED_ATS_ROUTE"}:
         for key in ("candidate_url", "provider", "tenant"):
             if key in result:
                 payload[key] = result[key]
@@ -228,6 +248,8 @@ def create_company_route_discovery_router(
                 or current["selected_candidate_id"] != initial["selected_candidate_id"]
                 or current["source_id"] != initial["source_id"]
                 or current["job"]["company_id"] != initial["job"]["company_id"]
+                or current["domains"] != initial["domains"]
+                or current["tenants"] != initial["tenants"]
             ):
                 raise HTTPException(409, "DISCOVERY_SNAPSHOT_CHANGED")
 
