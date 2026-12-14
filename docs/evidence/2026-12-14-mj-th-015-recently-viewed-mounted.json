@@ -24,10 +24,8 @@
   "receipt": {
     "guard_sha256": "BDA15CA52072E28CEB55F459DBFE3DF98FE7F4AB151E71663E6BA3F608A91B17",
     "host_preflight": {
-      "utc": "2026-12-14T19:24:23.0398950Z",
+      "utc": "2026-12-14T19:24:23.039895Z",
       "samples": 10,
-      "cpu_percent": 30.18,
-      "free_gib": 18.22,
       "competing": 0
     },
     "python_selectors": [
@@ -81,7 +79,7 @@
   },
   "review": {
     "kind": "independent local non-author",
-    "reviewer": "ctx_b163eb8e3e16",
+    "reviewer": "Independent local non-author",
     "result": "Verified protected source revision/tree and the three JUnit hashes and counters. Guard-input and cleanup binding is a separate coordinator record assembled from the exact run."
   },
   "limits": [
