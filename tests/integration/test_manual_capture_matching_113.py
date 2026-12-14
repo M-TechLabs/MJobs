@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -84,6 +84,25 @@ class ManualCaptureMatching113Tests(unittest.TestCase):
                 stmt = stmt.where(m.matches.c.profile_id == profile_id)
             return [dict(row) for row in connection.execute(stmt).mappings()]
 
+    def _audit_rows(self, entity_id=None, action=None):
+        with self.store.engine.connect() as connection:
+            stmt = select(m.audit)
+            if entity_id is not None:
+                stmt = stmt.where(m.audit.c.entity_id == entity_id)
+            if action is not None:
+                stmt = stmt.where(m.audit.c.action == action)
+            return [dict(row) for row in connection.execute(stmt.order_by(m.audit.c.id)).mappings()]
+
+    def _table_counts(self):
+        tables = (m.companies, m.jobs, m.routes, m.postings, m.matches, m.audit)
+        with self.store.engine.connect() as connection:
+            return {
+                table.name: connection.execute(
+                    select(func.count()).select_from(table),
+                ).scalar_one()
+                for table in tables
+            }
+
     def test_manual_capture_with_profile_scores_approved_skill_and_reads_back(self):
         response = self.client.post(
             "/jobs/manual",
@@ -154,11 +173,21 @@ class ManualCaptureMatching113Tests(unittest.TestCase):
         self.assertEqual(requirements[0]["profile_evidence"], "NO_APPROVED_EVIDENCE")
 
     def test_manual_capture_replay_keeps_one_match_and_conflict_rolls_back(self):
+        profile_version = self.store.profile("skilled-profile")["version"]
         payload = self._payload("req-113-replay", profile_id="skilled-profile")
         first = self.client.post("/jobs/manual", json=payload)
         self.assertEqual(first.status_code, 201, first.text)
         first_body = first.json()
         job_id = first_body["job"]["id"]
+
+        discovered_audit = self._audit_rows("skilled-profile", "JOB_DISCOVERED")
+        scored_audit = self._audit_rows("skilled-profile", "MATCH_SCORED")
+        self.assertEqual(len(discovered_audit), 1)
+        self.assertEqual(discovered_audit[0]["payload"]["job_id"], job_id)
+        self.assertEqual(len(scored_audit), 1)
+        self.assertEqual(scored_audit[0]["payload"]["job_id"], job_id)
+        self.assertEqual(scored_audit[0]["payload"]["profile_version"], profile_version)
+        counts_after_first = self._table_counts()
 
         replay = self.client.post("/jobs/manual", json=payload)
         self.assertEqual(replay.status_code, 200, replay.text)
@@ -166,6 +195,9 @@ class ManualCaptureMatching113Tests(unittest.TestCase):
         self.assertFalse(replay_body["created"])
         self.assertEqual(replay_body["job"]["match"], first_body["job"]["match"])
         self.assertEqual(len(self._match_rows(job_id, "skilled-profile")), 1)
+        self.assertEqual(self._table_counts(), counts_after_first)
+        self.assertEqual(self._audit_rows("skilled-profile", "JOB_DISCOVERED"), discovered_audit)
+        self.assertEqual(self._audit_rows("skilled-profile", "MATCH_SCORED"), scored_audit)
 
         conflict = self.client.post(
             "/jobs/manual",
@@ -179,6 +211,18 @@ class ManualCaptureMatching113Tests(unittest.TestCase):
         rows = self._match_rows(job_id, "skilled-profile")
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["score"], first_body["job"]["match"]["score"])
+        self.assertEqual(self._table_counts(), counts_after_first)
+        self.assertEqual(self._audit_rows("skilled-profile", "JOB_DISCOVERED"), discovered_audit)
+        self.assertEqual(self._audit_rows("skilled-profile", "MATCH_SCORED"), scored_audit)
+
+    def test_manual_capture_unknown_profile_returns_404_without_writes(self):
+        before_counts = self._table_counts()
+        response = self.client.post(
+            "/jobs/manual",
+            json=self._payload("req-113-missing-profile", profile_id="missing-profile"),
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(self._table_counts(), before_counts)
 
 
 if __name__ == "__main__":
