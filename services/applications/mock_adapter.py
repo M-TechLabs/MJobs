@@ -18,6 +18,7 @@ from services.discovery.pipeline import MockClient
 from services.audit_history import record_mock_application_submitted
 from services.applications.preflight import (
     build_preflight_result,
+    latest_preflight,
     persist_preflight,
     questionnaire_fingerprint,
 )
@@ -134,6 +135,9 @@ def _visible_form_controls(page):
             repeatable: Boolean(control.closest('[data-mjobs-repeatable]')),
             repeatable_group: control.closest('[data-mjobs-repeatable]') ?
               (control.closest('[data-mjobs-repeatable]').getAttribute('data-mjobs-repeatable') || 'group') : null,
+            optional: Boolean(control.closest('[data-mjobs-optional-section]')),
+            optional_section_id: control.closest('[data-mjobs-optional-section]') ?
+              control.closest('[data-mjobs-optional-section]').getAttribute('data-mjobs-optional-section') : null,
             conditional: Boolean(control.closest('[data-mjobs-conditional]') ||
               control.hasAttribute('data-mjobs-dynamic-field'))
           }))""")
@@ -147,11 +151,18 @@ def _visible_form_controls(page):
                 or type(control.get("required")) is not bool
                 or type(control.get("multiple")) is not bool
                 or type(control.get("repeatable")) is not bool
+                or type(control.get("optional")) is not bool
                 or type(control.get("conditional")) is not bool
                 or any(value is not None and (not isinstance(value, str) or len(value) > 100)
                        for value in (control.get("question_id"), control.get("id"),
                                      control.get("name"), control.get("input_type"),
-                                     control.get("repeatable_group")))):
+                                     control.get("repeatable_group"),
+                                     control.get("optional_section_id")))
+                or (control.get("optional") is True and
+                    (not isinstance(control.get("optional_section_id"), str)
+                     or not _DYNAMIC_QUESTION_ID.fullmatch(control["optional_section_id"])))
+                or (control.get("optional") is False and
+                    control.get("optional_section_id") is not None)):
             return None
     return controls
 
@@ -521,6 +532,25 @@ def _include_question_shape(result, questionnaire, form_analysis=None):
 
 
 def _record_dynamic_review(store, application_id, preflight, problem):
+    # Persist a separate, value-free shape observation from actual bounded DOM
+    # descriptors. It is not a rehearsal acknowledgement and cannot authorize
+    # refill or submission.
+    descriptors = problem.get("fields") if isinstance(problem, dict) else None
+    if (isinstance(descriptors, list) and 1 <= len(descriptors) <= MAX_DYNAMIC_REQUIRED_FIELDS
+            and any(isinstance(field, dict) and
+                    (field.get("optional") is True or field.get("repeatable") is True)
+                    for field in descriptors)):
+        current = latest_preflight(store, application_id)
+        if (current is not None and current.get("is_current") is True
+                and current.get("metadata_fingerprint") == preflight.get("metadata_fingerprint")):
+            from services.applications.mock_dynamic_review import observe
+            from services.applications.rehearsal_store import RehearsalStoreError
+            try:
+                observe(store, application_id, preflight, descriptors)
+            except RehearsalStoreError:
+                # A malformed or stale observation remains review-required and
+                # must not turn into a passing observation or authorize action.
+                pass
     report = dict(preflight)
     mappings = list(report.get("mappings", []))
     known = {row.get("question_id") for row in mappings if isinstance(row, dict)}

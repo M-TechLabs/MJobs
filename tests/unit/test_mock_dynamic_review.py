@@ -1,9 +1,22 @@
 """Conditional-field admission rejects unsupported or changed control identity."""
 import copy
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
-from services.applications.mock_dynamic_review import _fields
+import httpx
+from sqlalchemy import delete, func, select, update
+
+from fixtures.mock_server import fixture_server
+from packages.persistence import models as m
+from packages.persistence.store import Store
+from services.applications import mock_dynamic_review
+from services.applications.preflight import build_preflight_result, persist_preflight
+from services.discovery.pipeline import discover
+from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from services.applications.mock_dynamic_review import _fields, _shape_observations
 
 
 class MockDynamicFieldContractTests(unittest.TestCase):
@@ -41,3 +54,179 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         profile = copy.deepcopy(PROFILE)
         profile["answers"][0]["user_approved"] = False
         self.assertIsNone(_fields(profile, {"mappings": [self.row]}, [self.control]))
+
+    def test_optional_and_repeatable_selects_never_enter_refill_fields(self):
+        for shape in ({"optional": True}, {"repeatable": True}):
+            with self.subTest(shape=shape):
+                self.assertIsNone(_fields(PROFILE, {"mappings": [self.row]},
+                                          [{**self.control, **shape}]))
+
+    def test_conditional_select_inside_optional_section_is_review_only(self):
+        control = {**self.control, "optional": True,
+                   "optional_section_id": "optional-details"}
+        self.assertIsNone(_fields(PROFILE, {"mappings": [self.row]}, [control]))
+
+    def test_legacy_descriptor_without_optional_key_remains_supported(self):
+        self.assertEqual(len(_fields(PROFILE, {"mappings": [self.row]}, [self.control])), 1)
+
+    def test_shape_observations_are_typed_bounded_and_value_free(self):
+        controls = [
+            {"question_id": "optional", "optional": True,
+             "optional_section_id": "details", "label": "Private user text"},
+            {"question_id": "experience", "repeatable": True,
+             "repeatable_group": "work", "value": "Private user value"},
+        ]
+        self.assertEqual(_shape_observations(controls), [
+            {"question_id": "optional", "kind": "OPTIONAL", "group": "details"},
+            {"question_id": "experience", "kind": "REPEAT", "group": "work"},
+        ])
+        self.assertNotIn("Private", repr(_shape_observations(controls)))
+        for bad in ([{**controls[0], "optional_section_id": "x" * 81}],
+                    [{**controls[1], "repeatable_group": "bad group"}],
+                    [{**controls[0], "optional": "yes"}],
+                    [{**controls[0], "optional_section_id": None}]):
+            with self.subTest(bad=bad):
+                self.assertIsNone(_shape_observations(bad))
+
+
+class MockDynamicReviewMetadataScopeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.store = Store(f"sqlite:///{(self.root / 'scope.db').as_posix()}")
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        self.store.save_profile(copy.deepcopy(PROFILE))
+        self.fixture = fixture_server()
+        self.origin = self.fixture.__enter__()
+        discover(self.store, self.origin, "fixture")
+        job = next(row for row in self.store.jobs() if row["requisition"] == "B")
+        self.application_id = prepare(self.store, job["id"], "fixture", self.root)
+        self.application = self.store.application(self.application_id)
+        with self.store.engine.connect() as connection:
+            route = connection.execute(select(m.routes).where(
+                m.routes.c.id == self.application["route_id"])).mappings().one()
+        self.route = dict(route)
+        self.questions = httpx.get(self.origin + "/ats/questions/B").json()
+        self.preflight = build_preflight_result(
+            PROFILE, self.route, self.questions, {"resume", "cover-letter"},
+            application_id=self.application_id,
+        )
+        self.controls = [
+            {"question_id": "optional-details", "id": "optional-details",
+             "name": "optional-details", "tag": "input", "input_type": "text",
+             "required": False, "repeatable": False, "optional": True,
+             "optional_section_id": "optional-details"},
+            {"question_id": "experience-role", "id": "experience-role-1",
+             "name": "experience-role-1", "tag": "select", "input_type": "select-one",
+             "required": True, "repeatable": True, "repeatable_group": "experience"},
+        ]
+
+    def tearDown(self):
+        self.store.engine.dispose()
+        self.fixture.__exit__(None, None, None)
+        self.temp.cleanup()
+
+    def _persist_metadata(self, fingerprint):
+        preflight = {**self.preflight, "metadata_fingerprint": fingerprint,
+                     "profile_version": self.application["profile_version"],
+                     "document_version": self.application["document_version"],
+                     "route_id": self.application["route_id"]}
+        persist_preflight(self.store, self.application_id, preflight)
+        return preflight
+
+    def _observation_count(self):
+        with self.store.engine.connect() as connection:
+            return connection.execute(select(func.count()).select_from(m.audit).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == mock_dynamic_review.ACTION,
+            )).scalar_one()
+
+    def _assert_context_shift_rejects_observation(self, mutate):
+        preflight = self._persist_metadata("c" * 64)
+        before = self._observation_count()
+        self.assertEqual(before, 0)
+        original_context = mock_dynamic_review._context
+
+        def capture_then_mutate(*args, **kwargs):
+            captured = original_context(*args, **kwargs)
+            mutate()
+            return captured
+
+        with patch.object(mock_dynamic_review, "_context", side_effect=capture_then_mutate):
+            with self.assertRaises(mock_dynamic_review.RehearsalStoreError):
+                mock_dynamic_review.observe(
+                    self.store, self.application_id, preflight, self.controls)
+        self.assertEqual(self._observation_count(), before)
+
+    def test_route_change_after_capture_refuses_observation_write(self):
+        def change_route():
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.routes).where(
+                    m.routes.c.id == self.application["route_id"],
+                ).values(url=self.route["url"] + "/changed"))
+
+        self._assert_context_shift_rejects_observation(change_route)
+
+    def test_document_revision_change_after_capture_refuses_observation_write(self):
+        def change_document_revision():
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.applications).where(
+                    m.applications.c.id == self.application_id,
+                ).values(document_version=self.application["document_version"] + 1))
+
+        self._assert_context_shift_rejects_observation(change_document_revision)
+
+    def test_persisted_shapes_require_same_current_metadata_scope(self):
+        first = self._persist_metadata("a" * 64)
+        observed = mock_dynamic_review.observe(
+            self.store, self.application_id, first, self.controls)
+        self.assertFalse(observed["ready"])
+        self.assertEqual(observed["observations"], [
+            {"question_id": "optional-details", "kind": "OPTIONAL", "group": "optional-details"},
+            {"question_id": "experience-role", "kind": "REPEAT", "group": "experience"},
+        ])
+        self.assertEqual(observed["blockers"], ["MOCK_DYNAMIC_FIELDS_UNSUPPORTED"])
+        self.assertIsNone(observed["latest_review"])
+        self.assertFalse(observed["submission_enabled"])
+        with self.store.engine.connect() as connection:
+            payload = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == mock_dynamic_review.ACTION,
+            ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one()
+        self.assertEqual(payload["shapes"], observed["observations"])
+        self.assertIsNone(payload["fields"])
+        self.assertNotIn("United States", repr(payload))
+        self.assertNotIn("Engineer", repr(payload))
+        with self.assertRaises(mock_dynamic_review.RehearsalStoreError):
+            mock_dynamic_review.observe(self.store, self.application_id, first, [None])
+        after_malformed = mock_dynamic_review.preview(self.store, "fixture", self.application_id)
+        self.assertEqual(after_malformed["fingerprint"], observed["fingerprint"])
+        self.assertEqual(after_malformed["observations"], observed["observations"])
+
+        second = self._persist_metadata("b" * 64)
+        stale = mock_dynamic_review.preview(self.store, "fixture", self.application_id)
+        self.assertIn("MOCK_DYNAMIC_INPUTS_CHANGED", stale["blockers"])
+        self.assertEqual(stale["observations"], [])
+        with self.store.engine.connect() as connection:
+            prior_count = connection.execute(select(func.count()).select_from(m.audit).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == mock_dynamic_review.ACTION,
+            )).scalar_one()
+        with self.assertRaises(mock_dynamic_review.RehearsalStoreError):
+            mock_dynamic_review.observe(self.store, self.application_id, first, self.controls)
+        with self.store.engine.connect() as connection:
+            after_count = connection.execute(select(func.count()).select_from(m.audit).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == mock_dynamic_review.ACTION,
+            )).scalar_one()
+        self.assertEqual(after_count, prior_count)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(delete(m.audit).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
+            ))
+        missing = mock_dynamic_review.preview(self.store, "fixture", self.application_id)
+        self.assertIn("MOCK_DYNAMIC_INPUTS_CHANGED", missing["blockers"])
+        self.assertEqual(missing["observations"], [])

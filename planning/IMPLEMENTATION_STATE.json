@@ -262,7 +262,10 @@
     "2026-12-14. MJ-REQ-124 verifies default-on resume tailoring in the mounted first-run preparation workflow and preserves the selected job's explicit opt-out. Evidence docs/evidence/2026-12-14-mj-req-124-first-run-tailoring-default.json.",
     "MJ-REF-048 #459 records the mounted saved-search configuration and exact fixture scheduling lineage as PARTIAL. Evidence docs/evidence/2026-12-14-mj-ref-048-campaign-configuration-lineage.json.",
     "MJ-REQ-123 #124 records the mounted application automation preference as PARTIAL. Evidence docs/evidence/2026-12-14-mj-req-123-application-mode-preferences.json.",
-    "MJ-REF-033 #403 records the mounted explicit browser diagnostic and durable child receipt as PARTIAL. Evidence docs/evidence/2026-12-14-mj-ref-033-explicit-browser-diagnostic.json."
+    "MJ-REF-033 #403 records the mounted explicit browser diagnostic and durable child receipt as PARTIAL. Evidence docs/evidence/2026-12-14-mj-ref-033-explicit-browser-diagnostic.json.",
+    "MJ-REQ-293 #294 records the passing protected Windows full-unit checkpoint as PARTIAL. Evidence docs/evidence/2026-12-14-mj-req-293-protected-windows-unit.json.",
+    "MJ-REQ-133 #134 records the mounted value-free dynamic shape review as PARTIAL. Evidence docs/evidence/2026-12-14-mj-req-133-mounted-dynamic-shapes.json.",
+    "MJ-REQ-122 #123 records the ordinary generic HTML structural review as PARTIAL. Evidence docs/evidence/2026-12-14-mj-req-122-generic-html-structural-review.json."
   ],
   "blocked_capabilities": [],
   "active_requirements": [
@@ -598,7 +601,10 @@
     "2026-12-14. The focused first-run slice passed one protected-base SQLite check, four Node 24 component cases and one mounted Chromium case. Evidence docs/evidence/2026-12-14-mj-req-124-first-run-tailoring-default.json.",
     "Guarded campaign configuration and discovery lineage passed 30 Python cases plus 23 subtests, five Node 24 component cases, and one mounted Chromium case. Typecheck and build passed. Evidence docs/evidence/2026-12-14-mj-ref-048-campaign-configuration-lineage.json.",
     "Guarded application preference replay on current base passed one migrated SQLite API case, six Node 24 component cases, and one mounted Chromium case. Typecheck and build passed. Evidence docs/evidence/2026-12-14-mj-req-123-application-mode-preferences.json.",
-    "Guarded exact protected diagnostic verified 10 Python cases plus 8 subtests, 19 Node 24 component cases, one mounted Chromium case, typecheck and build. Evidence docs/evidence/2026-12-14-mj-ref-033-explicit-browser-diagnostic.json."
+    "Guarded exact protected diagnostic verified 10 Python cases plus 8 subtests, 19 Node 24 component cases, one mounted Chromium case, typecheck and build. Evidence docs/evidence/2026-12-14-mj-ref-033-explicit-browser-diagnostic.json.",
+    "Protected Windows unit suite passed with 9,564 tests and 8,560 passing subtests, 60 skips, zero failures/errors, and no remaining owned process. Evidence docs/evidence/2026-12-14-mj-req-293-protected-windows-unit.json.",
+    "Guarded dynamic-form proof passed 16 Python cases plus 21 subtests, six component cases, one mounted Chromium, typecheck and build. Evidence docs/evidence/2026-12-14-mj-req-133-mounted-dynamic-shapes.json.",
+    "Guarded generic HTML provider dispatch and durable review passed 12 Python cases plus 23 subtests. Evidence docs/evidence/2026-12-14-mj-req-122-generic-html-structural-review.json."
   ],
   "tests_failed": [
     "MJ-REQ-004 clean-tree guard full local suite: 661 tests, 1 failure, 0 skips. Existing timing-sensitive application-pipeline browser test failed its server-thread shutdown assertion; isolated rerun passed. See docs/evidence/2026-10-06-fact-review-clean-tree.json and %TEMP%\\mjobs-req004-clean-tree-full-suite.log.",
