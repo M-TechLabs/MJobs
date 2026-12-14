@@ -1,5 +1,6 @@
 """Profile preference gates only automatic local rehearsal loading."""
 from copy import deepcopy
+from contextlib import ExitStack
 from pathlib import Path
 import tempfile
 import threading
@@ -110,13 +111,13 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                 external = []
                 form_review_posts = []
                 rehearsal_review_posts = []
-                submit_requests = []
+                mock_run_submissions = []
                 rehearsal_gets = []
-                with sync_playwright() as playwright:
+                with sync_playwright() as playwright, ExitStack() as cleanup:
                     browser = playwright.chromium.launch(headless=True)
+                    cleanup.callback(browser.close)
                     context = browser.new_context()
-                    self.addCleanup(browser.close)
-                    self.addCleanup(context.close)
+                    cleanup.callback(context.close)
 
                     def local_only(route):
                         parsed = urlsplit(route.request.url)
@@ -131,9 +132,10 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                         if (route.request.method == "POST"
                                 and parsed.path.endswith("/rehearsal/reviews")):
                             rehearsal_review_posts.append(parsed.path)
-                        if route.request.method == "POST" and parsed.path in {
-                                "/submit", "/applications/submit", "/mock-run"}:
-                            submit_requests.append(parsed.path)
+                        if (route.request.method == "POST"
+                                and parsed.path ==
+                                f"/profiles/fixture/applications/{application_id}/mock-run"):
+                            mock_run_submissions.append(parsed.path)
                         route.continue_()
 
                     context.route("**/*", local_only)
@@ -260,11 +262,9 @@ class ApplicationFormPreparationPreferenceBrowserTests(unittest.TestCase):
                         "button", name="Prepare Application", exact=True,
                     )).to_be_enabled()
                     self.assertEqual(form_review_posts, [])
-                    self.assertEqual(submit_requests, [])
+                    self.assertEqual(mock_run_submissions, [])
                     self.assertEqual(external, [])
                     self.assertEqual(len(rehearsal_review_posts), 0 if enabled else 1)
-                    context.close()
-                    browser.close()
             finally:
                 server.should_exit = True
                 thread.join(timeout=10)
