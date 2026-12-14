@@ -1,5 +1,5 @@
 """Relational authority for the initial product spine."""
-from sqlalchemy import Boolean, CheckConstraint, Column, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, MetaData, String, Table, Text, UniqueConstraint, false, true
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, MetaData, String, Table, Text, UniqueConstraint, false, true
 
 metadata = MetaData()
 
@@ -242,6 +242,25 @@ interview_prep_packs = table(
         UniqueConstraint("profile_id", "job_id", "pack_version",
                          name="uq_interview_prep_pack_profile_job_version"),
         CheckConstraint("pack_version >= 1", name="ck_interview_prep_pack_version_positive"),
+    ),
+)
+networking_outreach_drafts = table(
+    "networking_outreach_drafts",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("job_id", ForeignKey("canonical_jobs.id", ondelete="CASCADE"), nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("profile_version", String(64), nullable=False),
+    Column("job_fingerprint", String(64), nullable=False),
+    Column("request_id", String(128), nullable=False),
+    Column("payload_fingerprint", String(64), nullable=False),
+    Column("content", JSON, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    constraints=(
+        UniqueConstraint("profile_id", "job_id", "version",
+                         name="uq_networking_outreach_profile_job_version"),
+        UniqueConstraint("profile_id", "job_id", "request_id",
+                         name="uq_networking_outreach_profile_job_request"),
+        CheckConstraint("version > 0", name="ck_networking_outreach_version_positive"),
     ),
 )
 uploaded_resumes = table("uploaded_resumes", Column("profile_id", ForeignKey("career_profiles.id"), nullable=False),
