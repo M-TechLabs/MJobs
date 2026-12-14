@@ -1,0 +1,57 @@
+{
+  "requirement_id": "MJ-REQ-293",
+  "github_issue": 294,
+  "status": "PARTIAL",
+  "scope": "The full Windows Python unit suite passed on protected 6663f046 after the credited fixture repairs. The recorded Windows/local result has zero failures, 60 skips and a separate scoped socket/DNS counter. The complete multi-source workflow, PostgreSQL/Redis integration, browser matrix, Compose persistence, operator checks and release remain open.",
+  "tested": {
+    "commit": "6663f046a37ba93e5adfba6fcac05bc35c853c65",
+    "tree": "6ff4113f917122232a1fe55d3bd10fb4d4db4f3a",
+    "platform": "Windows",
+    "python_version": "3.12.10",
+    "python_sha256": "0B471133E110CFB53A061CAD528CE8E517D7B9AC41A0A396C39AD795A487FC14",
+    "guard_sha256": "BDA15CA52072E28CEB55F459DBFE3DF98FE7F4AB151E71663E6BA3F608A91B17",
+    "argv": "python.exe -B <pinned-loopback-wrapper> -q -p no:cacheprovider -o addopts= --junitxml=<private-receipt> tests/unit",
+    "companion_build": "Pinned Node 24 build.cjs and Python package.py",
+    "companion_archive_sha256": "32D810A45077681C6C18A377423F1FF9F7F277443A3FB27E92BF95DD6D0C6112"
+  },
+  "result": {
+    "exit": 0,
+    "passed": 9564,
+    "passed_subtests": 8560,
+    "skipped": 60,
+    "failures": 0,
+    "errors": 0,
+    "warnings": 11,
+    "junit_case_elements": 9622,
+    "junit_aggregate": 18184,
+    "junit_sha256": "0223BE84BCB4A35A4A9AD8BA39C56C7F7E69BBB22D847E0AAC20A2ACFAA63066",
+    "stdout_sha256": "7103BE686765331B22AF641871D89288BF8F6DC45384D784A51DCCF97FE84BFC",
+    "stderr_sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
+    "scope_non_loopback_python_attempts": 0,
+    "child_attempt_counter": "Per process; the parent counter is not aggregate system egress.",
+    "started_at_utc": "2026-12-14T14:42:02.3311236Z",
+    "exit_at_utc": "2026-12-14T14:56:22.5088248Z",
+    "cleanup_verified_utc": "2026-12-14T14:56:39.1244208Z",
+    "owned_runtime_remaining": 0,
+    "cpu_mean_percent": 18.67,
+    "free_ram_gib": 19.1,
+    "preexisting_competing_processes": 0
+  },
+  "previous_windows_full": {
+    "commit": "ed101aaa53ab0cd4a4e4d3603bf4f79e4aa2c046",
+    "tree": "6d0e9ad5dbaf41f403ea5083f94e4df1ac9882ad",
+    "exit": 1,
+    "passed": 9563,
+    "skipped": 60,
+    "reported_failure": "tests/unit/test_acceptance_integrity.py::test_combined_output_limit_accepts_exact_boundary_only[1] returned COMMAND_TIMEOUT",
+    "junit_sha256": "9507E8E7EB847BF1D2F8EDC381E9D19E58BC657C35E4BC9F7AA0563CEF5D08D7",
+    "resolution": "Protected PR #1540 sets a two-second allowance only in the output-boundary fixture, preserving the exact cap and its plus-one refusal. The original focused retry passed both variants and the repaired audit module passed 118 with three Windows symlink-privilege skips."
+  },
+  "prior_repair": "Protected PR #1531 repaired the earlier named test fixture and detector failures. The latest run built the normal Browser Companion package before unit collection.",
+  "not_run": [
+    "Full protected PostgreSQL and Redis integration matrix",
+    "Full browser and Linux release matrix",
+    "Deployment, operator attestations and live provider acceptance"
+  ],
+  "recorded_at_utc": "2026-12-14T14:57:20Z"
+}
