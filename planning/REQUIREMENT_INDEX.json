@@ -402,7 +402,7 @@
       "priority": "P4",
       "area": "web_api_analytics",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REF-046",
