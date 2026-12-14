@@ -883,9 +883,10 @@
       "evidence": [
         "docs/evidence/2026-10-01-ats-detection-search.json",
         "docs/evidence/2026-12-14-protected-source-provenance-and-private-download.json",
-        "docs/evidence/2026-12-14-mj-req-064-fetched-ats-observation.json"
+        "docs/evidence/2026-12-14-mj-req-064-fetched-ats-observation.json",
+        "docs/evidence/2026-12-14-mj-req-064-verify-typed-advisory.json"
       ],
-      "note": "Hostname, redirect, URL structure, script/public API URL patterns, form actions, explicit widget configuration and structured JSON-LD are covered. At the original checkpoint HTML-signature and dynamically observed public endpoint detection were unverified. See docs/evidence/2026-10-01-ats-detection-search.json.\n\n2026-12-14. Captured HTML signatures and resource hints corroborate ATS detection. Synthetic flywheel controls preserve a supported advertised feed and the handoff of exact native tenant evidence. A trusted normal producer for dynamically observed public request evidence remains absent. The native handoff test substitutes fixture enrollment.\n\nScoped local verification records a bounded advisory observation for the actual fetched endpoint. Detector use of observed endpoint evidence remains PARTIAL.",
+      "note": "Hostname, redirect, URL structure, script/public API URL patterns, form actions, explicit widget configuration and structured JSON-LD are covered. At the original checkpoint HTML-signature and dynamically observed public endpoint detection were unverified. See docs/evidence/2026-10-01-ats-detection-search.json.\n\n2026-12-14. Captured HTML signatures and resource hints corroborate ATS detection. Synthetic flywheel controls preserve a supported advertised feed and the handoff of exact native tenant evidence. A trusted normal producer for dynamically observed public request evidence remains absent. The native handoff test substitutes fixture enrollment.\n\nScoped local verification records a bounded advisory observation for the actual fetched endpoint. Detector use of observed endpoint evidence remains PARTIAL.\n\nOrdinary authorized Verify consumes an independent exact fetched URL advisory after classification. Dynamic public page endpoint evidence remains partial.",
       "priority": "P2",
       "area": "company_ats_discovery",
       "category": "major-feature"

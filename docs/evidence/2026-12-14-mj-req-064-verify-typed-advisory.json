@@ -1,0 +1,74 @@
+{
+  "requirement_id": "MJ-REQ-064",
+  "github_issue": 65,
+  "status": "PARTIAL",
+  "scope": "The ordinary source Verify worker consumes a typed advisory from the exact fetched recognized career endpoint after its independent page classification and within its existing authorized scope.",
+  "tested": {
+    "protected_base": "e70c0e82c7598e3e9515734bc111529f4e8e65c3",
+    "commit": "f0925df40e865b7dad25c31cd4d575c553d985e6",
+    "tree": "41c28541bf849ac66fc86997251b7c1876806cc7",
+    "donor": "1f21cdc7b7f494366b7b894560e7b0045098acb4",
+    "source_git_blobs": {
+      "services/ats_detection/detector.py": "96411f1b619eb971895a31cd09e4952b57bea394",
+      "services/company_discovery/monitoring.py": "922a9414755240dfbd3db68ba52f8cfd88ec8bf4",
+      "tests/integration/test_company_source_fetch_observation_064.py": "27519cd1a6afea4deb1567fe75836d9989281a8b"
+    }
+  },
+  "criteria": [
+    {
+      "status": "PASS",
+      "scope": "Admitted successful Workable Verify emits its scoped advisory from the actual fetched URL."
+    },
+    {
+      "status": "PASS",
+      "scope": "The same-origin Workday-shaped redirect with weak structure stays NO_MATCH with no advisory. Unvisited, generic, foreign, stale, failed and expired ownership conditions emit no trusted observation."
+    },
+    {
+      "status": "PASS",
+      "scope": "Ordinary detector results and its confidence, authority, enrollment and routing are unchanged by the advisory."
+    },
+    {
+      "status": "PARTIAL",
+      "scope": "Dynamic public page endpoint observations and their trusted detector consumption remain open."
+    }
+  ],
+  "receipt": {
+    "start_utc": "2026-12-14T19:15:53.0155442Z",
+    "finish_utc": "2026-12-14T19:16:04.2079979Z",
+    "cleanup_utc": "2026-12-14T19:16:15.8493792Z",
+    "python_selectors": [
+      "tests/integration/test_company_source_fetch_observation_064.py",
+      "tests/unit/test_ats_detection.py",
+      "tests/unit/test_ats_detection_signals_064.py",
+      "tests/integration/test_ats_detection_flywheel_signals_064.py",
+      "tests/integration/test_company_source_verification_82.py"
+    ],
+    "counts": {
+      "python_cases": 79,
+      "subtests": 271
+    },
+    "junit": {
+      "name": "python-junit.xml",
+      "sha": "1909876D602441C749530125BE77ABD2A89318589BD12877293D35CA0F075C94",
+      "cases": 79,
+      "tests": 350,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "failed": []
+    },
+    "scoped_non_loopback_attempts": 0,
+    "remaining_owned_runners": 0
+  },
+  "review": {
+    "kind": "independent local non-author",
+    "reviewer": "p2_adp_detector_gap",
+    "reviewed_commit": "f0925df40e865b7dad25c31cd4d575c553d985e6",
+    "reviewed_tree": "41c28541bf849ac66fc86997251b7c1876806cc7",
+    "result": "GO for the scoped typed Verify consumer after independent source, exact pinned guard receipt readback, and correction scope review."
+  },
+  "limits": [
+    "Controlled local Python fixtures. No extra reads, live provider activity, external applications, browser network capture or release validation."
+  ],
+  "recorded_at_utc": "2026-12-14T19:17:34Z"
+}
