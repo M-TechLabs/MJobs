@@ -96,6 +96,9 @@ describe('saved match explanation client', () => {
 
     const result = await client.load(profileId, searchProfileId, jobId);
 
+    if (result.state === 'UNAVAILABLE') {
+      throw new Error('Expected a scored legacy explanation.');
+    }
     expect(result.resolution).toBe('LEGACY_DEFAULT');
     expect(result.state).toBe('READY');
     expect(result.scoring_profile).toBeNull();
