@@ -2,7 +2,8 @@
   "schema_version": 1,
   "requirement": "MJ-REQ-294",
   "issue": 295,
-  "observed_utc": "2026-12-13T21:52:21Z",
+  "initial_crosswalk_observed_at_utc": "2026-12-13T21:52:21Z",
+  "guarded_confirmation_addendum_recorded_at_utc": "2026-12-14T00:35:34Z",
   "base_revision": "35563ea3b456fc6bdcc7dff5f25a230b3892467d",
   "canonical_result_at_base": "NOT_RUN",
   "scope": "Conservative crosswalk of the 70 issue deliverables to existing section-level evidence. It records evidence availability and limitations; it does not claim product acceptance.",
@@ -50,8 +51,8 @@
       "docs/evidence/2026-11-03-webpro-642e4b-implementation-report/criteria.json"
     ],
     "finding": "A controlled mock source/ATS end-to-end workflow is defined, and the prior report discusses mock testing, but no complete end-to-end CI result is evidenced for the assigned base. The report explicitly limits its acceptance to MJ-REQ-295 and says the original complete journey is not established.",
-    "current_local_attempt": "The exact protected Windows run reached the validated dry run. The confirmation operation stopped with BROWSER_PROFILE_UNSAFE before any attempt steps. Five companion fixture tests passed.",
-    "current_local_retest": "Protected PR #1431 passed the guarded Windows synthetic confirmation with an approved ephemeral encrypted empty session. The mounted journey recorded one consented mock confirmation and reopened its receipt.",
+    "initial_local_attempt": "The exact protected Windows run reached the validated dry run. The confirmation operation stopped with BROWSER_PROFILE_UNSAFE before any attempt steps. Five companion fixture tests passed.",
+    "guarded_local_retest": "Protected PR #1431 passed the guarded Windows synthetic confirmation with an approved ephemeral encrypted empty session. The mounted journey recorded one consented mock confirmation and reopened its receipt.",
     "next_evidence_needed": "Full recovery, Compose execution and hosted end-to-end CI remain NOT_RUN. The ordinary Windows persistent-profile path retains its separate readmission blocker."
   },
   "deliverables": [
