@@ -5037,7 +5037,18 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-145-delivery-control",
       "draft_until_verified": true,
-      "notes": "Restores catalogued requirements omitted from the original queue; full acceptance remains required. webpro-20261103T031738Z-642e4b: PR #902 verifies the bounded public recovery inventory at 3414e7400e57b3f2f2d2d85298e40a2aabf21253 (42 tests and 43 subtests PASS, 0 skips); MJ-REQ-292 remains PARTIAL and the 290-293 umbrella stays QUEUED. Source/evidence at docs/evidence/2026-11-03-webpro-642e4b-recovery-inventory/source-execution.json; protected integration and deployment stages remain separately recorded. webpro-20261103T031738Z-642e4b, WEBPRO-642E4B-RECOVERY-V3-COMPLETENESS: PR #902 corrects the historical-v2 false PASS missed by the prior review. Fresh v3 captures are required; explicit v1/v2 inventories require recapture, the admitted budget is 1-200 jobs, and missing inventory remains NOT_RUN. Exact source 7295de87ad87ba06ca1f2c4ef4d114801489c6f5: 51 tests and 43 subtests PASS; legacy 1 FAIL and the initial provenance failure remain recorded. Prior receipts and notes are preserved. MJ-REQ-292 remains PARTIAL; the 290-293 umbrella stays QUEUED. Evidence: docs/evidence/2026-11-03-webpro-642e4b-recovery-inventory/v3-source-execution.json."
+      "notes": "Restores catalogued requirements omitted from the original queue; full acceptance remains required. webpro-20261103T031738Z-642e4b: PR #902 verifies the bounded public recovery inventory at 3414e7400e57b3f2f2d2d85298e40a2aabf21253 (42 tests and 43 subtests PASS, 0 skips); MJ-REQ-292 remains PARTIAL and the 290-293 umbrella stays QUEUED. Source/evidence at docs/evidence/2026-11-03-webpro-642e4b-recovery-inventory/source-execution.json; protected integration and deployment stages remain separately recorded. webpro-20261103T031738Z-642e4b, WEBPRO-642E4B-RECOVERY-V3-COMPLETENESS: PR #902 corrects the historical-v2 false PASS missed by the prior review. Fresh v3 captures are required; explicit v1/v2 inventories require recapture, the admitted budget is 1-200 jobs, and missing inventory remains NOT_RUN. Exact source 7295de87ad87ba06ca1f2c4ef4d114801489c6f5: 51 tests and 43 subtests PASS; legacy 1 FAIL and the initial provenance failure remain recorded. Prior receipts and notes are preserved. MJ-REQ-292 remains PARTIAL; the 290-293 umbrella stays QUEUED. Evidence: docs/evidence/2026-11-03-webpro-642e4b-recovery-inventory/v3-source-execution.json.",
+      "slice_history": [
+        {
+          "issue_number": 294,
+          "requirement_id": "MJ-REQ-293",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "The full Windows Python unit suite passed on protected 6663f046 after the credited fixture repairs. The recorded Windows/local result has zero failures, 60 skips and a separate scoped socket/DNS counter. The complete multi-source workflow, PostgreSQL/Redis integration, browser matrix, Compose persistence, operator checks and release remain open.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-293-protected-windows-unit.json"
+          ]
+        }
+      ]
     },
     {
       "id": "MJ-PR-146",

@@ -3875,9 +3875,11 @@
     },
     {
       "requirement_id": "MJ-REQ-293",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-14-mj-req-293-protected-windows-unit.json"
+      ],
+      "note": "The full Windows Python unit suite passed on protected 6663f046 after the credited fixture repairs. The recorded Windows/local result has zero failures, 60 skips and a separate scoped socket/DNS counter. The complete multi-source workflow, PostgreSQL/Redis integration, browser matrix, Compose persistence, operator checks and release remain open.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
