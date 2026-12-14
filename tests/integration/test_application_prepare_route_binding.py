@@ -15,6 +15,7 @@ from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now
 from services.applications.preflight import latest_preflight, persist_preflight
+from services.applications.configuration import configured_submission_policy
 from services.applications.form_review_providers import normalize_application_route
 from services.applications.provider_registry import ApplicationAdapterRegistry
 from tests.integration.test_spine import PROFILE
@@ -104,6 +105,39 @@ class ApplicationPrepareRouteBindingTests(unittest.TestCase):
         response = self.client.get(self.application_url)
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
+
+    def test_prepare_replay_keeps_saved_tailoring_default_and_rejects_explicit_mismatch(self):
+        self.assertIs(configured_submission_policy({}).external_submissions_enabled, False)
+        new_request = self.client.post("/applications", json={
+            "profile_id": "fixture", "job_id": self.job_id,
+            "request_id": "new-default-on", "route_mode": "THIS_ROUTE",
+            "route_id": self.route_a,
+        })
+        self.assertEqual(new_request.status_code, 202, new_request.text)
+        self.assertIs(self.operation(new_request.json()["operation_id"])["params"]["tailor_resume"], True)
+
+        payload = {
+            "profile_id": "fixture", "job_id": self.job_id,
+            "request_id": "legacy-default-replay", "route_mode": "THIS_ROUTE",
+            "route_id": self.route_a, "tailor_resume": False,
+        }
+        first = self.client.post("/applications", json=payload)
+        self.assertEqual(first.status_code, 202, first.text)
+        first_operation = self.operation(first.json()["operation_id"])
+        self.assertIs(first_operation["params"]["tailor_resume"], False)
+
+        legacy_retry = {key: value for key, value in payload.items() if key != "tailor_resume"}
+        replay = self.client.post("/applications", json=legacy_retry)
+        self.assertEqual(replay.status_code, 202, replay.text)
+        self.assertEqual(replay.json()["operation_id"], first.json()["operation_id"])
+        self.assertIs(self.operation(replay.json()["operation_id"])["params"]["tailor_resume"], False)
+
+        mismatch = self.client.post("/applications", json={**legacy_retry, "tailor_resume": True})
+        self.assertEqual(mismatch.status_code, 409, mismatch.text)
+        self.assertEqual(mismatch.json()["detail"], "PREPARATION_REQUEST_CONFLICT")
+        with self.store.engine.connect() as connection:
+            kinds = set(connection.execute(select(m.operations.c.kind)).scalars())
+        self.assertEqual(kinds, {"PREPARE"})
 
     def admit(self, route_id, request_id):
         response = self.client.post("/applications", json={
