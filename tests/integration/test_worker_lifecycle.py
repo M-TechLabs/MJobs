@@ -268,20 +268,26 @@ class WorkerLifecycleTests(unittest.TestCase):
         self.assertNotIn("submit", message)
 
     def test_apply_mock_context_lookup_failure_does_not_change_outcome_or_log_diagnostics(self):
-        operation = enqueue_operation(self.store, "APPLY_MOCK", "missing-application", {
+        with fixture_server() as origin:
+            discover(self.store, origin, "fixture")
+        job = self.store.jobs("fixture")[0]
+        application_id = prepare(self.store, job["id"], "fixture", self.root)
+        operation = enqueue_operation(self.store, "APPLY_MOCK", application_id, {
             "submit": False, "private_answer": "private answer",
         })
         from workers import tasks
 
         with patch.dict("os.environ", MJOBS_DATABASE_URL=self.store.url,
-                        MJOBS_MOCK_ORIGIN="http://127.0.0.1:8090", MJOBS_OUTPUT_DIR=str(self.root),
+                        MJOBS_MOCK_ORIGIN=origin, MJOBS_OUTPUT_DIR=str(self.root),
                         MJOBS_OPERATION_MODE="FIXTURE"), \
                 self.assertLogs("mjobs.operations", level="INFO") as captured, \
-                patch("workers.tasks.apply_mock", return_value={"state": "DRY_RUN_COMPLETE"}), \
-                patch.object(tasks, "_resolve_application_log_context", create=True,
+                patch("workers.tasks.apply_mock", return_value={"state": "DRY_RUN_COMPLETE"}) as apply, \
+                patch.object(tasks, "_resolve_application_log_context",
                               side_effect=RuntimeError("private database diagnostic")) as resolve_context:
             result = execute_operation(operation)
 
+        apply.assert_called_once()
+        self.assertEqual(apply.call_args.args[1], application_id)
         resolve_context.assert_called_once()
         self.assertEqual(result["status"], "COMPLETED")
         self.assertEqual(self.read(operation)["state"], "COMPLETED")
