@@ -128,11 +128,14 @@ class ApplicationPreviewBrowserTests(unittest.TestCase):
                 expect(review).to_contain_text("Reviewed export version 1")
                 expect(review).to_contain_text("I built a small synthetic Python project.")
                 expect(review).to_contain_text("Outstanding issues")
-                expect(review).to_contain_text("UNKNOWN")
                 expect(review).to_contain_text("Automation confidence")
+                # Current, agreeing, validated review inputs read as reviewed-input
+                # evidence; no calibrated score is produced and submission stays OFF.
+                expect(review).to_contain_text("COMPLETE — reviewed-input evidence, not a calibrated score.")
+                expect(review).to_contain_text("Question preflight: PASS (current)")
                 expect(review).to_contain_text(
-                    "UNKNOWN — no calibrated application-confidence score is saved. "
-                    "External submission remains OFF.")
+                    "No calibrated automation-confidence score is produced or saved; "
+                    "this is reviewed-input evidence only. External submission remains OFF.")
                 expect(page.get_by_role("region", name="ATS question preflight")).to_contain_text("PASS")
                 issues = review.get_by_role("list", name="Outstanding application issues")
                 expect(issues).to_contain_text(
@@ -150,9 +153,11 @@ class ApplicationPreviewBrowserTests(unittest.TestCase):
                 expect(review).to_contain_text("Reviewed export version 1")
                 expect(review).to_contain_text("I built a small synthetic Python project.")
                 expect(review).to_contain_text("Automation confidence")
+                expect(review).to_contain_text("COMPLETE — reviewed-input evidence, not a calibrated score.")
+                expect(review).to_contain_text("Question preflight: PASS (current)")
                 expect(review).to_contain_text(
-                    "UNKNOWN — no calibrated application-confidence score is saved. "
-                    "External submission remains OFF.")
+                    "No calibrated automation-confidence score is produced or saved; "
+                    "this is reviewed-input evidence only. External submission remains OFF.")
                 expect(page.get_by_role("region", name="ATS question preflight")).to_contain_text("PASS")
                 expect(review.get_by_role("list", name="Outstanding application issues")).not_to_contain_text("supported preflight evidence")
                 expect(page.get_by_role("button", name="Run dry-run")).to_have_count(1)
@@ -192,7 +197,13 @@ class ApplicationPreviewBrowserTests(unittest.TestCase):
                 expect(review).to_contain_text("UNKNOWN — no saved route choice is available.")
                 expect(review).to_contain_text("Cover letter is missing")
                 expect(review).to_contain_text("Selected application route: UNKNOWN.")
-                expect(review).to_contain_text("UNKNOWN — no calibrated application-confidence score is saved.")
+                # Missing letter and route are absent evidence, so confidence stays
+                # UNKNOWN rather than a confirmed failure, and preflight is absent.
+                expect(review).to_contain_text("UNKNOWN — reviewed-input evidence, not a calibrated score.")
+                expect(review).to_contain_text("Question preflight: NOT RECORDED")
+                expect(review).to_contain_text("COVER_LETTER_ABSENT")
+                expect(review).to_contain_text("ROUTE_CHOICE_ABSENT")
+                expect(review).to_contain_text("External submission remains OFF.")
                 # Saved resume and reviewed answers remain readable and are not
                 # reported as blockers just because the letter and route are unknown.
                 expect(review).to_contain_text("Saved version 1 · 2 source facts · files docx, pdf, txt")
