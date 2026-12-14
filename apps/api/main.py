@@ -3062,7 +3062,10 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 raise
             filename = f"{document['kind']}-v{document['version']}.{format}"
             header_response = FileResponse(path, media_type=media, filename=filename)
-            return Response(content=snapshot, headers=dict(header_response.headers))
+            return Response(
+                content=snapshot, media_type=media,
+                headers={"Content-Disposition": header_response.headers["content-disposition"]},
+            )
         if hashlib.sha256(path.read_bytes()).hexdigest() != document["sha256"].get(format):
             raise HTTPException(409, "Document integrity check failed; regenerate for review")
         from services.documents.avoid_list import validate_content as validate_avoid_list

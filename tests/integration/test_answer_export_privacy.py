@@ -338,6 +338,11 @@ with patch.object(answers.os, "fsync", side_effect=crash):
             self.assertEqual(owned.headers.get("content-type"), "text/plain; charset=utf-8")
             self.assertEqual(owned.headers.get("content-disposition"),
                              'attachment; filename="application-answer-export-v1.txt"')
+            ranged = client.get(download, headers={"Range": "bytes=0-0"})
+            self.assertEqual(ranged.status_code, 200)
+            self.assertEqual(ranged.content, CONTENT)
+            self.assertEqual(ranged.headers.get("content-length"), str(len(CONTENT)))
+            self.assertIsNone(ranged.headers.get("accept-ranges"))
             denied = client.get(download.replace("/profiles/fixture/", "/profiles/other/"))
             self.assertEqual(denied.status_code, 404)
             self.assertNotIn(ANSWER, denied.text)
