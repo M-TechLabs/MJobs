@@ -480,6 +480,15 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-064-fetched-ats-observation.json"
           ]
+        },
+        {
+          "issue_number": 65,
+          "requirement_id": "MJ-REQ-064",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "scope": "Ordinary authorized Verify consumes an independent exact fetched URL advisory after classification. Dynamic public page endpoint evidence remains partial.",
+          "validation": [
+            "docs/evidence/2026-12-14-mj-req-064-verify-typed-advisory.json"
+          ]
         }
       ]
     },

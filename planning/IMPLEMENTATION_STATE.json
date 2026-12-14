@@ -284,7 +284,8 @@
     "MJ-REQ-060 admitted structured employer observation verified through reopened workspace API Evidence docs/evidence/2026-12-14-mj-req-060-structured-workspace-readback.json.",
     "MJ-REQ-124 private Windows restore and Linux admission prerequisite verified Evidence docs/evidence/2026-12-14-mj-req-124-private-restore-prerequisite.json.",
     "MJ-REQ-124 scoped local form preparation preference verified across persistence, restore and browser Evidence docs/evidence/2026-12-14-mj-req-124-local-form-preparation.json.",
-    "MJ-REQ-234 ordinary RemoteOK source reads qualified against the shared HTTP client Evidence docs/evidence/2026-12-14-mj-req-234-remoteok-shared-client.json."
+    "MJ-REQ-234 ordinary RemoteOK source reads qualified against the shared HTTP client Evidence docs/evidence/2026-12-14-mj-req-234-remoteok-shared-client.json.",
+    "MJ-REQ-064 scoped typed Verify advisory and matching authority controls verified Evidence docs/evidence/2026-12-14-mj-req-064-verify-typed-advisory.json."
   ],
   "blocked_capabilities": [],
   "active_requirements": [
@@ -642,7 +643,8 @@
     "MJ-REQ-124 16 Windows cases plus six subtests and eight focused Linux mode checks passed, with zero remaining owned workloads Evidence docs/evidence/2026-12-14-mj-req-124-private-restore-prerequisite.json.",
     "MJ-REQ-124 guarded form preparation replay passed 24 Python cases and six subtests, 39 web cases, two Chromium cases, typecheck and build Evidence docs/evidence/2026-12-14-mj-req-124-local-form-preparation.json.",
     "MJ-REQ-234 controlled RemoteOK plus source client regression passed 45 cases and 404 subtests with no failures or skips Evidence docs/evidence/2026-12-14-mj-req-234-remoteok-shared-client.json.",
-    "MJ-REQ-114 54 targeted Python cases and 54 subtests, 17 reader cases and six subtests, 18 web tests and four Chromium cases passed with no skips Evidence docs/evidence/2026-12-14-mj-req-114-signed-preferred-denial.json."
+    "MJ-REQ-114 54 targeted Python cases and 54 subtests, 17 reader cases and six subtests, 18 web tests and four Chromium cases passed with no skips Evidence docs/evidence/2026-12-14-mj-req-114-signed-preferred-denial.json.",
+    "MJ-REQ-064 79 guarded Python cases and 271 subtests passed with no failure, error or skip Evidence docs/evidence/2026-12-14-mj-req-064-verify-typed-advisory.json."
   ],
   "tests_failed": [
     "MJ-REQ-004 clean-tree guard full local suite: 661 tests, 1 failure, 0 skips. Existing timing-sensitive application-pipeline browser test failed its server-thread shutdown assertion; isolated rerun passed. See docs/evidence/2026-10-06-fact-review-clean-tree.json and %TEMP%\\mjobs-req004-clean-tree-full-suite.log.",
