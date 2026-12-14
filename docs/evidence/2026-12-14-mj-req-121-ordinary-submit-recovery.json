@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-14T13:28:32Z",
+  "requirement_id": "MJ-REQ-121",
+  "github_issue": 122,
+  "result": "PASS",
+  "tested": {
+    "revision": "cbd77ee4f2b59de1ca383981ce2f9eb0eee622a7",
+    "tree": "88a86847118f52cb0a9fe6621247838164247567",
+    "protected_base": "aef34d6e9c7a29aac54c3e1d9257daeef66f3ca6",
+    "source_sha256": {
+      "services/applications/mock_adapter.py": "6D5FD958409673437C94EB5B11E386EE25A02F918AB135B4EE873B8F63155791",
+      "tests/integration/test_application_adapter_ordinary_context_122.py": "2E471534E810F0DB020A892D55F3F0FA2C7F5D9FDF83117256759663868F290C"
+    }
+  },
+  "predecessor_evidence": "docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json",
+  "regression": {
+    "junit_sha256": "AC60975E8B7B266C56B11442A68B215E0D58285640F7A51E3CA9B01D1EBBFB46",
+    "scope": "The later classification batch reached ordinary mock submission and found that a Playwright BrowserContext shadowed the normalized application context before policy resolution. Earlier ordinary dry-run and native proofs remain scoped to those paths."
+  },
+  "correction": "The normalized application context reaches final central policy authorization through a separate local binding from the Playwright context.",
+  "checks": {
+    "selectors": [
+      "tests/integration/test_application_adapter_ordinary_context_122.py",
+      "tests/integration/test_application_adapter_context_122.py::test_mounted_native_dry_run_reopens_normalized_application_context",
+      "tests/integration/test_owned_ats_execution.py::test_public_mock_run_uses_real_native_adapter_and_server_receipt",
+      "tests/integration/test_ashby_owned_dry_run_225.py::test_ashby_rejects_submit_true_before_queue_launch_or_post"
+    ],
+    "tests": 7,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "junit_sha256": "3C76DD69DDAE0E916248F89B6D61E0416DAC0F2516E501D841F670934EBD8AA1"
+  },
+  "ordinary_submit": "The normal mounted route makes one explicitly consented loopback fixture submit. Its confirmation and attempt history are read back after SQLite reopen. The existing dry-run receipt and privacy checks remain covered.",
+  "guard": {
+    "admitted_at_utc": "2026-12-14T13:25:44.0176296Z",
+    "cpu_samples": 10,
+    "mean_cpu_percent": 18.25,
+    "free_memory_gib": 19.65,
+    "competing_runtimes": 0,
+    "parent_python_non_loopback_attempts": 0,
+    "owned_runtime_remaining": 0,
+    "cleanup_verified_at_utc": "2026-12-14T13:27:35.9459340Z"
+  },
+  "limits": [
+    "Owned synthetic environment only; real external submission stays disabled.",
+    "PostgreSQL, hosted checks, full regression and release verification remain separate."
+  ]
+}

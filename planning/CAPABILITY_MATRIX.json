@@ -1663,9 +1663,10 @@
       "result": "PASS",
       "evidence": [
         "docs/evidence/2026-09-29-mock-spine.md",
-        "docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json"
+        "docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json",
+        "docs/evidence/2026-12-14-mj-req-121-ordinary-submit-recovery.json"
       ],
-      "note": "The first-class adapter context binds all eight normalized inputs in executable owned native and ordinary mock flows. Six guarded checks verify scoped readback, policy timing and refusal of unsupported submission.",
+      "note": "The first-class adapter context binds all eight normalized inputs in executable owned native and ordinary mock flows. Six guarded checks verify scoped readback, policy timing and refusal of unsupported submission. The ordinary submit regression is repaired and verified through one consented loopback submission, durable confirmation, and guarded controls.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
