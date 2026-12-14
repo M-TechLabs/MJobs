@@ -140,11 +140,20 @@ class CompanySourcePagination232BrowserTests(unittest.TestCase):
                     expect(schedule).to_contain_text("Showing schedules from Page 2 (2 of 42 total enrolled company sources).")
                     expect(schedule).to_contain_text("Tie Employer")
                     expect(schedule).to_contain_text("Every 15 minutes")
+
+                    # Only one workspace is mounted at a time. Reopen Sources
+                    # to verify the page that Automation selected persists.
+                    page.get_by_role("button", name="Sources", exact=True).click()
+                    expect(health).to_contain_text("Company source tables show Page 2 (2 of 42 total enrolled).")
                     expect(sources_region.locator(f'[data-source-id="{tied_sources[0]["id"]}"]')).to_have_count(0)
                     expect(sources_region.locator(f'[data-source-id="{tied_sources[1]["id"]}"]')).to_be_visible()
                     expect(sources_region.locator(f'[data-source-id="{tied_sources[2]["id"]}"]')).to_be_visible()
+                    page.get_by_role("button", name="Automation", exact=True).click()
+                    expect(schedule).to_contain_text("Showing schedules from Page 2 (2 of 42 total enrolled company sources).")
                     schedule_pagination.get_by_role("button", name="Previous", exact=True).click()
                     expect(schedule).to_contain_text("Showing schedules from Page 1 (40 of 42 total enrolled company sources).")
+                    page.get_by_role("button", name="Sources", exact=True).click()
+                    expect(health).to_contain_text("Company source tables show Page 1 (40 of 42 total enrolled).")
                     expect(sources_region.locator(f'[data-source-id="{tied_sources[0]["id"]}"]')).to_be_visible()
                     expect(sources_region.locator(f'[data-source-id="{tied_sources[1]["id"]}"]')).to_have_count(0)
 
