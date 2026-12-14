@@ -17,7 +17,11 @@ from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
 from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
-from services.applications.attempt_history import AttemptConflict, read_attempt_history
+from services.applications.attempt_history import (
+    AttemptConflict,
+    attempt_id_for_request,
+    read_attempt_history,
+)
 from services.applications.mock_adapter import FixtureMockBrowserSession, apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
@@ -59,6 +63,7 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
             history = read_attempt_history(store, "fixture", app_id)
             self.assertEqual(len(history["attempts"]), 1)
             attempt = history["attempts"][0]
+            dry_attempt_id = attempt["attempt_id"]
             self.assertEqual(
                 [step.split(":", 1)[0] for step in attempt["steps"]], APPLICATION_STEPS[:8])
             self.assertEqual([step.split(":", 1)[1] for step in attempt["steps"]],
@@ -90,9 +95,13 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
                                     fixture_browser_session=submit_session)
             self.assertEqual(replay["confirmation"], submitted["confirmation"])
             self.assertEqual(httpx.get(fixture + "/ats/receipts/" + app_id).json()["submission_count"], 1)
+            submit_attempt_id = attempt_id_for_request(app_id, submit_request_id)
             history = read_attempt_history(reopened, "fixture", app_id)
             self.assertEqual(len(history["attempts"]), 2)
-            dry_attempt, submit_attempt = history["attempts"]
+            attempts_by_id = {row["attempt_id"]: row for row in history["attempts"]}
+            self.assertEqual(set(attempts_by_id), {dry_attempt_id, submit_attempt_id})
+            dry_attempt = attempts_by_id[dry_attempt_id]
+            submit_attempt = attempts_by_id[submit_attempt_id]
             self.assertEqual(dry_attempt["state"], "DRY_RUN_COMPLETE")
             self.assertEqual(dry_attempt["steps"][-1], "VALIDATE:COMPLETED")
             self.assertEqual(submit_attempt["state"], "CONFIRMED")
@@ -105,7 +114,13 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
             cleanup.callback(reopened_after_submit.engine.dispose)
             persisted_history = read_attempt_history(reopened_after_submit, "fixture", app_id)
             self.assertEqual(persisted_history, history)
-            persisted_submit = persisted_history["attempts"][1]
+            self.assertEqual(len(persisted_history["attempts"]), 2)
+            persisted_by_id = {row["attempt_id"]: row for row in persisted_history["attempts"]}
+            self.assertEqual(set(persisted_by_id), {dry_attempt_id, submit_attempt_id})
+            persisted_dry = persisted_by_id[dry_attempt_id]
+            persisted_submit = persisted_by_id[submit_attempt_id]
+            self.assertEqual(persisted_dry["state"], "DRY_RUN_COMPLETE")
+            self.assertEqual(persisted_dry["steps"][-1], "VALIDATE:COMPLETED")
             self.assertEqual([step.split(":", 1)[0] for step in persisted_submit["steps"]],
                              APPLICATION_STEPS)
             self.assertEqual(persisted_submit["steps"], [f"{step}:COMPLETED" for step in APPLICATION_STEPS])
