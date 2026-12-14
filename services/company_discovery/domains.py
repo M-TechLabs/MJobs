@@ -1,6 +1,7 @@
 """Company-domain normalization and evidence-aware persistence."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import hashlib
 import ipaddress
@@ -24,6 +25,15 @@ VERIFIED_METHODS = {
     "FIRST_PARTY_JOB_LINK", "VERIFIED_EXISTING_DOMAIN", "ATS_COMPANY_METADATA",
     "OFFICIAL_CAREER_REDIRECT", "OFFICIAL_STRUCTURED_METADATA",
 }
+DOCUMENTED_EVIDENCE_METHODS = (
+    "FIRST_PARTY_JOB_LINK",
+    "VERIFIED_EXISTING_DOMAIN",
+    "ATS_COMPANY_METADATA",
+    "OFFICIAL_CAREER_REDIRECT",
+    "OFFICIAL_STRUCTURED_METADATA",
+    "CONFIGURED_WEB_SEARCH",
+    "PUBLIC_METADATA",
+)
 _DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 METHOD_CONFIDENCE = {
     "FIRST_PARTY_JOB_LINK": 0.99,
@@ -143,7 +153,10 @@ def lock_domain_evidence(connection, host):
 
 def resolve_official_domain(candidates):
     """Rank sourced domain candidates and preserve ties as ambiguous."""
-    blocked_sources = {"AGGREGATOR", "DIRECTORY", "STAFFING_AGENCY", "LINKEDIN", "INDEED", "CRUNCHBASE"}
+    blocked_sources = {
+        "AGGREGATOR", "DIRECTORY", "STAFFING_AGENCY", "LINKEDIN", "INDEED", "CRUNCHBASE",
+        "THIRD_PARTY", "JOB_BOARD", "RECRUITER", "EMPLOYMENT_AGENCY", "TALENT_AGENCY",
+    }
     usable = []
     for candidate in candidates or []:
         if not isinstance(candidate, dict):
@@ -196,6 +209,42 @@ def resolve_verified_company_domain(store, company_id):
     if not candidates:
         return {"status": "NOT_FOUND", "domain": "", "confidence": 0.0, "evidence": []}
     return resolve_official_domain(candidates)
+
+
+def resolve_persisted_company_domain(store, company_id, *, connection=None):
+    """Read-only reconciliation of the seven documented evidence tiers.
+
+    Unlike :func:`resolve_verified_company_domain`, this path also surfaces
+    persisted candidate-tier evidence as ``CANDIDATE``. It never writes a
+    verified domain, never authorizes acquisition, and must not be used as the
+    VERIFIED-only trust gate. Verified-tier rows count only when they are
+    already verified and evidenced; intermediary identities stay terminal.
+    """
+    with (nullcontext(connection) if connection is not None
+          else store.engine.connect()) as active:
+        rows = active.execute(select(m.company_domains).where(
+            m.company_domains.c.company_id == company_id,
+            m.company_domains.c.verification_method.in_(DOCUMENTED_EVIDENCE_METHODS),
+        )).mappings().all()
+    candidates = []
+    for row in rows:
+        method = row["verification_method"]
+        if method not in DOCUMENTED_EVIDENCE_METHODS or not row["evidence"]:
+            continue
+        if method in VERIFIED_METHODS and not row["verified"]:
+            continue
+        if is_aggregator_domain(row["domain"]):
+            continue
+        candidates.append({
+            "domain": row["domain"], "method": method,
+            "evidence": list(row["evidence"]),
+        })
+    if not candidates:
+        return {"status": "NOT_FOUND", "domain": "", "confidence": 0.0, "evidence": []}
+    result = resolve_official_domain(candidates)
+    if result["status"] == "VERIFIED" and result.get("method") not in VERIFIED_METHODS:
+        result = {**result, "status": "CANDIDATE"}
+    return result
 
 
 def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNVERIFIED", evidence=None):
