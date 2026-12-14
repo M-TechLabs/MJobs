@@ -133,13 +133,24 @@ class AtsKnowledgeHandoff085Tests(unittest.TestCase):
 
         with self.store.engine.connect() as conn:
             agg_knowledge = application_adapter_knowledge(conn, "job-1-agg", operation_mode="PERSONAL")
+            ats_knowledge = application_adapter_knowledge(conn, "job-1-ats", operation_mode="PERSONAL")
         self.assertEqual(agg_knowledge["basis"], "COMPANY_DISCOVERY")
         self.assertEqual(agg_knowledge["provider"], "greenhouse")
         self.assertEqual(agg_knowledge["tenant_identifier"], "different-board")
+        self.assertEqual(agg_knowledge["adapter_status"], "UNSUPPORTED")
         self.assertIsNone(agg_knowledge["adapter_key"])
         self.assertFalse(agg_knowledge["external_submission_enabled"])
 
-    def test_stale_low_confidence_binding_stays_advisory_and_does_not_reroute(self):
+        self.assertEqual(ats_knowledge["basis"], "ROUTE")
+        self.assertEqual(ats_knowledge["provider"], "greenhouse")
+        self.assertEqual(ats_knowledge["tenant_identifier"], "acme")
+        self.assertIsNone(ats_knowledge["ats_tenant_id"])
+        self.assertEqual(ats_knowledge["candidates"], [])
+        self.assertEqual(ats_knowledge["adapter_status"], "UNSUPPORTED")
+        self.assertIsNone(ats_knowledge["adapter_key"])
+        self.assertFalse(ats_knowledge["external_submission_enabled"])
+
+    def test_low_confidence_binding_stays_advisory_and_does_not_reroute(self):
         tenant = register_ats_tenant(
             self.store,
             "company",
@@ -152,7 +163,7 @@ class AtsKnowledgeHandoff085Tests(unittest.TestCase):
             conn.execute(
                 update(m.company_ats_tenants)
                 .where(m.company_ats_tenants.c.id == tenant["id"])
-                .values(confidence=0.45, last_seen_at="2020-01-01T00:00:00Z")
+                .values(confidence=0.45)
             )
 
         app_id = self._prepare_no_network("job-1")
