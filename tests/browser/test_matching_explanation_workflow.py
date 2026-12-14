@@ -579,5 +579,312 @@ class MatchingExplanationWorkflowBrowserTests(unittest.TestCase):
             self.assertFalse(thread.is_alive(),"Isolated matching API did not stop")
 
 
+def _signed_evidence_panel_is_mounted() -> bool:
+    """Avoid Chromium runs unless the additive panel is mounted in a built bundle."""
+    main_source = (ROOT / "apps/web/src/main.tsx").read_text(encoding="utf-8")
+    api_source = (ROOT / "apps/api/main.py").read_text(encoding="utf-8")
+    index = ROOT / "apps/web/dist/index.html"
+    bundles = list((ROOT / "apps/web/dist/assets").glob("*.js"))
+    if not index.is_file() or not bundles:
+        return False
+    if "ExplainableMatchingBreakdown" not in main_source:
+        return False
+    if "job-signed-match-evidence" not in main_source:
+        return False
+    if "build_saved_match_breakdown" not in api_source:
+        return False
+    return any(
+        "job-signed-match-evidence" in bundle.read_text(encoding="utf-8", errors="ignore")
+        or "Signed subtotal" in bundle.read_text(encoding="utf-8", errors="ignore")
+        for bundle in bundles
+    )
+
+
+@unittest.skipUnless(
+    _signed_evidence_panel_is_mounted(),
+    "Root must mount ExplainableMatchingBreakdown and rebuild apps/web before Chromium acceptance",
+)
+class SignedMatchEvidenceBrowserTests(unittest.TestCase):
+    def test_producer_persisted_signed_breakdown_mounted_order_and_copy(self):
+        with tempfile.TemporaryDirectory(prefix="mjobs-producer-evidence-browser-") as directory:
+            root = Path(directory)
+            store = Store(f"sqlite:///{(root / 'producer-evidence.db').as_posix()}")
+            store.migrate()
+            store.bind_workspace_mode("FIXTURE")
+            for profile in FIXTURE_PROFILES.values():
+                store.save_profile(deepcopy(profile))
+
+            with store.engine.begin() as connection:
+                connection.execute(m.companies.insert().values(
+                    id="producer-employer", name="Producer Synthetic Employer",
+                    domain="synthetic.example.test",
+                ))
+                connection.execute(m.jobs.insert().values(
+                    id="producer-job", company_id="producer-employer",
+                    requisition="producer-req", title="Signed Producer Engineer",
+                    description="Synthetic producer evidence role",
+                    skills=["Python"], location="Remote", remote_type="REMOTE",
+                    attributes={"fictional": True, "specialized_signals": {
+                        "ai_intensity": {
+                            "score": 80,
+                            "provenance": {
+                                "source": "EMPLOYER_POSTING_METADATA",
+                                "evidence_ref": "posting:producer-ai-intensity",
+                            },
+                        },
+                    }},
+                ))
+                connection.execute(m.routes.insert().values(
+                    id="producer-route", job_id="producer-job",
+                    company_id="producer-employer", provider="GREENHOUSE",
+                    tenant="synthetic-producer", requisition="producer-req",
+                    url="https://producer.example.test/apply/producer-job",
+                ))
+
+            # Drive the ordinary producer/store path rather than seeding a
+            # positive match: 50% skills baseline (100) + 50% AI (80) = 90.
+            criteria = {"role_scoring_profile": {
+                "id": "producer-profile", "version": "producer-v1",
+                "schema_version": 1, "role_family": "Producer",
+                "weights": {"skills": 50, "ai_intensity": 50}, "thresholds": {},
+            }}
+            recalculate(store, "fixture", candidate_job_ids=["producer-job"],
+                        scoring_criteria=criteria)
+            with store.engine.connect() as connection:
+                saved = dict(connection.execute(select(m.matches).where(
+                    m.matches.c.job_id == "producer-job",
+                    m.matches.c.profile_id == "fixture",
+                )).mappings().one())
+            self.assertEqual(saved["score"], 90.0)
+            self.assertEqual(
+                {row["dimension"]: row["weighted_contribution"]
+                 for row in saved["components"]["scoring_contributions"]},
+                {"ai_intensity": 40.0, "skills": 50.0},
+            )
+            expected_text = "+50 Skills\n+40 Ai Intensity\n\nScore: 90"
+
+            app = create_app(
+                store, "http://127.0.0.1:1", root, "redis://127.0.0.1:1/0",
+                operation_mode="FIXTURE",
+            )
+            sock = bound_browser_socket()
+            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+            server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]},
+                                      daemon=True)
+            external_requests = []
+            blocked_writes = []
+
+            def read_only_fixture_route(route):
+                request = route.request
+                parsed = urlsplit(request.url)
+                if parsed.netloc != urlsplit(origin).netloc:
+                    external_requests.append(request.url)
+                    route.abort()
+                elif request.method not in {"GET", "HEAD", "OPTIONS"} and not parsed.path.endswith("/view"):
+                    blocked_writes.append((request.method, request.url))
+                    route.abort()
+                else:
+                    route.continue_()
+
+            try:
+                thread.start()
+                deadline = time.monotonic() + 10
+                while not server.started:
+                    if not thread.is_alive() or time.monotonic() > deadline:
+                        self.fail("Isolated producer-evidence API did not start")
+                    time.sleep(0.02)
+                database_before = _snapshot(store)
+
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(headless=True)
+                    context = browser.new_context()
+                    context.add_init_script("""
+                        Object.defineProperty(navigator, "clipboard", {
+                            value: {writeText: async text => {
+                                window.__mjobsCopiedSignedBreakdown = text;
+                            }},
+                        });
+                    """)
+                    context.route("**/*", read_only_fixture_route)
+                    page = context.new_page()
+                    page.set_default_timeout(8000)
+                    page.goto(origin, wait_until="domcontentloaded")
+                    page.evaluate("localStorage.setItem('mjobs-profile','fixture')")
+                    page.reload(wait_until="domcontentloaded")
+                    expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+
+                    page.locator(".job-card").filter(has_text="Signed Producer Engineer").click()
+                    panel = page.locator('[data-testid="job-signed-match-evidence"]')
+                    expect(panel).to_be_visible()
+                    expect(panel).to_contain_text("Saved score: 90")
+                    expect(panel).to_contain_text("Signed subtotal: 90")
+                    expect(panel.locator('[data-testid="score-reconciliation"]')).to_have_count(0)
+
+                    # Deterministic user-visible order after reload.
+                    positives = panel.locator('[data-testid^="positive-factor-"]')
+                    expect(positives).to_have_count(2)
+                    expect(positives.nth(0)).to_contain_text("Skills")
+                    expect(positives.nth(1)).to_contain_text("Ai Intensity")
+
+                    # The signed panel's copy output is the exact deterministic text.
+                    panel.locator('[data-testid="copy-breakdown-btn"]').click()
+                    self.assertEqual(
+                        page.evaluate("window.__mjobsCopiedSignedBreakdown"),
+                        expected_text,
+                    )
+                    self.assertEqual(blocked_writes, [])
+                    self.assertEqual(external_requests, [])
+                    browser.close()
+
+                database_after = _snapshot(store)
+                for table_name in database_before:
+                    if table_name == m.profile_job_views.name:
+                        continue
+                    self.assertEqual(
+                        database_after[table_name], database_before[table_name],
+                        f"Opening producer evidence must not mutate {table_name}",
+                    )
+            finally:
+                server.should_exit = True
+                thread.join(timeout=5)
+                sock.close()
+                store.engine.dispose()
+            self.assertFalse(thread.is_alive(), "Isolated producer-evidence API did not stop")
+
+    def test_seeded_corrupt_contribution_stays_unavailable_control(self):
+        with tempfile.TemporaryDirectory(prefix="mjobs-signed-evidence-browser-") as directory:
+            root = Path(directory)
+            store = Store(f"sqlite:///{(root / 'signed-evidence.db').as_posix()}")
+            store.migrate()
+            store.bind_workspace_mode("FIXTURE")
+            for profile in FIXTURE_PROFILES.values():
+                store.save_profile(deepcopy(profile))
+
+            def contribution(dimension, weight, raw_score, weighted, source,
+                             evidence_ref=None):
+                provenance = {"source": source}
+                if evidence_ref is not None:
+                    provenance["evidence_ref"] = evidence_ref
+                return {
+                    "dimension": dimension,
+                    "weight": weight,
+                    "raw_score": raw_score,
+                    "weighted_contribution": weighted,
+                    "explanation": "Synthetic persisted contribution.",
+                    "provenance": provenance,
+                }
+
+            fixture_version = store.profile("fixture")["version"]
+            with store.engine.begin() as connection:
+                connection.execute(m.companies.insert().values(
+                    id="signed-employer", name="Signed Synthetic Employer",
+                    domain="synthetic.example.test",
+                ))
+                connection.execute(m.jobs.insert().values(
+                    id="signed-job", company_id="signed-employer",
+                    requisition="signed-req", title="Signed Match Engineer",
+                    description="Synthetic signed evidence role", skills=["Python"],
+                    location="Remote", remote_type="REMOTE",
+                    attributes={"fictional": True},
+                ))
+                connection.execute(m.routes.insert().values(
+                    id="signed-route", job_id="signed-job",
+                    company_id="signed-employer", provider="GREENHOUSE",
+                    tenant="synthetic-signed", requisition="signed-req",
+                    url="https://signed.example.test/apply/signed-job",
+                ))
+                # Direct seeding is retained only for a corrupt control: a huge
+                # JSON integer contribution is outside the producer contract.
+                connection.execute(m.matches.insert().values(
+                    id="signed-match", job_id="signed-job", profile_id="fixture",
+                    profile_version=fixture_version, score=91.0, missing=[],
+                    components={"scoring_contributions": [
+                        contribution("skills", 100, 96, 10 ** 400,
+                                     "LEGACY_MATCH_BASELINE"),
+                    ]},
+                ))
+
+            app = create_app(
+                store, "http://127.0.0.1:1", root, "redis://127.0.0.1:1/0",
+                operation_mode="FIXTURE",
+            )
+            sock = bound_browser_socket()
+            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+            server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]},
+                                      daemon=True)
+            external_requests = []
+            blocked_writes = []
+
+            def read_only_fixture_route(route):
+                request = route.request
+                parsed = urlsplit(request.url)
+                if parsed.netloc != urlsplit(origin).netloc:
+                    external_requests.append(request.url)
+                    route.abort()
+                elif request.method not in {"GET", "HEAD", "OPTIONS"} and not parsed.path.endswith("/view"):
+                    blocked_writes.append((request.method, request.url))
+                    route.abort()
+                else:
+                    route.continue_()
+
+            try:
+                thread.start()
+                deadline = time.monotonic() + 10
+                while not server.started:
+                    if not thread.is_alive() or time.monotonic() > deadline:
+                        self.fail("Isolated signed-evidence API did not start")
+                    time.sleep(0.02)
+                database_before = _snapshot(store)
+
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(headless=True)
+                    context = browser.new_context()
+                    context.route("**/*", read_only_fixture_route)
+                    page = context.new_page()
+                    page.set_default_timeout(8000)
+                    page.goto(origin, wait_until="domcontentloaded")
+                    page.evaluate("localStorage.setItem('mjobs-profile','fixture')")
+                    page.reload(wait_until="domcontentloaded")
+                    expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+
+                    page.locator(".job-card").filter(has_text="Signed Match Engineer").click()
+                    panel = page.locator('[data-testid="job-signed-match-evidence"]')
+                    expect(panel).to_be_visible()
+                    # Corrupt persisted evidence is explicit, never invented.
+                    expect(panel).to_contain_text("Signed match evidence is unavailable")
+                    expect(panel.get_by_role("status")).to_contain_text("The saved score 91/100 is preserved; no factors are inferred.")
+                    expect(panel).not_to_contain_text("POSITIVE SIGNED CONTRIBUTIONS")
+                    expect(panel).not_to_contain_text("+96")
+                    expect(panel).not_to_contain_text("Difference")
+
+                    # Profile isolation: another profile has no saved projection.
+                    page.get_by_label("Active profile", exact=True).select_option("other")
+                    expect(page.get_by_label("Active profile", exact=True)).to_have_value("other")
+                    other_card = page.locator(".job-card").filter(has_text="Signed Match Engineer")
+                    if other_card.count():
+                        other_card.click()
+                    expect(page.locator('[data-testid="job-signed-match-evidence"]')).to_have_count(0)
+                    self.assertEqual(blocked_writes, [])
+                    self.assertEqual(external_requests, [])
+                    browser.close()
+
+                database_after = _snapshot(store)
+                for table_name in database_before:
+                    if table_name == m.profile_job_views.name:
+                        continue
+                    self.assertEqual(
+                        database_after[table_name], database_before[table_name],
+                        f"Opening signed evidence must not mutate {table_name}",
+                    )
+            finally:
+                server.should_exit = True
+                thread.join(timeout=5)
+                sock.close()
+                store.engine.dispose()
+            self.assertFalse(thread.is_alive(), "Isolated signed-evidence API did not stop")
+
+
 if __name__=="__main__":
     unittest.main()
