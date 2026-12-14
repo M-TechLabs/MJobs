@@ -4,6 +4,7 @@ import json
 import httpx
 import pytest
 
+from services.discovery.sources import arbeitnow as arbeitnow_module
 from services.discovery.sources.arbeitnow import API_URL, Arbeitnow, _finite_json_float, _invalid_json_constant
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.http_client import SourceHttpClient
@@ -83,3 +84,35 @@ def test_cancelled_before_semaphore_releases_slot_without_request():
         adapter.search()
     assert adapter._request_slots.acquire(blocking=False)
     adapter._request_slots.release()
+
+
+def test_pacing_expiry_prevents_get_and_success_admits_exactly_once(monkeypatch):
+    now = [0.0]
+    requests = []
+    admission_calls = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": []})
+
+    monkeypatch.setattr(arbeitnow_module.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr("services.discovery.sources.http_client.SourceTransport",
+                        lambda _check: httpx.MockTransport(respond))
+
+    expired = Arbeitnow(request_timeout=2)
+    def expire_during_admission():
+        admission_calls.append("expired")
+        now[0] = 2.0
+    expired._wait_for_rate_limit = expire_during_admission
+    with pytest.raises(SourceError, match="^SOURCE_TIME_LIMIT$"):
+        expired.search()
+    assert requests == []
+    assert admission_calls == ["expired"]
+
+    now[0] = 0.0
+    admission_calls.clear()
+    successful = Arbeitnow(request_timeout=2)
+    successful._wait_for_rate_limit = lambda: admission_calls.append("admitted")
+    assert successful.search().items == ()
+    assert admission_calls == ["admitted"]
+    assert len(requests) == 1

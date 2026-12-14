@@ -153,7 +153,8 @@ class Arbeitnow:
             transport=self.transport, check=self.check, request_timeout=self.request_timeout,
             rate_limit=self.rate_limit, user_agent="MJobs-Discovery/1.0",
             accept="application/json", max_body_bytes=MAX_RESPONSE_BYTES,
-            watcher_name="mjobs-arbeitnow-cancellation", log_label="arbeitnow")
+            watcher_name="mjobs-arbeitnow-cancellation", log_label="arbeitnow",
+            admit_rate_limit=False)
 
     def capabilities(self):
         return SourceCapabilities(CollectionStrategy.PUBLIC_JSON, frozenset({
@@ -188,9 +189,6 @@ class Arbeitnow:
         while not self._request_slots.acquire(timeout=POLL_INTERVAL):
             self.check()
         try:
-            # Injected fixture transports never wait for a real provider quota.
-            if self.transport is None:
-                self._wait_for_rate_limit()
             budget = float(self.request_timeout)
             remaining = getattr(self.check, "remaining_seconds", None)
             if callable(remaining):
@@ -201,6 +199,11 @@ class Arbeitnow:
                 self.check()
                 if time.monotonic() >= deadline:
                     raise SourceError("SOURCE_TIME_LIMIT")
+
+            # Injected fixture transports never wait for a real provider quota.
+            if self.transport is None:
+                self._wait_for_rate_limit()
+                bounded_check()
 
             self._http.transport = self.transport
             self._http.check = self.check

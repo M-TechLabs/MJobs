@@ -40,7 +40,8 @@ class SourceHttpClient:
     def __init__(self, *, check=None, transport=None, request_timeout=10, rate_limit=60,
                  user_agent=DEFAULT_USER_AGENT, accept=DEFAULT_ACCEPT,
                  max_body_bytes=MAX_BODY_BYTES,
-                 watcher_name="mjobs-source-http-cancellation", log_label="source"):
+                 watcher_name="mjobs-source-http-cancellation", log_label="source",
+                 admit_rate_limit=True):
         if type(request_timeout) is not int or not 2 <= request_timeout <= 60:
             raise ValueError("SOURCE_INVALID_REQUEST_TIMEOUT")
         if type(rate_limit) is not int or not 1 <= rate_limit <= 600:
@@ -54,6 +55,7 @@ class SourceHttpClient:
         self.user_agent = _trusted_header(user_agent, "SOURCE_INVALID_USER_AGENT")
         self.accept = _trusted_header(accept, "SOURCE_INVALID_ACCEPT")
         self.max_body_bytes = max_body_bytes
+        self.admit_rate_limit = bool(admit_rate_limit)
         # Trusted adapter constants only; never provider or operation input.
         self.watcher_name = watcher_name
         self.log_label = log_label
@@ -94,7 +96,7 @@ class SourceHttpClient:
         self.check()
         if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
             raise SourceError("SOURCE_TIME_LIMIT")
-        if self.transport is None:
+        if self.transport is None and self.admit_rate_limit:
             self._wait_for_rate_limit(poll_interval)
 
         remaining_budget = getattr(self.check, "remaining_seconds", None)
