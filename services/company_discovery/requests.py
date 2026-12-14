@@ -1485,6 +1485,10 @@ def _authorize_discovery_request(store, operation, connection, *, lock):
         if resolved['company_id'] != operation['entity_id']:
             raise ValueError('DISCOVERY_COMPANY_IDENTITY_CHANGED')
         result = {'company_id': row['company_id'], 'authorization': row['authorization']}
+        if row['authorization'] == 'VERIFIED_DOMAIN' and lock:
+            # Only expose the exact lineage carried by the locked, validated
+            # request/operation pair to the enrollment transaction.
+            result.update(request_id=row['id'], operation_id=row['operation_id'])
         if native_authorization:
             result.update(request_id=row['id'], native_job_link=native_proof)
         if aggregator_bootstrap is not None:

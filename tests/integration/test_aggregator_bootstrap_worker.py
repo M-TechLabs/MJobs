@@ -406,6 +406,12 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         parsed = request.url
         if parsed.path == '/robots.txt':
             return httpx.Response(200, text='User-agent: *\nAllow: /', request=request)
+        if url == 'https://acme.example/':
+            return httpx.Response(200, text='<a href="/careers">Careers</a>', request=request)
+        if url == 'https://acme.example/careers':
+            return httpx.Response(200, text=(
+                '<h1>Acme Careers</h1><a href="https://boards.greenhouse.io/acme">Open jobs</a>'
+            ), request=request)
         if parsed.host == 'boards-api.greenhouse.io' and parsed.path == '/v1/boards/acme/jobs/1001':
             return httpx.Response(200, json=self.native_job, request=request)
         if url == self.job_url:
@@ -420,7 +426,8 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
         return {'jobs': deepcopy(self.first_party_inventory)
                 if self.first_party_inventory is not None else [dict(self.native_job)]}
 
-    def _execute(self, *, mutate=None, operation_mode='FIXTURE', rate_aware_wire=None):
+    def _execute(self, *, mutate=None, operation_mode='FIXTURE', rate_aware_wire=None,
+                 operation_id=None):
         if mutate:
             mutate()
         output = self.output_dir / 'outputs'
@@ -443,7 +450,7 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
              patch.object(Greenhouse, '_get', self._greenhouse_board), \
              patch('services.company_discovery.aggregator_workflow.corroborate_aggregator_job',
                    controlled_resolver):
-            return execute_operation(self.request['operation_id'])
+            return execute_operation(operation_id or self.request['operation_id'])
 
     def test_authorized_v2_incompatible_rate_window_blocks_before_egress(self):
         from tests.integration.test_aggregator_bootstrap_collection import AggregatorBootstrapCollectionTests
@@ -616,6 +623,201 @@ class AggregatorBootstrapWorkerTests(unittest.TestCase):
                 mismatched_event = next(event for event in mismatched_view['provenance']['events']
                     if event['action'] == 'COMPANY_SOURCE_DISCOVERED')
                 self.assertNotIn('discovered_from', mismatched_event['details'])
+        finally:
+            reopened.engine.dispose()
+        self.assertEqual((self.network, self.case.http_requests), requests_before_readback)
+
+    def test_verified_domain_ordinary_second_operation_source_lineage_survives_reopen(self):
+        from fastapi.testclient import TestClient
+
+        from apps.api.main import create_app
+        from services.discovery.sources.collect import collect_source
+
+        first = self._execute()
+        self.assertEqual(first['status'], 'COMPLETED', first)
+        with self.case.store.engine.connect() as connection:
+            original_request = dict(connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == self.request['id'])).mappings().one())
+            original_event = dict(connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == self.request['company_id'],
+                m.audit.c.action == 'COMPANY_SOURCE_DISCOVERED',
+                m.audit.c.payload['discovery_request_id'].as_string() == self.request['id'],
+                m.audit.c.payload['discovery_operation_id'].as_string() == self.request['operation_id'],
+            )).mappings().one())
+            greenhouse_source = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == self.request['company_id'],
+                m.company_sources.c.provider == 'greenhouse',
+                m.company_sources.c.tenant == 'acme',
+            )).mappings().one())
+        original_payload = deepcopy(original_event['payload'])
+        original_source_id = greenhouse_source['id']
+        self.assertEqual(original_request['authorization'], 'AGGREGATOR_BOOTSTRAP_VERIFIED')
+
+        # Reuse the acquired company and exact Greenhouse source. The ordinary
+        # fresh item is a new board posting, not a transplanted bootstrap receipt.
+        current_profile = self.case.store.profile('fixture')
+        second_native_job = {
+            'id': 1002,
+            'title': self.title,
+            'absolute_url': 'https://boards.greenhouse.io/acme/jobs/1002',
+            'content': '<p>Build Python SQL backend services for Acme.</p>',
+        }
+        self.first_party_inventory = [dict(self.native_job), second_native_job]
+        with self.case.store.engine.begin() as connection:
+            connection.execute(update(m.workspace_identity).where(
+                m.workspace_identity.c.id == 'workspace').values(operation_mode='PERSONAL'))
+            connection.execute(update(m.job_sources).where(
+                m.job_sources.c.id == greenhouse_source['collector_source_id']).values(
+                    last_attempt=None, backoff_until=None))
+        with patch.object(Greenhouse, '_get', self._greenhouse_board):
+            collection = collect_source(
+                self.case.store, greenhouse_source['collector_source_id'], 'fixture',
+                profile_version=current_profile['version'],
+            )
+        self.assertGreaterEqual(collection['jobs_seen'], 1)
+
+        with self.case.store.engine.connect() as connection:
+            second_job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.company_id == self.request['company_id'],
+                m.jobs.c.requisition == '1002',
+            )).mappings().one())
+            second_request = dict(connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.company_id == self.request['company_id'],
+                m.company_discovery_requests.c.company_source_id == greenhouse_source['id'],
+            )).mappings().one())
+            second_operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == second_request['operation_id'],
+            )).mappings().one())
+            source_before_second_attempt = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == original_source_id)).mappings().one())
+        self.assertEqual(second_job['company_id'], self.request['company_id'])
+        self.assertEqual(second_request['authorization'], 'VERIFIED_DOMAIN')
+        self.assertEqual(second_request['state'], 'QUEUED')
+        self.assertNotEqual(second_request['id'], original_request['id'])
+        self.assertNotEqual(second_request['operation_id'], original_request['operation_id'])
+        self.assertEqual(second_operation['kind'], 'COMPANY_DISCOVER')
+        self.assertEqual(second_operation['params']['discovery_request_id'], second_request['id'])
+        self.assertNotIn('aggregator_bootstrap', second_operation['params'])
+        self.assertNotIn('fixture_aggregator_bootstrap', second_operation['params'])
+        self.assertFalse(any(isinstance(row, dict) and row.get('schema') == 'AGGREGATOR_BOOTSTRAP_PENDING_V2'
+                             for row in second_request['domain_evidence']))
+
+        # Fail only after the real event insert, while it is still inside the
+        # enrollment transaction. The ordinary worker owns the resulting
+        # dead letter; recovery below uses its normal retry admission.
+        real_audit = Store._audit
+        injected = {'raised': False}
+
+        def append_then_fail(store, connection, entity, action, payload):
+            result = real_audit(store, connection, entity, action, payload)
+            if (not injected['raised'] and action == 'COMPANY_SOURCE_DISCOVERED'
+                    and payload.get('discovery_request_id') == second_request['id']
+                    and payload.get('discovery_operation_id') == second_operation['id']):
+                injected['raised'] = True
+                raise RuntimeError('synthetic failure after VERIFIED_DOMAIN advisory append')
+            return result
+
+        with patch.object(Store, '_audit', new=append_then_fail):
+            failed = self._execute(operation_id=second_operation['id'], operation_mode='PERSONAL')
+        self.assertTrue(injected['raised'])
+        self.assertEqual(failed['status'], 'DEAD_LETTERED', failed)
+        with self.case.store.engine.connect() as connection:
+            rolled_back_events = list(connection.execute(select(m.audit).where(
+                m.audit.c.action == 'COMPANY_SOURCE_DISCOVERED',
+                m.audit.c.payload['discovery_request_id'].as_string() == second_request['id'],
+                m.audit.c.payload['discovery_operation_id'].as_string() == second_operation['id'],
+            )).mappings())
+            source_after_rollback = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == original_source_id)).mappings().one())
+            first_event_after_rollback = dict(connection.execute(select(m.audit).where(
+                m.audit.c.id == original_event['id'])).mappings().one())
+        self.assertEqual(rolled_back_events, [])
+        self.assertEqual(source_after_rollback, source_before_second_attempt)
+        self.assertEqual(first_event_after_rollback['payload'], original_payload)
+
+        from workers.operations import retry_dead_letter
+        self.assertEqual(retry_dead_letter(self.case.store, second_operation['id'])['state'], 'QUEUED')
+        second = self._execute(operation_id=second_operation['id'], operation_mode='PERSONAL')
+        self.assertEqual(second['status'], 'COMPLETED', second)
+        self.assertIn('https://acme.example/', self.network)
+        with self.case.store.engine.connect() as connection:
+            current_request = dict(connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == second_request['id'])).mappings().one())
+            events = [dict(row) for row in connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == self.request['company_id'],
+                m.audit.c.action == 'COMPANY_SOURCE_DISCOVERED',
+                m.audit.c.payload['discovery_request_id'].as_string() == second_request['id'],
+                m.audit.c.payload['discovery_operation_id'].as_string() == second_operation['id'],
+            )).mappings()]
+            original_after = dict(connection.execute(select(m.audit).where(
+                m.audit.c.id == original_event['id'])).mappings().one())
+            same_company_sources = list(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == self.request['company_id'],
+                m.company_sources.c.provider == 'greenhouse',
+                m.company_sources.c.tenant == 'acme',
+            )).mappings())
+        self.assertEqual(current_request['authorization'], 'VERIFIED_DOMAIN')
+        self.assertEqual(current_request['operation_id'], second_operation['id'])
+        self.assertEqual(len(events), 1, 'one distinct durable enrollment event must own this request/operation pair')
+        second_event = events[0]
+        self.assertNotEqual(second_event['id'], original_event['id'])
+        self.assertEqual(second_event['payload']['company_source_id'], original_source_id)
+        self.assertEqual(second_event['payload']['discovery_authorization'], 'VERIFIED_DOMAIN')
+        self.assertEqual(second_event['payload']['discovery_request_id'], second_request['id'])
+        self.assertEqual(second_event['payload']['discovery_operation_id'], second_operation['id'])
+        self.assertNotIn('aggregator_receipt_sha256', second_event['payload'])
+        self.assertEqual(original_after['payload'], original_payload)
+        self.assertEqual([row['id'] for row in same_company_sources], [original_source_id])
+
+        # A separate ordinary employer label receives its own company identity;
+        # it cannot borrow Acme's verified domain or second-operation receipt.
+        unknown = deepcopy(self.raw_before)
+        unknown.update(
+            id=2011,
+            url='https://remotive.com/remote-jobs/software-dev/other-employer-role-2011',
+            company_name='Other Employer',
+            title=self.title,
+            description='Build Python SQL backend services for the other employer.',
+        )
+        unknown.pop('company_website', None)
+        unknown.pop('company_url', None)
+        self.case.rows = [unknown]
+        with self.case.store.engine.begin() as connection:
+            connection.execute(update(m.job_sources).where(
+                m.job_sources.c.id == self.case.source_id).values(last_attempt=None, backoff_until=None))
+        self.case.collect(profile_id='fixture')
+        with self.case.store.engine.connect() as connection:
+            unknown_company = connection.execute(select(m.companies.c.id).where(
+                m.companies.c.name == 'Other Employer')).scalar_one()
+            unknown_requests = [dict(row) for row in connection.execute(select(
+                m.company_discovery_requests).where(
+                    m.company_discovery_requests.c.company_id == unknown_company,
+                )).mappings()]
+            unknown_domains = list(connection.execute(select(m.company_domains).where(
+                m.company_domains.c.company_id == unknown_company,
+            )).mappings())
+        self.assertNotEqual(unknown_company, self.request['company_id'])
+        self.assertTrue(all(row['authorization'] != 'VERIFIED_DOMAIN' for row in unknown_requests))
+        self.assertFalse(any(row['domain'] == 'acme.example' and row['verified'] for row in unknown_domains))
+
+        requests_before_readback = (list(self.network), list(self.case.http_requests))
+        self.case.store.engine.dispose()
+        reopened = Store(self.case.url)
+        try:
+            with TestClient(create_app(
+                    reopened, 'http://127.0.0.1:1', self.output_dir,
+                    'redis://127.0.0.1:1/0', operation_mode='PERSONAL')) as client:
+                response = client.get('/company-sources/view', params={'profile_id': 'fixture'})
+                self.assertEqual(response.status_code, 200, response.text)
+                source_view = next(row for row in response.json()['company_sources']
+                                   if row['id'] == original_source_id)
+                visible_event = next(event for event in source_view['provenance']['events']
+                                     if event['id'] == second_event['id'])
+                self.assertEqual(visible_event['action'], 'COMPANY_SOURCE_DISCOVERED')
+                self.assertEqual(visible_event['details']['company_source_id'], original_source_id)
+                # Ordinary VERIFIED_DOMAIN lineage is persisted and exposed as
+                # the event itself; no stale bootstrap origin is projected.
+                self.assertNotIn('discovered_from', visible_event['details'])
         finally:
             reopened.engine.dispose()
         self.assertEqual((self.network, self.case.http_requests), requests_before_readback)
