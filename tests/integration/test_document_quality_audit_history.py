@@ -247,8 +247,8 @@ class DocumentQualityAuditHistoryTests(unittest.TestCase):
         record = original['jd_quality_audit']
         for changes, reason in [
                 ({'regeneration_count': 7}, 'REGENERATION_RECORD_INVALID'),
-                ({'after': dict(record['after'], fact_ids=['ghost'])}, 'REGENERATION_RECORD_INVALID'),
-                ({'added_fact_ids': ['ghost']}, 'REGENERATION_RECORD_INVALID'),
+                ({'after': dict(record['after'], fact_ids=['ghost'])}, 'FACT_PROVENANCE_INVALID'),
+                ({'added_fact_ids': ['ghost']}, 'FACT_PROVENANCE_INVALID'),
                 ({'artifact_sha256': dict(record['artifact_sha256'], pdf='0' * 64)},
                  'REGENERATION_RECORD_INVALID'),
                 ({'application_id': 'other-application'}, 'REGENERATION_RECORD_INVALID')]:
