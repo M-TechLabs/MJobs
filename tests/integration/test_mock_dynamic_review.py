@@ -13,7 +13,8 @@ from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
-from services.applications import mock_dynamic_review
+from services.applications import mock_adapter, mock_dynamic_review
+from services.applications.form_analysis import analyze_questionnaire
 from services.applications.mock_adapter import apply_mock
 from services.applications.preflight import build_preflight_result, persist_preflight, questionnaire_fingerprint
 from services.discovery.pipeline import discover
@@ -79,10 +80,17 @@ class MockDynamicReviewTests(unittest.TestCase):
                 m.routes.c.id == application["route_id"])).mappings().one())
         questionnaire = httpx.get(
             f"{self.origin}/ats/questions/{route['requisition']}?dynamic=known", trust_env=False).json()
+        for question in questionnaire.get("questions", []):
+            if question.get("id") == "country":
+                question.update({"type": "select", "tag": "select",
+                                 "input_type": "select-one",
+                                 "options": ["United States", "Canada"]})
         profile = self.store.profile(application["profile_id"])
         preflight = build_preflight_result(profile, route, questionnaire,
             {"resume", "cover-letter"}, application_id=self.application_id)
         preflight["metadata_fingerprint"] = questionnaire_fingerprint(questionnaire)
+        mock_adapter._include_question_shape(
+            preflight, questionnaire, analyze_questionnaire(questionnaire))
         for row in preflight.get("mappings", []):
             if row.get("question_id") == "region":
                 row.update({"required": False, "optional": True,

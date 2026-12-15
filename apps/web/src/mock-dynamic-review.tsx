@@ -99,7 +99,7 @@ function validShapeChoice(value:unknown):value is ShapeChoice {
       }
     }
   }
-  return groups.reduce((total,raw)=>total+((raw as Record<string,unknown>).rows as unknown[]).length,0)<=2;
+  return groups.reduce<number>((total,raw)=>total+((raw as Record<string,unknown>).rows as unknown[]).length,0)<=2;
 }
 
 function validReviewedShape(value:unknown,candidate:ShapeChoice):value is ShapeChoice {
@@ -148,7 +148,7 @@ function validShapeSelection(value:unknown,candidate:ShapeChoice):value is Shape
     new Set(selectedGroups.map(item=>(item as Record<string,unknown>).id)).size!==selectedGroups.length||
     selectedGroups.map(item=>(item as Record<string,string>).id).join('\u0000')!==
       groupIds.filter(id=>selectedGroups.some(item=>(item as Record<string,string>).id===id)).join('\u0000'))return false;
-  return selectedGroups.reduce((total,item)=>total+(item as {row_ids:string[]}).row_ids.length,0)<=2&&
+  return selectedGroups.reduce<number>((total,item)=>total+(item as {row_ids:string[]}).row_ids.length,0)<=2&&
     selectedGroups.every(item=>{
     const selected=item as {id:string;row_ids:string[]};
     const current=candidate.repeatable_groups.find(group=>group.id===selected.id)!;

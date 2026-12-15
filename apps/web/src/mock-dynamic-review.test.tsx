@@ -4,9 +4,11 @@ import {MockDynamicReviewView} from './mock-dynamic-review';
 type Snapshot=NonNullable<Parameters<typeof MockDynamicReviewView>[0]['snapshot']>;
 const snapshot:Snapshot={profile_id:'profile-a',application_id:'application-a',ready:true,fingerprint:'a'.repeat(64),
   fields:[{question_id:'region',label:'State or province',value:'Oklahoma'}],observations:[],blockers:[],
-  latest_review:null,submission_enabled:false as const};
-const base={profileId:'profile-a',applicationId:'application-a',snapshot,checked:false,busy:false,disabled:false,
-  error:'',notice:'',onChecked:()=>{},onSave:()=>{},onRefresh:()=>{}};
+  shape_choice:null,latest_shape_review:null,latest_review:null,submission_enabled:false as const};
+const base={profileId:'profile-a',applicationId:'application-a',snapshot,checked:false,busy:false,
+  shapeChecked:false,shapeSelection:{version:1 as const,optional_sections:[],repeatable_groups:[]},disabled:false,
+  error:'',notice:'',onChecked:()=>{},onShapeChecked:()=>{},onShapeSelection:()=>{},
+  onSave:()=>{},onSaveShape:()=>{},onRefresh:()=>{}};
 const render=(change:Partial<Parameters<typeof MockDynamicReviewView>[0]>={})=>renderToStaticMarkup(<MockDynamicReviewView {...base} {...change}/>);
 describe('conditional dry-run review',()=>{
   it('requires explicit consent for the current displayed values',()=>{
