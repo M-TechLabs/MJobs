@@ -44,6 +44,12 @@ describe('conditional dry-run review',()=>{
     expect(html).not.toContain('Save conditional-field review');
     expect(html).not.toContain('Oklahoma');
   });
+  it('intentionally hides the panel when no conditional controls were observed',()=>{
+    expect(render()).toContain('Refresh conditional review');
+    const html=render({snapshot:{...snapshot,ready:false,fields:[],observations:[],
+      blockers:['NO_OBSERVED_CONDITIONAL_FIELDS'],shape_choice:null,latest_shape_review:null,latest_review:null}});
+    expect(html).toBe('');
+  });
   it('hides stale scope and malformed observation descriptors',()=>{
     const observation={question_id:'repeat-id',kind:'REPEAT',group:'group-id'};
     for(const change of [

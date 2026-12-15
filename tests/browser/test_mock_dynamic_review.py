@@ -277,16 +277,53 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
             review.get_by_role("button", name="Refresh conditional review", exact=True).click()
             return review
 
+        def sync_invalid_review():
+            endpoint = self.origin + f"/profiles/fixture/applications/{self.app_id}/mock-dynamic-review"
+            def is_current_get(response):
+                return (response.request.method == "GET" and response.url == endpoint
+                        and response.status == 200)
+            with self.page.expect_response(is_current_get) as response_info:
+                self.open_application()
+            snapshot = response_info.value.json()
+            self.assertEqual(snapshot["profile_id"], "fixture")
+            self.assertEqual(snapshot["application_id"], self.app_id)
+            self.assertIsNone(snapshot["shape_choice"])
+            self.assertIsNone(snapshot["latest_shape_review"])
+            self.assertIs(snapshot["submission_enabled"], False)
+            review = self.page.get_by_role("region", name="Conditional dry-run review", exact=True)
+            if ("NO_OBSERVED_CONDITIONAL_FIELDS" in snapshot["blockers"]
+                    and not snapshot["observations"]):
+                expect(review).to_have_count(0)
+            else:
+                expect(review).to_be_visible()
+                with self.page.expect_response(is_current_get) as refreshed_info:
+                    review.get_by_role("button", name="Refresh conditional review", exact=True).click()
+                self.assertEqual(refreshed_info.value.json(), snapshot)
+                expect(review).to_be_visible()
+            expect(self.page.get_by_role("button", name="Save manual shape choice", exact=True)).to_have_count(0)
+            current = httpx.get(endpoint, trust_env=False).json()
+            self.assertEqual(current, snapshot)
+            self.assertIsNone(current["shape_choice"])
+            self.assertIsNone(current["latest_shape_review"])
+            return snapshot
+
         # Duplicate, hidden, and unknown row identities never produce a selectable shape.
+        invalid_snapshots = {}
         for invalid_state in ("duplicate", "hidden", "unknown"):
             set_fixture_state(invalid_state)
             inspect_real_form()
-            review = refresh_review()
-            expect(review.get_by_role("button", name="Save manual shape choice", exact=True)).to_have_count(0)
-            current = httpx.get(self.origin + f"/profiles/fixture/applications/{self.app_id}/mock-dynamic-review",
-                                trust_env=False).json()
-            self.assertIsNone(current["shape_choice"])
-            self.assertIsNone(current["latest_shape_review"])
+            invalid_snapshots[invalid_state] = sync_invalid_review()
+        self.assertIn("NO_OBSERVED_CONDITIONAL_FIELDS", invalid_snapshots["duplicate"]["blockers"])
+        self.assertEqual(invalid_snapshots["duplicate"]["observations"], [])
+        self.assertEqual(invalid_snapshots["hidden"]["observations"], [
+            {"question_id": "known-row-remote", "kind": "REPEAT", "group": "experience"},
+        ])
+        self.assertEqual(invalid_snapshots["unknown"]["observations"], [
+            {"question_id": "known-row-country", "kind": "REPEAT", "group": "experience"},
+            {"question_id": "unknown-row", "kind": "REPEAT", "group": "experience"},
+        ])
+        for observed_state in ("hidden", "unknown"):
+            self.assertIn("MOCK_DYNAMIC_FIELDS_UNSUPPORTED", invalid_snapshots[observed_state]["blockers"])
 
         # Remove then add a row through the fixture's real rendered controls before consent.
         set_fixture_state("two")
