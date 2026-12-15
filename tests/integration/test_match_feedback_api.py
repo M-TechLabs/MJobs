@@ -258,6 +258,62 @@ class MatchFeedbackApiTests(unittest.TestCase):
                 self.assertNotIn("invalid-", response.text)
         self.assertEqual(self._hard_rule_snapshot(), before)
 
+    def test_saved_feedback_and_applied_preference_survive_reopen_and_stay_profile_scoped(self):
+        feedback = self._post(category="BAD_SALARY", request_id="reopen-salary")
+        self.assertEqual(feedback.status_code, 200, feedback.text)
+        feedback_id = feedback.json()["feedback"]["id"]
+        path = "/profiles/fixture/match-preferences"
+        applied = self.client.post(path, json={
+            "feedback_id": feedback_id, "dimension": "salary",
+            "direction": "decrease", "request_id": "reopen-apply",
+        })
+        self.assertEqual(applied.status_code, 200, applied.text)
+        preference_id = applied.json()["preference"]["id"]
+
+        # Reopen the same database through a fresh Store and a fresh app.
+        self.store.engine.dispose()
+        self.store = Store(f"sqlite:///{(self.root / 'feedback.db').as_posix()}")
+        self.addCleanup(self.store.engine.dispose)
+        self.store.bind_workspace_mode("FIXTURE")
+        app = FastAPI()
+        app.include_router(create_match_feedback_router(self.store))
+        self.client.close()
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
+
+        history = self.client.get(self._url())
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual([item["id"] for item in history.json()["items"]], [feedback_id])
+        self.assertEqual(history.json()["items"][0]["category"], "BAD_SALARY")
+        self.assertEqual(history.json()["latest"]["id"], feedback_id)
+
+        readback = self.client.get(path)
+        self.assertEqual(readback.status_code, 200, readback.text)
+        self.assertEqual(readback.json()["profile_id"], "fixture")
+        self.assertEqual([item["id"] for item in readback.json()["items"]], [preference_id])
+        self.assertEqual(readback.json()["by_dimension"]["salary"]["id"], preference_id)
+        self.assertEqual(readback.json()["by_dimension"]["salary"]["direction"], "DECREASE")
+        self.assertEqual(readback.json()["by_dimension"]["salary"]["feedback_id"], feedback_id)
+
+        # A distinct, existing second profile must not be able to apply the first profile's feedback.
+        audit_before = self._table_rows(m.audit)
+        cross = self.client.post("/profiles/other/match-preferences", json={
+            "feedback_id": feedback_id, "dimension": "salary",
+            "direction": "decrease", "request_id": "cross-profile-apply",
+        })
+        self.assertEqual(cross.status_code, 404, cross.text)
+        self.assertEqual(cross.json()["detail"]["code"], "MATCH_FEEDBACK_SCOPE_NOT_FOUND")
+        self.assertNotIn("cross-profile-apply", cross.text)
+        self.assertEqual(self._table_rows(m.audit), audit_before)
+
+        other_readback = self.client.get("/profiles/other/match-preferences")
+        self.assertEqual(other_readback.status_code, 200, other_readback.text)
+        self.assertEqual(other_readback.json(), {
+            "profile_id": "other", "items": [], "by_dimension": {},
+        })
+        # The original profile's applied preference is unchanged after the rejected attempt.
+        self.assertEqual(self.client.get(path).json(), readback.json())
+
 
 if __name__ == "__main__":
     unittest.main()
