@@ -261,7 +261,16 @@ def _shape_authority(preflight):
     groups = snapshot.get("repeatable_groups", []) if isinstance(snapshot, dict) else None
     if not isinstance(mappings, list) or not isinstance(fields, list) or not isinstance(groups, list):
         return None
+    field_by_id = {}
+    for field in fields:
+        if not isinstance(field, dict):
+            return None
+        field_id = field.get("field_id")
+        if not isinstance(field_id, str) or not _ID.fullmatch(field_id) or field_id in field_by_id:
+            return None
+        field_by_id[field_id] = field
     group_by_field = {}
+    seen_group_ids = set()
     for group in groups:
         if not isinstance(group, dict):
             return None
@@ -272,13 +281,19 @@ def _shape_authority(preflight):
         required = group.get("required")
         visible = group.get("visible")
         if (not isinstance(group_id, str) or not _ID.fullmatch(group_id)
+                or group_id in seen_group_ids
                 or not isinstance(field_ids, list) or not field_ids
-                or len(set(field_ids)) != len(field_ids)
-                or any(not isinstance(item, str) or not _ID.fullmatch(item) for item in field_ids)
-                or type(minimum) is not int or type(maximum) is not int
+                or any(not isinstance(item, str) or not _ID.fullmatch(item) for item in field_ids)):
+            return None
+        if len(set(field_ids)) != len(field_ids):
+            return None
+        if any(field_id not in field_by_id for field_id in field_ids):
+            return None
+        if (type(minimum) is not int or type(maximum) is not int
                 or minimum < 0 or maximum < minimum or maximum > 20
                 or type(required) is not bool or type(visible) is not bool):
             return None
+        seen_group_ids.add(group_id)
         for field_id in field_ids:
             if field_id in group_by_field:
                 return None

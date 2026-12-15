@@ -216,6 +216,33 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                 "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": False}]}}
         self.assertIsNotNone(_shape_authority(hidden))
         self.assertIsNone(_shape_choice_details(profile, _shape_authority(hidden), controls))
+        malformed_field_id_lists = [[{}], [["experience-one"]], [None], [1]]
+        valid_group = {"group_id": "experience", "field_ids": ["experience-one", "experience-two"],
+                       "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": True}
+        for field_ids in malformed_field_id_lists:
+            with self.subTest(malformed_field_ids=field_ids):
+                bad = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
+                    **preflight["dynamic_form_metadata"],
+                    "repeatable_groups": [{**valid_group, "field_ids": field_ids}]}}
+                self.assertIsNone(_shape_authority(bad))
+                self.assertIsNone(_shape_choice_details(profile, _shape_authority(bad), controls))
+        duplicate_group_ids = [
+            {"group_id": "experience", "field_ids": ["experience-one"],
+             "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": True},
+            {"group_id": "experience", "field_ids": ["experience-two"],
+             "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": True},
+        ]
+        bad_duplicate = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
+            **preflight["dynamic_form_metadata"], "repeatable_groups": duplicate_group_ids}}
+        self.assertIsNone(_shape_authority(bad_duplicate))
+        self.assertIsNone(_shape_choice_details(profile, _shape_authority(bad_duplicate), controls))
+        unregistered = {"group_id": "experience",
+                        "field_ids": ["experience-one", "unregistered-field"],
+                        "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": True}
+        bad_unregistered = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
+            **preflight["dynamic_form_metadata"], "repeatable_groups": [unregistered]}}
+        self.assertIsNone(_shape_authority(bad_unregistered))
+        self.assertIsNone(_shape_choice_details(profile, _shape_authority(bad_unregistered), controls))
 
 
 class MockDynamicReviewMetadataScopeTests(unittest.TestCase):
