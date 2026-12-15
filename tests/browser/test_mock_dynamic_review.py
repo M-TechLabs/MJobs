@@ -267,7 +267,7 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
             worker.join(timeout=90)
             self.assertFalse(worker.is_alive(), "Synthetic known-row inspection exceeded its bounded wait")
             if errors:
-                self.fail(f"THREAD_INSPECTION_ERROR:{_thread_error_enum(errors[0])}")
+                self.fail(f"THREAD_INSPECTION_ERROR:{_thread_error_enum(errors[0])}:{_thread_error_phase(errors[0])}")
             self.assertEqual(len(results), 1)
             self.assertEqual(results[0]["state"], "REVIEW_REQUIRED")
 
@@ -369,3 +369,39 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
         self.assertEqual(httpx.get(dynamic + "/_test/request-counts", trust_env=False).json(),
                          {"review": 0, "submit": 0})
         self.assertFalse(self.external)
+
+_THREAD_ERROR_PHASE_ENUMS = ("PROFILE_OR_LAUNCH", "PAGE_OR_NAVIGATION", "OTHER")
+
+
+def _thread_error_phase_from_frames(frames):
+    launch = page = False
+    for filename, function, has_context, has_page in frames:
+        normalized = filename.replace("\\", "/")
+        if normalized.endswith("/services/applications/browser_profiles.py"):
+            launch = True
+        elif normalized.endswith("/services/applications/mock_adapter.py"):
+            if function == "apply_mock":
+                if not has_context and not has_page:
+                    launch = True
+                else:
+                    page = True
+            elif function == "_validate_fixture_mock_browser_session":
+                launch = True
+            else:
+                page = True
+    if launch:
+        return "PROFILE_OR_LAUNCH"
+    if page:
+        return "PAGE_OR_NAVIGATION"
+    return "OTHER"
+
+
+def _thread_error_phase(error):
+    frames = []
+    tb = getattr(error, "__traceback__", None)
+    while tb is not None:
+        frame = tb.tb_frame
+        frames.append((frame.f_code.co_filename, frame.f_code.co_name,
+                       "context" in frame.f_locals, "page" in frame.f_locals))
+        tb = tb.tb_next
+    return _thread_error_phase_from_frames(frames)

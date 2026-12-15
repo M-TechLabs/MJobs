@@ -154,6 +154,24 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         self.assertIsNone(_shape_choice_details(profile,
             {"mappings": [optional, repeat_one, reused]}, controls))
 
+    def test_thread_error_phase_classifier_is_bounded_without_messages(self):
+        from tests.browser.test_mock_dynamic_review import _thread_error_phase_from_frames
+        mock_adapter = "/repo/services/applications/mock_adapter.py"
+        browser_profiles = "/repo/services/applications/browser_profiles.py"
+        cases = [
+            ([(mock_adapter, "apply_mock", False, False)], "PROFILE_OR_LAUNCH"),
+            ([(browser_profiles, "browser_profile_path", False, False),
+              (mock_adapter, "apply_mock", False, False)], "PROFILE_OR_LAUNCH"),
+            ([(mock_adapter, "apply_mock", True, True)], "PAGE_OR_NAVIGATION"),
+            ([(mock_adapter, "_visible_form_controls", True, True)], "PAGE_OR_NAVIGATION"),
+            ([("/repo/other.py", "outside", False, False)], "OTHER"),
+        ]
+        for frames, expected in cases:
+            with self.subTest(frames=frames):
+                self.assertEqual(_thread_error_phase_from_frames(frames), expected)
+        self.assertEqual(set(_thread_error_phase_from_frames([])
+                             for _ in [0]), {"OTHER"})
+
     def test_shape_authority_restores_repeatable_group_projection_fail_closed(self):
         profile = copy.deepcopy(PROFILE)
         profile["answers"].extend([
