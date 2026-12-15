@@ -177,6 +177,51 @@ class SemanticFormTaxonomyTests(unittest.TestCase):
         self.assertIsNone(analyzed["semantic_field_id"])
         self.assertFalse(analyzed["offline_eligible"])
 
+    def test_camel_case_and_separator_identifiers_are_split_before_context_review(self):
+        from services.applications.semantic_fields import semantic_context_sensitivity
+
+        review_cases = (
+            ({"name": "passwordHint"}, "CREDENTIAL"),
+            ({"label": "accessToken"}, "CREDENTIAL"),
+            ({"name": "secret_Token"}, "CREDENTIAL"),
+            ({"name": "api-key"}, "CREDENTIAL"),
+            ({"name": "private_key"}, "CREDENTIAL"),
+            ({"label": "applicantSSN"}, "SENSITIVE"),
+            ({"name": "visaSponsorship"}, "SENSITIVE"),
+            ({"label": "social-security-number"}, "SENSITIVE"),
+        )
+        for context, expected in review_cases:
+            with self.subTest(context=context):
+                self.assertEqual(semantic_context_sensitivity(context), expected)
+                self.assertIsNone(map_semantic_field({"name": "first_name", **context}))
+
+        # Innocuous identifiers keep normal behavior after the split.
+        for context in ({"name": "homepage"}, {"name": "packageVersion"}):
+            with self.subTest(context=context):
+                self.assertEqual(semantic_context_sensitivity(context), "STANDARD")
+        self.assertEqual(map_semantic_field({"name": "homepage", "label": "Website"})["id"],
+                         "portfolio")
+        self.assertEqual(map_semantic_field({"name": "packageVersion", "label": "First name"})["id"],
+                         "first_name")
+
+    def test_oversized_identifier_context_fails_closed(self):
+        from services.applications.semantic_fields import semantic_context_sensitivity
+
+        self.assertEqual(semantic_context_sensitivity({"name": "x" * 1025}), "UNKNOWN")
+        self.assertIsNone(map_semantic_field({"name": "first_name", "label": "y" * 1025}))
+
+    def test_astral_boundary_and_combined_supported_context_use_code_points(self):
+        from services.applications.semantic_fields import semantic_context_sensitivity
+
+        # 500 astral code points are 1000 UTF-16 units; the bound counts code points.
+        self.assertEqual(semantic_context_sensitivity({"label": "\U0001F600" * 500}), "STANDARD")
+        self.assertEqual(semantic_context_sensitivity({"label": "\U0001F600" * 501}), "UNKNOWN")
+        # Several supported 400-character sources remain a normal, mappable context.
+        self.assertEqual(map_semantic_field({
+            "name": "first_name", "label": "First name",
+            "placeholder": "a" * 400, "nearby_text": "b" * 400, "section_heading": "c" * 400,
+        })["id"], "first_name")
+
 
 if __name__ == "__main__":
     unittest.main()

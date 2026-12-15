@@ -12,6 +12,8 @@ _SCHEMA = "mjobs.semantic-field-taxonomy"
 _VERSION = 1
 _NORMALIZE = re.compile(r"[^a-z0-9]+")
 _COMBINING_MARKS = re.compile(r"[\u0300-\u036f]")
+_CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
+_MAX_CONTEXT_CHARACTERS = 500
 _SOURCES = (
     "labels", "label", "name", "id", "placeholder", "aria_label", "ariaLabel",
     "nearby_text", "nearbyText", "section_heading", "sectionHeading",
@@ -23,6 +25,12 @@ def _normalize(value: str) -> str:
     # Keep the Python and browser boundary/diacritic rules identical.
     value = _COMBINING_MARKS.sub("", unicodedata.normalize("NFKD", value))
     return _NORMALIZE.sub(" ", value.lower()).strip()
+
+
+def _split_camel_match(match) -> str:
+    first = match.group(1) or match.group(3)
+    second = match.group(2) or match.group(4)
+    return f"{first} {second}"
 
 
 def _load_taxonomy():
@@ -123,7 +131,13 @@ def semantic_context_sensitivity(metadata: Mapping) -> str:
             values.append(option["label"])
         else:
             return "UNKNOWN"
-    text = _normalize(" ".join(values))
+    # Split camelCase before lowercasing so "passwordHint" or "applicantSSN"
+    # reach the same word-boundary review patterns as their separated forms.
+    # Per-value bound in Unicode code points, matching form_analysis.MAX_METADATA_LENGTH.
+    # Oversized context cannot be reviewed fully, so it fails closed.
+    if any(len(value) > _MAX_CONTEXT_CHARACTERS for value in values):
+        return "UNKNOWN"
+    text = _normalize(_CAMEL_BOUNDARY.sub(_split_camel_match, " ".join(values)))
     if _CONTEXT_POLICY["credential"].search(text):
         return "CREDENTIAL"
     if declared == "SENSITIVE" or _CONTEXT_POLICY["sensitive"].search(text):

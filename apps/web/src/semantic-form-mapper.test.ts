@@ -176,6 +176,36 @@ describe('shared semantic form mapper', () => {
     expect(unboundedFieldRead).toBe(false);
   });
 
+  it('splits camelCase and separator identifiers before sensitive and credential review', () => {
+    for (const context of [
+      { name: 'passwordHint' }, { label: 'accessToken' }, { name: 'secret_Token' },
+      { name: 'api-key' }, { label: 'applicantSSN' }, { name: 'visaSponsorship' },
+    ]) {
+      expect(mapSemanticFormFields([{ name: 'first_name', label: 'First name', ...context }]))
+        .toEqual([null]);
+    }
+    expect(mapSemanticFormFields([{ name: 'homepage', label: 'Website' }])[0]?.field_id)
+      .toBe('portfolio');
+    expect(mapSemanticFormFields([{ name: 'packageVersion', label: 'First name' }])[0]?.field_id)
+      .toBe('first_name');
+  });
+
+  it('fails closed on oversized identifier context', () => {
+    expect(mapSemanticFormFields([{ name: 'first_name', label: 'y'.repeat(1025) }])).toEqual([null]);
+  });
+
+  it('counts astral code points like Python and keeps supported multi-source context', () => {
+    // 500 astral code points are 1000 UTF-16 units; the bound counts code points.
+    expect(mapSemanticFormFields([{ name: 'first_name', label: 'First name', nearby_text: '\u{1F600}'.repeat(500) }])[0]?.field_id)
+      .toBe('first_name');
+    expect(mapSemanticFormFields([{ name: 'first_name', label: 'First name', nearby_text: '\u{1F600}'.repeat(501) }]))
+      .toEqual([null]);
+    expect(mapSemanticFormFields([{
+      name: 'first_name', label: 'First name',
+      placeholder: 'a'.repeat(400), nearby_text: 'b'.repeat(400), section_heading: 'c'.repeat(400),
+    }])[0]?.field_id).toBe('first_name');
+  });
+
   it('remaps the current control snapshot so newly visible fields are not skipped', () => {
     const beforeFill = mapSemanticFormFields([{ name: 'current_title', label: 'Current title' }]);
     const afterFill = mapSemanticFormFields([
