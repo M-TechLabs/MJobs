@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from urllib.parse import urlsplit
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 from fastapi.testclient import TestClient
@@ -335,10 +335,11 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
             discovery_results.append(result)
             return result
 
-        with patch.object(worker_tasks, 'discover_company_source', capture_discovery_result):
+        discovery_call = Mock(side_effect=capture_discovery_result)
+        with patch.object(worker_tasks, 'discover_company_source', discovery_call):
             with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', fetch):
                 result = execute_operation(queued['operation_id'])
-        return result, resolved, domain, seen, feed_requests, discovery_results
+        return result, resolved, domain, seen, feed_requests, discovery_call, discovery_results
 
     def test_conflicting_feed_id_preflight_records_failure_without_partial_jobs(self):
         first = {'id': 'repeated', 'title': 'First title', 'url': 'https://employer.example/jobs/1'}
@@ -712,7 +713,7 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
                     ('/jobs.json', 'application/feed+json', first, False),
                     ('/jobs.atom', 'application/atom+xml', second, False),
                 )
-                result, resolved, domain, seen, feed_requests, discovery_results = \
+                result, resolved, domain, seen, feed_requests, discovery_call, discovery_results = \
                     self._run_structured_html_after_advertised_feed_outcomes(tag, feeds)
                 self.assertEqual(result['status'], 'COMPLETED', result)
                 with self.store.engine.connect() as connection:
@@ -731,6 +732,8 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
                 self.assertEqual(requisitions, {f'role-{tag}'})
                 self.assertEqual(routes, {f'https://{domain}/apply/role-{tag}'})
                 self.assertEqual(feed_requests, {'/jobs.json': 1, '/jobs.atom': 1})
+                self.assertEqual(discovery_call.call_count, 1,
+                                 f'expected one discovery call, got {discovery_call.call_count}')
                 self.assertEqual(len(discovery_results), 1,
                                  f'expected one discovery result, got {discovery_results!r}')
                 self.assertEqual(discovery_results[0]['feed_errors'], [
@@ -763,11 +766,11 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
         )
         for tag, feeds in cases:
             with self.subTest(case=tag):
-                result, resolved, domain, seen, feed_requests, discovery_results = \
+                result, resolved, domain, seen, feed_requests, discovery_call, _discovery_results = \
                     self._run_structured_html_after_advertised_feed_outcomes(tag, feeds)
                 self.assertNotEqual(result['status'], 'COMPLETED', result)
-                self.assertEqual(len(discovery_results), 1,
-                                 f'expected one discovery result, got {discovery_results!r}')
+                self.assertEqual(discovery_call.call_count, 1,
+                                 f'expected one discovery call, got {discovery_call.call_count}')
                 with self.store.engine.connect() as connection:
                     self.assertEqual(connection.execute(select(m.company_sources.c.id).where(
                         m.company_sources.c.company_id == resolved['company_id'])).all(), [])
