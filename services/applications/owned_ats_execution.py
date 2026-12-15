@@ -20,6 +20,12 @@ from packages.persistence import models as m
 from services.applications.adapters.ashby import AshbyApplicationAdapter
 from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
 from services.applications.adapters.lever import LeverApplicationAdapter
+from services.applications.adapter_evidence_receipts import (
+    _implementation_revision,
+    observation_time_utc,
+    record_adapter_evidence,
+    require_coherent_implementation_revision,
+)
 from services.applications.application_adapter import (
     ApplicationAdapter,
     ApplicationContext,
@@ -89,6 +95,37 @@ def _adapter(native) -> ApplicationAdapter:
     raise OwnedATSFixtureError("OWNED_ATS_PROVIDER_UNSUPPORTED")
 
 
+def control_required_binding(fields, controls):
+    """Bind observed fields to validated DOM controls, or return None.
+
+    Each analysis field must map by its stable name to exactly one DOM control,
+    and the controls must be exactly those fields (no extra or duplicate names).
+    Only a control that is required and enabled yields the binding value True.
+    Anything missing, ambiguous, or drifting fails closed (None).
+    """
+    if not isinstance(fields, list) or not isinstance(controls, list):
+        return None
+    if len(fields) != len(controls):
+        return None
+    names = []
+    for field in fields:
+        name = field.get("name") if isinstance(field, dict) else None
+        if not isinstance(name, str) or not name or name in names:
+            return None
+        names.append(name)
+    binding = {}
+    for name in names:
+        matches = [control for control in controls
+                   if isinstance(control, dict) and control.get("name") == name]
+        if len(matches) != 1:
+            return None
+        control = matches[0]
+        if control.get("required") is not True or control.get("disabled") is not False:
+            return None
+        binding[name] = True
+    return binding
+
+
 def _is_native_document_upload_field(field):
     """Recognize only the two explicitly modeled sensitive document slots."""
     expected_id = {
@@ -151,9 +188,10 @@ def _observe(page, native, check, adapter=None):
             or any(row["required"] is not True or row["disabled"] is not False for row in shape["controls"])):
         raise OwnedATSFixtureError("OWNED_ATS_FORM_REVIEW_REQUIRED")
     template = page.content()
+    control_required = control_required_binding(fields, shape["controls"])
     return template, analysis, {"provider": native["provider"],
                                "template_sha256": hashlib.sha256(template.encode()).hexdigest(),
-                               "analysis_sha256": _hash(analysis), "analysis": analysis}
+                               "analysis_sha256": _hash(analysis), "analysis": analysis}, control_required
 
 
 def read_native_questionnaire(client, route):
@@ -180,7 +218,7 @@ def read_native_questionnaire(client, route):
                 facade()
                 if result is None or result.status != 200:
                     raise OwnedATSFixtureError("OWNED_ATS_FORM_UNAVAILABLE")
-                _, _, observed = _observe(page, native, facade)
+                _, _, observed, _ = _observe(page, native, facade)
                 return {**questionnaire, "owned_native": observed}
         finally:
             browser.close()
@@ -404,7 +442,28 @@ def execute_native(*, store, application, route, client, root, profile, document
                     raise OwnedATSFixtureError("OWNED_ATS_FORM_UNAVAILABLE")
                 finish_step("COMPLETED")
                 start_step("DETECT_FORM")
-                template, analysis, observed = _observe(page, native, facade, adapter)
+                try:
+                    implementation_revision_before = _implementation_revision(
+                        native["provider"], adapter)
+                except Exception:
+                    implementation_revision_before = None
+                template, analysis, observed, control_required = _observe(
+                    page, native, facade, adapter)
+                try:
+                    observed_at_utc = observation_time_utc()
+                except Exception:
+                    observed_at_utc = None
+                try:
+                    implementation_revision_after = _implementation_revision(
+                        native["provider"], adapter)
+                except Exception:
+                    implementation_revision_after = None
+                try:
+                    require_coherent_implementation_revision(
+                        implementation_revision_before, implementation_revision_after)
+                    implementation_revision_coherent = True
+                except Exception:
+                    implementation_revision_coherent = False
                 questionnaire = client.get(route["url"] + "/questions").json()
                 if questionnaire_fingerprint({**questionnaire, "owned_native": observed}) != preflight["metadata_fingerprint"]:
                     raise OwnedATSFixtureError("OWNED_ATS_REVIEW_STALE")
@@ -427,6 +486,23 @@ def execute_native(*, store, application, route, client, root, profile, document
                 facade()
                 with store.engine.begin() as connection:
                     store._audit(connection, application["id"], _REVIEW_ACTION, payload)
+                if (implementation_revision_coherent and observed_at_utc is not None
+                        and control_required is not None):
+                    try:
+                        record_adapter_evidence(
+                            store, application=application, route=route, profile=profile,
+                            documents=documents, adapter=adapter, native=native,
+                            questionnaire=questionnaire, observed=observed, template=template,
+                            analysis=analysis, control_required=control_required,
+                            implementation_revision_before=implementation_revision_before,
+                            implementation_revision_after=implementation_revision_after,
+                            observed_at_utc=observed_at_utc, attempt_id=attempt_id,
+                            request_id=request_id,
+                        )
+                    except Exception:
+                        # This descriptive receipt must never change the established
+                        # review, validation, or submission behavior.
+                        pass
                 finish_step("COMPLETED")
                 start_step("FILL_CONTACT")
                 for field in ("name", "email"):
