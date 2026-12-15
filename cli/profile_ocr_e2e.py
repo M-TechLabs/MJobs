@@ -78,7 +78,9 @@ def browser_review(store, root, resume_id):
                 with page.expect_response(lambda response:
                         response.request.method == 'POST'
                         and urlsplit(response.url).path == extraction_path) as admission_event:
-                    page.get_by_role('button', name='Extract and review', exact=True).first.click()
+                    row = page.locator('.document').filter(has=page.locator(
+                        f'a[href="/profiles/ocr-synthetic/resumes/{resume_id}"]'))
+                    row.get_by_role('button', name='Extract and review', exact=True).click()
                 admission_response = admission_event.value
                 assert admission_response.status == 202, admission_response.status
                 admitted = admission_response.json()
