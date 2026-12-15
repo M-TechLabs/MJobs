@@ -2,10 +2,11 @@
 from datetime import datetime, timedelta, timezone
 from types import MethodType
 import unittest
+from threading import Barrier, Thread
 from unittest.mock import patch
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from packages.persistence import models as m
 from packages.persistence.store import Store
@@ -383,3 +384,160 @@ class VerifiedDomainFeedLineageTests(unittest.TestCase):
         with worker.case.store.engine.connect() as connection:
             with self.assertRaises(PublicFetchError):
                 _attempt_start_receipt(connection, operation['id'], 1)
+
+    def test_verified_domain_feed_receipt_is_single_under_two_sqlite_actors(self):
+        from services.company_discovery.flywheel import discover_company_source
+        from services.company_discovery.public_client import PublicCompanyClient
+        from services.company_discovery.requests import authorize_discovery_request
+        from tests.integration.test_aggregator_bootstrap_worker import AggregatorBootstrapWorkerTests
+        from workers.operations import claim
+
+        worker = AggregatorBootstrapWorkerTests('runTest')
+        worker.setUp()
+        self.addCleanup(worker.doCleanups)
+        lineage = worker._prepare_verified_domain_ordinary_second_operation()
+        request = lineage['second_request']
+        queued_operation = lineage['second_operation']
+        operation = claim(worker.case.store, queued_operation['id'])
+        self.assertIsNotNone(operation, 'synthetic verified-domain operation must be claimable once')
+        self.assertEqual(operation['state'], 'RUNNING')
+        self.assertEqual(operation['attempt_count'], 1)
+        self.assertEqual(operation['params']['discovery_request_id'], request['id'])
+
+        actors = [Store(worker.case.url), Store(worker.case.url)]
+        for actor in actors:
+            self.addCleanup(actor.engine.dispose)
+        begin_barrier = Barrier(2, timeout=8)
+        start_barrier = Barrier(2, timeout=5)
+        immediate_begin_counts = [0, 0]
+        results = [{}, {}]
+        threads = []
+
+        def gate_final_immediate_begin(actor_index):
+            def before_cursor_execute(_connection, _cursor, statement, _parameters,
+                                      _context, _executemany):
+                normalized = ' '.join(statement.split()).upper()
+                if normalized == 'BEGIN IMMEDIATE':
+                    immediate_begin_counts[actor_index] += 1
+                    # The first BEGIN IMMEDIATE resolves identity/source state;
+                    # rendezvous only at the second, fenced audit transaction.
+                    if immediate_begin_counts[actor_index] == 2:
+                        begin_barrier.wait(timeout=8)
+            return before_cursor_execute
+
+        listeners = [gate_final_immediate_begin(index) for index in range(2)]
+        for actor, listener in zip(actors, listeners):
+            event.listen(actor.engine, 'before_cursor_execute', listener)
+
+        feed_url = 'https://acme.example/careers/jobs.xml'
+        posting_url = 'https://acme.example/careers/jobs/senior-python-engineer-1003'
+        feed_body = (
+            '<rss version="2.0"><channel><item><guid>1003</guid>'
+            '<title>Senior Python Engineer</title>'
+            '<description>Build Python and SQL services for the Acme platform.</description>'
+            f'<link>{posting_url}</link></item></channel></rss>'
+        )
+        network = []
+
+        def pretend_request(_client, url, _deadline):
+            network.append(url)
+            response_request = httpx.Request('GET', url)
+            path = response_request.url.path
+            if path == '/robots.txt':
+                return httpx.Response(200, text='User-agent: *\nAllow: /', request=response_request)
+            if path == '/':
+                return httpx.Response(200,
+                    text='<h1>Acme</h1><a href="/careers">Careers</a>', request=response_request)
+            if path == '/careers':
+                return httpx.Response(200, text=(
+                    '<h1>Acme Careers</h1><link rel="alternate" '
+                    'type="application/rss+xml" href="/careers/jobs.xml">'), request=response_request)
+            if path == '/careers/jobs.xml':
+                return httpx.Response(200, text=feed_body, request=response_request,
+                    headers={'content-type': 'application/rss+xml'})
+            if path == '/careers/jobs/senior-python-engineer-1003':
+                return httpx.Response(200, text='<html><body>Acme job details</body></html>',
+                                      request=response_request)
+            return httpx.Response(404, request=response_request)
+
+        def run_actor(actor_index):
+            actor = actors[actor_index]
+            client = None
+            try:
+                def check():
+                    return authorize_discovery_request(actor, operation)
+
+                client = PublicCompanyClient(
+                    operation['params']['candidate']['company_website'], check=check, total_timeout=30,
+                )
+                start_barrier.wait(timeout=5)
+                results[actor_index]['value'] = discover_company_source(
+                    actor, operation['params']['candidate'], client,
+                    check=check,
+                    profile_id=operation['params']['profile_id'],
+                    profile_version=operation['params']['profile_version'],
+                    enrollment_guard=lambda connection: authorize_discovery_request(
+                        actor, operation, connection=connection),
+                )
+            except BaseException as error:
+                results[actor_index]['error'] = error
+            finally:
+                if client is not None:
+                    client.close()
+
+        with patch.object(PublicCompanyClient, '_request_once', new=pretend_request):
+            try:
+                for index in range(2):
+                    thread = Thread(target=run_actor, args=(index,), daemon=True,
+                                    name=f'verified-domain-sqlite-actor-{index}')
+                    threads.append(thread)
+                    thread.start()
+                for thread in threads:
+                    thread.join(timeout=25)
+                if any(thread.is_alive() for thread in threads):
+                    start_barrier.abort()
+                    begin_barrier.abort()
+                    for thread in threads:
+                        thread.join(timeout=5)
+                self.assertTrue(all(not thread.is_alive() for thread in threads),
+                    'both synthetic SQLite actors must finish before fixture cleanup')
+            finally:
+                start_barrier.abort()
+                begin_barrier.abort()
+                for thread in threads:
+                    thread.join(timeout=5)
+                for actor, listener in zip(actors, listeners):
+                    event.remove(actor.engine, 'before_cursor_execute', listener)
+
+        self.assertEqual(immediate_begin_counts, [2, 2],
+            'both actors must rendezvous immediately before the fenced audit transaction')
+        self.assertEqual([('error' in result) for result in results], [False, False], results)
+        self.assertTrue(all(url.startswith('https://acme.example/') for url in network))
+        self.assertEqual(network.count(feed_url), 2)
+        source_ids = [result['value']['company_source_id'] for result in results]
+        self.assertEqual(source_ids[0], source_ids[1],
+            'the losing actor must idempotently read/return the winning source')
+
+        reopened = Store(worker.case.url)
+        try:
+            with reopened.engine.connect() as connection:
+                receipts = [dict(row) for row in connection.execute(select(m.audit).where(
+                    m.audit.c.action == 'COMPANY_SOURCE_DISCOVERED',
+                    m.audit.c.payload['discovery_request_id'].as_string() == request['id'],
+                    m.audit.c.payload['discovery_operation_id'].as_string() == operation['id'],
+                )).mappings()]
+                sources = [dict(row) for row in connection.execute(select(m.company_sources).where(
+                    m.company_sources.c.id == source_ids[0],
+                    m.company_sources.c.company_id == request['company_id'],
+                )).mappings()]
+        finally:
+            reopened.engine.dispose()
+        self.assertEqual(len(receipts), 1,
+            'exactly one durable COMPANY_SOURCE_DISCOVERED receipt must survive reopen')
+        self.assertEqual(receipts[0]['payload']['discovery_authorization'], 'VERIFIED_DOMAIN')
+        self.assertEqual(receipts[0]['payload']['discovery_request_id'], request['id'])
+        self.assertEqual(receipts[0]['payload']['discovery_operation_id'], operation['id'])
+        self.assertEqual(receipts[0]['payload']['operation_attempt'], 1)
+        self.assertEqual(receipts[0]['payload']['company_source_id'], source_ids[0])
+        self.assertEqual(len(sources), 1)
+        self.assertEqual(sources[0]['feed_url'], feed_url)
