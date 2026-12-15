@@ -14,12 +14,13 @@ import math
 import time
 from typing import Any
 
-from sqlalchemy import Column, Float, Integer, MetaData, String, Table, func, insert, or_, select, text, update
+from sqlalchemy import BigInteger, Column, Float, Integer, MetaData, String, Table, func, insert, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from services.ai.shared_admission import (
-    AdmissionLimitScope, SharedAdmissionRejected, SharedAdmissionUnavailableError,
+    MAX_BUDGET_MICROS, AdmissionBudget, AdmissionLimitScope, SharedAdmissionRejected,
+    SharedAdmissionUnavailableError, SharedBudgetRejected,
 )
 
 
@@ -51,6 +52,27 @@ _rates = Table(
     Column("reserved", Integer, nullable=False),
     Column("dispatched", Integer, nullable=False),
 )
+# Budget tables live in their own metadata so the frozen 20261213ai01 parity
+# check keeps its original table set; they are created by 20261215ai02.
+_budget_metadata = MetaData()
+_budget_totals = Table(
+    "ai_budget_scope_totals", _budget_metadata,
+    Column("scope_key", String(64), primary_key=True),
+    Column("settled_micros", BigInteger, nullable=False),
+    Column("held_micros", BigInteger, nullable=False),
+)
+_budget_holds = Table(
+    "ai_budget_holds", _budget_metadata,
+    Column("owner_token", String(200), primary_key=True),
+    Column("scope_key", String(64), primary_key=True),
+    Column("liability_micros", BigInteger, nullable=False),
+    # held: liability counted, not yet dispatched or settled.
+    # uncertain: dispatched, released without verified cost; never refunded.
+    # refunded: never dispatched; released or expired pre-dispatch.
+    # settled: dispatched and settled with verified integer micros.
+    Column("state", String(16), nullable=False),
+    Column("settled_micros", BigInteger, nullable=True),
+)
 _FINALIZATION_LOCK_TIMEOUT_SECONDS = 0.25
 
 
@@ -61,6 +83,11 @@ def _digest(value: str) -> str:
 def _scope(workspace_key: str, scope: AdmissionLimitScope, provider_key: str) -> str:
     identity = provider_key if scope.name == "provider" else "workspace"
     return _digest(json.dumps((workspace_key, scope.name, identity), separators=(",", ":")))
+
+
+def _budget_scope(workspace_key: str, name: str, provider_key: str) -> str:
+    identity = provider_key if name == "provider" else "workspace"
+    return _digest(json.dumps(("budget", workspace_key, name, identity), separators=(",", ":")))
 
 
 def _database_time(connection) -> float:
@@ -98,6 +125,7 @@ class SQLAlchemySharedAdmissionAuthority:
     def create_test_schema(engine) -> None:
         """Create private tables for isolated tests; production needs a migration."""
         _metadata.create_all(engine)
+        _budget_metadata.create_all(engine)
 
     @staticmethod
     @contextmanager
@@ -124,8 +152,10 @@ class SQLAlchemySharedAdmissionAuthority:
         self, *, workspace_id: str, provider: str, owner_token: str,
         timeout_seconds: float, lease_seconds: float,
         limits: tuple[AdmissionLimitScope, ...], rate_window_seconds: float,
-        cancellation_event: Any = None,
+        cancellation_event: Any = None, budget: AdmissionBudget | None = None,
     ):
+        if budget is not None and type(budget) is not AdmissionBudget:
+            raise ValueError("Invalid shared admission request")
         if (not isinstance(workspace_id, str) or not workspace_id or len(workspace_id) > 512
                 or not isinstance(provider, str) or not provider or len(provider) > 64
                 or not isinstance(owner_token, str) or not owner_token or len(owner_token) > 200
@@ -137,6 +167,14 @@ class SQLAlchemySharedAdmissionAuthority:
         workspace_key = _digest("workspace:" + workspace_id)
         provider_key = _digest("provider:" + provider.casefold())
         resolved = [(limit, _scope(workspace_key, limit, provider_key)) for limit in limits]
+        budget_resolved = ()
+        if budget is not None:
+            budget_resolved = tuple(
+                (name, _budget_scope(workspace_key, name, provider_key), ceiling)
+                for name, ceiling in (("workspace", budget.workspace_ceiling_micros),
+                                      ("provider", budget.provider_ceiling_micros))
+                if ceiling is not None
+            )
         deadline = time.monotonic() + timeout_seconds
         while True:
             if cancellation_event is not None and cancellation_event.is_set():
@@ -144,7 +182,7 @@ class SQLAlchemySharedAdmissionAuthority:
             try:
                 return self._acquire_once(workspace_key, provider_key, owner_token,
                                           lease_seconds, rate_window_seconds, resolved,
-                                          deadline)
+                                          deadline, budget, budget_resolved)
             except _ConcurrencyFull as full:
                 if time.monotonic() >= deadline:
                     raise SharedAdmissionRejected("concurrency", full.limit, full.current) from None
@@ -159,12 +197,13 @@ class SQLAlchemySharedAdmissionAuthority:
                 time.sleep(min(0.01, max(0.001, deadline - time.monotonic())))
 
     def _acquire_once(self, workspace_key, provider_key, token, lease_seconds, window_seconds, resolved,
-                      deadline):
+                      deadline, budget=None, budget_resolved=()):
         with self._acquire_transaction(self.engine, deadline) as connection:
             if connection.dialect.name == "sqlite":
                 # Short busy waits return control regularly for cancellation.
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
-            scope_keys = sorted(key for _limit, key in resolved)
+            scope_keys = sorted({key for _limit, key in resolved}
+                                | {key for _name, key, _ceiling in budget_resolved})
             for key in scope_keys:
                 _insert_ignore(connection, _locks, {"scope_key": key}, ["scope_key"])
             # Lock every affected key in stable order to serialize cross-process
@@ -188,6 +227,28 @@ class SQLAlchemySharedAdmissionAuthority:
                 )).scalar_one()
                 if active >= limit.concurrency_limit:
                     raise _ConcurrencyFull(active, limit.concurrency_limit)
+            if budget is not None:
+                # Monetary ceilings are decided before any rate token is taken. Any
+                # rejection raises inside this transaction, so no partial hold commits.
+                for name, key, ceiling in budget_resolved:
+                    _insert_ignore(connection, _budget_totals,
+                                   {"scope_key": key, "settled_micros": 0, "held_micros": 0},
+                                   ["scope_key"])
+                    totals = connection.execute(select(_budget_totals).where(
+                        _budget_totals.c.scope_key == key).with_for_update()).mappings().one()
+                    committed = totals["settled_micros"] + totals["held_micros"]
+                    if committed + budget.liability_micros > ceiling:
+                        raise SharedBudgetRejected(name, ceiling, committed)
+                for name, key, ceiling in budget_resolved:
+                    connection.execute(update(_budget_totals).where(
+                        _budget_totals.c.scope_key == key
+                    ).values(held_micros=_budget_totals.c.held_micros + budget.liability_micros))
+                connection.execute(insert(_budget_holds), [
+                    {"owner_token": token, "scope_key": key,
+                     "liability_micros": budget.liability_micros, "state": "held",
+                     "settled_micros": None}
+                    for _name, key, _ceiling in budget_resolved
+                ])
             scoped_windows = []
             for limit, key in resolved:
                 window_id = math.floor(now / window_seconds)
@@ -231,7 +292,13 @@ class SQLAlchemySharedAdmissionAuthority:
                 # disposition is a separate workflow, not inferred here.
                 _leases.c.state == "active",
                 _leases.c.expires_at <= now).with_for_update(of=_leases)).scalars().all()
-        expired = tuple(dict.fromkeys(expired))
+        budget_expired = connection.execute(select(_leases.c.owner_token).select_from(
+            _leases.join(_budget_holds, _leases.c.owner_token == _budget_holds.c.owner_token)
+        ).where(_budget_holds.c.scope_key.in_(scope_keys),
+                _budget_holds.c.state == "held",
+                _leases.c.state == "active",
+                _leases.c.expires_at <= now).with_for_update(of=_leases)).scalars().all()
+        expired = tuple(dict.fromkeys((*expired, *budget_expired)))
         for token in expired:
             rows = connection.execute(select(_lease_scopes).where(
                 _lease_scopes.c.owner_token == token).with_for_update()).mappings().all()
@@ -241,8 +308,58 @@ class SQLAlchemySharedAdmissionAuthority:
                         _rates.c.scope_key == row["scope_key"],
                         _rates.c.window_id == row["window_id"], _rates.c.reserved > 0
                     ).values(reserved=_rates.c.reserved - 1))
+            # Only a pre-dispatch (active) lease reaches here, so its held budget
+            # provably never reached the provider and can be refunded.
+            SQLAlchemySharedAdmissionAuthority._refund_budget(connection, token, "held")
             connection.execute(update(_leases).where(_leases.c.owner_token == token,
                 _leases.c.state.in_(("active", "dispatched"))).values(state="expired"))
+
+    @staticmethod
+    def _refund_budget(connection, token, from_state: str) -> None:
+        """Move one owner's budget holds from ``from_state`` back to refunded.
+
+        Totals and hold rows change together; a missing or inconsistent row fails
+        closed so the transaction rolls back instead of leaking capacity.
+        """
+        holds = connection.execute(select(_budget_holds).where(
+            _budget_holds.c.owner_token == token, _budget_holds.c.state == from_state
+        ).with_for_update()).mappings().all()
+        for hold in holds:
+            changed = connection.execute(update(_budget_totals).where(
+                _budget_totals.c.scope_key == hold["scope_key"],
+                _budget_totals.c.held_micros >= hold["liability_micros"],
+            ).values(held_micros=_budget_totals.c.held_micros - hold["liability_micros"])).rowcount
+            if changed != 1:
+                raise SharedAdmissionUnavailableError()
+        if holds:
+            changed = connection.execute(update(_budget_holds).where(
+                _budget_holds.c.owner_token == token, _budget_holds.c.state == from_state
+            ).values(state="refunded")).rowcount
+            if changed != len(holds):
+                raise SharedAdmissionUnavailableError()
+
+    @staticmethod
+    def _settle_budget(connection, token, cost_micros: int) -> None:
+        """Move one dispatched owner's held liability to verified settled spend."""
+        holds = connection.execute(select(_budget_holds).where(
+            _budget_holds.c.owner_token == token, _budget_holds.c.state == "held"
+        ).with_for_update()).mappings().all()
+        for hold in holds:
+            changed = connection.execute(update(_budget_totals).where(
+                _budget_totals.c.scope_key == hold["scope_key"],
+                _budget_totals.c.held_micros >= hold["liability_micros"],
+            ).values(
+                held_micros=_budget_totals.c.held_micros - hold["liability_micros"],
+                settled_micros=_budget_totals.c.settled_micros + cost_micros,
+            )).rowcount
+            if changed != 1:
+                raise SharedAdmissionUnavailableError()
+        if holds:
+            changed = connection.execute(update(_budget_holds).where(
+                _budget_holds.c.owner_token == token, _budget_holds.c.state == "held"
+            ).values(state="settled", settled_micros=cost_micros)).rowcount
+            if changed != len(holds):
+                raise SharedAdmissionUnavailableError()
 
 
 def _is_lock_wait_error(error: BaseException) -> bool:
@@ -272,7 +389,18 @@ class SQLAlchemyAdmissionLease:
     def release(self) -> None:
         self._finish(dispatch=False)
 
-    def _finish(self, *, dispatch: bool) -> None:
+    def settle(self, cost_micros: int) -> None:
+        """Settle a dispatched attempt with verified integer USD-micro cost.
+
+        The cost is charged in full to every budget scope held by this attempt,
+        even when it exceeds the reserved liability. Callers with unresolved cost
+        must not call this; the dispatched lease then keeps its liability held.
+        """
+        if type(cost_micros) is not int or not 0 <= cost_micros <= MAX_BUDGET_MICROS:
+            raise ValueError("Invalid settled cost; expected integer USD micros")
+        self._finish(dispatch=False, settled_micros=cost_micros)
+
+    def _finish(self, *, dispatch: bool, settled_micros: int | None = None) -> None:
         rollover_rejected = False
         deadline = time.monotonic() + _FINALIZATION_LOCK_TIMEOUT_SECONDS
         try:
@@ -280,9 +408,12 @@ class SQLAlchemyAdmissionLease:
             with transaction as connection:
                 if connection.dialect.name == "sqlite":
                     connection.exec_driver_sql("BEGIN IMMEDIATE")
-                scope_keys = connection.execute(select(_lease_scopes.c.scope_key).where(
+                scope_keys = set(connection.execute(select(_lease_scopes.c.scope_key).where(
                     _lease_scopes.c.owner_token == self.owner_token
-                )).scalars().all()
+                )).scalars().all())
+                scope_keys |= set(connection.execute(select(_budget_holds.c.scope_key).where(
+                    _budget_holds.c.owner_token == self.owner_token
+                )).scalars().all())
                 if not scope_keys:
                     raise SharedAdmissionUnavailableError()
                 # Match acquire's scope-lock -> lease -> lease-scope -> rate order.
@@ -305,6 +436,10 @@ class SQLAlchemyAdmissionLease:
                 now = _database_time(connection)
                 if (lease is None or lease["state"] not in allowed_states
                         or (lease["state"] == "active" and lease["expires_at"] <= now)):
+                    raise SharedAdmissionUnavailableError()
+                prior_state = lease["state"]
+                if settled_micros is not None and prior_state != "dispatched":
+                    # Only a verified transport attempt may carry a settled cost.
                     raise SharedAdmissionUnavailableError()
                 current_windows = {}
                 if dispatch:
@@ -336,6 +471,9 @@ class SQLAlchemyAdmissionLease:
                     # Commit a clean release before reporting refusal. Raising in
                     # this transaction would roll the refund back.
                     self._refund_reservations(connection, rows)
+                    # Rollover refusal happens before mark_dispatched, so the
+                    # budget liability never reached the provider and is refunded.
+                    SQLAlchemySharedAdmissionAuthority._refund_budget(connection, self.owner_token, "held")
                     connection.execute(update(_leases).where(
                         _leases.c.owner_token == self.owner_token,
                         _leases.c.state == "active").values(state="released"))
@@ -373,6 +511,21 @@ class SQLAlchemyAdmissionLease:
                             ).values(reserved=_rates.c.reserved - 1)).rowcount
                             if changed != 1:
                                 raise SharedAdmissionUnavailableError()
+                    if dispatch:
+                        pass  # Liability stays held until settled, released, or expired.
+                    elif settled_micros is not None:
+                        SQLAlchemySharedAdmissionAuthority._settle_budget(
+                            connection, self.owner_token, settled_micros)
+                    elif prior_state == "active":
+                        SQLAlchemySharedAdmissionAuthority._refund_budget(
+                            connection, self.owner_token, "held")
+                    else:
+                        # Released after dispatch without verified cost: keep the
+                        # conservative liability held, never refund it.
+                        connection.execute(update(_budget_holds).where(
+                            _budget_holds.c.owner_token == self.owner_token,
+                            _budget_holds.c.state == "held",
+                        ).values(state="uncertain"))
                     connection.execute(update(_leases).where(
                         _leases.c.owner_token == self.owner_token,
                         _leases.c.state.in_(("active", "dispatched"))
