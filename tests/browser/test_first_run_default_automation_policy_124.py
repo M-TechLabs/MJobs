@@ -31,6 +31,31 @@ from workers.tasks import execute_operation
 ROOT = Path(__file__).resolve().parents[2]
 
 
+# Public rehearsal service codes (apps/api/application_rehearsal.py) allowed in failure messages.
+REHEARSAL_SERVICE_CODES = frozenset({
+    "APPLICATION_NOT_FOUND",
+    "APPLICATION_REHEARSAL_FORM_REVIEW_REQUIRED",
+    "APPLICATION_REHEARSAL_STALE",
+    "APPLICATION_REHEARSAL_FORM_ANALYSIS_INVALID",
+    "APPLICATION_REHEARSAL_REQUEST_ID_REUSED",
+    "APPLICATION_REHEARSAL_INVALID_REQUEST",
+    "APPLICATION_REHEARSAL_INVALID",
+    "APPLICATION_REHEARSAL_UNAVAILABLE",
+})
+
+
+def _rehearsal_code(response):
+    """Return one allowlisted code or a fixed marker; never the response body."""
+    try:
+        detail = response.json().get("detail")
+    except Exception:
+        return "NO_JSON"
+    code = detail.get("code") if isinstance(detail, dict) else None
+    if code is None:
+        return "NO_DETAIL_CODE"
+    return code if code in REHEARSAL_SERVICE_CODES else "UNLISTED"
+
+
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
                      "Build apps/web before connected browser acceptance")
 class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
@@ -314,7 +339,10 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
                             urlsplit(response.url).path ==
                             f"/profiles/{profile_id}/applications/{application_id}/rehearsal") as rehearsal:
                         open_application.click()
-                    self.assertEqual(rehearsal.value.status, 409, rehearsal.value.text())
+                    # Bounded diagnostic: the status and an allowlisted service code, never the body.
+                    self.assertEqual((rehearsal.value.status, _rehearsal_code(rehearsal.value)),
+                                     (409, "APPLICATION_REHEARSAL_FORM_REVIEW_REQUIRED"),
+                                     "REHEARSAL_GET_STATUS_CODE_DIAGNOSTIC")
                     self.assertEqual(rehearsal.value.json()["detail"]["code"],
                                      "APPLICATION_REHEARSAL_FORM_REVIEW_REQUIRED")
                     rehearsal_panel = page.get_by_role(
