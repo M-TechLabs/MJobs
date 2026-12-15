@@ -631,27 +631,96 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
 
 @contextmanager
 def fixture_server(receipt_file=None, *, scenario="baseline", close_connections=False):
-    app = create_mock_app(receipt_file, scenario=scenario)
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    headers = [("Connection", "close")] if close_connections else None
-    server = uvicorn.Server(uvicorn.Config(app, log_level="error", headers=headers))
-    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started:
-        if not thread.is_alive() or time.monotonic() > deadline:
-            raise RuntimeError("Fixture server failed to start")
-        time.sleep(0.02)
+    sock = None
+    server = None
+    thread = None
+    thread_started = False
+    cleaned = False
+
+    def cleanup():
+        nonlocal cleaned
+        if cleaned:
+            return
+        cleaned = True
+        errors = []
+
+        started = thread_started
+        if not started and thread is not None:
+            # Thread.start can fail after the OS thread has been created. Only
+            # touch the server/thread if the thread reports that it did start.
+            try:
+                started = thread.is_alive()
+            except BaseException as error:
+                errors.append(error)
+            if not started:
+                try:
+                    started = thread.ident is not None
+                except BaseException as error:
+                    errors.append(error)
+
+        if started and server is not None:
+            try:
+                server.should_exit = True
+            except BaseException as error:
+                errors.append(error)
+            try:
+                thread.join(timeout=10)
+            except BaseException as error:
+                errors.append(error)
+            try:
+                if thread.is_alive():
+                    errors.append(RuntimeError("Fixture server failed to stop"))
+            except BaseException as error:
+                errors.append(error)
+
+        if sock is not None:
+            try:
+                sock.close()
+            except BaseException as error:
+                errors.append(error)
+
+        if errors:
+            raise errors[0]
+
+    try:
+        app = create_mock_app(receipt_file, scenario=scenario)
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        headers = [("Connection", "close")] if close_connections else None
+        server = uvicorn.Server(uvicorn.Config(app, log_level="error", headers=headers))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        try:
+            thread.start()
+        except BaseException:
+            try:
+                cleanup()
+            except BaseException:
+                pass
+            raise
+        thread_started = True
+        deadline = time.monotonic() + 10
+        while not server.started:
+            if not thread.is_alive() or time.monotonic() > deadline:
+                raise RuntimeError("Fixture server failed to start")
+            time.sleep(0.02)
+    except BaseException:
+        try:
+            cleanup()
+        except BaseException:
+            pass
+        raise
+
     try:
         yield f"http://127.0.0.1:{port}"
-    finally:
-        server.should_exit = True
-        thread.join(timeout=10)
-        sock.close()
-        if thread.is_alive():
-            raise RuntimeError("Fixture server failed to stop")
+    except BaseException:
+        try:
+            cleanup()
+        except BaseException:
+            pass
+        raise
+    else:
+        cleanup()
 
 
 if __name__ == "__main__":
