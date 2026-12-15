@@ -7,26 +7,33 @@ variable and never launches a database.
 
 Scenario (synthetic profile, request and claimed attempt; controlled HTTP only):
 1. The claimed operation runs at attempt 1 (claim() moves attempt_count 0 -> 1).
-   A test-controlled third connection holds an exclusive row lock on the exact
-   profile row at the late ``SELECT profiles.version ... FOR SHARE SKIP LOCKED``
-   statement in the verified-feed audit transaction. The skip-locked read then
-   returns no version and publication is refused with DISCOVERY_PROFILE_CHANGED.
-   The refused publication leaves its earlier, separately committed partial
-   side effects observable (company source and observation) and writes no
-   COMPANY_SOURCE_DISCOVERED receipt.
-2. The refusal is not a retry-eligible transient code, so the operation is not
-   requeued. retry_dead_letter() must refuse the still-RUNNING attempt. The
-   publication is therefore re-attempted within the same claimed attempt 1,
-   never by inventing attempt 2.
+   The controller lock is bound to the exact audited call site in
+   services/company_discovery/flywheel.py: the ``current_profile_version``
+   ``SELECT profiles.version ... FOR SHARE SKIP LOCKED`` inside
+   ``discover_company_source``. Earlier skip-locked profile reads, such as those
+   in requests.py during authorization, are recorded and allowed to pass through
+   unlocked. When the audited statement is reached, a third connection holds an
+   exclusive row lock on the exact profile row, so the skip-locked read returns
+   no version and publication is refused with DISCOVERY_PROFILE_CHANGED. The
+   refusal leaves earlier, separately committed partial side effects visible
+   and writes no COMPANY_SOURCE_DISCOVERED receipt.
+2. The refusal is a non-transient code, so the operation is not requeued.
+   retry_dead_letter() must refuse the still-RUNNING attempt. This module does
+   not claim any product path that retries a BLOCKED operation. The publication
+   is re-attempted within the same claimed attempt 1, never by inventing
+   attempt 2.
 3. After the lock is released, two isolated PostgreSQL actors race the same
-   publication. Exactly one durable receipt, bound to attempt 1, must survive a
-   reopened Store readback.
+   publication. Exactly one durable receipt, bound to attempt 1 and timestamped
+   no earlier than that attempt's start, must survive a reopened Store readback.
 
-Assumptions not established by execution in this change: the first statement
-matching the late-profile gate is the verified-feed audit read, and the
-refusal happens at that stage. Nothing here has been run against PostgreSQL.
+Not established by execution in this change: nothing here has been run against
+PostgreSQL, and the audited-site binding is verified only statically.
 """
+from collections.abc import Mapping
+from datetime import datetime
 import os
+from pathlib import Path
+import sys
 import unittest
 from threading import Barrier, Event, Thread
 from unittest.mock import patch
@@ -50,6 +57,57 @@ FEED_BODY = (
     f'<link>{POSTING_URL}</link></item></channel></rss>'
 )
 LATE_PROFILE_READ = 'SELECT PROFILES.VERSION FROM PROFILES'
+FLYWHEEL = (Path(__file__).resolve().parents[2] / 'services' / 'company_discovery' / 'flywheel.py')
+FLYWHEEL_FUNCTION = 'discover_company_source'
+AUDIT_MARKER = 'current_profile_version = connection.execute(select(m.profiles.c.version)'
+
+
+def _audited_fence_lines():
+    """Inclusive 1-based line span of the audited late profile read, fail-closed if absent."""
+    lines = FLYWHEEL.read_text(encoding='utf-8').splitlines()
+    starts = [index for index, line in enumerate(lines) if AUDIT_MARKER in line]
+    if len(starts) != 1:
+        raise AssertionError(f'audited late profile read marker must occur exactly once, found {len(starts)}')
+    end = next((index for index in range(starts[0], len(lines))
+                if 'scalar_one_or_none()' in lines[index]), None)
+    if end is None:
+        raise AssertionError('audited late profile read has no terminating scalar_one_or_none()')
+    return starts[0] + 1, end + 1
+
+
+def _is_audited_fence(filename, function_name, lineno, locals_):
+    """Pure oracle: only this discover_company_source frame, lines and stage context match."""
+    try:
+        resolved = Path(filename).resolve()
+    except OSError:
+        return False
+    if resolved != FLYWHEEL or function_name != FLYWHEEL_FUNCTION:
+        return False
+    first, last = _audited_fence_lines()
+    if not first <= lineno <= last:
+        return False
+    authorization = locals_.get('current_authorization')
+    operation = locals_.get('current_operation')
+    return (isinstance(authorization, Mapping)
+            and authorization.get('authorization') == 'VERIFIED_DOMAIN'
+            and type(locals_.get('operation_attempt')) is int
+            and locals_.get('operation_attempt') == 1
+            and isinstance(operation, Mapping)
+            and operation.get('state') == 'RUNNING')
+
+
+def _matches_late_profile_read(statement):
+    normalized = ' '.join(statement.split()).upper()
+    return normalized.startswith(LATE_PROFILE_READ) and 'FOR SHARE SKIP LOCKED' in normalized
+
+
+def _instant(value):
+    if not isinstance(value, str):
+        raise AssertionError('audit timestamp must be a string')
+    instant = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if instant.tzinfo is None:
+        raise AssertionError('audit timestamp must be timezone-aware')
+    return instant
 
 
 def _controlled_public_request(network):
@@ -86,7 +144,6 @@ class VerifiedDomainFeedLineagePostgresTests(unittest.TestCase):
         self.addCleanup(worker.doCleanups)
         self.assertEqual(worker.case.store.engine.dialect.name, 'postgresql')
         lineage = worker._prepare_verified_domain_ordinary_second_operation()
-        self.worker = worker
         self.store = worker.case.store
         self.url = worker.case.url
         self.request = lineage['second_request']
@@ -109,18 +166,32 @@ class VerifiedDomainFeedLineagePostgresTests(unittest.TestCase):
             )).mappings()] if sources else []
             operation = dict(connection.execute(select(m.operations).where(
                 m.operations.c.id == self.operation['id'])).mappings().one())
+            request = dict(connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == self.request['id'])).mappings().one())
             starts = [dict(row) for row in connection.execute(select(m.audit).where(
                 m.audit.c.entity_id == self.operation['id'],
                 m.audit.c.action == 'OPERATION_ATTEMPT_STARTED',
             )).mappings()]
         return {'receipts': receipts, 'sources': sources, 'observations': observations,
-                'operation': operation, 'starts': starts}
+                'operation': operation, 'request': request, 'starts': starts}
 
-    def test_held_late_profile_lock_refuses_then_single_attempt_bound_receipt_survives_reopen(self):
+    def test_held_audited_profile_lock_refuses_then_single_attempt_bound_receipt_survives_reopen(self):
         from services.company_discovery.flywheel import discover_company_source
         from services.company_discovery.public_client import PublicCompanyClient, PublicFetchError
         from services.company_discovery.requests import authorize_discovery_request
         from workers.operations import OperationActionError, claim, retry_dead_letter
+
+        # Negative oracle first: the binding must reject a same-shaped read from another file or stage.
+        first_line, last_line = _audited_fence_lines()
+        stage = {'current_authorization': {'authorization': 'VERIFIED_DOMAIN'},
+                 'operation_attempt': 1, 'current_operation': {'state': 'RUNNING'}}
+        self.assertTrue(_is_audited_fence(str(FLYWHEEL), FLYWHEEL_FUNCTION, first_line, stage))
+        self.assertFalse(_is_audited_fence(str(FLYWHEEL.parent / 'requests.py'),
+                                           'authorize_discovery_request', first_line, stage))
+        self.assertFalse(_is_audited_fence(str(FLYWHEEL), FLYWHEEL_FUNCTION, first_line - 1, stage))
+        self.assertFalse(_is_audited_fence(str(FLYWHEEL), FLYWHEEL_FUNCTION, last_line + 1, stage))
+        self.assertFalse(_is_audited_fence(str(FLYWHEEL), FLYWHEEL_FUNCTION, first_line,
+                                           dict(stage, operation_attempt=2)))
 
         # The queued operation is claimable exactly once; claim() moves 0 -> 1.
         self.operation = claim(self.store, self.queued_operation['id'])
@@ -130,6 +201,9 @@ class VerifiedDomainFeedLineagePostgresTests(unittest.TestCase):
         self.assertEqual(self.operation['params']['discovery_request_id'], self.request['id'])
         profile_id = self.operation['params']['profile_id']
         profile_version = self.operation['params']['profile_version']
+        queued_state = self._read_state(self.store)
+        self.assertEqual(queued_state['request']['state'], 'QUEUED')
+        self.assertEqual(queued_state['receipts'], [])
 
         # Two isolated PostgreSQL actors plus one controller connection, each with its own engine.
         actors = [Store(self.url), Store(self.url)]
@@ -163,24 +237,40 @@ class VerifiedDomainFeedLineagePostgresTests(unittest.TestCase):
                 if client is not None:
                     client.close()
 
-        # Phase 1: an exact held profile row lock refuses the late publication.
-        late_read_reached = Event()
+        # Phase 1: an exact held profile row lock at the audited fence refuses publication.
+        fence_reached = Event()
         profile_held = Event()
         release = Event()
         controller_errors = []
+        observed_matches = []
+        fence_hits = []
 
-        def gate_late_profile_read(_connection, _cursor, statement, _parameters, _context, _executemany):
-            normalized = ' '.join(statement.split()).upper()
-            if (normalized.startswith(LATE_PROFILE_READ) and 'FOR SHARE SKIP LOCKED' in normalized
-                    and not late_read_reached.is_set()):
-                late_read_reached.set()
+        def gate_audited_profile_read(_connection, _cursor, statement, _parameters, _context, _executemany):
+            if not _matches_late_profile_read(statement):
+                return
+            # The statement's issuer is the nearest frame outside SQLAlchemy, so SQL
+            # issued by requests.py is never attributed to flywheel.py.
+            issuer = sys._getframe(1)
+            while issuer is not None and 'sqlalchemy' in issuer.f_code.co_filename.lower():
+                issuer = issuer.f_back
+            if issuer is None:
+                observed_matches.append(('unresolved-issuer', None, 0))
+                return
+            site = (Path(issuer.f_code.co_filename).name, issuer.f_code.co_name, issuer.f_lineno)
+            observed_matches.append(site)
+            if not _is_audited_fence(issuer.f_code.co_filename, issuer.f_code.co_name,
+                                     issuer.f_lineno, issuer.f_locals):
+                return  # Earlier or unrelated skip-locked reads pass unlocked.
+            fence_hits.append(site)
+            if len(fence_hits) == 1:
+                fence_reached.set()
                 if not profile_held.wait(timeout=8):
                     raise RuntimeError('controller did not hold the exact profile row in time')
 
         def hold_exact_profile_row():
             try:
-                if not late_read_reached.wait(timeout=8):
-                    raise RuntimeError('late profile read was not reached')
+                if not fence_reached.wait(timeout=8):
+                    raise RuntimeError('audited late profile fence was not reached')
                 with controller.engine.connect() as connection:
                     connection.execute(select(m.profiles.c.id).where(
                         m.profiles.c.id == profile_id).with_for_update(nowait=True)).scalar_one()
@@ -197,7 +287,7 @@ class VerifiedDomainFeedLineagePostgresTests(unittest.TestCase):
                                    name='pg-feed-lineage-profile-holder')
         actor_thread = Thread(target=run_actor, args=(0, refused), daemon=True,
                               name='pg-feed-lineage-actor-refused')
-        event.listen(actors[0].engine, 'before_cursor_execute', gate_late_profile_read)
+        event.listen(actors[0].engine, 'before_cursor_execute', gate_audited_profile_read)
         try:
             with patch.object(PublicCompanyClient, '_request_once',
                               new=_controlled_public_request([])):
@@ -208,11 +298,17 @@ class VerifiedDomainFeedLineagePostgresTests(unittest.TestCase):
             release.set()
             controller_thread.join(timeout=10)
             actor_thread.join(timeout=5)
-            event.remove(actors[0].engine, 'before_cursor_execute', gate_late_profile_read)
+            event.remove(actors[0].engine, 'before_cursor_execute', gate_audited_profile_read)
         self.assertFalse(actor_thread.is_alive(), 'refused actor must finish within its bound')
         self.assertFalse(controller_thread.is_alive(), 'profile holder must release within its bound')
-        self.assertEqual(controller_errors, [], 'the exact profile row lock must be acquired')
-        self.assertTrue(late_read_reached.is_set(), 'the late profile read must be reached once')
+        self.assertEqual(controller_errors, [], 'the exact profile row lock must be acquired at the fence')
+        # Strict route oracle: exactly one audited hit, reached by the real discover call site.
+        self.assertEqual(len(fence_hits), 1, f'audited fence must be hit exactly once: {observed_matches}')
+        self.assertEqual(fence_hits[0][:2], ('flywheel.py', FLYWHEEL_FUNCTION))
+        self.assertTrue(first_line <= fence_hits[0][2] <= last_line,
+            f'audited fence line {fence_hits[0][2]} must lie within {first_line}-{last_line}')
+        self.assertIn(fence_hits[0], observed_matches)
+        self.assertNotIn('unresolved-issuer', [site[0] for site in observed_matches])
         refusal = refused[0].get('error')
         self.assertIsInstance(refusal, PublicFetchError, refused)
         self.assertEqual(refusal.code, 'DISCOVERY_PROFILE_CHANGED')
@@ -226,6 +322,7 @@ class VerifiedDomainFeedLineagePostgresTests(unittest.TestCase):
         self.assertGreaterEqual(len(during_refusal['observations']), 1)
         self.assertEqual(during_refusal['operation']['state'], 'RUNNING')
         self.assertEqual(during_refusal['operation']['attempt_count'], 1)
+        self.assertEqual(during_refusal['request']['state'], 'QUEUED')
 
         # A non-transient refusal is not requeued; an in-flight attempt is never dead-letter-retried.
         with self.assertRaises(OperationActionError) as refused_retry:
@@ -276,7 +373,9 @@ class VerifiedDomainFeedLineagePostgresTests(unittest.TestCase):
         self.assertEqual(len(after['sources']), 1)
         self.assertEqual(after['sources'][0]['feed_url'], FEED_URL)
         self.assertEqual(after['operation']['attempt_count'], 1)
-        matching_starts = [row for row in after['starts']
+        self.assertEqual(after['request']['state'], 'QUEUED')
+        attempt_starts = [row for row in after['starts']
             if type(row['payload'].get('attempt_count')) is int
             and row['payload']['attempt_count'] == receipt['payload']['operation_attempt']]
-        self.assertEqual(len(matching_starts), 1)
+        self.assertEqual(len(attempt_starts), 1)
+        self.assertGreaterEqual(_instant(receipt['timestamp']), _instant(attempt_starts[0]['timestamp']))
