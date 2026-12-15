@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from apps.api.data_export import create_data_export_router
 from fixtures.mock_server import fixture_server
@@ -261,6 +262,107 @@ class DataExportFlowTests(unittest.TestCase):
         response = self.client.get("/profiles/fixture/exports/backup.json")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertTrue(response.json()["document_files"])
+
+    def test_sheets_tracker_preview_is_read_only_profile_scoped_and_redacts_sheet_cells(self):
+        path = "/profiles/fixture/exports/sheets/preview"
+        applications_before = self.store.applications("fixture")
+        other_before = self.store.applications("other-profile")
+        application_count_before = self.store.count("applications")
+        write_statements = []
+
+        def observe_statement(_connection, _cursor, statement, _parameters, _context, _executemany):
+            command = statement.lstrip().split(None, 1)[0].upper() if statement.strip() else ""
+            if command in {"INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER"}:
+                write_statements.append(command)
+
+        event.listen(self.store.engine, "before_cursor_execute", observe_statement)
+        try:
+            defaults = self.client.post(path, json={"headers": [], "rows": []})
+            self.assertEqual(defaults.status_code, 200, defaults.text)
+            default_payload = defaults.json()
+            self.assertTrue(default_payload["preview_only"])
+            self.assertEqual(default_payload["default_headers"], [
+                "Company", "Title", "Application URL", "Status", "Created At", "Submitted At",
+            ])
+            self.assertEqual(len(default_payload["proposed_rows"]), 1)
+
+            application = applications_before[0]
+            note = "SYNTHETIC_EXTERNAL_PRIVATE_NOTE"
+            headers = ["Status", "Private Notes", "Job title", "Company", "Extra", "Job URL"]
+            existing_rows = [[
+                application["state"], note, application["title"], application["company"],
+                "UNRELATED_EXTERNAL_CELL", application["application_url"],
+            ]]
+            reordered = self.client.post(
+                path, json={"headers": headers, "rows": existing_rows},
+            )
+            self.assertEqual(reordered.status_code, 200, reordered.text)
+            matched = reordered.json()
+            self.assertEqual(matched["header_mapping"]["title"], 2)
+            self.assertEqual(matched["header_mapping"]["company"], 3)
+            self.assertEqual(matched["header_mapping"]["application_url"], 5)
+            self.assertEqual(matched["proposed_rows"], [])
+            expected_reason = ("CANONICAL_URL_MATCH" if application["application_url"]
+                              else "UNIQUE_COMPANY_TITLE_FALLBACK")
+            self.assertEqual(matched["decisions"][0]["reason"], expected_reason)
+            self.assertNotIn(note, reordered.text)
+            self.assertNotIn("UNRELATED_EXTERNAL_CELL", reordered.text)
+
+            mismatch = self.client.post(
+                path, headers={"X-Profile-ID": "other-profile"},
+                json={"headers": [], "rows": []},
+            )
+            self.assertEqual(mismatch.status_code, 404)
+            self.assertEqual(mismatch.json()["detail"]["code"], "DATA_EXPORT_PROFILE_NOT_FOUND")
+
+            other = self.client.post(
+                "/profiles/other-profile/exports/sheets/preview",
+                json={"headers": [], "rows": []},
+            )
+            self.assertEqual(other.status_code, 200, other.text)
+            self.assertEqual(other.json()["proposed_rows"], [])
+            self.assertEqual(other.json()["decisions"], [])
+            self.assertNotIn(application["title"], other.text)
+        finally:
+            event.remove(self.store.engine, "before_cursor_execute", observe_statement)
+
+        self.assertEqual(write_statements, [])
+        self.assertEqual(self.store.applications("fixture"), applications_before)
+        self.assertEqual(self.store.applications("other-profile"), other_before)
+        self.assertEqual(self.store.count("applications"), application_count_before)
+
+    def test_sheets_tracker_preview_rejects_account_fields_and_unknown_profiles(self):
+        path = "/profiles/fixture/exports/sheets/preview"
+        response = self.client.post(path, json={
+            "headers": [], "rows": [], "access_token": "SYNTHETIC_NOT_ACCEPTED",
+        })
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn("SYNTHETIC_NOT_ACCEPTED", response.text)
+
+        missing = self.client.post(
+            "/profiles/not-a-profile/exports/sheets/preview",
+            json={"headers": [], "rows": []},
+        )
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(missing.json()["detail"]["code"], "DATA_EXPORT_PROFILE_NOT_FOUND")
+
+    def test_sheets_tracker_preview_blocking_calls_run_off_the_event_loop(self):
+        from starlette.concurrency import run_in_threadpool as real_run_in_threadpool
+
+        offloaded = []
+
+        async def record_offload(func, *args, **kwargs):
+            offloaded.append(getattr(func, "__name__", ""))
+            return await real_run_in_threadpool(func, *args, **kwargs)
+
+        with patch("apps.api.data_export.run_in_threadpool", record_offload):
+            response = self.client.post(
+                "/profiles/fixture/exports/sheets/preview",
+                json={"headers": [], "rows": []},
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(offloaded, ["_profile_exists", "preview_sheets_tracker"])
 
 
 if __name__ == "__main__":

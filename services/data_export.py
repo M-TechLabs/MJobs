@@ -356,6 +356,21 @@ def export_applications_csv(store, profile_id: str) -> str:
         return _csv(_applications(connection, profile_id), _APPLICATION_COLUMNS)
 
 
+def preview_sheets_tracker(store, profile_id: str, headers, rows) -> dict:
+    """Compare a caller-provided sheet snapshot with this profile's bounded apps.
+
+    This is a read-only preview. It never connects to a sheet or writes tracker data.
+    """
+    with store.engine.connect() as connection:
+        _profile(connection, profile_id)
+        applications = _applications(connection, profile_id)
+    from services.sheets_tracker_preview import build_sheets_tracker_preview
+
+    return build_sheets_tracker_preview(
+        headers, rows, applications, cell_sanitizer=_csv_cell,
+    )
+
+
 def _profile_rows(connection, table, profile_id, columns):
     return _bounded_rows(connection, table, profile_id, columns)
 
