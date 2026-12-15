@@ -159,3 +159,43 @@ def test_snapshot_shape_and_count_bounds_fail_closed():
     with pytest.raises(SheetsTrackerPreviewError) as error:
         preview(["Company", "Title"], [["x", {"nested": "invalid"}]], [app()])
     assert error.value.code == "PREVIEW_INVALID_SNAPSHOT"
+
+
+def test_existing_urls_are_canonicalized_once_not_per_application(monkeypatch):
+    # Bounded-work regression: canonicalization must scale with existing cells plus
+    # proposals (linear), not with applications times existing rows (quadratic).
+    import services.sheets_tracker_preview as tracker
+
+    calls = {"count": 0}
+    original = tracker.canonical_application_url
+
+    def counting(value):
+        calls["count"] += 1
+        return original(value)
+
+    monkeypatch.setattr(tracker, "canonical_application_url", counting)
+    size = 200
+    headers = ["Company", "Title", "Application URL"]
+    rows = [[f"Existing {i}", f"Role {i}", f"https://jobs.example.test/existing/{i}"]
+            for i in range(size)]
+    applications = [app(company=f"New {j}", title="Role", url=f"https://new.example.test/{j}")
+                    for j in range(size)]
+
+    result = preview(headers, rows, applications)
+
+    assert len(result["proposed_rows"]) == size
+    assert calls["count"] <= 2 * size
+
+
+def test_identity_fallback_duplicates_keep_application_order_and_url_precedence():
+    headers = ["Company", "Title", "Application URL"]
+    result = preview(headers, [], [
+        app(url="https://jobs.example.test/jobs/1"),              # 0: proposed
+        app(url=""),                                                # 1: no URL, same identity
+        app(url="https://jobs.example.test/jobs/1?utm_source=x"),  # 2: same canonical URL
+    ])
+
+    assert [row["application_index"] for row in result["proposed_rows"]] == [0]
+    assert result["decisions"][1]["prior_application_indexes"] == [0]
+    assert result["decisions"][2]["prior_application_indexes"] == [0]
+    assert result["decisions"][2]["decision"] == "SUPPRESSED"

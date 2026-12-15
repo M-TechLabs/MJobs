@@ -6,6 +6,7 @@ import json
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.exc import NoResultFound
+from starlette.concurrency import run_in_threadpool
 
 
 _FILENAMES = {
@@ -218,13 +219,17 @@ def create_data_export_router(store, *, output_dir=None) -> APIRouter:
                 status_code=404,
                 detail={"code": "DATA_EXPORT_PROFILE_NOT_FOUND"},
             )
-        _profile_exists(store, profile_id)
+        # Profile lookup and the preview use synchronous SQLAlchemy and CPU-bound matching,
+        # so both run off the event loop. The preview opens and closes its own connection
+        # inside that single worker call; no session or connection crosses threads.
+        await run_in_threadpool(_profile_exists, store, profile_id)
         snapshot = await _preview_snapshot_body(request)
         from services.data_export import DataExportError
         from services.sheets_tracker_preview import SheetsTrackerPreviewError
 
         try:
-            result = _service_functions()["sheets_preview"](
+            result = await run_in_threadpool(
+                _service_functions()["sheets_preview"],
                 store, profile_id, snapshot["headers"], snapshot["rows"],
             )
         except NoResultFound:

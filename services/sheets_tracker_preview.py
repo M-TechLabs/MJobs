@@ -6,7 +6,7 @@ import math
 import re
 import unicodedata
 
-from services.sheets_row_matching import match_row_by_canonical_url
+from services.dedupe.signals import canonical_application_url
 
 
 MAX_SNAPSHOT_ROWS = 2_000
@@ -139,50 +139,61 @@ def _cell(row, index):
 
 
 def _url_key(value):
-    return match_row_by_canonical_url([], value).get("canonical_url", "")
+    # canonical_application_url strips its input, so raw and stripped cells share one key.
+    if not isinstance(value, str):
+        return ""
+    return canonical_application_url(value)
 
 
-def _existing_url_rows(rows, url_columns):
-    indexed = []
+def _build_existing_index(rows, columns, url_columns):
+    """Index the existing snapshot once so each proposal is a lookup, not a row scan.
+
+    by_url maps a non-empty canonical URL to the row indexes that carry it (ascending).
+    by_identity maps a (company, title) pair to (row_index, has_known_url, known_url_keys)
+    in row order. Each existing cell is canonicalized exactly once.
+    """
+    by_url = {}
+    by_identity = {}
     for row_index, row in enumerate(rows):
+        known_keys = set()
+        has_known = False
         for column in url_columns:
             value = _cell(row, column)
-            if value.strip():
-                indexed.append({"url": value, "sheet_row_index": row_index})
-    return indexed
+            if not value.strip():
+                continue
+            has_known = True
+            key = _url_key(value)
+            known_keys.add(key)
+            if key:
+                by_url.setdefault(key, []).append(row_index)
+        identity = (_identity(_cell(row, columns["company"])),
+                    _identity(_cell(row, columns["title"])))
+        by_identity.setdefault(identity, []).append(
+            (row_index, has_known, frozenset(known_keys)),
+        )
+    return by_url, by_identity
 
 
-def _match_existing(app, rows, url_rows, url_columns, columns):
-    proposal_url = app.get("application_url")
-    url_match = match_row_by_canonical_url(url_rows, proposal_url, "url")
-    matching_indexes = sorted({
-        url_rows[index]["sheet_row_index"] for index in url_match["candidates"]
-    })
+def _match_existing(app, existing_index, proposal_key, company_key, title_key):
+    by_url, by_identity = existing_index
+    matching_indexes = sorted(set(by_url.get(proposal_key, ()))) if proposal_key else []
     if matching_indexes:
         if len(matching_indexes) == 1:
             return "MATCHED", "CANONICAL_URL_MATCH", matching_indexes
         return "HELD", "AMBIGUOUS_CANONICAL_URL", matching_indexes
 
-    company_key = _identity(app.get("company"))
-    title_key = _identity(app.get("title"))
     if not company_key or not title_key:
         return None, None, []
 
-    proposal_key = url_match.get("canonical_url", "")
-    same_pair = []
-    for row_index, row in enumerate(rows):
-        if (_identity(_cell(row, columns["company"])) != company_key
-                or _identity(_cell(row, columns["title"])) != title_key):
-            continue
-        known_urls = [_cell(row, column).strip() for column in url_columns]
-        known_urls = [value for value in known_urls if value]
-        conflict = any(not proposal_key or not _url_key(value) or _url_key(value) != proposal_key
-                       for value in known_urls)
-        same_pair.append((row_index, conflict))
+    same_pair = by_identity.get((company_key, title_key), [])
     if len(same_pair) > 1:
-        return "HELD", "AMBIGUOUS_COMPANY_TITLE", [index for index, _ in same_pair]
+        return "HELD", "AMBIGUOUS_COMPANY_TITLE", [index for index, _, _ in same_pair]
     if same_pair:
-        row_index, conflict = same_pair[0]
+        row_index, has_known, known_keys = same_pair[0]
+        # Any known URL conflicts unless it canonicalizes to exactly the proposal's key.
+        conflict = has_known and (
+            not proposal_key or any(key != proposal_key for key in known_keys)
+        )
         if conflict:
             return "HELD", "CONFLICTING_KNOWN_URL", [row_index]
         return "MATCHED", "UNIQUE_COMPANY_TITLE_FALLBACK", [row_index]
@@ -203,14 +214,20 @@ def build_sheets_tracker_preview(headers, rows, applications, *, cell_sanitizer)
 
     columns, mapping, ambiguous = _header_columns(headers)
     url_columns = columns["application_url"]
-    url_rows = _existing_url_rows(rows, url_columns)
+    existing_index = _build_existing_index(rows, mapping, url_columns)
     decisions = []
     proposed_rows = []
-    prior_proposals = []
+    # Proposals are indexed by canonical URL and by identity; entries are appended in
+    # application order, so sorted application indexes reproduce the original order.
+    prior_by_url = {}
+    prior_by_identity = {}
 
     for app_index, app in enumerate(applications):
+        proposal_key = _url_key(app.get("application_url"))
+        company_key = _identity(app.get("company"))
+        title_key = _identity(app.get("title"))
         status, reason, existing_indexes = _match_existing(
-            app, rows, url_rows, url_columns, mapping,
+            app, existing_index, proposal_key, company_key, title_key,
         )
         if status is not None:
             decisions.append({
@@ -241,18 +258,17 @@ def build_sheets_tracker_preview(headers, rows, applications, *, cell_sanitizer)
             })
             continue
 
-        current_url = _url_key(app.get("application_url"))
-        company_key = _identity(app.get("company"))
-        title_key = _identity(app.get("title"))
-        duplicate_indexes = []
-        for prior in prior_proposals:
-            same_url = bool(current_url and prior["url_key"] == current_url)
-            same_fallback = (
-                (company_key, title_key) == prior["identity"]
-                and (not current_url or not prior["url_key"] or current_url == prior["url_key"])
-            )
-            if same_url or same_fallback:
-                duplicate_indexes.append(prior["application_index"])
+        current_url = proposal_key
+        identity = (company_key, title_key)
+        # Same canonical URL duplicates regardless of identity. A same-identity prior
+        # duplicates when neither side has a URL or the prior has no URL to conflict.
+        same_identity = prior_by_identity.get(identity, [])
+        if current_url:
+            candidates = list(prior_by_url.get(current_url, ()))
+            candidates.extend(entry for entry in same_identity if not entry[1])
+        else:
+            candidates = list(same_identity)
+        duplicate_indexes = sorted({entry[0] for entry in candidates})
         if duplicate_indexes:
             decisions.append({
                 "application_index": app_index, "decision": "SUPPRESSED",
@@ -278,10 +294,10 @@ def build_sheets_tracker_preview(headers, rows, applications, *, cell_sanitizer)
             cells[column] = value
         proposed_index = len(proposed_rows)
         proposed_rows.append({"application_index": app_index, "cells": cells})
-        prior_proposals.append({
-            "application_index": app_index, "url_key": current_url,
-            "identity": (company_key, title_key),
-        })
+        entry = (app_index, current_url)
+        if current_url:
+            prior_by_url.setdefault(current_url, []).append(entry)
+        prior_by_identity.setdefault(identity, []).append(entry)
         decisions.append({
             "application_index": app_index, "decision": "PROPOSED",
             "reason": "NO_EXISTING_MATCH", "existing_row_indexes": [],

@@ -346,6 +346,24 @@ class DataExportFlowTests(unittest.TestCase):
         self.assertEqual(missing.status_code, 404)
         self.assertEqual(missing.json()["detail"]["code"], "DATA_EXPORT_PROFILE_NOT_FOUND")
 
+    def test_sheets_tracker_preview_blocking_calls_run_off_the_event_loop(self):
+        from starlette.concurrency import run_in_threadpool as real_run_in_threadpool
+
+        offloaded = []
+
+        async def record_offload(func, *args, **kwargs):
+            offloaded.append(getattr(func, "__name__", ""))
+            return await real_run_in_threadpool(func, *args, **kwargs)
+
+        with patch("apps.api.data_export.run_in_threadpool", record_offload):
+            response = self.client.post(
+                "/profiles/fixture/exports/sheets/preview",
+                json={"headers": [], "rows": []},
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(offloaded, ["_profile_exists", "preview_sheets_tracker"])
+
 
 if __name__ == "__main__":
     unittest.main()
