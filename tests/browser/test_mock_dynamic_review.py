@@ -14,6 +14,24 @@ from services.applications.attempt_history import read_attempt_history
 from tests.browser import test_mock_run_controls as flow
 
 
+_THREAD_ERROR_CLASS_ENUMS = {
+    "Error": "PLAYWRIGHT_ERROR",
+    "TimeoutError": "TIMEOUT",
+    "BrowserProfileUnsafe": "BROWSER_PROFILE_UNSAFE",
+    "ValueError": "VALUE_ERROR",
+    "KeyError": "KEY_ERROR",
+    "LaunchRefused": "LAUNCH_REFUSED",
+    "RehearsalStoreError": "REHEARSAL_STORE_ERROR",
+    "ApplicationValidationError": "APPLICATION_VALIDATION_ERROR",
+    "AssertionError": "ASSERTION_ERROR",
+    "error": "GREENLET_ERROR",
+}
+
+
+def _thread_error_enum(error):
+    return _THREAD_ERROR_CLASS_ENUMS.get(type(error).__name__, "OTHER")
+
+
 class ConditionalControlIdentityTests(unittest.TestCase):
     def test_replaced_control_cannot_inherit_inspected_identity(self):
         from services.applications.mock_adapter import _visible_form_controls
@@ -249,7 +267,7 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
             worker.join(timeout=90)
             self.assertFalse(worker.is_alive(), "Synthetic known-row inspection exceeded its bounded wait")
             if errors:
-                self.fail("THREAD_INSPECTION_ERROR")
+                self.fail(f"THREAD_INSPECTION_ERROR:{_thread_error_enum(errors[0])}")
             self.assertEqual(len(results), 1)
             self.assertEqual(results[0]["state"], "REVIEW_REQUIRED")
 

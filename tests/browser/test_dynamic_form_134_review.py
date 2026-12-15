@@ -51,6 +51,24 @@ BASELINE_SHA256 = {
 }
 
 
+_THREAD_ERROR_CLASS_ENUMS = {
+    "Error": "PLAYWRIGHT_ERROR",
+    "TimeoutError": "TIMEOUT",
+    "BrowserProfileUnsafe": "BROWSER_PROFILE_UNSAFE",
+    "ValueError": "VALUE_ERROR",
+    "KeyError": "KEY_ERROR",
+    "LaunchRefused": "LAUNCH_REFUSED",
+    "RehearsalStoreError": "REHEARSAL_STORE_ERROR",
+    "ApplicationValidationError": "APPLICATION_VALIDATION_ERROR",
+    "AssertionError": "ASSERTION_ERROR",
+    "error": "GREENLET_ERROR",
+}
+
+
+def _thread_error_enum(error):
+    return _THREAD_ERROR_CLASS_ENUMS.get(type(error).__name__, "OTHER")
+
+
 class DynamicForm134FixtureTests(unittest.TestCase):
     def test_default_fixture_bytes_stay_compatible(self):
         with fixture_server() as origin:
@@ -462,7 +480,7 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
             worker.join(timeout=90)
             self.assertFalse(worker.is_alive(), "Synthetic known-row inspection exceeded its bounded wait")
             if errors:
-                self.fail("THREAD_INSPECTION_ERROR")
+                self.fail(f"THREAD_INSPECTION_ERROR:{_thread_error_enum(errors[0])}")
             self.assertEqual(len(results), 1)
             self.assertEqual(results[0]["state"], "REVIEW_REQUIRED")
 
