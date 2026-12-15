@@ -8,7 +8,7 @@ const core = require('../core.js');
 
 const script = fs.readFileSync(path.join(__dirname, '..', 'sidepanel.js'), 'utf8');
 
-function createHarness({ fetchResponse, description = '<p>Build durable services</p><script>hidden token</script>', pageInputs = [], queryTabs, beforeInjection, localStore, taxonomy, now } = {}) {
+function createHarness({ fetchResponse, description = '<p>Build durable services</p><script>hidden token</script>', pageInputs = [], queryTabs, beforeInjection, localStore, taxonomy, now, beforeLocalSet } = {}) {
   const elements = new Map();
   for (const id of [
     'backend-origin', 'connect-button', 'profile-select', 'capture-fields', 'match-button',
@@ -62,7 +62,7 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
   };
   const context = {
     window: { MJobsCompanionCore: core, MJobsSemanticTaxonomy: taxonomy },
-    Date: now === undefined ? Date : { now: () => now },
+    Date: now === undefined ? Date : { now: typeof now === 'function' ? now : () => now },
     setTimeout: (callback) => setImmediate(callback),
     document: { getElementById: id => elements.get(id) },
     chrome: {
@@ -76,8 +76,14 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
       } },
       storage: {
         local: localStore ? {
-          get: async key => (Object.hasOwn(localStore, key) ? { [key]: localStore[key] } : {}),
-          set: async values => { Object.assign(localStore, values); },
+          // Like chrome.storage.local.get: null returns every stored item.
+          get: async key => (key === null ? { ...localStore }
+            : (Object.hasOwn(localStore, key) ? { [key]: localStore[key] } : {})),
+          set: async values => {
+            // Lets a test interleave another panel before this write lands.
+            if (beforeLocalSet) await beforeLocalSet(values);
+            Object.assign(localStore, values);
+          },
           remove: async keys => { for (const key of [].concat(keys)) delete localStore[key]; },
         } : { get: async () => ({}), set: async () => {}, remove: async () => {} },
         session: {
@@ -532,15 +538,22 @@ test('opted-in reviewed name fields fill a page later while disconnected; contac
     online.elements.get(id).checked = true;
   }
   await online.context.saveOfflineFieldCache();
-  assert.equal(localStore.offlineFieldCache, undefined, 'saving without opt-in stores nothing');
+  assert.deepEqual(offlineCacheKeys(localStore), [], 'saving without opt-in stores nothing');
   assert.match(online.elements.get('offline-status').textContent, /opt in/i);
 
   online.elements.get('offline-opt-in').checked = true;
   await online.context.setOfflineOptIn();
   online.elements.get('profile-family-name').value = 'Edited Surname';
   await online.context.saveOfflineFieldCache();
-  assert.equal(localStore.offlineOptIn, true);
-  assert.deepEqual(localStore.offlineFieldCache.entries.map(entry => entry.field_id).sort(), ['first_name', 'full_name']);
+  const optInRecord = localStore[OPT_KEY];
+  assert.deepEqual(Object.keys(optInRecord).sort(), ['opt_in_id', 'profile_id']);
+  assert.equal(optInRecord.profile_id, 'profile-1');
+  assert.deepEqual(offlineCacheKeys(localStore), [cacheKeyOf(optInRecord.opt_in_id)]);
+  const saved = localStore[cacheKeyOf(optInRecord.opt_in_id)];
+  assert.deepEqual(Object.keys(saved).sort(), ['cache', 'opt_in_id', 'profile_id']);
+  assert.equal(saved.profile_id, 'profile-1');
+  assert.equal(saved.opt_in_id, optInRecord.opt_in_id);
+  assert.deepEqual(saved.cache.entries.map(entry => entry.field_id).sort(), ['first_name', 'full_name']);
   const stored = JSON.stringify(localStore);
   for (const secret of ['applicant@example.test', '555-0100', 'Example City', 'Edited Surname']) {
     assert.equal(stored.includes(secret), false, secret);
@@ -550,6 +563,8 @@ test('opted-in reviewed name fields fill a page later while disconnected; contac
   const email = pageInput({ autocomplete: 'email', type: 'email', label: 'Email address' });
   const offline = createHarness({ pageInputs: [given, email], localStore, taxonomy: sharedTaxonomy, now: OFFLINE_NOW + 60_000,
     fetchResponse: async () => { throw new Error('disconnected'); } });
+  await settle();
+  assert.equal(offline.elements.get('offline-opt-in').checked, true);
   await offline.context.loadOfflineFieldCache();
   assert.equal(offline.calls.fetch.length, 0);
   assert.equal(offline.elements.get('autofill-fields').hidden, false);
@@ -566,21 +581,67 @@ test('opted-in reviewed name fields fill a page later while disconnected; contac
   assert.equal(offline.calls.fetch.length, 0);
 });
 
-for (const [label, store, now, expected] of [
-  ['not approved', { offlineFieldCache: { contract: 'mjobs.semantic-field-taxonomy', contract_version: 1,
-    entries: [{ field_id: 'first_name', value: 'Example', verified: true, captured_at_ms: OFFLINE_NOW }] } }, OFFLINE_NOW, /not turned on/i],
-  ['absent', { offlineOptIn: true }, OFFLINE_NOW, /no offline values/i],
-  ['expired', { offlineOptIn: true, offlineFieldCache: { contract: 'mjobs.semantic-field-taxonomy', contract_version: 1,
-    entries: [{ field_id: 'first_name', value: 'Example', verified: true, captured_at_ms: OFFLINE_NOW }] } },
-  OFFLINE_NOW + 86_400_001, /expired/i],
-  ['unsafe', { offlineOptIn: true, offlineFieldCache: { contract: 'mjobs.semantic-field-taxonomy', contract_version: 1,
-    entries: [{ field_id: 'first_name', value: 'Example', verified: true, captured_at_ms: OFFLINE_NOW },
-      { field_id: 'email', value: 'applicant@example.test', verified: true, captured_at_ms: OFFLINE_NOW }] } },
-  OFFLINE_NOW, /review required/i],
+async function settle(rounds = 8) {
+  for (let round = 0; round < rounds; round += 1) await new Promise(resolve => setImmediate(resolve));
+}
+
+// Storage shape: one opt-in record and caches keyed by their opt-in id.
+const OPT_KEY = 'offlineNameFillOptIn';
+const CACHE_PREFIX = 'offlineNameFillCache:';
+const ID1 = 'aaaaaaaa-1111-4111-8111-000000000001';
+const ID2 = 'aaaaaaaa-2222-4222-8222-000000000002';
+const cacheKeyOf = id => `${CACHE_PREFIX}${id}`;
+const offlineCacheKeys = store => Object.keys(store).filter(key => key.startsWith(CACHE_PREFIX)).sort();
+
+function sharedCache(entries = [{ field_id: 'first_name', value: 'Example', verified: true, captured_at_ms: OFFLINE_NOW }]) {
+  return { contract: 'mjobs.semantic-field-taxonomy', contract_version: 1, entries };
+}
+
+function optInOf(profileId = 'profile-1', optInId = ID1) {
+  return { profile_id: profileId, opt_in_id: optInId };
+}
+
+function boundCache(profileId = 'profile-1', optInId = ID1, cache = sharedCache()) {
+  return { profile_id: profileId, opt_in_id: optInId, cache };
+}
+
+function legacyKeysAbsent(store) {
+  assert.equal(Object.hasOwn(store, 'offlineOptIn'), false);
+  assert.equal(Object.hasOwn(store, 'offlineFieldCache'), false);
+}
+
+for (const [label, store, now, expected, keptCacheKeys] of [
+  ['not approved', { profileId: 'profile-1', [cacheKeyOf(ID1)]: boundCache() }, OFFLINE_NOW, /not turned on/i, []],
+  ['approved only by a legacy boolean opt-in with a legacy cache', { profileId: 'profile-1', offlineOptIn: true,
+    offlineFieldCache: sharedCache() }, OFFLINE_NOW, /not turned on/i, []],
+  ['approved only by a legacy profile-only opt-in', { profileId: 'profile-1', offlineOptIn: { profile_id: 'profile-1' },
+    offlineFieldCache: { profile_id: 'profile-1', cache: sharedCache() } }, OFFLINE_NOW, /not turned on/i, []],
+  ['approved only for a different profile', { profileId: 'profile-1', [OPT_KEY]: optInOf('profile-2', ID2),
+    [cacheKeyOf(ID2)]: boundCache('profile-2', ID2) }, OFFLINE_NOW, /not turned on/i, [cacheKeyOf(ID2)]],
+  ['without a remembered profile identity', { [OPT_KEY]: optInOf(), [cacheKeyOf(ID1)]: boundCache() },
+    OFFLINE_NOW, /needs a selected MJobs profile/i, [cacheKeyOf(ID1)]],
+  ['bound to an inexact profile identity', { profileId: ' profile-1 ', [OPT_KEY]: optInOf(' profile-1 '),
+    [cacheKeyOf(ID1)]: boundCache(' profile-1 ') }, OFFLINE_NOW, /needs a selected MJobs profile/i, []],
+  ['absent', { profileId: 'profile-1', [OPT_KEY]: optInOf() }, OFFLINE_NOW, /no offline values/i, []],
+  ['left by a replaced opt-in', { profileId: 'profile-1', [OPT_KEY]: optInOf(), [cacheKeyOf(ID2)]: boundCache('profile-1', ID2) },
+    OFFLINE_NOW, /no offline values/i, []],
+  ['expired', { profileId: 'profile-1', [OPT_KEY]: optInOf(), [cacheKeyOf(ID1)]: boundCache() },
+    OFFLINE_NOW + 86_400_001, /expired/i, []],
+  ['unsafe', { profileId: 'profile-1', [OPT_KEY]: optInOf(), [cacheKeyOf(ID1)]: boundCache('profile-1', ID1, sharedCache([
+    { field_id: 'first_name', value: 'Example', verified: true, captured_at_ms: OFFLINE_NOW },
+    { field_id: 'email', value: 'applicant@example.test', verified: true, captured_at_ms: OFFLINE_NOW }])) },
+  OFFLINE_NOW, /review required/i, []],
+  ['an unbound shared-shape value under the current key', { profileId: 'profile-1', [OPT_KEY]: optInOf(),
+    [cacheKeyOf(ID1)]: sharedCache() }, OFFLINE_NOW, /review required/i, []],
+  ['bound to another opt-in under the current key', { profileId: 'profile-1', [OPT_KEY]: optInOf(),
+    [cacheKeyOf(ID1)]: boundCache('profile-1', ID2) }, OFFLINE_NOW, /review required/i, []],
+  ['bound to a foreign profile', { profileId: 'profile-1', [OPT_KEY]: optInOf(), [cacheKeyOf(ID1)]: boundCache('profile-2') },
+    OFFLINE_NOW, /different profile/i, []],
 ]) {
-  test(`an offline cache that is ${label} is reported and fills nothing`, async () => {
+  test(`an offline cache that is ${label} is reported, fills nothing and leaves no inert value`, async () => {
     const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
     const harness = createHarness({ pageInputs: [given], localStore: store, taxonomy: sharedTaxonomy, now });
+    await settle();
     await harness.context.loadOfflineFieldCache();
     assert.match(harness.elements.get('offline-status').textContent, expected);
     assert.equal(harness.elements.get('autofill-fields').hidden, true);
@@ -588,23 +649,280 @@ for (const [label, store, now, expected] of [
     await harness.context.fillSelectedContactFields();
     assert.equal(harness.calls.injection.length, 0);
     assert.equal(given.value, '');
-    if (label === 'expired' || label === 'unsafe') assert.equal(store.offlineFieldCache, undefined);
+    legacyKeysAbsent(store);
+    assert.deepEqual(offlineCacheKeys(store), keptCacheKeys);
   });
 }
 
+test('opening the panel removes legacy offline keys and caches of a replaced opt-in, keeping the current one', async () => {
+  const store = {
+    profileId: 'profile-1', offlineOptIn: true, offlineFieldCache: sharedCache(),
+    [OPT_KEY]: optInOf(), [cacheKeyOf(ID1)]: boundCache(), [cacheKeyOf(ID2)]: boundCache('profile-1', ID2),
+  };
+  const harness = createHarness({ localStore: store, taxonomy: sharedTaxonomy, now: OFFLINE_NOW });
+  await settle();
+  legacyKeysAbsent(store);
+  assert.deepEqual(offlineCacheKeys(store), [cacheKeyOf(ID1)]);
+  assert.deepEqual(store[OPT_KEY], optInOf());
+  assert.equal(harness.calls.injection.length + harness.calls.fetch.length, 0);
+});
+
 test('without the shared contract the offline cache is unavailable', async () => {
-  const harness = createHarness({ localStore: { offlineOptIn: true }, now: OFFLINE_NOW });
+  const harness = createHarness({ localStore: { profileId: 'profile-1', [OPT_KEY]: optInOf() }, now: OFFLINE_NOW });
+  await settle();
   await harness.context.loadOfflineFieldCache();
   assert.match(harness.elements.get('offline-status').textContent, /unavailable/i);
   assert.equal(harness.elements.get('autofill-fields').hidden, true);
 });
 
-test('turning offline use off clears the cache', async () => {
-  const localStore = { offlineOptIn: true, offlineFieldCache: { contract: 'x' } };
+test('turning offline use off removes the opt-in, every offline cache and legacy keys', async () => {
+  const localStore = { offlineOptIn: true, offlineFieldCache: { contract: 'x' }, [OPT_KEY]: optInOf(),
+    [cacheKeyOf(ID1)]: boundCache(), [cacheKeyOf(ID2)]: boundCache('profile-1', ID2) };
   const harness = createHarness({ localStore, taxonomy: sharedTaxonomy, now: OFFLINE_NOW });
   harness.elements.get('offline-opt-in').checked = false;
   await harness.context.setOfflineOptIn();
   assert.deepEqual(localStore, {});
+});
+
+// Profile-bound offline state: switches and opt-out end active offline fill.
+function twoProfileResponse() {
+  const profiles = {
+    'profile-1': { id: 'profile-1', name: 'Example Applicant', contact: { first_name: 'Example', last_name: 'Applicant' } },
+    'profile-2': { id: 'profile-2', name: 'Other Person', contact: { first_name: 'Other', last_name: 'Person' } },
+  };
+  return async url => ({ ok: true, status: 200, json: async () => {
+    const text = String(url);
+    if (text.endsWith('/profiles')) return { profiles: Object.values(profiles) };
+    if (text.endsWith('/document-library')) return { uploaded: [], generated: [] };
+    return profiles[text.split('/').pop()];
+  } });
+}
+
+async function selectProfile(harness, profileId) {
+  harness.elements.get('profile-select').value = profileId;
+  harness.elements.get('profile-select').listeners.change();
+  await settle();
+}
+
+function checkOfflineFields(harness) {
+  for (const id of ['use-given-name', 'use-family-name']) harness.elements.get(id).checked = true;
+}
+
+// A connected panel with profile-1's contact values loaded and names selected.
+async function connectedPanel(localStore, options = {}) {
+  const harness = createHarness({ fetchResponse: twoProfileResponse(), localStore, taxonomy: sharedTaxonomy,
+    now: OFFLINE_NOW, ...options });
+  await settle();
+  await harness.context.connect();
+  await selectProfile(harness, 'profile-1');
+  await harness.context.loadContactProfile();
+  checkOfflineFields(harness);
+  return harness;
+}
+
+async function optIn(harness) {
+  harness.elements.get('offline-opt-in').checked = true;
+  await harness.context.setOfflineOptIn();
+}
+
+async function optOut(harness) {
+  harness.elements.get('offline-opt-in').checked = false;
+  await harness.context.setOfflineOptIn();
+}
+
+// Connect, opt in for profile-1, and save its reviewed first/last names.
+async function optedInProfileOne(options = {}) {
+  const localStore = {};
+  const harness = await connectedPanel(localStore, options);
+  await optIn(harness);
+  await harness.context.saveOfflineFieldCache();
+  const record = localStore[OPT_KEY];
+  assert.equal(record.profile_id, 'profile-1');
+  assert.deepEqual(offlineCacheKeys(localStore), [cacheKeyOf(record.opt_in_id)]);
+  return { harness, localStore };
+}
+
+test('a fresh opt-in never carries over a cache from an earlier opt-in', async () => {
+  const { harness, localStore } = await optedInProfileOne();
+  const first = localStore[OPT_KEY].opt_in_id;
+  await optOut(harness);
+  await optIn(harness);
+  assert.notEqual(localStore[OPT_KEY].opt_in_id, first);
+  assert.deepEqual(offlineCacheKeys(localStore), []);
+  await harness.context.loadOfflineFieldCache();
+  assert.match(harness.elements.get('offline-status').textContent, /no offline values/i);
+});
+
+test('an opt-out in another panel while a save is being written leaves no cache on disk', async () => {
+  const localStore = {};
+  let other;
+  let raced = false;
+  const saving = await connectedPanel(localStore, {
+    beforeLocalSet: async values => {
+      if (raced || !Object.keys(values).some(key => key.startsWith(CACHE_PREFIX))) return;
+      raced = true;
+      await optOut(other);
+    },
+  });
+  other = await connectedPanel(localStore);
+  await optIn(saving);
+  await saving.context.saveOfflineFieldCache();
+  assert.equal(raced, true);
+  assert.equal(Object.hasOwn(localStore, OPT_KEY), false);
+  assert.deepEqual(offlineCacheKeys(localStore), []);
+  assert.match(saving.elements.get('offline-status').textContent, /turned off or restarted during the save/i);
+  assert.doesNotMatch(saving.elements.get('offline-status').textContent, /^Saved/);
+});
+
+test('a newer opt-in and save in another panel during a pending save survive the stale cleanup', async () => {
+  const localStore = {};
+  let other;
+  let raced = false;
+  const saving = await connectedPanel(localStore, {
+    beforeLocalSet: async values => {
+      if (raced || !Object.keys(values).some(key => key.startsWith(CACHE_PREFIX))) return;
+      raced = true;
+      await optOut(other);
+      await optIn(other);
+      await other.context.saveOfflineFieldCache();
+    },
+  });
+  other = await connectedPanel(localStore);
+  await optIn(saving);
+  const staleId = localStore[OPT_KEY].opt_in_id;
+  await saving.context.saveOfflineFieldCache();
+  const newer = localStore[OPT_KEY];
+  assert.notEqual(newer.opt_in_id, staleId);
+  assert.deepEqual(offlineCacheKeys(localStore), [cacheKeyOf(newer.opt_in_id)], 'only the newer cache remains');
+  assert.equal(localStore[cacheKeyOf(newer.opt_in_id)].opt_in_id, newer.opt_in_id);
+
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const reader = createHarness({ pageInputs: [given], localStore, taxonomy: sharedTaxonomy, now: OFFLINE_NOW + 60_000 });
+  await settle();
+  await reader.context.loadOfflineFieldCache();
+  checkOfflineFields(reader);
+  await reader.context.fillSelectedContactFields();
+  assert.equal(given.value, 'Example');
+});
+
+test('Remove offline values deletes the current cache but keeps the opt-in', async () => {
+  const { harness, localStore } = await optedInProfileOne();
+  await harness.context.clearOfflineFieldCache();
+  assert.deepEqual(offlineCacheKeys(localStore), []);
+  assert.equal(localStore[OPT_KEY].profile_id, 'profile-1');
+  legacyKeysAbsent(localStore);
+});
+
+test('a profile switch ends active offline fill; switching back still fills the bound profile', async () => {
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const { harness, localStore } = await optedInProfileOne({ pageInputs: [given] });
+  const ownKey = cacheKeyOf(localStore[OPT_KEY].opt_in_id);
+  await harness.context.loadOfflineFieldCache();
+  assert.equal(harness.elements.get('autofill-fields').hidden, false);
+  checkOfflineFields(harness);
+
+  await selectProfile(harness, 'profile-2');
+  assert.equal(harness.elements.get('autofill-fields').hidden, true);
+  assert.equal(harness.elements.get('offline-opt-in').checked, false, 'the opt-in belongs to profile-1 only');
+  await harness.context.fillSelectedContactFields();
+  assert.equal(harness.calls.injection.length, 0);
+  assert.equal(given.value, '');
+
+  await harness.context.loadOfflineFieldCache();
+  assert.match(harness.elements.get('offline-status').textContent, /not turned on/i);
+  assert.equal(harness.elements.get('autofill-fields').hidden, true);
+  assert.equal(harness.elements.get('profile-given-name').value, '');
+  assert.deepEqual(offlineCacheKeys(localStore), [ownKey], 'another profile cannot consume or clear it');
+
+  // Unaffected positive: the bound profile keeps working.
+  await selectProfile(harness, 'profile-1');
+  assert.equal(harness.elements.get('offline-opt-in').checked, true);
+  await harness.context.loadOfflineFieldCache();
+  checkOfflineFields(harness);
+  await harness.context.fillSelectedContactFields();
+  assert.equal(given.value, 'Example');
+  const writes = harness.calls.injection.filter(call => call.args).map(call => call.args[0]);
+  assert.deepEqual(writes[0], { 'given-name': 'Example', 'family-name': 'Applicant' });
+  assert.equal(JSON.stringify(writes).includes('Other'), false);
+});
+
+test('a profile switch while offline tab lookup is pending cancels the offline write', async () => {
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const tab = deferred();
+  let lookups = 0;
+  const { harness } = await optedInProfileOne({ pageInputs: [given],
+    queryTabs: () => (++lookups === 1 ? tab.promise : Promise.resolve([{ id: 7, url: 'https://jobs.example.test/role?job=42' }])) });
+  await harness.context.loadOfflineFieldCache();
+  checkOfflineFields(harness);
+  const pending = harness.context.fillSelectedContactFields();
+  await selectProfile(harness, 'profile-2');
+  tab.resolve([{ id: 7, url: 'https://jobs.example.test/role?job=42' }]);
+  await pending;
+  assert.equal(harness.calls.injection.length, 0);
+  assert.equal(given.value, '');
+});
+
+test('opting out ends active offline fill and removes every offline value', async () => {
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const { harness, localStore } = await optedInProfileOne({ pageInputs: [given] });
+  await harness.context.loadOfflineFieldCache();
+  checkOfflineFields(harness);
+  await optOut(harness);
+  assert.equal(harness.elements.get('autofill-fields').hidden, true);
+  assert.equal(Object.hasOwn(localStore, OPT_KEY), false);
+  assert.deepEqual(offlineCacheKeys(localStore), []);
+  checkOfflineFields(harness);
+  await harness.context.fillSelectedContactFields();
+  assert.equal(harness.calls.injection.length, 0);
+  assert.equal(given.value, '');
+});
+
+test('an opt-out made elsewhere after loading stops the offline write before page access with values', async () => {
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const { harness, localStore } = await optedInProfileOne({ pageInputs: [given] });
+  await harness.context.loadOfflineFieldCache();
+  checkOfflineFields(harness);
+  delete localStore[OPT_KEY];
+  await harness.context.fillSelectedContactFields();
+  assert.equal(harness.calls.injection.some(call => call.args), false);
+  assert.equal(given.value, '');
+  assert.match(harness.elements.get('offline-status').textContent, /no longer available/i);
+  assert.equal(harness.elements.get('autofill-fields').hidden, true);
+});
+
+test('an offline cache that expires after loading fills nothing', async () => {
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  let clock = OFFLINE_NOW;
+  const { harness } = await optedInProfileOne({ pageInputs: [given], now: () => clock });
+  await harness.context.loadOfflineFieldCache();
+  checkOfflineFields(harness);
+  clock = OFFLINE_NOW + 86_400_001;
+  await harness.context.fillSelectedContactFields();
+  assert.equal(harness.calls.injection.some(call => call.args), false);
+  assert.equal(given.value, '');
+});
+
+test('opting out during a post-fill rescan stops before revealed fields receive offline values', async () => {
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const family = pageInput({ autocomplete: 'family-name', label: 'Last name' });
+  const inputs = [given];
+  let store;
+  given.dispatchEvent = function dispatch(event) {
+    this.events.push(event.type);
+    if (event.type === 'change' && !inputs.includes(family)) {
+      inputs.push(family);
+      delete store[OPT_KEY];
+    }
+  };
+  const { harness, localStore } = await optedInProfileOne({ pageInputs: inputs });
+  store = localStore;
+  await harness.context.loadOfflineFieldCache();
+  checkOfflineFields(harness);
+  await harness.context.fillSelectedContactFields();
+  assert.equal(given.value, 'Example');
+  assert.equal(family.value, '');
+  assert.equal(harness.calls.injection.filter(call => call.args).length, 1);
+  assert.match(harness.elements.get('offline-status').textContent, /rescanning stopped/i);
 });
 
 test('fields revealed after a fill are rescanned within the same document and safety rules', async () => {

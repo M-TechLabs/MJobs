@@ -256,10 +256,100 @@
     }
   }
 
+  // Offline opt-in and cache are bound to one exact, nonempty MJobs profile
+  // identity and to one opt-in generation. Each opt-in gets a fresh random
+  // opt_in_id that is never reused, and its cache lives only under the storage
+  // key derived from that id. A cache whose opt-in is gone or replaced can
+  // therefore never become usable again, so removing it cannot erase a newer
+  // valid cache. Unbound, legacy and foreign records never match.
+  const OFFLINE_OPT_IN_KEY = 'offlineNameFillOptIn';
+  const OFFLINE_CACHE_KEY_PREFIX = 'offlineNameFillCache:';
+  // Storage keys written by earlier unreleased candidates; nothing writes them now.
+  const LEGACY_OFFLINE_KEYS = Object.freeze(['offlineOptIn', 'offlineFieldCache']);
+  const BOUND_OPT_IN_KEYS = ['profile_id', 'opt_in_id'];
+  const BOUND_CACHE_KEYS = ['profile_id', 'opt_in_id', 'cache'];
+
+  function isProfileIdentity(value) {
+    return typeof value === 'string' && value.length > 0 && value.length <= 200
+      && value === value.trim() && !/[\u0000-\u001f\u007f]/.test(value);
+  }
+
+  function isOptInId(value) {
+    return typeof value === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(value);
+  }
+
+  function createOfflineOptIn(profileId, optInId) {
+    return isProfileIdentity(profileId) && isOptInId(optInId) ? { profile_id: profileId, opt_in_id: optInId } : null;
+  }
+
+  // A validated copy of a stored opt-in record, or null for legacy/unbound data.
+  function offlineOptInRecord(record) {
+    try {
+      if (!plainRecordWithKeys(record, BOUND_OPT_IN_KEYS) || !isProfileIdentity(record.profile_id)
+          || !isOptInId(record.opt_in_id)) return null;
+      return { profile_id: record.profile_id, opt_in_id: record.opt_in_id };
+    } catch {
+      return null;
+    }
+  }
+
+  function offlineCacheKey(optInId) {
+    return isOptInId(optInId) ? `${OFFLINE_CACHE_KEY_PREFIX}${optInId}` : '';
+  }
+
+  function bindOfflineFieldCache(cache, optIn) {
+    const record = offlineOptInRecord(optIn);
+    if (!cache || !record) return null;
+    return { profile_id: record.profile_id, opt_in_id: record.opt_in_id, cache };
+  }
+
+  // Storage keys that can never be used again: legacy keys, and every offline
+  // cache key not owned by the current opt-in. Pass a snapshot of all items
+  // read BEFORE the opt-in record: a cache is written only after its opt-in,
+  // so a cache in the snapshot whose opt-in is current is always kept.
+  function inertOfflineStorageKeys(items, optIn) {
+    if (!items || typeof items !== 'object') return [];
+    const record = offlineOptInRecord(optIn);
+    const keep = record ? offlineCacheKey(record.opt_in_id) : '';
+    return Object.keys(items).filter(key => LEGACY_OFFLINE_KEYS.includes(key)
+      || (key.startsWith(OFFLINE_CACHE_KEY_PREFIX) && key !== keep));
+  }
+
+  // Resolve the stored cache for the active profile identity. Only an opt-in
+  // bound to exactly that identity, and a cache bound to that same profile and
+  // opt-in generation, can be used.
+  function resolveBoundOfflineFieldCache(stored, optIn, activeProfileId, nowMs, taxonomy) {
+    if (!offlinePolicy(taxonomy)) return offlineResult('UNAVAILABLE', 'CONTRACT_UNAVAILABLE');
+    if (!isProfileIdentity(activeProfileId)) return offlineResult('UNAVAILABLE', 'NO_PROFILE');
+    const record = offlineOptInRecord(optIn);
+    if (!record || record.profile_id !== activeProfileId) return offlineResult('UNAVAILABLE', 'NOT_OPTED_IN');
+    if (stored === undefined || stored === null) return offlineResult('UNAVAILABLE', 'ABSENT');
+    try {
+      if (!plainRecordWithKeys(stored, BOUND_CACHE_KEYS) || !isProfileIdentity(stored.profile_id)
+          || !isOptInId(stored.opt_in_id)) {
+        return offlineResult('REVIEW_REQUIRED', 'UNSAFE_CACHE');
+      }
+      if (stored.profile_id !== activeProfileId) return offlineResult('REVIEW_REQUIRED', 'PROFILE_MISMATCH');
+      if (stored.opt_in_id !== record.opt_in_id) return offlineResult('REVIEW_REQUIRED', 'UNSAFE_CACHE');
+      return resolveOfflineFieldCache(stored.cache, true, nowMs, taxonomy);
+    } catch {
+      return offlineResult('REVIEW_REQUIRED', 'UNSAFE_CACHE');
+    }
+  }
+
   const api = {
+    LEGACY_OFFLINE_KEYS,
+    OFFLINE_OPT_IN_KEY,
+    bindOfflineFieldCache,
     cleanPageUrl,
     createManualCapturePayload,
     createOfflineFieldCache,
+    createOfflineOptIn,
+    inertOfflineStorageKeys,
+    isProfileIdentity,
+    offlineCacheKey,
+    offlineOptInRecord,
+    resolveBoundOfflineFieldCache,
     createSafeAutofillValues,
     offlineEligibleTokens,
     resolveCanonicalJob,

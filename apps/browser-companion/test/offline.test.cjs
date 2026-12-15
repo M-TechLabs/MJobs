@@ -3,8 +3,17 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
+  LEGACY_OFFLINE_KEYS,
+  OFFLINE_OPT_IN_KEY,
+  bindOfflineFieldCache,
   createOfflineFieldCache,
+  createOfflineOptIn,
+  inertOfflineStorageKeys,
+  isProfileIdentity,
+  offlineCacheKey,
   offlineEligibleTokens,
+  offlineOptInRecord,
+  resolveBoundOfflineFieldCache,
   resolveOfflineFieldCache,
 } = require('../core.js');
 
@@ -100,4 +109,82 @@ test('the frozen embedded contract prelude used by the built core is accepted', 
   assert.equal(companion.resolveOfflineFieldCache(cache, true, NOW, embedded).status, 'AVAILABLE');
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'build.cjs'), 'utf8'),
     /globalThis\.MJobsSemanticTaxonomy = Object\.freeze\(\$\{JSON\.stringify\(taxonomy\)\}\);/);
+});
+
+// Offline opt-in and cache are bound to one exact, nonempty profile identity
+// and to one never-reused opt-in generation, which also names the cache key.
+const PROFILE = 'profile-1';
+const ID1 = 'aaaaaaaa-1111-4111-8111-000000000001';
+const ID2 = 'aaaaaaaa-2222-4222-8222-000000000002';
+const optIn = (profileId = PROFILE, id = ID1) => createOfflineOptIn(profileId, id);
+const bound = (record = optIn(), cache = cacheOf([entry('first_name', 'Example')])) => bindOfflineFieldCache(cache, record);
+
+test('profile identities, opt-in records and cache bindings must be exact and nonempty', () => {
+  assert.equal(isProfileIdentity(PROFILE), true);
+  for (const value of ['', ' ', ' profile-1', 'profile-1 ', 'a\u0000b', 'x'.repeat(201), null, undefined, 1, {}]) {
+    assert.equal(isProfileIdentity(value), false, JSON.stringify(value));
+    assert.equal(createOfflineOptIn(value, ID1), null);
+  }
+  for (const id of ['', 'short', 'has space in it here', 'x'.repeat(65), null, 7]) {
+    assert.equal(createOfflineOptIn(PROFILE, id), null, JSON.stringify(id));
+    assert.equal(offlineCacheKey(id), '');
+  }
+  assert.deepEqual(optIn(), { profile_id: PROFILE, opt_in_id: ID1 });
+  assert.deepEqual(offlineOptInRecord(optIn()), optIn());
+  assert.equal(offlineCacheKey(ID1), `offlineNameFillCache:${ID1}`);
+  assert.equal(OFFLINE_OPT_IN_KEY, 'offlineNameFillOptIn');
+  for (const legacy of [true, 'profile-1', { profile_id: PROFILE }, { profile_id: '', opt_in_id: ID1 },
+    { ...optIn(), extra: 1 }, null, undefined]) {
+    assert.equal(offlineOptInRecord(legacy), null, JSON.stringify(legacy));
+  }
+  assert.equal(bindOfflineFieldCache(null, optIn()), null);
+  assert.equal(bindOfflineFieldCache(cacheOf([entry('first_name', 'Example')]), { profile_id: PROFILE }), null);
+  assert.deepEqual(Object.keys(bound()).sort(), ['cache', 'opt_in_id', 'profile_id']);
+});
+
+test('a bound cache is usable only for its exact opted-in profile and opt-in generation', () => {
+  assert.deepEqual(resolveBoundOfflineFieldCache(bound(), optIn(), PROFILE, NOW, taxonomy), {
+    status: 'AVAILABLE', reason: 'CACHE_CURRENT', values: { 'given-name': 'Example' },
+  });
+  const cases = [
+    [bound(), optIn(), PROFILE, undefined, 'UNAVAILABLE', 'CONTRACT_UNAVAILABLE'],
+    [bound(), optIn(), '', taxonomy, 'UNAVAILABLE', 'NO_PROFILE'],
+    [bound(), optIn(), ' profile-1', taxonomy, 'UNAVAILABLE', 'NO_PROFILE'],
+    [bound(), true, PROFILE, taxonomy, 'UNAVAILABLE', 'NOT_OPTED_IN'],
+    [bound(), { profile_id: PROFILE }, PROFILE, taxonomy, 'UNAVAILABLE', 'NOT_OPTED_IN'],
+    [bound(), undefined, PROFILE, taxonomy, 'UNAVAILABLE', 'NOT_OPTED_IN'],
+    [bound(), optIn('profile-2'), PROFILE, taxonomy, 'UNAVAILABLE', 'NOT_OPTED_IN'],
+    [undefined, optIn(), PROFILE, taxonomy, 'UNAVAILABLE', 'ABSENT'],
+    [bound(optIn('profile-2')), optIn(), PROFILE, taxonomy, 'REVIEW_REQUIRED', 'PROFILE_MISMATCH'],
+    // A cache from a replaced opt-in generation is never trusted.
+    [bound(optIn(PROFILE, ID2)), optIn(), PROFILE, taxonomy, 'REVIEW_REQUIRED', 'UNSAFE_CACHE'],
+    // Legacy unbound and profile-only caches are never trusted.
+    [cacheOf([entry('first_name', 'Example')]), optIn(), PROFILE, taxonomy, 'REVIEW_REQUIRED', 'UNSAFE_CACHE'],
+    [{ profile_id: PROFILE, cache: cacheOf([entry('first_name', 'Example')]) }, optIn(), PROFILE, taxonomy, 'REVIEW_REQUIRED', 'UNSAFE_CACHE'],
+    [{ ...bound(), extra: true }, optIn(), PROFILE, taxonomy, 'REVIEW_REQUIRED', 'UNSAFE_CACHE'],
+    [bound(optIn(), cacheOf([entry('email', 'applicant@example.test')])), optIn(), PROFILE, taxonomy, 'REVIEW_REQUIRED', 'UNSAFE_CACHE'],
+  ];
+  for (const [stored, record, active, contract, status, reason] of cases) {
+    assert.deepEqual(resolveBoundOfflineFieldCache(stored, record, active, NOW, contract), { status, reason, values: {} },
+      `${reason} ${JSON.stringify(record)} ${active}`);
+  }
+  const old = bound(optIn(), cacheOf([entry('first_name', 'Example', { captured_at_ms: NOW - DAY_MS - 1 })]));
+  assert.deepEqual(resolveBoundOfflineFieldCache(old, optIn(), PROFILE, NOW, taxonomy),
+    { status: 'UNAVAILABLE', reason: 'EXPIRED', values: {} });
+});
+
+test('only legacy keys and caches not owned by the current opt-in are inert', () => {
+  const items = {
+    profileId: PROFILE, backendOrigin: 'http://127.0.0.1:8000',
+    offlineOptIn: true, offlineFieldCache: {}, offlineNameFillOptIn: optIn(),
+    [offlineCacheKey(ID1)]: bound(), [offlineCacheKey(ID2)]: bound(optIn(PROFILE, ID2)),
+  };
+  assert.deepEqual(inertOfflineStorageKeys(items, optIn()).sort(),
+    [offlineCacheKey(ID2), ...LEGACY_OFFLINE_KEYS].sort());
+  // Without a valid opt-in every cache is inert; other settings are never touched.
+  for (const record of [undefined, true, { profile_id: PROFILE }]) {
+    assert.deepEqual(inertOfflineStorageKeys(items, record).sort(),
+      [offlineCacheKey(ID1), offlineCacheKey(ID2), ...LEGACY_OFFLINE_KEYS].sort());
+  }
+  assert.deepEqual(inertOfflineStorageKeys(null, optIn()), []);
 });
