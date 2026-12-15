@@ -640,9 +640,9 @@ def fixture_server(receipt_file=None, *, scenario="baseline", close_connections=
     def cleanup():
         nonlocal cleaned
         if cleaned:
-            return
+            return []
         cleaned = True
-        errors = []
+        failures = []
 
         started = thread_started
         if not started and thread is not None:
@@ -650,37 +650,44 @@ def fixture_server(receipt_file=None, *, scenario="baseline", close_connections=
             # touch the server/thread if the thread reports that it did start.
             try:
                 started = thread.is_alive()
-            except BaseException as error:
-                errors.append(error)
+            except BaseException:
+                failures.append("thread_start_state")
             if not started:
                 try:
                     started = thread.ident is not None
-                except BaseException as error:
-                    errors.append(error)
+                except BaseException:
+                    failures.append("thread_start_state")
 
         if started and server is not None:
             try:
                 server.should_exit = True
-            except BaseException as error:
-                errors.append(error)
+            except BaseException:
+                failures.append("server_stop_signal")
             try:
                 thread.join(timeout=10)
-            except BaseException as error:
-                errors.append(error)
+            except BaseException:
+                failures.append("thread_join")
             try:
                 if thread.is_alive():
-                    errors.append(RuntimeError("Fixture server failed to stop"))
-            except BaseException as error:
-                errors.append(error)
+                    failures.append("thread_still_alive")
+            except BaseException:
+                failures.append("thread_liveness_check")
 
         if sock is not None:
             try:
                 sock.close()
-            except BaseException as error:
-                errors.append(error)
+            except BaseException:
+                failures.append("socket_close")
 
-        if errors:
-            raise errors[0]
+        return failures
+
+    def cleanup_note(failures):
+        return "Fixture server cleanup failed at: " + ", ".join(failures)
+
+    def cleanup_after_exception(primary):
+        failures = cleanup()
+        if failures:
+            primary.add_note(cleanup_note(failures))
 
     try:
         app = create_mock_app(receipt_file, scenario=scenario)
@@ -690,37 +697,28 @@ def fixture_server(receipt_file=None, *, scenario="baseline", close_connections=
         headers = [("Connection", "close")] if close_connections else None
         server = uvicorn.Server(uvicorn.Config(app, log_level="error", headers=headers))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-        try:
-            thread.start()
-        except BaseException:
-            try:
-                cleanup()
-            except BaseException:
-                pass
-            raise
+        thread.start()
         thread_started = True
         deadline = time.monotonic() + 10
         while not server.started:
             if not thread.is_alive() or time.monotonic() > deadline:
                 raise RuntimeError("Fixture server failed to start")
             time.sleep(0.02)
-    except BaseException:
-        try:
-            cleanup()
-        except BaseException:
-            pass
+    except BaseException as primary:
+        cleanup_after_exception(primary)
         raise
 
     try:
         yield f"http://127.0.0.1:{port}"
-    except BaseException:
-        try:
-            cleanup()
-        except BaseException:
-            pass
+    except BaseException as primary:
+        cleanup_after_exception(primary)
         raise
     else:
-        cleanup()
+        failures = cleanup()
+        if failures:
+            error = RuntimeError("Fixture server cleanup failed")
+            error.add_note(cleanup_note(failures))
+            raise error
 
 
 if __name__ == "__main__":

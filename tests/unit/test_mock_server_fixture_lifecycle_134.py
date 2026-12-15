@@ -47,13 +47,15 @@ class FakeServer:
 
 class FakeThread:
     def __init__(self, *, alive_after_start=True, start_error=None,
-                 started_before_error=False, join_error=None):
+                 started_before_error=False, join_error=None,
+                 alive_after_join=False):
         self.alive = False
         self.ident = None
         self.alive_after_start = alive_after_start
         self.start_error = start_error
         self.started_before_error = started_before_error
         self.join_error = join_error
+        self.alive_after_join = alive_after_join
         self.start_count = 0
         self.join_count = 0
         self.join_timeouts = []
@@ -76,7 +78,7 @@ class FakeThread:
         self.join_timeouts.append(timeout)
         if self.join_error is not None:
             raise self.join_error
-        self.alive = False
+        self.alive = self.alive_after_join
 
 
 class MockServerFixtureLifecycle134Tests(TestCase):
@@ -210,6 +212,53 @@ class MockServerFixtureLifecycle134Tests(TestCase):
                     raise primary
         self.assertIs(caught.exception, primary)
         self.assertEqual(thread.join_count, 1)
+        self.assertEqual(sock.close_count, 1)
+        self.assertEqual(caught.exception.__notes__, [
+            "Fixture server cleanup failed at: server_stop_signal, thread_join, thread_still_alive."])
+
+    def test_partial_start_failure_remains_primary_and_notes_live_thread(self):
+        primary = RuntimeError("synthetic partial start failure")
+        sock = FakeSocket()
+        server = FakeServer()
+        thread = FakeThread(start_error=primary, started_before_error=True,
+                            alive_after_join=True)
+        with self.patched_fixture(sock, server, thread):
+            with self.assertRaisesRegex(RuntimeError, "partial start failure") as caught:
+                with mock_server.fixture_server():
+                    self.fail("fixture should not yield after partial start failure")
+        self.assertIs(caught.exception, primary)
+        self.assertTrue(server.should_exit)
+        self.assertEqual(thread.join_timeouts, [10])
+        self.assertEqual(sock.close_count, 1)
+        self.assertEqual(caught.exception.__notes__, [
+            "Fixture server cleanup failed at: thread_still_alive."])
+
+    def test_body_error_remains_primary_and_notes_still_live_thread(self):
+        primary = ValueError("synthetic body failure")
+        sock = FakeSocket()
+        server = FakeServer()
+        thread = FakeThread(alive_after_join=True)
+        with self.patched_fixture(sock, server, thread):
+            with self.assertRaisesRegex(ValueError, "synthetic body failure") as caught:
+                with mock_server.fixture_server():
+                    raise primary
+        self.assertIs(caught.exception, primary)
+        self.assertTrue(server.should_exit)
+        self.assertEqual(thread.join_timeouts, [10])
+        self.assertEqual(sock.close_count, 1)
+        self.assertEqual(caught.exception.__notes__, [
+            "Fixture server cleanup failed at: thread_still_alive."])
+
+    def test_normal_exit_surfaces_still_live_thread_cleanup_failure(self):
+        sock = FakeSocket()
+        server = FakeServer()
+        thread = FakeThread(alive_after_join=True)
+        with self.patched_fixture(sock, server, thread):
+            with self.assertRaisesRegex(RuntimeError, "Fixture server cleanup failed") as caught:
+                with mock_server.fixture_server():
+                    pass
+        self.assertEqual(caught.exception.__notes__, [
+            "Fixture server cleanup failed at: thread_still_alive."])
         self.assertEqual(sock.close_count, 1)
 
     def test_normal_context_exit_stops_joins_and_closes_once(self):
