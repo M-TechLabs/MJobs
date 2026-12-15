@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import Response
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy.exc import NoResultFound
 
 
@@ -15,6 +15,7 @@ _FILENAMES = {
     "backup": "mjobs-profile-backup.json",
     "source_metadata": "mjobs-source-metadata.json",
 }
+_MAX_PREVIEW_BODY_BYTES = 1_048_576
 
 
 def _profile_exists(store, profile_id: str) -> None:
@@ -41,6 +42,7 @@ def _service_functions():
         export_profile_backup,
         export_profile_json,
         export_source_metadata_json,
+        preview_sheets_tracker,
     )
     return {
         "jobs": export_jobs_csv,
@@ -48,7 +50,37 @@ def _service_functions():
         "profile": export_profile_json,
         "backup": export_profile_backup,
         "source_metadata": export_source_metadata_json,
+        "sheets_preview": preview_sheets_tracker,
     }
+
+
+async def _preview_snapshot_body(request: Request) -> dict:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().casefold()
+    if content_type != "application/json":
+        raise HTTPException(status_code=415, detail={"code": "SHEETS_PREVIEW_JSON_REQUIRED"})
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_size = int(content_length)
+        except ValueError:
+            raise HTTPException(status_code=400, detail={"code": "SHEETS_PREVIEW_INVALID_BODY"}) from None
+        if declared_size < 0:
+            raise HTTPException(status_code=400, detail={"code": "SHEETS_PREVIEW_INVALID_BODY"})
+        if declared_size > _MAX_PREVIEW_BODY_BYTES:
+            raise HTTPException(status_code=413, detail={"code": "SHEETS_PREVIEW_TOO_LARGE"})
+
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > _MAX_PREVIEW_BODY_BYTES:
+            raise HTTPException(status_code=413, detail={"code": "SHEETS_PREVIEW_TOO_LARGE"})
+        body.extend(chunk)
+    try:
+        value = json.loads(body.decode("utf-8"))
+    except (UnicodeError, ValueError, RecursionError):
+        raise HTTPException(status_code=400, detail={"code": "SHEETS_PREVIEW_INVALID_BODY"}) from None
+    if not isinstance(value, dict) or set(value) != {"headers", "rows"}:
+        raise HTTPException(status_code=422, detail={"code": "SHEETS_PREVIEW_INVALID_SNAPSHOT"})
+    return value
 
 
 def _attachment(content: str, kind: str, media_type: str) -> Response:
@@ -174,5 +206,49 @@ def create_data_export_router(store, *, output_dir=None) -> APIRouter:
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
+
+    @router.post("/profiles/{profile_id}/exports/sheets/preview")
+    async def preview_sheets_tracker(profile_id: str, request: Request):
+        # Match the profile-path gate used by other API actions: anonymous local
+        # clients may use the explicit path, but a stale selected-profile header
+        # cannot redirect or cross the requested profile boundary.
+        selected_profile_id = request.headers.get("X-Profile-ID")
+        if selected_profile_id is not None and selected_profile_id != profile_id:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "DATA_EXPORT_PROFILE_NOT_FOUND"},
+            )
+        _profile_exists(store, profile_id)
+        snapshot = await _preview_snapshot_body(request)
+        from services.data_export import DataExportError
+        from services.sheets_tracker_preview import SheetsTrackerPreviewError
+
+        try:
+            result = _service_functions()["sheets_preview"](
+                store, profile_id, snapshot["headers"], snapshot["rows"],
+            )
+        except NoResultFound:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "DATA_EXPORT_PROFILE_NOT_FOUND"},
+            ) from None
+        except DataExportError as error:
+            status_code = 404 if error.code == "PROFILE_NOT_FOUND" else (
+                413 if error.code == "EXPORT_TOO_LARGE" else 500
+            )
+            code = "DATA_EXPORT_PROFILE_NOT_FOUND" if status_code == 404 else (
+                "SHEETS_PREVIEW_TOO_LARGE" if status_code == 413 else "DATA_EXPORT_FAILED"
+            )
+            raise HTTPException(status_code=status_code, detail={"code": code}) from None
+        except SheetsTrackerPreviewError as error:
+            status_code = 413 if error.code == "PREVIEW_TOO_LARGE" else 422
+            code = "SHEETS_PREVIEW_TOO_LARGE" if status_code == 413 else error.code
+            raise HTTPException(status_code=status_code, detail={"code": code}) from None
+        except Exception:
+            raise HTTPException(status_code=500, detail={"code": "DATA_EXPORT_FAILED"}) from None
+        return JSONResponse(
+            result,
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
 
     return router
