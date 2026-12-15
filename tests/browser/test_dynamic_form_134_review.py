@@ -461,7 +461,8 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
             worker.start()
             worker.join(timeout=90)
             self.assertFalse(worker.is_alive(), "Synthetic known-row inspection exceeded its bounded wait")
-            self.assertEqual(errors, [])
+            if errors:
+                self.fail("THREAD_INSPECTION_ERROR")
             self.assertEqual(len(results), 1)
             self.assertEqual(results[0]["state"], "REVIEW_REQUIRED")
 
