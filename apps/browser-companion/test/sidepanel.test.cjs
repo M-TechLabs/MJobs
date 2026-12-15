@@ -1021,7 +1021,9 @@ test('a profile switch ends active offline fill; switching back still fills the 
   checkOfflineFields(harness);
   await harness.context.fillSelectedContactFields();
   assert.equal(given.value, 'Example');
-  assert.deepEqual(valueWrites(harness)[0].args[0], { 'given-name': 'Example', 'family-name': 'Applicant' });
+  const filledValues = Object.fromEntries(Object.entries(valueWrites(harness)[0].args[0]));
+  assert.deepEqual(Object.keys(filledValues).sort(), ['family-name', 'given-name']);
+  assert.deepEqual(filledValues, { 'given-name': 'Example', 'family-name': 'Applicant' });
 });
 
 test('a profile switch while offline tab lookup is pending cancels the offline write', async () => {

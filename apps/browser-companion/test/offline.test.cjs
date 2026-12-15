@@ -225,7 +225,7 @@ test('resolution uses names only while they are bound to the current consent and
   assert.deepEqual(available.values, { 'given-name': 'Example' });
   assert.deepEqual(available.binding, { profile_id: PROFILE, generation: G1, revision: 2, write_id: W1 });
   const reason = (value, profile = PROFILE, now = NOW, contract = taxonomy) => resolveOfflineNames(value, profile, now, contract).reason;
-  assert.equal(reason(state, PROFILE, NOW, undefined), 'CONTRACT_UNAVAILABLE');
+  assert.equal(resolveOfflineNames(state, PROFILE, NOW, undefined).reason, 'CONTRACT_UNAVAILABLE');
   assert.equal(reason(state, ''), 'NO_PROFILE');
   assert.equal(reason(state, 'profile-2'), 'NOT_OPTED_IN');
   assert.equal(reason({ names: state.names }), 'NOT_OPTED_IN');
