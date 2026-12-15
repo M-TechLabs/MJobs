@@ -438,6 +438,15 @@ class ApplicationAnswerResumeApiTests(unittest.TestCase):
         self.assertEqual(replayed.status_code, 200, replayed.text)
         self.assertEqual(replayed.json(), original)
 
+    def test_openapi_documents_pending_and_completed_resume_read_statuses(self):
+        path = (
+            "/profiles/{profile_id}/applications/{application_id}"
+            "/answer-review-resumes/{request_id}"
+        )
+        operations = self.client.app.openapi()["paths"][path]["get"]
+        self.assertIn("200", operations["responses"])
+        self.assertIn("202", operations["responses"])
+
     def test_completed_operation_without_fenced_result_fails_closed(self):
         admitted = self.client.post(self.base, json=self.payload("missing-result"))
         self.assertEqual(admitted.status_code, 202, admitted.text)

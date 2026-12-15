@@ -57,6 +57,9 @@ def create_application_answer_resume_router(store, operation_mode):
     @router.get(
         "/profiles/{profile_id}/applications/{application_id}"
         "/answer-review-resumes/{request_id}",
+        responses={
+            202: {"description": "Resume request is pending; the receipt body is returned."},
+        },
     )
     def answer_resume_read(
         profile_id: str, application_id: str, request_id: str, response: Response,
