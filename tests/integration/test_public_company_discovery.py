@@ -24,6 +24,7 @@ from services.audit_history import list_audit_history
 from workers.operations import OperationCancelled
 from services.company_discovery.triggers import queue_company_discovery
 from tests.integration.test_spine import PROFILE
+from workers import tasks as worker_tasks
 from workers.tasks import execute_operation
 
 
@@ -326,9 +327,18 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
 
         queued = queue_company_discovery(self.store, candidate, 'USER_ADDED_COMPANY',
                                          profile_id='fixture', public=True)
-        with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', fetch):
-            result = execute_operation(queued['operation_id'])
-        return result, resolved, domain, seen, feed_requests
+        discovery_results = []
+        discover_company_source = worker_tasks.discover_company_source
+
+        def capture_discovery_result(*args, **kwargs):
+            result = discover_company_source(*args, **kwargs)
+            discovery_results.append(result)
+            return result
+
+        with patch.object(worker_tasks, 'discover_company_source', capture_discovery_result):
+            with patch.dict(os.environ, self.env), patch.object(PublicCompanyClient, '_request_once', fetch):
+                result = execute_operation(queued['operation_id'])
+        return result, resolved, domain, seen, feed_requests, discovery_results
 
     def test_conflicting_feed_id_preflight_records_failure_without_partial_jobs(self):
         first = {'id': 'repeated', 'title': 'First title', 'url': 'https://employer.example/jobs/1'}
@@ -702,7 +712,7 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
                     ('/jobs.json', 'application/feed+json', first, False),
                     ('/jobs.atom', 'application/atom+xml', second, False),
                 )
-                result, resolved, domain, seen, feed_requests = \
+                result, resolved, domain, seen, feed_requests, discovery_results = \
                     self._run_structured_html_after_advertised_feed_outcomes(tag, feeds)
                 self.assertEqual(result['status'], 'COMPLETED', result)
                 with self.store.engine.connect() as connection:
@@ -721,7 +731,9 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
                 self.assertEqual(requisitions, {f'role-{tag}'})
                 self.assertEqual(routes, {f'https://{domain}/apply/role-{tag}'})
                 self.assertEqual(feed_requests, {'/jobs.json': 1, '/jobs.atom': 1})
-                self.assertEqual(result['feed_errors'], [
+                self.assertEqual(len(discovery_results), 1,
+                                 f'expected one discovery result, got {discovery_results!r}')
+                self.assertEqual(discovery_results[0]['feed_errors'], [
                     {'feed_index': 1, 'strategy': 'PUBLIC_JSON', 'error_code': 'HTTP_STATUS_ERROR'},
                     {'feed_index': 2, 'strategy': 'RSS', 'error_code': 'HTTP_STATUS_ERROR'},
                 ])
@@ -751,9 +763,11 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
         )
         for tag, feeds in cases:
             with self.subTest(case=tag):
-                result, resolved, domain, seen, feed_requests = \
+                result, resolved, domain, seen, feed_requests, discovery_results = \
                     self._run_structured_html_after_advertised_feed_outcomes(tag, feeds)
                 self.assertNotEqual(result['status'], 'COMPLETED', result)
+                self.assertEqual(len(discovery_results), 1,
+                                 f'expected one discovery result, got {discovery_results!r}')
                 with self.store.engine.connect() as connection:
                     self.assertEqual(connection.execute(select(m.company_sources.c.id).where(
                         m.company_sources.c.company_id == resolved['company_id'])).all(), [])
