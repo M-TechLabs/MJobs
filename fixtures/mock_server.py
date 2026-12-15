@@ -682,7 +682,7 @@ def fixture_server(receipt_file=None, *, scenario="baseline", close_connections=
         return failures
 
     def cleanup_note(failures):
-        return "Fixture server cleanup failed at: " + ", ".join(failures)
+        return "Fixture server cleanup failed at: " + ", ".join(failures) + "."
 
     def cleanup_after_exception(primary):
         failures = cleanup()
