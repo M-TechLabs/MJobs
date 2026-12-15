@@ -98,8 +98,8 @@ class ResumeAlignmentPreviewBrowserTests(unittest.TestCase):
                     self.assertEqual(prepare_requests, [])
                     self.assertEqual((store.count('applications'), store.count('documents'), store.count('worker_operations')), before)
                     page.get_by_label('Choose resume facts', exact=True).check()
-                    expect(prepare_button).to_be_disabled()
-                    preview_button.click()
+                    expect(preview).to_contain_text('Read-only preview for this saved job and profile version.')
+                    expect(preview).to_contain_text('Selected resume facts only.')
                     expect(preview.get_by_text('Python', exact=True)).to_be_visible()
                     expect(preview).to_contain_text('fact references: python')
                     expect(preview.get_by_text('Kubernetes', exact=True)).to_be_visible()
@@ -109,41 +109,71 @@ class ResumeAlignmentPreviewBrowserTests(unittest.TestCase):
                     expect(prepare_button).to_be_enabled()
                     self.assertEqual(prepare_requests, [])
                     self.assertEqual((store.count('applications'), store.count('documents'), store.count('worker_operations')), before)
-                    # A response for an earlier selection must not re-enable
-                    # preparation after the user changes facts in flight.
-                    held = []
-                    def hold_preview(route):
-                        held.append((route, route.fetch()))
-                    page.route('**/resume-alignment-preview', hold_preview)
-                    preview_button.click()
+                    # Reject a completed response for the previous selection before
+                    # allowing the current selection response to complete.
+                    held_stale = []
+                    preview_pattern = '**/resume-alignment-preview'
+                    def hold_stale_preview(route):
+                        body = route.request.post_data_json or {}
+                        if route.request.method == 'POST' and set(body.get('selected_fact_ids') or []) == {'python', 'duty'}:
+                            held_stale.append(route)
+                            page.unroute(preview_pattern, hold_stale_preview)
+                        else:
+                            route.continue_()
+                    page.route(preview_pattern, hold_stale_preview)
+                    with page.expect_request(lambda request:
+                            request.url.endswith('/resume-alignment-preview') and request.method == 'POST' and
+                            set((request.post_data_json or {}).get('selected_fact_ids') or []) == {'python', 'duty'}):
+                        preview_button.click()
+                    self.assertEqual(len(held_stale), 1)
+
+                    held_current = []
+                    def hold_current_preview(route):
+                        body = route.request.post_data_json or {}
+                        if route.request.method == 'POST' and set(body.get('selected_fact_ids') or []) == {'duty'}:
+                            held_current.append(route)
+                            page.unroute(preview_pattern, hold_current_preview)
+                        else:
+                            route.continue_()
+                    page.route(preview_pattern, hold_current_preview)
+                    with page.expect_request(lambda request:
+                            request.url.endswith('/resume-alignment-preview') and request.method == 'POST' and
+                            set((request.post_data_json or {}).get('selected_fact_ids') or []) == {'duty'}):
+                        page.get_by_label('Include Python', exact=True).uncheck()
+                    self.assertEqual(len(held_current), 1)
+
+                    stale_response = held_stale[0].fetch()
+                    held_stale[0].fulfill(response=stale_response)
                     expect(page.get_by_role('button', name='Checking alignment…', exact=True)).to_be_visible()
-                    # The loading state precedes interception and route.fetch.
-                    # Pump browser events until the actual saved response is held
-                    # before changing the selection and releasing that response.
-                    deadline = time.monotonic() + 5
-                    while not held and time.monotonic() < deadline:
-                        page.wait_for_timeout(20)
-                    self.assertEqual(len(held), 1)
-                    page.get_by_label('Include Python', exact=True).uncheck()
-                    held[0][0].fulfill(response=held[0][1])
-                    page.unroute('**/resume-alignment-preview', hold_preview)
-                    expect(preview_button).to_be_enabled()
                     expect(prepare_button).to_be_disabled()
-                    preview_button.click()
+                    expect(preview).not_to_contain_text('fact references: python')
+                    self.assertEqual(prepare_requests, [])
+                    self.assertEqual((store.count('applications'), store.count('documents'), store.count('worker_operations')), before)
+
+                    current_response = held_current[0].fetch()
+                    held_current[0].fulfill(response=current_response)
                     expect(preview).to_contain_text('Selected resume facts only.')
                     expect(preview).to_contain_text('Unmatched skills: Python; Kubernetes')
                     expect(preview).not_to_contain_text('fact references: python')
                     expect(preview).to_contain_text('fact references: duty')
+                    expect(prepare_button).to_be_enabled()
+                    self.assertEqual(prepare_requests, [])
+                    self.assertEqual((store.count('applications'), store.count('documents'), store.count('worker_operations')), before)
                     page.get_by_label('Include Python', exact=True).check()
-                    expect(prepare_button).to_be_disabled()
-                    preview_button.click()
                     expect(preview).to_contain_text('supported by approved fact references: python')
                     expect(prepare_button).to_be_enabled()
-                    page.get_by_role('button', name='Reload approved facts', exact=True).click()
-                    expect(prepare_button).to_be_disabled()
-                    preview_button.click()
+                    self.assertEqual(prepare_requests, [])
+                    self.assertEqual((store.count('applications'), store.count('documents'), store.count('worker_operations')), before)
+                    refreshed_preview_url = origin + '/profiles/fixture/jobs/' + job['id'] + '/resume-alignment-preview'
+                    with page.expect_response(lambda response: response.url == refreshed_preview_url and
+                                              response.request.method == 'POST') as refreshed_preview:
+                        page.get_by_role('button', name='Reload approved facts', exact=True).click()
+                    self.assertEqual(refreshed_preview.value.status, 200)
+                    self.assertTrue(refreshed_preview.value.json()['read_only'])
                     expect(page.get_by_text('Read-only preview for this saved job and profile version.', exact=False)).to_be_visible()
                     expect(prepare_button).to_be_enabled()
+                    self.assertEqual(prepare_requests, [])
+                    self.assertEqual((store.count('applications'), store.count('documents'), store.count('worker_operations')), before)
 
                     with page.expect_response(lambda response:response.url==origin+'/applications' and
                                               response.request.method=='POST') as queued_prepare:

@@ -26,12 +26,12 @@ from workers.tasks import execute_operation
 class SkillOrderBrowserTests(unittest.TestCase):
     def preview_alignment(self, page, origin, *, explicit=False):
         prepare_button = page.get_by_role('button', name="Prepare Application", exact=True)
-        expect(prepare_button).to_be_disabled()
         preview = page.get_by_role('region', name='Resume keyword alignment preview', exact=True)
         expect(preview).to_contain_text('Read-only preview for this saved job and profile version.')
         expect(preview).to_contain_text(
             'Selected resume facts only.' if explicit else
             'All eligible approved facts are in the default resume selection.')
+        expect(prepare_button).to_be_enabled()
         with page.expect_response(lambda response:
                                   response.url.endswith('/resume-alignment-preview') and
                                   response.url.startswith(origin + '/') and
