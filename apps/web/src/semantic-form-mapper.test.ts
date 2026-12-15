@@ -190,6 +190,10 @@ describe('shared semantic form mapper', () => {
       .toBe('first_name');
   });
 
+  it('withholds a standard match when an ambiguous camelCase token is sensitive', () => {
+    expect(mapSemanticFormFields([{ name: 'raceCourse', label: 'First name' }])).toEqual([null]);
+  });
+
   it('fails closed on oversized identifier context', () => {
     expect(mapSemanticFormFields([{ name: 'first_name', label: 'y'.repeat(1025) }])).toEqual([null]);
   });

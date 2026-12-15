@@ -204,6 +204,12 @@ class SemanticFormTaxonomyTests(unittest.TestCase):
         self.assertEqual(map_semantic_field({"name": "packageVersion", "label": "First name"})["id"],
                          "first_name")
 
+    def test_ambiguous_camel_case_sensitive_token_requires_manual_review(self):
+        from services.applications.semantic_fields import semantic_context_sensitivity
+
+        self.assertEqual(semantic_context_sensitivity({"name": "raceCourse"}), "SENSITIVE")
+        self.assertIsNone(map_semantic_field({"name": "raceCourse", "label": "First name"}))
+
     def test_oversized_identifier_context_fails_closed(self):
         from services.applications.semantic_fields import semantic_context_sensitivity
 
