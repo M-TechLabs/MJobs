@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZipFile
 import xml.etree.ElementTree as ET
 
+from services.career_profile.ocr import ResumeProcessCleanupUnproved, reap_owned_process
+
 
 MAX_INPUT_BYTES = 10 * 1024 * 1024
 MAX_TEXT_CHARS = 300_000
@@ -104,6 +106,7 @@ def _run_parser_process(command, data, cancelled=None, timeout=NATIVE_PARSER_TIM
     input_writer = threading.Thread(target=write_input, daemon=True)
     output_reader.start()
     input_writer.start()
+    pending = None
     try:
         while process.poll() is None:
             if cancelled is not None and cancelled.is_set():
@@ -122,17 +125,16 @@ def _run_parser_process(command, data, cancelled=None, timeout=NATIVE_PARSER_TIM
         if cancelled is not None and cancelled.is_set():
             raise ResumeExtractionCancelled()
         return subprocess.CompletedProcess(command, process.returncode, bytes(output))
+    except BaseException as error:
+        pending = error
+        raise
     finally:
         # Persisted worker cancellation/deadline fences can raise their own
         # exceptions from is_set(). Every exit must reap this owned child before
         # closing pipes; closing a pipe with a reader blocked can otherwise wait
-        # for the full parser lifetime and leak work after cancellation.
-        if process.poll() is None:
-            try:
-                process.kill()
-            except ProcessLookupError:
-                pass
-        process.wait()
+        # for the full parser lifetime and leak work after cancellation. A reap
+        # that cannot be proven is refused instead of reported as clean.
+        reap_owned_process(process, pending, (ResumeExtractionCancelled,))
         output_reader.join(timeout=1)
         input_writer.join(timeout=1)
         process.stdout.close()
@@ -294,6 +296,10 @@ def _native_pdf(data: bytes, cancelled=None) -> tuple[str, list[str], bool, bool
                 recognized, ocr_warnings = ocr_pdf_pages(data, scanned, cancelled)
         except OCRCancelled:
             raise ResumeExtractionCancelled() from None
+        except ResumeProcessCleanupUnproved:
+            # An unreaped OCR child must stop the whole extraction, never fall
+            # back to native text as if the child were gone.
+            raise
         except Exception:
             # OCR is optional enrichment. A helper failure must never erase
             # native text already recovered from the same document.

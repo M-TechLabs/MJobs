@@ -46,6 +46,33 @@ class OCRCancelled(Exception):
     """The extraction request was cancelled while a local OCR child was running."""
 
 
+class ResumeProcessCleanupUnproved(Exception):
+    """An owned local child could not be proven reaped, so its output is never trusted."""
+
+
+PROCESS_CLEANUP_TIMEOUT = 2
+
+
+def reap_owned_process(process, pending, preserved=()):
+    """Kill and reap an owned child within a bound; refuse when reap is unproven.
+
+    An in-flight exception whose type is listed in ``preserved`` (for example a
+    cancellation) keeps its classification. Any other unproven reap raises
+    ResumeProcessCleanupUnproved so no clean reap is reported.
+    """
+    if process.poll() is None:
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+    try:
+        process.wait(timeout=PROCESS_CLEANUP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        if pending is not None and isinstance(pending, tuple(preserved)):
+            return
+        raise ResumeProcessCleanupUnproved() from None
+
+
 def _run_tool(executable, args, timeout, cancellation_event=None):
     # Tool diagnostics can contain private file paths or document content. Keep
     # them out of memory, API results, and logs; the Linux child file-size limit
@@ -59,6 +86,7 @@ def _run_tool(executable, args, timeout, cancellation_event=None):
             stdout=subprocess.DEVNULL, stderr=diagnostics,
             env={**{key: os.environ[key] for key in ('PATH', 'LANG', 'LC_ALL', 'TMPDIR') if key in os.environ},
                  'OMP_THREAD_LIMIT': '1', 'OMP_NUM_THREADS': '1'})
+        pending = None
         try:
             while process.poll() is None:
                 if cancellation_event is not None and cancellation_event.is_set():
@@ -68,15 +96,13 @@ def _run_tool(executable, args, timeout, cancellation_event=None):
                     raise subprocess.TimeoutExpired(argv, timeout)
                 time.sleep(min(0.05, remaining))
             returncode = process.wait()
+        except BaseException as error:
+            pending = error
+            raise
         finally:
             # Worker cancellation and deadlines may raise from is_set(); reap
             # this owned tool on every exit before removing diagnostics/files.
-            if process.poll() is None:
-                try:
-                    process.kill()
-                except ProcessLookupError:
-                    pass
-            process.wait()
+            reap_owned_process(process, pending, (OCRCancelled,))
         diagnostics.flush()
         diagnostics.seek(0, os.SEEK_END)
         diagnostic_size = diagnostics.tell()

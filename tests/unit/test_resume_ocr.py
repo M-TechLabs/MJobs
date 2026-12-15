@@ -26,9 +26,24 @@ class FakeChild:
         self.killed = True
         self.returncode = -9
 
-    def wait(self):
+    def wait(self, timeout=None):
         self.reaped = True
         return self.returncode
+
+
+class UnreapableChild(FakeChild):
+    """Kill is accepted, but a bounded reap never completes."""
+
+    def __init__(self):
+        super().__init__(None)
+        self.wait_timeouts = []
+
+    def kill(self):
+        self.killed = True
+
+    def wait(self, timeout=None):
+        self.wait_timeouts.append(timeout)
+        raise subprocess.TimeoutExpired('fake-child', timeout)
 
 
 class ResumeOCRTests(unittest.TestCase):
@@ -231,6 +246,36 @@ class ResumeOCRTests(unittest.TestCase):
                 ocr._run_tool('/usr/bin/tesseract', ['input.png', 'output'], 0.01)
         self.assertTrue(child.killed)
         self.assertTrue(child.reaped)
+
+    def test_tool_cleanup_refusal_preserves_timeout_with_bounded_wait(self):
+        child = UnreapableChild()
+        with patch.object(ocr.subprocess, 'Popen', return_value=child):
+            with self.assertRaises(ocr.ResumeProcessCleanupUnproved):
+                ocr._run_tool('/usr/bin/tesseract', ['input.png', 'output'], 0.01)
+        self.assertTrue(child.killed)
+        self.assertEqual(child.wait_timeouts, [ocr.PROCESS_CLEANUP_TIMEOUT])
+
+    def test_cancellation_keeps_its_classification_when_reap_is_unproven(self):
+        class CancelAfterStart:
+            calls = 0
+
+            def is_set(self):
+                self.calls += 1
+                return self.calls > 1
+
+        child = UnreapableChild()
+        with patch.object(ocr.subprocess, 'Popen', return_value=child):
+            with self.assertRaises(ocr.OCRCancelled):
+                ocr._run_tool('/usr/bin/tesseract', ['input.png', 'output'], 4, CancelAfterStart())
+        self.assertTrue(child.killed)
+        self.assertEqual(child.wait_timeouts, [ocr.PROCESS_CLEANUP_TIMEOUT])
+
+    def test_unproved_ocr_cleanup_propagates_through_pdf_extraction(self):
+        with patch('services.career_profile.extraction._run_native_parser',
+                   return_value=(['Native text'], [], [1])), \
+             patch.object(ocr, 'ocr_pdf_pages', side_effect=ocr.ResumeProcessCleanupUnproved()):
+            with self.assertRaises(ocr.ResumeProcessCleanupUnproved):
+                extract_resume(b'%PDF- synthetic', 'pdf', 'synthetic')
 
     def test_disconnect_cancellation_propagates_through_scanned_pdf_enrichment(self):
         cancelled = threading.Event()

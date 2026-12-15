@@ -9,6 +9,7 @@ from packages.domain.operation_types import validate_operation_type
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
 from services.career_profile.extraction import extract_resume
+from services.career_profile.ocr import ResumeProcessCleanupUnproved
 from services.documents.uploads import UploadIntegrityError, read_resume
 
 
@@ -106,11 +107,15 @@ def extract_for_operation(store, output_dir, operation: dict, check):
     if record["sha256"] != expected["resume_sha256"]:
         raise DurableExtractionError("RESUME_EXTRACTION_SOURCE_CHANGED")
     check()
-    result = extract_resume(
-        data, record["format"],
-        f"uploaded-resume:{record['id']}:sha256:{record['sha256']}",
-        cancellation_event=_CancellationCheck(check),
-    )
+    try:
+        result = extract_resume(
+            data, record["format"],
+            f"uploaded-resume:{record['id']}:sha256:{record['sha256']}",
+            cancellation_event=_CancellationCheck(check),
+        )
+    except ResumeProcessCleanupUnproved:
+        # Fixed refusal: no result is persisted when an owned child is unreaped.
+        raise DurableExtractionError("RESUME_EXTRACTION_CLEANUP_UNPROVED") from None
     check()
     return result
 
