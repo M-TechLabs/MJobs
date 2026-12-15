@@ -255,7 +255,7 @@ class ResumeOCRTests(unittest.TestCase):
         self.assertTrue(child.killed)
         self.assertEqual(child.wait_timeouts, [ocr.PROCESS_CLEANUP_TIMEOUT])
 
-    def test_cancellation_keeps_its_classification_when_reap_is_unproven(self):
+    def test_cancellation_with_unproven_reap_surfaces_refusal_chained_to_cancel(self):
         class CancelAfterStart:
             calls = 0
 
@@ -265,10 +265,27 @@ class ResumeOCRTests(unittest.TestCase):
 
         child = UnreapableChild()
         with patch.object(ocr.subprocess, 'Popen', return_value=child):
+            with self.assertRaises(ocr.ResumeProcessCleanupUnproved) as caught:
+                ocr._run_tool('/usr/bin/tesseract', ['input.png', 'output'], 4, CancelAfterStart())
+        self.assertIsInstance(caught.exception.__cause__, ocr.OCRCancelled)
+        self.assertEqual(str(caught.exception), ocr.ResumeProcessCleanupUnproved.MESSAGE)
+        self.assertTrue(child.killed)
+        self.assertEqual(child.wait_timeouts, [ocr.PROCESS_CLEANUP_TIMEOUT])
+
+    def test_cancellation_keeps_its_classification_when_reap_is_proven(self):
+        class CancelAfterStart:
+            calls = 0
+
+            def is_set(self):
+                self.calls += 1
+                return self.calls > 1
+
+        child = FakeChild(None)
+        with patch.object(ocr.subprocess, 'Popen', return_value=child):
             with self.assertRaises(ocr.OCRCancelled):
                 ocr._run_tool('/usr/bin/tesseract', ['input.png', 'output'], 4, CancelAfterStart())
         self.assertTrue(child.killed)
-        self.assertEqual(child.wait_timeouts, [ocr.PROCESS_CLEANUP_TIMEOUT])
+        self.assertTrue(child.reaped)
 
     def test_unproved_ocr_cleanup_propagates_through_pdf_extraction(self):
         with patch('services.career_profile.extraction._run_native_parser',

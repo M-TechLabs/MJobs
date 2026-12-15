@@ -49,16 +49,21 @@ class OCRCancelled(Exception):
 class ResumeProcessCleanupUnproved(Exception):
     """An owned local child could not be proven reaped, so its output is never trusted."""
 
+    MESSAGE = 'Resume process cleanup could not be proven'
+
+    def __init__(self):
+        super().__init__(self.MESSAGE)
+
 
 PROCESS_CLEANUP_TIMEOUT = 2
 
 
-def reap_owned_process(process, pending, preserved=()):
+def reap_owned_process(process, cause=None):
     """Kill and reap an owned child within a bound; refuse when reap is unproven.
 
-    An in-flight exception whose type is listed in ``preserved`` (for example a
-    cancellation) keeps its classification. Any other unproven reap raises
-    ResumeProcessCleanupUnproved so no clean reap is reported.
+    On an unproven reap the refusal is raised even when ``cause`` (an in-flight
+    cancellation or failure) is present; that cause is chained, never replaced
+    silently. A proven reap returns normally so the caller keeps its own outcome.
     """
     if process.poll() is None:
         try:
@@ -68,9 +73,7 @@ def reap_owned_process(process, pending, preserved=()):
     try:
         process.wait(timeout=PROCESS_CLEANUP_TIMEOUT)
     except subprocess.TimeoutExpired:
-        if pending is not None and isinstance(pending, tuple(preserved)):
-            return
-        raise ResumeProcessCleanupUnproved() from None
+        raise ResumeProcessCleanupUnproved() from cause
 
 
 def _run_tool(executable, args, timeout, cancellation_event=None):
@@ -102,7 +105,7 @@ def _run_tool(executable, args, timeout, cancellation_event=None):
         finally:
             # Worker cancellation and deadlines may raise from is_set(); reap
             # this owned tool on every exit before removing diagnostics/files.
-            reap_owned_process(process, pending, (OCRCancelled,))
+            reap_owned_process(process, pending)
         diagnostics.flush()
         diagnostics.seek(0, os.SEEK_END)
         diagnostic_size = diagnostics.tell()
