@@ -157,14 +157,22 @@ function validRegenerationPass(value:unknown):value is RegenerationPass {
   const pass=value as Record<string,unknown>;
   if(Object.keys(pass).sort().join(',')!==[...REGENERATION_TERM_LISTS,'fact_count'].sort().join(','))return false;
   if(!Number.isSafeInteger(pass.fact_count)||(pass.fact_count as number)<0||(pass.fact_count as number)>1000)return false;
-  const seen=new Set<string>();
+  const seen=new Map<string,Set<string>>();
   for(const key of REGENERATION_TERM_LISTS){
     const terms=pass[key];
     if(!Array.isArray(terms)||terms.length>1000||!terms.every(validRegenerationTerm))return false;
     for(const term of terms){
-      // Supported terms may be both omitted and unmentioned; no other overlap is valid.
-      const label=(key==='supported_omitted_terms'||key==='supported_unmentioned_terms'?'supported:':key+':')+term.toLowerCase();
-      if(seen.has(label))return false;seen.add(label);
+      const normalized=term.toLowerCase();
+      const categories=seen.get(normalized)??new Set<string>();
+      if(categories.has(key))return false;
+      if(categories.size>0){
+        const supportedPair=(key==='supported_omitted_terms'
+          &&[...categories].every(category=>category==='supported_unmentioned_terms'))
+          ||(key==='supported_unmentioned_terms'
+            &&[...categories].every(category=>category==='supported_omitted_terms'));
+        if(!supportedPair)return false;
+      }
+      categories.add(key);seen.set(normalized,categories);
     }
   }
   return true;

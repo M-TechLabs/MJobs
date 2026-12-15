@@ -373,6 +373,17 @@ describe('saved preparation keyword feedback',()=>{
     expect(section).not.toContain('Regenerate');expect(section).not.toContain('score');
   });
 
+  it('accepts a supported term shared by omitted and unmentioned categories',()=>{
+    const before={...regenerationAudit.before!,supported_omitted_terms:['SQL'],supported_unmentioned_terms:['SQL']};
+    const html=savedResumeMarkup(regenerationResume({...regenerationAudit,before}));
+    expect(html).toContain('Feedback passes used: 1 of 1');
+    expect(html).not.toContain('Preparation keyword feedback unavailable');
+    expect(html).toContain('supported by an approved fact that was not included');
+    expect(html).toContain('supported by an included fact but absent from its saved wording');
+    const beforeMarkup=html.slice(html.indexOf('aria-label="Before feedback"'),html.indexOf('aria-label="After feedback"'));
+    expect(beforeMarkup.match(/>SQL<\/li>/g)).toHaveLength(2);
+  });
+
   it('labels an unchanged pass without claiming feedback ran',()=>{
     const unchanged={...regenerationAudit,regeneration_count:0,added_fact_count:0,
       before:regenerationAudit.after,after:regenerationAudit.after};
@@ -428,6 +439,16 @@ describe('saved preparation keyword feedback',()=>{
     expect(html).toContain('Preparation keyword feedback unavailable');
     expect(html).not.toContain('Feedback passes used');
     expect(html).not.toContain('sql-fact-id');
+  });
+
+  it.each([
+    ['mentioned and supported overlap',{before:{...regenerationAudit.before!,mentioned_terms:['Python','SQL']}}],
+    ['unsupported and supported overlap',{before:{...regenerationAudit.before!,unsupported_terms:['SQL']}}],
+    ['duplicate within a supported category',{before:{...regenerationAudit.before!,supported_omitted_terms:['SQL','sql']}}],
+  ])('withholds forbidden category overlap or duplicate: %s',(_name,changes)=>{
+    const html=savedResumeMarkup(regenerationResume({...regenerationAudit,...changes}));
+    expect(html).toContain('Preparation keyword feedback unavailable');
+    expect(html).not.toContain('Feedback passes used');
   });
 
   it('is shown only for resumes',()=>{
