@@ -324,9 +324,8 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
                     self.assertTrue(source_requests)
                     self.assertIs(store.profile(profile_id)["preferences"][
                         "form_preparation_enabled"], True)
-                    self.assertEqual(application["state"], "PREPARED",
+                    self.assertEqual(store.application(application_id)["state"], "PREPARED",
                                      "Saved preparation preference and local consent state must not dispatch")
-                    self.assertEqual(store.application(application_id)["state"], "PREPARED")
 
 
 if __name__ == "__main__":
