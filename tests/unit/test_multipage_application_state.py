@@ -5,9 +5,11 @@ from pathlib import Path
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
 from services.applications.multipage_state import (
+    MAX_PROGRESS_BYTES,
     MultipageStateConflict,
     MultipageStateError,
     _normalize_request,
+    _safe_progress,
     _validate_transition,
     initialize_workday_multipage_state,
     load_multipage_state,
@@ -462,6 +464,34 @@ class NavigationProgressFenceTests(unittest.TestCase):
         returned = _validate_transition(in_review, self.request(
             "PREVIOUS", "review", saved, previous_page_id="eligibility"))
         self.assertEqual((returned["current_page_id"], returned["progress"]), ("eligibility", saved))
+
+    def test_merged_snapshot_size_is_validated_after_current_page_update(self):
+        order = ["contact", "eligibility"]
+        stored = {
+            "contact": {"note": "old"},
+            "eligibility": {"note": "s" * (MAX_PROGRESS_BYTES // 2 - 100)},
+        }
+        incoming = {
+            "contact": {"note": "n" * (MAX_PROGRESS_BYTES // 2 + 200)},
+        }
+        self.assertEqual(_safe_progress(stored, order), stored)
+        self.assertEqual(_safe_progress(incoming, order), incoming)
+        current = self.snapshot(order, "contact", stored)
+        self.assert_fenced(current, self.request(
+            "NEXT", "contact", incoming, next_page_id="eligibility"))
+
+    def test_navigation_rejects_nested_boolean_integer_type_changes(self):
+        saved = {
+            "contact": {"city": "Saved"},
+            "eligibility": {"review": {"confirmed": True, "flags": [True]}},
+        }
+        changed = {
+            "contact": {"city": "Saved"},
+            "eligibility": {"review": {"confirmed": 1, "flags": [1]}},
+        }
+        current = self.snapshot(["contact", "eligibility"], "contact", saved)
+        self.assert_fenced(current, self.request(
+            "NEXT", "contact", changed, next_page_id="eligibility"))
 
     def test_explicit_save_progress_still_replaces_without_fence(self):
         saved = {"contact": {"city": "Saved"}, "eligibility": {"authorized": "yes"}}

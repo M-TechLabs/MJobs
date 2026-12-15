@@ -60,12 +60,16 @@ def _page_id(value, field="page_id", *, allow_review=False):
     return value
 
 
+def _canonical_json(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False,
+                      sort_keys=True, separators=(",", ":"))
+
+
 def _safe_progress(progress, page_order):
     if not isinstance(progress, dict):
         raise MultipageStateError("INVALID_PROGRESS", "progress must be an object keyed by page identifier")
     try:
-        encoded = json.dumps(progress, ensure_ascii=False, allow_nan=False,
-                              sort_keys=True, separators=(",", ":"))
+        encoded = _canonical_json(progress)
     except (TypeError, ValueError, RecursionError):
         raise MultipageStateError("INVALID_PROGRESS", "progress must contain JSON values") from None
     if len(encoded.encode("utf-8")) > MAX_PROGRESS_BYTES:
@@ -378,14 +382,15 @@ def _validate_transition(current, request):
             status = "REVIEW"
 
     progress = _safe_progress(request["progress"], order)
-    # Navigation snapshots may retain older pages, but only the page being left may change.
+    # Navigation snapshots may retain older pages, but only the current page may change.
     if action != "SAVE_PROGRESS" and current is not None:
         stored_state = current["payload"]["state"]
         stored_progress = stored_state["progress"]
         source_page = stored_state["current_page_id"]
         if any(
             page != source_page and (
-                page not in stored_progress or answers != stored_progress[page]
+                page not in stored_progress
+                or _canonical_json(answers) != _canonical_json(stored_progress[page])
             )
             for page, answers in progress.items()
         ):
@@ -393,7 +398,9 @@ def _validate_transition(current, request):
                 "INVALID_PROGRESS",
                 "Navigation can change answers only on the current application page",
             )
-        progress = {**stored_progress, **progress}
+        if source_page in progress:
+            stored_progress = {**stored_progress, source_page: progress[source_page]}
+        progress = _safe_progress(stored_progress, order)
     if action == "REVIEW" and current is None:
         raise MultipageStateError("INVALID_TRANSITION", "Review requires all application pages to be initialized")
     if action == "SAVE_PROGRESS" and current is not None:
