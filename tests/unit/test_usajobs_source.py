@@ -77,6 +77,10 @@ def test_search_uses_two_fixed_gets_exact_window_and_preserved_raw(payloads):
     assert all(request.headers["accept-encoding"] == "identity" for request in requests)
     assert all("authorization" not in request.headers and "authorization-key" not in request.headers
                for request in requests)
+    assert all("cookie" not in request.headers for request in requests)
+    assert all(request.headers.get("if-none-match") is None
+               and request.headers.get("if-modified-since") is None
+               and request.headers.get("cache-control") is None for request in requests)
     assert batch.endpoint == source.METADATA_URL
     assert batch.source_company is None and batch.complete_inventory is False
     assert [item.raw["metadata"]["usajobsControlNumber"] for item in batch.items] == [
@@ -649,14 +653,25 @@ def test_http_failures_report_health_and_allow_later_recovery(payloads, phase, s
 @pytest.mark.parametrize("content", (
     b"not JSON", b'{"data":[NaN]}', b'{"data":[Infinity]}',
     b'{"data":[],"extra":1e999}', b'{"data":[],"data":[]}', b"\xff",
+    '{"data":[]}'.encode("utf-16"), '{"data":[]}'.encode("utf-32"),
     b"[" * 20000 + b"]" * 20000,
-), ids=("syntax", "nan", "infinity", "overflow", "duplicate_keys", "utf8", "deep"))
+), ids=("syntax", "nan", "infinity", "overflow", "duplicate_keys", "utf8",
+       "utf16", "utf32", "deep"))
 def test_malformed_json_is_a_stable_error(payloads, content):
     adapter = adapter_for(payloads, handler=lambda _request: httpx.Response(
         200, content=content, headers={"content-type": "application/json"}))
     with pytest.raises(SourceError, match="^SOURCE_PAYLOAD_INVALID$"):
         adapter.search()
     assert adapter.health() == "SOURCE_PAYLOAD_INVALID"
+
+
+def test_utf8_bom_json_remains_accepted(payloads):
+    def respond(request):
+        response = response_for(request, payloads)
+        return httpx.Response(200, content=b"\xef\xbb\xbf" + response.content,
+                              headers={"content-type": "application/json"})
+
+    assert len(adapter_for(payloads, handler=respond).search().items) == 3
 
 
 @pytest.mark.parametrize("payload_value", (None, [], {"data": None}, {"data": {}}, {"data": [None]}))
@@ -941,7 +956,8 @@ def test_real_request_path_reserves_both_starts_on_one_rate_schedule(payloads):
     adapter = source.USAJobs(clock=lambda: NOW, rate_limit=600)
     with patch.object(source.time, "monotonic", side_effect=lambda: instant[0]), \
             patch.object(source.time, "sleep", side_effect=sleep), \
-            patch.object(source, "SourceTransport", side_effect=lambda _check: httpx.MockTransport(respond)):
+            patch("services.discovery.sources.http_client.SourceTransport",
+                  side_effect=lambda _check: httpx.MockTransport(respond)):
         assert len(adapter.search().items) == 3
     assert starts == pytest.approx([0.0, 0.1])
     assert sleeps and all(0 < delay <= source.POLL_INTERVAL for delay in sleeps)

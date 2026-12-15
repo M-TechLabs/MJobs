@@ -84,6 +84,7 @@ class SourceHttpClient:
 
     def __init__(self, *, check=None, transport=None, request_timeout=10, rate_limit=60,
                  user_agent=DEFAULT_USER_AGENT, accept=DEFAULT_ACCEPT,
+                 identity_encoding_only=False,
                  max_body_bytes=MAX_BODY_BYTES,
                  watcher_name="mjobs-source-http-cancellation", log_label="source", pool=False,
                  admit_rate_limit=True):
@@ -95,12 +96,15 @@ class SourceHttpClient:
             raise ValueError("SOURCE_INVALID_MAX_BODY_BYTES")
         if type(pool) is not bool:
             raise ValueError("SOURCE_INVALID_POOL")
+        if type(identity_encoding_only) is not bool:
+            raise ValueError("SOURCE_INVALID_IDENTITY_ENCODING_POLICY")
         self.transport = transport
         self.check = check or (lambda: None)
         self.request_timeout = request_timeout
         self.rate_limit = rate_limit
         self.user_agent = _trusted_header(user_agent, "SOURCE_INVALID_USER_AGENT")
         self.accept = _trusted_header(accept, "SOURCE_INVALID_ACCEPT")
+        self.identity_encoding_only = identity_encoding_only
         self.max_body_bytes = max_body_bytes
         self.admit_rate_limit = bool(admit_rate_limit)
         # Trusted adapter constants only; never provider or operation input.
@@ -118,6 +122,12 @@ class SourceHttpClient:
         self._pool_client = None
         self._pool_closed = False
 
+    def _request_headers(self):
+        headers = {"User-Agent": self.user_agent, "Accept": self.accept}
+        if self.identity_encoding_only:
+            headers["Accept-Encoding"] = "identity"
+        return headers
+
     def _get_pool_client(self):
         with self._pool_lock:
             if self._pool_closed:
@@ -127,7 +137,7 @@ class SourceHttpClient:
                 self._pool_client = httpx.Client(
                     transport=transport, timeout=self.request_timeout,
                     follow_redirects=False, trust_env=False,
-                    headers={"User-Agent": self.user_agent, "Accept": self.accept},
+                    headers=self._request_headers(),
                     cookies=_reject_all_cookies())
             return self._pool_client
 
@@ -157,7 +167,7 @@ class SourceHttpClient:
         request_transport = transport if transport is not None else SourceTransport(check)
         with httpx.Client(transport=request_transport, timeout=request_timeout,
                           follow_redirects=False, trust_env=False,
-                          headers={"User-Agent": self.user_agent, "Accept": self.accept},
+                          headers=self._request_headers(),
                           cookies=_reject_all_cookies()) as client:
             yield client
 
@@ -330,6 +340,12 @@ class SourceHttpClient:
                         if response.status_code != 200:
                             self._log("SOURCE_UNAVAILABLE", response.status_code, 300)
                             raise SourceError("SOURCE_UNAVAILABLE", retry_seconds=300)
+
+                        if (self.identity_encoding_only
+                                and response.headers.get("content-encoding", "").strip().casefold()
+                                not in {"", "identity"}):
+                            self._log("SOURCE_PAYLOAD_INVALID", response.status_code)
+                            raise SourceError("SOURCE_PAYLOAD_INVALID")
 
                         if content_type is not None:
                             media_type = response.headers.get("content-type", "").partition(";")[0].strip().casefold()
