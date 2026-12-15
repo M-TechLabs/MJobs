@@ -378,6 +378,22 @@ def _validate_transition(current, request):
             status = "REVIEW"
 
     progress = _safe_progress(request["progress"], order)
+    # Navigation snapshots may retain older pages, but only the page being left may change.
+    if action != "SAVE_PROGRESS" and current is not None:
+        stored_state = current["payload"]["state"]
+        stored_progress = stored_state["progress"]
+        source_page = stored_state["current_page_id"]
+        if any(
+            page != source_page and (
+                page not in stored_progress or answers != stored_progress[page]
+            )
+            for page, answers in progress.items()
+        ):
+            raise MultipageStateError(
+                "INVALID_PROGRESS",
+                "Navigation can change answers only on the current application page",
+            )
+        progress = {**stored_progress, **progress}
     if action == "REVIEW" and current is None:
         raise MultipageStateError("INVALID_TRANSITION", "Review requires all application pages to be initialized")
     if action == "SAVE_PROGRESS" and current is not None:

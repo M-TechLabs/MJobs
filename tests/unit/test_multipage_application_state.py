@@ -7,6 +7,8 @@ from packages.persistence.store import Store, upsert
 from services.applications.multipage_state import (
     MultipageStateConflict,
     MultipageStateError,
+    _normalize_request,
+    _validate_transition,
     initialize_workday_multipage_state,
     load_multipage_state,
     transition_workday_multipage_state,
@@ -402,6 +404,109 @@ class MultipageApplicationStateTests(unittest.TestCase):
             })
         self.assertEqual(error.exception.code, "WORKDAY_CONFIRMATION_REQUIRED")
         self.assertEqual(self.store.count("audit_events"), 0)
+
+
+class NavigationProgressFenceTests(unittest.TestCase):
+    """Pure transition checks for navigation answer fences."""
+
+    ORIGIN = "https://acme.wd5.myworkdayjobs.com"
+    FP = ["a" * 64, "b" * 64, "c" * 64]
+
+    def snapshot(self, order, current_page, progress, *, status="IN_PROGRESS", workday=None):
+        state = {"page_order": list(order), "current_page_id": current_page, "status": status,
+                 "progress": progress, "version": 3, "updated_at": "2026-12-14T00:00:00+00:00"}
+        if workday is not None:
+            state["workday_navigation"] = workday
+        return {"payload": {"state": state}}
+
+    def request(self, action, page_id, progress, **extra):
+        return _normalize_request({"request_id": f"fence-{action.lower()}", "action": action,
+                                   "expected_version": 3, "page_id": page_id,
+                                   "progress": progress, **extra})
+
+    def assert_fenced(self, current, request):
+        with self.assertRaises(MultipageStateError) as error:
+            _validate_transition(current, request)
+        self.assertEqual(error.exception.code, "INVALID_PROGRESS")
+
+    def test_navigation_rejects_changed_or_new_non_current_answers(self):
+        saved = {"contact": {"city": "Saved"}, "eligibility": {"authorized": "yes"}}
+        on_contact = self.snapshot(["contact", "eligibility"], "contact", saved)
+        on_eligibility = self.snapshot(["contact", "eligibility"], "eligibility", saved)
+        sparse = self.snapshot(["contact", "eligibility"], "contact", {"contact": {"city": "Saved"}})
+        in_review = self.snapshot(["contact", "eligibility"], "review", saved, status="REVIEW")
+        overwrite = {"contact": {"city": "Overwritten"}}
+        self.assert_fenced(on_contact, self.request(
+            "NEXT", "contact", {"eligibility": {"authorized": "no"}}, next_page_id="eligibility"))
+        self.assert_fenced(sparse, self.request(
+            "NEXT", "contact", {"eligibility": {"authorized": "new"}}, next_page_id="eligibility"))
+        self.assert_fenced(on_eligibility, self.request(
+            "PREVIOUS", "eligibility", overwrite, previous_page_id="contact"))
+        self.assert_fenced(on_eligibility, self.request("REVIEW", "eligibility", overwrite))
+        self.assert_fenced(in_review, self.request(
+            "PREVIOUS", "review", {"eligibility": {"authorized": "no"}},
+            previous_page_id="eligibility"))
+
+    def test_navigation_accepts_current_page_edits_and_unchanged_full_snapshots(self):
+        saved = {"contact": {"city": "Saved"}, "eligibility": {"authorized": "yes"}}
+        on_contact = self.snapshot(["contact", "eligibility"], "contact", saved)
+        edited = _validate_transition(on_contact, self.request(
+            "NEXT", "contact", {**saved, "contact": {"city": "Edited"}},
+            next_page_id="eligibility"))
+        self.assertEqual(edited["progress"], {**saved, "contact": {"city": "Edited"}})
+        self.assertEqual(edited["current_page_id"], "eligibility")
+        omitted = _validate_transition(on_contact, self.request(
+            "NEXT", "contact", {}, next_page_id="eligibility"))
+        self.assertEqual(omitted["progress"], saved)
+        in_review = self.snapshot(["contact", "eligibility"], "review", saved, status="REVIEW")
+        returned = _validate_transition(in_review, self.request(
+            "PREVIOUS", "review", saved, previous_page_id="eligibility"))
+        self.assertEqual((returned["current_page_id"], returned["progress"]), ("eligibility", saved))
+
+    def test_explicit_save_progress_still_replaces_without_fence(self):
+        saved = {"contact": {"city": "Saved"}, "eligibility": {"authorized": "yes"}}
+        on_contact = self.snapshot(["contact", "eligibility"], "contact", saved)
+        replaced = _validate_transition(on_contact, self.request(
+            "SAVE_PROGRESS", "contact", {"eligibility": {"authorized": "no"}}))
+        self.assertEqual(replaced["progress"], {"eligibility": {"authorized": "no"}})
+
+    def test_stale_version_is_rejected_before_progress_is_considered(self):
+        on_contact = self.snapshot(["contact", "eligibility"], "contact", {})
+        stale = _normalize_request({"request_id": "fence-stale", "action": "NEXT",
+                                    "expected_version": 2, "page_id": "contact",
+                                    "next_page_id": "eligibility", "progress": {}})
+        with self.assertRaises(MultipageStateConflict):
+            _validate_transition(on_contact, stale)
+
+    def workday_state(self, progress):
+        order = ["my_information", "my_experience", "application_questions", "voluntary_disclosures"]
+        navigation = {"current_fingerprint": self.FP[1], "visited_fingerprints": self.FP[:2],
+                      "application_origin": self.ORIGIN}
+        return order, self.snapshot(order, "my_experience", progress, workday=navigation)
+
+    def workday_next(self, progress):
+        return self.request("NEXT", "my_experience", progress, next_page_id="application_questions",
+                            workday_navigation={
+                                "expected_fingerprint": self.FP[1],
+                                "current_fingerprint": self.FP[2],
+                                "visited_fingerprints": self.FP,
+                                "application_origin": self.ORIGIN})
+
+    def test_workday_navigation_fences_non_current_answers(self):
+        saved = {"my_information": {"name": "Saved"}, "my_experience": {"years": "3"}}
+        _, current = self.workday_state(saved)
+        self.assert_fenced(current, self.workday_next({"my_information": {"name": "Overwritten"}}))
+
+    def test_workday_navigation_accepts_current_page_edit_and_full_snapshot(self):
+        saved = {"my_information": {"name": "Saved"}, "my_experience": {"years": "3"}}
+        _, current = self.workday_state(saved)
+        unchanged = _validate_transition(current, self.workday_next(saved))
+        self.assertEqual(unchanged["progress"], saved)
+        edited = _validate_transition(current, self.workday_next(
+            {**saved, "my_experience": {"years": "4"}}))
+        self.assertEqual(edited["progress"], {**saved, "my_experience": {"years": "4"}})
+        self.assertEqual(edited["current_page_id"], "application_questions")
+        self.assertEqual(edited["workday_navigation"]["current_fingerprint"], self.FP[2])
 
 
 if __name__ == "__main__":
