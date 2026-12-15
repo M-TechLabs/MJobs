@@ -36,12 +36,16 @@ def upgrade():
 
 def downgrade():
     connection = op.get_bind()
+    # Any retained row is budget history or outstanding liability: held,
+    # uncertain, refunded, and zero-cost settled audit rows included. Only an
+    # empty ledger may be rolled back, so no recorded spend is silently dropped.
     if connection.execute(sa.text(
-        "SELECT 1 FROM ai_budget_holds "
-        "WHERE state IN ('held', 'uncertain') LIMIT 1"
+        "SELECT 1 FROM ai_budget_holds LIMIT 1"
+    )).first() or connection.execute(sa.text(
+        "SELECT 1 FROM ai_budget_scope_totals LIMIT 1"
     )).first():
         raise RuntimeError(
-            "Refusing to discard held or uncertain shared AI budget liability"
+            "Refusing to discard retained shared AI budget history or liability"
         )
 
     op.drop_index(

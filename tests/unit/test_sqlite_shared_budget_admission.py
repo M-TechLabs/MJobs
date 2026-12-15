@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, inspect, select
+from sqlalchemy import create_engine, inspect, select, text
 
 from services.ai.shared_admission import (
     AdmissionBudget, AdmissionLimitScope, SharedAdmissionRejected,
@@ -238,7 +238,20 @@ class SharedBudgetAdmissionTests(unittest.TestCase):
 
 
 class SharedBudgetMigrationTests(unittest.TestCase):
-    def test_head_creates_budget_tables_and_downgrade_refuses_held_liability(self):
+    PREVIOUS = "20261214ms01"
+    HEAD = "20261215ai02"
+
+    def _snapshot(self, engine):
+        with engine.connect() as connection:
+            holds = connection.execute(text(
+                "SELECT owner_token, scope_key, liability_micros, state, settled_micros "
+                "FROM ai_budget_holds ORDER BY owner_token, scope_key")).all()
+            totals = connection.execute(text(
+                "SELECT scope_key, settled_micros, held_micros "
+                "FROM ai_budget_scope_totals ORDER BY scope_key")).all()
+        return [tuple(row) for row in holds], [tuple(row) for row in totals]
+
+    def test_downgrade_refuses_any_retained_budget_row_and_allows_only_empty_rollback(self):
         with tempfile.TemporaryDirectory() as directory:
             url = "sqlite:///" + (Path(directory) / "migrated.db").as_posix()
             config = Config(str(ROOT / "alembic.ini"))
@@ -247,21 +260,56 @@ class SharedBudgetMigrationTests(unittest.TestCase):
             engine = create_engine(url)
             try:
                 with patch.dict(os.environ, {"MJOBS_DATABASE_URL": url}):
-                    command.upgrade(config, "20261215ai02")
+                    command.upgrade(config, self.HEAD)
                     names = set(inspect(engine).get_table_names())
                     self.assertTrue({"ai_budget_scope_totals", "ai_budget_holds"} <= names)
                     for table in ("ai_budget_scope_totals", "ai_budget_holds"):
                         expected = {c.name for c in _budget_metadata.tables[table].columns}
                         actual = {c["name"] for c in inspect(engine).get_columns(table)}
                         self.assertEqual(actual, expected, table)
-                    with engine.begin() as connection:
-                        connection.exec_driver_sql(
-                            "INSERT INTO ai_budget_scope_totals VALUES ('k', 0, 5)")
-                        connection.exec_driver_sql(
-                            "INSERT INTO ai_budget_holds VALUES ('t', 'k', 5, 'held', NULL)")
-                    with self.assertRaisesRegex(RuntimeError, "held or uncertain"):
-                        command.downgrade(config, "20261214ms01")
-                    self.assertTrue({"ai_budget_holds"} <= set(inspect(engine).get_table_names()))
+
+                    retained_cases = {
+                        "held liability": (
+                            [("o1", "k1", 5, "held", None)], [("k1", 0, 5)]),
+                        "uncertain liability": (
+                            [("o2", "k1", 5, "uncertain", None)], [("k1", 0, 5)]),
+                        "refunded history": (
+                            [("o3", "k1", 5, "refunded", None)], [("k1", 0, 0)]),
+                        "zero-cost settled audit row": (
+                            [("o4", "k1", 5, "settled", 0)], [("k1", 0, 0)]),
+                        "settled spend": (
+                            [("o5", "k1", 5, "settled", 7)], [("k1", 7, 0)]),
+                        "totals-only row": ([], [("k1", 0, 0)]),
+                    }
+                    for label, (holds, totals) in retained_cases.items():
+                        with self.subTest(case=label):
+                            with engine.begin() as connection:
+                                for row in totals:
+                                    connection.execute(text(
+                                        "INSERT INTO ai_budget_scope_totals "
+                                        "(scope_key, settled_micros, held_micros) "
+                                        "VALUES (:k, :s, :h)"),
+                                        {"k": row[0], "s": row[1], "h": row[2]})
+                                for row in holds:
+                                    connection.execute(text(
+                                        "INSERT INTO ai_budget_holds (owner_token, scope_key, "
+                                        "liability_micros, state, settled_micros) "
+                                        "VALUES (:o, :k, :l, :s, :v)"),
+                                        {"o": row[0], "k": row[1], "l": row[2],
+                                         "s": row[3], "v": row[4]})
+                            before = self._snapshot(engine)
+                            with self.assertRaisesRegex(RuntimeError, "retained shared AI budget"):
+                                command.downgrade(config, self.PREVIOUS)
+                            self.assertEqual(self._snapshot(engine), before)
+                            self.assertTrue({"ai_budget_holds", "ai_budget_scope_totals"}
+                                            <= set(inspect(engine).get_table_names()))
+                            with engine.begin() as connection:
+                                connection.execute(text("DELETE FROM ai_budget_holds"))
+                                connection.execute(text("DELETE FROM ai_budget_scope_totals"))
+
+                    command.downgrade(config, self.PREVIOUS)
+                    remaining = set(inspect(engine).get_table_names())
+                    self.assertFalse({"ai_budget_holds", "ai_budget_scope_totals"} & remaining)
             finally:
                 engine.dispose()
 
