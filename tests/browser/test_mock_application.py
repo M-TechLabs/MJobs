@@ -113,7 +113,8 @@ class MockApplicationTests(unittest.TestCase):
         supported_identifier = "\U0001f9ed" * 500
         oversized_identifier = "\U0001f9ed" * 501
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
+            # Full Chromium's headless mode; the default headless shell is not in the admitted image.
+            browser = playwright.chromium.launch(headless=True, channel="chromium")
             try:
                 page = browser.new_page()
                 page.set_content(
