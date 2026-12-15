@@ -226,7 +226,9 @@ class SkillOrderBrowserTests(unittest.TestCase):
                     page.evaluate("localStorage.setItem('mjobs-profile','fixture')");page.reload()
                     page.locator(".job-list").get_by_role("button", name=f"{job['company']} {job['title']}", exact=True).click()
                     opt=page.get_by_label('Order approved skills for this job',exact=True)
-                    expect(opt).not_to_be_checked();opt.check()
+                    # First-open default is ON (protected commit 06450a64); the ordering
+                    # test verifies the default selection rather than a legacy OFF state.
+                    expect(opt).to_be_checked()
                     snapshot = self.preview_alignment(page, origin)
                     with page.expect_response(lambda response:response.url==origin+'/applications' and response.request.method=='POST') as event:
                         page.get_by_role('button',name="Prepare Application",exact=True).click()

@@ -199,7 +199,11 @@ class ResumeAlignmentPreviewBrowserTests(unittest.TestCase):
                         operation = connection.execute(
                             m.operations.select().where(m.operations.c.id == operation_id)).mappings().one()
                     self.assertEqual(operation['kind'], 'PREPARE')
-                    self.assertEqual(operation['params']['tailor_fact_ids'], ['python','duty'])
+                    # The API persists the submitted list as sent; the selection is
+                    # order-insensitive (the fingerprint is computed in profile order),
+                    # so assert exact persisted order against the payload and exact membership.
+                    self.assertEqual(operation['params']['tailor_fact_ids'], payload['tailor_fact_ids'])
+                    self.assertCountEqual(operation['params']['tailor_fact_ids'], ['python','duty'])
                     self.assertEqual(operation['params']['job_id'], job['id'])
                     self.assertEqual(operation['params']['profile_version'], payload['expected_profile_version'])
                     self.assertEqual(store.count('worker_operations'), before[2] + 1)
