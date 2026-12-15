@@ -53,6 +53,8 @@ export type OfflineCacheEntry = {
 const CACHE_KEYS = ['contract', 'contract_version', 'entries'] as const;
 const CACHE_ENTRY_KEYS = ['field_id', 'value', 'verified', 'captured_at_ms'] as const;
 const MAX_FIELD_ID_CHARACTERS = 80;
+const MAX_CONTEXT_CHARACTERS = 500;
+const CAMEL_BOUNDARY = /([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])/g;
 const contextSafety = loadContextSafety();
 
 function normalize(value: string): string {
@@ -95,7 +97,11 @@ function contextSensitivity(record: Record<string, unknown>, values: string[]) {
     else if (option && typeof option === 'object' && typeof option.label === 'string') allValues.push(option.label);
     else return 'UNKNOWN';
   }
-  const text = normalize(allValues.join(' '));
+  // Split camelCase before lowercasing, matching the Python classifier. Oversized context fails closed.
+  // Per-value bound counts Unicode code points, matching Python len() and form_analysis.
+  if (allValues.some(value => Array.from(value).length > MAX_CONTEXT_CHARACTERS)) return 'UNKNOWN';
+  const text = normalize(allValues.join(' ').replace(CAMEL_BOUNDARY,
+    (_match, a: string, b: string, c: string, d: string) => `${a || c} ${b || d}`));
   if (contextSafety.credential.test(text)) return 'CREDENTIAL';
   if (declared === 'SENSITIVE' || contextSafety.sensitive.test(text)) return 'SENSITIVE';
   return 'STANDARD';
