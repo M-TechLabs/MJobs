@@ -541,6 +541,9 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
 
         # Reordering or removing current form rows makes the prior exact receipt stale.
         fixture_page.get_by_role("button", name="Reorder known rows", exact=True).click()
+        expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(2)
+        expect(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(0)).to_have_attribute(
+            "data-mjobs-question-id", "known-row-remote")
         inspect_real_form()
         review = refresh_review()
         expect(review).not_to_contain_text("Manual shape choice saved for this current form shape")
@@ -548,6 +551,9 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
                            json=replay_body, trust_env=False)
         self.assertEqual(stale.status_code, 409)
         fixture_page.get_by_role("button", name="Remove second known row", exact=True).click()
+        expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(1)
+        expect(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(0)).to_have_attribute(
+            "data-mjobs-question-id", "known-row-country")
         inspect_real_form()
         stale = httpx.post(self.origin + f"/profiles/fixture/applications/{self.app_id}/mock-dynamic-review/shape-choice",
                            json=replay_body, trust_env=False)

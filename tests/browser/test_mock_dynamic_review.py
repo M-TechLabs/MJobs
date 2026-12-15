@@ -140,6 +140,8 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
         self.assertEqual(httpx.get(dynamic + "/_test/request-counts", trust_env=False).json()["submit"], 0)
 
     def test_mounted_manual_shape_choice_is_scoped_and_never_submits(self):
+        from services.applications import mock_adapter
+        from services.applications.form_analysis import analyze_questionnaire
         from services.applications.mock_dynamic_review import observe
         from services.applications.preflight import (
             build_preflight_result, persist_preflight, questionnaire_fingerprint,
@@ -150,13 +152,21 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                 m.routes.c.id == app["route_id"])).mappings().one())
         questionnaire = httpx.get(f"{self.fixture}/ats/questions/{route['requisition']}?dynamic=known",
                                   trust_env=False).json()
+        for question in questionnaire.get("questions", []):
+            if question.get("id") == "country":
+                question.update({"type": "select", "tag": "select",
+                                 "input_type": "select-one",
+                                 "options": ["United States", "Canada"]})
         preflight = build_preflight_result(self.store.profile("fixture"), route, questionnaire,
             {"resume", "cover-letter"}, application_id=self.app_id)
+        preflight["metadata_fingerprint"] = questionnaire_fingerprint(questionnaire)
+        mock_adapter._include_question_shape(
+            preflight, questionnaire, analyze_questionnaire(questionnaire))
         for mapping in preflight.get("mappings", []):
             if mapping.get("question_id") == "region":
                 mapping.update({"required": False, "optional": True,
                                 "optional_sections": ["details"]})
-        preflight.update({"metadata_fingerprint": questionnaire_fingerprint(questionnaire),
+        preflight.update({
             "profile_version": self.store.profile("fixture")["version"],
             "document_version": self.store.application(self.app_id)["document_version"],
             "route_id": route["id"]})
@@ -318,6 +328,9 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
 
         # Reordering or removing current form rows makes the prior exact receipt stale.
         fixture_page.get_by_role("button", name="Reorder known rows", exact=True).click()
+        expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(2)
+        expect(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(0)).to_have_attribute(
+            "data-mjobs-question-id", "known-row-remote")
         inspect_real_form()
         review = refresh_review()
         expect(review).not_to_contain_text("Manual shape choice saved for this current form shape")
@@ -325,6 +338,9 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                            json=replay_body, trust_env=False)
         self.assertEqual(stale.status_code, 409)
         fixture_page.get_by_role("button", name="Remove second known row", exact=True).click()
+        expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(1)
+        expect(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(0)).to_have_attribute(
+            "data-mjobs-question-id", "known-row-country")
         inspect_real_form()
         stale = httpx.post(self.origin + f"/profiles/fixture/applications/{self.app_id}/mock-dynamic-review/shape-choice",
                            json=replay_body, trust_env=False)

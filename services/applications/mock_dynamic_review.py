@@ -258,25 +258,68 @@ def _shape_authority(preflight):
     mappings = preflight.get("mappings")
     snapshot = preflight.get("dynamic_form_metadata")
     fields = snapshot.get("fields") if isinstance(snapshot, dict) else None
-    if not isinstance(mappings, list) or not isinstance(fields, list):
+    groups = snapshot.get("repeatable_groups", []) if isinstance(snapshot, dict) else None
+    if not isinstance(mappings, list) or not isinstance(fields, list) or not isinstance(groups, list):
         return None
+    group_by_field = {}
+    for group in groups:
+        if not isinstance(group, dict):
+            return None
+        group_id = group.get("group_id")
+        field_ids = group.get("field_ids")
+        minimum = group.get("minimum_rows")
+        maximum = group.get("maximum_rows")
+        required = group.get("required")
+        visible = group.get("visible")
+        if (not isinstance(group_id, str) or not _ID.fullmatch(group_id)
+                or not isinstance(field_ids, list) or not field_ids
+                or len(set(field_ids)) != len(field_ids)
+                or any(not isinstance(item, str) or not _ID.fullmatch(item) for item in field_ids)
+                or type(minimum) is not int or type(maximum) is not int
+                or minimum < 0 or maximum < minimum or maximum > 20
+                or type(required) is not bool or type(visible) is not bool):
+            return None
+        for field_id in field_ids:
+            if field_id in group_by_field:
+                return None
+            group_by_field[field_id] = {
+                "repeatable_group": group_id,
+                "repeatable_min_rows": minimum,
+                "repeatable_max_rows": maximum,
+                "repeatable_group_required": required,
+                "repeatable_group_visible": visible,
+            }
     result = []
     for field in fields:
         if not isinstance(field, dict):
+            return None
+        field_id = field.get("field_id")
+        if not isinstance(field_id, str) or not _ID.fullmatch(field_id):
             return None
         qid = field.get("question_id")
         matched = [row for row in mappings if isinstance(row, dict) and row.get("question_id") == qid]
         if len(matched) != 1:
             return None
         row = matched[0]
-        result.append({**row,
+        projected = {**row,
             "condition": field.get("condition"), "options": field.get("options"),
             "optional": field.get("optional"), "optional_sections": field.get("optional_sections"),
             "repeatable": field.get("repeatable"), "repeatable_group": field.get("repeatable_group"),
             "type": field.get("type"), "supported": field.get("supported"),
             "sensitivity": field.get("sensitivity"), "ambiguous": field.get("ambiguous"),
             "manual_review_required": field.get("manual_review_required"),
-        })
+        }
+        group_binding = group_by_field.get(field_id)
+        if field.get("repeatable") is True:
+            if (group_binding is None
+                    or field.get("repeatable_group") != group_binding["repeatable_group"]
+                    or field.get("repeatable_min_rows") != group_binding["repeatable_min_rows"]
+                    or field.get("repeatable_max_rows") != group_binding["repeatable_max_rows"]):
+                return None
+            projected = {**projected, **group_binding}
+        elif group_binding is not None:
+            return None
+        result.append(projected)
     return {**preflight, "mappings": result}
 
 

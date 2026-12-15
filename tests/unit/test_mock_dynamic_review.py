@@ -17,7 +17,8 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from services.applications.mock_dynamic_review import (
-    _fields, _normalize_shape_choice, _shape_choice_details, _shape_observations,
+    _fields, _normalize_shape_choice, _shape_authority, _shape_choice_details,
+    _shape_observations,
 )
 
 
@@ -152,6 +153,69 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                   "options": [answers["role-one"]["text"]]}
         self.assertIsNone(_shape_choice_details(profile,
             {"mappings": [optional, repeat_one, reused]}, controls))
+
+    def test_shape_authority_restores_repeatable_group_projection_fail_closed(self):
+        profile = copy.deepcopy(PROFILE)
+        profile["answers"].extend([
+            {"id": "role-one", "question": "Remote role", "text": "yes",
+             "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
+            {"id": "role-two", "question": "Approved fixture answer", "text": "Controlled fictional test application.",
+             "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
+        ])
+        answers = {item["id"]: item for item in profile["answers"]}
+        repeat_one = {**self.row, "question_id": "experience-one", "question": answers["role-one"]["question"],
+                      "answer_ids": ["role-one"], "options": [answers["role-one"]["text"]],
+                      "optional": False, "optional_sections": [], "repeatable": True,
+                      "repeatable_group": "experience"}
+        repeat_two = {**self.row, "question_id": "experience-two", "question": answers["role-two"]["question"],
+                      "answer_ids": ["role-two"], "options": [answers["role-two"]["text"]],
+                      "optional": False, "optional_sections": [], "repeatable": True,
+                      "repeatable_group": "experience"}
+        def control(qid, row_id, order):
+            return {"question_id": qid, "id": qid, "name": qid, "tag": "select",
+                    "input_type": "select-one", "required": True, "repeatable": True,
+                    "repeatable_group": "experience", "repeatable_row_id": row_id,
+                    "repeatable_row_order": order, "optional": False, "visible": True, "conditional": True}
+        controls = [control("experience-one", "row-one", 0), control("experience-two", "row-two", 1)]
+        def field(qid):
+            return {"field_id": qid, "question_id": qid, "question": answers[
+                "role-one" if qid == "experience-one" else "role-two"]["question"],
+                "condition": {"question_id": "country", "equals": "United States"},
+                "options": repeat_one["options"] if qid == "experience-one" else repeat_two["options"],
+                "optional": False, "optional_sections": [], "repeatable": True,
+                "repeatable_group": "experience", "repeatable_min_rows": 1, "repeatable_max_rows": 2,
+                "type": "select", "supported": True, "sensitivity": "STANDARD",
+                "ambiguous": False, "manual_review_required": False}
+        preflight = {"mappings": [repeat_one, repeat_two], "dynamic_form_metadata": {
+            "fields": [field("experience-one"), field("experience-two")],
+            "repeatable_groups": [{"group_id": "experience",
+                "field_ids": ["experience-one", "experience-two"], "minimum_rows": 1,
+                "maximum_rows": 2, "required": True, "visible": True}],
+        }}
+        authority = _shape_authority(preflight)
+        self.assertIsNotNone(authority)
+        details = _shape_choice_details(profile, authority, controls)
+        self.assertIsNotNone(details)
+        group = details["repeatable_groups"][0]
+        self.assertEqual((group["minimum_rows"], group["maximum_rows"], group["required"]), (1, 2, True))
+        self.assertEqual([row["id"] for row in group["rows"]], ["row-one", "row-two"])
+        missing_bindings = [
+            [],
+            [{"group_id": "experience", "field_ids": ["experience-one"],
+              "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": True}],
+        ]
+        for groups in missing_bindings:
+            with self.subTest(groups=groups):
+                bad = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
+                    **preflight["dynamic_form_metadata"], "repeatable_groups": groups}}
+                self.assertIsNone(_shape_authority(bad))
+                self.assertIsNone(_shape_choice_details(profile, _shape_authority(bad), controls))
+        hidden = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
+            **preflight["dynamic_form_metadata"], "repeatable_groups": [{
+                "group_id": "experience", "field_ids": ["experience-one", "experience-two"],
+                "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": False}]}}
+        self.assertIsNotNone(_shape_authority(hidden))
+        self.assertIsNone(_shape_choice_details(profile, _shape_authority(hidden), controls))
 
 
 class MockDynamicReviewMetadataScopeTests(unittest.TestCase):
