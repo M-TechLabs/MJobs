@@ -33,6 +33,90 @@ ISSUE_STATES = (
     "WITHDRAWN", "ARCHIVED",
 )
 
+# Regression snapshot of the explicit graph reviewed in PR #1554 and merged
+# at c7b724f5728a760ca84a682cde412f817f69057c. Its source commit was
+# 7696cf36639bf232d9b76122237d3ebead0bcfbe; that revision's state_machine.py
+# blob is dda09d07493093b9cb2746d49001b95367c81c83.
+# The issue's state list is illustrative; this snapshot preserves the reviewed
+# implementation contract without treating it as a separate product policy.
+REVIEWED_APPLICATION_STATES = frozenset({
+    "DRAFT", "QUEUED", "STARTED", "PREPARED", "FILLING", "AUTH_REQUIRED",
+    "USER_INTERVENTION_REQUIRED", "READY_TO_SUBMIT", "DRY_RUN_COMPLETE",
+    "REVIEW_REQUIRED", "SUBMITTING", "SUBMISSION_UNCONFIRMED", "CONFIRMED",
+    "EXTERNALLY_APPLIED", "FAILED", "CANCELLED", "REJECTED", "BLOCKED",
+    "DEAD_LETTERED", "DISCARDED", "UNKNOWN",
+})
+
+REVIEWED_ALLOWED_GRAPH = {
+    "DRAFT": frozenset({
+        "DRAFT", "PREPARED", "CANCELLED", "DISCARDED", "REJECTED", "UNKNOWN",
+    }),
+    "QUEUED": frozenset({
+        "QUEUED", "STARTED", "FILLING", "PREPARED", "CANCELLED", "FAILED",
+        "BLOCKED", "DEAD_LETTERED", "REVIEW_REQUIRED",
+    }),
+    "STARTED": frozenset({
+        "STARTED", "FILLING", "PREPARED", "CANCELLED", "FAILED", "BLOCKED",
+        "REVIEW_REQUIRED",
+    }),
+    "PREPARED": frozenset({
+        "PREPARED", "FILLING", "QUEUED", "REVIEW_REQUIRED", "AUTH_REQUIRED",
+        "USER_INTERVENTION_REQUIRED", "CANCELLED", "DISCARDED", "FAILED",
+        "REJECTED", "BLOCKED",
+    }),
+    "FILLING": frozenset({
+        "FILLING", "PREPARED", "READY_TO_SUBMIT", "REVIEW_REQUIRED",
+        "AUTH_REQUIRED", "USER_INTERVENTION_REQUIRED", "CANCELLED", "FAILED",
+        "BLOCKED",
+    }),
+    "AUTH_REQUIRED": frozenset({
+        "AUTH_REQUIRED", "FILLING", "PREPARED", "REVIEW_REQUIRED",
+        "USER_INTERVENTION_REQUIRED", "CANCELLED", "FAILED", "DISCARDED",
+    }),
+    "USER_INTERVENTION_REQUIRED": frozenset({
+        "USER_INTERVENTION_REQUIRED", "FILLING", "PREPARED", "REVIEW_REQUIRED",
+        "AUTH_REQUIRED", "CANCELLED", "FAILED", "DISCARDED",
+    }),
+    "READY_TO_SUBMIT": frozenset({
+        "READY_TO_SUBMIT", "DRY_RUN_COMPLETE", "SUBMITTING", "REVIEW_REQUIRED",
+        "PREPARED", "CANCELLED", "FAILED", "BLOCKED",
+    }),
+    "DRY_RUN_COMPLETE": frozenset({
+        "DRY_RUN_COMPLETE", "FILLING", "PREPARED", "REVIEW_REQUIRED",
+        "AUTH_REQUIRED", "USER_INTERVENTION_REQUIRED", "CANCELLED", "FAILED",
+        "DISCARDED",
+    }),
+    "REVIEW_REQUIRED": frozenset({
+        "REVIEW_REQUIRED", "FILLING", "PREPARED", "AUTH_REQUIRED",
+        "USER_INTERVENTION_REQUIRED", "CANCELLED", "FAILED", "REJECTED",
+        "DISCARDED",
+    }),
+    "SUBMITTING": frozenset({
+        "SUBMITTING", "CONFIRMED", "SUBMISSION_UNCONFIRMED",
+    }),
+    "SUBMISSION_UNCONFIRMED": frozenset({"CONFIRMED"}),
+    "CONFIRMED": frozenset(),
+    "EXTERNALLY_APPLIED": frozenset(),
+    "FAILED": frozenset(),
+    "CANCELLED": frozenset(),
+    "REJECTED": frozenset(),
+    "BLOCKED": frozenset({
+        "BLOCKED", "REVIEW_REQUIRED", "FAILED", "CANCELLED", "DEAD_LETTERED",
+    }),
+    "DEAD_LETTERED": frozenset({"DEAD_LETTERED", "REVIEW_REQUIRED"}),
+    "DISCARDED": frozenset(),
+    "UNKNOWN": frozenset({
+        "UNKNOWN", "REVIEW_REQUIRED", "PREPARED", "CANCELLED", "DISCARDED",
+    }),
+}
+
+FORBIDDEN_NONSELF_EDGES = tuple(
+    (source, target)
+    for source in sorted(REVIEWED_APPLICATION_STATES)
+    for target in sorted(REVIEWED_APPLICATION_STATES - {source})
+    if target not in REVIEWED_ALLOWED_GRAPH[source]
+)
+
 LEGAL_EDGES = (
     ("DRAFT", "PREPARED"),
     ("PREPARED", "FILLING"),
@@ -102,16 +186,12 @@ ILLEGAL_EDGES = (
     ("DISCARDED", "FILLING"),
 )
 
-TERMINAL_REOPEN_ATTEMPTS = tuple(
-    (terminal, target)
-    for terminal in ("CONFIRMED", "EXTERNALLY_APPLIED", "FAILED", "CANCELLED",
-                     "REJECTED", "DISCARDED")
-    for target in ("PREPARED", "FILLING", "READY_TO_SUBMIT", "SUBMITTING")
-)
-
-
 class ApplicationStateTableTests(unittest.TestCase):
     """Pure contract: the table is explicit, total and closed."""
+
+    def test_production_graph_matches_reviewed_snapshot(self):
+        self.assertEqual(set(m.APPLICATION_STATES), REVIEWED_APPLICATION_STATES)
+        self.assertEqual(sm.APPLICATION_TRANSITIONS, REVIEWED_ALLOWED_GRAPH)
 
     def test_table_covers_every_persisted_state(self):
         self.assertEqual(set(sm.APPLICATION_TRANSITIONS), set(m.APPLICATION_STATES))
@@ -226,6 +306,18 @@ class ApplicationStateSqliteTests(unittest.TestCase):
                 m.audit.c.entity_id == self.application_id,
             )).fetchall().__len__()
 
+    def durable_audits(self):
+        with self.store.engine.connect() as connection:
+            rows = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == self.application_id,
+            )).mappings().all()
+        return [dict(row) for row in rows]
+
+    def durable_operations(self):
+        with self.store.engine.connect() as connection:
+            rows = connection.execute(select(m.operations)).mappings().all()
+        return [dict(row) for row in rows]
+
     def set_state(self, state):
         with self.store.engine.begin() as connection:
             connection.execute(update(m.applications).where(
@@ -239,13 +331,13 @@ class ApplicationStateSqliteTests(unittest.TestCase):
     def assert_rejected_without_durable_change(
             self, action, pattern="Unsafe application transition|receipt-bearing confirmation"):
         before_state = self.application()
-        before_audits = self.audit_count()
-        before_operations = self.store.count("worker_operations")
+        before_audits = self.durable_audits()
+        before_operations = self.durable_operations()
         with self.assertRaisesRegex(ValueError, pattern):
             action()
         self.assertEqual(self.application(), before_state)
-        self.assertEqual(self.audit_count(), before_audits)
-        self.assertEqual(self.store.count("worker_operations"), before_operations)
+        self.assertEqual(self.durable_audits(), before_audits)
+        self.assertEqual(self.durable_operations(), before_operations)
 
     def test_legal_lifecycle_persists_state_trace_and_audit(self):
         for previous, state, step in (
@@ -269,22 +361,17 @@ class ApplicationStateSqliteTests(unittest.TestCase):
         self.assertEqual(self.store.count("worker_operations"), 0)
 
     def test_every_illegal_edge_is_rejected_without_durable_change(self):
-        for source, target in ILLEGAL_EDGES:
+        self.assertEqual(len(FORBIDDEN_NONSELF_EDGES), 334)
+        for source, target in FORBIDDEN_NONSELF_EDGES:
             with self.subTest(source=source, target=target):
                 self.set_state(source)
                 self.assert_rejected_without_durable_change(
                     lambda source=source, target=target: self.store.transition(
                         self.application_id, [source], target, step="FORBIDDEN",
-                    ),
-                )
-
-    def test_terminal_effects_cannot_be_reopened(self):
-        for terminal, target in TERMINAL_REOPEN_ATTEMPTS:
-            with self.subTest(terminal=terminal, target=target):
-                self.set_state(terminal)
-                self.assert_rejected_without_durable_change(
-                    lambda terminal=terminal, target=target: self.store.transition(
-                        self.application_id, [terminal], target, step="REOPEN",
+                        confirmation=(
+                            {"receipt": "SYNTHETIC-VALID-RECEIPT"}
+                            if target == "CONFIRMED" else None
+                        ),
                     ),
                 )
 
