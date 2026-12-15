@@ -29,6 +29,46 @@ class SharedAdmissionRejected(RuntimeError):
         super().__init__("AI_SHARED_ADMISSION_LIMIT")
 
 
+MAX_BUDGET_MICROS = 2 ** 62
+
+
+class SharedBudgetRejected(RuntimeError):
+    """A shared monetary ceiling cannot admit the full attempt liability."""
+
+    def __init__(self, scope: str, ceiling_micros: int, committed_micros: int = 0) -> None:
+        if scope not in {"workspace", "provider"} or type(ceiling_micros) is not int or ceiling_micros < 1:
+            raise ValueError("Invalid shared budget rejection")
+        self.scope = scope
+        self.ceiling_micros = ceiling_micros
+        self.committed_micros = max(0, int(committed_micros))
+        super().__init__("AI_SHARED_BUDGET_LIMIT")
+
+
+@dataclass(frozen=True)
+class AdmissionBudget:
+    """Integer USD-micro liability and optional ceilings for one attempt.
+
+    A ceiling of None leaves that dimension unbounded. Committed spend counts
+    settled cost plus every liability still held or uncertain in the scope.
+    """
+
+    liability_micros: int
+    workspace_ceiling_micros: int | None = None
+    provider_ceiling_micros: int | None = None
+
+    def __post_init__(self) -> None:
+        def bounded(value: object) -> bool:
+            return type(value) is int and 1 <= value <= MAX_BUDGET_MICROS
+
+        if not bounded(self.liability_micros):
+            raise ValueError("Invalid shared budget liability")
+        for ceiling in (self.workspace_ceiling_micros, self.provider_ceiling_micros):
+            if ceiling is not None and not bounded(ceiling):
+                raise ValueError("Invalid shared budget ceiling")
+        if self.workspace_ceiling_micros is None and self.provider_ceiling_micros is None:
+            raise ValueError("Shared budget requires at least one ceiling")
+
+
 @dataclass(frozen=True)
 class AdmissionLimitScope:
     """One independently bounded dimension of a shared admission transaction."""
@@ -53,7 +93,15 @@ class SharedAdmissionLease(Protocol):
         ...
 
     def release(self) -> None:
-        """Release concurrency and any uncommitted rate token for this owner."""
+        """Release concurrency and any uncommitted rate token for this owner.
+
+        Budget liability is refunded only when the attempt was never dispatched.
+        A dispatched attempt released without settlement keeps its liability held.
+        """
+        ...
+
+    def settle(self, cost_micros: int) -> None:
+        """Settle a dispatched attempt with verified integer USD-micro cost."""
         ...
 
 
@@ -71,12 +119,14 @@ class SharedAdmissionAuthority(Protocol):
         limits: tuple[AdmissionLimitScope, ...],
         rate_window_seconds: float,
         cancellation_event: object | None,
+        budget: AdmissionBudget | None = None,
     ) -> SharedAdmissionLease:
-        """Atomically reserve one slot and rate token, or raise on refusal.
+        """Atomically reserve one slot, rate token and optional budget, or raise on refusal.
 
         The authority must atomically reserve both workspace-global and
         provider-specific scopes, use its own clock (monotonic clocks are not
         shared between processes), enforce timeout/cancellation, expire
         dead-owner leases, and reject stale owner-token release/dispatch.
+        Budget ceilings are checked before any concurrency or rate token is held.
         """
         ...
