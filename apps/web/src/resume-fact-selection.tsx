@@ -67,6 +67,10 @@ function ResumeFactSelectionView({profileId,jobId,jobFingerprint,disabled,choice
     }catch(failure){if(request===previewRequest.current)setPreviewError(String(failure));}
     finally{if(request===previewRequest.current)setPreviewLoading(false);}
   }
+  useEffect(()=>{
+    if(!loading&&!error&&!preview&&!previewLoading&&!previewError&&version&&jobFingerprint)
+      void previewAlignment();
+  },[loading,error,preview,previewLoading,previewError,version,jobFingerprint,previewAlignment]);
   function select(id:string,checked:boolean){
     const next=checked?[...ids,id]:ids.filter(value=>value!==id);
     const remaining=Object.fromEntries(Object.entries(checked?rewrites:Object.fromEntries(Object.entries(rewrites).filter(([key])=>key!==id)))

@@ -53,8 +53,19 @@ describe('web entrypoint characterization', () => {
 
   it('keeps tab changes as the navigation cancellation seam', () => {
     expect(mainSource).toMatch(
-      /function setTab\(next:Tab\) \{\s*\+\+navigationSequence\.current;\s*\+\+appSequence\.current;\s*setApplicationLoading\(null\);\s*applicationRestoreProfile\.current=profileRef\.current;\s*setTabState\(next\);\s*\}/,
+      /function setTab\(next:Tab\) \{\s*\+\+navigationSequence\.current;\s*\+\+appSequence\.current;\s*setApplicationLoading\(null\);\s*applicationRestoreProfile\.current=profileRef\.current;\s*setTabState\(next\);[\s\S]*?\n  \}/,
     );
+  });
+
+  it('keeps default resume tailoring preview-bound and preserves explicit OFF and reviewed preparation scope', () => {
+    expect(mainSource).toContain('const [tailorResume,setTailorResume]=useState(true);');
+    expect(mainSource).toMatch(/setTailorResume\(true\);setIncludeResumeContact\(false\);setResumeSelection\(null\);setResumeAlignmentPreview\(null\)/);
+    expect(mainSource).toContain('tailor_resume:tailorResume');
+    expect(mainSource).toContain('setTailorResume(e.target.checked);setResumeSelection(null);setResumeAlignmentPreview(null);');
+    expect(mainSource).toContain('resumeAlignmentPreview.profileVersion!==editor.version');
+    expect(mainSource).toContain("...(tailorResume&&resumeAlignmentPreview?{expected_profile_version:resumeSelection?.version||resumeAlignmentPreview.profileVersion,expected_job_fingerprint:resumeAlignmentPreview.jobFingerprint}:{})");
+    expect(mainSource).toContain('...(tailorResume&&resumeSelection?{tailor_fact_ids:resumeSelection.ids}:{}),');
+    expect(mainSource).toContain("if(tailorResume&&resumeSelection?.rewrites.some(item=>!item.reviewed))throw new Error('Review each rewritten resume fact before preparing documents.')");
   });
 
   it('passes the accepted Jobs view and falls back to current visibility only for legacy responses', () => {
