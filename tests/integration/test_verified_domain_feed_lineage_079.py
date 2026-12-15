@@ -1,6 +1,7 @@
 """Ordinary verified-domain feed receipts retain their real worker attempt."""
 from datetime import datetime, timedelta, timezone
 from types import MethodType
+import inspect
 import unittest
 from threading import Barrier, Thread
 from unittest.mock import patch
@@ -10,6 +11,30 @@ from sqlalchemy import event, select
 
 from packages.persistence import models as m
 from packages.persistence.store import Store
+
+
+def _in_verified_domain_receipt_fence():
+    """True only while the calling thread is inside discover_company_source's
+    verified-domain receipt transaction: the authorization is bound, the source
+    audit is assembled, and no discovery_authorization receipt has been stamped
+    yet. The earlier feed-import BEGIN IMMEDIATE in the same function sees
+    verified_domain_authorization unset and does not match."""
+    frame = inspect.currentframe()
+    try:
+        while frame is not None:
+            code = frame.f_code
+            if code.co_name == 'discover_company_source':
+                if not code.co_filename.replace('\\', '/').endswith('services/company_discovery/flywheel.py'):
+                    return False
+                local = frame.f_locals
+                audit = local.get('source_audit')
+                return (bool(local.get('verified_domain_authorization'))
+                        and isinstance(audit, dict)
+                        and 'discovery_authorization' not in audit)
+            frame = frame.f_back
+        return False
+    finally:
+        del frame
 
 
 class VerifiedDomainFeedLineageTests(unittest.TestCase):
@@ -409,23 +434,24 @@ class VerifiedDomainFeedLineageTests(unittest.TestCase):
             self.addCleanup(actor.engine.dispose)
         begin_barrier = Barrier(2, timeout=8)
         start_barrier = Barrier(2, timeout=5)
-        immediate_begin_counts = [0, 0]
+        fence_hits = [0, 0]
         results = [{}, {}]
         threads = []
 
-        def gate_final_immediate_begin(actor_index):
+        def gate_verified_receipt_fence(actor_index):
             def before_cursor_execute(_connection, _cursor, statement, _parameters,
                                       _context, _executemany):
                 normalized = ' '.join(statement.split()).upper()
-                if normalized == 'BEGIN IMMEDIATE':
-                    immediate_begin_counts[actor_index] += 1
-                    # The first BEGIN IMMEDIATE resolves identity/source state;
-                    # rendezvous only at the second, fenced audit transaction.
-                    if immediate_begin_counts[actor_index] == 2:
+                # Gate by transaction context, not statement ordinal: only the
+                # BEGIN IMMEDIATE that opens the verified-domain receipt transaction
+                # (before any receipt is stamped) counts as the fence.
+                if normalized == 'BEGIN IMMEDIATE' and _in_verified_domain_receipt_fence():
+                    fence_hits[actor_index] += 1
+                    if fence_hits[actor_index] == 1:
                         begin_barrier.wait(timeout=8)
             return before_cursor_execute
 
-        listeners = [gate_final_immediate_begin(index) for index in range(2)]
+        listeners = [gate_verified_receipt_fence(index) for index in range(2)]
         for actor, listener in zip(actors, listeners):
             event.listen(actor.engine, 'before_cursor_execute', listener)
 
@@ -509,8 +535,8 @@ class VerifiedDomainFeedLineageTests(unittest.TestCase):
                 for actor, listener in zip(actors, listeners):
                     event.remove(actor.engine, 'before_cursor_execute', listener)
 
-        self.assertEqual(immediate_begin_counts, [2, 2],
-            'both actors must rendezvous immediately before the fenced audit transaction')
+        self.assertEqual(fence_hits, [1, 1],
+            'both actors must reach the verified-domain receipt fence exactly once and rendezvous there')
         self.assertEqual([('error' in result) for result in results], [False, False], results)
         self.assertTrue(all(url.startswith('https://acme.example/') for url in network))
         self.assertEqual(network.count(feed_url), 2)
