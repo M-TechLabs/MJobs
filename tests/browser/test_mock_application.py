@@ -106,6 +106,44 @@ class MockApplicationTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_read_only_form_analysis_rejects_oversized_unicode_identifier_without_echo(self):
+        from playwright.sync_api import sync_playwright
+
+        private_value = "PRIVATE_SYNTHETIC_FIELD_VALUE"
+        supported_identifier = "\U0001f9ed" * 500
+        oversized_identifier = "\U0001f9ed" * 501
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                page.set_content(
+                    '<!doctype html><html><body><form>'
+                    f'<input id="{supported_identifier}" value="{private_value}">' +
+                    '</form></body></html>'
+                )
+                boundary = analyze_form_page(page)
+                self.assertEqual(boundary["status"], "PASS")
+                self.assertEqual(boundary["fields"][0]["id"], supported_identifier)
+                self.assertNotIn(private_value, json.dumps(boundary))
+
+                page.set_content(
+                    '<!doctype html><html><body><form>'
+                    f'<input id="{oversized_identifier}" value="{private_value}">' +
+                    '</form></body></html>'
+                )
+                result = analyze_form_page(page)
+                self.assertEqual(result, {
+                    "status": "UNKNOWN", "reason": "INVALID_TEXT_METADATA", "fields": [],
+                })
+                serialized = json.dumps(result)
+                self.assertNotIn(oversized_identifier, serialized)
+                self.assertNotIn(private_value, serialized)
+                visible_text = page.locator("body").inner_text()
+                self.assertNotIn(oversized_identifier, visible_text)
+                self.assertNotIn(private_value, visible_text)
+            finally:
+                browser.close()
+
     def test_read_only_form_analysis_does_not_capture_rendered_sibling_answers(self):
         from playwright.sync_api import sync_playwright
 
