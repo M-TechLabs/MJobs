@@ -256,104 +256,223 @@
     }
   }
 
-  // Offline opt-in and cache are bound to one exact, nonempty MJobs profile
-  // identity and to one opt-in generation. Each opt-in gets a fresh random
-  // opt_in_id that is never reused, and its cache lives only under the storage
-  // key derived from that id. A cache whose opt-in is gone or replaced can
-  // therefore never become usable again, so removing it cannot erase a newer
-  // valid cache. Unbound, legacy and foreign records never match.
-  const OFFLINE_OPT_IN_KEY = 'offlineNameFillOptIn';
-  const OFFLINE_CACHE_KEY_PREFIX = 'offlineNameFillCache:';
-  // Storage keys written by earlier unreleased candidates; nothing writes them now.
-  const LEGACY_OFFLINE_KEYS = Object.freeze(['offlineOptIn', 'offlineFieldCache']);
-  const BOUND_OPT_IN_KEYS = ['profile_id', 'opt_in_id'];
-  const BOUND_CACHE_KEYS = ['profile_id', 'opt_in_id', 'cache'];
+  // Offline consent and the optional cached names live in one extension-origin
+  // IndexedDB store: a 'consent' record and at most one 'names' record. Every
+  // change is a short readwrite transaction that reads both records and applies
+  // one of the pure plans below, so each queued intent is compared with the
+  // consent generation, revision and profile it captured, inside that same
+  // transaction. Every committed change advances the consent revision; a names
+  // record is usable only while it is bound to the current generation and
+  // revision. Nothing here touches chrome.storage or a web page.
+  const CONSENT_SCHEMA = 'mjobs.offline-name-fill-consent';
+  const NAMES_SCHEMA = 'mjobs.offline-name-fill-names';
+  const CONSENT_KEYS = ['schema', 'version', 'revision', 'opted_in', 'profile_id', 'generation', 'updated_at_ms'];
+  const NAMES_KEYS = ['schema', 'version', 'profile_id', 'generation', 'revision', 'write_id', 'cache'];
+  // chrome.storage.local keys written by earlier unreleased candidates. They are
+  // never read as consent or values, only removed.
+  const LEGACY_OFFLINE_KEYS = Object.freeze(['offlineOptIn', 'offlineFieldCache', 'offlineNameFillOptIn']);
+  const LEGACY_OFFLINE_CACHE_KEY = /^offlineNameFillCache:[A-Za-z0-9-]{16,64}$/;
 
   function isProfileIdentity(value) {
     return typeof value === 'string' && value.length > 0 && value.length <= 200
       && value === value.trim() && !/[\u0000-\u001f\u007f]/.test(value);
   }
 
-  function isOptInId(value) {
+  function isRecordId(value) {
     return typeof value === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(value);
   }
 
-  function createOfflineOptIn(profileId, optInId) {
-    return isProfileIdentity(profileId) && isOptInId(optInId) ? { profile_id: profileId, opt_in_id: optInId } : null;
+  function isRevision(value) {
+    return Number.isSafeInteger(value) && value >= 0;
   }
 
-  // A validated copy of a stored opt-in record, or null for legacy/unbound data.
-  function offlineOptInRecord(record) {
+  function consentRecordIsValid(raw) {
     try {
-      if (!plainRecordWithKeys(record, BOUND_OPT_IN_KEYS) || !isProfileIdentity(record.profile_id)
-          || !isOptInId(record.opt_in_id)) return null;
-      return { profile_id: record.profile_id, opt_in_id: record.opt_in_id };
+      if (!plainRecordWithKeys(raw, CONSENT_KEYS) || raw.schema !== CONSENT_SCHEMA || raw.version !== 1
+          || !isRevision(raw.revision) || typeof raw.opted_in !== 'boolean'
+          || !Number.isFinite(raw.updated_at_ms)) return false;
+      return raw.opted_in
+        ? isProfileIdentity(raw.profile_id) && isRecordId(raw.generation)
+        : raw.profile_id === null && raw.generation === null;
     } catch {
-      return null;
+      return false;
     }
   }
 
-  function offlineCacheKey(optInId) {
-    return isOptInId(optInId) ? `${OFFLINE_CACHE_KEY_PREFIX}${optInId}` : '';
+  // Absent consent is off at revision 0. Malformed consent is never trusted:
+  // it is treated as off at revision 0 and replaced by the next committed change.
+  function offlineConsentView(state) {
+    const raw = state && state.consent;
+    if (raw !== undefined && raw !== null && consentRecordIsValid(raw)) {
+      return { valid: true, revision: raw.revision, opted_in: raw.opted_in, profile_id: raw.profile_id, generation: raw.generation };
+    }
+    return { valid: raw === undefined || raw === null, revision: 0, opted_in: false, profile_id: null, generation: null };
   }
 
-  function bindOfflineFieldCache(cache, optIn) {
-    const record = offlineOptInRecord(optIn);
-    if (!cache || !record) return null;
-    return { profile_id: record.profile_id, opt_in_id: record.opt_in_id, cache };
+  function namesRecordIsShaped(raw) {
+    try {
+      return plainRecordWithKeys(raw, NAMES_KEYS) && raw.schema === NAMES_SCHEMA && raw.version === 1
+        && isProfileIdentity(raw.profile_id) && isRecordId(raw.generation) && isRevision(raw.revision)
+        && isRecordId(raw.write_id);
+    } catch {
+      return false;
+    }
   }
 
-  // Storage keys that can never be used again: legacy keys, and every offline
-  // cache key not owned by the current opt-in. Pass a snapshot of all items
-  // read BEFORE the opt-in record: a cache is written only after its opt-in,
-  // so a cache in the snapshot whose opt-in is current is always kept.
-  function inertOfflineStorageKeys(items, optIn) {
+  function namesBoundToConsent(state) {
+    const names = state && state.names;
+    if (!namesRecordIsShaped(names)) return false;
+    const consent = offlineConsentView(state);
+    return consent.opted_in && names.profile_id === consent.profile_id
+      && names.generation === consent.generation && names.revision === consent.revision;
+  }
+
+  function consentRecord(revision, profileId, generation, nowMs) {
+    const optedIn = profileId !== null;
+    return {
+      schema: CONSENT_SCHEMA, version: 1, revision, opted_in: optedIn,
+      profile_id: optedIn ? profileId : null, generation: optedIn ? generation : null,
+      updated_at_ms: Number.isFinite(nowMs) ? nowMs : 0,
+    };
+  }
+
+  function hasNames(state) {
+    return !!state && state.names !== undefined && state.names !== null;
+  }
+
+  // Explicit opt-in. Bound to the consent revision the panel displayed; a new
+  // opt-in always gets a fresh generation and starts with no names.
+  function planOfflineOptIn(state, intent, fresh) {
+    if (!intent || !isProfileIdentity(intent.profileId)) return { outcome: 'NO_PROFILE' };
+    if (!fresh || !isRecordId(fresh.generation)) return { outcome: 'INVALID' };
+    const consent = offlineConsentView(state);
+    if (!isRevision(intent.observedRevision) || consent.revision !== intent.observedRevision) return { outcome: 'STALE' };
+    // A panel re-enabling after its own opt-out or Remove could not be
+    // confirmed asks for a genuinely new generation, so old names are dropped.
+    if (consent.opted_in && consent.profile_id === intent.profileId && intent.forceNewGeneration !== true) {
+      return { outcome: 'ALREADY_ON' };
+    }
+    return {
+      outcome: 'OPTED_IN',
+      consent: consentRecord(consent.revision + 1, intent.profileId, fresh.generation, fresh.nowMs),
+      names: null,
+    };
+  }
+
+  // Opt-out revokes only generations the panel displayed or itself created,
+  // captured when the user acted, together with their names. A retry can
+  // therefore never revoke a newer explicit opt-in made elsewhere.
+  function planOfflineOptOut(state, intent, fresh) {
+    const consent = offlineConsentView(state);
+    const nowMs = fresh && fresh.nowMs;
+    if (!consent.opted_in) {
+      const plan = { outcome: 'ALREADY_OFF' };
+      if (hasNames(state)) plan.names = null;
+      if (!consent.valid) plan.consent = consentRecord(consent.revision + 1, null, null, nowMs);
+      return plan;
+    }
+    const generations = intent && Array.isArray(intent.generations) ? intent.generations.filter(isRecordId) : [];
+    if (!generations.includes(consent.generation)) {
+      return { outcome: 'STALE_NEWER_CONSENT' };
+    }
+    return { outcome: 'OPTED_OUT', consent: consentRecord(consent.revision + 1, null, null, nowMs), names: null };
+  }
+
+  // Save reviewed names for the exact consent generation and revision the
+  // panel captured. Any opt-out, opt-in, Remove, cleanup or other save since
+  // then changed the revision, so this save stores nothing.
+  function planOfflineSave(state, intent, fresh) {
+    const consent = offlineConsentView(state);
+    if (!intent || !fresh || !isRecordId(fresh.writeId) || !intent.cache) return { outcome: 'INVALID' };
+    if (!consent.opted_in || consent.profile_id !== intent.profileId || consent.generation !== intent.generation
+        || consent.revision !== intent.revision) return { outcome: 'STALE' };
+    const revision = consent.revision + 1;
+    return {
+      outcome: 'SAVED',
+      consent: consentRecord(revision, consent.profile_id, consent.generation, fresh.nowMs),
+      names: {
+        schema: NAMES_SCHEMA, version: 1, profile_id: consent.profile_id, generation: consent.generation,
+        revision, write_id: fresh.writeId, cache: intent.cache,
+      },
+    };
+  }
+
+  // Explicit Remove keeps the opt-in, deletes its names and advances the
+  // revision. It never removes names saved after the revision it captured.
+  function planOfflineRemove(state, intent, fresh) {
+    const consent = offlineConsentView(state);
+    if (!consent.opted_in) return hasNames(state) ? { outcome: 'REMOVED', names: null } : { outcome: 'NOTHING_TO_REMOVE' };
+    if (!intent || intent.generation !== consent.generation || intent.revision !== consent.revision) return { outcome: 'STALE' };
+    return {
+      outcome: 'REMOVED',
+      consent: consentRecord(consent.revision + 1, consent.profile_id, consent.generation, fresh && fresh.nowMs),
+      names: null,
+    };
+  }
+
+  // Remove an expired or invalid names record. Names not bound to the current
+  // consent can never be used and are removed outright. Bound names are removed
+  // only if they are still exactly the record that was judged; a newer save has
+  // a newer revision and write id and is kept.
+  function planOfflineCleanup(state, intent, fresh) {
+    if (!hasNames(state)) return { outcome: 'NOTHING_TO_REMOVE' };
+    if (!namesBoundToConsent(state)) return { outcome: 'CLEANED', names: null };
+    const consent = offlineConsentView(state);
+    if (!intent || intent.generation !== consent.generation || intent.revision !== consent.revision
+        || intent.writeId !== state.names.write_id) return { outcome: 'STALE' };
+    return {
+      outcome: 'CLEANED',
+      consent: consentRecord(consent.revision + 1, consent.profile_id, consent.generation, fresh && fresh.nowMs),
+      names: null,
+    };
+  }
+
+  // Resolve usable offline values for the active profile from one snapshot.
+  // binding identifies the exact names record so later rechecks and cleanup
+  // are bound to it.
+  function resolveOfflineNames(state, activeProfileId, nowMs, taxonomy) {
+    const names = state && state.names;
+    const binding = namesRecordIsShaped(names)
+      ? { profile_id: names.profile_id, generation: names.generation, revision: names.revision, write_id: names.write_id }
+      : null;
+    const result = (status, reason, values = {}) => ({ status, reason, values, binding });
+    if (!offlinePolicy(taxonomy)) return result('UNAVAILABLE', 'CONTRACT_UNAVAILABLE');
+    if (!isProfileIdentity(activeProfileId)) return result('UNAVAILABLE', 'NO_PROFILE');
+    const consent = offlineConsentView(state);
+    if (!consent.opted_in || consent.profile_id !== activeProfileId) return result('UNAVAILABLE', 'NOT_OPTED_IN');
+    if (!hasNames(state)) return result('UNAVAILABLE', 'ABSENT');
+    if (!binding) return result('REVIEW_REQUIRED', 'UNSAFE_CACHE');
+    if (names.profile_id !== activeProfileId) return result('REVIEW_REQUIRED', 'PROFILE_MISMATCH');
+    if (!namesBoundToConsent(state)) return result('REVIEW_REQUIRED', 'UNSAFE_CACHE');
+    const resolved = resolveOfflineFieldCache(names.cache, true, nowMs, taxonomy);
+    return { ...resolved, binding };
+  }
+
+  // Exact legacy chrome.storage.local keys to remove. Settings such as the
+  // backend origin and selected profile, and unrelated keys, are never listed.
+  function legacyOfflineStorageKeys(items) {
     if (!items || typeof items !== 'object') return [];
-    const record = offlineOptInRecord(optIn);
-    const keep = record ? offlineCacheKey(record.opt_in_id) : '';
-    return Object.keys(items).filter(key => LEGACY_OFFLINE_KEYS.includes(key)
-      || (key.startsWith(OFFLINE_CACHE_KEY_PREFIX) && key !== keep));
-  }
-
-  // Resolve the stored cache for the active profile identity. Only an opt-in
-  // bound to exactly that identity, and a cache bound to that same profile and
-  // opt-in generation, can be used.
-  function resolveBoundOfflineFieldCache(stored, optIn, activeProfileId, nowMs, taxonomy) {
-    if (!offlinePolicy(taxonomy)) return offlineResult('UNAVAILABLE', 'CONTRACT_UNAVAILABLE');
-    if (!isProfileIdentity(activeProfileId)) return offlineResult('UNAVAILABLE', 'NO_PROFILE');
-    const record = offlineOptInRecord(optIn);
-    if (!record || record.profile_id !== activeProfileId) return offlineResult('UNAVAILABLE', 'NOT_OPTED_IN');
-    if (stored === undefined || stored === null) return offlineResult('UNAVAILABLE', 'ABSENT');
-    try {
-      if (!plainRecordWithKeys(stored, BOUND_CACHE_KEYS) || !isProfileIdentity(stored.profile_id)
-          || !isOptInId(stored.opt_in_id)) {
-        return offlineResult('REVIEW_REQUIRED', 'UNSAFE_CACHE');
-      }
-      if (stored.profile_id !== activeProfileId) return offlineResult('REVIEW_REQUIRED', 'PROFILE_MISMATCH');
-      if (stored.opt_in_id !== record.opt_in_id) return offlineResult('REVIEW_REQUIRED', 'UNSAFE_CACHE');
-      return resolveOfflineFieldCache(stored.cache, true, nowMs, taxonomy);
-    } catch {
-      return offlineResult('REVIEW_REQUIRED', 'UNSAFE_CACHE');
-    }
+    return Object.keys(items).filter(key => LEGACY_OFFLINE_KEYS.includes(key) || LEGACY_OFFLINE_CACHE_KEY.test(key));
   }
 
   const api = {
     LEGACY_OFFLINE_KEYS,
-    OFFLINE_OPT_IN_KEY,
-    bindOfflineFieldCache,
     cleanPageUrl,
     createManualCapturePayload,
     createOfflineFieldCache,
-    createOfflineOptIn,
-    inertOfflineStorageKeys,
-    isProfileIdentity,
-    offlineCacheKey,
-    offlineOptInRecord,
-    resolveBoundOfflineFieldCache,
     createSafeAutofillValues,
+    isProfileIdentity,
+    legacyOfflineStorageKeys,
+    offlineConsentView,
     offlineEligibleTokens,
+    planOfflineCleanup,
+    planOfflineOptIn,
+    planOfflineOptOut,
+    planOfflineRemove,
+    planOfflineSave,
     resolveCanonicalJob,
     resolveOfflineFieldCache,
+    resolveOfflineNames,
     validateBackendOrigin,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
