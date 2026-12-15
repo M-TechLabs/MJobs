@@ -231,13 +231,12 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             compatible_control_shape = True
         else:
             compatible_control_shape = False
-        salary_shape_incompatible = (
+        control_shape_incompatible = (
             not compatible_control_shape
             or ("type" in question and question["type"] != "text")
             or ("options" in question and bool(question["options"]))
         )
-        if (legal_path == "preferences.salary_expectations"
-                and salary_shape_incompatible):
+        if legal_path is not None and control_shape_incompatible:
             return _unknown(profile, route, questionnaire, document_kinds,
                             "UNMAPPED_REQUIRED_QUESTION")
         mapped_question_answer_ids = set() if mapping is None else {

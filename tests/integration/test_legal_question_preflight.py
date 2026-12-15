@@ -144,6 +144,92 @@ class LegalQuestionPreflightTests(unittest.TestCase):
         self.assertEqual(result["result"], "PASS")
         self.assertNotIn(profile["preferences"]["salary_expectations"], str(result))
 
+    def test_work_authorization_rejects_incompatible_explicit_field_shapes(self):
+        authorization = "SYNTHETIC_AUTHORIZATION_VALUE_DO_NOT_ECHO"
+        profile = self.profile(work_authorization=authorization)
+        cases = (
+            ("Are you authorized to work in the United States?",
+             {"tag": "input", "input_type": "file"}),
+            ("Are you permitted to work in the country of employment?",
+             {"tag": "input", "input_type": "checkbox"}),
+            ("Are you legally authorized for employment in the United States?",
+             {"tag": "select", "input_type": "select-one", "options": ["Yes", "No"]}),
+            ("Do you have legal permission to work in the United States?",
+             {"type": "file"}),
+            ("Are you authorized to work in the United States?",
+             {"tag": "input", "input_type": "textarea"}),
+            ("Are you authorized to work in the United States?",
+             {"tag": "textarea", "input_type": "checkbox"}),
+        )
+        for index, (label, shape) in enumerate(cases):
+            item = question(label, "preferences.work_authorization",
+                            f"authorization-shape-{index}")
+            item.update(shape)
+            with self.subTest(label=label, shape=shape):
+                result = self.evaluate(profile, item)
+                self.assertEqual(result["result"], "UNKNOWN")
+                self.assertEqual(result["reason"], "UNMAPPED_REQUIRED_QUESTION")
+                self.assertEqual(result["mappings"], [])
+                self.assertNotIn(authorization, str(result))
+
+    def test_work_authorization_accepts_matching_typed_and_untyped_controls(self):
+        authorization = "SYNTHETIC_AUTHORIZATION_VALUE_DO_NOT_ECHO"
+        profile = self.profile(work_authorization=authorization)
+        cases = (
+            {"tag": "input", "input_type": "text"},
+            {"tag": "textarea", "input_type": None},
+            {"tag": "textarea"},
+            {},
+        )
+        for index, shape in enumerate(cases):
+            item = question("Are you permitted to work in the country of employment?",
+                            "preferences.work_authorization",
+                            f"authorization-normal-{index}")
+            item.update(shape)
+            with self.subTest(shape=shape):
+                result = self.evaluate(profile, item)
+                self.assertEqual(result["result"], "PASS")
+                self.assertEqual(result["mappings"][0]["profile_paths"],
+                                 ["preferences.work_authorization"])
+                self.assertNotIn(authorization, str(result))
+
+    def test_sponsorship_rejects_incompatible_field_shapes_and_accepts_typed_controls(self):
+        profile = self.profile(sponsorship_needs="NOT_REQUIRED")
+        for tag, input_type, options in (("input", "file", []),
+                                         ("input", "checkbox", []),
+                                         ("select", "select-one", ["Yes", "No"])):
+            item = question("Will you require sponsorship?",
+                            "preferences.sponsorship_needs", "sponsorship-shape")
+            item.update(tag=tag, input_type=input_type, options=options)
+            with self.subTest(tag=tag, input_type=input_type):
+                result = self.evaluate(profile, item)
+                self.assertEqual(result["result"], "UNKNOWN")
+                self.assertEqual(result["reason"], "UNMAPPED_REQUIRED_QUESTION")
+                self.assertEqual(result["mappings"], [])
+                self.assertNotIn("NOT_REQUIRED", str(result))
+        for index, shape in enumerate(({"tag": "input", "input_type": "text"},
+                                       {"tag": "textarea", "input_type": None},
+                                       {})):
+            item = question("Will you require sponsorship?",
+                            "preferences.sponsorship_needs",
+                            f"sponsorship-normal-{index}")
+            item.update(shape)
+            with self.subTest(shape=shape):
+                result = self.evaluate(profile, item)
+                self.assertEqual(result["result"], "PASS")
+                self.assertEqual(result["mappings"][0]["profile_paths"],
+                                 ["preferences.sponsorship_needs"])
+                self.assertNotIn("NOT_REQUIRED", str(result))
+
+    def test_non_legal_question_shape_metadata_is_not_broadened(self):
+        result = self.evaluate(PROFILE, {
+            "id": "country-select", "label": "Country of residence", "required": True,
+            "requirements": {"answer_ids": ["country"]},
+            "tag": "select", "input_type": "select-one",
+            "options": ["Synthetic A", "Synthetic B"],
+        })
+        self.assertEqual(result["result"], "PASS")
+
     def test_salary_expectations_mapping_fails_closed_for_unsupported_or_unusable_values(self):
         prompt = "What are your salary expectations?"
         cases = (
