@@ -2,11 +2,11 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 275,
-    "partial": 57,
+    "pass": 276,
+    "partial": 56,
     "not_run": 34,
     "total": 366,
-    "accepted_percent": 75.1,
+    "accepted_percent": 75.4,
     "as_of": "2026-12-14T12:29:56Z"
   },
   "reference": {
@@ -17,6 +17,6 @@
     "accepted_percent": 54.2,
     "as_of": "2026-12-14T15:27:57Z"
   },
-  "milestone": "20261214-guarded-synthetic-confirmation",
+  "milestone": "20261215-mj-req-205-intention-api-acceptance",
   "release_readiness": "UNKNOWN"
 }

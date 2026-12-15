@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-15T05:02:41Z",
+  "requirement_id": "MJ-REQ-205",
+  "issue": 206,
+  "result": "PASS",
+  "tested": {
+    "revision": "066e8a953d769ae42a52e23b01d9e3e4d4717bee",
+    "protected_revision": "066e8a953d769ae42a52e23b01d9e3e4d4717bee",
+    "tree": "23d6f3f39cfaca83811595ca14f063e322db5492",
+    "started_utc": "2026-12-15T05:02:20.4428549Z",
+    "finished_utc": "2026-12-15T05:02:41.9770546Z",
+    "command": "python -B <pinned-spawn-safe-guard> -p no:cacheprovider -q -ra --tb=short -o faulthandler_timeout=65 --junitxml=<private-junit> tests/integration/test_acceptance_205_b40d54.py tests/integration/test_application_answer_resume_api.py tests/integration/test_company_catalog_api.py",
+    "selectors": [
+      "tests/integration/test_acceptance_205_b40d54.py",
+      "tests/integration/test_application_answer_resume_api.py",
+      "tests/integration/test_company_catalog_api.py"
+    ],
+    "exit_code": 0,
+    "tests": 15,
+    "subtests": 6,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "case_counts": {
+      "tests/integration/test_acceptance_205_b40d54.py": 3,
+      "tests/integration/test_application_answer_resume_api.py": 10,
+      "tests/integration/test_company_catalog_api.py": 2
+    },
+    "egress_attempts": 0,
+    "junit_sha256": "08D27E2C9EA4663316D631C0D8D46AA61069C97A91DEFBB655E7E7F4EF466D47",
+    "stdout_sha256": "A3691D19962DD41F89662261BAEB255F4F1E8195B6EA541F679AF03748F09D27",
+    "stderr_sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+  },
+  "guarded_invocation": {
+    "wrapper_sha256": "507858C96CD91B17AE9C6F5984C3DB4F76AC281DB043386503E95ACC8BEAE402",
+    "guard_sha256": "BDA15CA52072E28CEB55F459DBFE3DF98FE7F4AB151E71663E6BA3F608A91B17",
+    "interpreter_sha256": "0B471133E110CFB53A061CAD528CE8E517D7B9AC41A0A396C39AD795A487FC14",
+    "preflight": {
+      "cpu_samples": 10,
+      "cpu_mean_percent": 20.733830664354056,
+      "free_memory_gib": 29.704612731933594,
+      "scoped_competitors": 0,
+      "owned_fixtures_before": 0
+    },
+    "cleanup": {
+      "scoped_processes_after": 0,
+      "owned_fixtures_after": 0,
+      "fixture_inventory_ok": true,
+      "checkout_clean": true,
+      "guard_attempts": 0
+    }
+  },
+  "intents": [
+    {
+      "intent": "List and inspect jobs, save a job, prepare an application and read its generated documents.",
+      "routes": [
+        "GET /jobs",
+        "GET /jobs/{job_id}",
+        "PUT /profiles/{profile_id}/jobs/{job_id}/tracking/disposition",
+        "POST /applications",
+        "GET /applications",
+        "GET /profiles/{profile_id}/applications/{application_id}",
+        "GET /profiles/{profile_id}/applications/{application_id}/documents",
+        "GET /profiles/{profile_id}/documents/{document_id}/{format}"
+      ],
+      "witness": "test_acceptance_205_b40d54.py::test_job_save_prepare_application_list_and_retry_survive_reopen",
+      "failure_witness": "Other-profile reads are empty or 404; a repeated retry conflicts; retry admission leaves submit=false and does not open a browser; saved state, application and documents read back after SQLite reopen."
+    },
+    {
+      "intent": "List companies including identities without sources, with bounded search and pagination.",
+      "routes": [
+        "GET /companies",
+        "GET /company-sources/view",
+        "GET /company-sources"
+      ],
+      "witness": "test_company_catalog_api.py::test_catalog_lists_companies_without_sources_and_reports_source_counts; test_company_catalog_api.py::test_catalog_search_and_pagination_have_stable_bounds",
+      "failure_witness": "The catalog includes companies without sources, preserves stable pagination/search, and rejects a limit above 500."
+    },
+    {
+      "intent": "Discover and explicitly rediscover a company while preserving durable identity and operation status.",
+      "routes": [
+        "POST /companies/discovery",
+        "GET /company-sources/view",
+        "GET /company-sources",
+        "GET /operations/{operation_id}"
+      ],
+      "witness": "test_acceptance_205_b40d54.py::test_company_discovery_and_explicit_rediscovery_preserve_company_reads",
+      "failure_witness": "Rediscovery retains the same company/source and job identities while producing a distinct completed operation; the persisted source and operation read back after reopen."
+    },
+    {
+      "intent": "Resume application work only for a reviewed answer and read the fenced durable receipt.",
+      "routes": [
+        "POST /profiles/{profile_id}/applications/{application_id}/answer-review-resumes",
+        "GET /answer-review-resumes/{request_id}",
+        "GET /answer-review-resumes/questions/{question_id}"
+      ],
+      "witness": "test_application_answer_resume_api.py::test_scoped_review_admission_and_completed_exact_readback; test_completed_resume_replays_immutable_result_after_profile_changes; test_openapi_documents_pending_and_completed_resume_read_statuses",
+      "failure_witness": "Stale, unknown, cross-scope or unapproved inputs never admit; missing fenced results and stale worker preflight fail closed; completed replay is immutable. OpenAPI distinguishes pending 202 from completed 200 (the PR #1574 receipt slice)."
+    },
+    {
+      "intent": "Admit a personal source run without executing collection inline and read operation progress.",
+      "routes": [
+        "GET /sources",
+        "POST /sources/{source_id}/collect",
+        "GET /operations/{operation_id}"
+      ],
+      "witness": "test_acceptance_205_b40d54.py::test_personal_source_run_is_a_durable_intent_without_external_execution",
+      "failure_witness": "A patched collector raises if called inline; duplicate request identity reuses the operation; fixture-only discovery is refused in PERSONAL mode; source and queued operation persist after reopen."
+    },
+    {
+      "intent": "Retry only a safely retryable failed operation and observe its durable progress.",
+      "routes": [
+        "POST /operations/{operation_id}/retry",
+        "GET /operations/{operation_id}"
+      ],
+      "witness": "test_acceptance_205_b40d54.py::test_job_save_prepare_application_list_and_retry_survive_reopen",
+      "failure_witness": "Retry is admitted once for an injected pre-execution failure, a second retry returns conflict, and no application attempt or browser execution occurs."
+    }
+  ],
+  "independent_review": {
+    "decision": "GO",
+    "review_dispatch": "ctx_04a04b7c5eb4",
+    "reviewer": "nonauthor",
+    "reviewed_source_revision": "066e8a953d769ae42a52e23b01d9e3e4d4717bee",
+    "reviewed_source_tree": "23d6f3f39cfaca83811595ca14f063e322db5492",
+    "scope": "Exact-source review concluded the complete MJ-REQ-205 intention-API criterion supports canonical PASS following protected evidence-only merge."
+  },
+  "scope_and_limitations": "Local mounted REST API, synthetic data, TestClient, SQLite and loopback fixtures only. No real provider, browser, Docker service launch, user data, or application submission. Live provider behavior and whole-product release remain outside this criterion; overall product status remains PARTIAL.",
+  "historical_evidence": [
+    "docs/evidence/2026-11-09-mjreq205-acceptance-b40d54.json",
+    "docs/evidence/2026-09-30-user-testing.md"
+  ]
+}

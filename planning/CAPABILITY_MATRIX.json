@@ -2762,11 +2762,13 @@
     },
     {
       "requirement_id": "MJ-REQ-205",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-09-30-user-testing.md"
+        "docs/evidence/2026-09-30-user-testing.md",
+        "docs/evidence/2026-11-09-mjreq205-acceptance-b40d54.json",
+        "docs/evidence/2026-12-15-mj-req-205-intention-api.json"
       ],
-      "note": "Scoped local user-testing behavior verified; broader source/UI/document/product clauses remain open",
+      "note": "The complete intention-API criterion passed on protected 066e8a95: 15 tests and 6 subtests cover durable jobs, applications, companies, answer-resume receipts, sources and operations, with zero failures, skips or egress; independent nonauthor exact-source review GO. Live providers, browser, hosted gates and whole-product release remain outside this criterion.",
       "priority": "P5",
       "area": "web_api_analytics",
       "category": "major-feature"
