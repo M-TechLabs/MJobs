@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZipFile
 import xml.etree.ElementTree as ET
 
+from services.career_profile.ocr import ResumeProcessCleanupUnproved, reap_owned_process
+
 
 MAX_INPUT_BYTES = 10 * 1024 * 1024
 MAX_TEXT_CHARS = 300_000
@@ -66,6 +68,21 @@ class _CancellationFence:
         return self.stopped
 
 
+def _close_owned_stream(stream):
+    """Close a pipe from the thread that owns it; errors cannot change the outcome."""
+    try:
+        stream.close()
+    except (OSError, ValueError):
+        pass
+
+
+def _helpers_finished(*threads):
+    """Bounded join of owned pipe helpers; a helper still blocked is not finished."""
+    for thread in threads:
+        thread.join(timeout=1)
+    return not any(thread.is_alive() for thread in threads)
+
+
 def _run_parser_process(command, data, cancelled=None, timeout=NATIVE_PARSER_TIMEOUT,
                         env=None, output_limit=MAX_PARSER_OUTPUT_BYTES):
     """Run a parser child with a wall deadline, cancellation, and bounded output."""
@@ -79,31 +96,40 @@ def _run_parser_process(command, data, cancelled=None, timeout=NATIVE_PARSER_TIM
     output_exceeded = threading.Event()
 
     def read_output():
-        while True:
-            chunk = process.stdout.read(min(64 * 1024, output_limit + 1 - len(output)))
-            if not chunk:
-                return
-            output.extend(chunk)
-            if len(output) > output_limit:
-                output_exceeded.set()
-                if process.poll() is None:
-                    try:
-                        process.kill()
-                    except ProcessLookupError:
-                        pass
-                return
+        # The reader owns stdout. It closes the stream only after its own
+        # blocking read has returned, so the main thread never closes a pipe
+        # that a held lock could keep blocked.
+        try:
+            while True:
+                chunk = process.stdout.read(min(64 * 1024, output_limit + 1 - len(output)))
+                if not chunk:
+                    return
+                output.extend(chunk)
+                if len(output) > output_limit:
+                    output_exceeded.set()
+                    if process.poll() is None:
+                        try:
+                            process.kill()
+                        except ProcessLookupError:
+                            pass
+                    return
+        finally:
+            _close_owned_stream(process.stdout)
 
     def write_input():
+        # The writer owns stdin and closes it on every exit path.
         try:
             process.stdin.write(data)
-            process.stdin.close()
         except (BrokenPipeError, OSError, ValueError):
             pass
+        finally:
+            _close_owned_stream(process.stdin)
 
     output_reader = threading.Thread(target=read_output, daemon=True)
     input_writer = threading.Thread(target=write_input, daemon=True)
     output_reader.start()
     input_writer.start()
+    pending = None
     try:
         while process.poll() is None:
             if cancelled is not None and cancelled.is_set():
@@ -115,28 +141,26 @@ def _run_parser_process(command, data, cancelled=None, timeout=NATIVE_PARSER_TIM
                 raise subprocess.TimeoutExpired(command, timeout)
             time.sleep(min(0.01, remaining))
         process.wait()
-        output_reader.join(timeout=1)
-        input_writer.join(timeout=1)
+        if not _helpers_finished(output_reader, input_writer):
+            raise ResumeProcessCleanupUnproved()
         if output_exceeded.is_set() or len(output) > output_limit:
             raise ValueError('Resume parser exceeded its output limit')
         if cancelled is not None and cancelled.is_set():
             raise ResumeExtractionCancelled()
         return subprocess.CompletedProcess(command, process.returncode, bytes(output))
+    except BaseException as error:
+        pending = error
+        raise
     finally:
         # Persisted worker cancellation/deadline fences can raise their own
-        # exceptions from is_set(). Every exit must reap this owned child before
-        # closing pipes; closing a pipe with a reader blocked can otherwise wait
-        # for the full parser lifetime and leak work after cancellation.
-        if process.poll() is None:
-            try:
-                process.kill()
-            except ProcessLookupError:
-                pass
-        process.wait()
-        output_reader.join(timeout=1)
-        input_writer.join(timeout=1)
-        process.stdout.close()
-        process.stdin.close()
+        # exceptions from is_set(). Every exit reaps this owned child first. An
+        # unproven reap or a helper still blocked on a held pipe is refused,
+        # chained to any in-flight cancellation, and never reported as clean.
+        # Stream handles stay owned by their helper threads, which close them.
+        reap_owned_process(process, pending)
+        if not isinstance(pending, ResumeProcessCleanupUnproved) and not _helpers_finished(
+                output_reader, input_writer):
+            raise ResumeProcessCleanupUnproved() from pending
 
 
 _EMAIL = re.compile(r"(?i)(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?![\w.-])")
@@ -294,6 +318,10 @@ def _native_pdf(data: bytes, cancelled=None) -> tuple[str, list[str], bool, bool
                 recognized, ocr_warnings = ocr_pdf_pages(data, scanned, cancelled)
         except OCRCancelled:
             raise ResumeExtractionCancelled() from None
+        except ResumeProcessCleanupUnproved:
+            # An unreaped OCR child must stop the whole extraction, never fall
+            # back to native text as if the child were gone.
+            raise
         except Exception:
             # OCR is optional enrichment. A helper failure must never erase
             # native text already recovered from the same document.
@@ -501,6 +529,7 @@ def extract_resume_text(data: bytes, format: str, cancellation_event=None) -> di
     kind = str(format).lower().lstrip(".")
     control = _CancellationFence(cancellation_event) if cancellation_event is not None else None
     needs_ocr = used_ocr = False
+    refused = False
     try:
         if kind == "txt":
             text = bytes(data).decode("utf-8")
@@ -517,10 +546,15 @@ def extract_resume_text(data: bytes, format: str, cancellation_event=None) -> di
         return {"status": "UNREADABLE", "warnings": ["Resume text encoding could not be read"], "text": "", "used_ocr": False}
     except ValueError:
         raise
+    except ResumeProcessCleanupUnproved:
+        # The fixed refusal must surface even during cancellation; the stop
+        # is still forbidding any result, but it must not replace this cause.
+        refused = True
+        raise
     finally:
         # Cleanup errors can replace the local cancellation exception and enter
         # a parser/OCR fallback. An observed stop still forbids a result.
-        if control is not None and control.stopped:
+        if control is not None and control.stopped and not refused:
             if control.failure is not None:
                 raise control.failure from None
             raise ResumeExtractionCancelled() from None

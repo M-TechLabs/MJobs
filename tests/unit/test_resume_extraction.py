@@ -11,7 +11,137 @@ from services.career_profile import extraction
 from services.career_profile.extraction import extract_resume
 
 
+class _UnreapableParser:
+    """A parser child that never exits and whose bounded reap cannot complete."""
+
+    def __init__(self):
+        self.stdin = io.BytesIO()
+        self.stdout = io.BytesIO()
+        self.killed = False
+        self.wait_timeouts = []
+
+    def poll(self):
+        return None
+
+    def kill(self):
+        self.killed = True
+
+    def wait(self, timeout=None):
+        self.wait_timeouts.append(timeout)
+        raise subprocess.TimeoutExpired('parser', timeout)
+
+
+class _ScriptedParser:
+    """A scripted parser child; no real process is ever launched."""
+
+    def __init__(self, stdout, exited=True):
+        self.stdin = io.BytesIO()
+        self.stdout = stdout
+        self.exited = exited
+        self.returncode = 0
+
+    def poll(self):
+        return 0 if self.exited else None
+
+    def kill(self):
+        self.exited = True
+
+    def wait(self, timeout=None):
+        return 0
+
+
+class _BlockingStdout:
+    """A pipe whose reader stays blocked until the test releases it."""
+
+    def __init__(self):
+        self.release = threading.Event()
+        self.closed_by = []
+
+    def read(self, size=-1):
+        self.release.wait(10)
+        return b''
+
+    def close(self):
+        self.closed_by.append(threading.current_thread())
+
+
+class _CancelAfterStart:
+    def __init__(self):
+        self.calls = 0
+
+    def is_set(self):
+        self.calls += 1
+        return self.calls > 1
+
+
 class ResumeExtractionTests(unittest.TestCase):
+    def test_cancellation_with_unproven_reap_surfaces_refusal_chained_to_cancel(self):
+        child = _UnreapableParser()
+        with patch.object(extraction.subprocess, 'Popen', return_value=child):
+            with self.assertRaises(extraction.ResumeProcessCleanupUnproved) as caught:
+                extraction._run_parser_process(['parser'], b'', _CancelAfterStart(), timeout=5)
+        self.assertIsInstance(caught.exception.__cause__, extraction.ResumeExtractionCancelled)
+        self.assertTrue(child.killed)
+
+    def test_refusal_is_not_replaced_by_the_cancellation_fence(self):
+        def refuse(data, cancelled=None):
+            # The stop arrives during parsing, after the entry check passed.
+            cancelled.is_set()
+            raise extraction.ResumeProcessCleanupUnproved()
+
+        with patch.object(extraction, '_native_pdf', side_effect=refuse):
+            with self.assertRaises(extraction.ResumeProcessCleanupUnproved):
+                extraction.extract_resume_text(b'%PDF- synthetic', 'pdf',
+                                               cancellation_event=_CancelAfterStart())
+
+    def test_blocked_stdout_helper_is_refused_and_never_closed_by_the_caller(self):
+        stdout = _BlockingStdout()
+        child = _ScriptedParser(stdout, exited=True)
+        try:
+            with patch.object(extraction.subprocess, 'Popen', return_value=child):
+                with self.assertRaises(extraction.ResumeProcessCleanupUnproved):
+                    extraction._run_parser_process(['parser'], b'', None, timeout=1)
+            self.assertEqual(stdout.closed_by, [])
+        finally:
+            stdout.release.set()
+        deadline = time.monotonic() + 2
+        while not stdout.closed_by and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(stdout.closed_by), 1)
+        self.assertIsNot(stdout.closed_by[0], threading.current_thread())
+
+    def test_completed_helpers_close_their_own_streams_and_return_output(self):
+        stdout = io.BytesIO(b'{}')
+        child = _ScriptedParser(stdout, exited=True)
+        with patch.object(extraction.subprocess, 'Popen', return_value=child):
+            result = extraction._run_parser_process(['parser'], b'', None, timeout=5)
+        self.assertEqual(result.stdout, b'{}')
+        self.assertTrue(stdout.closed)
+        self.assertTrue(child.stdin.closed)
+
+    def test_unreapable_parser_child_is_refused_not_reported_as_timeout(self):
+        from services.career_profile.ocr import PROCESS_CLEANUP_TIMEOUT
+        child = _UnreapableParser()
+        with patch.object(extraction.subprocess, 'Popen', return_value=child):
+            with self.assertRaises(extraction.ResumeProcessCleanupUnproved):
+                extraction._run_parser_process(['parser'], b'', None, timeout=0.01)
+        self.assertTrue(child.killed)
+        self.assertEqual(child.wait_timeouts, [PROCESS_CLEANUP_TIMEOUT])
+
+    def test_unreaped_child_maps_to_fixed_durable_refusal(self):
+        from services.career_profile import durable_extraction
+        digest = 'a' * 64
+        operation = {'kind': durable_extraction.OPERATION_KIND, 'entity_id': 'resume-1', 'params': {
+            'profile_id': 'profile-1', 'resume_id': 'resume-1', 'resume_sha256': digest,
+            'request_id': 'intent-' + 'b' * 16, 'extractor_version': durable_extraction.EXTRACTOR_VERSION}}
+        record = {'id': 'resume-1', 'sha256': digest, 'format': 'pdf'}
+        with patch.object(durable_extraction, 'read_resume', return_value=(record, b'%PDF-')), \
+             patch.object(durable_extraction, 'extract_resume',
+                          side_effect=extraction.ResumeProcessCleanupUnproved()):
+            with self.assertRaises(durable_extraction.DurableExtractionError) as caught:
+                durable_extraction.extract_for_operation(None, None, operation, lambda: None)
+        self.assertEqual(caught.exception.code, 'RESUME_EXTRACTION_CLEANUP_UNPROVED')
+
     def test_parser_child_is_killed_promptly_when_cancellation_is_requested(self):
         self.assertTrue(hasattr(extraction, '_run_parser_process'), 'parser process runner must expose cancellation')
         cancelled = threading.Event()
