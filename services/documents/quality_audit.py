@@ -254,3 +254,278 @@ def audit_saved_resume(document: object, preview_text: object, *, validation_sta
         "missing_terms": missing,
         "term_count": len(terms),
     }
+
+
+# --- Saved bounded-regeneration record readback (MJ-REF-041) -----------------
+#
+# Preparation stores the JD audit and its single permitted feedback pass in the
+# resume's generation context and in the DOCUMENTS_VALIDATED receipt written in
+# the same transaction. Readback re-checks that record against the immutable
+# document row, the approved facts of its profile snapshot and that receipt, and
+# projects only target terms and counts. Fact identifiers and fact text are not
+# echoed. Any inconsistency withholds the whole projection.
+
+REGENERATION_METHOD = "BOUNDED_REGENERATION_RECORD_V1"
+REGENERATION_INTERPRETATION = "EXACT_TERM_PRESENCE_NOT_QUALIFICATION"
+MAX_REGENERATIONS = 1
+MAX_RECORD_TERMS = 1000
+MAX_RECORD_FACTS = 1000
+MAX_RECORD_TERM_CHARS = 100
+_ARTIFACT_FORMATS = frozenset({"docx", "pdf", "txt"})
+_REGENERATION_RECORD_KEYS = frozenset({
+    "schema_version", "job_id", "job_fingerprint", "profile_version", "interpretation",
+    "max_regenerations", "regeneration_count", "added_fact_ids", "factual_validation",
+    "before", "after", "application_id", "document_id", "document_version",
+    "artifact_sha256",
+})
+_PASS_KEYS = frozenset({
+    "keyword_mentions", "supported_gaps", "source_supported_unmentioned",
+    "unsupported_gaps", "fact_ids",
+})
+_TERM_FACT_KEYS = frozenset({"term", "fact_ids"})
+
+
+class _RecordInvalid(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _regeneration_unavailable(reason: str, *, validated: bool) -> dict:
+    return {
+        "schema_version": 1,
+        "method": REGENERATION_METHOD,
+        "status": "UNAVAILABLE",
+        "reason": reason,
+        "factual_validation": "VALIDATED_SAVED_SOURCES" if validated else "NOT_VALIDATED",
+        "source": None,
+        "max_regenerations": None,
+        "regeneration_count": None,
+        "added_fact_count": None,
+        "before": None,
+        "after": None,
+    }
+
+
+def _record_term(value: object) -> bool:
+    return (type(value) is str and 0 < len(value) <= MAX_RECORD_TERM_CHARS
+            and _safe_unicode(value) and _normal_whitespace(value) == value)
+
+
+def _fact_id_list(value: object, *, allow_empty: bool) -> list[str]:
+    if (type(value) is not list or len(value) > MAX_RECORD_FACTS
+            or (not allow_empty and not value)
+            or not all(_identifier(item) for item in value)
+            or len(set(value)) != len(value)):
+        raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    return list(value)
+
+
+def _term_fact_rows(value: object) -> list[tuple[str, list[str]]]:
+    if type(value) is not list or len(value) > MAX_RECORD_TERMS:
+        raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    rows = []
+    for row in value:
+        if type(row) is not dict or set(row) != _TERM_FACT_KEYS or not _record_term(row["term"]):
+            raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+        rows.append((row["term"], _fact_id_list(row["fact_ids"], allow_empty=False)))
+    return rows
+
+
+def _project_pass(value: object, approved: frozenset) -> tuple[dict, list[str], set[str], set[str]]:
+    """Validate one stored audit pass and return its value-free projection."""
+    if type(value) is not dict or set(value) != _PASS_KEYS:
+        raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    fact_ids = _fact_id_list(value["fact_ids"], allow_empty=True)
+    selected = set(fact_ids)
+    mentions = _term_fact_rows(value["keyword_mentions"])
+    gaps = _term_fact_rows(value["supported_gaps"])
+    unmentioned = _term_fact_rows(value["source_supported_unmentioned"])
+    unsupported = value["unsupported_gaps"]
+    if (type(unsupported) is not list or len(unsupported) > MAX_RECORD_TERMS
+            or not all(_record_term(term) for term in unsupported)):
+        raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    referenced = set(fact_ids)
+    for _, ids in (*mentions, *gaps, *unmentioned):
+        referenced.update(ids)
+    if not referenced.issubset(approved):
+        raise _RecordInvalid("FACT_PROVENANCE_INVALID")
+    # Mentions and unmentioned support cite selected facts; supported gaps cite
+    # only approved facts the pass did not select.
+    if (any(not set(ids).issubset(selected) for _, ids in (*mentions, *unmentioned))
+            or any(set(ids) & selected for _, ids in gaps)):
+        raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    mention_keys = [term.casefold() for term, _ in mentions]
+    gap_keys = [term.casefold() for term, _ in gaps]
+    unmentioned_keys = [term.casefold() for term, _ in unmentioned]
+    unsupported_keys = [term.casefold() for term in unsupported]
+    for keys in (mention_keys, gap_keys, unmentioned_keys, unsupported_keys):
+        if len(set(keys)) != len(keys):
+            raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    supported_keys = set(gap_keys) | set(unmentioned_keys)
+    if (set(mention_keys) & supported_keys or set(mention_keys) & set(unsupported_keys)
+            or supported_keys & set(unsupported_keys)):
+        raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    universe = set(mention_keys) | supported_keys | set(unsupported_keys)
+    if len(universe) > MAX_RECORD_TERMS:
+        raise _RecordInvalid("AUDIT_INPUT_LIMIT_EXCEEDED")
+    projection = {
+        "mentioned_terms": [term for term, _ in mentions],
+        "supported_omitted_terms": [term for term, _ in gaps],
+        "supported_unmentioned_terms": [term for term, _ in unmentioned],
+        "unsupported_terms": list(unsupported),
+        "fact_count": len(fact_ids),
+    }
+    gap_fact_ids = {identifier for _, ids in gaps for identifier in ids}
+    return projection, fact_ids, universe, gap_fact_ids
+
+
+def _receipt_matches(document: dict, record: dict, receipts: object) -> str | None:
+    """Require one consistent same-application validation receipt for the row."""
+    if type(receipts) is not list or not receipts:
+        return "REGENERATION_RECEIPT_MISSING"
+    context = document["generation_context"]
+    for receipt in receipts:
+        if (type(receipt) is not dict
+                or type(receipt.get("profile_version")) is not str
+                or receipt["profile_version"] != document["profile_version"]
+                or type(receipt.get("document")) is not dict):
+            return "REGENERATION_RECEIPT_MISMATCH"
+        entry = receipt["document"]
+        if (entry.get("id") != document["id"]
+                or entry.get("fact_ids") != document["fact_ids"]
+                or entry.get("sha256") != document["sha256"]
+                or entry.get("claim_validation") != context.get("claim_validation")
+                or entry.get("jd_quality_audit") != record):
+            return "REGENERATION_RECEIPT_MISMATCH"
+    return None
+
+
+def project_regeneration_audit(document: object, *, validation_state: object,
+                               approved_fact_ids: object, receipts: object) -> dict:
+    """Project the saved JD audit and bounded regeneration pass of a resume.
+
+    ``approved_fact_ids`` must contain the verified, user-approved facts of the
+    document's own profile snapshot. ``receipts`` contains the matching
+    DOCUMENTS_VALIDATED entries for this document, each as
+    ``{"profile_version": ..., "document": <receipt entry>}``. The function
+    performs no I/O and never regenerates or rescores content.
+    """
+    validated = type(validation_state) is str and validation_state == "VALIDATED"
+    if not validated:
+        return _regeneration_unavailable("DOCUMENT_NOT_VALIDATED", validated=False)
+    if (type(document) is not dict or type(document.get("kind")) is not str
+            or document["kind"] != "resume"
+            or not _identifier(document.get("id"))
+            or not _identifier(document.get("application_id"))
+            or not _identifier(document.get("job_id"))
+            or not _version(document.get("version"))
+            or not _identifier(document.get("profile_version"))
+            or type(document.get("fact_ids")) is not list
+            or type(document.get("sha256")) is not dict
+            or set(document["sha256"]) != _ARTIFACT_FORMATS
+            or not all(_digest(document["sha256"][key]) for key in _ARTIFACT_FORMATS)):
+        return _regeneration_unavailable("DOCUMENT_IDENTITY_INVALID", validated=True)
+    if "responsibility_context_valid" in document and document["responsibility_context_valid"] is not True:
+        return _regeneration_unavailable("REGENERATION_RECORD_INVALID", validated=True)
+    context = document.get("generation_context")
+    if context is None or (type(context) is dict and "jd_quality_audit" not in context):
+        return _regeneration_unavailable("REGENERATION_RECORD_MISSING", validated=True)
+    if type(context) is not dict:
+        return _regeneration_unavailable("REGENERATION_RECORD_INVALID", validated=True)
+    if "claim_validation" in context and not _valid_claim_validation(context["claim_validation"]):
+        return _regeneration_unavailable("DOCUMENT_NOT_VALIDATED", validated=False)
+    if (type(approved_fact_ids) not in (set, frozenset, list, tuple)
+            or not all(_identifier(item) for item in approved_fact_ids)):
+        return _regeneration_unavailable("FACT_PROVENANCE_INVALID", validated=True)
+    approved = frozenset(approved_fact_ids)
+    record = context["jd_quality_audit"]
+    try:
+        return _project_record(document, context, record, approved, receipts)
+    except _RecordInvalid as error:
+        return _regeneration_unavailable(error.reason, validated=True)
+
+
+def _project_record(document, context, record, approved, receipts):
+    if type(record) is not dict or set(record) != _REGENERATION_RECORD_KEYS:
+        raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    if (type(record["schema_version"]) is not int or record["schema_version"] != 1
+            or type(record["interpretation"]) is not str
+            or record["interpretation"] != REGENERATION_INTERPRETATION
+            or type(record["factual_validation"]) is not str
+            or record["factual_validation"] != "PASS"
+            or type(record["max_regenerations"]) is not int
+            or record["max_regenerations"] != MAX_REGENERATIONS
+            or type(record["regeneration_count"]) is not int
+            or not 0 <= record["regeneration_count"] <= record["max_regenerations"]):
+        raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    # Job, profile, application and document tuple of the saved row.
+    if (type(record["job_id"]) is not str or record["job_id"] != document["job_id"]
+            or type(record["profile_version"]) is not str
+            or record["profile_version"] != document["profile_version"]
+            or type(record["application_id"]) is not str
+            or record["application_id"] != document["application_id"]
+            or type(record["document_id"]) is not str
+            or record["document_id"] != document["id"]
+            or type(record["document_version"]) is not int
+            or record["document_version"] != document["version"]
+            or not _digest(record["job_fingerprint"])
+            or record["job_fingerprint"] != record["job_fingerprint"].lower()):
+        raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    if context.get("mode") == "APPROVED_SKILL_ORDER" and (
+            not _digest(context.get("target_fingerprint"))
+            or record["job_fingerprint"] != context["target_fingerprint"].lower()):
+        raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    artifacts = record["artifact_sha256"]
+    if (type(artifacts) is not dict or set(artifacts) != _ARTIFACT_FORMATS
+            or any(type(artifacts[key]) is not str or artifacts[key] != document["sha256"][key]
+                   for key in _ARTIFACT_FORMATS)):
+        raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+
+    before, before_ids, before_terms, before_gap_ids = _project_pass(record["before"], approved)
+    after, after_ids, after_terms, _ = _project_pass(record["after"], approved)
+    if before_terms != after_terms:
+        raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    if context.get("mode") == "APPROVED_SKILL_ORDER":
+        recorded = context.get("job_skills")
+        if (type(recorded) is not list or len(recorded) > MAX_RECORD_TERMS
+                or not all(type(term) is str for term in recorded)
+                or {_normal_whitespace(term).casefold() for term in recorded} != before_terms):
+            raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    if after_ids != document["fact_ids"]:
+        raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    added = _fact_id_list(record["added_fact_ids"], allow_empty=True)
+    if not set(added).issubset(approved):
+        raise _RecordInvalid("FACT_PROVENANCE_INVALID")
+    if record["regeneration_count"] == 0:
+        if added or record["before"] != record["after"]:
+            raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+    elif (not added or not set(added).issubset(before_gap_ids)
+            or set(added) & set(before_ids)
+            or set(after_ids) != set(before_ids) | set(added)):
+        raise _RecordInvalid("REGENERATION_RECORD_INVALID")
+
+    receipt_error = _receipt_matches(document, record, receipts)
+    if receipt_error is not None:
+        raise _RecordInvalid(receipt_error)
+    return {
+        "schema_version": 1,
+        "method": REGENERATION_METHOD,
+        "status": "AVAILABLE",
+        "reason": "RECORDED_REGENERATION_AUDIT",
+        "factual_validation": "VALIDATED_SAVED_SOURCES",
+        "source": {
+            "document_id": document["id"],
+            "document_version": document["version"],
+            "application_id": document["application_id"],
+            "profile_version": document["profile_version"],
+            "job_id": document["job_id"],
+            "job_fingerprint": record["job_fingerprint"],
+            "text_sha256": document["sha256"]["txt"],
+        },
+        "max_regenerations": record["max_regenerations"],
+        "regeneration_count": record["regeneration_count"],
+        "added_fact_count": len(added),
+        "before": before,
+        "after": after,
+    }

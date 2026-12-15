@@ -22,7 +22,7 @@ class DocumentQualityAuditHistoryTests(unittest.TestCase):
     setUp = fixtures.DocumentProvenanceTests.setUp
     tearDown = fixtures.DocumentProvenanceTests.tearDown
 
-    def prepare_selected(self, *, tailored=True, skills=None):
+    def prepare_selected(self, *, tailored=True, skills=None, regenerate=False):
         with fixture_server() as origin:
             discover(self.store, origin, 'fixture')
         job = self.store.jobs('fixture')[0]
@@ -30,7 +30,8 @@ class DocumentQualityAuditHistoryTests(unittest.TestCase):
         with self.store.engine.begin() as connection:
             connection.execute(update(m.jobs).where(m.jobs.c.id == job['id']).values(
                 skills=target_skills))
-        options = {'tailor_resume': True, 'tailor_fact_ids': ['python']} if tailored else {}
+        options = ({'tailor_resume': True} if regenerate
+                   else {'tailor_resume': True, 'tailor_fact_ids': ['python']} if tailored else {})
         application_id = prepare(self.store, job['id'], 'fixture', self.root, **options)
         return application_id, job['id']
 
@@ -176,6 +177,112 @@ class DocumentQualityAuditHistoryTests(unittest.TestCase):
         self.assertEqual(result['quality_audit']['missing_terms'], [])
         self.assertEqual(self.store.workspace_status()['fingerprint'], before)
 
+    def test_regeneration_audit_reads_back_a_tailored_saved_pass(self):
+        self.assert_unchanged_pass_projected(tailored=True)
+
+    def test_regeneration_audit_reads_back_an_untailored_saved_pass(self):
+        # The saved-text check has no tailored target snapshot here, but the
+        # bound preparation record is still shown instead of being hidden.
+        self.assert_unchanged_pass_projected(tailored=False)
+
+    def assert_unchanged_pass_projected(self, *, tailored):
+        application_id, job_id = self.prepare_selected(tailored=tailored)
+        before = self.store.workspace_status()['fingerprint']
+        with patch('services.documents.generate.prepare',
+                   side_effect=AssertionError('Readback cannot regenerate')):
+            resume = self.resume(application_id)
+        self.assertEqual(self.store.workspace_status()['fingerprint'], before)
+        audit = resume['regeneration_audit']
+        self.assertEqual(audit['status'], 'AVAILABLE')
+        self.assertEqual(audit['reason'], 'RECORDED_REGENERATION_AUDIT')
+        self.assertEqual((audit['regeneration_count'], audit['max_regenerations']), (0, 1))
+        self.assertEqual(audit['added_fact_count'], 0)
+        self.assertEqual(audit['before'], audit['after'])
+        self.assertEqual(audit['source']['document_id'], resume['id'])
+        self.assertEqual(audit['source']['application_id'], application_id)
+        self.assertEqual(audit['source']['job_id'], job_id)
+        self.assertEqual(audit['source']['text_sha256'], resume['sha256']['txt'])
+        encoded = json.dumps(audit)
+        self.assertNotIn('fact_ids', encoded)
+        for fact in self.store.profile('fixture')['facts']:
+            self.assertNotIn(fact['source'], encoded)
+        self.assertNotIn(PROFILE['email'], encoded)
+        expected_reason = 'RECORDED_TARGET_TERMS' if tailored else 'TARGET_SNAPSHOT_MISSING'
+        self.assertEqual(resume['quality_audit']['reason'], expected_reason)
+
+    def test_supported_omission_regeneration_is_projected_before_and_after(self):
+        profile = dict(PROFILE, facts=[
+            dict(PROFILE['facts'][0]),
+            dict(PROFILE['facts'][1], id='sql-experience', kind='experience',
+                 text='Built SQL automation for nightly reports.'),
+        ])
+        self.store.save_profile(profile)
+        from services.documents import generate
+        select_bullets = generate.tailor.select_bullet_rows
+
+        def omit_supported_fact(rows, target_job):
+            selected, evidence = select_bullets(rows, target_job)
+            evidence = dict(evidence, selected_bullet_fact_ids=[],
+                            omitted_bullet_fact_ids=['sql-experience'], adjusted=True)
+            return [row for row in selected if row['fact_id'] != 'sql-experience'], evidence
+
+        with patch('services.documents.generate.tailor.select_bullet_rows',
+                   side_effect=omit_supported_fact):
+            application_id, _ = self.prepare_selected(tailored=True, regenerate=True)
+        audit = self.resume(application_id)['regeneration_audit']
+        self.assertEqual(audit['status'], 'AVAILABLE')
+        self.assertEqual((audit['regeneration_count'], audit['added_fact_count']), (1, 1))
+        self.assertEqual(audit['before']['supported_omitted_terms'], ['SQL'])
+        self.assertEqual(audit['after']['supported_omitted_terms'], [])
+        self.assertIn('SQL', audit['after']['mentioned_terms'])
+        self.assertEqual(audit['after']['fact_count'], audit['before']['fact_count'] + 1)
+        self.assertNotIn('sql-experience', json.dumps(audit))
+
+    def test_tampered_legacy_or_unvalidated_regeneration_records_are_withheld(self):
+        application_id, _ = self.prepare_selected()
+        self.assertEqual(self.resume(application_id, include_files=False)['regeneration_audit']['reason'],
+                         'DOCUMENT_NOT_VALIDATED')
+        resume = self.resume(application_id)
+        original = deepcopy(resume['generation_context'])
+        record = original['jd_quality_audit']
+        for changes, reason in [
+                ({'regeneration_count': 7}, 'REGENERATION_RECORD_INVALID'),
+                ({'after': dict(record['after'], fact_ids=['ghost'])}, 'FACT_PROVENANCE_INVALID'),
+                ({'added_fact_ids': ['ghost']}, 'FACT_PROVENANCE_INVALID'),
+                ({'artifact_sha256': dict(record['artifact_sha256'], pdf='0' * 64)},
+                 'REGENERATION_RECORD_INVALID'),
+                ({'application_id': 'other-application'}, 'REGENERATION_RECORD_INVALID')]:
+            with self.subTest(changes=sorted(changes)):
+                self.replace_context(resume, dict(original, jd_quality_audit=dict(record, **changes)))
+                result = self.resume(application_id)
+                self.assertIsNone(result['preview_error'])
+                self.assertEqual(result['regeneration_audit']['status'], 'UNAVAILABLE')
+                self.assertEqual(result['regeneration_audit']['reason'], reason)
+                self.assertIsNone(result['regeneration_audit']['before'])
+        legacy = deepcopy(original)
+        del legacy['jd_quality_audit']
+        self.replace_context(resume, legacy)
+        self.assertEqual(self.resume(application_id)['regeneration_audit']['reason'],
+                         'REGENERATION_RECORD_MISSING')
+        self.replace_context(resume, original)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.delete().where(
+                m.audit.c.entity_id == application_id,
+                m.audit.c.action == 'DOCUMENTS_VALIDATED'))
+        self.assertEqual(self.resume(application_id)['regeneration_audit']['reason'],
+                         'REGENERATION_RECEIPT_MISSING')
+
+    def test_untailored_record_edit_that_stays_consistent_fails_against_its_receipt(self):
+        application_id, _ = self.prepare_selected(tailored=False)
+        resume = self.resume(application_id)
+        self.assertEqual(resume['regeneration_audit']['status'], 'AVAILABLE')
+        context = deepcopy(resume['generation_context'])
+        context['jd_quality_audit']['job_fingerprint'] = '1' * 64
+        self.replace_context(resume, context)
+        result = self.resume(application_id)['regeneration_audit']
+        self.assertEqual(result['reason'], 'REGENERATION_RECEIPT_MISMATCH')
+        self.assertIsNone(result['source'])
+
     def test_existing_profile_scoped_api_exposes_audit_and_rejects_cross_profile_reads(self):
         application_id, _ = self.prepare_selected()
         self.store.save_profile(dict(PROFILE, id='other', name='Other Fixture'))
@@ -189,6 +296,10 @@ class DocumentQualityAuditHistoryTests(unittest.TestCase):
             self.assertEqual(resume['quality_audit']['status'], 'AVAILABLE')
             self.assertEqual(resume['quality_audit']['source']['document_id'], resume['id'])
             self.assertTrue(all('quality_audit' not in row for row in rows if row['kind'] != 'resume'))
+            self.assertEqual(resume['regeneration_audit']['status'], 'AVAILABLE')
+            self.assertEqual(resume['regeneration_audit']['source']['application_id'], application_id)
+            self.assertTrue(all('regeneration_audit' not in row
+                                for row in rows if row['kind'] != 'resume'))
             denied = client.get(f'/profiles/other/applications/{application_id}/documents')
             self.assertEqual(denied.status_code, 404)
             self.assertNotIn(resume['id'], denied.text)
