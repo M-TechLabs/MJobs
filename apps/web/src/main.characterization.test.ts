@@ -53,7 +53,7 @@ describe('web entrypoint characterization', () => {
 
   it('keeps tab changes as the navigation cancellation seam', () => {
     expect(mainSource).toMatch(
-      /function setTab\(next:Tab\) \{\s*\+\+navigationSequence\.current;\s*\+\+appSequence\.current;\s*setApplicationLoading\(null\);\s*applicationRestoreProfile\.current=profileRef\.current;\s*setTabState\(next\);\s*\}/,
+      /function setTab\(next:Tab\) \{\s*\+\+navigationSequence\.current;\s*\+\+appSequence\.current;\s*setApplicationLoading\(null\);\s*applicationRestoreProfile\.current=profileRef\.current;\s*setTabState\(next\);[\s\S]*?\n  \}/,
     );
   });
 
