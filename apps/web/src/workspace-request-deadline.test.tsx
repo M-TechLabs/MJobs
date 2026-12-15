@@ -173,3 +173,108 @@ it('retains non-success JSON readiness details and reads saved answers as plain 
   expect(text?.textContent).toBe(saved);
   expect(text?.querySelector('b')).toBeNull();
 });
+
+it('previews approved job facts read-only and prepares once with the current explicit scope', async () => {
+  const approvedProfile={...profile,facts:[{fact_id:'fact-python',id:'fact-python',kind:'skill',text:'Python',source:'approved synthetic profile',verified:true,user_approved:true,confidence:100}]};
+  const job={id:'job-1',company_id:'company-1',title:'Synthetic role',company:'Synthetic company',provider:'fixture',location:'Remote',remote_type:'REMOTE',description:'Build Python services.',skills:['Python'],alignment_fingerprint:'job-sha-1',cover_letter_preview_fingerprint:'letter-sha-1',application_url:'https://fixture.invalid/apply',match_score:90,posting_count:1,posting_sources:['fixture'],routes:[],postings:[],attributes:{fictional:true}};
+  const requests:{path:string;method:string;body:Record<string,unknown>|null}[]=[];
+  const preparedParams={profile_version:'v1',job_id:'job-1',tailor_resume:true,tailor_fact_ids:['fact-python']};
+  activeFetch=vi.fn<typeof fetch>((input,init)=>{
+    const url=new URL(String(input),'http://localhost');const path=url.pathname;const method=init?.method||'GET';
+    let body:Record<string,unknown>|null=null;
+    if(typeof init?.body==='string'){try{body=JSON.parse(init.body) as Record<string,unknown>;}catch{body=null;}}
+    requests.push({path,method,body});
+    if(path==='/jobs')return Promise.resolve(Response.json({jobs:[job],has_more:false}));
+    if(path==='/jobs/job-1')return Promise.resolve(Response.json(job));
+    if(path==='/jobs/job-1/routes')return Promise.resolve(Response.json({distinct_count:0,all_options:[]}));
+    if(path==='/profiles/fixture')return Promise.resolve(Response.json(approvedProfile));
+    if(path==='/profiles/fixture/jobs/job-1/resume-alignment-preview')return Promise.resolve(Response.json({
+      profile_id:'fixture',profile_version:'v1',job_id:'job-1',job_fingerprint:'job-sha-1',
+      selected_fact_ids:body?.selected_fact_ids||['fact-python'],selection_mode:body?.selected_fact_ids?'EXPLICIT_SELECTION':'ALL_ELIGIBLE',
+      matches:{skills:[{term:'Python',fact_ids:['fact-python']}],responsibilities:[]},unmatched:{skills:[],responsibilities:[]},read_only:true,
+    }));
+    if(path==='/applications'&&method==='POST')return Promise.resolve(Response.json({operation_id:'prepare-1',application_id:'app-1',state:'QUEUED'}));
+    if(path==='/operations/prepare-1')return Promise.resolve(Response.json({id:'prepare-1',kind:'PREPARE',state:'COMPLETED',params:preparedParams}));
+    return Promise.resolve(fixtureResponse(String(input),true));
+  });
+  await mount(true);
+  await act(async()=>{fireEvent.click(getByRole(getByRole(container,'navigation',{name:'Main navigation'}),'button',{name:/^Jobs/}));});
+  await advance(250);
+  await click('Synthetic company Synthetic role');
+  const previewPath='/profiles/fixture/jobs/job-1/resume-alignment-preview';
+  await advance(0);
+  expect(requests.filter(request=>request.path===previewPath&&request.method==='POST')).toHaveLength(1);
+  expect(requests.find(request=>request.path===previewPath)?.body).toEqual({
+    expected_profile_version:'v1',expected_job_fingerprint:'job-sha-1',selected_fact_ids:null,
+  });
+  expect(requests.some(request=>request.path==='/applications'&&request.method==='POST'||request.path.includes('/documents')&&request.method!=='GET')).toBe(false);
+
+  await act(async()=>{fireEvent.click(getByRole(container,'checkbox',{name:'Choose resume facts'}));});
+  await advance(0);
+  expect(requests.filter(request=>request.path===previewPath&&request.method==='POST').at(-1)?.body).toEqual({
+    expected_profile_version:'v1',expected_job_fingerprint:'job-sha-1',selected_fact_ids:['fact-python'],
+  });
+  expect(queryByRole(container,'button',{name:'Prepare Application'})?.hasAttribute('disabled')).toBe(false);
+  await click('Prepare Application');
+  await advance(0);
+  const prepareCalls=requests.filter(request=>request.path==='/applications'&&request.method==='POST');
+  expect(prepareCalls).toHaveLength(1);
+  expect(prepareCalls[0].body).toMatchObject({profile_id:'fixture',job_id:'job-1',tailor_resume:true,tailor_fact_ids:['fact-python'],expected_profile_version:'v1',expected_job_fingerprint:'job-sha-1'});
+  expect(requests.filter(request=>request.path==='/operations/prepare-1')).toHaveLength(1);
+  expect(requests.some(request=>request.path.includes('mock-run')&&request.method==='POST')).toBe(false);
+});
+
+it('refuses Prepare when the preview profile version is stale against the mounted profile', async () => {
+  let jobOpened=false;
+  const job={id:'job-1',company_id:'company-1',title:'Synthetic role',company:'Synthetic company',provider:'fixture',location:'Remote',remote_type:'REMOTE',description:'Build Python services.',skills:['Python'],alignment_fingerprint:'job-sha-1',application_url:'https://fixture.invalid/apply',match_score:90,posting_count:1,posting_sources:['fixture'],routes:[],postings:[],attributes:{fictional:true}};
+  const requests:{path:string;method:string;body:Record<string,unknown>|null}[]=[];
+  activeFetch=vi.fn<typeof fetch>((input,init)=>{
+    const url=new URL(String(input),'http://localhost');const path=url.pathname;const method=init?.method||'GET';
+    const body=typeof init?.body==='string'?JSON.parse(init.body) as Record<string,unknown>:null;
+    requests.push({path,method,body});
+    if(path==='/jobs')return Promise.resolve(Response.json({jobs:[job],has_more:false}));
+    if(path==='/jobs/job-1'){jobOpened=true;return Promise.resolve(Response.json(job));}
+    if(path==='/jobs/job-1/routes')return Promise.resolve(Response.json({distinct_count:0,all_options:[]}));
+    if(path==='/profiles/fixture')return Promise.resolve(Response.json(jobOpened?{...profile,version:'v2',facts:[{fact_id:'fact-python',id:'fact-python',kind:'skill',text:'Python',source:'approved',verified:true,user_approved:true,confidence:100}]}:{...profile,facts:[{fact_id:'fact-python',id:'fact-python',kind:'skill',text:'Python',source:'approved',verified:true,user_approved:true,confidence:100}]}));
+    if(path==='/profiles/fixture/jobs/job-1/resume-alignment-preview')return Promise.resolve(Response.json({profile_id:'fixture',profile_version:'v2',job_id:'job-1',job_fingerprint:'job-sha-1',selected_fact_ids:['fact-python'],selection_mode:'ALL_ELIGIBLE',matches:{skills:[],responsibilities:[]},unmatched:{skills:[],responsibilities:[]},read_only:true}));
+    return Promise.resolve(fixtureResponse(String(input),true));
+  });
+  await mount(true);
+  await act(async()=>{fireEvent.click(getByRole(getByRole(container,'navigation',{name:'Main navigation'}),'button',{name:/^Jobs/}));});
+  await advance(250);await click('Synthetic company Synthetic role');await advance(0);
+  expect(requests.some(request=>request.path==='/profiles/fixture/jobs/job-1/resume-alignment-preview')).toBe(true);
+  expect(getByRole(container,'button',{name:'Prepare Application'}).hasAttribute('disabled')).toBe(true);
+  expect(requests.some(request=>request.path==='/applications'&&request.method==='POST')).toBe(false);
+});
+
+it('keeps an explicit OFF fallback when default preview has no facts and is unavailable', async () => {
+  const job={id:'job-1',company_id:'company-1',title:'Synthetic role',company:'Synthetic company',provider:'fixture',location:'Remote',remote_type:'REMOTE',description:'Build Python services.',skills:['Python'],alignment_fingerprint:'job-sha-1',application_url:'https://fixture.invalid/apply',match_score:90,posting_count:1,posting_sources:['fixture'],routes:[],postings:[],attributes:{fictional:true}};
+  const requests:{path:string;method:string;body:Record<string,unknown>|null}[]=[];
+  activeFetch=vi.fn<typeof fetch>((input,init)=>{
+    const url=new URL(String(input),'http://localhost');const path=url.pathname;const method=init?.method||'GET';
+    const body=typeof init?.body==='string'?JSON.parse(init.body) as Record<string,unknown>:null;
+    requests.push({path,method,body});
+    if(path==='/jobs')return Promise.resolve(Response.json({jobs:[job],has_more:false}));
+    if(path==='/jobs/job-1')return Promise.resolve(Response.json(job));
+    if(path==='/jobs/job-1/routes')return Promise.resolve(Response.json({distinct_count:0,all_options:[]}));
+    if(path==='/profiles/fixture')return Promise.resolve(Response.json({...profile,facts:[]}));
+    if(path==='/profiles/fixture/jobs/job-1/resume-alignment-preview')return Promise.resolve(Response.json({detail:'Preview unavailable.'},{status:503}));
+    if(path==='/applications'&&method==='POST')return Promise.resolve(Response.json({operation_id:'prepare-off',application_id:'app-off',state:'QUEUED'}));
+    if(path==='/operations/prepare-off')return Promise.resolve(Response.json({id:'prepare-off',kind:'PREPARE',state:'COMPLETED',params:{tailor_resume:false}}));
+    return Promise.resolve(fixtureResponse(String(input),true));
+  });
+  await mount(true);
+  await act(async()=>{fireEvent.click(getByRole(getByRole(container,'navigation',{name:'Main navigation'}),'button',{name:/^Jobs/}));});
+  await advance(250);await click('Synthetic company Synthetic role');await advance(0);
+  expect(container.textContent).toContain('Preview unavailable.');
+  expect(requests.some(request=>request.path==='/applications'&&request.method==='POST')).toBe(false);
+  const tailoring=getByRole(container,'checkbox',{name:/Order approved skills for this job/});
+  expect((tailoring as HTMLInputElement).checked).toBe(true);
+  await act(async()=>{fireEvent.click(tailoring);});
+  expect(getByRole(container,'button',{name:'Prepare Application'}).hasAttribute('disabled')).toBe(false);
+  await click('Prepare Application');await advance(0);
+  const prepared=requests.filter(request=>request.path==='/applications'&&request.method==='POST');
+  expect(prepared).toHaveLength(1);
+  expect(prepared[0].body).toMatchObject({profile_id:'fixture',job_id:'job-1',tailor_resume:false});
+  expect(prepared[0].body).not.toHaveProperty('tailor_fact_ids');
+});

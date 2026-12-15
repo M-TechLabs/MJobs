@@ -27,10 +27,17 @@ class SkillOrderBrowserTests(unittest.TestCase):
     def preview_alignment(self, page, origin, *, explicit=False):
         prepare_button = page.get_by_role('button', name="Prepare Application", exact=True)
         expect(prepare_button).to_be_disabled()
+        preview = page.get_by_role('region', name='Resume keyword alignment preview', exact=True)
+        expect(preview).to_contain_text('Read-only preview for this saved job and profile version.')
+        expect(preview).to_contain_text(
+            'Selected resume facts only.' if explicit else
+            'All eligible approved facts are in the default resume selection.')
         with page.expect_response(lambda response:
                                   response.url.endswith('/resume-alignment-preview') and
                                   response.url.startswith(origin + '/') and
                                   response.request.method == 'POST') as event:
+            # Keep a deterministic response snapshot for the existing persisted
+            # preparation assertions after verifying the automatic preview.
             page.get_by_role('button', name='Preview keyword alignment', exact=True).click()
         self.assertEqual(event.value.status, 200)
         snapshot = event.value.json()

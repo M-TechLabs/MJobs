@@ -57,6 +57,17 @@ describe('web entrypoint characterization', () => {
     );
   });
 
+  it('keeps default resume tailoring preview-bound and preserves explicit OFF and reviewed preparation scope', () => {
+    expect(mainSource).toContain('const [tailorResume,setTailorResume]=useState(true);');
+    expect(mainSource).toMatch(/setTailorResume\(true\);setIncludeResumeContact\(false\);setResumeSelection\(null\);setResumeAlignmentPreview\(null\)/);
+    expect(mainSource).toContain('tailor_resume:tailorResume');
+    expect(mainSource).toContain('setTailorResume(e.target.checked);setResumeSelection(null);setResumeAlignmentPreview(null);');
+    expect(mainSource).toContain('resumeAlignmentPreview.profileVersion!==editor.version');
+    expect(mainSource).toContain("...(tailorResume&&resumeAlignmentPreview?{expected_profile_version:resumeSelection?.version||resumeAlignmentPreview.profileVersion,expected_job_fingerprint:resumeAlignmentPreview.jobFingerprint}:{})");
+    expect(mainSource).toContain('...(tailorResume&&resumeSelection?{tailor_fact_ids:resumeSelection.ids}:{}),');
+    expect(mainSource).toContain("if(tailorResume&&resumeSelection?.rewrites.some(item=>!item.reviewed))throw new Error('Review each rewritten resume fact before preparing documents.')");
+  });
+
   it('passes the accepted Jobs view and falls back to current visibility only for legacy responses', () => {
     expect(mainSource.replace(/\s+/g, '')).toContain(
       'jobComparisonClient.compare(request.profile_id,request.search_profile_id,request.job_ids,' +
