@@ -85,6 +85,7 @@ class ResumeAlignmentPreviewBrowserTests(unittest.TestCase):
                     page.evaluate("localStorage.setItem('mjobs-profile','fixture')")
                     page.reload()
                     page.set_default_timeout(5000)
+                    page.evaluate('window.__resumePreviewRouteCapture = { stale: false, current: false }')
                     expect(page.locator('.job-grid .job-list .job-card').first).to_be_visible()
                     before = (store.count('applications'), store.count('documents'), store.count('worker_operations'))
                     page.locator('.job-grid .job-list .job-card').first.click()
@@ -118,6 +119,7 @@ class ResumeAlignmentPreviewBrowserTests(unittest.TestCase):
                         if route.request.method == 'POST' and set(body.get('selected_fact_ids') or []) == {'python', 'duty'}:
                             held_stale.append(route)
                             page.unroute(preview_pattern, hold_stale_preview)
+                            page.evaluate('kind => { window.__resumePreviewRouteCapture[kind] = true }', 'stale')
                         else:
                             route.continue_()
                     page.route(preview_pattern, hold_stale_preview)
@@ -125,6 +127,8 @@ class ResumeAlignmentPreviewBrowserTests(unittest.TestCase):
                             request.url.endswith('/resume-alignment-preview') and request.method == 'POST' and
                             set((request.post_data_json or {}).get('selected_fact_ids') or []) == {'python', 'duty'}):
                         preview_button.click()
+                    # Request events can precede route callback bookkeeping; await the capture marker.
+                    page.wait_for_function('() => window.__resumePreviewRouteCapture.stale === true', timeout=5000)
                     self.assertEqual(len(held_stale), 1)
 
                     held_current = []
@@ -133,6 +137,7 @@ class ResumeAlignmentPreviewBrowserTests(unittest.TestCase):
                         if route.request.method == 'POST' and set(body.get('selected_fact_ids') or []) == {'duty'}:
                             held_current.append(route)
                             page.unroute(preview_pattern, hold_current_preview)
+                            page.evaluate('kind => { window.__resumePreviewRouteCapture[kind] = true }', 'current')
                         else:
                             route.continue_()
                     page.route(preview_pattern, hold_current_preview)
@@ -140,10 +145,16 @@ class ResumeAlignmentPreviewBrowserTests(unittest.TestCase):
                             request.url.endswith('/resume-alignment-preview') and request.method == 'POST' and
                             set((request.post_data_json or {}).get('selected_fact_ids') or []) == {'duty'}):
                         page.get_by_label('Include Python', exact=True).uncheck()
+                    page.wait_for_function('() => window.__resumePreviewRouteCapture.current === true', timeout=5000)
                     self.assertEqual(len(held_current), 1)
 
                     stale_response = held_stale[0].fetch()
-                    held_stale[0].fulfill(response=stale_response)
+                    self.assertEqual(stale_response.status, 200)
+                    with page.expect_request_finished(lambda request:
+                            request.url.endswith('/resume-alignment-preview') and request.method == 'POST' and
+                            set((request.post_data_json or {}).get('selected_fact_ids') or []) == {'python', 'duty'},
+                            timeout=5000):
+                        held_stale[0].fulfill(response=stale_response)
                     expect(page.get_by_role('button', name='Checking alignment…', exact=True)).to_be_visible()
                     expect(prepare_button).to_be_disabled()
                     expect(preview).not_to_contain_text('fact references: python')
