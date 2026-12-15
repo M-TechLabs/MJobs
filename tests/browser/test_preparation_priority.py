@@ -10,7 +10,6 @@ import uvicorn
 
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
-from packages.persistence import models as m
 from tests.integration import test_preparation_priority as priority_fixtures
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
@@ -29,14 +28,25 @@ class PreparationPriorityBrowserTests(unittest.TestCase):
         high_job = fixture.job("browser-fresh")
         fixture_profile = fixture.store.profile("fixture")
         other_profile = fixture.store.profile("other")
-        with fixture.store.engine.begin() as connection:
-            for job_id, profile in ((low_job, fixture_profile), (high_job, fixture_profile),
-                                    (high_job, other_profile)):
-                connection.execute(m.matches.insert().values(
-                    id=f"match-{profile['id']}-{job_id}", job_id=job_id,
-                    profile_id=profile["id"], profile_version=profile["version"],
-                    score=90, missing=[], components={},
-                ))
+        # Manual capture initially scores the fixture profile, but fixture.job()
+        # then changes synthetic job fields. Refresh through the ordinary worker
+        # so these admissions use current, profile-owned match evidence instead
+        # of inserting duplicate or fabricated match rows.
+        for profile in (fixture_profile, other_profile):
+            if profile["id"] == other_profile["id"]:
+                self.assertIsNone(fixture.store.job(high_job, profile_id=profile["id"])["match"])
+            scoring = fixture.client.post("/matches", json={
+                "profile_id": profile["id"], "request_id": f"browser-priority-{profile['id']}"})
+            self.assertEqual(scoring.status_code, 202, scoring.text)
+            self.assertEqual(execute_operation(scoring.json()["operation_id"])["status"], "COMPLETED")
+        for job_id in (low_job, high_job):
+            match = fixture.store.job(job_id, profile_id=fixture_profile["id"])["match"]
+            self.assertIsNotNone(match)
+            self.assertEqual(match["profile_id"], fixture_profile["id"])
+            self.assertEqual(match["profile_version"], fixture_profile["version"])
+        other_match = fixture.store.job(high_job, profile_id=other_profile["id"])["match"]
+        self.assertIsNotNone(other_match)
+        self.assertEqual(other_match["profile_id"], other_profile["id"])
         low = fixture.admit(low_job, "old")
         high = fixture.admit(high_job, "fresh")
         fixture.admit(high_job, "other", "other")
