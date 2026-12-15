@@ -245,7 +245,9 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
                     self.assertEqual(operation["state"], "COMPLETED", operation)
                     scored_job = next(item for item in store.jobs(profile_id)
                                       if item["title"] == synthetic_job["title"])
-                    self.assertIsNotNone(scored_job["match"].get("score"), scored_job)
+                    # store.jobs() rows carry the active-version score as match_score; there is no
+                    # nested "match" key on the listing row. The bounded message avoids raw values.
+                    self.assertIsNotNone(scored_job.get("match_score"), "DURABLE_MATCH_SCORE_MISSING")
                     self.assertTrue(source_requests, "Controlled source transport must be exercised")
 
                     navigate_to_tab(page, "Jobs")
