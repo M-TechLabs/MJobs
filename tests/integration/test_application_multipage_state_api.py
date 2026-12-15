@@ -59,7 +59,10 @@ class ApplicationMultipageStateApiTests(unittest.TestCase):
             "expected_version": 0,
             "page_id": "identity",
             "page_order": ["identity", "experience"],
-            "progress": {"identity": {"full_name": "Synthetic Applicant"}},
+            "progress": {
+                "identity": {"full_name": "Synthetic Applicant"},
+                "experience": {"summary": "Original synthetic experience"},
+            },
         }
         saved = self.client.post(self.url, json=initial_payload)
         self.assertEqual(saved.status_code, 200, saved.text)
@@ -86,18 +89,51 @@ class ApplicationMultipageStateApiTests(unittest.TestCase):
         self.assertEqual(changed_replay.status_code, 409, changed_replay.text)
         self.assertEqual(self.client.get(self.url).json(), initial)
 
+        updated_progress = {
+            "identity": {"full_name": "Updated Synthetic Applicant"},
+            "experience": {"summary": "Original synthetic experience"},
+        }
         next_payload = {
             "request_id": "next-experience-1",
             "action": "NEXT",
             "expected_version": 1,
             "page_id": "identity",
             "next_page_id": "experience",
-            "progress": {"identity": {"full_name": "Synthetic Applicant"}},
+            "progress": updated_progress,
         }
         advanced = self.client.post(self.url, json=next_payload)
         self.assertEqual(advanced.status_code, 200, advanced.text)
-        self.assertEqual(advanced.json()["current_page_id"], "experience")
-        self.assertEqual(advanced.json()["version"], 2)
+        advanced_state = advanced.json()
+        self.assertEqual(advanced_state["current_page_id"], "experience")
+        self.assertEqual(advanced_state["version"], 2)
+        self.assertEqual(advanced_state["progress"], updated_progress)
+
+        audit_before_rejection = self._audit_snapshot()
+        rejected = self.client.post(self.url, json={
+            "request_id": "cross-page-overwrite-1",
+            "action": "PREVIOUS",
+            "expected_version": 2,
+            "page_id": "experience",
+            "previous_page_id": "identity",
+            "progress": {
+                "identity": {"full_name": "Unauthorized replacement"},
+                "experience": {"summary": "Original synthetic experience"},
+            },
+        })
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+        self.assertEqual(rejected.json(), {"detail": {"code": "INVALID_PROGRESS"}})
+        self.assertEqual(self.client.get(self.url).json(), advanced_state)
+        self.assertEqual(self._audit_snapshot(), audit_before_rejection)
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(f"sqlite:///{self.database.as_posix()}")
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        self.client = self._client()
+        readback_after_rejection = self.client.get(self.url)
+        self.assertEqual(readback_after_rejection.status_code, 200, readback_after_rejection.text)
+        self.assertEqual(readback_after_rejection.json(), advanced_state)
 
         previous_payload = {
             "request_id": "previous-identity-1",
@@ -105,12 +141,14 @@ class ApplicationMultipageStateApiTests(unittest.TestCase):
             "expected_version": 2,
             "page_id": "experience",
             "previous_page_id": "identity",
-            "progress": {"identity": {"full_name": "Synthetic Applicant"}},
+            "progress": advanced_state["progress"],
         }
         returned = self.client.post(self.url, json=previous_payload)
         self.assertEqual(returned.status_code, 200, returned.text)
-        self.assertEqual(returned.json()["current_page_id"], "identity")
-        self.assertEqual(returned.json()["version"], 3)
+        returned_state = returned.json()
+        self.assertEqual(returned_state["current_page_id"], "identity")
+        self.assertEqual(returned_state["version"], 3)
+        self.assertEqual(returned_state["progress"], advanced_state["progress"])
 
         advanced_again = self.client.post(self.url, json={
             "request_id": "next-experience-2",
@@ -118,7 +156,7 @@ class ApplicationMultipageStateApiTests(unittest.TestCase):
             "expected_version": 3,
             "page_id": "identity",
             "next_page_id": "experience",
-            "progress": {"identity": {"full_name": "Synthetic Applicant"}},
+            "progress": returned_state["progress"],
         })
         self.assertEqual(advanced_again.status_code, 200, advanced_again.text)
         self.assertEqual(advanced_again.json()["current_page_id"], "experience")
@@ -128,7 +166,7 @@ class ApplicationMultipageStateApiTests(unittest.TestCase):
             "action": "REVIEW",
             "expected_version": 4,
             "page_id": "experience",
-            "progress": {"identity": {"full_name": "Synthetic Applicant"}},
+            "progress": advanced_again.json()["progress"],
         }
         reviewed = self.client.post(self.url, json=review_payload)
         self.assertEqual(reviewed.status_code, 200, reviewed.text)
