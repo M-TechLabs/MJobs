@@ -51,13 +51,17 @@ def _plain_text(value: str, limit: int) -> str:
 
 
 class _ListingTransport(httpx.BaseTransport):
-    """Keep listing media-type and declared-length gates on the shared client."""
+    """Keep listing response gates and status evidence on the shared client."""
 
     def __init__(self, transport):
         self._transport = transport
+        self.status = None
+        self._closed = False
 
     def handle_request(self, request):
+        self.status = None
         response = self._transport.handle_request(request)
+        self.status = response.status_code
         if response.is_redirect or response.status_code != 200:
             return response
         media_type = response.headers.get("content-type", "").partition(";")[0].strip().casefold()
@@ -71,6 +75,9 @@ class _ListingTransport(httpx.BaseTransport):
         return response
 
     def close(self):
+        if self._closed:
+            return
+        self._closed = True
         close = getattr(self._transport, "close", None)
         if callable(close):
             close()
@@ -112,8 +119,8 @@ class TestedRecruits:
         return f"{HOST}/embedJobs/{self.company_number}/{self.slug}"
 
     def _get_listing(self) -> bytes:
-        self.check()
         if self.transport is None:
+            self.check()
             # PublicCompanyClient is the existing robots, DNS/SSRF, rate,
             # redirect, deadline, and bounded-streaming gate for public HTML.
             from services.company_discovery.public_client import PublicCompanyClient, PublicFetchError
@@ -150,27 +157,43 @@ class TestedRecruits:
         # reads still go through PublicCompanyClient above so robots, DNS/SSRF
         # and bounded public HTTPS policy remain enforced. This seam uses the
         # shared bounded HTTP client instead of owning a direct httpx client.
-        client = SourceHttpClient(
-            transport=_ListingTransport(self.transport),
-            check=self.check,
-            request_timeout=self.request_timeout,
-            rate_limit=self.rate_limit,
-            user_agent="MJobs-Discovery/1.0",
-            accept="text/html",
-            max_body_bytes=MAX_BODY_BYTES,
-            watcher_name="mjobs-testedrecruits-cancellation",
-            log_label="testedrecruits",
-            admit_rate_limit=False,
-        )
+        wrapped = _ListingTransport(self.transport)
         try:
-            content = client.get_bytes(
-                self.endpoint,
-                poll_interval=CANCELLATION_POLL_INTERVAL,
-                redirect_error_code="SOURCE_REDIRECT_BLOCKED",
-                response_chunk_size=65536,
+            self.check()
+            client = SourceHttpClient(
+                transport=wrapped,
+                check=self.check,
+                request_timeout=self.request_timeout,
+                rate_limit=self.rate_limit,
+                user_agent="MJobs-Discovery/1.0",
+                accept="text/html",
+                max_body_bytes=MAX_BODY_BYTES,
+                watcher_name="mjobs-testedrecruits-cancellation",
+                log_label="testedrecruits",
+                admit_rate_limit=False,
             )
+            try:
+                content = client.get_bytes(
+                    self.endpoint,
+                    poll_interval=CANCELLATION_POLL_INTERVAL,
+                    redirect_error_code="SOURCE_REDIRECT_BLOCKED",
+                    response_chunk_size=65536,
+                )
+            except SourceError as error:
+                if error.code in {"SOURCE_TIMEOUT", "SOURCE_NETWORK_ERROR"}:
+                    # Keep this adapter's established injected-path retry hint.
+                    raise SourceError(error.code) from None
+                if wrapped.status is not None and wrapped.status != 200:
+                    if error.code == "SOURCE_REDIRECT_BLOCKED":
+                        raise SourceError("SOURCE_REDIRECT_BLOCKED") from None
+                    if wrapped.status == 429:
+                        raise SourceError("SOURCE_RATE_LIMITED") from None
+                    raise SourceError("SOURCE_HTTP_" + str(wrapped.status)) from None
+                raise
+            finally:
+                client.close()
         finally:
-            client.close()
+            wrapped.close()
         self.check()
         if not content.rstrip().lower().endswith(b"</html>"):
             raise SourceError("SOURCE_TRUNCATED")

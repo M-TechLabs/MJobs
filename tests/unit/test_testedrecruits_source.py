@@ -41,6 +41,21 @@ class TrackingStream(httpx.SyncByteStream):
         self.closed = True
 
 
+class ClosingMockTransport(httpx.MockTransport):
+    def __init__(self, handler):
+        super().__init__(handler)
+        self.requests = 0
+        self.closed = 0
+
+    def handle_request(self, request):
+        self.requests += 1
+        return super().handle_request(request)
+
+    def close(self):
+        self.closed += 1
+        super().close()
+
+
 def listing(*, count=2, rows=None, extra=""):
     rows = rows if rows is not None else [
         ('101', 'Remote Office Assistant', 'Manage the office calendar.'),
@@ -196,28 +211,77 @@ def test_shared_transport_accepts_xhtml_and_preserves_media_and_length_gates():
     assert oversize_stream.closed is True
 
 
-def test_shared_transport_keeps_redirect_rate_limit_and_server_failure_contracts():
+@pytest.mark.parametrize('cancelled_at_check', [1, 2, 3, 4])
+def test_early_cancellation_closes_injected_transport_without_sending_request(cancelled_at_check):
+    stop = RuntimeError('operation cancelled')
+    checks = {'count': 0}
+
+    def check():
+        checks['count'] += 1
+        if checks['count'] == cancelled_at_check:
+            raise stop
+
+    def unexpected_request(_request):
+        raise AssertionError('early cancellation must not send a request')
+
+    transport = ClosingMockTransport(unexpected_request)
+    adapter = TestedRecruits('7/acme-company', transport=transport, check=check)
+
+    with pytest.raises(RuntimeError) as failure:
+        adapter.search()
+
+    assert failure.value is stop
+    assert transport.requests == 0
+    assert transport.closed == 1
+    assert adapter.health() != 'HEALTHY'
+
+
+def test_shared_transport_keeps_redirect_and_transport_failure_cooldowns():
     redirect_requests = []
 
     def redirect(request):
         redirect_requests.append(request)
         return httpx.Response(302, headers={'location': 'https://evil.example/'})
 
-    with pytest.raises(SourceError, match='SOURCE_REDIRECT_BLOCKED'):
+    with pytest.raises(SourceError, match='SOURCE_REDIRECT_BLOCKED') as redirect_failure:
         TestedRecruits('7/acme-company', transport=httpx.MockTransport(redirect)).search()
+    assert redirect_failure.value.retry_seconds == 60
     assert len(redirect_requests) == 1
 
-    with pytest.raises(SourceError, match='SOURCE_RATE_LIMITED') as limited:
-        TestedRecruits('7/acme-company', transport=httpx.MockTransport(
-            lambda request: httpx.Response(429, headers={'retry-after': '45'})
-        )).search()
-    assert limited.value.retry_seconds == 45
+    for error_type, code in (
+        (httpx.ConnectTimeout, 'SOURCE_TIMEOUT'),
+        (httpx.ConnectError, 'SOURCE_NETWORK_ERROR'),
+    ):
+        def failing(_request, selected=error_type):
+            raise selected('synthetic private transport detail')
 
-    with pytest.raises(SourceError, match='SOURCE_SERVER_ERROR') as server_error:
-        TestedRecruits('7/acme-company', transport=httpx.MockTransport(
-            lambda request: httpx.Response(503)
-        )).search()
-    assert server_error.value.retry_seconds == 300
+        with pytest.raises(SourceError, match=code) as failure:
+            TestedRecruits('7/acme-company', transport=httpx.MockTransport(failing)).search()
+        assert failure.value.retry_seconds == 60
+
+
+@pytest.mark.parametrize(('status', 'expected_code'), [
+    (401, 'SOURCE_HTTP_401'),
+    (403, 'SOURCE_HTTP_403'),
+    (404, 'SOURCE_HTTP_404'),
+    (429, 'SOURCE_RATE_LIMITED'),
+    (500, 'SOURCE_HTTP_500'),
+    (503, 'SOURCE_HTTP_503'),
+])
+def test_injected_path_preserves_legacy_status_classifications_and_cooldowns(status, expected_code):
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(status, headers={'retry-after': '45'})
+
+    transport = ClosingMockTransport(respond)
+    with pytest.raises(SourceError, match='^' + expected_code + '$') as failure:
+        TestedRecruits('7/acme-company', transport=transport).search()
+
+    assert failure.value.retry_seconds == 60
+    assert len(requests) == 1
+    assert transport.closed == 1
 
 
 def test_falsey_injected_transport_remains_authoritative():
