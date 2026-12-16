@@ -384,17 +384,16 @@ class CampaignDailyLimitSchedulerTests(unittest.TestCase):
             {row["search_profile_id"] for row in allowed["scheduled"]},
         )
 
-    def test_real_loop_and_tick_receive_established_global_caps(self):
+    def test_real_loop_does_not_reuse_submission_caps_or_pass_global_limits(self):
         environment = {
             "MJOBS_DATABASE_URL": self.store.url,
             "MJOBS_REDIS_URL": "redis://127.0.0.1:1/15",
             "MJOBS_OPERATION_MODE": "FIXTURE",
             "MJOBS_SCHEDULER_TICK_SECONDS": "5",
             "MJOBS_SUBMISSION_HOURLY_LIMIT": "0",
-            "MJOBS_SUBMISSION_DAILY_LIMIT": "150",
-            "MJOBS_SUBMISSION_COMPANY_LIMIT": "7",
+            "MJOBS_SUBMISSION_DAILY_LIMIT": "0",
+            "MJOBS_SUBMISSION_COMPANY_LIMIT": "0",
         }
-        expected_limits = {"hourly": 0, "daily": 150, "company": 7}
         store, redis = Mock(), Mock()
         with patch.dict(os.environ, environment, clear=True), \
                 patch.object(scheduler_module, "Store", return_value=store) as create_store, \
@@ -404,9 +403,7 @@ class CampaignDailyLimitSchedulerTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 scheduler_module.run_forever()
         create_store.assert_called_once_with(self.store.url)
-        tick.assert_called_once_with(
-            store, redis, interval_seconds=5, global_limits=expected_limits,
-        )
+        tick.assert_called_once_with(store, redis, interval_seconds=5)
 
         tick_store, tick_redis = object(), object()
         with patch.dict(os.environ, environment, clear=True), \
@@ -414,20 +411,57 @@ class CampaignDailyLimitSchedulerTests(unittest.TestCase):
                              return_value={}) as schedule, \
                 patch.object(scheduler_module, "publish_scheduler_heartbeat"):
             scheduler_module.scheduler_tick(tick_store, tick_redis, at=self.at)
-        schedule.assert_called_once_with(
-            tick_store, self.at, global_limits=expected_limits,
+        schedule.assert_called_once_with(tick_store, self.at)
+
+    def test_plain_saved_search_keeps_prior_behavior_outside_campaign_limits(self):
+        self._save_search("plain-search", interval_seconds=300)
+        compose_limits = {
+            "MJOBS_SUBMISSION_HOURLY_LIMIT": "3",
+            "MJOBS_SUBMISSION_DAILY_LIMIT": "10",
+            "MJOBS_SUBMISSION_COMPANY_LIMIT": "1",
+        }
+        with patch.dict(os.environ, compose_limits, clear=False), \
+                patch.object(scheduler_module, "publish_scheduler_heartbeat"):
+            for offset_minutes in (0, 6, 12, 18):
+                result = scheduler_module.scheduler_tick(
+                    self.store, object(), at=self.at + timedelta(minutes=offset_minutes),
+                )
+                self.assertEqual(
+                    [row["search_profile_id"]
+                     for row in result["saved_searches"]["scheduled"]],
+                    ["plain-search"],
+                )
+                self._complete_discoveries()
+
+        with patch.dict(os.environ, {
+            **compose_limits,
+            "MJOBS_SUBMISSION_HOURLY_LIMIT": "0",
+            "MJOBS_SUBMISSION_DAILY_LIMIT": "0",
+        }, clear=False), patch.object(scheduler_module, "publish_scheduler_heartbeat"):
+            zero_caps = scheduler_module.scheduler_tick(
+                self.store, object(), at=self.at + timedelta(minutes=24),
+            )
+        self.assertEqual(
+            [row["search_profile_id"]
+             for row in zero_caps["saved_searches"]["scheduled"]],
+            ["plain-search"],
+        )
+        self._complete_discoveries()
+
+        explicit = schedule_due_search_profiles(
+            self.store, self.at + timedelta(hours=2), global_limits={"daily": 0},
+        )
+        self.assertEqual(
+            [row["search_profile_id"] for row in explicit["scheduled"]],
+            ["plain-search"],
         )
 
-        invalid_environment = {
-            **environment, "MJOBS_SUBMISSION_DAILY_LIMIT": "not-a-number",
-        }
-        with patch.dict(os.environ, invalid_environment, clear=True), \
-                patch.object(scheduler_module, "Store") as create_store, \
-                patch.object(scheduler_module.Redis, "from_url") as create_redis:
-            with self.assertRaises(ValueError):
-                scheduler_module.run_forever()
-        create_store.assert_not_called()
-        create_redis.assert_not_called()
+        with self.store.engine.connect() as connection:
+            payload = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.action == "SEARCH_PROFILE_SCHEDULE_ENQUEUED",
+                m.audit.c.entity_id == "plain-search",
+            ).order_by(m.audit.c.timestamp)).scalars().first()
+        self.assertNotIn("campaign", payload)
 
     def test_company_limit_does_not_invent_a_discovery_admission_unit(self):
         # MJ-REQ-151 defines the company cap as applications per company per

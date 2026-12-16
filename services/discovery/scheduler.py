@@ -35,11 +35,6 @@ LIMIT_WINDOWS = {
     "daily": timedelta(days=1),
 }
 MAX_LIMIT_ADMISSIONS = 10000
-GLOBAL_LIMIT_ENV_NAMES = (
-    "MJOBS_SUBMISSION_HOURLY_LIMIT",
-    "MJOBS_SUBMISSION_DAILY_LIMIT",
-    "MJOBS_SUBMISSION_COMPANY_LIMIT",
-)
 
 
 def _parse_timestamp(value):
@@ -110,7 +105,7 @@ def _campaign_limit_failure(campaign_usage, profile_usage, at, search_id,
     return None
 
 
-def _limit_usage_records(receipts, at):
+def _limit_usage_records(receipts, at, campaign_ids):
     """Build bounded immutable campaign/profile admissions from durable receipts."""
     campaign_usage = {}
     profile_usage = {}
@@ -121,6 +116,10 @@ def _limit_usage_records(receipts, at):
         campaign_id = receipt["entity_id"]
         profile_id = payload.get("profile_id") if isinstance(payload, dict) else None
         if not isinstance(campaign_id, str) or not isinstance(profile_id, str):
+            continue
+        if payload.get("campaign") is not True and campaign_id not in campaign_ids:
+            # Plain saved-search admissions keep their prior cadence behavior
+            # and are not part of campaign limit accounting.
             continue
         source_id = payload.get("source_id")
         raw_stamp = payload.get("scheduled_for")
@@ -139,20 +138,6 @@ def _limit_usage_records(receipts, at):
             if len(bucket) <= MAX_LIMIT_ADMISSIONS:
                 bucket.append((stamp, valid))
     return campaign_usage, profile_usage
-
-
-def _configured_global_limits(environ=None):
-    """Read explicit established global safety limits, or None when unset."""
-    environment = os.environ if environ is None else environ
-    if not any(name in environment for name in GLOBAL_LIMIT_ENV_NAMES):
-        return None
-    from services.applications.configuration import configured_submission_policy
-    policy = configured_submission_policy(environment)
-    return {
-        "hourly": policy.hourly_limit,
-        "daily": policy.daily_limit,
-        "company": policy.company_limit,
-    }
 
 
 def _jitter(source_id, maximum):
@@ -379,6 +364,9 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
     """Enqueue due saved-search discovery, honoring cadence and optional local windows.
 
     Windows gate eligible ticks; they do not promise an exact once-per-day run.
+    Campaign limits apply only to persisted campaign configurations. Any
+    ``global_limits`` are an explicit caller contract; no application-submission
+    environment setting is assumed or reused for discovery.
     """
     at = at or datetime.now(timezone.utc)
     if at.tzinfo is None or at.utcoffset() is None:
@@ -413,7 +401,14 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
             m.audit.c.action == "SEARCH_PROFILE_SCHEDULE_ENQUEUED")).mappings()]
         active = list(connection.execute(select(m.operations).where(
             m.operations.c.state.in_(ACTIVE_STATES))).mappings())
-        campaign_usage, profile_usage = _limit_usage_records(receipts, at)
+        campaign_ids = {
+            row["id"] for row in profiles
+            if isinstance(row.get("criteria"), dict)
+            and "campaign_configuration" in row["criteria"]
+        }
+        campaign_usage, profile_usage = _limit_usage_records(
+            receipts, at, campaign_ids,
+        )
 
         last_enqueued = {}
         for receipt in receipts:
@@ -501,8 +496,9 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
                     campaign_limits = validated_configuration["limits"]
                 else:
                     campaign_limits = None
-                effective_limits = effective_campaign_limits(
-                    campaign_limits or {}, normalized_global_limits,
+                effective_limits = (
+                    effective_campaign_limits(campaign_limits, normalized_global_limits)
+                    if campaign_limits is not None else None
                 )
                 candidates.append((due_at, search_profile["id"], source_id,
                                    search_profile, campaign_limits, effective_limits))
@@ -517,14 +513,15 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
                                 "reason": "ACTIVE_OPERATION"})
                 continue
             profile_id = search_profile["profile_id"]
-            limit_failure = _campaign_limit_failure(
-                campaign_usage, profile_usage, at, search_id, profile_id,
-                campaign_limits, normalized_global_limits, effective_limits,
-            )
-            if limit_failure:
-                skipped.append({"source_id": source_id, "search_profile_id": search_id,
-                                "reason": limit_failure})
-                continue
+            if campaign_limits is not None:
+                limit_failure = _campaign_limit_failure(
+                    campaign_usage, profile_usage, at, search_id, profile_id,
+                    campaign_limits, normalized_global_limits, effective_limits,
+                )
+                if limit_failure:
+                    skipped.append({"source_id": source_id, "search_profile_id": search_id,
+                                    "reason": limit_failure})
+                    continue
             scheduled_for = at.isoformat()
             params = {
                 "source_id": source_id,
@@ -547,17 +544,22 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
                 task_key=(f"collect:{source_id}:saved-search:{search_id}:"
                           f"{scheduled_for}"),
             )
-            store._audit(connection, search_id, "SEARCH_PROFILE_SCHEDULE_ENQUEUED", {
+            receipt_payload = {
                 "profile_id": search_profile["profile_id"],
                 "source_id": source_id,
                 "scheduled_for": scheduled_for,
-            })
+            }
+            if campaign_limits is not None:
+                receipt_payload["campaign"] = True
+            store._audit(connection, search_id, "SEARCH_PROFILE_SCHEDULE_ENQUEUED",
+                         receipt_payload)
             scheduled.append({"source_id": source_id, "search_profile_id": search_id,
                               "operation_id": operation_id, "scheduled_for": scheduled_for})
             scheduled_sources.add(source_id)
             last_enqueued[(search_id, source_id)] = at
-            campaign_usage.setdefault(search_id, []).append((at, True))
-            profile_usage.setdefault(profile_id, []).append((at, True))
+            if campaign_limits is not None:
+                campaign_usage.setdefault(search_id, []).append((at, True))
+                profile_usage.setdefault(profile_id, []).append((at, True))
     return {"scheduled": scheduled, "skipped": skipped, "checked_at": at.isoformat()}
 
 
@@ -648,8 +650,6 @@ def scheduler_tick(store, redis_connection, at=None, interval_seconds=30,
                    global_limits=None):
     """Run one complete scheduler pass and refresh health only on success."""
     if global_limits is None:
-        global_limits = _configured_global_limits()
-    if global_limits is None:
         result = schedule_due_sources(store, at)
     else:
         result = schedule_due_sources(store, at, global_limits=global_limits)
@@ -667,7 +667,6 @@ def run_forever():
                                             str(DEFAULT_RETENTION_INTERVAL_SECONDS)))
     if not 300 <= retention_interval <= 2592000:
         raise ValueError(f"{RETENTION_INTERVAL_ENV} must be 300 through 2592000")
-    global_limits = _configured_global_limits()
     store = Store(os.environ["MJOBS_DATABASE_URL"])
     redis = None
     next_retention_at = 0.0
@@ -677,11 +676,7 @@ def run_forever():
                                socket_connect_timeout=2, socket_timeout=2)
         while True:
             try:
-                if global_limits is None:
-                    scheduler_tick(store, redis, interval_seconds=interval)
-                else:
-                    scheduler_tick(store, redis, interval_seconds=interval,
-                                   global_limits=global_limits)
+                scheduler_tick(store, redis, interval_seconds=interval)
             except Exception:
                 # Dependency errors can contain secrets in messages or tracebacks.
                 logging.error("SCHEDULER_TICK_FAILED: retrying without losing durable state")
