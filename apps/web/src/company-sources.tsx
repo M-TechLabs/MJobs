@@ -5,6 +5,7 @@ import { SourceLinkEvidence, type LinkVerification } from './source-link-evidenc
 import { CompanySourceMonitoring, type Monitoring } from './company-source-monitoring';
 import { SourceQuality, type SourceQualityValue } from './source-quality';
 import { CompanySourceVerify } from './company-source-verify';
+import { GeneratedCompanyContextPanel } from './company-generated-context';
 
 export type CompanySourceView = {
   id: string;
@@ -357,6 +358,18 @@ export function CompanySources({
         <SourceLinkEvidence evidence={row.quality?.link_verification} />
         <SourceQuality quality={row.quality} />
         <CompanyContextPanel key={`${row.id}:company-context`} row={row} />
+        {profileSelected && selectedProfileId
+          && row.profile_id === selectedProfileId
+          && row.profile_company_associated === true
+          && <GeneratedCompanyContextPanel
+            key={`${selectedProfileId}:${row.id}:generated-context`}
+            profileId={selectedProfileId}
+            source={{
+              id: row.id, company_name: row.company_name,
+              career_url: row.career_url, enabled: row.enabled,
+            }}
+            busy={controlsDisabled}
+          />}
         {row.collector && <section aria-label={`Automatic collection for ${row.company_name}`}>
           <h4>Automatic collection</h4>
           {row.collector.identity_basis === 'USER_CONFIRMED_DOMAIN' &&
