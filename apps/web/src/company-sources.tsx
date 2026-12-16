@@ -6,6 +6,7 @@ import { CompanySourceMonitoring, type Monitoring } from './company-source-monit
 import { SourceQuality, type SourceQualityValue } from './source-quality';
 import { CompanySourceVerify } from './company-source-verify';
 import { GeneratedCompanyContextPanel } from './company-generated-context';
+import { CompanyAdvisorReport } from './company-advisor-report';
 
 export type CompanySourceView = {
   id: string;
@@ -315,6 +316,11 @@ export function CompanySources({
       {!profileSelected && ' Select a profile to see its match counts.'}</p>
     <p className="safety">Reviewed public feeds can be monitored below. Automatic checks require an enabled search profile covering all sources.
       Other source types and actions marked unavailable remain unsupported. External application submission remains OFF.</p>
+    {profileSelected && selectedProfileId && <CompanyAdvisorReport
+      key={`${selectedProfileId}:advisor-report`}
+      profileId={selectedProfileId}
+      busy={controlsDisabled}
+    />}
     {rows.length === 0 && (pageNumber > 1
       ? <p className="empty">No company sources on this page.</p>
       : <p className="empty">No company sources enrolled. Configured public boards below remain separate from learned employer sources.</p>)}
