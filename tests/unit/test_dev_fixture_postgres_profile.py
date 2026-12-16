@@ -316,14 +316,67 @@ class PostgresProfileTests(TestCase):
                 guard.cleanup_postgres(self.PROJECT, self.TOKEN, expected_expiry=self.EXPIRY)
         self.assertIn(cid, fake.containers)
 
-    def test_child_timeout_cleans_up_then_fails_closed(self):
+    def test_child_timeout_cleans_up_and_returns_documented_timeout_status(self):
         fake = FakePostgresDocker()
         watchdog = Mock(poll=Mock(return_value=None))
-        with self.assertRaisesRegex(RuntimeError, "exceeded TTL"):
-            self.run_profile(fake, child_effect=guard.subprocess.TimeoutExpired("c", 1),
-                             watchdog=watchdog)
+        code, watchdog, _, _ = self.run_profile(
+            fake, child_effect=guard.subprocess.TimeoutExpired("c", 1), watchdog=watchdog)
+        self.assertEqual(code, 124)
+        self.assertEqual(guard.POSTGRES_EXIT_TIMEOUT, 124)
         self.assertEqual(fake.containers, {})
         watchdog.terminate.assert_called_once()
+
+    def test_run_sweep_cleanup_failure_is_manual_review_with_exact_id(self):
+        fake = FakePostgresDocker(rm_error=RuntimeError("Docker command failed (1)"))
+        expired = fake.add(self.PROJECT, self.TOKEN, 1, status="exited")
+        with patch.object(guard, "docker", side_effect=fake), patch.object(guard.time, "sleep"):
+            with self.assertRaises(guard.ManualReviewRequired) as caught:
+                guard.sweep_postgres(apply=True)
+        text = str(caught.exception)
+        self.assertIn("MANUAL_REVIEW_REQUIRED", text)
+        self.assertIn(expired, text)
+        self.assertEqual(guard.fail_closed_exit_status(caught.exception), 3)
+
+    def test_sweep_apply_cli_cleanup_failure_is_manual_review_not_plain_error(self):
+        fake = FakePostgresDocker(rm_error=RuntimeError("Docker command failed (1)"))
+        expired = fake.add(self.PROJECT, self.TOKEN, 1, status="exited")
+        with patch.object(guard, "sweep"), patch.object(guard, "docker", side_effect=fake):
+            with self.assertRaises(guard.ManualReviewRequired) as caught:
+                guard.main(["sweep", "--apply"])
+        self.assertIn(expired, str(caught.exception))
+        self.assertNotIn("Docker command failed", str(caught.exception).split(";")[0])
+
+    def test_startup_sweep_cleanup_failure_stops_before_any_create(self):
+        fake = FakePostgresDocker(rm_error=RuntimeError("Docker command failed (1)"))
+        expired = fake.add(self.PROJECT, self.TOKEN, 1, status="exited")
+        with self.assertRaises(guard.ManualReviewRequired) as caught:
+            self.run_profile(fake)
+        self.assertIn(expired, str(caught.exception))
+        self.assertFalse(any(args[0] == "create" for args in fake.commands()))
+
+    def test_compose_run_sweep_cleanup_failure_is_manual_review_with_exact_id(self):
+        fake = FakePostgresDocker(rm_error=RuntimeError("Docker command failed (1)"))
+        expired = fake.add(self.PROJECT, self.TOKEN, 1, status="exited")
+        with patch.object(guard, "sweep"), patch.object(guard, "docker", side_effect=fake), \
+                patch.object(guard.subprocess, "run") as child:
+            with self.assertRaises(guard.ManualReviewRequired) as caught:
+                guard.main(["run", "--", "python", "-c", "pass"])
+        self.assertIn(expired, str(caught.exception))
+        child.assert_not_called()
+
+    def test_sweep_cleanup_failure_is_never_a_plain_runtime_error(self):
+        fake = FakePostgresDocker(rm_error=RuntimeError("Docker command failed (1)"))
+        fake.add(self.PROJECT, self.TOKEN, 1, status="exited")
+        with patch.object(guard, "docker", side_effect=fake):
+            with self.assertRaises(guard.ManualReviewRequired):
+                guard.sweep_postgres(apply=True)
+            # A failure must never be reported as an ordinary runtime error.
+            try:
+                guard.sweep_postgres(apply=True)
+            except guard.ManualReviewRequired:
+                pass
+            except RuntimeError:
+                self.fail("sweep failure escaped without MANUAL_REVIEW_REQUIRED")
 
     def test_child_timeout_with_failed_cleanup_is_manual_review(self):
         fake = FakePostgresDocker(rm_error=RuntimeError("Docker command failed (1)"))

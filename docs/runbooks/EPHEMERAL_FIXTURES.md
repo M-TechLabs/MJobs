@@ -78,11 +78,16 @@ guard never pulls). It has no Compose project, volumes or networks:
   removal it verifies that ID, the name, the ownership labels, the lease and
   the resolved image digest, then re-lists to prove removal. It never prunes
   and never touches unlabelled or other-project containers.
-- Fail closed: any cleanup or watchdog failure, child timeout, Ctrl-C with
-  unproven cleanup, or ownership mismatch prints
+- Fail closed: any cleanup or watchdog failure, including every cleanup in
+  `sweep --apply`, the startup sweep and the compose-path sweep, plus an
+  ownership mismatch or a Ctrl-C/timeout whose cleanup is not proven, prints
   `MANUAL_REVIEW_REQUIRED ... container_id=<exact ID>` on stderr and exits with
-  status 3. A verified Ctrl-C returns 130; other child failures exit 1 after
-  verified cleanup, and a child killed by a signal reports 128+signal.
+  status 3. A sweep stops at the first unproven removal.
+- Exit statuses for `run --profile postgres`: the child's own status (a child
+  killed by a signal reports 128+signal); **130** for Ctrl-C with verified
+  cleanup; **124** when the child exceeds its TTL with verified cleanup
+  (GNU `timeout` convention); **1** for any other run failure after verified
+  cleanup; **3** for `MANUAL_REVIEW_REQUIRED`.
 - Output carries the container ID and image digest but never the password or
   DSN; the watchdog command line carries only the project, token, lease and
   container ID.

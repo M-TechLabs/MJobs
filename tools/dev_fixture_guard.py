@@ -5,6 +5,7 @@ cleanup. Unlabelled legacy fixtures, personal stacks and production are untouche
 """
 import argparse
 import base64
+import enum
 from collections import defaultdict
 import hashlib
 import hmac
@@ -748,6 +749,10 @@ POSTGRES_MEMORY = "512m"
 POSTGRES_CPUS = "1"
 POSTGRES_PIDS_LIMIT = "256"
 POSTGRES_READY_TIMEOUT_SECONDS = 90
+# Documented exit statuses for the PostgreSQL profile (see the runbook).
+POSTGRES_EXIT_INTERRUPTED = 130
+POSTGRES_EXIT_TIMEOUT = 124
+POSTGRES_EXIT_MANUAL_REVIEW = 3
 POSTGRES_TARGET_NAMES = frozenset({
     "MJOBS_DATABASE_URL", "MJOBS_DATABASE_URL_FILE", "MJOBS_ACCEPTANCE_HISTORY_DB",
     "DATABASE_URL", "MJOBS_TEST_POSTGRES_URL", "MJOBS_57_DISPOSABLE_POSTGRES_URL",
@@ -768,7 +773,15 @@ def manual_review_error(project, container_id, reason):
 
 
 def fail_closed_exit_status(exc):
-    return 3 if isinstance(exc, ManualReviewRequired) else 1
+    return POSTGRES_EXIT_MANUAL_REVIEW if isinstance(exc, ManualReviewRequired) else 1
+
+
+class RunOutcome(enum.Enum):
+    """Typed result of the child phase; used instead of free-form failure strings."""
+    COMPLETED = "completed"
+    INTERRUPTED = "interrupted"
+    TIMEOUT = "timeout"
+    FAILED = "failed"
 
 
 def postgres_target_variable(name):
@@ -900,7 +913,11 @@ def sweep_postgres(apply=False, env=None):
             continue
         print(f"Expired managed PostgreSQL fixture: {project}")
         if apply:
-            cleanup_postgres(project, token, expected_expiry=expiry, env=env)
+            try:
+                cleanup_postgres(project, token, expected_expiry=expiry, env=env)
+            except (RuntimeError, ValueError, OSError) as exc:
+                # Every sweep path (CLI, startup and compose) must fail closed with the ID.
+                raise manual_review_error(project, row.get("Id"), str(exc)) from None
             print("Removed only token-verified disposable PostgreSQL fixture")
 
 
@@ -983,7 +1000,8 @@ def run_postgres(args, command):
     cleaned = False
     cleanup_reason = "no container identity was established"
     code = None
-    failure = None
+    outcome = RunOutcome.COMPLETED
+    failure = ""
     try:
         container_id = docker(*postgres_create_arguments(project, token, expiry, image_id),
                               env=docker_env, timeout=120).strip()
@@ -1003,13 +1021,13 @@ def run_postgres(args, command):
                                 timeout=args.ttl_minutes * 60, check=False)
         code = normalized_child_status(result.returncode)
     except KeyboardInterrupt:
-        code, failure = 130, "interrupted"
+        outcome = RunOutcome.INTERRUPTED
     except subprocess.TimeoutExpired:
-        failure = "child exceeded TTL"
+        outcome = RunOutcome.TIMEOUT
     except (RuntimeError, ValueError) as exc:
-        failure = str(exc)
+        outcome, failure = RunOutcome.FAILED, str(exc)
     except BaseException as exc:
-        failure = exc.__class__.__name__
+        outcome, failure = RunOutcome.FAILED, exc.__class__.__name__
     finally:
         try:
             cleanup_postgres(project, token, container_id=container_id,
@@ -1022,11 +1040,15 @@ def run_postgres(args, command):
             watchdog.terminate()
     if not cleaned:
         raise manual_review_error(project, container_id, cleanup_reason)
-    if failure == "interrupted":
+    if outcome is RunOutcome.INTERRUPTED:
         print("Interrupted; disposable PostgreSQL fixture removal verified", file=sys.stderr,
               flush=True)
-        return code
-    if failure is not None:
+        return POSTGRES_EXIT_INTERRUPTED
+    if outcome is RunOutcome.TIMEOUT:
+        print(f"Child exceeded the {args.ttl_minutes}-minute TTL; disposable PostgreSQL "
+              "fixture removal verified", file=sys.stderr, flush=True)
+        return POSTGRES_EXIT_TIMEOUT
+    if outcome is RunOutcome.FAILED:
         raise RuntimeError(f"PostgreSQL fixture run failed after verified cleanup: {failure}")
     return code
 
