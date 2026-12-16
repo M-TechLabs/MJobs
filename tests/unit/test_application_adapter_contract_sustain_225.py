@@ -161,11 +161,15 @@ class ApplicationAdapterContractTests(unittest.TestCase):
                         self.assertEqual(first, second)
                         if provider == "generic_html":
                             # PR #1544 (issue #123, MJ-REQ-122.A10): the metadata-only
-                            # analyzer fails closed as UNKNOWN for markup it cannot prove.
-                            # Either status pauses; neither may proceed. Recognized fields
-                            # are value-free metadata that remain under human review.
-                            self.assertIn(first["status"], {"REVIEW_REQUIRED", "UNKNOWN"})
-                            self.assertNotEqual(first["status"], "PASS")
+                            # analyzer pins each markup to one exact outcome. Challenge
+                            # markup pauses for review; markup it cannot prove fails closed.
+                            if markup is AUTH_CHALLENGE_HTML:
+                                self.assertEqual(first["status"], "REVIEW_REQUIRED")
+                                self.assertEqual(first["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                            else:
+                                self.assertEqual(first["status"], "UNKNOWN")
+                                self.assertEqual(first["reason"], "FORM_STRUCTURE_UNSUPPORTED")
+                                self.assertEqual(first["fields"], [])
                             for field in first["fields"]:
                                 self.assertTrue(field["review_reason"])
                                 self.assertNotIn("value", field)
