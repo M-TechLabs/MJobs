@@ -40,8 +40,52 @@ PAUSE_CONTROL_MARGIN_S = 5.0
 PAUSE_CONTROL_WAIT_S = LOCK_TIMEOUT_MS / 1000 + PAUSE_CONTROL_MARGIN_S
 
 
+def _write_pause_control(pause_case, application_id):
+    """Issue the pause control through the SQLite counterpart's helper.
+
+    ``_set_controls`` is an instance method taking ``(case, application_id)``;
+    the bound instance supplies ``case.client``, so the instance is both the
+    receiver and the ``case`` argument.
+    """
+    return pause_case._set_controls(
+        pause_case, application_id, request_id="pg-pause-owns-row", paused=True,
+    )
+
+
 class ApplicationPauseResume154PostgresSafetyTests(unittest.TestCase):
     """URL and opt-in gate checks; these tests never connect to PostgreSQL."""
+
+    def test_pause_control_helper_binds_instance_and_case_offline(self):
+        class _Response:
+            status_code = 200
+            text = ""
+
+            @staticmethod
+            def json():
+                return {"controls": {"paused": True}}
+
+        class _StubClient:
+            def __init__(self):
+                self.calls = []
+
+            def put(self, path, json):
+                self.calls.append((path, json))
+                return _Response()
+
+        pause_case = ApplicationPauseResume154Tests(
+            "test_mock_run_pause_between_precheck_and_claim_requeues_same_operation",
+        )
+        pause_case.client = _StubClient()
+        _write_pause_control(pause_case, "app-offline")
+        self.assertEqual(len(pause_case.client.calls), 1)
+        path, body = pause_case.client.calls[0]
+        self.assertEqual(
+            path,
+            "/profiles/fixture/applications/app-offline/controlled-dry-run/controls",
+        )
+        self.assertEqual(body, {
+            "request_id": "pg-pause-owns-row", "paused": True, "daily_limit": 10,
+        })
 
     def test_rejects_non_disposable_postgres_targets(self):
         for value in (
@@ -275,10 +319,7 @@ class ApplicationPauseResume154PostgresTests(unittest.TestCase):
 
         def pause_writer():
             try:
-                ApplicationPauseResume154Tests._set_controls(
-                    self.pause_case, self.fixture.application_id,
-                    request_id="pg-pause-owns-row", paused=True,
-                )
+                _write_pause_control(self.pause_case, self.fixture.application_id)
                 pause_outcome.append(True)
             except BaseException as error:
                 pause_errors.append(error)
@@ -297,7 +338,26 @@ class ApplicationPauseResume154PostgresTests(unittest.TestCase):
         pause_future = admission_future = None
         try:
             pause_future = pause_pool.submit(pause_writer)
-            if not control_inserted.wait(PAUSE_CONTROL_WAIT_S):
+            # Poll so an exception in the pause thread fails the test at once
+            # with its real type and message instead of as a wait timeout.
+            deadline = time.monotonic() + PAUSE_CONTROL_WAIT_S
+            while not control_inserted.is_set() and not pause_future.done():
+                if time.monotonic() >= deadline:
+                    break
+                control_inserted.wait(0.05)
+            if not control_inserted.is_set():
+                if pause_errors:
+                    error = pause_errors[0]
+                    self.fail(
+                        "pause thread raised before writing its control event: "
+                        f"{type(error).__name__}: {error}; "
+                        + self._pause_wait_diagnostics(pause_future, pause_errors)
+                    )
+                if pause_future.done():
+                    self.fail(
+                        "pause thread finished without writing its control event; "
+                        + self._pause_wait_diagnostics(pause_future, pause_errors)
+                    )
                 self.fail(
                     "pause API did not write its control event within "
                     f"{PAUSE_CONTROL_WAIT_S:.1f}s (lock_timeout={LOCK_TIMEOUT_MS}ms "
