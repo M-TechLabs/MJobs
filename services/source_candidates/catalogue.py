@@ -177,6 +177,51 @@ def _domain(value: str | None) -> str | None:
     return host[4:] if host and host.startswith("www.") else host
 
 
+def _public_hop(value: object) -> str | dict[str, str] | None:
+    if isinstance(value, str):
+        return _safe_url(value)
+    if (isinstance(value, dict) and len(value) == 1
+            and type(value.get("state")) is str
+            and value.get("state") == "UNKNOWN"):
+        return {"state": "UNKNOWN"}
+    return None
+
+
+def _project_observation_readback(observation: dict) -> dict:
+    projected = dict(observation)
+    for key in ("source_url", "application_url"):
+        value = projected.get(key)
+        projected[key] = _safe_url(value) if isinstance(value, str) else None
+    hops = projected.get("observed_hops")
+    projected["observed_hops"] = [
+        safe_hop for value in (hops if isinstance(hops, list) else [])
+        if (safe_hop := _public_hop(value)) is not None
+    ]
+    return projected
+
+
+def _project_review_readback(review: dict) -> dict:
+    projected = dict(review)
+    reference = projected.get("api_feed_evidence_reference")
+    projected["api_feed_evidence_reference"] = (
+        _safe_url(reference) if isinstance(reference, str) else None)
+    return projected
+
+
+def _project_candidate_readback(candidate: dict) -> dict:
+    """Return a public read projection without rewriting stored evidence."""
+    projected = dict(candidate)
+    projected["observations"] = [
+        _project_observation_readback(row)
+        for row in candidate.get("observations") or []
+    ]
+    projected["review_history"] = [
+        _project_review_readback(row)
+        for row in candidate.get("review_history") or []
+    ]
+    return projected
+
+
 def _origin(value: object) -> str | None:
     if not isinstance(value, str):
         return None
@@ -370,7 +415,9 @@ def list_candidates(store, profile_id: str):
             observation["job_context"] = job_contexts.get(observation["job_id"])
             observation["application_context"] = application_contexts.get(
                 observation["application_id"])
-        return {"candidates": candidates}
+        return {"candidates": [
+            _project_candidate_readback(candidate) for candidate in candidates
+        ]}
 
 
 def report_source_candidate(store, *, profile_id: str, request_id: str,

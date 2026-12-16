@@ -8,7 +8,7 @@ from unittest.mock import patch
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, delete, select
+from sqlalchemy import create_engine, delete, select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -39,6 +39,306 @@ class SourceCandidateCaptureTests(unittest.TestCase):
         self.client.close()
         self.store.engine.dispose()
         self.temp.cleanup()
+
+    def _snapshot_candidate_evidence(self):
+        tables = (
+            m.source_candidates, m.source_candidate_observations,
+            m.source_candidate_reviews,
+        )
+        with self.store.engine.connect() as connection:
+            return {
+                table.name: [dict(row) for row in connection.execute(
+                    select(table).order_by(*table.primary_key.columns),
+                ).mappings()]
+                for table in tables
+            }
+
+    def test_public_list_projects_legacy_private_urls_and_evidence_without_rewriting(self):
+        captured = self.client.post("/source-candidates", json={
+            "profile_id": "fixture", "request_id": "legacy-readback-fixture",
+            "source_url": "https://Referrer.Example.Invalid/Jobs/Origin",
+            "application_url": "https://Apply.Example.Invalid/Jobs/Role-1",
+            "discovery_origin": "LinkedIn",
+            "observed_hops": ["https://Apply.Example.Invalid/Jobs/Hop-1"],
+        })
+        self.assertEqual(captured.status_code, 201, captured.text)
+        candidate_id = captured.json()["candidate"]["id"]
+        review_payload = {
+            "state": "BLOCKED",
+            "site_type": "ATS",
+            "reason": "Legacy Review Evidence Keeps Mixed Case",
+            "api_feed_evidence_status": "BLOCKED",
+            "api_feed_evidence_reference": "https://Docs.Example.Invalid/Feeds/Public",
+            "api_feed_evidence_note": "Legacy Evidence Note Keeps Mixed Case",
+            "access_terms_note": "Legacy Access Note",
+            "capabilities_limits_note": "Legacy Capability Note",
+            "expected_value_maintenance_note": "Legacy Value Note",
+            "request_id": "legacy-readback-review",
+        }
+        reviewed = self.client.put(
+            f"/profiles/fixture/source-candidates/{candidate_id}/review",
+            json=review_payload,
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        other_capture = self.client.post("/source-candidates", json={
+            "profile_id": "other", "request_id": "legacy-readback-other",
+            "application_url": "https://Other.Example.Invalid/Jobs/Role-Other",
+        })
+        self.assertEqual(other_capture.status_code, 201, other_capture.text)
+        other_id = other_capture.json()["candidate"]["id"]
+
+        mixed_hops = [
+            "HTTPS://Apply.Example.Invalid/Hops/Case-Sensitive?token=synthetic-private-token#frag",
+            {"state": "UNKNOWN"},
+            {
+                "state": "UNKNOWN",
+                "source_url": "https://private.example.invalid/?token=synthetic-private-token",
+            },
+            {"state": "SUPPORTED"},
+            {"private": "synthetic-private-field"},
+            "file:///private/synthetic-private-path",
+            None,
+            ["https://apply.example.invalid/hops/nested"],
+        ]
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.source_candidate_observations).where(
+                m.source_candidate_observations.c.candidate_id == candidate_id,
+            ).values(
+                source_url=(
+                    "https://Referrer.Example.Invalid/Jobs/Origin"
+                    "?token=synthetic-private-token#fragment"
+                ),
+                application_url=(
+                    "https://user:synthetic-private-password@"
+                    "Apply.Example.Invalid/Jobs/Role-1"
+                ),
+                observed_hops=mixed_hops,
+            ))
+            connection.execute(update(m.source_candidate_reviews).where(
+                m.source_candidate_reviews.c.candidate_id == candidate_id,
+            ).values(
+                api_feed_evidence_reference=(
+                    "https://Docs.Example.Invalid/Feeds/Public"
+                    "?token=synthetic-private-token#frag"
+                ),
+            ))
+            connection.execute(update(m.source_candidate_observations).where(
+                m.source_candidate_observations.c.candidate_id == other_id,
+            ).values(
+                source_url=(
+                    "https://Other.Example.Invalid/Jobs/Origin"
+                    "?token=synthetic-private-token"
+                ),
+                application_url=None,
+                observed_hops=["file:///private/synthetic-private-other-hop"],
+            ))
+        stored_before = self._snapshot_candidate_evidence()
+
+        listed = self.client.get("/source-candidates", params={"profile_id": "fixture"})
+
+        self.assertEqual(listed.status_code, 200, listed.text)
+        candidates = listed.json()["candidates"]
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        self.assertEqual(candidate["id"], candidate_id)
+        self.assertNotIn("synthetic-private", listed.text)
+        observation = candidate["observations"][0]
+        self.assertEqual(observation["source_url"],
+                         "https://referrer.example.invalid/Jobs/Origin")
+        self.assertIsNone(observation["application_url"])
+        self.assertEqual(observation["observed_hops"], [
+            "https://apply.example.invalid/Hops/Case-Sensitive",
+            {"state": "UNKNOWN"},
+        ])
+        self.assertEqual(observation["capture_key"],
+                         "MANUAL_CAPTURE:legacy-readback-fixture")
+        self.assertEqual(observation["discovery_origin"], "LinkedIn")
+        history = candidate["review_history"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["api_feed_evidence_reference"],
+                         "https://docs.example.invalid/Feeds/Public")
+        self.assertEqual(history[0]["reason"], review_payload["reason"])
+        self.assertEqual(history[0]["api_feed_evidence_note"],
+                         review_payload["api_feed_evidence_note"])
+        self.assertEqual(history[0]["access_terms_note"],
+                         review_payload["access_terms_note"])
+        self.assertEqual(self._snapshot_candidate_evidence(), stored_before)
+
+        isolated = self.client.get("/source-candidates", params={"profile_id": "unrelated"})
+        self.assertEqual(isolated.status_code, 200, isolated.text)
+        self.assertEqual(isolated.json()["candidates"], [])
+        other_listed = self.client.get("/source-candidates", params={"profile_id": "other"})
+        self.assertEqual(other_listed.status_code, 200, other_listed.text)
+        self.assertNotIn("synthetic-private", other_listed.text)
+        other_candidate = other_listed.json()["candidates"][0]
+        self.assertEqual(other_candidate["id"], other_id)
+        other_observation = other_candidate["observations"][0]
+        self.assertEqual(other_observation["source_url"],
+                         "https://other.example.invalid/Jobs/Origin")
+        self.assertIsNone(other_observation["application_url"])
+        self.assertEqual(other_observation["observed_hops"], [])
+        self.assertEqual(self._snapshot_candidate_evidence(), stored_before)
+
+    def test_legacy_projection_matches_evaluation_and_mutation_routes(self):
+        captured = self.client.post("/source-candidates", json={
+            "profile_id": "fixture", "request_id": "compat-legacy-capture",
+            "source_url": "https://Referrer.Example.Invalid/Jobs/Origin",
+            "application_url": "https://Apply.Example.Invalid/Compatibility/Role",
+            "discovery_origin": "Referral",
+            "observed_hops": ["https://Apply.Example.Invalid/Compatibility/Hop-1"],
+        })
+        self.assertEqual(captured.status_code, 201, captured.text)
+        candidate_id = captured.json()["candidate"]["id"]
+        review_payload = {
+            "state": "BLOCKED",
+            "site_type": "ATS",
+            "reason": "Legacy review evidence for compatibility readback.",
+            "api_feed_evidence_status": "BLOCKED",
+            "api_feed_evidence_reference": "https://Docs.Example.Invalid/Compatibility/Feed",
+            "api_feed_evidence_note": "Legacy evidence note.",
+            "access_terms_note": "Legacy terms note.",
+            "capabilities_limits_note": "Legacy capability note.",
+            "expected_value_maintenance_note": "Legacy value note.",
+            "request_id": "compat-legacy-review",
+        }
+        reviewed = self.client.put(
+            f"/profiles/fixture/source-candidates/{candidate_id}/review",
+            json=review_payload,
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.source_candidate_observations).where(
+                m.source_candidate_observations.c.candidate_id == candidate_id,
+            ).values(
+                source_url=(
+                    "https://Referrer.Example.Invalid/Jobs/Origin"
+                    "?token=synthetic-private-token"
+                ),
+                application_url=None,
+                observed_hops=[
+                    "https://Apply.Example.Invalid/Compatibility/Hop-1?token=synthetic-private-token",
+                    {"state": "UNKNOWN"},
+                    "file:///private/synthetic-private-path",
+                ],
+            ))
+            connection.execute(update(m.source_candidate_reviews).where(
+                m.source_candidate_reviews.c.candidate_id == candidate_id,
+            ).values(
+                api_feed_evidence_reference=(
+                    "https://Docs.Example.Invalid/Compatibility/Feed"
+                    "?token=synthetic-private-token"
+                ),
+            ))
+        stored_before = self._snapshot_candidate_evidence()
+
+        normal = self.client.get("/source-candidates", params={"profile_id": "fixture"})
+        evaluation = self.client.get(
+            f"/profiles/fixture/source-candidates/{candidate_id}/evaluation")
+
+        self.assertEqual(normal.status_code, 200, normal.text)
+        self.assertEqual(evaluation.status_code, 200, evaluation.text)
+        self.assertNotIn("synthetic-private", normal.text)
+        self.assertNotIn("synthetic-private", evaluation.text)
+        normal_candidate = normal.json()["candidates"][0]
+        evaluation_body = evaluation.json()
+        self.assertEqual(evaluation_body["candidate"], normal_candidate)
+        self.assertEqual(evaluation_body["evaluation"],
+                         normal_candidate["review_history"][-1])
+        self.assertEqual(normal_candidate["observations"][0]["source_url"],
+                         "https://referrer.example.invalid/Jobs/Origin")
+        self.assertEqual(normal_candidate["observations"][0]["observed_hops"], [
+            "https://apply.example.invalid/Compatibility/Hop-1",
+            {"state": "UNKNOWN"},
+        ])
+        self.assertEqual(
+            normal_candidate["review_history"][0]["api_feed_evidence_reference"],
+            "https://docs.example.invalid/Compatibility/Feed",
+        )
+        self.assertEqual(self._snapshot_candidate_evidence(), stored_before)
+
+        updated = self.client.put(
+            f"/profiles/fixture/source-candidates/{candidate_id}/review",
+            json={
+                "state": "NEEDS_REVIEW",
+                "site_type": "ATS",
+                "reason": "Compatibility review update.",
+                "api_feed_evidence_status": "UNKNOWN",
+                "api_feed_evidence_reference": None,
+                "api_feed_evidence_note": "No documented feed.",
+                "access_terms_note": "Terms remain unknown.",
+                "capabilities_limits_note": "Collection remains disabled.",
+                "expected_value_maintenance_note": "Value remains unknown.",
+                "request_id": "compat-legacy-review-2",
+            },
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertNotIn("synthetic-private", updated.text)
+        updated_body = updated.json()
+        self.assertEqual(updated_body["observations"][0]["source_url"],
+                         "https://referrer.example.invalid/Jobs/Origin")
+        self.assertEqual(updated_body["observations"][0]["observed_hops"], [
+            "https://apply.example.invalid/Compatibility/Hop-1",
+            {"state": "UNKNOWN"},
+        ])
+        self.assertEqual(
+            updated_body["review_history"][0]["api_feed_evidence_reference"],
+            "https://docs.example.invalid/Compatibility/Feed",
+        )
+        legacy_rows = self._snapshot_candidate_evidence()
+        self.assertEqual(legacy_rows[m.source_candidate_observations.name][0]
+                         ["source_url"],
+                         stored_before[m.source_candidate_observations.name][0]
+                         ["source_url"])
+        legacy_review = next(
+            row for row in legacy_rows[m.source_candidate_reviews.name]
+            if row["reason"] == review_payload["reason"]
+        )
+        stored_legacy_review = next(
+            row for row in stored_before[m.source_candidate_reviews.name]
+            if row["reason"] == review_payload["reason"]
+        )
+        self.assertEqual(legacy_review["api_feed_evidence_reference"],
+                         stored_legacy_review["api_feed_evidence_reference"])
+
+        second_capture = self.client.post("/source-candidates", json={
+            "profile_id": "fixture", "request_id": "compat-new-capture",
+            "source_url": "https://Second.Example.Invalid/Jobs/Origin",
+            "application_url": "https://Apply.Example.Invalid/Compatibility/Role",
+            "discovery_origin": "Referral",
+            "observed_hops": ["https://Apply.Example.Invalid/Compatibility/Hop-2"],
+        })
+        self.assertEqual(second_capture.status_code, 201, second_capture.text)
+        self.assertNotIn("synthetic-private", second_capture.text)
+        second_candidate = second_capture.json()["candidate"]
+        self.assertEqual(len(second_candidate["observations"]), 2)
+        legacy_observation = next(
+            row for row in second_candidate["observations"]
+            if row["capture_key"] == "MANUAL_CAPTURE:compat-legacy-capture"
+        )
+        self.assertEqual(legacy_observation["source_url"],
+                         "https://referrer.example.invalid/Jobs/Origin")
+        self.assertIsNone(legacy_observation["application_url"])
+        self.assertEqual(legacy_observation["observed_hops"], [
+            "https://apply.example.invalid/Compatibility/Hop-1",
+            {"state": "UNKNOWN"},
+        ])
+        self.assertEqual(
+            second_candidate["review_history"][0]["api_feed_evidence_reference"],
+            "https://docs.example.invalid/Compatibility/Feed",
+        )
+        stored_after_captures = self._snapshot_candidate_evidence()
+        stored_legacy_observation = next(
+            row for row in stored_after_captures[m.source_candidate_observations.name]
+            if row["capture_key"] == "MANUAL_CAPTURE:compat-legacy-capture"
+        )
+        self.assertIn("synthetic-private-token",
+                      stored_legacy_observation["source_url"])
+        self.assertIsNone(stored_legacy_observation["application_url"])
+        self.assertEqual(stored_legacy_observation["observed_hops"], [
+            "https://Apply.Example.Invalid/Compatibility/Hop-1?token=synthetic-private-token",
+            {"state": "UNKNOWN"},
+            "file:///private/synthetic-private-path",
+        ])
 
     def test_manual_capture_catalogues_destination_without_overwriting_reported_origin(self):
         payload = {
