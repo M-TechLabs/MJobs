@@ -24,7 +24,19 @@ def test_versioned_contacts_mount_scope_and_downgrade_protection(tmp_path, monke
     monkeypatch.setenv("MJOBS_DATABASE_URL", url)
     config = Config(str(ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT / "migrations"))
-    assert ScriptDirectory.from_config(config).get_heads() == [CONTACTS]
+    scripts = ScriptDirectory.from_config(config)
+    heads = scripts.get_heads()
+    assert len(heads) == 1, f"expected one Alembic head, found {heads}"
+    assert scripts.get_revision(CONTACTS).down_revision == PREVIOUS
+    ancestors = set()
+    pending = [heads[0]]
+    while pending:
+        revision = pending.pop()
+        if revision is not None and revision not in ancestors:
+            ancestors.add(revision)
+            parents = scripts.get_revision(revision).down_revision
+            pending.extend((parents,) if isinstance(parents, str) else parents or ())
+    assert CONTACTS in ancestors, f"{CONTACTS} is not an ancestor of current head {heads[0]}"
     command.upgrade(config, PREVIOUS)
     store = Store(url)
     try:

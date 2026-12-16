@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "issue": 455,
+  "requirement": "MJ-REF-044",
+  "result": "PASS",
+  "recorded_at_utc": "2026-12-16T09:27:50Z",
+  "scope": "Literal local profile-section recommendation acceptance through the normal Profile UI and API.",
+  "criteria": [
+    {
+      "id": "C1",
+      "result": "PASS",
+      "evidence": "Deterministic recommendations use the selected goals and section-specific verified, user-approved, sourced facts. Unit checks cover goal selection, missing inputs, ambiguous IDs, malformed and nonfinite confidence and unsupported facts. The normal Profile UI exercise requests related recommendations against a synthetic profile."
+    },
+    {
+      "id": "C2",
+      "result": "PASS",
+      "evidence": "Mounted review presents the before and proposed text, supporting fact identifiers and missing-evidence labels. Tests deny invented or unsupported facts, and profile text and facts retain the same saved version."
+    },
+    {
+      "id": "C3",
+      "result": "PASS",
+      "evidence": "API and loopback UI persist an append-only sequence of review decisions and verify reopen and profile isolation. Stale revisions and invalid approvals do not append history. The flow has no external profile update. The browser fixture blocks remote requests and reads back the stored synthetic decisions."
+    }
+  ],
+  "prerequisites": {
+    "MJ-REQ-092": "PASS",
+    "MJ-REQ-095": "PASS",
+    "MJ-REQ-096": "PASS",
+    "MJ-PR-026": "PASS",
+    "MJ-PR-027": "PASS",
+    "MJ-PR-148": "MERGED",
+    "MJ-PR-149": "MERGED"
+  },
+  "source": {
+    "protected_commit": "835c6fae1f0f823f42ce8f5dd2b6772ac1e1c9de",
+    "protected_tree": "fe17be41d4e12bafaf9b0b81478a671da617ca94",
+    "reviewed_head": "58c96ed78fac7b2be7fe22d5a7f25475d36abc8b",
+    "protected_pr": "https://github.com/MulattoTech/MJobs/pull/1656",
+    "local_required_status_evidence": "https://github.com/MulattoTech/MJobs/pull/1656#issuecomment-7765589966",
+    "feature_blobs_at_protected_head": {
+      "apps/api/main.py": "71805266bd1015a0367f4d37a3034826d1cbba23",
+      "apps/api/profile_section_recommendations.py": "999341e2d3c86da255e6c6392ca4db131039980a",
+      "apps/web/src/main.tsx": "8b4db147e41558ad2cc5ef5231b7945d2d1f7c4f",
+      "apps/web/src/profile-section-recommendations-client.test.ts": "39531e818a9ad1a595ff678ce5d7986bd036a849",
+      "apps/web/src/profile-section-recommendations-client.ts": "429ccd1584804c3f68761699e13ed9d43c180ba4",
+      "apps/web/src/profile-section-recommendations.test.tsx": "d4be765e10cfa7b1e85d5a6f83c15ff5d027da54",
+      "apps/web/src/profile-section-recommendations.tsx": "17ae0b5ffd7dfdb6e135a2ad764a82f595398299",
+      "migrations/versions/20261216sr01_profile_section_recommendation_revisions.py": "45e530858a674208cabaae03d821b37cad3c377a",
+      "packages/persistence/profile_section_recommendations.py": "850fb5b2dada55a8de0e51fb5c1cfdae50bc7b7e",
+      "packages/persistence/store.py": "72a201ce16a34968077861eec21c8b5df000ead7",
+      "services/career_profile/section_recommendations.py": "38eaf424d26bb8736d1b47b668098e392356577a",
+      "tests/browser/test_profile_section_recommendations_connected_455.py": "e8c3e84600dae995135b7557ec9d6951678a1a1e",
+      "tests/integration/test_profile_section_recommendations_api.py": "234a4ecf9f0002ee73e20c64bdc02f07896d75b4",
+      "tests/unit/test_profile_section_recommendations.py": "91e76bf25ea61a422b12dbc6fb09f942ea2ca703"
+    }
+  },
+  "verification": {
+    "protected_backend": {
+      "command": "python -B -m pytest -p no:cacheprovider -q tests/unit/test_profile_section_recommendations.py tests/integration/test_profile_section_recommendations_api.py",
+      "result": "13 passed, 46 subtests passed"
+    },
+    "protected_migrations": {
+      "command": "python -B -m alembic heads",
+      "result": "20261216sr01 (head)"
+    },
+    "exact_reviewed_tree": {
+      "independent": "13 Python checks and 46 subtests, eight cached Vitest cases, exact feature blob comparison and sole migration head.",
+      "author": "13 Python checks and 46 subtests, eight web tests, lint/type/build and one guarded loopback Chromium case from tests/browser/test_profile_section_recommendations_connected_455.py.",
+      "browser_scope": "One local Chromium case authored on the exact protected tree. The independent reviewer examined the case and receipt without rerunning it."
+    }
+  },
+  "limitations": [
+    "Synthetic SQLite and a single local browser witness. PostgreSQL and hosted verification were not run.",
+    "The rule-based flow uses no live model, provider, or account. External profiles and actual submissions were not exercised.",
+    "Acceptance covers this literal requirement and does not alter live release readiness."
+  ]
+}
