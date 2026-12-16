@@ -76,6 +76,18 @@
         </div>
       </section>
 
+      <section aria-labelledby="offline-title">
+        <h2 id="offline-title">Offline name fill</h2>
+        <p class="hint">Optional. Keep reviewed, unedited name fields on this device for up to 24 hours so you can fill them when MJobs is not running. Email, phone, address and sensitive answers are never kept offline.</p>
+        <label class="field-use" for="offline-opt-in"><input id="offline-opt-in" type="checkbox"> Allow offline name fill on this device</label>
+        <div class="button-stack">
+          <button id="offline-save-button" type="button">Save selected reviewed name fields for offline use</button>
+          <button id="offline-load-button" type="button">Use offline name fields</button>
+          <button id="offline-clear-button" type="button">Remove offline values</button>
+        </div>
+        <p id="offline-status" class="hint" role="status" aria-live="polite">Offline name fill is off unless you opt in.</p>
+      </section>
+
       <section aria-labelledby="resolution-title">
         <h2 id="resolution-title">MJobs resolution</h2>
         <p id="resolution-result" class="hint" role="status">No page captured.</p>
