@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "issue": 55,
+  "requirement": "MJ-REQ-054",
+  "result": "PARTIAL",
+  "recorded_at_utc": "2026-12-16T15:51:00Z",
+  "scope": "Evidence-only scoped record for the already-enrolled synthetic employer company source: scheduled monitoring keeps its persisted cadence across a Store reopen, makes no fetch before the persisted next_due time, and on the due tick persists one new canonical posting. Derived from the verified protected merge of PR 1648. No new runtime was executed for this record.",
+  "verdict_change": "none; MJ-REQ-054 remains PARTIAL and issue #55 and dependent #456 remain open",
+  "source_pr": {
+    "number": 1648,
+    "title": "Verify enrolled employer monitoring cadence across Store reopen",
+    "state": "MERGED",
+    "merged_at_utc": "2026-12-16T12:17:47Z",
+    "status_comment": "https://github.com/MulattoTech/MJobs/pull/1648#issuecomment-7770339179",
+    "reviewed_head_commit": "06ec6075437585645b0e8d2d3c4848e0dc3147fb",
+    "protected_base_commit": "d554b0514a2a6a959fe2a78873a0abac78603492",
+    "merge_commit": "7baa1e53a204c5d6e60f8a6dda58cb88230b8f56",
+    "merge_tree": "98a2aa9e86f9ac2b38ce1a97df4925ad3a4545c5",
+    "delta_from_protected_base": "tests/integration/test_enrolled_company_monitoring_restart_55.py only (176 insertions)",
+    "test_blob": "53a23971089455b05a08640215be27a35753e015",
+    "test_blob_at_merge_commit": "53a23971089455b05a08640215be27a35753e015",
+    "reachable_from_main_at_verification": "837247a4cda7650a2297d16d042e931c4afe4ed8"
+  },
+  "test": {
+    "path": "tests/integration/test_enrolled_company_monitoring_restart_55.py",
+    "case": "test_enrolled_monitor_repeats_on_cadence_and_persists_new_jobs_across_reopen",
+    "proves": [
+      "configure_monitoring on an already-enrolled synthetic employer source stamps next_due; schedule_due_sources delegates to the company monitoring scheduler and enqueues one operation",
+      "the scheduled operation id and SCHEDULED status persist across a Store reopen before execution",
+      "the first run completes once, persists one canonical job and sets HEALTHY with next_due at least POLL_INTERVAL (3600 s) after the trigger",
+      "ticks before the persisted next_due and after a reopen enqueue nothing and make no feed fetch",
+      "a due tick after a reopen, with one new employer job on the feed, completes with one feed fetch, two canonical jobs, two job postings, and a COMPANY_SOURCE_REFRESHED receipt of jobs_enumerated 2, new_postings 1, duplicates 0",
+      "the newest monitoring view and job set agree after a further reopen"
+    ]
+  },
+  "reported_verification": {
+    "source": "PR 1648 status comment (author and independent non-author results as stated there)",
+    "author": "Exact cadence Store-reopen witness passed with 39 adjacent checks on the exact tree.",
+    "independent_nonauthor": {
+      "context": "ctx_0aa83a35b550",
+      "result": "PASS",
+      "detail": "Passed the exact cadence and adjacent scheduled discovery nodes and reproduced the combined 40-test result with one subprocess-only restart test deselected under the guard and three subtests passed. Diff and provenance passed."
+    },
+    "isolation_reported": "Disposable SQLite, fictional in-process HTTP and DNS, external socket refusal and subprocess refusal. No real provider, browser, PostgreSQL, Docker or whole #55 acceptance exercised."
+  },
+  "verified_in_this_record": [
+    "PR 1648 state MERGED with the reviewed head, protected base, merge commit and merge tree listed above (GitHub PR metadata read on 2026-12-16)",
+    "merge commit 7baa1e53 is an ancestor of origin/main 837247a4c and protected base d554b051 is its ancestor",
+    "git rev-parse of the test path at merge commit 7baa1e53 returns blob 53a23971089455b05a08640215be27a35753e015, and the same path at reviewed head 06ec6075 returns the same blob via the GitHub contents API",
+    "the test file read at merge commit 7baa1e53 matches the case described above"
+  ],
+  "not_evidenced_by_this_record": [
+    "original acquisition of the enrolled employer source (how the employer was first discovered and enrolled) beyond the earlier discovery evidence already cited on the row",
+    "an unmonitored employer's identity being discovered and then monitored; this case uses a pre-configured source with an origin-derived company identity",
+    "native ATS collection (Greenhouse, Lever, Ashby, Workday and similar); the fixture is a JSON Feed served in-process",
+    "real public-network collection, live provider behaviour, browser, PostgreSQL, Redis or Docker runs",
+    "production scheduling at process level, worker process restarts and concurrency beyond the in-test reopen",
+    "domain acquisition, automatic useful-job discovery triggers, sitemap collection and whole MJ-REQ-054 acceptance"
+  ],
+  "adjacent_evidence_already_cited_on_row": [
+    "docs/evidence/2026-10-01-company-discovery-core.json",
+    "docs/evidence/2026-10-03-public-company-discovery.json",
+    "docs/evidence/2026-10-03-company-discovery-requests.json"
+  ],
+  "checks_run_for_this_record": [
+    "python -m tools.verification.catalogue",
+    "python -m tools.verification.progress validate",
+    "python -m tools.verification.progress_dashboard --check",
+    "python -m json.tool on this evidence file and planning/CAPABILITY_MATRIX.json",
+    "git diff --check"
+  ],
+  "provenance_note": "No AI-authored source code is added by this record; it is documentation and planning data only."
+}
