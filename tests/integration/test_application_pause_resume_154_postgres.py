@@ -263,9 +263,15 @@ class ApplicationPauseResume154PostgresTests(unittest.TestCase):
             self.assertTrue(admission_started.wait(5.0))
 
             with self.admin.connect() as connection:
+                # after_cursor_execute has returned the INSERT result to
+                # Python, so actor A can be idle in transaction while its row
+                # lock is still held. The unique application_name plus a live
+                # transaction identifies that exact pause connection without
+                # relying on pg_stat_activity.state = 'active'. Actor B's
+                # pg_blocking_pids observation below proves the server lock.
                 holder_pid = connection.execute(text(
                     "SELECT pid FROM pg_stat_activity WHERE application_name = :name "
-                    "AND state = 'active'"
+                    "AND xact_start IS NOT NULL"
                 ), {"name": self.actor_a_name}).scalar_one()
             self.assertIsInstance(holder_pid, int)
             lock_wait = self._server_lock_wait(holder_pid)
@@ -274,14 +280,29 @@ class ApplicationPauseResume154PostgresTests(unittest.TestCase):
             # The pause transaction can commit only after the independent
             # admission connection was observed waiting on its PostgreSQL row lock.
             commit_pause.set()
-            if pause_future is not None:
-                pause_future.result(timeout=10.0)
-            if admission_future is not None:
-                admission_future.result(timeout=10.0)
-            event.remove(self.store_a.engine, "after_cursor_execute", after_control_insert)
-            event.remove(self.store_b.engine, "before_cursor_execute", before_admission_fence)
-            pause_pool.shutdown(wait=True, cancel_futures=True)
-            admission_pool.shutdown(wait=True, cancel_futures=True)
+            try:
+                if pause_future is not None:
+                    pause_future.result(timeout=10.0)
+            finally:
+                try:
+                    if admission_future is not None:
+                        admission_future.result(timeout=10.0)
+                finally:
+                    try:
+                        event.remove(
+                            self.store_a.engine, "after_cursor_execute", after_control_insert,
+                        )
+                    finally:
+                        try:
+                            event.remove(
+                                self.store_b.engine, "before_cursor_execute",
+                                before_admission_fence,
+                            )
+                        finally:
+                            try:
+                                pause_pool.shutdown(wait=True, cancel_futures=True)
+                            finally:
+                                admission_pool.shutdown(wait=True, cancel_futures=True)
 
         self.assertEqual(pause_errors, [])
         self.assertEqual(admission_errors, [])
