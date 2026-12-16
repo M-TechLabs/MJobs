@@ -808,6 +808,22 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         self.assertEqual(proposal["validated_feed_final_url"],
                          self.primary_origin + "/jobs-v2.json")
         self.assertEqual(proposal["validated_feed_content_type"], "application/feed+json")
+        self.assertEqual(proposal["proposal_version"], 1)
+        self.assertEqual(proposal["proposal_state"], "PENDING")
+        self.assertEqual(proposal["source_version"], source_version(original_source))
+        self.assertEqual(proposal["verified_company_id"], self.primary_company)
+        self.assertEqual(proposal["verified_tenant"], original_source["tenant"])
+        self.assertEqual(proposal["verified_origin"], self.primary_origin)
+        self.assertEqual(proposal["resolution_evidence"], ["VERIFIED_DOMAIN_MATCH"])
+        self.assertIs(proposal["verified_domain_match"], True)
+        self.assertEqual(proposal["identity_authorization"], "VERIFIED_DOMAIN_MATCH")
+        feed_bytes = (
+            b'{"version":"https://jsonfeed.org/version/1.1","items":['
+            b'{"id":"v2-role","title":"Replacement Engineer",'
+            b'"url":"https://monitored.example/jobs/v2-role",'
+            b'"content_text":"Python services"}]}'
+        )
+        self.assertEqual(proposal["validated_feed_sha256"], hashlib.sha256(feed_bytes).hexdigest())
         self._approve_migration_from_cli(
             source_id, proposal_id, proposal, rediscovery_id,
             original_source, old_job, old_observation)

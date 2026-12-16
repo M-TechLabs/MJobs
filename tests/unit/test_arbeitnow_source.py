@@ -8,11 +8,16 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from sqlalchemy import select
+
+from packages.persistence import models as m
+from packages.persistence.store import Store
 
 from services.discovery.sources.arbeitnow import (
     API_URL, LISTING_HOSTS, MAX_PAGE_ITEMS, MAX_RESPONSE_BYTES,
     Arbeitnow, company_identity,
 )
+from services.discovery.sources.collect import collect_source, configure_source
 from services.discovery.sources.contract import CollectionStrategy, SourceCapability
 from services.discovery.sources.errors import SourceError
 from workers.operations import OperationCancelled, OperationTimedOut
@@ -356,6 +361,8 @@ def test_response_links_and_embedded_urls_are_never_fetched(payload):
     (401, {}, "SOURCE_UNAVAILABLE", 300),
     (403, {}, "SOURCE_UNAVAILABLE", 300),
     (429, {"retry-after": "89"}, "SOURCE_RATE_LIMITED", 89),
+    (429, {"retry-after": "31536000"}, "SOURCE_RATE_LIMITED", 31536000),
+    (429, {"retry-after": "31536001"}, "SOURCE_RATE_LIMITED", 31536001),
     (503, {"retry-after": "600"}, "SOURCE_SERVER_ERROR", 600),
 ))
 def test_http_failures_are_bounded_and_report_health(status, headers, code, retry):
@@ -373,6 +380,32 @@ def test_http_failures_are_bounded_and_report_health(status, headers, code, retr
     assert adapter.health() == code
     assert len(requests) == 1
     assert "private" not in str(failure.value)
+
+
+def test_over_year_retry_after_disables_collection_without_rewriting_adapter_signal(tmp_path):
+    store = Store(f"sqlite:///{(tmp_path / 'oversized-retry.db').as_posix()}")
+    store.migrate()
+    source_id = configure_source(store, "default", provider="arbeitnow", rate_limit=600,
+                                jitter_seconds=0)
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(429, headers={"retry-after": "31536001"}, request=request)
+
+    with pytest.raises(SourceError) as failure:
+        collect_source(store, source_id, None, refresh_matches=False,
+                       transport=httpx.MockTransport(respond))
+    assert failure.value.code == "SOURCE_RATE_LIMITED"
+    assert failure.value.retry_seconds == 31536001
+    assert len(requests) == 1
+    with store.engine.connect() as connection:
+        source = connection.execute(select(m.job_sources).where(
+            m.job_sources.c.id == source_id)).mappings().one()
+    assert source["enabled"] is False
+    assert source["last_error"] == "SOURCE_RATE_LIMITED"
+    assert source["backoff_until"] is not None
+    store.engine.dispose()
 
 
 @pytest.mark.parametrize("content", (b"not JSON", b'{"data":[NaN]}', b"\xff", b'{"other":[]}',
