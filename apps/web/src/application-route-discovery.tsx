@@ -31,6 +31,23 @@ export type BlockedAtsDiscoveryReceipt = {
   } | null;
 };
 
+export type VerifiedRouteDiscoveryIntentReceipt = {
+  id: string;
+  request_id: string;
+  profile_id: string;
+  profile_version: string;
+  job_id: string;
+  company_id: string;
+  source_route_id: string;
+  destination_route_id: string;
+  provider: string;
+  tenant: string;
+  state: 'NEEDS_ORIGIN_REVIEW' | 'QUEUED' | 'DISMISSED' | 'COALESCED';
+  revision: number;
+  operation_id: string | null;
+  can_approve: boolean;
+};
+
 type Props = {
   routeId: string;
   routeLabel: string;
@@ -38,8 +55,10 @@ type Props = {
   jobId?: string;
   disabled?: boolean;
   onCheck: (routeId: string) => Promise<ApplicationRouteDiscoveryResult>;
-  onSaveDestination?: (routeId: string) => Promise<void>;
+  onSaveDestination?: (routeId: string, requestId: string) => Promise<VerifiedRouteDiscoveryIntentReceipt | null>;
   onDiscoverBlockedAts?: (routeId: string) => Promise<BlockedAtsDiscoveryReceipt>;
+  onApproveVerifiedRouteIntent?: (requestId: string, revision: number) => Promise<VerifiedRouteDiscoveryIntentReceipt>;
+  onDismissVerifiedRouteIntent?: (requestId: string, revision: number) => Promise<VerifiedRouteDiscoveryIntentReceipt>;
 };
 
 export function safeCandidateUrl(value?: string) {
@@ -76,6 +95,42 @@ const VALID_OPERATION_STATUSES = new Set([
   'BLOCKED',
   'CANCELLED',
 ]);
+
+const VALID_ROUTE_INTENT_STATES = new Set([
+  'NEEDS_ORIGIN_REVIEW', 'QUEUED', 'DISMISSED', 'COALESCED',
+]);
+
+export function validateVerifiedRouteIntentReceipt(
+  value: unknown,
+  expectedRouteId: string,
+  expectedProfileId?: string,
+  expectedJobId?: string,
+): VerifiedRouteDiscoveryIntentReceipt | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Record<string, unknown>;
+  if (
+    typeof raw.id !== 'string' || !raw.id
+    || typeof raw.request_id !== 'string' || !raw.request_id
+    || typeof raw.profile_id !== 'string' || !raw.profile_id
+    || typeof raw.profile_version !== 'string' || !raw.profile_version
+    || typeof raw.job_id !== 'string' || !raw.job_id
+    || typeof raw.company_id !== 'string' || !raw.company_id
+    || typeof raw.source_route_id !== 'string' || raw.source_route_id !== expectedRouteId
+    || typeof raw.destination_route_id !== 'string' || !raw.destination_route_id
+    || raw.destination_route_id === raw.source_route_id
+    || typeof raw.provider !== 'string' || !raw.provider
+    || typeof raw.tenant !== 'string' || !raw.tenant
+    || typeof raw.state !== 'string' || !VALID_ROUTE_INTENT_STATES.has(raw.state)
+    || typeof raw.revision !== 'number' || !Number.isInteger(raw.revision) || raw.revision < 1
+    || !(raw.operation_id === null || (typeof raw.operation_id === 'string' && raw.operation_id.length > 0))
+    || typeof raw.can_approve !== 'boolean'
+    || (expectedProfileId !== undefined && raw.profile_id !== expectedProfileId)
+    || (expectedJobId !== undefined && raw.job_id !== expectedJobId)
+    || (raw.state === 'QUEUED' && raw.operation_id === null)
+    || (raw.state !== 'NEEDS_ORIGIN_REVIEW' && raw.can_approve)
+  ) return null;
+  return raw as VerifiedRouteDiscoveryIntentReceipt;
+}
 
 export function validateBlockedAtsDiscoveryReceipt(
   value: unknown,
@@ -158,7 +213,8 @@ export function ApplicationRouteDiscovery(props: Props) {
 }
 
 function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled = false,
-  onCheck, onSaveDestination, onDiscoverBlockedAts }: Props) {
+  onCheck, onSaveDestination, onDiscoverBlockedAts,
+  onApproveVerifiedRouteIntent, onDismissVerifiedRouteIntent }: Props) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [discovering, setDiscovering] = useState(false);
@@ -166,9 +222,13 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
   const [failed, setFailed] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [routeIntent, setRouteIntent] = useState<VerifiedRouteDiscoveryIntentReceipt | null>(null);
+  const [routeIntentAction, setRouteIntentAction] = useState<'approve' | 'dismiss' | null>(null);
+  const [routeIntentFailed, setRouteIntentFailed] = useState(false);
   const [discoveryReceipt, setDiscoveryReceipt] = useState<BlockedAtsDiscoveryReceipt | null>(null);
   const [discoveryFailed, setDiscoveryFailed] = useState(false);
   const inFlight = useRef<'check' | 'save' | 'discover' | null>(null);
+  const saveRequestId = useRef<string | null>(null);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -184,6 +244,9 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
     setResult(null);
     setSaved(false);
     setSaveFailed(false);
+    setRouteIntent(null);
+    setRouteIntentFailed(false);
+    saveRequestId.current = null;
     setDiscoveryReceipt(null);
     setDiscoveryFailed(false);
     try {
@@ -208,13 +271,42 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
     setSaving(true);
     setSaveFailed(false);
     try {
-      await onSaveDestination(routeId);
-      if (mounted.current) setSaved(true);
+      const requestId = saveRequestId.current ?? crypto.randomUUID();
+      saveRequestId.current = requestId;
+      const receipt = await onSaveDestination(routeId, requestId);
+      const validated = receipt === null ? null : validateVerifiedRouteIntentReceipt(
+        receipt, routeId, profileId, jobId,
+      );
+      if (receipt !== null && !validated) throw new Error('STALE_OR_FOREIGN_ROUTE_INTENT');
+      if (mounted.current) {
+        setRouteIntent(validated);
+        setSaved(true);
+      }
     } catch {
       if (mounted.current) setSaveFailed(true);
     } finally {
       inFlight.current = null;
       if (mounted.current) setSaving(false);
+    }
+  }
+
+  async function reviewVerifiedRouteIntent(action: 'approve' | 'dismiss') {
+    if (!routeIntent || disabled || inFlight.current !== null) return;
+    const callback = action === 'approve' ? onApproveVerifiedRouteIntent : onDismissVerifiedRouteIntent;
+    if (!callback) return;
+    inFlight.current = 'save';
+    setRouteIntentAction(action);
+    setRouteIntentFailed(false);
+    try {
+      const updated = await callback(routeIntent.request_id, routeIntent.revision);
+      const validated = validateVerifiedRouteIntentReceipt(updated, routeId, profileId, jobId);
+      if (!validated) throw new Error('STALE_OR_FOREIGN_ROUTE_INTENT');
+      if (mounted.current) setRouteIntent(validated);
+    } catch {
+      if (mounted.current) setRouteIntentFailed(true);
+    } finally {
+      inFlight.current = null;
+      if (mounted.current) setRouteIntentAction(null);
     }
   }
 
@@ -254,6 +346,22 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
       {onSaveDestination && !saved && <button type="button" disabled={busy}
         onClick={() => void saveDestination()}>{saving ? 'Saving verified destination…' : 'Save detected destination as selectable route'}</button>}
       {saved && <p>Saved as a selectable route. Your current route selection is unchanged. Review the option above; preparation still follows your saved route preference. Nothing is submitted.</p>}
+      {routeIntent?.state === 'NEEDS_ORIGIN_REVIEW' && <div aria-label="Verified ATS discovery review">
+        <p>Verified {routeIntent.provider} tenant “{routeIntent.tenant}” is saved for this profile and job. Discovery remains pending until you review it and the employer has independently verified origin evidence.</p>
+        {!routeIntent.can_approve && <p className="muted">No independent employer origin is available yet. The shared ATS host cannot establish employer ownership.</p>}
+        {onApproveVerifiedRouteIntent && <button type="button" disabled={busy || !routeIntent.can_approve}
+          onClick={() => void reviewVerifiedRouteIntent('approve')}>
+          {routeIntentAction === 'approve' ? 'Approving discovery…' : 'Approve employer discovery'}
+        </button>}
+        {onDismissVerifiedRouteIntent && <button type="button" className="quiet" disabled={busy}
+          onClick={() => void reviewVerifiedRouteIntent('dismiss')}>
+          {routeIntentAction === 'dismiss' ? 'Dismissing review…' : 'Dismiss discovery review'}
+        </button>}
+        {routeIntentFailed && <p role="alert">The discovery review could not be updated. It remains unchanged; reload the selected job before retrying.</p>}
+      </div>}
+      {routeIntent?.state === 'QUEUED' && <p>Employer discovery was approved and queued from verified employer-origin evidence. No application was submitted.</p>}
+      {routeIntent?.state === 'COALESCED' && <p>This exact ATS tenant is already monitored; no duplicate discovery operation was queued.</p>}
+      {routeIntent?.state === 'DISMISSED' && <p>The discovery review was dismissed. The saved route and route selection are unchanged.</p>}
       {saveFailed && <p role="alert">The destination could not be saved. Your saved route and selection are unchanged; check it again before retrying.</p>}
     </div>}
     {result?.status === 'RESOLVED_EMPLOYER_ROUTE' && candidate && <div role="status">

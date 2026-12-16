@@ -1,8 +1,11 @@
 """Explicitly saved redirect destinations become durable, selectable routes."""
 import copy
+import os
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -23,6 +26,7 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
         self.store.bind_workspace_mode("PERSONAL")
         self.profile = copy.deepcopy(PROFILE)
         self.store.save_profile(self.profile)
+        self.profile_version = self.store.profile(self.profile["id"])["version"]
         with self.store.engine.begin() as connection:
             upsert(connection, m.companies, {
                 "id": "route-save-company", "name": "Route Save Employer",
@@ -48,6 +52,21 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
                 "first_seen_at": "2026-10-09T00:00:00Z",
                 "last_seen_at": "2026-10-09T00:00:00Z",
             })
+            upsert(connection, m.matches, {
+                "id": "route-save-match",
+                "job_id": "route-save-job", "profile_id": self.profile["id"],
+                "profile_version": self.profile_version, "score": 91,
+                "missing": [], "components": {},
+            })
+            upsert(connection, m.company_domains, {
+                "id": "route-save-domain",
+                "company_id": "route-save-company", "domain": "routesave.example",
+                "confidence": 0.99, "verified": True,
+                "verification_method": "VERIFIED_EXISTING_DOMAIN",
+                "first_seen_at": "2026-10-09T00:00:00Z",
+                "last_verified_at": "2026-10-09T00:00:00Z",
+                "evidence": ["SYNTHETIC_VERIFIED_EMPLOYER_DOMAIN"],
+            })
         self.app = create_app(
             self.store, "http://127.0.0.1:8090", self.root,
             "redis://127.0.0.1:1/0", operation_mode="PERSONAL",
@@ -70,6 +89,27 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
             "candidate_url": "https://boards.greenhouse.io/routesave/jobs/77",
             "provider": "greenhouse", "tenant": "routesave",
         }
+
+    def create_approved_route_intent_operation(self, request_id):
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            with self.client() as client:
+                saved = client.post(
+                    "/jobs/route-save-job/routes/route-save-aggregator/"
+                    "save-verified-destination",
+                    json={"profile_id": self.profile["id"],
+                          "expected_profile_version": self.profile_version,
+                          "request_id": request_id},
+                )
+                self.assertEqual(saved.status_code, 201, saved.text)
+                approved = client.post(
+                    f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                    f"{request_id}/approve",
+                    json={"expected_profile_version": self.profile_version, "revision": 1},
+                )
+                self.assertEqual(approved.status_code, 200, approved.text)
+                self.assertEqual(approved.json()["state"], "QUEUED")
+                return approved.json()["operation_id"], saved.json()["verified_route_discovery_intent"]
 
     def test_explicit_save_rechecks_and_persists_a_verified_route_without_selecting_it(self):
         with patch("apps.api.main.resolve_aggregator_redirect",
@@ -270,6 +310,491 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
             )
             self.assertEqual(non_aggregator.status_code, 409)
         self.assertEqual(self.route_count(), 2)
+
+    def test_explicit_verified_route_save_creates_review_gated_typed_intent_and_stable_operation(self):
+        request_id = "route-save-review-001"
+        body = {"profile_id": self.profile["id"],
+                "expected_profile_version": self.profile_version,
+                "request_id": request_id}
+        path = ("/jobs/route-save-job/routes/route-save-aggregator/"
+                "save-verified-destination")
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            with self.client() as client:
+                saved = client.post(path, json=body)
+                self.assertEqual(saved.status_code, 201, saved.text)
+                first = saved.json()
+                intent = first["verified_route_discovery_intent"]
+                self.assertEqual(intent["state"], "NEEDS_ORIGIN_REVIEW")
+                self.assertFalse(intent["can_approve"])
+                self.assertEqual(intent["profile_id"], self.profile["id"])
+                self.assertEqual(intent["job_id"], "route-save-job")
+                self.assertEqual(intent["source_route_id"], "route-save-aggregator")
+                self.assertEqual(intent["destination_route_id"], first["route"]["id"])
+                self.assertEqual(intent["provider"], "greenhouse")
+                self.assertEqual(intent["tenant"], "routesave")
+
+                replay = client.post(path, json=body)
+                self.assertEqual(replay.status_code, 200, replay.text)
+                self.assertEqual(replay.json()["verified_route_discovery_intent"]["id"], intent["id"])
+                self.assertEqual(replay.json()["route"]["id"], first["route"]["id"])
+
+                read_path = (f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                             f"{request_id}?expected_profile_version={self.profile_version}")
+                readback = client.get(read_path)
+                self.assertEqual(readback.status_code, 200, readback.text)
+                self.assertEqual(readback.json()["id"], intent["id"])
+                self.assertTrue(readback.json()["can_approve"])
+                self.assertEqual(client.get(
+                    f"/profiles/foreign-profile/verified-route-discovery-intents/{request_id}"
+                    f"?expected_profile_version={self.profile_version}").status_code, 404)
+
+                from services.company_discovery.public_client import PublicFetchError
+                from services.company_discovery.requests import authorize_discovery_request
+                unapproved = {
+                    "id": "unapproved-route-operation", "kind": "COMPANY_DISCOVER",
+                    "entity_id": "route-save-company", "attempt_count": 1,
+                    "params": {
+                        "trigger_reason": "NEW_ATS_TENANT",
+                        "verified_route_intent_id": intent["id"],
+                        "discovery_request_id": intent["id"],
+                        "profile_id": self.profile["id"],
+                        "profile_version": self.profile_version,
+                    },
+                }
+                with self.assertRaises(PublicFetchError):
+                    authorize_discovery_request(self.store, unapproved)
+
+                approved_path = (f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                                 f"{request_id}/approve")
+                approved = client.post(approved_path, json={
+                    "expected_profile_version": self.profile_version, "revision": 1,
+                })
+                self.assertEqual(approved.status_code, 200, approved.text)
+                self.assertEqual(approved.json()["state"], "QUEUED")
+                operation_id = approved.json()["operation_id"]
+                replayed_approval = client.post(approved_path, json={
+                    "expected_profile_version": self.profile_version, "revision": 1,
+                })
+                self.assertEqual(replayed_approval.status_code, 200, replayed_approval.text)
+                self.assertEqual(replayed_approval.json()["operation_id"], operation_id)
+
+        # Exercise the same claim-bound authorization used before client creation,
+        # on bounded reads, and under the enrollment transaction; no worker runs.
+        from workers.operations import claim
+        from services.company_discovery.public_client import PublicFetchError
+        from services.company_discovery.requests import authorize_discovery_request
+        claimed = claim(self.store, operation_id)
+        self.assertIsNotNone(claimed)
+        with self.store.engine.connect() as connection:
+            authorization = authorize_discovery_request(self.store, claimed, connection=connection)
+        self.assertEqual(authorization["authorization"], "VERIFIED_ROUTE_TENANT")
+        self.assertEqual(authorization["operation_id"], operation_id)
+        malformed = copy.deepcopy(claimed)
+        malformed["params"].pop("discovery_request_id")
+        stripped = copy.deepcopy(claimed)
+        stripped["params"].pop("discovery_request_id")
+        stripped["params"].pop("verified_route_intent_id")
+        stripped["params"].pop("verified_route_intent_fingerprint")
+        stripped["params"].pop("discovery_request_revision")
+        stripped["params"].pop("trigger_reason")
+        from services.company_discovery.verified_route_intents import validate_typed_route_dispatch
+        with self.store.engine.connect() as connection:
+            with self.assertRaises(PublicFetchError):
+                authorize_discovery_request(self.store, malformed, connection=connection)
+            with self.assertRaises(ValueError):
+                validate_typed_route_dispatch(connection, stripped)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == intent["destination_route_id"]).values(
+                    url="https://boards.greenhouse.io/routesave/jobs/mutated"))
+        with self.store.engine.connect() as connection:
+            with self.assertRaises(PublicFetchError):
+                authorize_discovery_request(self.store, claimed, connection=connection)
+
+        with self.store.engine.connect() as connection:
+            operations = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().all()
+            legacy = connection.execute(select(m.company_discovery_requests)).mappings().all()
+            intents = connection.execute(select(m.verified_route_discovery_intents)).mappings().all()
+        self.assertEqual(len(operations), 1)
+        self.assertEqual(operations[0]["kind"], "COMPANY_DISCOVER")
+        self.assertEqual(operations[0]["params"]["trigger_reason"], "NEW_ATS_TENANT")
+        self.assertEqual(operations[0]["params"]["verified_route_intent_id"], intent["id"])
+        self.assertEqual(legacy, [])
+        self.assertEqual(len(intents), 1)
+
+    def test_legacy_and_wrong_profile_saves_cannot_create_route_discovery_intents(self):
+        path = ("/jobs/route-save-job/routes/route-save-aggregator/"
+                "save-verified-destination")
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            with self.client() as client:
+                legacy = client.post(path)
+                self.assertEqual(legacy.status_code, 201, legacy.text)
+                wrong_profile = client.post(path, json={
+                    "profile_id": "foreign-profile",
+                    "expected_profile_version": self.profile_version,
+                    "request_id": "wrong-profile-intent",
+                })
+                self.assertIn(wrong_profile.status_code, (404, 409, 422))
+        with self.store.engine.connect() as connection:
+            intents = connection.execute(select(m.verified_route_discovery_intents)).mappings().all()
+            operations = connection.execute(select(m.operations)).mappings().all()
+        self.assertEqual(intents, [])
+        self.assertEqual(operations, [])
+
+    def test_unverified_employer_origin_stays_pending_and_cannot_enqueue(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_domains.delete().where(
+                m.company_domains.c.company_id == "route-save-company"))
+        path = ("/jobs/route-save-job/routes/route-save-aggregator/"
+                "save-verified-destination")
+        body = {"profile_id": self.profile["id"],
+                "expected_profile_version": self.profile_version,
+                "request_id": "unproven-origin-intent"}
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            with self.client() as client:
+                saved = client.post(path, json=body)
+                self.assertEqual(saved.status_code, 201, saved.text)
+                intent = saved.json()["verified_route_discovery_intent"]
+                self.assertFalse(intent["can_approve"])
+                approve = client.post(
+                    f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                    "unproven-origin-intent/approve",
+                    json={"expected_profile_version": self.profile_version, "revision": 1},
+                )
+                self.assertEqual(approve.status_code, 409, approve.text)
+                self.assertEqual(approve.json()["detail"],
+                                 "VERIFIED_ROUTE_DISCOVERY_EMPLOYER_ORIGIN_UNPROVEN")
+        with self.store.engine.connect() as connection:
+            operations = connection.execute(select(m.operations)).mappings().all()
+        self.assertEqual(operations, [])
+
+    def test_exact_monitored_provider_tenant_coalesces_without_duplicate_intent(self):
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.company_sources, {
+                "id": "route-save-existing-source",
+                "company_id": "route-save-company",
+                "provider": "greenhouse", "tenant": "routesave",
+                "endpoint": "https://boards.greenhouse.io/routesave",
+                "discovered_automatically": True,
+            })
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            with self.client() as client:
+                response = client.post(
+                    "/jobs/route-save-job/routes/route-save-aggregator/"
+                    "save-verified-destination",
+                    json={"profile_id": self.profile["id"],
+                          "expected_profile_version": self.profile_version,
+                          "request_id": "already-monitored-route"},
+                )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["verified_route_discovery_intent"], {
+            "status": "ALREADY_MONITORED", "intent": None,
+        })
+        with self.store.engine.connect() as connection:
+            intents = connection.execute(select(m.verified_route_discovery_intents)).mappings().all()
+            operations = connection.execute(select(m.operations)).mappings().all()
+        self.assertEqual(intents, [])
+        self.assertEqual(operations, [])
+
+    def test_distinct_monitored_tenant_does_not_block_new_verified_route_intent(self):
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.company_sources, {
+                "id": "route-save-other-tenant-source",
+                "company_id": "route-save-company",
+                "provider": "greenhouse", "tenant": "other-tenant",
+                "endpoint": "https://boards.greenhouse.io/other-tenant",
+                "discovered_automatically": True,
+            })
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            with self.client() as client:
+                response = client.post(
+                    "/jobs/route-save-job/routes/route-save-aggregator/"
+                    "save-verified-destination",
+                    json={"profile_id": self.profile["id"],
+                          "expected_profile_version": self.profile_version,
+                          "request_id": "distinct-tenant-route"},
+                )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["verified_route_discovery_intent"]["state"],
+                         "NEEDS_ORIGIN_REVIEW")
+        self.assertEqual(response.json()["verified_route_discovery_intent"]["tenant"],
+                         "routesave")
+        self.assertEqual(self.store.count("verified_route_discovery_intents"), 1)
+
+    def test_profile_policy_change_revokes_pending_route_intent_approval(self):
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            with self.client() as client:
+                saved = client.post(
+                    "/jobs/route-save-job/routes/route-save-aggregator/"
+                    "save-verified-destination",
+                    json={"profile_id": self.profile["id"],
+                          "expected_profile_version": self.profile_version,
+                          "request_id": "revoked-policy-intent"},
+                )
+                self.assertEqual(saved.status_code, 201, saved.text)
+                updated_profile = self.store.profile(self.profile["id"])
+                updated_profile["preferences"]["company_discovery"]["company_discovery_enabled"] = False
+                new_version = self.store.save_profile(
+                    updated_profile, expected_version=self.profile_version,
+                    require_expected_version=True,
+                )
+                self.assertNotEqual(new_version, self.profile_version)
+                response = client.post(
+                    f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                    "revoked-policy-intent/approve",
+                    json={"expected_profile_version": self.profile_version, "revision": 1},
+                )
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertEqual(response.json()["detail"], "VERIFIED_ROUTE_DISCOVERY_PROFILE_STALE")
+        self.assertEqual(self.store.count("worker_operations"), 0)
+
+    def test_malformed_typed_operation_durably_blocks_before_client_or_transport(self):
+        operation_id, intent = self.create_approved_route_intent_operation(
+            "worker-malformed-route"
+        )
+        with self.store.engine.begin() as connection:
+            operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+            malformed = dict(operation["params"])
+            for key in ("verified_route_intent_id", "verified_route_intent_fingerprint",
+                        "discovery_request_id", "discovery_request_revision", "trigger_reason"):
+                malformed.pop(key, None)
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation_id).values(params=malformed))
+
+        from services.company_discovery.public_client import PublicFetchError
+        from workers.tasks import execute_operation
+        from unittest.mock import call
+        import socket
+        import subprocess
+        import rq
+
+        client_calls = []
+
+        def client_trap(*args, **kwargs):
+            client_calls.append(call(*args, **kwargs))
+            raise PublicFetchError("SYNTHETIC_CLIENT_TRAP")
+
+        with patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "PERSONAL",
+        }), patch("workers.tasks.PublicCompanyClient", side_effect=client_trap) as client, \
+             patch("socket.socket.connect", side_effect=AssertionError("network trap")) as network_connect, \
+             patch("socket.create_connection", side_effect=AssertionError("network trap")) as create_connection, \
+             patch("subprocess.Popen", side_effect=AssertionError("subprocess trap")), \
+             patch.object(rq.Queue, "enqueue", side_effect=AssertionError("RQ trap")):
+            outcome = execute_operation(operation_id)
+
+        self.assertEqual(outcome["status"], "BLOCKED")
+        self.assertEqual(outcome["error_category"], "DISCOVERY_AUTHORIZATION_CHANGED")
+        self.assertEqual(client_calls, [])
+        client.assert_not_called()
+        network_connect.assert_not_called()
+        create_connection.assert_not_called()
+        with self.store.engine.connect() as connection:
+            durable = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+            self.assertEqual(durable["state"], "BLOCKED")
+            self.assertEqual(durable["error"], "DISCOVERY_AUTHORIZATION_CHANGED")
+            intent_row = connection.execute(select(m.verified_route_discovery_intents).where(
+                m.verified_route_discovery_intents.c.id == intent["id"])).mappings().one()
+            self.assertEqual(intent_row["operation_id"], operation_id)
+
+    def test_legacy_new_ats_tenant_reason_without_typed_link_keeps_existing_client_path(self):
+        from workers.dispatch import enqueue_operation
+        from services.company_discovery.public_client import PublicFetchError
+        from workers.tasks import execute_operation
+        import socket
+        import subprocess
+        import rq
+
+        with self.store.engine.begin() as connection:
+            operation_id = enqueue_operation(
+                self.store, "COMPANY_DISCOVER", "route-save-company",
+                {"candidate": {
+                    "company_name": "Route Save Employer",
+                    "company_website": "https://routesave.example",
+                }, "fetch_mode": "PUBLIC_HTTPS", "trigger_reason": "NEW_ATS_TENANT"},
+                connection=connection, task_key="legacy-route-trigger-fixture",
+            )
+        client_calls = []
+
+        def client_trap(*args, **kwargs):
+            client_calls.append((args, kwargs))
+            raise PublicFetchError("SYNTHETIC_CLIENT_TRAP")
+
+        with patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "PERSONAL",
+        }), patch("workers.tasks.PublicCompanyClient", side_effect=client_trap) as client, \
+             patch("socket.socket.connect", side_effect=AssertionError("network trap")) as network_connect, \
+             patch("socket.create_connection", side_effect=AssertionError("network trap")) as create_connection, \
+             patch("subprocess.Popen", side_effect=AssertionError("subprocess trap")), \
+             patch.object(rq.Queue, "enqueue", side_effect=AssertionError("RQ trap")):
+            outcome = execute_operation(operation_id)
+
+        self.assertEqual(outcome["status"], "BLOCKED")
+        self.assertEqual(outcome["error_category"], "SYNTHETIC_CLIENT_TRAP")
+        self.assertEqual(len(client_calls), 1)
+        client.assert_called_once()
+        network_connect.assert_not_called()
+        create_connection.assert_not_called()
+
+    def test_dismissed_intent_retries_return_the_same_receipt(self):
+        request_id = "dismiss-replay-route"
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            with self.client() as client:
+                saved = client.post(
+                    "/jobs/route-save-job/routes/route-save-aggregator/"
+                    "save-verified-destination",
+                    json={"profile_id": self.profile["id"],
+                          "expected_profile_version": self.profile_version,
+                          "request_id": request_id},
+                )
+                self.assertEqual(saved.status_code, 201, saved.text)
+                path = (f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                        f"{request_id}/dismiss")
+                first = client.post(path, json={
+                    "expected_profile_version": self.profile_version, "revision": 1,
+                })
+                replay = client.post(path, json={
+                    "expected_profile_version": self.profile_version, "revision": 1,
+                })
+                current_revision_replay = client.post(path, json={
+                    "expected_profile_version": self.profile_version, "revision": 2,
+                })
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(current_revision_replay.status_code, 200, current_revision_replay.text)
+        self.assertEqual(first.json(), replay.json())
+        self.assertEqual(first.json(), current_revision_replay.json())
+        self.assertEqual(first.json()["state"], "DISMISSED")
+
+    def test_coalesced_approval_retries_return_the_same_receipt(self):
+        request_id = "coalesced-replay-route"
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            with self.client() as client:
+                saved = client.post(
+                    "/jobs/route-save-job/routes/route-save-aggregator/"
+                    "save-verified-destination",
+                    json={"profile_id": self.profile["id"],
+                          "expected_profile_version": self.profile_version,
+                          "request_id": request_id},
+                )
+                self.assertEqual(saved.status_code, 201, saved.text)
+                with self.store.engine.begin() as connection:
+                    upsert(connection, m.company_sources, {
+                        "id": "route-save-coalesced-source",
+                        "company_id": "route-save-company",
+                        "provider": "greenhouse", "tenant": "routesave",
+                        "endpoint": "https://boards.greenhouse.io/routesave",
+                        "discovered_automatically": True,
+                    })
+                path = (f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                        f"{request_id}/approve")
+                first = client.post(path, json={
+                    "expected_profile_version": self.profile_version, "revision": 1,
+                })
+                replay = client.post(path, json={
+                    "expected_profile_version": self.profile_version, "revision": 1,
+                })
+                current_revision_replay = client.post(path, json={
+                    "expected_profile_version": self.profile_version, "revision": 2,
+                })
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(current_revision_replay.status_code, 200, current_revision_replay.text)
+        self.assertEqual(first.json(), replay.json())
+        self.assertEqual(first.json(), current_revision_replay.json())
+        self.assertEqual(first.json()["state"], "COALESCED")
+        self.assertIsNone(first.json()["operation_id"])
+        self.assertEqual(self.store.count("worker_operations"), 0)
+
+    def test_same_route_pair_with_different_request_id_returns_conflict(self):
+        path = ("/jobs/route-save-job/routes/route-save-aggregator/"
+                "save-verified-destination")
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            with self.client() as client:
+                first = client.post(path, json={
+                    "profile_id": self.profile["id"],
+                    "expected_profile_version": self.profile_version,
+                    "request_id": "route-pair-first-request",
+                })
+                conflict = client.post(path, json={
+                    "profile_id": self.profile["id"],
+                    "expected_profile_version": self.profile_version,
+                    "request_id": "route-pair-second-request",
+                })
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+        self.assertEqual(conflict.json()["detail"],
+                         "VERIFIED_ROUTE_DISCOVERY_ROUTE_PAIR_REQUEST_CONFLICT")
+        self.assertEqual(self.store.count("verified_route_discovery_intents"), 1)
+
+    def test_concurrent_same_request_save_replays_one_route_intent(self):
+        barrier = Barrier(2)
+
+        def resolver(_url, **_kwargs):
+            barrier.wait(timeout=5)
+            return self.verified_ats_result()
+
+        path = ("/jobs/route-save-job/routes/route-save-aggregator/"
+                "save-verified-destination")
+        body = {"profile_id": self.profile["id"],
+                "expected_profile_version": self.profile_version,
+                "request_id": "concurrent-route-save-request"}
+
+        def save_once():
+            with self.client() as client:
+                return client.post(path, json=body)
+
+        with patch("apps.api.main.resolve_aggregator_redirect", side_effect=resolver):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                responses = list(executor.map(lambda _index: save_once(), range(2)))
+
+        self.assertEqual(sorted(response.status_code for response in responses), [200, 201])
+        intents = [response.json()["verified_route_discovery_intent"] for response in responses]
+        self.assertEqual(intents[0]["id"], intents[1]["id"])
+        self.assertEqual(self.store.count("verified_route_discovery_intents"), 1)
+
+    def test_concurrent_route_pair_with_different_request_ids_returns_conflict_not_500(self):
+        barrier = Barrier(2)
+
+        def resolver(_url, **_kwargs):
+            barrier.wait(timeout=5)
+            return self.verified_ats_result()
+
+        path = ("/jobs/route-save-job/routes/route-save-aggregator/"
+                "save-verified-destination")
+        request_ids = ["concurrent-route-pair-a", "concurrent-route-pair-b"]
+
+        def save_once(request_id):
+            with self.client() as client:
+                return client.post(path, json={
+                    "profile_id": self.profile["id"],
+                    "expected_profile_version": self.profile_version,
+                    "request_id": request_id,
+                })
+
+        with patch("apps.api.main.resolve_aggregator_redirect", side_effect=resolver):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                responses = list(executor.map(save_once, request_ids))
+
+        self.assertEqual(sorted(response.status_code for response in responses), [201, 409])
+        conflict = next(response for response in responses if response.status_code == 409)
+        self.assertEqual(conflict.json()["detail"],
+                         "VERIFIED_ROUTE_DISCOVERY_ROUTE_PAIR_REQUEST_CONFLICT")
+        self.assertEqual(self.store.count("verified_route_discovery_intents"), 1)
 
 
 if __name__ == "__main__":

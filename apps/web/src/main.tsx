@@ -140,7 +140,7 @@ import {
   profileDraftFingerprint,
   type FactRejections,
 } from './career-fact-rejection';
-import { ApplicationRouteDiscovery, type ApplicationRouteDiscoveryResult, type BlockedAtsDiscoveryReceipt } from './application-route-discovery';
+import { ApplicationRouteDiscovery, type ApplicationRouteDiscoveryResult, type BlockedAtsDiscoveryReceipt, type VerifiedRouteDiscoveryIntentReceipt } from './application-route-discovery';
 import { ApplicationMultipageWorkspace, type ApplicationMultipagePage } from './application-multipage-workspace';
 import { DynamicApplicationFormConnected } from './dynamic-application-form-connected';
 import { MatchingExplanationWorkflow } from './matching-explanation-workflow';
@@ -2646,23 +2646,58 @@ function App() {
               }
               return receipt;
             }:undefined}
-            onSaveDestination={async routeId=>{
+            onSaveDestination={async (routeId,requestId)=>{
               const selectedProfile=profileId, selectedJobId=detail.id, sequence=detailSequence.current;
               const isCurrent=()=>selectedProfile===profileRef.current&&sequence===detailSequence.current;
-              if(!isCurrent())return;
+              if(!isCurrent())throw new Error('STALE_SCOPE');
               try {
-                await api<ApplicationRouteDiscoveryResult>(
+                const saveReceipt=await api<{verified_route_discovery_intent?:unknown}>(
                   `/jobs/${encodeURIComponent(selectedJobId)}/routes/${encodeURIComponent(routeId)}/save-verified-destination`,
-                  {method:'POST'},
+                  {method:'POST',...(selectedProfile&&editor.id===selectedProfile&&editor.version?{body:JSON.stringify({profile_id:selectedProfile,expected_profile_version:editor.version,request_id:requestId})}:{})},
                 );
-                if(!isCurrent())return;
+                if(!isCurrent())throw new Error('STALE_SCOPE');
+                let intent:VerifiedRouteDiscoveryIntentReceipt|null=null;
+                const rawIntent=saveReceipt.verified_route_discovery_intent as {request_id?:unknown}|undefined;
+                if(selectedProfile&&editor.id===selectedProfile&&editor.version&&typeof rawIntent?.request_id==='string'){
+                  intent=await api<VerifiedRouteDiscoveryIntentReceipt>(
+                    `/profiles/${encodeURIComponent(selectedProfile)}/verified-route-discovery-intents/${encodeURIComponent(rawIntent.request_id)}?expected_profile_version=${encodeURIComponent(editor.version)}`,
+                  );
+                  if(!isCurrent()||intent.profile_id!==selectedProfile||intent.job_id!==selectedJobId||intent.source_route_id!==routeId){
+                    throw new Error('STALE_OR_FOREIGN_ROUTE_INTENT');
+                  }
+                }
                 const profileQuery=selectedProfile?'?profile_id='+encodeURIComponent(selectedProfile):'';
                 const updated=await api<Job>('/jobs/'+encodeURIComponent(selectedJobId)+profileQuery);
                 if(isCurrent())setDetail(current=>isCurrent()&&current?.id===selectedJobId?updated:current);
+                return intent;
               } catch(error) {
                 if(isCurrent())throw error;
+                throw new Error('STALE_SCOPE');
               }
-            }}/>)}
+            }}
+            onApproveVerifiedRouteIntent={profileId&&editor.id===profileId&&editor.version?async (requestId,revision)=>{
+              const selectedProfile=profileId, selectedVersion=editor.version!, selectedJobId=detail.id, sequence=detailSequence.current;
+              const isCurrent=()=>selectedProfile===profileRef.current&&sequence===detailSequence.current;
+              if(!isCurrent())throw new Error('STALE_SCOPE');
+              await api(`/profiles/${encodeURIComponent(selectedProfile)}/verified-route-discovery-intents/${encodeURIComponent(requestId)}/approve`,
+                {method:'POST',body:JSON.stringify({expected_profile_version:selectedVersion,revision})});
+              if(!isCurrent())throw new Error('STALE_SCOPE');
+              const receipt=await api<VerifiedRouteDiscoveryIntentReceipt>(`/profiles/${encodeURIComponent(selectedProfile)}/verified-route-discovery-intents/${encodeURIComponent(requestId)}?expected_profile_version=${encodeURIComponent(selectedVersion)}`);
+              if(!isCurrent()||receipt.profile_id!==selectedProfile||receipt.job_id!==selectedJobId)throw new Error('STALE_OR_FOREIGN_ROUTE_INTENT');
+              return receipt;
+            }:undefined}
+            onDismissVerifiedRouteIntent={profileId&&editor.id===profileId&&editor.version?async (requestId,revision)=>{
+              const selectedProfile=profileId, selectedVersion=editor.version!, selectedJobId=detail.id, sequence=detailSequence.current;
+              const isCurrent=()=>selectedProfile===profileRef.current&&sequence===detailSequence.current;
+              if(!isCurrent())throw new Error('STALE_SCOPE');
+              await api(`/profiles/${encodeURIComponent(selectedProfile)}/verified-route-discovery-intents/${encodeURIComponent(requestId)}/dismiss`,
+                {method:'POST',body:JSON.stringify({expected_profile_version:selectedVersion,revision})});
+              if(!isCurrent())throw new Error('STALE_SCOPE');
+              const receipt=await api<VerifiedRouteDiscoveryIntentReceipt>(`/profiles/${encodeURIComponent(selectedProfile)}/verified-route-discovery-intents/${encodeURIComponent(requestId)}?expected_profile_version=${encodeURIComponent(selectedVersion)}`);
+              if(!isCurrent()||receipt.profile_id!==selectedProfile||receipt.job_id!==selectedJobId)throw new Error('STALE_OR_FOREIGN_ROUTE_INTENT');
+              return receipt;
+            }:undefined}
+            />)}
           <JobApplicationActions
             disabled={applicationActionsDisabled}
             directRouteAvailable={directRouteAvailable}

@@ -587,6 +587,14 @@ def execute_operation(operation_id, *, registry_module=None,
                 result = refresh_fixture_source(store, origin, operation, check=check)
             elif operation["kind"] == "COMPANY_DISCOVER":
                 params = operation["params"]
+                try:
+                    from services.company_discovery.verified_route_intents import (
+                        validate_typed_route_dispatch,
+                    )
+                    with store.engine.connect() as authority_connection:
+                        validate_typed_route_dispatch(authority_connection, operation)
+                except ValueError as error:
+                    raise PublicFetchError(str(error)) from None
                 fixture_native = "fixture_native_acquisition" in params
                 if fixture_native and (operation_mode != "FIXTURE" or not params.get("discovery_request_id")):
                     raise FixtureOperationDisabled()
