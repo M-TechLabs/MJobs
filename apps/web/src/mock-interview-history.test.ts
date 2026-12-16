@@ -64,3 +64,21 @@ describe('private mock interview history', () => {
     expect(loadMockInterviewSessions(session.profileId, session.jobId, storage)).toEqual([]);
   });
 });
+
+describe('mock interview audio persistence field', () => {
+  it('loads legacy sessions without the field as volatile and accepts explicit local opt-in', () => {
+    const storage = new MemoryStorage();
+    saveMockInterviewSession(session, storage);
+    expect(loadMockInterviewSessions(session.profileId, session.jobId, storage)[0].audioPersistence).toBeUndefined();
+    const optedIn = {...session, id: 'session-2', audioPersistence: 'local' as const};
+    saveMockInterviewSession(optedIn, storage);
+    expect(loadMockInterviewSessions(session.profileId, session.jobId, storage).find(row => row.id === 'session-2')?.audioPersistence).toBe('local');
+  });
+
+  it('rejects an unknown audio persistence value instead of silently treating it as durable', () => {
+    const storage = new MemoryStorage();
+    const stored = [{...session, audioPersistence: 'cloud'}];
+    storage.setItem(`mjobs.mock-interview.v1:${encodeURIComponent(session.profileId)}:${encodeURIComponent(session.jobId)}`, JSON.stringify(stored));
+    expect(() => loadMockInterviewSessions(session.profileId, session.jobId, storage)).toThrow('invalid or mismatched data');
+  });
+});

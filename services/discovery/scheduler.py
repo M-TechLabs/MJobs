@@ -14,7 +14,7 @@ from redis.exceptions import RedisError
 from packages.domain.automation import SavedSearchRule
 from packages.domain.operation_mode import operation_mode_from_env
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from services.runtime_health import publish_scheduler_heartbeat
 from workers.dispatch import enqueue_operation
 
@@ -448,6 +448,12 @@ def schedule_due_sources(store, at=None):
         if not profile_ids:
             skipped.append({"source_id": source["id"], "reason": "NO_SEARCH_PROFILE"})
             continue
+        if (not isinstance(profile_ids, list)
+                or any(not isinstance(profile_id, str) or not profile_id for profile_id in profile_ids)
+                or profile_ids != sorted(set(profile_ids))):
+            skipped.append({"source_id": source["id"], "reason": "AMBIGUOUS_PRIMARY_PROFILE"})
+            continue
+        primary_profile_id = profile_ids[0]
         due_at = source_due_at(source)
         if source["id"] in active_sources:
             skipped.append({"source_id": source["id"], "reason": "ACTIVE_OPERATION"})
@@ -456,14 +462,37 @@ def schedule_due_sources(store, at=None):
             skipped.append({"source_id": source["id"], "reason": "NOT_DUE", "due_at": due_at.isoformat()})
             continue
         schedule_key = "initial" if not source["last_attempt"] else due_at.isoformat()
-        params = {
-            "source_id": source["id"], "profile_ids": profile_ids,
-            "scheduled_for": schedule_key, "scheduler": "source-policy-v1",
-        }
-        operation_id = enqueue_operation(
-            store, "DISCOVER", profile_ids[0], params,
-            task_key=f"collect:{source['id']}:{schedule_key}",
-        )
+        task_key = f"collect:{source['id']}:{schedule_key}"
+        # Lock and enqueue from one transaction so a profile edit cannot land
+        # between the revision read and the durable operation write. A profile
+        # without its immutable current snapshot still follows the legacy
+        # ordinary-collection path, which resolves the current profile in the
+        # worker and carries no V2 request identity.
+        with store.engine.begin() as connection:
+            if (connection.dialect.name == "sqlite"
+                    and not connection.connection.driver_connection.in_transaction):
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            profile_version = connection.execute(select(m.profiles.c.version).where(
+                m.profiles.c.id == primary_profile_id).with_for_update()).scalar_one_or_none()
+            if profile_version is None:
+                skipped.append({"source_id": source["id"], "reason": "FOREIGN_PRIMARY_PROFILE"})
+                continue
+            snapshot_version = connection.execute(select(m.profile_versions.c.version).where(
+                m.profile_versions.c.profile_id == primary_profile_id,
+                m.profile_versions.c.version == profile_version,
+            )).scalar_one_or_none()
+            params = {
+                "source_id": source["id"], "profile_ids": profile_ids,
+                "scheduled_for": schedule_key, "scheduler": "source-policy-v1",
+            }
+            if snapshot_version == profile_version:
+                request_id = identity("source-policy-parent-request-v1", source["id"], schedule_key,
+                                      primary_profile_id, profile_version)
+                params.update(profile_version=profile_version, request_id=request_id)
+            operation_id = enqueue_operation(
+                store, "DISCOVER", primary_profile_id, params,
+                connection=connection, task_key=task_key,
+            )
         scheduled.append({
             "source_id": source["id"], "operation_id": operation_id,
             "profile_ids": profile_ids, "scheduled_for": schedule_key,
