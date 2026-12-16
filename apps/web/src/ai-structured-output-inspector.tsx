@@ -3,7 +3,10 @@ import React, { useState } from 'react';
 export interface JSONSchemaDefinition {
   title?: string;
   type?: string;
-  properties?: Record<string, { type?: string; title?: string; description?: string }>;
+  properties?: Record<
+    string,
+    { type?: string; title?: string; description?: string; items?: { type?: string } }
+  >;
   required?: string[];
   additionalProperties?: boolean;
 }
@@ -15,6 +18,25 @@ export interface AIStructuredOutputInspectorProps {
     rawJson: string,
   ) => { valid: boolean; errorCode?: string; parsed?: unknown };
 }
+
+const matchesSchemaType = (value: unknown, type?: string): boolean => {
+  switch (type) {
+    case 'string':
+      return typeof value === 'string';
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value);
+    case 'integer':
+      return typeof value === 'number' && Number.isInteger(value);
+    case 'boolean':
+      return typeof value === 'boolean';
+    case 'array':
+      return Array.isArray(value);
+    case 'object':
+      return typeof value === 'object' && value !== null && !Array.isArray(value);
+    default:
+      return true;
+  }
+};
 
 export const CANONICAL_SCHEMA_DEFINITIONS: Record<string, JSONSchemaDefinition> = {
   job_score: {
@@ -50,8 +72,14 @@ export const CANONICAL_SCHEMA_DEFINITIONS: Record<string, JSONSchemaDefinition> 
       company_name: { type: 'string', title: 'Company Name' },
       industry: { type: 'string', title: 'Industry' },
       summary: { type: 'string', title: 'Summary' },
+      key_signals: {
+        type: 'array',
+        title: 'Key Signals',
+        description: 'Source-grounded company signals',
+        items: { type: 'string' },
+      },
     },
-    required: ['company_name', 'industry', 'summary'],
+    required: ['company_name', 'industry', 'summary', 'key_signals'],
     additionalProperties: false,
   },
 };
@@ -66,7 +94,7 @@ export const SAMPLE_PAYLOADS: Record<string, { valid: string; invalid: string }>
     invalid: '{\n  "requirement": "Active Directory",\n  "classification": 12,\n  "confidence": 0.95\n}',
   },
   company_summary: {
-    valid: '{\n  "company_name": "Acme Corp",\n  "industry": "Enterprise Software",\n  "summary": "Specializes in identity and access management tools."\n}',
+    valid: '{\n  "company_name": "Acme Corp",\n  "industry": "Enterprise Software",\n  "summary": "Specializes in identity and access management tools.",\n  "key_signals": [\n    "Enterprise identity and access management"\n  ]\n}',
     invalid: '{\n  "company_name": "Acme Corp"\n}',
   },
 };
@@ -84,6 +112,7 @@ export const AIStructuredOutputInspector: React.FC<AIStructuredOutputInspectorPr
     tested: boolean;
     valid: boolean;
     errorCode?: string;
+    errorDetail?: string;
   }>({ tested: false, valid: false });
 
   const activeSchema = schemas[selectedSchema] || CANONICAL_SCHEMA_DEFINITIONS.job_score;
@@ -113,13 +142,34 @@ export const AIStructuredOutputInspector: React.FC<AIStructuredOutputInspectorPr
         setValidationResult({ tested: true, valid: false, errorCode: 'AI_STRUCTURED_OUTPUT_INVALID' });
         return;
       }
-      const allowedProps = Object.keys(activeSchema.properties || {});
+      const properties = activeSchema.properties || {};
+      const allowedProps = Object.keys(properties);
       const actualProps = Object.keys(parsed);
       const hasExtra = actualProps.some(k => !allowedProps.includes(k));
       const missingRequired = (activeSchema.required || []).some(k => !(k in parsed));
+      const invalidArrayField = Object.entries(properties).find(([name, definition]) => {
+        if (definition.type !== 'array' || !(name in parsed)) {
+          return false;
+        }
+        const value = (parsed as Record<string, unknown>)[name];
+        if (!Array.isArray(value)) {
+          return true;
+        }
+        return Boolean(definition.items?.type) &&
+          value.some(item => !matchesSchemaType(item, definition.items?.type));
+      })?.[0];
 
       if (hasExtra || missingRequired) {
         setValidationResult({ tested: true, valid: false, errorCode: 'AI_STRUCTURED_OUTPUT_INVALID' });
+      } else if (invalidArrayField) {
+        const itemType = properties[invalidArrayField]?.items?.type;
+        const expectedShape = itemType === 'string' ? 'an array of strings' : 'an array';
+        setValidationResult({
+          tested: true,
+          valid: false,
+          errorCode: 'AI_STRUCTURED_OUTPUT_INVALID',
+          errorDetail: `${invalidArrayField} must be ${expectedShape}.`,
+        });
       } else {
         setValidationResult({ tested: true, valid: true });
       }
@@ -251,7 +301,7 @@ export const AIStructuredOutputInspector: React.FC<AIStructuredOutputInspectorPr
               >
                 {validationResult.valid
                   ? 'Schema Validation Passed: Untrusted payload matches strict schema.'
-                  : `Schema Validation Failed [${validationResult.errorCode || 'AI_STRUCTURED_OUTPUT_INVALID'}]: Extra attributes or invalid structure rejected.`}
+                  : `Schema Validation Failed [${validationResult.errorCode || 'AI_STRUCTURED_OUTPUT_INVALID'}]: ${validationResult.errorDetail || 'Extra attributes or invalid structure rejected.'}`}
               </div>
             )}
           </div>
