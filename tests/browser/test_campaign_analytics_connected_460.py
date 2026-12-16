@@ -3,8 +3,10 @@
 Uses the normal create_app application factory and real synthetic discovery
 history stored in an isolated temporary SQLite database. It exercises the
 current Saved Searches/Campaigns mount, repeated captures and multiple
-captured configurations for the same campaign, active-profile scoping, and
-truthful unknown/unattributed downstream measures without external requests.
+captured configurations for the same campaign, UTC date-window selection with
+inclusive day edges, reversed-range validation, reset, active-profile scoping,
+and truthful unknown/unattributed downstream measures without external
+requests.
 """
 from copy import deepcopy
 from pathlib import Path
@@ -12,7 +14,7 @@ import json
 import tempfile
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 import unittest
 
 from playwright.sync_api import expect, sync_playwright
@@ -36,7 +38,7 @@ def _run(profile_id, run_id, *, source="feed-a", snapshot=None,
         "source": source,
         "query": "systems administrator",
         "filters": {"remote": "REQUIRED"},
-        "started_at": finished_at[:10] + "T11:55:00Z",
+        "started_at": finished_at[:10] + "T00:00:00Z",
         "finished_at": finished_at,
         "status": "COMPLETED",
         "results": 3 if new_jobs is not None else None,
@@ -53,7 +55,7 @@ def _run(profile_id, run_id, *, source="feed-a", snapshot=None,
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
                      "Build apps/web before browser acceptance")
 class CampaignAnalyticsConnected460Tests(unittest.TestCase):
-    def test_saved_search_mount_profile_isolation_configurations_and_unknown_outcomes(self):
+    def test_saved_search_mount_window_profile_isolation_configurations_and_unknown_outcomes(self):
         with tempfile.TemporaryDirectory(prefix="mjobs-campaign-analytics-browser-") as directory:
             root = Path(directory)
             primary = "campaign-analytics-browser-primary"
@@ -91,6 +93,11 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                     "criteria": {"include_titles": ["Other synthetic title"]},
                     "source_ids": ["feed-z"], "updated_at": "2026-10-07T09:00:00Z",
                 }
+                edge_snapshot = {
+                    "id": "search-edge", "name": "Boundary campaign",
+                    "criteria": {"include_titles": ["Edge title"]},
+                    "source_ids": ["feed-a"], "updated_at": "2026-10-07T09:00:00Z",
+                }
 
                 # Two distinct runs capture the same snapshot (repeat capture) and
                 # a replayed run ID is idempotent. The same campaign also captures
@@ -115,6 +122,22 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                 record_search_history(store, _run(
                     primary, "primary-legacy", snapshot=None,
                     finished_at="2026-10-13T12:00:00Z", new_jobs=1))
+
+                # Exact UTC day edges for the 2026-10-08..2026-10-09 inclusive
+                # window: the start/end instants are included and adjacent
+                # microsecond instants just outside the window are excluded.
+                record_search_history(store, _run(
+                    primary, "edge-before", snapshot=edge_snapshot,
+                    finished_at="2026-10-07T23:59:59.999999Z", new_jobs=50))
+                record_search_history(store, _run(
+                    primary, "edge-start", snapshot=edge_snapshot,
+                    finished_at="2026-10-08T00:00:00.000000Z", new_jobs=1))
+                record_search_history(store, _run(
+                    primary, "edge-end", snapshot=edge_snapshot,
+                    finished_at="2026-10-09T23:59:59.999999Z", new_jobs=2))
+                record_search_history(store, _run(
+                    primary, "edge-after", snapshot=edge_snapshot,
+                    finished_at="2026-10-10T00:00:00.000000Z", new_jobs=60))
                 record_search_history(store, _run(
                     other, "other-b1", snapshot=other_snapshot,
                     finished_at="2026-10-08T12:00:00Z", new_jobs=77))
@@ -152,7 +175,8 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                                 route.continue_()
 
                         def capture_request(request):
-                            observed_requests.append((request.method, urlsplit(request.url).path))
+                            parts = urlsplit(request.url)
+                            observed_requests.append((request.method, parts.path, parts.query))
 
                         context.route("**/*", local_only)
                         context.on("request", capture_request)
@@ -203,10 +227,17 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                                 "updated_at": "2026-10-08T09:00:00.000000+00:00",
                             },
                         ]
+                        expected_edge_configs = [{
+                            "id": "search-edge", "name": "Boundary campaign",
+                            "criteria": {"include_titles": ["Edge title"]},
+                            "source_ids": ["feed-a"],
+                            "updated_at": "2026-10-07T09:00:00.000000+00:00",
+                        }]
                         groups = {(item["campaign_id"], item["source"]): item
                                   for item in body["campaigns"]}
                         self.assertEqual(set(groups), {
-                            ("search-a", "feed-a"), ("search-a", "feed-b"), (None, "feed-a"),
+                            ("search-a", "feed-a"), ("search-a", "feed-b"),
+                            ("search-edge", "feed-a"), (None, "feed-a"),
                         })
                         feed_a = groups[("search-a", "feed-a")]
                         self.assertEqual(feed_a["sample_sizes"], {
@@ -230,6 +261,14 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                             [day["discovered_jobs"] for day in feed_a["time_series"]],
                             [2, 3, None, 4],
                         )
+                        edge_all = groups[("search-edge", "feed-a")]
+                        self.assertEqual(edge_all["sample_sizes"], {
+                            "search_runs": 4, "runs_with_new_job_counts": 4,
+                            "runs_missing_new_job_counts": 0,
+                        })
+                        self.assertEqual(edge_all["known_new_jobs"], 113)
+                        self.assertEqual(edge_all["discovered_jobs"], 113)
+                        self.assertEqual(edge_all["configurations"], expected_edge_configs)
                         self.assertEqual(groups[("search-a", "feed-b")]["configurations"],
                                          [expected_configs[2]])
                         self.assertIsNone(groups[(None, "feed-a")]["campaign_id"])
@@ -238,7 +277,7 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                         self.assertIsNone(groups[(None, "feed-a")]["applications"])
 
                         feed_a_article = region.locator("article.fact").filter(
-                            has_text="Search runs: 4.")
+                            has_text="Systems roles revised").filter(has_text="Search runs: 4.")
                         expect(feed_a_article).to_have_count(1)
                         expect(feed_a_article).to_contain_text(
                             "Runs with job counts: 3 of 4; missing counts: 1")
@@ -258,6 +297,12 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                         rendered_configs = [json.loads(text) for text in config_section
                                             .locator("li pre").all_text_contents()]
                         self.assertEqual(rendered_configs, expected_configs)
+                        edge_article = region.locator("article.fact").filter(
+                            has_text="Boundary campaign")
+                        expect(edge_article).to_have_count(1)
+                        expect(edge_article).to_contain_text("Search runs: 4.")
+                        expect(edge_article).to_contain_text(
+                            "Known newly discovered jobs: 113. Discovered jobs: 113.")
 
                         feed_b_article = region.locator("article.fact").filter(
                             has_text="Source: feed-b")
@@ -277,6 +322,131 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                             "Qualified matches, applications, responses, interviews, and outcomes: unknown")
                         expect(unattributed).to_contain_text(
                             "Event-level readback is not available from this API.")
+
+                        # Apply an exact inclusive UTC day window around the edge
+                        # events and verify the request, real stored response, and
+                        # rendered panel agree.
+                        with page.expect_response(
+                                lambda response: urlsplit(response.url).path ==
+                                f"/profiles/{primary}/campaign-analytics"
+                                and "start_at=" in urlsplit(response.url).query) as filtered:
+                            page.get_by_label("Campaign analytics start date", exact=True).fill(
+                                "2026-10-08")
+                            page.get_by_label("Campaign analytics end date", exact=True).fill(
+                                "2026-10-09")
+                            page.get_by_role("button", name="Apply dates", exact=True).click()
+                        self.assertEqual(filtered.value.status, 200, filtered.value.text())
+                        filtered_query = dict(parse_qsl(urlsplit(filtered.value.url).query))
+                        self.assertEqual(filtered_query, {
+                            "start_at": "2026-10-08T00:00:00Z",
+                            "end_at": "2026-10-09T23:59:59.999999Z",
+                        })
+                        filtered_body = filtered.value.json()
+                        self.assertEqual(filtered_body["window"], {
+                            "start_at": "2026-10-08T00:00:00.000000+00:00",
+                            "end_at": "2026-10-09T23:59:59.999999+00:00",
+                        })
+                        filtered_groups = {(item["campaign_id"], item["source"]): item
+                                           for item in filtered_body["campaigns"]}
+                        self.assertEqual(set(filtered_groups), {
+                            ("search-a", "feed-a"), ("search-edge", "feed-a"),
+                        })
+                        filtered_feed_a = filtered_groups[("search-a", "feed-a")]
+                        self.assertEqual(filtered_feed_a["sample_sizes"], {
+                            "search_runs": 2, "runs_with_new_job_counts": 2,
+                            "runs_missing_new_job_counts": 0,
+                        })
+                        self.assertEqual(filtered_feed_a["known_new_jobs"], 5)
+                        self.assertEqual(filtered_feed_a["discovered_jobs"], 5)
+                        filtered_edge = filtered_groups[("search-edge", "feed-a")]
+                        self.assertEqual(filtered_edge["sample_sizes"], {
+                            "search_runs": 2, "runs_with_new_job_counts": 2,
+                            "runs_missing_new_job_counts": 0,
+                        })
+                        self.assertEqual(filtered_edge["known_new_jobs"], 3)
+                        self.assertEqual(filtered_edge["discovered_jobs"], 3)
+                        self.assertEqual(
+                            [day["date"] for day in filtered_edge["time_series"]],
+                            ["2026-10-08", "2026-10-09"],
+                        )
+                        expect(region).to_contain_text(
+                            "Window: 2026-10-08T00:00:00.000000+00:00 through 2026-10-09T23:59:59.999999+00:00")
+                        expect(region.locator("article.fact")).to_have_count(2)
+                        expect(region.get_by_role(
+                            "heading", name="Unattributed saved search", exact=True)).to_have_count(0)
+                        filtered_feed_a_article = region.locator("article.fact").filter(
+                            has_text="Systems roles")
+                        expect(filtered_feed_a_article).to_have_count(1)
+                        expect(filtered_feed_a_article).to_contain_text("Search runs: 2.")
+                        expect(filtered_feed_a_article).to_contain_text(
+                            "Known newly discovered jobs: 5. Discovered jobs: 5.")
+                        filtered_edge_article = region.locator("article.fact").filter(
+                            has_text="Boundary campaign")
+                        expect(filtered_edge_article).to_have_count(1)
+                        expect(filtered_edge_article).to_contain_text("Search runs: 2.")
+                        expect(filtered_edge_article).to_contain_text(
+                            "Known newly discovered jobs: 3. Discovered jobs: 3.")
+                        expect(filtered_edge_article.locator(
+                            "section[aria-label='Daily campaign event totals']")).not_to_contain_text(
+                            "2026-10-07")
+                        expect(filtered_edge_article.locator(
+                            "section[aria-label='Daily campaign event totals']")).not_to_contain_text(
+                            "2026-10-10")
+
+                        # A reversed range is rejected client-side without sending a
+                        # request, keeps the applied report, and reset restores history.
+                        before_invalid = sum(
+                            1 for _, path, _ in observed_requests
+                            if path == f"/profiles/{primary}/campaign-analytics")
+                        page.get_by_label("Campaign analytics start date", exact=True).fill(
+                            "2026-10-10")
+                        page.get_by_label("Campaign analytics end date", exact=True).fill(
+                            "2026-10-09")
+                        page.get_by_role("button", name="Apply dates", exact=True).click()
+                        expect(region.get_by_text(
+                            "The UTC start date must be on or before the UTC end date.")).to_be_visible()
+                        after_invalid = sum(
+                            1 for _, path, _ in observed_requests
+                            if path == f"/profiles/{primary}/campaign-analytics")
+                        self.assertEqual(before_invalid, after_invalid)
+                        expect(region).to_contain_text(
+                            "Window: 2026-10-08T00:00:00.000000+00:00 through 2026-10-09T23:59:59.999999+00:00")
+
+                        with page.expect_response(
+                                lambda response: urlsplit(response.url).path ==
+                                f"/profiles/{primary}/campaign-analytics"
+                                and urlsplit(response.url).query == "") as reset:
+                            page.get_by_role("button", name="Reset dates", exact=True).click()
+                        self.assertEqual(reset.value.status, 200, reset.value.text())
+                        expect(page.get_by_label(
+                            "Campaign analytics start date", exact=True)).to_have_value("")
+                        expect(page.get_by_label(
+                            "Campaign analytics end date", exact=True)).to_have_value("")
+                        expect(region).to_contain_text("Window: all available history through now")
+                        expect(region.locator("article.fact")).to_have_count(4)
+                        expect(region.get_by_role(
+                            "heading", name="Unattributed saved search", exact=True)).to_have_count(1)
+                        expect(region.locator("article.fact").filter(
+                            has_text="Boundary campaign")).to_contain_text("Search runs: 4.")
+                        expect(region.locator("article.fact").filter(
+                            has_text="Boundary campaign")).to_contain_text(
+                            "Known newly discovered jobs: 113. Discovered jobs: 113.")
+                        expect(region.locator("article.fact").filter(
+                            has_text="Systems roles revised").filter(
+                            has_text="Search runs: 4.")).to_have_count(1)
+                        expect(region.get_by_text(
+                            "The UTC start date must be on or before the UTC end date.")).to_have_count(0)
+
+                        invalid_reversed = page.request.get(
+                            f"{origin}/profiles/{primary}/campaign-analytics"
+                            "?start_at=2026-10-10T00:00:00Z&end_at=2026-10-09T23:59:59.999999Z")
+                        self.assertEqual(invalid_reversed.status, 422)
+                        self.assertEqual(invalid_reversed.json()["detail"]["code"],
+                                         "CAMPAIGN_ANALYTICS_WINDOW_INVALID")
+                        invalid_naive = page.request.get(
+                            f"{origin}/profiles/{primary}/campaign-analytics"
+                            "?start_at=2026-10-08T00:00:00")
+                        self.assertEqual(invalid_naive.status, 422)
 
                         other_api = page.request.get(
                             f"{origin}/profiles/{other}/campaign-analytics")
@@ -305,18 +475,31 @@ class CampaignAnalyticsConnected460Tests(unittest.TestCase):
                         expect(region.get_by_role(
                             "heading", name="Other profile campaign", exact=True)).to_have_count(0)
                         expect(region.locator("article.fact").filter(
+                            has_text="Systems roles revised").filter(
                             has_text="Search runs: 4.")).to_have_count(1)
                         expect(region.get_by_role(
                             "heading", name="Unattributed saved search", exact=True)).to_have_count(1)
 
-                        observed_paths = [path for _, path in observed_requests]
+                        observed_paths = [path for _, path, _ in observed_requests]
                         self.assertIn(f"/profiles/{primary}/campaign-analytics", observed_paths)
                         self.assertIn(f"/profiles/{other}/campaign-analytics", observed_paths)
+                        window_queries = [
+                            dict(parse_qsl(query)) for _, path, query in observed_requests
+                            if path == f"/profiles/{primary}/campaign-analytics" and query
+                        ]
+                        self.assertIn({
+                            "start_at": "2026-10-08T00:00:00Z",
+                            "end_at": "2026-10-09T23:59:59.999999Z",
+                        }, window_queries)
+                        self.assertFalse(any(
+                            query.get("start_at") == "2026-10-10T00:00:00Z"
+                            for query in window_queries
+                        ), window_queries)
                         self.assertEqual(external_requests, [])
                         self.assertFalse(any(
                             path.endswith("/collect") or "submit" in path.casefold()
                             or "apply" in path.casefold()
-                            for _, path in observed_requests
+                            for _, path, _ in observed_requests
                         ), observed_requests)
                         self.assertEqual(page_errors, [])
                         self.assertFalse([

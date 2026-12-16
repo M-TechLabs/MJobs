@@ -15,6 +15,7 @@ from packages.persistence import models as m
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.documents.history import application_documents
+from services.documents.errors import PreparationError
 from services.documents.quality_audit import audit_saved_resume
 from services.documents.tailor import target_fingerprint
 from tests.integration import test_document_provenance as fixtures
@@ -156,6 +157,155 @@ class JDQualityAuditIntegrationTests(unittest.TestCase):
         self.assertEqual(resume_receipt['fact_ids'], resume['fact_ids'])
         self.assertEqual(resume_receipt['sha256'], resume['sha256'])
         self.assertEqual(resume_receipt['jd_quality_audit'], audit)
+
+    def test_failed_regenerated_factual_receipt_preserves_prior_revision(self):
+        profile = dict(PROFILE, facts=[
+            dict(PROFILE['facts'][0]),
+            dict(PROFILE['facts'][1], id='sql-experience', kind='experience',
+                 text='Built SQL automation for nightly reports.'),
+        ])
+        self.store.save_profile(profile)
+        with fixture_server() as origin:
+            discover(self.store, origin, 'fixture')
+            job = self.store.jobs()[0]
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.jobs).where(m.jobs.c.id == job['id']).values(
+                    skills=['Python']))
+
+            # Save a valid synthetic revision before making SQL a target skill.
+            application_id = prepare(
+                self.store, job['id'], 'fixture', self.root, tailor_resume=True)
+            prior_resume = next(row for row in application_documents(
+                self.store, application_id, self.root) if row['kind'] == 'resume')
+            self.assertEqual(prior_resume['version'], 1)
+            app_before = self.store.application(application_id)
+            prior_artifacts = {
+                format: (self.root / application_id / relative).read_bytes()
+                for format, relative in prior_resume['files'].items()
+            }
+            prior_hashes = {
+                format: hashlib.sha256(data).hexdigest()
+                for format, data in prior_artifacts.items()
+            }
+            self.assertEqual(prior_hashes, prior_resume['sha256'])
+            prior_audit = deepcopy(prior_resume['generation_context']['jd_quality_audit'])
+            with self.store.engine.connect() as connection:
+                prior_receipt = connection.execute(select(m.audit).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == 'DOCUMENTS_VALIDATED')).mappings().one()['payload']
+
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.jobs).where(m.jobs.c.id == job['id']).values(
+                    skills=['Python', 'SQL']))
+
+            from services.documents import generate
+            select_bullets = generate.tailor.select_bullet_rows
+            original_validate = generate.validate_assertions
+            original_audit = generate.audit_and_regenerate
+            regeneration_calls = {'count': 0}
+            selector_calls = {'count': 0}
+            validation_calls = {'count': 0}
+
+            def omit_supported_fact(rows, target_job):
+                selected, evidence = select_bullets(rows, target_job)
+                self.assertIn('sql-experience', [row['fact_id'] for row in selected])
+                evidence = dict(evidence)
+                evidence['selected_bullet_fact_ids'] = []
+                evidence['omitted_bullet_fact_ids'] = ['sql-experience']
+                evidence['adjusted'] = True
+                selector_calls['count'] += 1
+                return [row for row in selected if row['fact_id'] != 'sql-experience'], evidence
+
+            def count_regeneration(*args, **kwargs):
+                regenerate = kwargs['regenerate_candidate']
+
+                def counted_regeneration(*regen_args, **regen_kwargs):
+                    regeneration_calls['count'] += 1
+                    return regenerate(*regen_args, **regen_kwargs)
+
+                kwargs['regenerate_candidate'] = counted_regeneration
+                return original_audit(*args, **kwargs)
+
+            def reject_regenerated_candidate(*args, **kwargs):
+                validation_calls['count'] += 1
+                if validation_calls['count'] == 2:
+                    raise PreparationError(
+                        'UNSUPPORTED_CLAIM',
+                        'Synthetic regenerated factual receipt rejection',
+                    )
+                return original_validate(*args, **kwargs)
+
+            expected = {
+                'application_id': application_id,
+                'document_version': app_before['document_version'],
+                'application_profile_version': app_before['profile_version'],
+                'state': app_before['state'],
+                'profile_version': self.store.profile('fixture')['version'],
+            }
+            with patch('services.documents.generate.tailor.select_bullet_rows',
+                       side_effect=omit_supported_fact), \
+                    patch('services.documents.generate.audit_and_regenerate',
+                          side_effect=count_regeneration), \
+                    patch('services.documents.generate.validate_assertions',
+                          side_effect=reject_regenerated_candidate):
+                with self.assertRaises(PreparationError) as raised:
+                    prepare(
+                        self.store, job['id'], 'fixture', self.root,
+                        tailor_resume=True, reprepare_expected=expected,
+                    )
+
+        self.assertEqual(raised.exception.code, 'UNSUPPORTED_CLAIM')
+        # Initial candidate and its single regenerated candidate were validated;
+        # no second feedback/regeneration pass was attempted.
+        self.assertEqual(validation_calls['count'], 2)
+        self.assertEqual(selector_calls['count'], 1)
+        self.assertEqual(regeneration_calls['count'], 1)
+        app_after = self.store.application(application_id)
+        self.assertEqual(app_after['document_version'], app_before['document_version'])
+        self.assertEqual(app_after['state'], app_before['state'])
+        resume_after = next(row for row in application_documents(
+            self.store, application_id, self.root) if row['kind'] == 'resume')
+        self.assertEqual(resume_after['id'], prior_resume['id'])
+        self.assertEqual(resume_after['version'], prior_resume['version'])
+        self.assertEqual(resume_after['generation_context']['jd_quality_audit'], prior_audit)
+        self.assertEqual(resume_after['sha256'], prior_hashes)
+        for format, relative in resume_after['files'].items():
+            artifact = (self.root / application_id / relative).read_bytes()
+            self.assertEqual(artifact, prior_artifacts[format])
+            self.assertEqual(hashlib.sha256(artifact).hexdigest(), prior_hashes[format])
+        with self.store.engine.connect() as connection:
+            receipt_after = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == application_id,
+                m.audit.c.action == 'DOCUMENTS_VALIDATED')).mappings().one()['payload']
+        self.assertEqual(receipt_after, prior_receipt)
+        self.assertEqual(resume_after['generation_context']['jd_quality_audit'], prior_audit)
+
+        # Close the live engine, then reopen from the same database URL so the
+        # rejected regeneration is proven against persisted state only.
+        self.store.engine.dispose()
+        reopened = type(self.store)(self.store.url)
+        try:
+            reopened_app = reopened.application(application_id)
+            self.assertEqual(reopened_app['document_version'], app_before['document_version'])
+            self.assertEqual(reopened_app['state'], app_before['state'])
+            reopened_resume = next(row for row in application_documents(
+                reopened, application_id, self.root) if row['kind'] == 'resume')
+            self.assertEqual(reopened_resume['id'], prior_resume['id'])
+            self.assertEqual(reopened_resume['version'], prior_resume['version'])
+            self.assertEqual(reopened_resume['sha256'], prior_hashes)
+            self.assertEqual(
+                reopened_resume['generation_context']['jd_quality_audit'], prior_audit)
+            for format, relative in reopened_resume['files'].items():
+                artifact = (self.root / application_id / relative).read_bytes()
+                self.assertEqual(artifact, prior_artifacts[format])
+                self.assertEqual(hashlib.sha256(artifact).hexdigest(), prior_hashes[format])
+            with reopened.engine.connect() as connection:
+                reopened_receipt = connection.execute(select(m.audit).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == 'DOCUMENTS_VALIDATED')).mappings().one()['payload']
+            self.assertEqual(reopened_receipt, prior_receipt)
+        finally:
+            reopened.engine.dispose()
 
     def test_explicit_selection_and_reviewed_rewrite_disable_regeneration(self):
         profile = dict(PROFILE, facts=[

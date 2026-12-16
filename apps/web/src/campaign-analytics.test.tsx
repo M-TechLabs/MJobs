@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, {act} from 'react';
 import {createRoot, type Root} from 'react-dom/client';
-import {fireEvent} from '@testing-library/dom';
+import {fireEvent, getByRole} from '@testing-library/dom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {CampaignAnalytics, campaignConfigurationKey, type CampaignAnalyticsReport} from './campaign-analytics';
 
@@ -23,6 +23,38 @@ async function mount(node: React.ReactNode) {
   await act(async () => {});
 }
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => {resolve = done;}); return {promise, resolve: (value: T) => resolve(value)}; }
+function apiWindowBound(value: string | null): string | null {
+  if (!value) return null;
+  const milliseconds = Date.parse(value);
+  if (!Number.isFinite(milliseconds)) return null;
+  const fraction = value.match(/T\d{2}:\d{2}:\d{2}(?:\.(\d+))?/i)?.[1] || '';
+  return `${new Date(milliseconds).toISOString().slice(0, 19)}.${fraction.slice(0, 6).padEnd(6, '0')}+00:00`;
+}
+function reportForPath(path: string, profileId = 'profile-a', campaigns?: CampaignAnalyticsReport['campaigns']): CampaignAnalyticsReport {
+  const params = new URL(path, 'http://localhost').searchParams;
+  return report(profileId, {
+    window: {start_at: apiWindowBound(params.get('start_at')), end_at: apiWindowBound(params.get('end_at'))},
+    ...(campaigns ? {campaigns} : {}),
+  });
+}
+async function setDate(label: string, value: string) {
+  const input = host.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(input, value);
+    input.dispatchEvent(new Event('change', {bubbles: true}));
+  });
+}
+async function submitDates() {
+  await act(async () => {
+    fireEvent.submit(host.querySelector('form[aria-label="Campaign analytics time window"]')!);
+  });
+  await act(async () => {});
+}
+async function clickButton(name: string) {
+  await act(async () => {fireEvent.click(getByRole(host, 'button', {name}));});
+  await act(async () => {});
+}
 beforeEach(() => {vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);});
 afterEach(() => {if (root) act(() => root!.unmount()); document.body.innerHTML = ''; root = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks();});
 
@@ -31,9 +63,92 @@ describe('CampaignAnalytics', () => {
     const request = vi.fn(async () => report('profile/a', {window: {start_at: '2026-01-01T00:00:00.000000+00:00', end_at: '2026-02-01T00:00:00.000000+00:00'}}));
     await mount(<CampaignAnalytics profileId="profile/a" startAt="2026-01-01T00:00:00Z" endAt="2026-02-01T00:00:00Z" request={request}/>);
     expect(request).toHaveBeenCalledWith('/profiles/profile%2Fa/campaign-analytics?start_at=2026-01-01T00%3A00%3A00Z&end_at=2026-02-01T00%3A00%3A00Z');
+    expect(host.querySelector('form[aria-label="Campaign analytics time window"]')).toBeNull();
     expect(host.textContent).toContain('Winter search');
     expect(host.textContent).toContain('2026-01-01T00:00:00.000000+00:00');
     expect(host.textContent).toContain('2026-02-01T00:00:00.000000+00:00');
+  });
+  it('applies inclusive UTC day bounds, supports open-ended dates, and resets to all history', async () => {
+    const request = vi.fn(async (path: string) => reportForPath(path));
+    await mount(<CampaignAnalytics profileId="profile-a" request={request}/>);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0][0]).toBe('/profiles/profile-a/campaign-analytics');
+    expect(host.textContent).toContain('Window: all available history through now.');
+    expect(host.textContent).toContain('start and end bounds are inclusive');
+    await setDate('Campaign analytics start date', '2026-10-08');
+    await setDate('Campaign analytics end date', '2026-10-09');
+    expect(request).toHaveBeenCalledTimes(1);
+    await submitDates();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls[1][0]).toBe('/profiles/profile-a/campaign-analytics?start_at=2026-10-08T00%3A00%3A00Z&end_at=2026-10-09T23%3A59%3A59.999999Z');
+    expect(host.textContent).toContain('2026-10-08T00:00:00.000000+00:00');
+    expect(host.textContent).toContain('2026-10-09T23:59:59.999999+00:00');
+    await setDate('Campaign analytics end date', '');
+    await submitDates();
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(request.mock.calls[2][0]).toBe('/profiles/profile-a/campaign-analytics?start_at=2026-10-08T00%3A00%3A00Z');
+    expect(host.textContent).toContain('2026-10-08T00:00:00.000000+00:00');
+    expect(host.textContent).toContain('now');
+    await clickButton('Reset dates');
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(request.mock.calls[3][0]).toBe('/profiles/profile-a/campaign-analytics');
+    expect((host.querySelector('[aria-label="Campaign analytics start date"]') as HTMLInputElement).value).toBe('');
+    expect((host.querySelector('[aria-label="Campaign analytics end date"]') as HTMLInputElement).value).toBe('');
+    expect(host.textContent).toContain('Window: all available history through now.');
+  });
+  it('rejects a reversed UTC range without requesting or changing the applied window', async () => {
+    const request = vi.fn(async (path: string) => reportForPath(path));
+    await mount(<CampaignAnalytics profileId="profile-a" request={request}/>);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain('Winter search');
+    await setDate('Campaign analytics start date', '2026-10-10');
+    await setDate('Campaign analytics end date', '2026-10-09');
+    await submitDates();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      'The UTC start date must be on or before the UTC end date.');
+    expect(host.textContent).toContain('Winter search');
+    await clickButton('Reset dates');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect((host.querySelector('[aria-label="Campaign analytics start date"]') as HTMLInputElement).value).toBe('');
+    expect((host.querySelector('[aria-label="Campaign analytics end date"]') as HTMLInputElement).value).toBe('');
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+  it('hides old date-window data and ignores stale responses across applied dates and profile change', async () => {
+    const pending: Array<{path: string; resolve: (value: CampaignAnalyticsReport) => void}> = [];
+    const request = vi.fn((path: string) => new Promise<CampaignAnalyticsReport>(resolve => {
+      pending.push({path, resolve});
+    }));
+    await mount(<CampaignAnalytics profileId="profile-a" request={request}/>);
+    expect(pending).toHaveLength(1);
+    expect(pending[0].path).toBe('/profiles/profile-a/campaign-analytics');
+    await act(async () => {pending[0].resolve(reportForPath(pending[0].path));});
+    expect(host.textContent).toContain('Winter search');
+    await setDate('Campaign analytics start date', '2026-01-01');
+    await setDate('Campaign analytics end date', '2026-01-31');
+    await submitDates();
+    expect(pending).toHaveLength(2);
+    expect(pending[1].path).toBe('/profiles/profile-a/campaign-analytics?start_at=2026-01-01T00%3A00%3A00Z&end_at=2026-01-31T23%3A59%3A59.999999Z');
+    expect(host.textContent).toContain('Loading campaign analytics');
+    expect(host.textContent).not.toContain('Winter search');
+    await setDate('Campaign analytics start date', '2026-02-01');
+    await setDate('Campaign analytics end date', '2026-02-28');
+    await submitDates();
+    expect(pending).toHaveLength(3);
+    expect(pending[2].path).toBe('/profiles/profile-a/campaign-analytics?start_at=2026-02-01T00%3A00%3A00Z&end_at=2026-02-28T23%3A59%3A59.999999Z');
+    await act(async () => {pending[1].resolve(reportForPath(pending[1].path, 'profile-a', [{...report('profile-a').campaigns[0], campaign_name: 'Stale January window'}]));});
+    expect(host.textContent).not.toContain('Stale January window');
+    await act(async () => {root!.render(<CampaignAnalytics profileId="profile-b" request={request}/>);});
+    expect(pending).toHaveLength(4);
+    expect(pending[3].path).toBe('/profiles/profile-b/campaign-analytics?start_at=2026-02-01T00%3A00%3A00Z&end_at=2026-02-28T23%3A59%3A59.999999Z');
+    expect(host.textContent).toContain('Loading campaign analytics');
+    await act(async () => {pending[2].resolve(reportForPath(pending[2].path, 'profile-a', [{...report('profile-a').campaigns[0], campaign_name: 'Late Profile A window'}]));});
+    expect(host.textContent).not.toContain('Late Profile A window');
+    await act(async () => {pending[3].resolve(reportForPath(pending[3].path, 'profile-b', [{...report('profile-b').campaigns[0], campaign_name: 'Profile B window'}]));});
+    expect(host.textContent).toContain('Profile B window');
+    expect(host.textContent).not.toContain('Late Profile A window');
+    expect(host.textContent).toContain('2026-02-01T00:00:00.000000+00:00');
+    expect(host.textContent).toContain('2026-02-28T23:59:59.999999+00:00');
   });
   it('hides stale profile data while the next profile is pending and ignores its late response', async () => {
     const old = deferred<CampaignAnalyticsReport>(); const fresh = deferred<CampaignAnalyticsReport>();
@@ -119,10 +234,7 @@ describe('CampaignAnalytics', () => {
     expect(request).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain('Campaign analytics could not be loaded for this profile.');
     expect(host.textContent).not.toContain('Winter search');
-    await act(async () => {
-      fireEvent.click(host.querySelector('button')!);
-    });
-    await act(async () => {});
+    await clickButton('Retry campaign analytics');
     expect(request).toHaveBeenCalledTimes(2);
     expect(host.textContent).toContain('Winter search');
   });
@@ -132,5 +244,6 @@ describe('CampaignAnalytics', () => {
     expect(host.textContent).toContain('Select a profile');
     expect(host.textContent).not.toContain('Winter search');
     expect(request).not.toHaveBeenCalled();
+    expect((host.querySelector('[aria-label="Campaign analytics start date"]') as HTMLInputElement).disabled).toBe(true);
   });
 });

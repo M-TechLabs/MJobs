@@ -1,15 +1,10 @@
 """Synthetic API and SQLite proof for scoped application mode selections."""
 from copy import deepcopy
-import os
 from pathlib import Path
 import tempfile
-from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
-
-from alembic import command
-from alembic.config import Config
 
 from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
@@ -19,22 +14,16 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 
-ROOT = Path(__file__).resolve().parents[2]
-
-
 def test_profile_scoped_mode_selection_cas_replay_and_reopen_are_side_effect_free():
     with tempfile.TemporaryDirectory(prefix="mjobs-automation-mode-124-") as temporary:
         root = Path(temporary)
         database_url = f"sqlite:///{(root / 'mode.db').as_posix()}"
-        config = Config(str(ROOT / "alembic.ini"))
-        config.set_main_option("script_location", str(ROOT / "migrations"))
-        config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
-        with patch.dict(os.environ, {"MJOBS_DATABASE_URL": database_url}):
-            command.upgrade(config, "20261214am01")
-        store = Store(database_url)
-        store.bind_workspace_mode("FIXTURE")
-        store.save_profile(deepcopy(PROFILE))
+        store = None
         try:
+            store = Store(database_url)
+            store.migrate()
+            store.bind_workspace_mode("FIXTURE")
+            store.save_profile(deepcopy(PROFILE))
             with fixture_server() as origin:
                 discover(store, origin, "fixture")
                 job = next(row for row in store.jobs("fixture")
@@ -143,4 +132,5 @@ def test_profile_scoped_mode_selection_cas_replay_and_reopen_are_side_effect_fre
             finally:
                 reopened.engine.dispose()
         finally:
-            store.engine.dispose()
+            if store is not None:
+                store.engine.dispose()
