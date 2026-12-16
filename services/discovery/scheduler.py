@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import logging
 import os
+import re
 import time
 
 from sqlalchemy import select
@@ -16,6 +17,7 @@ from packages.domain.operation_mode import operation_mode_from_env
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.campaign_configuration import (
+    MAX_GLOBAL_LIMIT,
     effective_campaign_actions,
     effective_campaign_limits,
     validate_campaign_configuration,
@@ -35,6 +37,11 @@ LIMIT_WINDOWS = {
     "daily": timedelta(days=1),
 }
 MAX_LIMIT_ADMISSIONS = 10000
+DISCOVERY_LIMIT_ENV = {
+    "hourly": "MJOBS_DISCOVERY_HOURLY_LIMIT",
+    "daily": "MJOBS_DISCOVERY_DAILY_LIMIT",
+}
+_DECIMAL_LIMIT_PATTERN = re.compile(r"[0-9]{1,5}")
 
 
 def _parse_timestamp(value):
@@ -138,6 +145,31 @@ def _limit_usage_records(receipts, at, campaign_ids):
             if len(bucket) <= MAX_LIMIT_ADMISSIONS:
                 bucket.append((stamp, valid))
     return campaign_usage, profile_usage
+
+
+def _configured_discovery_global_limits(environ=None):
+    """Parse opt-in discovery scheduler caps for campaign-configured searches.
+
+    Unset or empty values leave that cap disabled (the prior scheduler
+    behavior). Nonempty values must be decimal integers from 0 through 10000;
+    zero denies all campaign admissions. Invalid configuration fails closed
+    without echoing the supplied value.
+    """
+    environment = os.environ if environ is None else environ
+    limits = {}
+    configured = False
+    for key, name in DISCOVERY_LIMIT_ENV.items():
+        raw = environment.get(name)
+        if raw is None or raw == "":
+            limits[key] = None
+            continue
+        if (not isinstance(raw, str)
+                or not _DECIMAL_LIMIT_PATTERN.fullmatch(raw)
+                or int(raw) > MAX_GLOBAL_LIMIT):
+            raise ValueError(f"{name}_INVALID")
+        limits[key] = int(raw)
+        configured = True
+    return limits if configured else None
 
 
 def _jitter(source_id, maximum):
@@ -650,6 +682,8 @@ def scheduler_tick(store, redis_connection, at=None, interval_seconds=30,
                    global_limits=None):
     """Run one complete scheduler pass and refresh health only on success."""
     if global_limits is None:
+        global_limits = _configured_discovery_global_limits()
+    if global_limits is None:
         result = schedule_due_sources(store, at)
     else:
         result = schedule_due_sources(store, at, global_limits=global_limits)
@@ -667,6 +701,7 @@ def run_forever():
                                             str(DEFAULT_RETENTION_INTERVAL_SECONDS)))
     if not 300 <= retention_interval <= 2592000:
         raise ValueError(f"{RETENTION_INTERVAL_ENV} must be 300 through 2592000")
+    global_limits = _configured_discovery_global_limits()
     store = Store(os.environ["MJOBS_DATABASE_URL"])
     redis = None
     next_retention_at = 0.0
@@ -676,7 +711,11 @@ def run_forever():
                                socket_connect_timeout=2, socket_timeout=2)
         while True:
             try:
-                scheduler_tick(store, redis, interval_seconds=interval)
+                if global_limits is None:
+                    scheduler_tick(store, redis, interval_seconds=interval)
+                else:
+                    scheduler_tick(store, redis, interval_seconds=interval,
+                                   global_limits=global_limits)
             except Exception:
                 # Dependency errors can contain secrets in messages or tracebacks.
                 logging.error("SCHEDULER_TICK_FAILED: retrying without losing durable state")

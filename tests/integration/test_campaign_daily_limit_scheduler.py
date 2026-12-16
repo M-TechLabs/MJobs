@@ -419,6 +419,8 @@ class CampaignDailyLimitSchedulerTests(unittest.TestCase):
             "MJOBS_SUBMISSION_HOURLY_LIMIT": "3",
             "MJOBS_SUBMISSION_DAILY_LIMIT": "10",
             "MJOBS_SUBMISSION_COMPANY_LIMIT": "1",
+            "MJOBS_DISCOVERY_HOURLY_LIMIT": "0",
+            "MJOBS_DISCOVERY_DAILY_LIMIT": "0",
         }
         with patch.dict(os.environ, compose_limits, clear=False), \
                 patch.object(scheduler_module, "publish_scheduler_heartbeat"):
@@ -462,6 +464,171 @@ class CampaignDailyLimitSchedulerTests(unittest.TestCase):
                 m.audit.c.entity_id == "plain-search",
             ).order_by(m.audit.c.timestamp)).scalars().first()
         self.assertNotIn("campaign", payload)
+
+    def test_discovery_env_defaults_validation_and_entrypoint_wiring(self):
+        base_environment = {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/15",
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_SCHEDULER_TICK_SECONDS": "5",
+            "MJOBS_SUBMISSION_HOURLY_LIMIT": "0",
+            "MJOBS_SUBMISSION_DAILY_LIMIT": "0",
+            "MJOBS_SUBMISSION_COMPANY_LIMIT": "0",
+        }
+        for extra in (
+            {},
+            {"MJOBS_DISCOVERY_HOURLY_LIMIT": "", "MJOBS_DISCOVERY_DAILY_LIMIT": ""},
+        ):
+            with self.subTest(extra=extra):
+                store, redis = Mock(), Mock()
+                with patch.dict(os.environ, {**base_environment, **extra}, clear=True), \
+                        patch.object(scheduler_module, "Store", return_value=store), \
+                        patch.object(scheduler_module.Redis, "from_url", return_value=redis), \
+                        patch.object(scheduler_module, "scheduler_tick",
+                                     side_effect=SystemExit(0)) as tick:
+                    with self.assertRaises(SystemExit):
+                        scheduler_module.run_forever()
+                tick.assert_called_once_with(store, redis, interval_seconds=5)
+
+        configured = {
+            **base_environment,
+            "MJOBS_DISCOVERY_HOURLY_LIMIT": "0",
+            "MJOBS_DISCOVERY_DAILY_LIMIT": "10000",
+        }
+        store, redis = Mock(), Mock()
+        with patch.dict(os.environ, configured, clear=True), \
+                patch.object(scheduler_module, "Store", return_value=store), \
+                patch.object(scheduler_module.Redis, "from_url", return_value=redis), \
+                patch.object(scheduler_module, "scheduler_tick",
+                             side_effect=SystemExit(0)) as tick:
+            with self.assertRaises(SystemExit):
+                scheduler_module.run_forever()
+        tick.assert_called_once_with(
+            store, redis, interval_seconds=5,
+            global_limits={"hourly": 0, "daily": 10000},
+        )
+
+        tick_store, tick_redis = object(), object()
+        with patch.dict(os.environ, {
+            **base_environment,
+            "MJOBS_DISCOVERY_HOURLY_LIMIT": "",
+            "MJOBS_DISCOVERY_DAILY_LIMIT": "5",
+        }, clear=True), \
+                patch.object(scheduler_module, "schedule_due_sources",
+                             return_value={}) as schedule, \
+                patch.object(scheduler_module, "publish_scheduler_heartbeat"):
+            scheduler_module.scheduler_tick(tick_store, tick_redis, at=self.at)
+        schedule.assert_called_once_with(
+            tick_store, self.at,
+            global_limits={"hourly": None, "daily": 5},
+        )
+
+        invalid_values = ("-1", "10001", "1.5", "abc", " 1", "1 ", "1_0")
+        for name in ("MJOBS_DISCOVERY_HOURLY_LIMIT", "MJOBS_DISCOVERY_DAILY_LIMIT"):
+            for value in invalid_values:
+                with self.subTest(name=name, value=value):
+                    with patch.dict(os.environ, {**base_environment, name: value}, clear=True), \
+                            patch.object(scheduler_module, "Store") as create_store, \
+                            patch.object(scheduler_module.Redis, "from_url") as create_redis:
+                        with self.assertRaises(ValueError) as caught:
+                            scheduler_module.run_forever()
+                    self.assertEqual(str(caught.exception), f"{name}_INVALID")
+                    create_store.assert_not_called()
+                    create_redis.assert_not_called()
+
+        with patch.dict(os.environ, {
+            **base_environment, "MJOBS_DISCOVERY_DAILY_LIMIT": "10001",
+        }, clear=True), patch.object(scheduler_module, "schedule_due_sources") as schedule:
+            with self.assertRaises(ValueError):
+                scheduler_module.scheduler_tick(object(), object())
+        schedule.assert_not_called()
+
+    def test_discovery_env_caps_apply_to_campaign_lanes_and_include_ceilings(self):
+        self._save_search("env-global", source_ids=[self.source_a], limits={"daily": 5})
+        with patch.dict(os.environ, {"MJOBS_DISCOVERY_DAILY_LIMIT": "1"},
+                        clear=False), \
+                patch.object(scheduler_module, "publish_scheduler_heartbeat"):
+            first = scheduler_module.scheduler_tick(self.store, object(), at=self.at)
+            self.assertEqual(
+                [row["search_profile_id"]
+                 for row in first["saved_searches"]["scheduled"]],
+                ["env-global"],
+            )
+            self._complete_discoveries()
+            second = scheduler_module.scheduler_tick(
+                self.store, object(), at=self.at + timedelta(minutes=6),
+            )
+        self.assertEqual(second["saved_searches"]["scheduled"], [])
+        self.assertIn(
+            ("env-global", "GLOBAL_DAILY_LIMIT_REACHED"),
+            self._skipped_reasons(second["saved_searches"]),
+        )
+
+        self._save_search(
+            "env-ceiling", profile_id="other", source_ids=[self.source_b],
+            limits={"daily": 1},
+        )
+        with patch.dict(os.environ, {"MJOBS_DISCOVERY_DAILY_LIMIT": "5"},
+                        clear=False), \
+                patch.object(scheduler_module, "publish_scheduler_heartbeat"):
+            allowed = scheduler_module.scheduler_tick(
+                self.store, object(), at=self.at + timedelta(minutes=12),
+            )
+            self.assertIn(
+                "env-ceiling",
+                {row["search_profile_id"]
+                 for row in allowed["saved_searches"]["scheduled"]},
+            )
+            self._complete_discoveries()
+            ceiling = scheduler_module.scheduler_tick(
+                self.store, object(), at=self.at + timedelta(minutes=18),
+            )
+        self._complete_discoveries()
+        self.assertIn(
+            ("env-ceiling", "CAMPAIGN_DAILY_LIMIT_REACHED"),
+            self._skipped_reasons(ceiling["saved_searches"]),
+        )
+
+        with patch.dict(os.environ, {"MJOBS_DISCOVERY_DAILY_LIMIT": "0"},
+                        clear=False), \
+                patch.object(scheduler_module, "publish_scheduler_heartbeat"):
+            denied = scheduler_module.scheduler_tick(
+                self.store, object(), at=self.at + timedelta(minutes=24),
+            )
+        self.assertIn(
+            ("env-global", "GLOBAL_DAILY_LIMIT_REACHED"),
+            self._skipped_reasons(denied["saved_searches"]),
+        )
+
+    def test_shared_config_reserves_discovery_keys_for_scheduler_runtime(self):
+        import yaml
+        root = Path(__file__).resolve().parents[2]
+        env_text = (root / ".env.example").read_text(encoding="utf-8")
+        self.assertIn("\nMJOBS_DISCOVERY_HOURLY_LIMIT=\n", f"\n{env_text}\n")
+        self.assertIn("\nMJOBS_DISCOVERY_DAILY_LIMIT=\n", f"\n{env_text}\n")
+        compose = yaml.safe_load((root / "compose.yml").read_text(encoding="utf-8"))
+        runtime_env = compose["x-runtime"]["environment"]
+        self.assertNotIn("MJOBS_DISCOVERY_HOURLY_LIMIT", runtime_env)
+        self.assertNotIn("MJOBS_DISCOVERY_DAILY_LIMIT", runtime_env)
+        scheduler_env = compose["services"]["scheduler"]["environment"]
+        self.assertEqual(
+            scheduler_env["MJOBS_DISCOVERY_HOURLY_LIMIT"],
+            "${MJOBS_DISCOVERY_HOURLY_LIMIT:-}",
+        )
+        self.assertEqual(
+            scheduler_env["MJOBS_DISCOVERY_DAILY_LIMIT"],
+            "${MJOBS_DISCOVERY_DAILY_LIMIT:-}",
+        )
+        self.assertIn("MJOBS_SUBMISSION_DAILY_LIMIT", scheduler_env)
+        for name in ("api", "worker", "source-worker", "document-worker",
+                     "company-discovery-worker", "ai-worker"):
+            with self.subTest(service=name):
+                environment = compose["services"][name]["environment"]
+                self.assertNotIn("MJOBS_DISCOVERY_HOURLY_LIMIT", environment)
+                self.assertNotIn("MJOBS_DISCOVERY_DAILY_LIMIT", environment)
+        area_text = (root / "services" / "discovery" / "AREA.md").read_text(encoding="utf-8")
+        self.assertIn("MJOBS_DISCOVERY_HOURLY_LIMIT", area_text)
+        self.assertIn("MJOBS_DISCOVERY_DAILY_LIMIT", area_text)
 
     def test_company_limit_does_not_invent_a_discovery_admission_unit(self):
         # MJ-REQ-151 defines the company cap as applications per company per
