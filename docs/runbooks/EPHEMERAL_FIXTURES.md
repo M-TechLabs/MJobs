@@ -56,28 +56,43 @@ guard never pulls). It has no Compose project, volumes or networks:
 - Database `mjobs_test`, user `mjobs`, and a one-run random password that
   reaches Docker only through the client environment. It is never placed in
   argv and never printed.
+- Pinned by digest: the local `postgres:17` must resolve to
+  `sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f`
+  (`POSTGRES_IMAGE_ID`). Any other local image refuses to start, and every
+  cleanup verifies the container's resolved image against that digest.
 - The child command receives `MJOBS_TEST_POSTGRES_URL` and
-  `MJOBS_57_DISPOSABLE_POSTGRES_URL` (the same loopback DSN). Inherited
-  `PGHOST`, `PGPORT`, `PGPASSWORD`, `PGDATABASE`, `PGSERVICE*`, `PGOPTIONS`
-  and `MJOBS_DATABASE_URL` are removed from the child environment, so the
-  validated DSN is the only database target.
+  `MJOBS_57_DISPOSABLE_POSTGRES_URL` (the same loopback DSN). Every inherited
+  database target is removed from the child environment: all `PG*` libpq
+  variables (including `PGPASSFILE`, `PGUSER`, `PGSERVICE*`, `PGOPTIONS`),
+  `MJOBS_DATABASE_URL`, `MJOBS_DATABASE_URL_FILE`, `DATABASE_URL`,
+  `MJOBS_ACCEPTANCE_HISTORY_DB`, and any other name containing `DATABASE`,
+  `POSTGRES`, `DSN` or ending in `_DB`. The validated DSN is the only target.
 - `--restart no`, `--memory 512m`, `--cpus 1`, `--pids-limit 256`, tmpfs data
   directory, `no-new-privileges`.
 - Lease label and TTL: default 60 minutes, hard maximum 240. A detached
   watchdog reaps the container at expiry; `sweep --apply` reaps expired ones.
-- `--max-fixtures` (default 1) blocks a second running PostgreSQL fixture.
-- Cleanup removes the exact container ID after verifying every token-labelled
-  container's name, labels, lease and image. It then re-lists to prove removal.
-  Any ownership mismatch or failed verification exits non-zero and leaves the
-  watchdog/sweep to retry. It never prunes and never touches unlabelled or
-  other-project containers.
+- `--max-fixtures` (default 1, maximum 3) is a **global** budget: running
+  compose fixture projects and running PostgreSQL fixtures count together, and
+  both `run` modes refuse to start above it.
+- Cleanup is bound to the exact container ID returned by `create`. Before
+  removal it verifies that ID, the name, the ownership labels, the lease and
+  the resolved image digest, then re-lists to prove removal. It never prunes
+  and never touches unlabelled or other-project containers.
+- Fail closed: any cleanup or watchdog failure, child timeout, Ctrl-C with
+  unproven cleanup, or ownership mismatch prints
+  `MANUAL_REVIEW_REQUIRED ... container_id=<exact ID>` on stderr and exits with
+  status 3. A verified Ctrl-C returns 130; other child failures exit 1 after
+  verified cleanup, and a child killed by a signal reports 128+signal.
+- Output carries the container ID and image digest but never the password or
+  DSN; the watchdog command line carries only the project, token, lease and
+  container ID.
 
 Recovery/build/port/image options are refused with this profile. Use it for
 explicitly bounded, synthetic test data only, not for persistent state.
 
 Run the no-Docker tests for this profile with:
 
-    python -m unittest tests.unit.test_dev_fixture_postgres_profile -v
+    python -m unittest tests.unit.test_dev_fixture_postgres_profile tests.unit.test_dev_fixture_guard -v
 
 ## Interruption recovery
 

@@ -694,7 +694,8 @@ def fixture_environment(project, token, expiry, port, recovery_mode=False, *,
     return env
 
 
-def spawn_watchdog(project, token, expiry, recovery_mode=False, *, postgres=False):
+def spawn_watchdog(project, token, expiry, recovery_mode=False, *, postgres=False,
+                   container_id=None):
     log_dir = ROOT / "outputs" / "dev-fixture-guard"
     log_dir.mkdir(parents=True, exist_ok=True)
     output = open(log_dir / f"{project}.watchdog.log", "ab")
@@ -709,6 +710,8 @@ def spawn_watchdog(project, token, expiry, recovery_mode=False, *, postgres=Fals
                project, token, str(expiry)]
     if postgres:
         command.extend(["--profile", POSTGRES_PROFILE])
+        if container_id is not None:
+            command.extend(["--container-id", container_id])
     if recovery_mode:
         command.append("--recovery")
         path = recovery_env_path(project)
@@ -734,6 +737,9 @@ def spawn_watchdog(project, token, expiry, recovery_mode=False, *, postgres=Fals
 POSTGRES_PROFILE = "postgres"
 POSTGRES_PROFILE_LABEL = "com.mjobs.dev.guard.profile"
 POSTGRES_IMAGE_REF = "postgres:17"
+# Digest of the local postgres:17 image resolved on the reviewed workstation.
+# Any other local image makes every PostgreSQL fixture refuse to start.
+POSTGRES_IMAGE_ID = "sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f"
 POSTGRES_DATABASE = "mjobs_test"
 POSTGRES_USER = "mjobs"
 POSTGRES_DEFAULT_TTL_MINUTES = 60
@@ -742,11 +748,35 @@ POSTGRES_MEMORY = "512m"
 POSTGRES_CPUS = "1"
 POSTGRES_PIDS_LIMIT = "256"
 POSTGRES_READY_TIMEOUT_SECONDS = 90
-POSTGRES_CHILD_STRIPPED = frozenset({
-    "PGHOST", "PGHOSTADDR", "PGPORT", "PGDATABASE", "PGSERVICE", "PGSERVICEFILE",
-    "PGOPTIONS", "PGPASSWORD", "MJOBS_DATABASE_URL",
-    "MJOBS_TEST_POSTGRES_URL", "MJOBS_57_DISPOSABLE_POSTGRES_URL",
+POSTGRES_TARGET_NAMES = frozenset({
+    "MJOBS_DATABASE_URL", "MJOBS_DATABASE_URL_FILE", "MJOBS_ACCEPTANCE_HISTORY_DB",
+    "DATABASE_URL", "MJOBS_TEST_POSTGRES_URL", "MJOBS_57_DISPOSABLE_POSTGRES_URL",
 })
+
+
+class ManualReviewRequired(RuntimeError):
+    """Cleanup could not be proven; an operator must remove the exact container."""
+
+
+def manual_review_error(project, container_id, reason):
+    where = container_id or "unknown (create did not return an ID)"
+    return ManualReviewRequired(
+        f"MANUAL_REVIEW_REQUIRED: PostgreSQL fixture project={project} "
+        f"container_id={where}; cleanup not proven ({reason}). Inspect and remove only "
+        f"that exact container ID (label {POSTGRES_PROFILE_LABEL}={POSTGRES_PROFILE}); "
+        "do not prune.")
+
+
+def fail_closed_exit_status(exc):
+    return 3 if isinstance(exc, ManualReviewRequired) else 1
+
+
+def postgres_target_variable(name):
+    """Every inherited variable that could select a database or its endpoint."""
+    upper = name.upper()
+    return (upper.startswith("PG") or upper in POSTGRES_TARGET_NAMES
+            or "DATABASE" in upper or "POSTGRES" in upper or "DSN" in upper
+            or upper.endswith("_DB"))
 
 
 def postgres_pinned_image():
@@ -759,18 +789,19 @@ def postgres_pinned_image():
 
 
 def postgres_image_id(env):
-    """Resolve the pinned image from the local engine only; never pull."""
+    """Resolve the local tag and require the pinned digest; never pull."""
     if postgres_pinned_image() != POSTGRES_IMAGE_REF:
         raise RuntimeError("Refusing PostgreSQL fixture: compose pin differs from guard image")
     try:
-        image_id = docker("image", "inspect", "--format", "{{.Id}}",
-                          POSTGRES_IMAGE_REF, env=env).strip()
-    except RuntimeError as exc:
+        local = docker("image", "inspect", "--format", "{{.Id}}",
+                       POSTGRES_IMAGE_REF, env=env).strip()
+    except RuntimeError:
         raise RuntimeError("Pinned PostgreSQL image is not present locally; pull it "
-                           "manually before running this profile") from exc
-    if not IMAGE_ID_PATTERN.fullmatch(image_id):
-        raise RuntimeError("Pinned PostgreSQL image identity is invalid")
-    return image_id
+                           "manually before running this profile") from None
+    if local != POSTGRES_IMAGE_ID:
+        raise RuntimeError("Local postgres:17 does not match the pinned PostgreSQL image "
+                           "digest; refusing to start")
+    return POSTGRES_IMAGE_ID
 
 
 def postgres_docker_environment(password, source=None):
@@ -813,8 +844,8 @@ def postgres_inventory(env=None):
     return rows
 
 
-def postgres_owned_rows(project, token, *, expected_expiry=None, env=None):
-    """Containers carrying this token; any mismatch on them fails closed."""
+def postgres_owned_rows(project, token, *, container_id=None, expected_expiry=None, env=None):
+    """Token-labelled containers; any mismatch on them fails closed."""
     if not PATTERN.fullmatch(project) or not re.fullmatch(r"[0-9a-f]{32}", token):
         raise ValueError("Invalid disposable project identity")
     matched = []
@@ -826,7 +857,8 @@ def postgres_owned_rows(project, token, *, expected_expiry=None, env=None):
                 or labels.get(POSTGRES_PROFILE_LABEL) != POSTGRES_PROFILE
                 or not re.fullmatch(r"[0-9]{1,12}", labels.get(EXPIRY_LABEL) or "")
                 or not re.fullmatch(r"[0-9a-f]{64}", row.get("Id") or "")
-                or not IMAGE_ID_PATTERN.fullmatch(row.get("Image") or "")):
+                or row.get("Image") != POSTGRES_IMAGE_ID
+                or (container_id is not None and row.get("Id") != container_id)):
             raise RuntimeError("Refusing cleanup: PostgreSQL fixture ownership mismatch")
         matched.append(row)
     expiries = {row["Config"]["Labels"][EXPIRY_LABEL] for row in matched}
@@ -836,15 +868,19 @@ def postgres_owned_rows(project, token, *, expected_expiry=None, env=None):
     return matched
 
 
-def cleanup_postgres(project, token, *, expected_expiry=None, env=None):
-    """Remove only the exact owned container IDs, then verify none remain."""
-    rows = postgres_owned_rows(project, token, expected_expiry=expected_expiry, env=env)
+def cleanup_postgres(project, token, *, container_id=None, expected_expiry=None, env=None):
+    """Remove only the verified container (bound to container_id when known)."""
+    rows = postgres_owned_rows(project, token, container_id=container_id,
+                               expected_expiry=expected_expiry, env=env)
     if not rows:
         return
+    if container_id is None and len(rows) != 1:
+        raise RuntimeError("Refusing cleanup: ambiguous PostgreSQL fixture containers for token")
     volume_names = sorted({mount["Name"] for row in rows for mount in row.get("Mounts") or []
                            if mount.get("Type") == "volume" and mount.get("Name")})
     docker("rm", "--force", "--volumes", *[row["Id"] for row in rows], env=env, timeout=120)
-    if postgres_owned_rows(project, token, expected_expiry=expected_expiry, env=env):
+    if postgres_owned_rows(project, token, container_id=container_id,
+                           expected_expiry=expected_expiry, env=env):
         raise RuntimeError("PostgreSQL fixture container remains after removal")
     if volume_names:
         present = set(docker("volume", "ls", "-q", env=env).split())
@@ -866,6 +902,18 @@ def sweep_postgres(apply=False, env=None):
         if apply:
             cleanup_postgres(project, token, expected_expiry=expiry, env=env)
             print("Removed only token-verified disposable PostgreSQL fixture")
+
+
+def running_postgres_count(env=None):
+    return sum(1 for row in postgres_inventory(env=env)
+               if (row.get("State") or {}).get("Status") == "running")
+
+
+def global_running_fixture_count(env=None):
+    """Running fixtures across both profiles (the budget is global)."""
+    compose = {row.get(PROJECT_LABEL) for row in containers(running=True, env=env)
+               if PATTERN.fullmatch(row.get(PROJECT_LABEL, ""))}
+    return len(compose) + running_postgres_count(env=env)
 
 
 def postgres_host_port(container_id, env):
@@ -899,13 +947,17 @@ def wait_postgres_ready(container_id, env, *, timeout=POSTGRES_READY_TIMEOUT_SEC
 
 
 def postgres_child_environment(source, dsn):
-    """Child sees only the generated DSN; inherited endpoint/database overrides are removed."""
-    env = {key: value for key, value in source.items()
-           if key.upper() not in POSTGRES_CHILD_STRIPPED}
+    """Child sees only the generated DSN; every inherited database target is removed."""
+    env = {key: value for key, value in source.items() if not postgres_target_variable(key)}
     env["MJOBS_TEST_POSTGRES_URL"] = dsn
     env["MJOBS_57_DISPOSABLE_POSTGRES_URL"] = dsn
     env["MJOBS_FIXTURE_PROFILE"] = POSTGRES_PROFILE
     return env
+
+
+def normalized_child_status(code):
+    # A negative return code is a signal; report it as a non-zero shell status.
+    return code if code >= 0 else 128 - code
 
 
 def run_postgres(args, command):
@@ -920,45 +972,62 @@ def run_postgres(args, command):
     docker_env = postgres_docker_environment(password)
     image_id = postgres_image_id(docker_env)
     sweep_postgres(apply=True, env=docker_env)
-    running = [row for row in postgres_inventory(env=docker_env)
-               if (row.get("State") or {}).get("Status") == "running"]
-    if len(running) >= args.max_fixtures:
-        raise RuntimeError(f"PostgreSQL fixture limit reached ({len(running)} running, "
-                           f"limit {args.max_fixtures})")
+    if global_running_fixture_count(env=docker_env) >= args.max_fixtures:
+        raise RuntimeError(f"Fixture limit reached (running fixtures across profiles, "
+                           f"limit {args.max_fixtures}); inspect audit before starting another")
     project = f"mjobs-fixture-{secrets.token_hex(6)}"
     token = secrets.token_hex(16)
     expiry = int(time.time()) + args.ttl_minutes * 60
-    # The watchdog starts first so a hung create/start is still reaped at TTL.
-    watchdog = spawn_watchdog(project, token, expiry, postgres=True)
+    container_id = None
+    watchdog = None
     cleaned = False
+    cleanup_reason = "no container identity was established"
     code = None
+    failure = None
     try:
         container_id = docker(*postgres_create_arguments(project, token, expiry, image_id),
                               env=docker_env, timeout=120).strip()
         if not re.fullmatch(r"[0-9a-f]{64}", container_id):
             raise RuntimeError("Docker returned an unexpected PostgreSQL container identity")
+        watchdog = spawn_watchdog(project, token, expiry, postgres=True,
+                                  container_id=container_id)
         docker("start", container_id, env=docker_env, timeout=120)
         wait_postgres_ready(container_id, docker_env)
         port = postgres_host_port(container_id, docker_env)
         dsn = (f"postgresql+psycopg://{POSTGRES_USER}:{password}"
                f"@127.0.0.1:{port}/{POSTGRES_DATABASE}")
         child_env = postgres_child_environment(os.environ, dsn)
-        print(f"Starting disposable PostgreSQL {project} on 127.0.0.1:{port}", flush=True)
+        print(f"Starting disposable PostgreSQL {project} container={container_id} "
+              f"image={image_id} on 127.0.0.1:{port}", flush=True)
         result = subprocess.run(command, cwd=ROOT, env=child_env,
                                 timeout=args.ttl_minutes * 60, check=False)
-        code = result.returncode
+        code = normalized_child_status(result.returncode)
+    except KeyboardInterrupt:
+        code, failure = 130, "interrupted"
+    except subprocess.TimeoutExpired:
+        failure = "child exceeded TTL"
+    except (RuntimeError, ValueError) as exc:
+        failure = str(exc)
+    except BaseException as exc:
+        failure = exc.__class__.__name__
     finally:
         try:
-            cleanup_postgres(project, token, expected_expiry=expiry, env=docker_env)
+            cleanup_postgres(project, token, container_id=container_id,
+                             expected_expiry=expiry, env=docker_env)
             cleaned = True
             print(f"Disposed PostgreSQL fixture {project}", flush=True)
-        except (RuntimeError, ValueError) as exc:
-            print(f"Cleanup not proven; watchdog/sweep can retry: {exc}",
-                  file=sys.stderr, flush=True)
-        if cleaned and watchdog.poll() is None:
+        except (RuntimeError, ValueError, OSError) as exc:
+            cleanup_reason = str(exc)
+        if cleaned and watchdog is not None and watchdog.poll() is None:
             watchdog.terminate()
     if not cleaned:
-        raise RuntimeError("PostgreSQL fixture cleanup was not proven")
+        raise manual_review_error(project, container_id, cleanup_reason)
+    if failure == "interrupted":
+        print("Interrupted; disposable PostgreSQL fixture removal verified", file=sys.stderr,
+              flush=True)
+        return code
+    if failure is not None:
+        raise RuntimeError(f"PostgreSQL fixture run failed after verified cleanup: {failure}")
     return code
 
 
@@ -996,10 +1065,13 @@ def run(args):
             raise ValueError("Image, Docker context and mock scenario selection are recovery-only options")
         # Expired fixtures owned by this utility are safely reaped on the next run.
         sweep(apply=True)
+        sweep_postgres(apply=True)
     running = containers(running=True, env=recovery_docker_env)
     existing = {row.get(PROJECT_LABEL) for row in running
                 if PATTERN.fullmatch(row.get(PROJECT_LABEL, ""))}
-    if len(existing) >= args.max_fixtures:
+    # The budget is global across profiles, so running PostgreSQL fixtures count too.
+    existing_total = len(existing) + running_postgres_count(env=recovery_docker_env)
+    if existing_total >= args.max_fixtures:
         raise RuntimeError(
             f"Fixture limit reached ({len(existing)} running, "
             f"limit {args.max_fixtures}); inspect audit before starting another")
@@ -1053,14 +1125,19 @@ def run(args):
             watchdog.terminate()
 
 
-def watchdog(project, token, expiry, recovery_mode=False, profile=None):
+def watchdog(project, token, expiry, recovery_mode=False, profile=None, container_id=None):
     seconds = int(expiry) - int(time.time())
     if seconds > 0:
         time.sleep(seconds)
+    if profile == POSTGRES_PROFILE:
+        # Never swallow a failure here: a silent zero would hide a live container.
+        try:
+            cleanup_postgres(project, token, container_id=container_id, expected_expiry=expiry)
+        except (RuntimeError, ValueError, OSError) as exc:
+            raise manual_review_error(project, container_id, str(exc)) from None
+        return
     try:
-        if profile == POSTGRES_PROFILE:
-            cleanup_postgres(project, token, expected_expiry=expiry)
-        elif recovery_mode:
+        if recovery_mode:
             cleanup(project, token, env=os.environ, recovery_mode=True, expected_expiry=expiry)
         else:
             cleanup(project, token)
@@ -1103,6 +1180,7 @@ def main(argv=None):
     w.add_argument("expiry", type=int)
     w.add_argument("--recovery", action="store_true")
     w.add_argument("--profile", choices=(POSTGRES_PROFILE,))
+    w.add_argument("--container-id")
     args = parser.parse_args(argv)
     if args.action == "audit":
         for entry in inventory():
@@ -1117,7 +1195,11 @@ def main(argv=None):
         sweep_postgres(apply=args.apply)
         return 0
     if args.action == "watchdog":
-        extra = {"profile": args.profile} if args.profile else {}
+        extra = {}
+        if args.profile:
+            extra["profile"] = args.profile
+        if args.container_id:
+            extra["container_id"] = args.container_id
         watchdog(args.project, args.token, args.expiry, recovery_mode=args.recovery, **extra)
         return 0
     if not 1 <= args.ttl_minutes <= 240:
@@ -1132,6 +1214,9 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except ManualReviewRequired as exc:
+        print(str(exc), file=sys.stderr, flush=True)
+        sys.exit(fail_closed_exit_status(exc))
     except (RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"Fixture guard: {exc}", file=sys.stderr)
         sys.exit(1)
