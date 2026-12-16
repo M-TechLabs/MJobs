@@ -249,6 +249,11 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
                     self.assertEqual(profile_readback.status, 200, profile_readback.text())
                     self.assertEqual(profile_readback.json()["id"], profile_id)
                     self.assertEqual(profile_readback.json()["version"], profile_version)
+                    self.assertIs(
+                        profile_readback.json()["preferences"]["company_discovery"][
+                            "company_discovery_enabled"], True,
+                        "First-run default must persist Discovery ON before source opt-in",
+                    )
                     self.assertIs(profile_readback.json()["preferences"]["form_preparation_enabled"], True)
 
                     wizard.get_by_role("button", name="Choose sources", exact=True).click()
