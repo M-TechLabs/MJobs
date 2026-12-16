@@ -946,7 +946,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
       </section>
       <section aria-label="Private mock interview sessions">
         <h4>Private practice session</h4>
-        <p>Text answers are stored only in this browser for this profile and job. They are not encrypted and anyone with access to this browser profile can read them. Audio is never requested unless you explicitly start it. By default captured audio stays in memory until you export it. Only a session you explicitly opt in to keeps audio in this browser, under that session's retention setting; audio is never uploaded or added to interview history.</p>
+        <p>Text answers are stored only in this browser for this profile and job. They are not encrypted and anyone with access to this browser profile can read them. Audio is never requested unless you explicitly start it. By default captured audio stays in memory until you export it. Only a session you explicitly opt in to keeps audio in this browser, under that session's retention setting; audio is never uploaded or added to interview history. Deleting a recording removes its audio, but this browser keeps a profile, job and session reference and a consent generation for this site until you clear this site's browser data, so older tabs cannot restore deleted audio.</p>
         {!activeSessionId && <>
           <fieldset>
             <legend>Select questions</legend>
