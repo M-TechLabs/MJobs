@@ -559,13 +559,12 @@ def _record_dynamic_review(store, application_id, preflight, problem):
     # descriptors. It is not a rehearsal acknowledgement and cannot authorize
     # refill or submission.
     descriptors = problem.get("fields") if isinstance(problem, dict) else None
-    from services.applications import mock_dynamic_review
-    prior_shape = mock_dynamic_review.has_shape_observation(store, application_id)
+    # Unavailable inspection supplies no descriptors, so it never writes an observation: a
+    # fake empty observation would be a real-looking row that clears the durable shape requirement.
     record_shape = (problem.get("shape_observation") is True
         or (isinstance(descriptors, list) and any(isinstance(field, dict) and
             (field.get("optional") is True or field.get("repeatable") is True)
-            for field in descriptors))
-        or (problem.get("reason") == "DYNAMIC_FORM_STATE_UNAVAILABLE" and prior_shape))
+            for field in descriptors)))
     if record_shape:
         if not isinstance(descriptors, list):
             descriptors = []

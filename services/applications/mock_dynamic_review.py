@@ -729,11 +729,13 @@ def read(store, profile_id, application_id):
 
 
 def has_shape_observation(store, application_id):
+    # Durable requirement: once any observation for this application recorded a shape, a later
+    # empty or fields-only observation must not clear it. Only a fresh exact shape choice does.
     with store.engine.connect() as connection:
-        observation = connection.execute(select(m.audit.c.payload).where(
+        payloads = connection.execute(select(m.audit.c.payload).where(
             m.audit.c.entity_id == application_id, m.audit.c.action == ACTION
-        ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
-    return isinstance(observation, dict) and bool(observation.get("shapes"))
+        )).scalars().all()
+    return any(isinstance(payload, dict) and bool(payload.get("shapes")) for payload in payloads)
 
 
 def shape_choice_matches_current(store, application_id, preflight, controls):
