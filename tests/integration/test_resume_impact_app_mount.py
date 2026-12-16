@@ -1,18 +1,21 @@
-"""Router-level readback, restart, migration and stale-scope proofs for resume impact analysis (#463).
+"""Normal create_app proofs for resume impact analysis (#463).
 
-The shared app entrypoint include is deliberately absent here; it waits for the #154 writer.
+Covers readback through the shared app entrypoint, SQLite persisted history across
+reopen, population with current-scope tracking, injected rollback, stale scope
+409s without history change, and the single Alembic head.
 """
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from apps.api.resume_impact_analysis import create_resume_impact_analysis_router
+import services.career_profile.resume_impact_analysis as impact
+from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
 from services.documents.tailor import target_fingerprint
@@ -51,9 +54,7 @@ class ResumeImpactAppMountTests(unittest.TestCase):
         self.directory.cleanup()
 
     def _client(self):
-        app = FastAPI()
-        app.include_router(create_resume_impact_analysis_router(self.store))
-        return TestClient(app)
+        return TestClient(create_app(self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE"))
 
     def _seed_job(self):
         with self.store.engine.begin() as connection:
@@ -84,13 +85,21 @@ class ResumeImpactAppMountTests(unittest.TestCase):
             "request_id": request_id,
         }
 
+    def decision_payload(self, analysis, finding_id, decision, *, expected_revision, request_id):
+        return {
+            "finding_id": finding_id, "decision": decision, "note": None,
+            "expected_profile_version": analysis["profile_version"],
+            "expected_job_fingerprint": analysis["job_fingerprint"],
+            "expected_revision": expected_revision, "request_id": request_id,
+        }
+
     def _revision_count(self):
         table = m.metadata.tables["resume_impact_analysis_revisions"]
         with self.store.engine.connect() as connection:
             return connection.execute(select(func.count()).select_from(table).where(
                 table.c.profile_id == "fixture", table.c.job_id == self.JOB_ID)).scalar_one()
 
-    def test_router_runs_reads_and_decides_without_rewriting_facts(self):
+    def test_app_runs_reads_and_decides_without_rewriting_facts(self):
         profile_before = self.scope()[0]["facts"]
         run = self.client.post(self.url(), json=self.run_payload())
         self.assertEqual(run.status_code, 200, run.text)
@@ -106,12 +115,8 @@ class ResumeImpactAppMountTests(unittest.TestCase):
 
         decision = self.client.post(
             f"{self.url()}/{body['revision']['analysis_id']}/decisions",
-            json={
-                "finding_id": finding["finding_id"], "decision": "ACKNOWLEDGED", "note": "Reviewed.",
-                "expected_profile_version": body["revision"]["profile_version"],
-                "expected_job_fingerprint": body["revision"]["job_fingerprint"],
-                "expected_revision": 1, "request_id": "mount-decision-1",
-            },
+            json=self.decision_payload(body["revision"], finding["finding_id"], "ACKNOWLEDGED",
+                                       expected_revision=1, request_id="mount-decision-1") | {"note": "Reviewed."},
         )
         self.assertEqual(decision.status_code, 200, decision.text)
         self.assertTrue(decision.json()["original_fact_preserved"])
@@ -120,7 +125,44 @@ class ResumeImpactAppMountTests(unittest.TestCase):
         self.assertEqual(history["current"]["decisions"][finding["finding_id"]]["status"], "ACKNOWLEDGED")
         self.assertEqual(self.scope()[0]["facts"], profile_before)
 
-    def test_history_survives_router_and_store_reopen(self):
+    def test_population_current_scope_and_injected_rollback(self):
+        run = self.client.post(self.url(), json=self.run_payload()).json()["revision"]
+        finding_id = run["findings"][0]["finding_id"]
+        ack = self.client.post(f"{self.url()}/{run['analysis_id']}/decisions",
+                               json=self.decision_payload(run, finding_id, "ACKNOWLEDGED",
+                                                          expected_revision=1, request_id="pop-ack"))
+        self.assertEqual(ack.status_code, 200, ack.text)
+        dismiss = self.client.post(f"{self.url()}/{run['analysis_id']}/decisions",
+                                   json=self.decision_payload(run, finding_id, "DISMISSED",
+                                                              expected_revision=2, request_id="pop-dismiss"))
+        self.assertEqual(dismiss.status_code, 200, dismiss.text)
+        history = self.client.get(self.url()).json()
+        self.assertEqual([item["revision"] for item in history["history"]], [3, 2, 1])
+        self.assertTrue(history["current_scope"])
+        self.assertEqual(self._revision_count(), 3)
+
+        original_append = impact._append_revision
+
+        def write_then_fail(*args, **kwargs):
+            original_append(*args, **kwargs)
+            raise RuntimeError("injected failure after insert")
+
+        with patch.object(impact, "_append_revision", side_effect=write_then_fail):
+            rolled_back = self.client.post(f"{self.url()}/{run['analysis_id']}/decisions",
+                                           json=self.decision_payload(run, finding_id, "ACKNOWLEDGED",
+                                                                      expected_revision=3, request_id="pop-rollback"))
+        self.assertEqual(rolled_back.status_code, 503, rolled_back.text)
+        self.assertEqual(rolled_back.json()["detail"]["code"], "RESUME_IMPACT_STORAGE_UNAVAILABLE")
+        self.assertEqual(self._revision_count(), 3)
+        self.assertEqual(self.client.get(self.url()).json(), history)
+
+        profile, _ = self.scope()
+        self.store.save_profile({**profile, "name": "Changed Synthetic Profile"})
+        stale = self.client.get(self.url()).json()
+        self.assertFalse(stale["current_scope"])
+        self.assertEqual(len(stale["history"]), 3)
+
+    def test_history_survives_app_and_store_reopen(self):
         run = self.client.post(self.url(), json=self.run_payload())
         self.assertEqual(run.status_code, 200, run.text)
         before = self.client.get(self.url()).json()
@@ -156,12 +198,8 @@ class ResumeImpactAppMountTests(unittest.TestCase):
         old_analysis = self.client.get(self.url()).json()["current"]
         decision = self.client.post(
             f"{self.url()}/{old_analysis['analysis_id']}/decisions",
-            json={
-                "finding_id": old_analysis["findings"][0]["finding_id"], "decision": "DISMISSED", "note": None,
-                "expected_profile_version": old_analysis["profile_version"],
-                "expected_job_fingerprint": old_analysis["job_fingerprint"],
-                "expected_revision": 1, "request_id": "mount-stale-decision",
-            },
+            json=self.decision_payload(old_analysis, old_analysis["findings"][0]["finding_id"], "DISMISSED",
+                                       expected_revision=1, request_id="mount-stale-decision"),
         )
         self.assertEqual(decision.status_code, 409, decision.text)
         self.assertEqual(self._revision_count(), 1)
