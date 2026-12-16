@@ -226,3 +226,118 @@ def test_txt_extraction_stops_during_contact_projection(
             reopened.engine.dispose()
     finally:
         store.engine.dispose()
+
+
+@pytest.mark.parametrize("stage", ["pdf", "ocr"])
+@pytest.mark.parametrize("cleanup_mode", ["kill-refused", "wait-times-out", "reaped"],
+                         ids=["kill-refused", "wait-times-out", "proven-reap"])
+@pytest.mark.parametrize("error_type,expected_state,expected_error", [
+    (OperationTimedOut, "DEAD_LETTERED", "OPERATION_TIMEOUT"),
+    (OperationCancelled, "CANCELLED", "CANCEL_REQUESTED"),
+])
+def test_termination_refusal_preserves_control_without_durable_result(
+        tmp_path, monkeypatch, caplog, stage, cleanup_mode, error_type,
+        expected_state, expected_error):
+    class Pipe:
+        def read(self, _size):
+            return b''
+        def write(self, _data):
+            return None
+        def close(self):
+            return None
+
+    class RefusingChild:
+        def __init__(self):
+            self.stdin = Pipe()
+            self.stdout = Pipe()
+            self.started = False
+            self.wait_timeouts = []
+            self.kill_calls = 0
+
+        def poll(self):
+            return None
+
+        def kill(self):
+            self.kill_calls += 1
+            if cleanup_mode == "kill-refused":
+                raise PermissionError("SYNTHETIC_PRIVATE_CLEANUP_DETAIL")
+
+        def wait(self, timeout=None):
+            self.wait_timeouts.append(timeout)
+            if cleanup_mode == "wait-times-out":
+                raise subprocess.TimeoutExpired("synthetic-owned-child", timeout)
+            return 0
+
+    database_url = f"sqlite:///{(tmp_path / 'termination-refusal.db').as_posix()}"
+    store = Store(database_url)
+    child = RefusingChild()
+    injected = []
+    failure = error_type("SYNTHETIC_PRIVATE_CONTROL_DETAIL")
+    real_check = tasks.check_cancelled
+
+    def launch_fake(*_args, **_kwargs):
+        child.started = True
+        return child
+
+    def fail_after_launch(*args, **kwargs):
+        real_check(*args, **kwargs)
+        if child.started and not injected:
+            injected.append(True)
+            raise failure
+
+    try:
+        store.migrate()
+        store.bind_workspace_mode("PERSONAL")
+        profile_id = "termination-refusal-" + uuid4().hex[:12]
+        store.save_profile(dict(PROFILE, id=profile_id, email="control@example.invalid"))
+        before = store.profile(profile_id)
+        data = scanned_resume(mixed=True)
+        resume = save_resume(store, tmp_path, profile_id, "synthetic.pdf", "application/pdf", data)
+        operation_id = queue_extraction(
+            store, profile_id, resume, "termination-refusal-" + uuid4().hex)["operation_id"]
+        monkeypatch.setenv("MJOBS_DATABASE_URL", database_url)
+        monkeypatch.setenv("MJOBS_OUTPUT_DIR", str(tmp_path))
+        monkeypatch.setenv("MJOBS_OPERATION_MODE", "PERSONAL")
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(tasks, "check_cancelled", side_effect=fail_after_launch))
+            stack.enter_context(patch.object(subprocess, "Popen", side_effect=launch_fake))
+            if stage == "ocr":
+                stack.enter_context(patch.object(
+                    extraction, "_run_native_parser", return_value=(['Native text', ''], [], [2])))
+                stack.enter_context(patch.object(ocr, "RESOURCE_LIMITS_AVAILABLE", True))
+                stack.enter_context(patch.object(
+                    ocr.shutil, "which", side_effect=lambda name: "/synthetic/" + name))
+            with caplog.at_level(logging.INFO, logger="mjobs.operations"):
+                result = tasks.execute_operation(operation_id)
+        assert injected == [True]
+        terminal_state = ("BLOCKED" if cleanup_mode == "wait-times-out" else expected_state)
+        terminal_error = ("RESUME_EXTRACTION_CLEANUP_UNPROVED"
+                          if cleanup_mode == "wait-times-out" else expected_error)
+        assert result["status"] == terminal_state
+        assert result["error_category"] == terminal_error
+        assert result["failure"] == {"code": terminal_error, "category": None}
+        assert child.kill_calls == 1
+        assert child.wait_timeouts == ([] if cleanup_mode == "kill-refused"
+                                       else [ocr.PROCESS_CLEANUP_TIMEOUT])
+        reopened = Store(database_url)
+        try:
+            with TestClient(create_app(
+                    reopened, "http://127.0.0.1:1", tmp_path,
+                    operation_mode="PERSONAL")) as client:
+                endpoint = f"/profiles/{profile_id}/resumes/{resume['id']}/extract/queued/{operation_id}"
+                response = client.get(endpoint)
+                assert response.status_code == 200, response.text
+                readback = response.json()
+                assert readback["state"] == terminal_state
+                assert readback["error"] == terminal_error
+                assert "result" not in readback
+                assert reopened.count("resume_extraction_results") == 0
+                assert reopened.profile(profile_id) == before
+        finally:
+            reopened.engine.dispose()
+        if cleanup_mode == "wait-times-out":
+            assert "RESUME_EXTRACTION_CLEANUP_UNPROVED" in caplog.text
+        assert "SYNTHETIC_PRIVATE_CONTROL_DETAIL" not in caplog.text
+        assert "SYNTHETIC_PRIVATE_CLEANUP_DETAIL" not in caplog.text
+    finally:
+        store.engine.dispose()
