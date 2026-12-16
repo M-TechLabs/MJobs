@@ -63,12 +63,12 @@ class SourceCandidateEvaluationApiTests(unittest.TestCase):
             "request_id": request_id,
         }
 
-    def _snapshot(self):
+    def _snapshot(self, store=None):
         tables = (
             m.source_candidates, m.source_candidate_observations,
             m.source_candidate_reviews, m.jobs, m.applications, m.documents,
         )
-        with self.store.engine.connect() as connection:
+        with (store or self.store).engine.connect() as connection:
             return {
                 table.name: [dict(row) for row in connection.execute(
                     select(table).order_by(*table.primary_key.columns),
@@ -76,14 +76,14 @@ class SourceCandidateEvaluationApiTests(unittest.TestCase):
                 for table in tables
             }
 
-    def _without_network(self, method, path, **kwargs):
+    def _without_network(self, method, path, client=None, **kwargs):
         with patch.object(socket, "create_connection",
                           side_effect=AssertionError("network access attempted")), \
                 patch("urllib.request.urlopen",
                       side_effect=AssertionError("network access attempted")), \
                 patch.object(http.client.HTTPConnection, "connect",
                              side_effect=AssertionError("network access attempted")):
-            return getattr(self.client, method)(path, **kwargs)
+            return getattr(client or self.client, method)(path, **kwargs)
 
     def test_evaluation_read_and_review_roundtrip_are_profile_scoped_and_passive(self):
         before_read = self._snapshot()
@@ -229,6 +229,103 @@ class SourceCandidateEvaluationApiTests(unittest.TestCase):
         self.assertFalse(candidate["collection_enabled"])
         self.assertEqual(self.store.count("source_candidate_reviews"), 1)
         self.assertEqual(self.store.count("applications"), 0)
+
+    def test_unknown_hop_envelope_survives_readback_review_replay_reload_and_scope(self):
+        created = report_source_candidate(
+            self.store, profile_id="fixture", request_id="evaluation-unknown-hop",
+            discovery_origin="Reported job found on a professional network",
+            source_url="https://unknown.example.invalid/roles/517",
+            application_url=None,
+            observed_hops=["file:///private/synthetic-private-hop"],
+        )
+        candidate_id = created["candidate"]["id"]
+        self.assertNotEqual(candidate_id, self.candidate_id)
+        url = self._url(candidate_id=candidate_id)
+        observations_table = m.source_candidate_observations
+
+        def stored_hops(store):
+            with store.engine.connect() as connection:
+                return connection.execute(select(observations_table.c.observed_hops).where(
+                    observations_table.c.candidate_id == candidate_id,
+                )).scalar_one()
+
+        self.assertEqual(stored_hops(self.store), [{"state": "UNKNOWN"}])
+
+        initial = self._without_network("get", url)
+        self.assertEqual(initial.status_code, 200, initial.text)
+        self.assertEqual(initial.json()["candidate"]["observations"][0]["observed_hops"],
+                         [{"state": "UNKNOWN"}])
+
+        payload = self._review("evaluation-unknown-hop-review")
+        written = self._without_network("put", url, json=payload)
+        self.assertEqual(written.status_code, 200, written.text)
+        self.assertEqual(written.json()["candidate"]["observations"][0]["observed_hops"],
+                         [{"state": "UNKNOWN"}])
+        after_written = self._snapshot()
+
+        replay = self._without_network("put", url, json=payload)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), written.json())
+        self.assertEqual(self._snapshot(), after_written)
+        self.assertEqual(stored_hops(self.store), [{"state": "UNKNOWN"}])
+
+        mixed = [
+            "https://apply.unknown.example.invalid/517?token=synthetic-private-token",
+            {"state": "UNKNOWN"},
+            {
+                "state": "UNKNOWN",
+                "source_url": "https://private.example.invalid/?token=synthetic-private-token",
+            },
+            {"state": "UNKNOWN", "note": "synthetic-private-note"},
+            {"state": "SUPPORTED"},
+            {"private": "synthetic-private-field"},
+            "file:///private/synthetic-private-path",
+            None,
+            ["https://apply.unknown.example.invalid/517"],
+        ]
+        with self.store.engine.begin() as connection:
+            connection.execute(update(observations_table).where(
+                observations_table.c.candidate_id == candidate_id,
+            ).values(observed_hops=mixed))
+        before_read = self._snapshot()
+        expected_hops = ["https://apply.unknown.example.invalid/517", {"state": "UNKNOWN"}]
+
+        mixed_read = self._without_network("get", url)
+        self.assertEqual(mixed_read.status_code, 200, mixed_read.text)
+        self.assertEqual(mixed_read.json()["candidate"]["observations"][0]["observed_hops"],
+                         expected_hops)
+        self.assertNotIn("synthetic-private", mixed_read.text)
+        self.assertEqual(stored_hops(self.store), mixed)
+        self.assertEqual(self._snapshot(), before_read)
+
+        mixed_payload = self._review("evaluation-unknown-hop-mixed-review")
+        mixed_written = self._without_network("put", url, json=mixed_payload)
+        self.assertEqual(mixed_written.status_code, 200, mixed_written.text)
+        self.assertEqual(mixed_written.json()["candidate"]["observations"][0]["observed_hops"],
+                         expected_hops)
+        self.assertNotIn("synthetic-private", mixed_written.text)
+        after_mixed_written = self._snapshot()
+
+        mixed_replay = self._without_network("put", url, json=mixed_payload)
+        self.assertEqual(mixed_replay.status_code, 200, mixed_replay.text)
+        self.assertEqual(mixed_replay.json(), mixed_written.json())
+        self.assertEqual(self._snapshot(), after_mixed_written)
+        self.assertEqual(stored_hops(self.store), mixed)
+
+        self.store.engine.dispose()
+        reloaded_store = Store(f"sqlite:///{(self.root / 'candidates.db').as_posix()}")
+        self.addCleanup(reloaded_store.engine.dispose)
+        reloaded_client = TestClient(create_app(
+            reloaded_store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE",
+        ))
+        self.addCleanup(reloaded_client.close)
+        reloaded = self._without_network("get", url, client=reloaded_client)
+        self.assertEqual(reloaded.status_code, 200, reloaded.text)
+        self.assertEqual(reloaded.json(), mixed_replay.json())
+        self.assertEqual(reloaded.json()["candidate"]["observations"][0]["observed_hops"],
+                         expected_hops)
+        self.assertNotIn("synthetic-private", reloaded.text)
+        self.assertEqual(stored_hops(reloaded_store), mixed)
 
 
 if __name__ == "__main__":
