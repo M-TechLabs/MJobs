@@ -45,7 +45,7 @@ REHEARSAL_SERVICE_CODES = frozenset({
 
 
 def _rehearsal_code(response):
-    """Return one allowlisted code or a fixed marker; never the response body."""
+    """Return one allowlisted code or a fixed marker from the same intercepted API response."""
     try:
         detail = response.json().get("detail")
     except Exception:
@@ -329,25 +329,46 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
                     open_application = pipeline.get_by_role(
                         "button", name="Open existing application", exact=True)
                     expect(open_application).to_be_visible()
+                    rehearsal_path = (
+                        f"/profiles/{profile_id}/applications/{application_id}/rehearsal"
+                    )
+                    rehearsal_route_reads = []
+
+                    def run_rehearsal_read(route):
+                        request = route.request
+                        self.assertEqual(request.method, "GET")
+                        self.assertEqual(urlsplit(request.url).path, rehearsal_path)
+                        response = route.fetch()
+                        rehearsal_route_reads.append(
+                            (response.status, _rehearsal_code(response)))
+                        route.fulfill(response=response)
+
+                    context.route(origin + rehearsal_path, run_rehearsal_read)
                     rehearsal_gets = []
                     page.on("request", lambda request: rehearsal_gets.append(request.url)
                             if request.method == "GET" and
                             urlsplit(request.url).path ==
-                            f"/profiles/{profile_id}/applications/{application_id}/rehearsal" else None)
+                            rehearsal_path else None)
                     with page.expect_response(lambda response:
                             response.request.method == "GET" and
                             urlsplit(response.url).path ==
-                            f"/profiles/{profile_id}/applications/{application_id}/rehearsal") as rehearsal:
+                            rehearsal_path) as rehearsal:
                         open_application.click()
-                    # Bounded diagnostic: the status and an allowlisted service code, never the body.
-                    self.assertEqual((rehearsal.value.status, _rehearsal_code(rehearsal.value)),
+                    # The bounded UI client throws on 409 without reading the unread body, so
+                    # Chromium releases that browser body. Read the same intercepted server
+                    # response's allowlisted tuple before fulfilling it, and keep the exact
+                    # browser status and single-browser-GET accounting explicit.
+                    self.assertEqual(len(rehearsal_route_reads), 1, "REHEARSAL_ROUTE_READ_COUNT")
+                    self.assertEqual(rehearsal_route_reads[0],
                                      (409, "APPLICATION_REHEARSAL_FORM_REVIEW_REQUIRED"),
                                      "REHEARSAL_GET_STATUS_CODE_DIAGNOSTIC")
-                    self.assertEqual(rehearsal.value.json()["detail"]["code"],
-                                     "APPLICATION_REHEARSAL_FORM_REVIEW_REQUIRED")
+                    self.assertEqual(rehearsal.value.status, 409,
+                                     "REHEARSAL_BROWSER_GET_STATUS_DIAGNOSTIC")
                     rehearsal_panel = page.get_by_role(
                         "region", name="Local application rehearsal", exact=True)
                     expect(rehearsal_panel.get_by_role("alert")).to_be_visible()
+                    expect(rehearsal_panel.get_by_role("alert")).to_have_text(
+                        "The local rehearsal could not be loaded or recorded. Try again.")
                     self.assertEqual(len(rehearsal_gets), 1, rehearsal_gets)
                     self.assertEqual(forbidden_requests, [])
                     self.assertEqual(external_requests, [])
