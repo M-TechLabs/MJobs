@@ -455,7 +455,7 @@
       "priority": "P4",
       "area": "career_profile_documents",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REF-053",
@@ -3443,8 +3443,8 @@
     }
   ],
   "summary": {
-    "PASS": 308,
-    "NOT_RUN": 50,
+    "PASS": 309,
+    "NOT_RUN": 49,
     "PARTIAL": 67
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
