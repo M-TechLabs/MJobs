@@ -445,6 +445,46 @@ def test_interrupted_update_with_prior_object_retired_is_restored_then_removed(s
     assert _records(state) == []
 
 
+def test_pending_update_with_retired_and_staged_objects_restores_exact_pair_and_preserves_survivor(
+    sandbox, root, state, checkout,
+):
+    assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
+    entry = root / ENTRY
+    prior_bytes = entry.read_bytes()
+    prior_id = _identity(entry)
+    survivor = root / "caller-survivor.txt"
+    survivor_bytes = b"caller-owned Startup entry\r\n"
+    survivor.write_bytes(survivor_bytes)
+
+    retired = state / f"{ENTRY}.retired"
+    stage = state / f"{ENTRY}.stage"
+    os.rename(entry, retired)
+    next_bytes = b"record-bound update stage that must be rolled back\r\n"
+    stage.write_bytes(next_bytes)
+    gen = int(_records(state)[-1][len("ownership-"):-len(".json")])
+    _write_gen(state, gen + 1, {
+        "state": "pending", "op": "update",
+        "committed": {"id": prior_id, "sha": _sha(prior_bytes)},
+        "retired": retired.name,
+        "next": {"id": _identity(stage), "sha": _sha(next_bytes), "stage": stage.name},
+    }, checkout)
+
+    result = _run("OptIn", sandbox, root, state, checkout)
+
+    assert result.returncode == 0, result.stderr
+    assert entry.read_bytes() == prior_bytes
+    assert _identity(entry) == prior_id
+    assert not retired.exists()
+    assert not stage.exists()
+    assert survivor.read_bytes() == survivor_bytes
+    assert _names(root) == {ENTRY, survivor.name}
+    assert _names(state) == {_records(state)[-1]}
+    committed = _latest_record(state)
+    assert committed["state"] == "committed"
+    assert committed["committed"] == {"id": prior_id, "sha": _sha(prior_bytes)}
+    assert committed["pending"] is None
+
+
 def test_interrupted_update_with_unknown_identity_is_refused_and_nothing_is_touched(sandbox, root, state, checkout):
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
     entry = root / ENTRY
