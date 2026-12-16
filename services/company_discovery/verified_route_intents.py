@@ -483,9 +483,11 @@ def validate_verified_route_save_scope(
     lock=False,
 ):
     """Validate typed save identity, returning whether discovery is eligible."""
+    # FOR SHARE still blocks profile version updates, while remaining compatible
+    # with the match foreign key's KEY SHARE lock during concurrent collection.
     profile_row = connection.execute(_lock_query(select(m.profiles).where(
         m.profiles.c.id == profile_id,
-    ), connection, lock, exclusive=True)).mappings().one_or_none()
+    ), connection, lock)).mappings().one_or_none()
     if profile_row is None:
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_PROFILE_NOT_FOUND")
     try:

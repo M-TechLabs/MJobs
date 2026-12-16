@@ -1187,6 +1187,116 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
         self.assertEqual(sources[0]["collector_source_id"], identity("greenhouse", "routesave"))
         self.assertEqual(imported, 1)
 
+    def test_typed_collect_revalidates_before_and_after_bound_source_locks(self):
+        from services.company_discovery import ats_enrollment, verified_route_intents
+
+        events = {}
+        original_authorize = verified_route_intents.authorize_verified_route_discovery_intent
+        original_bound = ats_enrollment.bound_company_source
+
+        def record_authorization(store, operation, connection, **kwargs):
+            events.setdefault(connection, []).append("typed_guard")
+            return original_authorize(store, operation, connection, **kwargs)
+
+        def record_bound_source(store, connection, source, **kwargs):
+            events.setdefault(connection, []).append("bound_source")
+            return original_bound(store, connection, source, **kwargs)
+
+        with patch.object(verified_route_intents,
+                          "authorize_verified_route_discovery_intent",
+                          side_effect=record_authorization), \
+             patch.object(ats_enrollment, "bound_company_source",
+                          side_effect=record_bound_source):
+            _operation_id, _intent, outcome, _employer_calls, ats_calls = (
+                self.execute_typed_operation_with_fictional_board(
+                    "worker-typed-import-lock-order", "routesave"
+                )
+            )
+
+        self.assertEqual(outcome["status"], "COMPLETED", outcome)
+        self.assertTrue(ats_calls)
+        self.assertTrue(any(
+            "bound_source" in sequence
+            and any(index < sequence.index("bound_source")
+                    for index, event in enumerate(sequence) if event == "typed_guard")
+            and any(index > sequence.index("bound_source")
+                    for index, event in enumerate(sequence) if event == "typed_guard")
+            for sequence in events.values()
+        ), events)
+
+    def test_typed_collect_revocation_after_fetch_blocks_before_posting_import(self):
+        from services.discovery.sources import collect
+
+        def mutate_source_route():
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.routes).where(
+                    m.routes.c.id == "route-save-aggregator",
+                ).values(url="https://changed.example/jobs/req-7"))
+
+        original_prepare = collect._prepare_aggregator_bootstrap_hints
+
+        def revoke_after_normalization(*args, **kwargs):
+            result = original_prepare(*args, **kwargs)
+            mutate_source_route()
+            return result
+
+        with patch.object(collect, "_prepare_aggregator_bootstrap_hints",
+                          side_effect=revoke_after_normalization):
+            operation_id, intent, outcome, _employer_calls, ats_calls = (
+                self.execute_typed_operation_with_fictional_board(
+                    "worker-typed-import-revoked-after-fetch", "routesave",
+                )
+            )
+
+        self.assertTrue(ats_calls)
+        self.assertEqual(outcome["status"], "BLOCKED", outcome)
+        with self.store.engine.connect() as connection:
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+            intent_row = connection.execute(select(m.verified_route_discovery_intents).where(
+                m.verified_route_discovery_intents.c.id == intent["id"])).mappings().one()
+            posting_count = connection.execute(select(func.count()).select_from(m.postings)).scalar_one()
+            receipts = connection.execute(select(func.count()).select_from(m.audit).where(
+                m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+                m.audit.c.payload["discovery_operation_id"].as_string() == operation_id,
+            )).scalar_one()
+        self.assertEqual(operation["state"], "BLOCKED")
+        self.assertEqual(intent_row["operation_id"], operation_id)
+        self.assertEqual(posting_count, 0)
+        self.assertEqual(receipts, 1)
+
+    def test_route_save_profile_lock_is_share_compatible_with_match_foreign_key(self):
+        from sqlalchemy.dialects import postgresql
+        from types import SimpleNamespace
+        from services.company_discovery import verified_route_intents
+
+        profile_locks = []
+        original_lock_query = verified_route_intents._lock_query
+
+        def record_postgres_lock(query, connection, lock, *, exclusive=False):
+            if lock and any(table.name == m.profiles.name for table in query.get_final_froms()):
+                postgres_query = original_lock_query(
+                    query, SimpleNamespace(
+                        dialect=SimpleNamespace(name="postgresql"),
+                    ), lock, exclusive=exclusive,
+                )
+                profile_locks.append(str(postgres_query.compile(
+                    dialect=postgresql.dialect(),
+                )).rstrip())
+            return original_lock_query(query, connection, lock, exclusive=exclusive)
+
+        with self.store.engine.connect() as connection, patch.object(
+                verified_route_intents, "_lock_query", side_effect=record_postgres_lock):
+            eligible = verified_route_intents.validate_verified_route_save_scope(
+                connection, self.store, profile_id=self.profile["id"],
+                profile_version=self.profile_version, job_id="route-save-job",
+                source_route_id="route-save-aggregator", lock=True,
+            )
+
+        self.assertTrue(eligible)
+        self.assertEqual(len(profile_locks), 1)
+        self.assertTrue(profile_locks[0].endswith("FOR SHARE"), profile_locks[0])
+
     def test_typed_worker_refuses_substituted_board_before_source_or_feed_enrollment(self):
         operation_id, intent, outcome, _employer_calls, ats_calls = (
             self.execute_typed_operation_with_fictional_board(
