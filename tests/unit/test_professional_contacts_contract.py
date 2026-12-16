@@ -96,7 +96,9 @@ def test_router_exposes_only_local_contact_data_operations():
     assert paths == {
         "/profiles/{profile_id}/professional-contacts",
         "/profiles/{profile_id}/professional-contacts/export",
+        "/profiles/{profile_id}/professional-contacts/requests/create/{request_id}",
         "/profiles/{profile_id}/professional-contacts/{contact_id}",
+        "/profiles/{profile_id}/professional-contacts/{contact_id}/requests/note/{request_id}",
         "/profiles/{profile_id}/professional-contacts/{contact_id}/links",
         "/profiles/{profile_id}/professional-contacts/{contact_id}/links/{link_id}",
         "/profiles/{profile_id}/professional-contacts/{contact_id}/interactions",

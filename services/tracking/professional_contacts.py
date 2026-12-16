@@ -250,6 +250,47 @@ def create_professional_contact(store, profile_id: str, value: dict, request_id:
     return read_professional_contact(store, profile_id, contact_id)
 
 
+def read_professional_contact_receipt(store, profile_id: str, operation: str,
+                                      request_id: str, contact_id: str | None = None) -> dict:
+    """Return an opaque committed receipt only while its exact durable row exists."""
+    request_id = _request_id(request_id)
+    if operation not in {"create", "note"}:
+        raise ValueError("Unsupported professional contact receipt operation")
+    if operation == "create":
+        expected_contact_id = identity("professional-contact", profile_id, request_id)
+        if contact_id is not None and contact_id != expected_contact_id:
+            raise LookupError("Professional contact receipt is not available")
+        with store.engine.connect() as connection:
+            row = _contact_row(connection, profile_id, expected_contact_id)
+        if row is None:
+            raise LookupError("Professional contact receipt is not available")
+        resolved_contact_id = expected_contact_id
+    else:
+        if not isinstance(contact_id, str) or not contact_id:
+            raise ValueError("A contact ID is required for a note receipt")
+        expected_interaction_id = identity(
+            "professional-contact-interaction", profile_id, contact_id, request_id)
+        with store.engine.connect() as connection:
+            row = connection.execute(select(m.professional_contact_interactions).where(
+                m.professional_contact_interactions.c.profile_id == profile_id,
+                m.professional_contact_interactions.c.contact_id == contact_id,
+                m.professional_contact_interactions.c.id == expected_interaction_id,
+                m.professional_contact_interactions.c.request_id == request_id,
+                m.professional_contact_interactions.c.kind == "NOTE",
+            )).mappings().one_or_none()
+            contact = _contact_row(connection, profile_id, contact_id)
+        if row is None or contact is None:
+            raise LookupError("Professional contact receipt is not available")
+        resolved_contact_id = contact_id
+        resolved_interaction_id = row["id"]
+    receipt = {"status": "committed", "operation": operation,
+               "profile_id": profile_id, "request_id": request_id,
+               "contact_id": resolved_contact_id}
+    if operation == "note":
+        receipt["interaction_id"] = resolved_interaction_id
+    return receipt
+
+
 def update_professional_contact(store, profile_id: str, contact_id: str, expected_revision: int,
                                 value: dict, request_id: str) -> dict:
     if type(expected_revision) is not int or expected_revision < 1:
