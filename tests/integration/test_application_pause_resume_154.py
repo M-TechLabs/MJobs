@@ -453,5 +453,32 @@ class ApplicationPauseResume154Tests(unittest.TestCase):
             case.tearDown()
 
 
+class ApplicationPauseGateMissingApplicationTests(unittest.TestCase):
+    """A run with no pause requested and no application row must not be refused by the gate."""
+
+    def test_unpaused_form_review_without_application_row_is_not_refused_by_pause_gate(self):
+        import tempfile
+        from pathlib import Path
+
+        from packages.persistence.store import Store
+        from tests.integration.test_spine import PROFILE
+        from workers import tasks
+        from workers.dispatch import enqueue_operation
+
+        with tempfile.TemporaryDirectory() as root:
+            store = Store(f"sqlite:///{(Path(root) / 'gate.db').as_posix()}")
+            try:
+                store.migrate()
+                store.bind_workspace_mode("PERSONAL")
+                store.save_profile(PROFILE)
+                operation_id = enqueue_operation(
+                    store, "APPLICATION_FORM_REVIEW", "application-1",
+                    {"route_url": "https://fixture.invalid/jobs/1"},
+                )
+                self.assertIsNone(tasks._paused_application_operation(store, operation_id))
+            finally:
+                store.engine.dispose()
+
+
 if __name__ == "__main__":
     unittest.main()

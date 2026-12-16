@@ -83,6 +83,16 @@ class FixtureOperationDisabled(Exception):
     """A queued fixture task must not run after switching to personal mode."""
 
 
+def _profile_id_resolved(profile_id):
+    return isinstance(profile_id, str) and bool(profile_id)
+
+
+def _application_row_exists(connection, application_id):
+    return connection.execute(select(m.applications.c.id).where(
+        m.applications.c.id == application_id,
+    )).first() is not None
+
+
 def _paused_application_operation(store, operation_id):
     """Leave a queued application operation untouched while its app is paused."""
     with store.engine.connect() as connection:
@@ -101,7 +111,12 @@ def _paused_application_operation(store, operation_id):
             profile_id = connection.execute(select(m.applications.c.profile_id).where(
                 m.applications.c.id == operation["entity_id"],
             )).scalar_one_or_none()
-        if not isinstance(profile_id, str) or not profile_id:
+        if not _profile_id_resolved(profile_id):
+            # No application row means no pause control can exist for it; the
+            # worker's own lookup still decides that run. Other unresolved
+            # states keep failing closed.
+            if not _application_row_exists(connection, operation["entity_id"]):
+                return None
             return "APPLICATION_AUTOMATION_CONTROL_UNAVAILABLE"
         try:
             require_application_unpaused(
@@ -432,6 +447,9 @@ def execute_operation(operation_id, *, registry_module=None,
                             ).scalar_one_or_none()
                     try:
                         with store.engine.connect() as connection:
+                            if not _profile_id_resolved(profile_id) and not _application_row_exists(
+                                    connection, operation["entity_id"]):
+                                return
                             require_application_unpaused(
                                 connection, profile_id, operation["entity_id"],
                             )
