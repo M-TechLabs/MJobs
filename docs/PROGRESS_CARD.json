@@ -10,11 +10,11 @@
     "as_of": "2026-12-14T12:29:56Z"
   },
   "reference": {
-    "pass": 32,
+    "pass": 33,
     "partial": 11,
-    "not_run": 16,
+    "not_run": 15,
     "total": 59,
-    "accepted_percent": 54.2,
+    "accepted_percent": 55.9,
     "as_of": "2026-12-14T15:27:57Z"
   },
   "milestone": "20261215-mj-req-205-intention-api-acceptance",

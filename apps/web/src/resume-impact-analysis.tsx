@@ -86,7 +86,6 @@ export function ResumeImpactAnalysisConnected(props: {
     void refresh(token, 0);
     return () => { token.active = false; token.loadId += 1; if (active.current === token) active.current = null; };
   // A scope change invalidates all work from the previous selected profile/job snapshot.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope, client]);
 
   const token = active.current;

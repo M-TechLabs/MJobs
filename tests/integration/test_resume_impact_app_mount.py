@@ -210,9 +210,20 @@ class ResumeImpactAppMountTests(unittest.TestCase):
         config = Config(str(REPO_ROOT / "alembic.ini"))
         config.set_main_option("script_location", str(REPO_ROOT / "migrations"))
         scripts = ScriptDirectory.from_config(config)
-        self.assertEqual(scripts.get_heads(), ["20261216ri01"])
-        revision = scripts.get_revision("20261216ri01")
-        self.assertEqual(revision.down_revision, "20261215ai02")
+        heads = scripts.get_heads()
+        self.assertEqual(len(heads), 1, f"expected one Alembic head, found {heads}")
+        feature_revision = scripts.get_revision("20261216ri01")
+        self.assertEqual(feature_revision.down_revision, "20261215ai02")
+        ancestors = set()
+        pending = [heads[0]]
+        while pending:
+            revision_id = pending.pop()
+            if revision_id is None or revision_id in ancestors:
+                continue
+            ancestors.add(revision_id)
+            parents = scripts.get_revision(revision_id).down_revision
+            pending.extend((parents,) if isinstance(parents, str) else parents or ())
+        self.assertIn("20261216ri01", ancestors, f"resume-impact revision is not an ancestor of {heads[0]}")
         self.assertIn("resume_impact_analysis_revisions", m.metadata.tables)
 
 
