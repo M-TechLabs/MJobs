@@ -336,11 +336,11 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
 
                     def run_rehearsal_read(route):
                         request = route.request
-                        self.assertEqual(request.method, "GET")
-                        self.assertEqual(urlsplit(request.url).path, rehearsal_path)
-                        response = route.fetch()
-                        rehearsal_route_reads.append(
-                            (response.status, _rehearsal_code(response)))
+                        parsed = urlsplit(request.url)
+                        self.assertEqual((request.method, parsed.scheme, parsed.hostname, parsed.netloc, parsed.path),
+                                         ("GET", "http", "127.0.0.1", urlsplit(origin).netloc, rehearsal_path))
+                        response = route.fetch(max_redirects=0, max_retries=0)
+                        rehearsal_route_reads.append((response.status, _rehearsal_code(response)))
                         route.fulfill(response=response)
 
                     context.route(origin + rehearsal_path, run_rehearsal_read)
