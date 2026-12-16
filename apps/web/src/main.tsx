@@ -131,6 +131,7 @@ import { FirstRunWizard, type FirstRunWizardStep } from './first-run-wizard';
 import {AutomationScreen, MainNavigation, firstRunNavigationTarget, navigationSurface, tabTitle, type AutomationQueueDepth, type Tab} from './navigation';
 import {SourceAttributionAnalytics} from './source-attribution-analytics';
 import {ResumeOutcomeAnalytics} from './resume-outcome-analytics';
+import {CampaignAnalytics} from './campaign-analytics';
 import {
   CareerFactRejection, CareerFactReviewReload,
   FACT_REVIEW_VERSION_MISMATCH_MESSAGE, assertProfileDraftUnchanged, factReviewMatchesProfileVersion,
@@ -2956,6 +2957,7 @@ function App() {
             })}>Save schedule</button>}
             </>}
           </div>})}
+          <CampaignAnalytics key={`campaigns:${profileId}`} profileId={profileId}/>
         </section>
         {operationMode==='FIXTURE'&&<section className="panel"><h2>Fictional local source</h2><p>Collect fictional jobs for your saved profile to test document preparation, dry-run, mock confirmation and tracking without contacting an employer.</p>{!activeSearchViewOnly&&<button type="button" disabled={!!busy||!profileId} onClick={()=>void action('Collecting local fixture jobs',collectLocalFixtureJobs)}>Collect local fixture jobs</button>}<p>The demo creates a separate fictional profile.</p><button disabled={!!busy} onClick={()=>void action('Loading fictional demo',demo)}>Load fictional demo</button></section>}
       </>}
