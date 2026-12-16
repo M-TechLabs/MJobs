@@ -106,6 +106,7 @@ import { JobPrefilter, type JobPrefilterCriteria, type JobPrefilterResponse } fr
 import {EmployerSearchRules, type EmployerSearchCriteria} from './employer-search-rules';
 import { ResumePageFit, type ResumePageFitGenerated, type ResumePageFitPreview } from './resume-page-fit';
 import { CareerStoryBankConnected } from './career-story-bank-connected';
+import { ProfileSectionRecommendationsConnected } from './profile-section-recommendations';
 import { InterviewPreparationConnected } from './interview-preparation-connected';
 import { NetworkingOutreachConnected } from './networking-outreach-connected';
 import { ProfessionalContacts } from './professional-contacts';
@@ -2732,6 +2733,11 @@ function App() {
         key={`${profileId}:${editor.version||'unversioned'}`}
         profileId={profileId}
         facts={editor.facts}
+        api={api}
+      />}
+      {contentTab==='Career Stories'&&profileId&&editor.id===profileId&&<ProfileSectionRecommendationsConnected
+        key={`${profileId}:${editor.version||'unversioned'}:section-recommendations`}
+        profileId={profileId}
         api={api}
       />}
       {contentTab==='Automation'&&<AutomationScreen
