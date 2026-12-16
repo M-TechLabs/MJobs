@@ -1,10 +1,44 @@
+import socket
+
 import httpx
 import pytest
 
+from services.discovery.sources import testedrecruits as testedrecruits_module
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.contract import SourceCapability
 from services.discovery.sources.registry import source_adapter
 from services.discovery.sources.testedrecruits import TestedRecruits
+
+
+@pytest.fixture(autouse=True)
+def deny_real_sockets(monkeypatch):
+    """Every focused fixture response is synthetic; no DNS or socket escape is allowed."""
+    attempts = []
+
+    def denied(*_args, **_kwargs):
+        attempts.append(True)
+        raise AssertionError("real network access is forbidden in focused TestedRecruits tests")
+
+    monkeypatch.setattr(socket.socket, "connect", denied)
+    monkeypatch.setattr(socket.socket, "connect_ex", denied)
+    monkeypatch.setattr(socket, "create_connection", denied)
+    monkeypatch.setattr(socket, "getaddrinfo", denied)
+    yield
+    assert attempts == []
+
+
+class TrackingStream(httpx.SyncByteStream):
+    def __init__(self, chunks):
+        self.chunks = tuple(chunks)
+        self.started = False
+        self.closed = False
+
+    def __iter__(self):
+        self.started = True
+        yield from self.chunks
+
+    def close(self):
+        self.closed = True
 
 
 def listing(*, count=2, rows=None, extra=""):
@@ -34,7 +68,8 @@ def adapter_for(body, *, url='https://app.testedrecruits.com/embedJobs/7/acme-co
     return adapter, requests
 
 
-def actual_public_client_seam(monkeypatch, *, body=None, robots_status=200, listing_status=200):
+def actual_public_client_seam(monkeypatch, *, body=None, robots_status=200, listing_status=200,
+                              listing_content_type='text/html'):
     """Exercise the real public client while replacing only its socket boundary."""
     from services.company_discovery.public_client import PublicCompanyClient
 
@@ -50,7 +85,7 @@ def actual_public_client_seam(monkeypatch, *, body=None, robots_status=200, list
             ), request=httpx.Request('GET', url))
         return httpx.Response(
             listing_status,
-            headers={'content-type': 'text/html'},
+            headers={'content-type': listing_content_type},
             content=body if body is not None else listing(),
             request=httpx.Request('GET', url),
         )
@@ -98,12 +133,145 @@ def test_builtin_registry_exposes_the_configured_public_listing_adapter():
     assert isinstance(selected, TestedRecruits)
 
 
+def test_injected_transport_routes_through_shared_bounded_http_client(monkeypatch):
+    """Reproduce the direct seam through a mock endpoint and shared client."""
+    created = []
+    real_client = testedrecruits_module.SourceHttpClient
+
+    class RecordingClient(real_client):
+        def __init__(self, **kwargs):
+            created.append(kwargs)
+            super().__init__(**kwargs)
+
+    monkeypatch.setattr(testedrecruits_module, 'SourceHttpClient', RecordingClient)
+    adapter, requests = adapter_for(listing())
+
+    batch = adapter.search()
+
+    assert batch.complete_inventory is True
+    assert len(requests) == 1
+    request = requests[0]
+    assert request.method == 'GET'
+    assert str(request.url) == 'https://app.testedrecruits.com/embedJobs/7/acme-company'
+    assert request.headers['user-agent'] == 'MJobs-Discovery/1.0'
+    assert request.headers['accept'] == 'text/html'
+    assert len(created) == 1
+    options = created[0]
+    assert options['request_timeout'] == 10
+    assert options['rate_limit'] == 60
+    assert options['max_body_bytes'] == testedrecruits_module.MAX_BODY_BYTES
+    assert options['watcher_name'] == 'mjobs-testedrecruits-cancellation'
+    assert options['log_label'] == 'testedrecruits'
+    assert options['admit_rate_limit'] is False
+    assert isinstance(options['transport'], testedrecruits_module._ListingTransport)
+
+
+def test_shared_transport_accepts_xhtml_and_preserves_media_and_length_gates():
+    xhtml = httpx.MockTransport(lambda request: httpx.Response(
+        200, headers={'content-type': 'application/xhtml+xml; charset=utf-8'}, content=listing(),
+    ))
+    assert TestedRecruits('7/acme-company', transport=xhtml).search().complete_inventory is True
+
+    invalid_stream = TrackingStream([b'not html'])
+    invalid = httpx.MockTransport(lambda request: httpx.Response(
+        200, headers={'content-type': 'application/json'}, stream=invalid_stream,
+    ))
+    with pytest.raises(SourceError, match='SOURCE_INVALID_CONTENT_TYPE'):
+        TestedRecruits('7/acme-company', transport=invalid).search()
+    assert invalid_stream.started is False
+    assert invalid_stream.closed is True
+
+    oversize_stream = TrackingStream([listing()])
+    oversize = httpx.MockTransport(lambda request: httpx.Response(
+        200,
+        headers={
+            'content-type': 'text/html',
+            'content-length': str(testedrecruits_module.MAX_BODY_BYTES + 1),
+        },
+        stream=oversize_stream,
+    ))
+    with pytest.raises(SourceError, match='SOURCE_PAYLOAD_LIMIT'):
+        TestedRecruits('7/acme-company', transport=oversize).search()
+    assert oversize_stream.started is False
+    assert oversize_stream.closed is True
+
+
+def test_shared_transport_keeps_redirect_rate_limit_and_server_failure_contracts():
+    redirect_requests = []
+
+    def redirect(request):
+        redirect_requests.append(request)
+        return httpx.Response(302, headers={'location': 'https://evil.example/'})
+
+    with pytest.raises(SourceError, match='SOURCE_REDIRECT_BLOCKED'):
+        TestedRecruits('7/acme-company', transport=httpx.MockTransport(redirect)).search()
+    assert len(redirect_requests) == 1
+
+    with pytest.raises(SourceError, match='SOURCE_RATE_LIMITED') as limited:
+        TestedRecruits('7/acme-company', transport=httpx.MockTransport(
+            lambda request: httpx.Response(429, headers={'retry-after': '45'})
+        )).search()
+    assert limited.value.retry_seconds == 45
+
+    with pytest.raises(SourceError, match='SOURCE_SERVER_ERROR') as server_error:
+        TestedRecruits('7/acme-company', transport=httpx.MockTransport(
+            lambda request: httpx.Response(503)
+        )).search()
+    assert server_error.value.retry_seconds == 300
+
+
+def test_falsey_injected_transport_remains_authoritative():
+    class FalseyTransport(httpx.MockTransport):
+        def __bool__(self):
+            return False
+
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, headers={'content-type': 'text/html'}, content=listing())
+
+    adapter = TestedRecruits('7/acme-company', transport=FalseyTransport(respond))
+    assert adapter.search().complete_inventory is True
+    assert len(requests) == 1
+
+
 @pytest.mark.parametrize('tenant', [
     '0/acme', '01/acme', '7/../other', '7/acme?next=x', '7/acme/extra', 'https://other.test/x',
+    '7/acme#frag', '7/acme@evil', '7\\acme', '127.0.0.1/acme', '9999999999/acme',
+    '7/Acme', '7/a--b', '7/-a', '7/a-', '7/' + 'a' * 86,
 ])
 def test_invalid_tenant_is_rejected(tenant):
     with pytest.raises(ValueError, match='SOURCE_INVALID_TENANT'):
         TestedRecruits(tenant)
+
+
+def test_production_public_client_gate_rejects_invalid_media_type(monkeypatch):
+    calls, closed = actual_public_client_seam(
+        monkeypatch, listing_content_type='application/json',
+    )
+    adapter = TestedRecruits('7/acme-company')
+
+    with pytest.raises(SourceError, match='SOURCE_INVALID_CONTENT_TYPE'):
+        adapter.search()
+
+    assert adapter.health() != 'HEALTHY'
+    assert len(calls) == 2
+    assert len(closed) == 1
+
+
+def test_production_reading_keeps_public_company_client_instead_of_injected_shared_client(monkeypatch):
+    calls, closed = actual_public_client_seam(monkeypatch)
+
+    def unexpected_client(**_kwargs):
+        raise AssertionError('production reading must keep the public company client')
+
+    monkeypatch.setattr(testedrecruits_module, 'SourceHttpClient', unexpected_client)
+    adapter = TestedRecruits('7/acme-company')
+
+    assert adapter.search().complete_inventory is True
+    assert len(calls) == 2
+    assert len(closed) == 1
 
 
 @pytest.mark.parametrize('body', [
@@ -178,6 +346,38 @@ def test_truncated_html_is_rejected():
 def test_foreign_posting_host_fails_closed():
     body = listing().replace(
         b'https://app.testedrecruits.com/posting/101', b'https://evil.example/posting/101', 1,
+    )
+    adapter, _ = adapter_for(body)
+    with pytest.raises(SourceError, match='SOURCE_INVALID_FORMAT'):
+        adapter.search()
+
+
+@pytest.mark.parametrize('href', [
+    'http://app.testedrecruits.com/posting/101',
+    'https://evil.example/posting/101',
+    'https://app.testedrecruits.com:444/posting/101',
+    'https://user:pass@app.testedrecruits.com/posting/101',
+    'https://app.testedrecruits.com/posting/101?next=x',
+    'https://app.testedrecruits.com/posting/101#frag',
+    'https://app.testedrecruits.com/posting/0',
+    'https://app.testedrecruits.com/posting/101/extra',
+])
+def test_unsafe_posting_links_are_denied_without_following_them(href):
+    body = listing().replace(
+        b'https://app.testedrecruits.com/posting/101', href.encode(), 1,
+    )
+    adapter, requests = adapter_for(body)
+    with pytest.raises(SourceError, match='SOURCE_INVALID_FORMAT'):
+        adapter.search()
+    assert len(requests) == 1
+    assert str(requests[0].url) == 'https://app.testedrecruits.com/embedJobs/7/acme-company'
+
+
+def test_mismatched_apply_link_target_is_rejected():
+    body = listing().replace(
+        b'<td class="job-apply-btn"><a href="https://app.testedrecruits.com/posting/101">Apply</a></td>',
+        b'<td class="job-apply-btn"><a href="https://app.testedrecruits.com/posting/102">Apply</a></td>',
+        1,
     )
     adapter, _ = adapter_for(body)
     with pytest.raises(SourceError, match='SOURCE_INVALID_FORMAT'):
