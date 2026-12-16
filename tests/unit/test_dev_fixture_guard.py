@@ -695,6 +695,9 @@ class FixtureGuardTests(TestCase):
     def test_quota_rejects_existing_live_fixture_including_unmanaged(self):
         args = argparse.Namespace(max_fixtures=1, command=["--", "python", "-c", "pass"])
         with patch.object(guard, "sweep"), \
+             patch.object(guard, "sweep_postgres"), \
+             patch.object(guard, "docker", side_effect=AssertionError("docker must not run")), \
+             patch.object(guard, "running_postgres_count", return_value=0), \
              patch.object(guard, "containers", return_value=[
                  {guard.PROJECT_LABEL: self.PROJECT}]), \
              patch.object(guard, "spawn_watchdog") as watchdog:
