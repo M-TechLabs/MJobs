@@ -824,6 +824,8 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
             result = execute_operation(queued['operation_id'])
         self.assertNotEqual(result['status'], 'COMPLETED', result)
         self.assertEqual(self.store.count('company_job_sources'), 0)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.company_sources.c.id)).all(), [])
         self.assertEqual(self.store.count('canonical_jobs'), 0)
         self.assertTrue(all(urlsplit(url).scheme == 'https' and
                             urlsplit(url).hostname == 'employer.example' for url in seen))

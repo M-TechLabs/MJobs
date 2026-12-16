@@ -41,6 +41,64 @@ For explicitly limited parallel tests, --max-fixtures 2 (maximum 3).
 The runner refuses to start new work above this budget, including legacy
 running fixture projects.
 
+## PostgreSQL-only profile (database integration, 1 container)
+
+For database-only integration checks that need a disposable PostgreSQL, use
+the PostgreSQL profile instead of the 11-service stack:
+
+    python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 60 -- <command>
+
+It starts **one** labelled `postgres` container from the image pinned in
+`compose.yml` (`postgres:17`), which must already be present locally (the
+guard never pulls). It has no Compose project, volumes or networks:
+
+- Loopback-only published port on a random host port (`127.0.0.1::5432`).
+- Database `mjobs_test`, user `mjobs`, and a one-run random password that
+  reaches Docker only through the client environment. It is never placed in
+  argv and never printed.
+- Pinned by digest: the local `postgres:17` must resolve to
+  `sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f`
+  (`POSTGRES_IMAGE_ID`). Any other local image refuses to start, and every
+  cleanup verifies the container's resolved image against that digest.
+- The child command receives `MJOBS_TEST_POSTGRES_URL` and
+  `MJOBS_57_DISPOSABLE_POSTGRES_URL` (the same loopback DSN). Every inherited
+  database target is removed from the child environment: all `PG*` libpq
+  variables (including `PGPASSFILE`, `PGUSER`, `PGSERVICE*`, `PGOPTIONS`),
+  `MJOBS_DATABASE_URL`, `MJOBS_DATABASE_URL_FILE`, `DATABASE_URL`,
+  `MJOBS_ACCEPTANCE_HISTORY_DB`, and any other name containing `DATABASE`,
+  `POSTGRES`, `DSN` or ending in `_DB`. The validated DSN is the only target.
+- `--restart no`, `--memory 512m`, `--cpus 1`, `--pids-limit 256`, tmpfs data
+  directory, `no-new-privileges`.
+- Lease label and TTL: default 60 minutes, hard maximum 240. A detached
+  watchdog reaps the container at expiry; `sweep --apply` reaps expired ones.
+- `--max-fixtures` (default 1, maximum 3) is a **global** budget: running
+  compose fixture projects and running PostgreSQL fixtures count together, and
+  both `run` modes refuse to start above it.
+- Cleanup is bound to the exact container ID returned by `create`. Before
+  removal it verifies that ID, the name, the ownership labels, the lease and
+  the resolved image digest, then re-lists to prove removal. It never prunes
+  and never touches unlabelled or other-project containers.
+- Fail closed: any cleanup or watchdog failure, including every cleanup in
+  `sweep --apply`, the startup sweep and the compose-path sweep, plus an
+  ownership mismatch or a Ctrl-C/timeout whose cleanup is not proven, prints
+  `MANUAL_REVIEW_REQUIRED ... container_id=<exact ID>` on stderr and exits with
+  status 3. A sweep stops at the first unproven removal.
+- Exit statuses for `run --profile postgres`: the child's own status (a child
+  killed by a signal reports 128+signal); **130** for Ctrl-C with verified
+  cleanup; **124** when the child exceeds its TTL with verified cleanup
+  (GNU `timeout` convention); **1** for any other run failure after verified
+  cleanup; **3** for `MANUAL_REVIEW_REQUIRED`.
+- Output carries the container ID and image digest but never the password or
+  DSN; the watchdog command line carries only the project, token, lease and
+  container ID.
+
+Recovery/build/port/image options are refused with this profile. Use it for
+explicitly bounded, synthetic test data only, not for persistent state.
+
+Run the no-Docker tests for this profile with:
+
+    python -m unittest tests.unit.test_dev_fixture_postgres_profile tests.unit.test_dev_fixture_guard -v
+
 ## Interruption recovery
 
 - Normal exit, nonzero test status, or keyboard interruption: finally
@@ -53,6 +111,9 @@ running fixture projects.
 
       python -m tools.dev_fixture_guard sweep
       python -m tools.dev_fixture_guard sweep --apply
+
+`sweep` also covers expired PostgreSQL-profile containers (token and lease
+verified, exact container IDs only).
 
 Both cleanup routes require a valid 12-hex fixture project, matching random
 ownership labels on **every** container, known service identities, and expected

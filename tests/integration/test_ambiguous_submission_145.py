@@ -18,7 +18,24 @@ from services.applications.mock_adapter import apply_mock
 from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.mock_admission_review_fixture import _CONFIRMATION, _PRE_REVIEW
 from tests.integration.test_spine import PROFILE
+
+
+def _structural_controls(rows):
+    """Full bounded control metadata, shaped as mock_adapter._visible_form_controls returns it.
+
+    The structural rows are the same synthetic contract used by the current
+    MOCK admission fixture, so the product's own classifier records the PASS
+    receipt during apply_mock. Nothing here patches the gate or its decision.
+    """
+    return [{
+        "question_id": None, "id": None, "name": None, "tag": None, "input_type": None,
+        "required": False, "multiple": False, "repeatable": False,
+        "repeatable_group": None, "repeatable_row_id": None, "repeatable_row_order": None,
+        "optional": False, "optional_section_id": None, "visible": True,
+        "conditional": False, **row,
+    } for row in rows]
 
 
 class _FakeLocator:
@@ -55,6 +72,8 @@ class _FakeLocator:
         return None
 
     def click(self):
+        if self._kind == "role" and self._target == ("button", "Review application"):
+            self._page.stage = "confirmation"
         if self._kind == "role" and self._target == ("button", "Submit mock application"):
             self._page.submit_clicked = True
             if self._page.on_submit is not None:
@@ -64,7 +83,7 @@ class _FakeLocator:
     def evaluate(self, script, *args, **kwargs):
         if self._kind == "selector" and self._target == "form":
             if "querySelectorAll" in script:
-                return []
+                return self._page.structural_controls()
             return True
         if self._kind == "label" and "input.files" in script:
             files = self._page.uploaded.get(self._target, [])
@@ -86,6 +105,11 @@ class _FakePage:
         self.uploaded = {}
         self.submit_clicked = False
         self.on_submit = on_submit
+        self.stage = "pre_review"
+
+    def structural_controls(self):
+        rows = _PRE_REVIEW if self.stage == "pre_review" else _CONFIRMATION
+        return _structural_controls(rows)
 
     def set_default_timeout(self, timeout_ms):
         return None

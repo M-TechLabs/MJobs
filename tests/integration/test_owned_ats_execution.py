@@ -21,6 +21,54 @@ from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
 
+def _track_fixture_store_disposal(monkeypatch, fixture_function):
+    fixture_globals = fixture_function.__wrapped__.__globals__
+    store_class = fixture_globals["Store"]
+    disposals = []
+
+    def create_store(url):
+        store = store_class(url)
+        engine = store.engine
+
+        class EngineProxy:
+            def __getattr__(self, name):
+                return getattr(engine, name)
+
+            def dispose(self, *args, **kwargs):
+                disposals.append(engine)
+                return engine.dispose(*args, **kwargs)
+
+        store.engine = EngineProxy()
+        return store
+
+    monkeypatch.setitem(fixture_globals, "Store", create_store)
+    return store_class, disposals
+
+
+def test_native_fixture_disposes_store_when_setup_fails(tmp_path, monkeypatch):
+    store_class, disposals = _track_fixture_store_disposal(monkeypatch, native_application)
+    failure = RuntimeError("synthetic setup failure")
+    monkeypatch.setattr(store_class, "save_profile", lambda *_args, **_kwargs: (_ for _ in ()).throw(failure))
+    fixture = native_application.__wrapped__(tmp_path, type("Request", (), {"param": "greenhouse"})())
+
+    with pytest.raises(RuntimeError) as raised:
+        next(fixture)
+
+    assert raised.value is failure
+    assert len(disposals) == 1
+
+
+def test_native_fixture_disposes_store_once_on_normal_cleanup(tmp_path, monkeypatch):
+    _, disposals = _track_fixture_store_disposal(monkeypatch, native_application)
+    fixture = native_application.__wrapped__(tmp_path, type("Request", (), {"param": "greenhouse"})())
+    next(fixture)
+
+    with pytest.raises(StopIteration):
+        next(fixture)
+
+    assert len(disposals) == 1
+
+
 @pytest.mark.parametrize("provider", ["greenhouse", "lever"])
 def test_native_selection_requires_exact_owned_mock_route(provider):
     from services.applications.owned_ats_execution import native_route
@@ -45,39 +93,43 @@ def test_native_route_never_selects_a_public_provider_url():
 
 @pytest.fixture(params=["greenhouse", "lever"])
 def native_application(tmp_path, request):
-    store = Store(f"sqlite:///{(tmp_path / 'native.db').as_posix()}")
-    store.migrate()
-    store.bind_workspace_mode("FIXTURE")
-    profile = deepcopy(PROFILE)
-    for row in profile["answers"]:
-        row["question"] = MOCK_ANSWER_SLOTS[row["id"]]
-    store.save_profile(profile)
-    faults = {"posts": 0}
-    server_app = create_mock_app(tmp_path / "receipts.json", scenario="native-" + request.param)
+    store = None
+    try:
+        store = Store(f"sqlite:///{(tmp_path / 'native.db').as_posix()}")
+        store.migrate()
+        store.bind_workspace_mode("FIXTURE")
+        profile = deepcopy(PROFILE)
+        for row in profile["answers"]:
+            row["question"] = MOCK_ANSWER_SLOTS[row["id"]]
+        store.save_profile(profile)
+        faults = {"posts": 0}
+        server_app = create_mock_app(tmp_path / "receipts.json", scenario="native-" + request.param)
 
-    @server_app.middleware("http")
-    async def fault_injection(request, call_next):
-        response = await call_next(request)
-        content = b"".join([chunk async for chunk in response.body_iterator])
-        if request.method == "POST" and request.url.path.endswith("/submit"):
-            faults["posts"] += 1
-        if request.method == "GET" and request.url.path.endswith("/B") and faults.get("html_change"):
-            old, new = faults["html_change"]
-            content = content.replace(old.encode(), new.encode())
-        if "/ats/receipts/" in request.url.path and faults.get("receipt_change"):
-            content = json.dumps({**json.loads(content), **faults["receipt_change"]}).encode()
-        return Response(content, status_code=response.status_code,
-                        headers={key: value for key, value in response.headers.items() if key != "content-length"})
+        @server_app.middleware("http")
+        async def fault_injection(request, call_next):
+            response = await call_next(request)
+            content = b"".join([chunk async for chunk in response.body_iterator])
+            if request.method == "POST" and request.url.path.endswith("/submit"):
+                faults["posts"] += 1
+            if request.method == "GET" and request.url.path.endswith("/B") and faults.get("html_change"):
+                old, new = faults["html_change"]
+                content = content.replace(old.encode(), new.encode())
+            if "/ats/receipts/" in request.url.path and faults.get("receipt_change"):
+                content = json.dumps({**json.loads(content), **faults["receipt_change"]}).encode()
+            return Response(content, status_code=response.status_code,
+                            headers={key: value for key, value in response.headers.items() if key != "content-length"})
 
-    with patch("fixtures.mock_server.create_mock_app", return_value=server_app), \
-            fixture_server(receipt_file=tmp_path / "receipts.json", scenario="native-" + request.param) as origin:
-        discover(store, origin, "fixture")
-        job = next(row for row in store.jobs("fixture") if row["requisition"] == "B")
-        app_id = prepare(store, job["id"], "fixture", tmp_path)
-        with TestClient(create_app(store, origin, tmp_path, operation_mode="FIXTURE")) as client:
-            yield {"store": store, "origin": origin, "root": tmp_path, "app_id": app_id,
-                   "client": client, "provider": request.param, "job_id": job["id"], "faults": faults}
-    store.engine.dispose()
+        with patch("fixtures.mock_server.create_mock_app", return_value=server_app), \
+                fixture_server(receipt_file=tmp_path / "receipts.json", scenario="native-" + request.param) as origin:
+            discover(store, origin, "fixture")
+            job = next(row for row in store.jobs("fixture") if row["requisition"] == "B")
+            app_id = prepare(store, job["id"], "fixture", tmp_path)
+            with TestClient(create_app(store, origin, tmp_path, operation_mode="FIXTURE")) as client:
+                yield {"store": store, "origin": origin, "root": tmp_path, "app_id": app_id,
+                       "client": client, "provider": request.param, "job_id": job["id"], "faults": faults}
+    finally:
+        if store is not None:
+            store.engine.dispose()
 
 
 def run_native(case, request_id, *, submit=False):

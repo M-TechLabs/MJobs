@@ -360,6 +360,32 @@ class ATSDetectionTests(unittest.TestCase):
                 self.assertEqual(result.provider, provider)
                 self.assertIn("HOSTNAME", result.evidence)
 
+    def test_captured_network_endpoint_is_host_validated_and_never_authorizes_apply(self):
+        # Ported from 67b666bc. The retired observed_endpoints/PUBLIC_ENDPOINT
+        # interface is now NETWORK_ENDPOINT, projected from captured resource hints.
+        result = detect_ats(
+            "https://careers.acme.example/jobs",
+            '<link rel="preconnect" href="https://api.smartrecruiters.com/v1/companies/acme/postings">',
+        )
+        self.assertEqual(result.status, "MATCH")
+        self.assertEqual(result.provider, "smartrecruiters")
+        self.assertIn("NETWORK_ENDPOINT", result.evidence)
+        self.assertFalse(result.application_supported)
+
+        for endpoint in (
+            "https://api.smartrecruiters.com.attacker.example/v1/jobs",
+            "https://attacker.example/api.smartrecruiters.com/v1/jobs",
+            "https://api.smartrecruiters.com@attacker.example/v1/jobs",
+            "javascript://api.smartrecruiters.com/v1/jobs",
+        ):
+            with self.subTest(endpoint=endpoint):
+                result = detect_ats(
+                    "https://careers.acme.example/jobs",
+                    f'<link rel="preconnect" href="{endpoint}">',
+                )
+                self.assertEqual(result.status, "NO_MATCH")
+                self.assertFalse(result.application_supported)
+
 
 if __name__ == "__main__":
     unittest.main()

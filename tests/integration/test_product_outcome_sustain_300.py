@@ -247,8 +247,24 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
         with TestClient(app) as client:
             assert _json(client.get("/profiles/fixture")) == durable_before["profile"]
             assert _json(client.get("/search-profiles/" + search_payload["id"])) == durable_before["search"]
-            assert _json(client.get(
-                f"/jobs/{primary['id']}", params={"profile_id": "fixture"})) == durable_before["job"]
+            job_detail = _json(client.get(
+                f"/jobs/{primary['id']}", params={"profile_id": "fixture"}))
+            expected_job = dict(durable_before["job"])
+            assert expected_job.pop("application") is None
+            # #189 (MJ-REQ-188) links the job to its application after the snapshot.
+            assert job_detail.pop("application") == {
+                "id": application_id,
+                "profile_id": "fixture",
+                "job_id": primary["id"],
+                "title": "Python Developer",
+                "company": "Example Systems Inc.",
+                "state": "DRY_RUN_COMPLETE",
+                "target": "MOCK",
+                "document_version": 1,
+                "pipeline_status": None,
+                "pipeline_attribution": None,
+            }
+            assert job_detail == expected_job
             assert _json(client.get(
                 f"/profiles/fixture/applications/{application_id}")) == durable_before["application"]
             assert _json(client.get(
