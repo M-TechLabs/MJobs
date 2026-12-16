@@ -201,7 +201,7 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         self.assertIn("page.goto(", adapter[964])
         self.assertIn("shape_choice_matches_current(", adapter[1041])
         self.assertIn("context.close()", adapter[1199])
-        self.assertIn("browser.close()", adapter[1202])
+        self.assertIn("browser.close()", adapter[1210])
 
     def test_context_site_and_message_patterns_are_bounded_without_raw_text(self):
         from tests.browser.test_mock_dynamic_review import (

@@ -1198,6 +1198,14 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 finally:
                     try:
                         context.close()
+                        if browser_profile is not None:
+                            # The owned persistent context has exited. Remove only
+                            # the capability ACE Chromium added; the next reuse
+                            # gate re-verifies and refuses if this did not work.
+                            from services.applications.browser_profile_acl import (
+                                restore_cookie_store_acls,
+                            )
+                            restore_cookie_store_acls(browser_profile)
                     finally:
                         if browser is not None:
                             browser.close()

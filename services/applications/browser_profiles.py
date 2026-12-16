@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import stat
 
+from services.applications.browser_profile_acl import restore_cookie_store_acls
 from services.documents.private_storage import (
     PrivateStorageError,
     create_private_directory,
@@ -201,6 +202,12 @@ def browser_profile_path(application_root: Path, *, initialize: bool = False) ->
         _profile_directory(profile_root, initialize=initialize)
         if profile != profile_root:
             _profile_directory(profile, initialize=initialize)
+        if initialize and not restore_cookie_store_acls(profile):
+            # Second restore point, before the reuse gate. Limited to launch
+            # initialisation: read-only lookups can run while a browser is live
+            # (browser_profile_metadata records use after launch), and the ACL
+            # must only change after the owned browser has exited.
+            raise BrowserProfileUnsafe()
         _check_cookie_database_acls(profile)
         return profile
     except OSError:

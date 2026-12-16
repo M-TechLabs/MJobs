@@ -622,6 +622,11 @@ def run_browser(profile: Path, login_url: str, client: MockClient,
                 # Cleanup must precede sync_playwright's __exit__ on every path.
                 context.close()
                 close_confirmed = True
+                # The owned browser has exited. Remove only the capability ACE
+                # Chromium added to the cookie store; the reuse gate re-verifies
+                # the result and refuses reuse if the restore did not succeed.
+                from services.applications.browser_profile_acl import restore_cookie_store_acls
+                restore_cookie_store_acls(profile)
         return MANUAL_AUTH_WINDOW_CLOSED
     except Exception:
         # Browser/desktop availability errors can include local profile paths
