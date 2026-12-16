@@ -8,7 +8,6 @@ from __future__ import annotations
 from html import unescape
 import re
 import threading
-import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -20,6 +19,7 @@ from services.discovery.sources.contract import (
     SourceCompany, SourceItem,
 )
 from services.discovery.sources.errors import SourceError
+from services.discovery.sources.http_client import SourceHttpClient
 from services.discovery.sources.locale import TESTEDRECRUITS_LOCALE
 from services.discovery.sources.structured_text import structured_text
 from services.discovery.search_semantics import (
@@ -34,7 +34,6 @@ from services.discovery.negative_filters import parse_negative_conditions
 HOST = "https://app.testedrecruits.com"
 MAX_BODY_BYTES = 2_000_000
 MAX_LISTINGS = 1_000
-BODY_BUDGET_MAX_SECONDS = 120
 CANCELLATION_POLL_INTERVAL = 0.05
 _TENANT = re.compile(r"([1-9][0-9]{0,8})/([a-z0-9]+(?:-[a-z0-9]+){0,79})\Z")
 _POSTING_PATH = re.compile(r"/posting/([1-9][0-9]{0,15})\Z")
@@ -49,6 +48,39 @@ def _plain_text(value: str, limit: int) -> str:
     for element in parsed(("script", "style", "noscript", "template")):
         element.decompose()
     return parsed.get_text(" ", strip=True)[:limit]
+
+
+class _ListingTransport(httpx.BaseTransport):
+    """Keep listing response gates and status evidence on the shared client."""
+
+    def __init__(self, transport):
+        self._transport = transport
+        self.status = None
+        self._closed = False
+
+    def handle_request(self, request):
+        self.status = None
+        response = self._transport.handle_request(request)
+        self.status = response.status_code
+        if response.is_redirect or response.status_code != 200:
+            return response
+        media_type = response.headers.get("content-type", "").partition(";")[0].strip().casefold()
+        if media_type not in {"text/html", "application/xhtml+xml"}:
+            response.close()
+            raise SourceError("SOURCE_INVALID_CONTENT_TYPE")
+        length = response.headers.get("content-length")
+        if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
+            response.close()
+            raise SourceError("SOURCE_PAYLOAD_LIMIT")
+        return response
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        close = getattr(self._transport, "close", None)
+        if callable(close):
+            close()
 
 
 class TestedRecruits:
@@ -87,8 +119,8 @@ class TestedRecruits:
         return f"{HOST}/embedJobs/{self.company_number}/{self.slug}"
 
     def _get_listing(self) -> bytes:
-        self.check()
         if self.transport is None:
+            self.check()
             # PublicCompanyClient is the existing robots, DNS/SSRF, rate,
             # redirect, deadline, and bounded-streaming gate for public HTML.
             from services.company_discovery.public_client import PublicCompanyClient, PublicFetchError
@@ -122,91 +154,50 @@ class TestedRecruits:
             return content
 
         # Injected transports are for deterministic tests only. Production
-        # reads go through PublicCompanyClient above so robots remains enforced.
-        remaining_budget = getattr(self.check, "remaining_seconds", None)
-        request_timeout = float(self.request_timeout)
-        if callable(remaining_budget):
-            request_timeout = min(request_timeout, remaining_budget())
-        with httpx.Client(
-            transport=self.transport,
-            timeout=request_timeout, follow_redirects=False, trust_env=False,
-            headers={"User-Agent": "MJobs-Discovery/1.0", "Accept": "text/html"},
-        ) as client:
-            active_response = []
-            cancellation_errors = []
-            stop_watcher = threading.Event()
-
-            def interrupt_request():
-                if active_response:
-                    try:
-                        active_response[0].close()
-                    except Exception:
-                        pass
-                try:
-                    client.close()
-                except Exception:
-                    pass
-
-            def watch_cancellation():
-                while not stop_watcher.wait(CANCELLATION_POLL_INTERVAL):
-                    try:
-                        self.check()
-                    except BaseException as error:
-                        cancellation_errors.append(error)
-                        interrupt_request()
-                        return
-
-            watcher = threading.Thread(target=watch_cancellation,
-                                       name="mjobs-testedrecruits-cancellation", daemon=True)
-            watcher.start()
+        # reads still go through PublicCompanyClient above so robots, DNS/SSRF
+        # and bounded public HTTPS policy remain enforced. This seam uses the
+        # shared bounded HTTP client instead of owning a direct httpx client.
+        wrapped = _ListingTransport(self.transport)
+        try:
+            self.check()
+            client = SourceHttpClient(
+                transport=wrapped,
+                check=self.check,
+                request_timeout=self.request_timeout,
+                rate_limit=self.rate_limit,
+                user_agent="MJobs-Discovery/1.0",
+                accept="text/html",
+                max_body_bytes=MAX_BODY_BYTES,
+                watcher_name="mjobs-testedrecruits-cancellation",
+                log_label="testedrecruits",
+                admit_rate_limit=False,
+            )
             try:
-                with client.stream("GET", self.endpoint) as response:
-                    active_response.append(response)
-                    if response.is_redirect:
-                        raise SourceError("SOURCE_REDIRECT_BLOCKED")
-                    if response.status_code == 429:
-                        raise SourceError("SOURCE_RATE_LIMITED")
-                    if response.status_code != 200:
-                        raise SourceError("SOURCE_HTTP_" + str(response.status_code))
-                    content_type = response.headers.get("content-type", "").lower()
-                    if "text/html" not in content_type and "application/xhtml+xml" not in content_type:
-                        raise SourceError("SOURCE_INVALID_CONTENT_TYPE")
-                    length = response.headers.get("content-length")
-                    if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
-                        raise SourceError("SOURCE_PAYLOAD_LIMIT")
-                    body_budget = max(5, min(BODY_BUDGET_MAX_SECONDS, self.request_timeout * 2))
-                    if callable(remaining_budget):
-                        body_budget = min(body_budget, remaining_budget())
-                    deadline = time.monotonic() + body_budget
-                    content = bytearray()
-                    for chunk in response.iter_bytes(chunk_size=65536):
-                        self.check()
-                        content.extend(chunk)
-                        if len(content) > MAX_BODY_BYTES:
-                            raise SourceError("SOURCE_PAYLOAD_LIMIT")
-                        if time.monotonic() > deadline:
-                            raise SourceError("SOURCE_TIME_LIMIT")
-                    self.check()
-                    if cancellation_errors:
-                        raise cancellation_errors[0]
-                    if not content.rstrip().lower().endswith(b"</html>"):
-                        raise SourceError("SOURCE_TRUNCATED")
-                    return bytes(content)
-            except httpx.TimeoutException as error:
-                if cancellation_errors:
-                    raise cancellation_errors[0]
-                raise SourceError("SOURCE_TIMEOUT") from error
-            except httpx.HTTPError as error:
-                if cancellation_errors:
-                    raise cancellation_errors[0]
-                raise SourceError("SOURCE_NETWORK_ERROR") from error
+                content = client.get_bytes(
+                    self.endpoint,
+                    poll_interval=CANCELLATION_POLL_INTERVAL,
+                    redirect_error_code="SOURCE_REDIRECT_BLOCKED",
+                    response_chunk_size=65536,
+                )
+            except SourceError as error:
+                if error.code in {"SOURCE_TIMEOUT", "SOURCE_NETWORK_ERROR"}:
+                    # Keep this adapter's established injected-path retry hint.
+                    raise SourceError(error.code) from None
+                if wrapped.status is not None and wrapped.status != 200:
+                    if error.code == "SOURCE_REDIRECT_BLOCKED":
+                        raise SourceError("SOURCE_REDIRECT_BLOCKED") from None
+                    if wrapped.status == 429:
+                        raise SourceError("SOURCE_RATE_LIMITED") from None
+                    raise SourceError("SOURCE_HTTP_" + str(wrapped.status)) from None
+                raise
             finally:
-                stop_watcher.set()
-                if watcher.is_alive():
-                    watcher.join(timeout=CANCELLATION_POLL_INTERVAL)
-            if cancellation_errors:
-                raise cancellation_errors[0]
-        raise SourceError("SOURCE_UNAVAILABLE")
+                client.close()
+        finally:
+            wrapped.close()
+        self.check()
+        if not content.rstrip().lower().endswith(b"</html>"):
+            raise SourceError("SOURCE_TRUNCATED")
+        return content
 
     @staticmethod
     def _posting_id(href: str) -> str:

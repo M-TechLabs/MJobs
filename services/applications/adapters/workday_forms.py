@@ -190,6 +190,9 @@ def analyze_workday_form(metadata: Mapping) -> dict:
 
             sensitivity = _sensitivity(field_id, label, field_type)
             supported = field_type in _SUPPORTED_TYPES
+            unlabeled_required = raw["required"] and label is None
+            if unlabeled_required:
+                review_reasons.add("UNLABELED_REQUIRED_FIELD")
             if not supported:
                 review_reasons.add("UNSUPPORTED_FIELD_TYPE")
             if sensitivity != "STANDARD":
@@ -209,6 +212,7 @@ def analyze_workday_form(metadata: Mapping) -> dict:
                     raw["conditional"] is not False or raw["repeatable"] is not False
                     or sensitivity != "STANDARD"
                     or not supported
+                    or unlabeled_required
                 ),
             }
             if "name" in raw:
