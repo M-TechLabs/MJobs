@@ -273,6 +273,25 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
                     # store.jobs() rows carry the active-version score as match_score; there is no
                     # nested "match" key on the listing row. The bounded message avoids raw values.
                     self.assertIsNotNone(scored_job.get("match_score"), "DURABLE_MATCH_SCORE_MISSING")
+                    self.assertTrue(scored_job["id"], "DURABLE_JOB_ID_MISSING")
+                    self.assertEqual(scored_job["attributes"]["source_id"], source["id"], "JOB_SOURCE_MISMATCH")
+                    score = scored_job["match_score"]
+                    self.assertIn(type(score), (int, float), "DURABLE_MATCH_SCORE_TYPE")
+                    self.assertTrue(0 <= score <= 100, "DURABLE_MATCH_SCORE_RANGE")
+                    persisted_scored_job = store.job(scored_job["id"], profile_id)
+                    self.assertEqual(len(persisted_scored_job["routes"]), 1, "DURABLE_ROUTE_COUNT")
+                    persisted_route = persisted_scored_job["routes"][0]
+                    self.assertEqual(persisted_route["job_id"], scored_job["id"], "ROUTE_JOB_MISMATCH")
+                    self.assertEqual(persisted_route["provider"], "greenhouse", "ROUTE_PROVIDER_MISMATCH")
+                    self.assertEqual(persisted_route["tenant"], "fixture", "ROUTE_TENANT_MISMATCH")
+                    self.assertEqual(persisted_route["url"], "https://job-boards.greenhouse.io/fixture/jobs/920124", "ROUTE_URL_MISMATCH")
+                    self.assertEqual(persisted_scored_job["application_url"], "https://job-boards.greenhouse.io/fixture/jobs/920124", "APPLICATION_URL_MISMATCH")
+                    persisted_match = persisted_scored_job["match"]
+                    self.assertIsNotNone(persisted_match, "DURABLE_MATCH_MISSING")
+                    self.assertEqual(persisted_match["job_id"], scored_job["id"], "MATCH_JOB_MISMATCH")
+                    self.assertEqual(persisted_match["profile_id"], profile_id, "MATCH_PROFILE_MISMATCH")
+                    self.assertEqual(persisted_match["profile_version"], profile_version, "MATCH_VERSION_MISMATCH")
+                    self.assertEqual(persisted_match["score"], score, "MATCH_SCORE_MISMATCH")
                     self.assertTrue(source_requests, "Controlled source transport must be exercised")
 
                     navigate_to_tab(page, "Jobs")
@@ -294,6 +313,8 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
                     application_id = prepared.value.json()["application_id"]
                     application = store.application(application_id)
                     self.assertEqual(application["profile_id"], profile_id)
+                    self.assertEqual(application["job_id"], scored_job["id"], "APPLICATION_JOB_MISMATCH")
+                    self.assertEqual(application["route_id"], persisted_route["id"], "APPLICATION_ROUTE_MISMATCH")
                     self.assertEqual(application["state"], "PREPARED")
                     self.assertEqual(application["target"], "REAL")
                     documents = application_documents(store, application_id, output)
@@ -321,6 +342,9 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
                         if item["id"] == application_id)
                     self.assertEqual(persisted_application["state"], "PREPARED")
                     self.assertEqual(persisted_application["profile_id"], profile_id)
+                    self.assertEqual(persisted_application["job_id"], scored_job["id"], "LISTED_APPLICATION_JOB_MISMATCH")
+                    self.assertEqual(persisted_application["route_id"], persisted_route["id"], "LISTED_APPLICATION_ROUTE_MISMATCH")
+                    self.assertEqual(persisted_application["application_url"], "https://job-boards.greenhouse.io/fixture/jobs/920124", "LISTED_APPLICATION_URL_MISMATCH")
                     settings = page.request.get(origin + "/settings")
                     self.assertEqual(settings.status, 200, settings.text())
                     self.assertFalse(settings.json()["external_submission_enabled"])
