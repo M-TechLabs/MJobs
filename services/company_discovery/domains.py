@@ -21,6 +21,18 @@ AGGREGATOR_HOSTS = {
     "arbeitnow.com", "arbeitnow.co.uk", "arbeitnow.fr", "arbeitnow.ch", "arbeitnow.nl",
     "usajobs.gov", "yubhub.co",
 }
+# Multi-tenant ATS origins cannot establish employer ownership. Keep the exact
+# shared service hosts separate from suffixes that allocate provider tenants;
+# first-party custom domains such as careers.example.org remain eligible.
+SHARED_ATS_HOSTS = frozenset({
+    "boards.greenhouse.io", "boards-api.greenhouse.io", "job-boards.greenhouse.io",
+    "jobs.lever.co", "api.lever.co", "jobs.eu.lever.co", "api.eu.lever.co",
+    "jobs.ashbyhq.com", "api.ashbyhq.com",
+})
+SHARED_ATS_SUFFIXES = frozenset({
+    "myworkdayjobs.com", "workdayjobs.com", "icims.com", "smartrecruiters.com",
+    "applytojob.com",
+})
 VERIFIED_METHODS = {
     "FIRST_PARTY_JOB_LINK", "VERIFIED_EXISTING_DOMAIN", "ATS_COMPANY_METADATA",
     "OFFICIAL_CAREER_REDIRECT", "OFFICIAL_STRUCTURED_METADATA",
@@ -129,6 +141,18 @@ def is_aggregator_domain(host):
     )
 
 
+def is_shared_ats_domain(host):
+    """Return whether host is a shared ATS service or provider tenant host."""
+    host = normalize_domain(host)
+    if not host:
+        return False
+    if any(candidate == shared or candidate.endswith("." + shared)
+           for candidate in _equivalent_domains(host) for shared in SHARED_ATS_HOSTS):
+        return True
+    return any(host == suffix or host.endswith("." + suffix)
+               for suffix in SHARED_ATS_SUFFIXES)
+
+
 def lock_domain_evidence(connection, host):
     """Serialize all evidence for one host, including a not-yet-present owner."""
     domain = normalize_domain(host)
@@ -174,7 +198,8 @@ def resolve_official_domain(candidates):
             if raw_source_type
             else ""
         )
-        if (not host or is_aggregator_domain(host) or source_type in blocked_sources
+        if (not host or is_aggregator_domain(host) or is_shared_ats_domain(host)
+                or source_type in blocked_sources
                 or method not in METHOD_CONFIDENCE):
             continue
         usable.append({"domain": host, "method": method, "confidence": METHOD_CONFIDENCE[method],
@@ -233,7 +258,7 @@ def resolve_persisted_company_domain(store, company_id, *, connection=None):
             continue
         if method in VERIFIED_METHODS and not row["verified"]:
             continue
-        if is_aggregator_domain(row["domain"]):
+        if is_aggregator_domain(row["domain"]) or is_shared_ats_domain(row["domain"]):
             continue
         candidates.append({
             "domain": row["domain"], "method": method,
@@ -251,7 +276,7 @@ def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNV
     """Persist domain evidence; weaker observations never downgrade a verified record."""
     host = normalize_domain(value)
     method = str(method or "").upper()
-    if not host or is_aggregator_domain(host):
+    if not host or is_aggregator_domain(host) or is_shared_ats_domain(host):
         return None
     if method not in METHOD_CONFIDENCE:
         raise ValueError("COMPANY_DOMAIN_EVIDENCE_METHOD_INVALID")
