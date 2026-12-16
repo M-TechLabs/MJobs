@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-14T15:27:57Z",
+  "generated_at": "2026-12-16T09:27:50Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -345,8 +345,11 @@
       "note": "The Documents workflow imports a supported user-supplied ZIP locally, retains private original bytes and section/field lineage, and reuses the same import identity within its profile. Claims remain unverified through edits, require explicit approval, and cannot enter trusted document generation while pending. Scoped approval recovery and restart readback are verified."
     },
     "MJ-REF-044": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-16-mj-ref-044-profile-section-recommendations.json"
+      ],
+      "note": "Protected #1656 verifies local section recommendations against selected goals and sourced facts, visible before/after and missing evidence, and durable private decisions through the mounted Profile workflow."
     },
     "MJ-REF-045": {
       "result": "PARTIAL",

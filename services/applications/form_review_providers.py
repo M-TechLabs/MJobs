@@ -206,6 +206,8 @@ def _workday_report(analysis) -> dict:
             review_reason = "UNIDENTIFIABLE_FIELD"
         elif normalized_type == "other" or field.get("supported") is False:
             review_reason = "UNSUPPORTED_FIELD_TYPE"
+        elif field.get("required") is True and not field.get("label"):
+            review_reason = "UNLABELED_REQUIRED_FIELD"
         elif field.get("conditional") is not False or field.get("repeatable") is not False:
             review_reason = "UNKNOWN_QUESTION"
         else:
