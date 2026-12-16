@@ -159,7 +159,18 @@ class ApplicationAdapterContractTests(unittest.TestCase):
                         second = analyze_application_form(
                             provider, markup, route_url=ROUTES[provider])
                         self.assertEqual(first, second)
-                        self.assertEqual(first["status"], "REVIEW_REQUIRED")
+                        if provider == "generic_html":
+                            # PR #1544 (issue #123, MJ-REQ-122.A10): the metadata-only
+                            # analyzer fails closed as UNKNOWN for markup it cannot prove.
+                            # Either status pauses; neither may proceed. Recognized fields
+                            # are value-free metadata that remain under human review.
+                            self.assertIn(first["status"], {"REVIEW_REQUIRED", "UNKNOWN"})
+                            self.assertNotEqual(first["status"], "PASS")
+                            for field in first["fields"]:
+                                self.assertTrue(field["review_reason"])
+                                self.assertNotIn("value", field)
+                        else:
+                            self.assertEqual(first["status"], "REVIEW_REQUIRED")
                         serialized = json.dumps(first)
                         self.assertNotIn("PRIVATE_CHALLENGE", serialized)
                         self.assertNotIn("PRIVATE_PASSWORD", serialized)
