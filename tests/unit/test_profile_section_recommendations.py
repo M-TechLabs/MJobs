@@ -1,7 +1,7 @@
-"""Provider-free tests for the staged grounded section-recommendation engine.
+"""Provider-free unit tests for the grounded section-recommendation engine.
 
-Uses synthetic profiles only. No Store, migration, router, API, UI, provider, or
-network dependency is exercised; those integrations remain separate follow-up work.
+Uses synthetic profiles only. Store, migration, HTTP, and browser integration
+coverage is kept in the corresponding integration and browser test modules.
 """
 from __future__ import annotations
 

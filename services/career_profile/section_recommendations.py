@@ -1,9 +1,9 @@
-"""Pure provider-independent recommendation engine for profile sections.
+"""Provider-independent deterministic recommendations for career profile sections.
 
-Staged module: this deterministic engine is intentionally not mounted. Store and
-migration persistence, the HTTP router, and UI integration are separate follow-up
-work and remain untouched here. It makes no provider calls and emits only exact,
-verified, user-approved fact text.
+The persistence and API layers expose immutable revisions built by this engine;
+the connected UI records review decisions without changing profile facts. The
+engine makes no provider calls and emits only exact, verified, user-approved
+fact text.
 """
 from __future__ import annotations
 
