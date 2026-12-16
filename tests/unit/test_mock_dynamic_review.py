@@ -201,6 +201,115 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         self.assertIn("context.close()", adapter[1199])
         self.assertIn("browser.close()", adapter[1202])
 
+    def test_context_site_and_message_patterns_are_bounded_without_raw_text(self):
+        from tests.browser.test_mock_dynamic_review import (
+            _THREAD_ERROR_SITE_RANGES, _THREAD_ERROR_SITE_ENUMS,
+            _THREAD_ERROR_MESSAGE_PATTERNS, _thread_error_site_from_frames,
+            _thread_error_message_pattern, _thread_error_diagnostic_message,
+        )
+        from playwright._impl._errors import Error as PlaywrightError
+        for first, last, site in _THREAD_ERROR_SITE_RANGES:
+            with self.subTest(site=site, first=first, last=last):
+                self.assertEqual(_thread_error_site_from_frames([(True, first)]), site)
+                self.assertEqual(_thread_error_site_from_frames([(True, last)]), site)
+        self.assertEqual(_thread_error_site_from_frames([(True, 950)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(True, 960)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(True, 961)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(True, 963)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(False, 958)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([]), "OTHER")
+        self.assertEqual(set(_THREAD_ERROR_SITE_ENUMS),
+                         {"RECORD_CONTEXT", "ROUTE_REGISTRATION", "NEW_PAGE", "DEFAULT_TIMEOUT", "OTHER"})
+        self.assertEqual(set(_THREAD_ERROR_MESSAGE_PATTERNS),
+                         {"PID_THREAD_PRESSURE", "SHARED_MEMORY", "TARGET_CLOSED", "TRANSPORT_PERMISSION", "OTHER"})
+        resources = {
+            "pids_current_peak": 7, "pids_events_max_initial": 1, "pids_events_max_final": 2,
+            "memory_events_max_initial": 3, "memory_events_max_final": 4,
+            "memory_events_oom_kill_initial": 5, "memory_events_oom_kill_final": 6,
+            "shm_free_mib_min": 8,
+        }
+        patterns = [
+            (PlaywrightError("browserType.launch: Target page, context or browser has been closed"), "TARGET_CLOSED"),
+            (PlaywrightError("/dev/shm/chromium: No space left on device"), "SHARED_MEMORY"),
+            (PlaywrightError("pthread_create failed: Resource temporarily unavailable"), "PID_THREAD_PRESSURE"),
+            (PlaywrightError("Permission denied: transport connection closed"), "TRANSPORT_PERMISSION"),
+            (PlaywrightError("SECRET_RAW_PLAYWRIGHT_TEXT"), "OTHER"),
+        ]
+        for error, expected in patterns:
+            with self.subTest(expected=expected):
+                self.assertEqual(_thread_error_message_pattern(error), expected)
+                message = _thread_error_diagnostic_message(error, resources)
+                tokens = message.split(":")
+                self.assertEqual(len(tokens), 14)
+                self.assertEqual(tokens[0], "THREAD_INSPECTION_ERROR")
+                self.assertEqual(tokens[1], "PLAYWRIGHT_ERROR")
+                self.assertEqual(tokens[4], expected)
+                self.assertEqual(tokens[5], "CG")
+                self.assertEqual(tokens[6:], ["7", "1", "2", "3", "4", "5", "6", "8"])
+                for secret in ("SECRET_RAW_PLAYWRIGHT_TEXT", "No space", "/dev/shm", "pthread_create", "Permission denied"):
+                    self.assertNotIn(secret, message)
+
+    def test_cgroup_snapshot_and_worker_sampler_are_guarded_scalars(self):
+        from tests.browser import test_mock_dynamic_review as browser_diag
+        from unittest.mock import Mock, patch
+        import io
+        payloads = {
+            "/sys/fs/cgroup/pids.current": b"7\n",
+            "/sys/fs/cgroup/pids.events": b"max 3\n",
+            "/sys/fs/cgroup/memory.events": b"high 1\nmax 2\noom_kill 4\n",
+        }
+        class FakeFile(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+        def fake_open(path, mode="rb"):
+            if path in payloads:
+                return FakeFile(payloads[path])
+            raise OSError("missing")
+        class Stat:
+            f_bavail = 100
+            f_frsize = 1048576 * 2
+        with patch("builtins.open", side_effect=fake_open), patch.object(
+                browser_diag, "_cgroup_shm_free_mib", lambda: 200):
+            snapshot = browser_diag._cgroup_snapshot()
+        self.assertEqual(snapshot, {
+            "pids_current": 7, "pids_events_max": 3, "memory_events_max": 2,
+            "memory_events_oom_kill": 4, "shm_free_mib": 200,
+        })
+        payloads.clear()
+        payloads.update({
+            "/sys/fs/cgroup/pids.current": b"100001\n",
+            "/sys/fs/cgroup/pids.events": b"max 1048577\n",
+            "/sys/fs/cgroup/memory.events": b"high 1\nmax 9999999\n",
+        })
+        with patch("builtins.open", side_effect=fake_open), patch.object(
+                browser_diag, "_cgroup_shm_free_mib", lambda: -1):
+            snapshot = browser_diag._cgroup_snapshot()
+        self.assertEqual(snapshot, {
+            "pids_current": -1, "pids_events_max": -1, "memory_events_max": -1,
+            "memory_events_oom_kill": -1, "shm_free_mib": -1,
+        })
+        self.assertEqual(browser_diag._cgroup_scalar("/sys/fs/cgroup/pids.current", maximum=100000), -1)
+        initial = {"pids_current": 5, "pids_events_max": 1, "memory_events_max": 2,
+                   "memory_events_oom_kill": 0, "shm_free_mib": 90}
+        middle = {"pids_current": 9, "pids_events_max": 2, "memory_events_max": 5,
+                  "memory_events_oom_kill": 1, "shm_free_mib": 40}
+        final = {"pids_current": 6, "pids_events_max": 3, "memory_events_max": 4,
+                 "memory_events_oom_kill": 2, "shm_free_mib": 70}
+        worker = Mock()
+        worker.is_alive.side_effect = [True, False]
+        with patch.object(browser_diag, "_cgroup_snapshot", side_effect=[initial, middle, final]), patch.object(
+                browser_diag.time, "sleep", lambda seconds: None):
+            sampled = browser_diag._sample_worker_resources(worker, timeout_seconds=90)
+        self.assertEqual(sampled, {
+            "pids_current_peak": 9, "pids_events_max_initial": 1, "pids_events_max_final": 3,
+            "memory_events_max_initial": 2, "memory_events_max_final": 4,
+            "memory_events_oom_kill_initial": 0, "memory_events_oom_kill_final": 2,
+            "shm_free_mib_min": 40,
+        })
+        worker.join.assert_called_once()
+
     def test_shape_candidate_exact_fields_and_malformed_refusal(self):
         details = {"version": 1, "optional_sections": [], "repeatable_groups": []}
         context = {"route": "r1", "profile_version": "v1"}

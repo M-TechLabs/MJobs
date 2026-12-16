@@ -1,5 +1,7 @@
 """Mounted consent -> durable outbox -> fresh worker -> synthetic browser/reload."""
 import copy
+import os
+import time
 from contextlib import contextmanager
 import threading
 import unittest
@@ -103,6 +105,191 @@ def _thread_error_stage(error):
         frames.append((frame.f_code is apply_mock.__code__, tb.tb_lineno))
         tb = tb.tb_next
     return _thread_error_stage_from_frames(frames)
+
+
+_THREAD_ERROR_SITE_RANGES = (
+    (951, 957, "RECORD_CONTEXT"),
+    (958, 958, "ROUTE_REGISTRATION"),
+    (959, 959, "NEW_PAGE"),
+    (962, 962, "DEFAULT_TIMEOUT"),
+)
+
+_THREAD_ERROR_SITE_ENUMS = (
+    "RECORD_CONTEXT", "ROUTE_REGISTRATION", "NEW_PAGE", "DEFAULT_TIMEOUT", "OTHER",
+)
+
+_THREAD_ERROR_MESSAGE_PATTERNS = (
+    "PID_THREAD_PRESSURE", "SHARED_MEMORY", "TARGET_CLOSED", "TRANSPORT_PERMISSION", "OTHER",
+)
+
+
+def _thread_error_site_from_frames(frames):
+    for is_apply_mock, lineno in reversed(frames):
+        if not is_apply_mock:
+            continue
+        for first, last, site in _THREAD_ERROR_SITE_RANGES:
+            if first <= lineno <= last:
+                return site
+        return "OTHER"
+    return "OTHER"
+
+
+def _thread_error_site(error):
+    frames = []
+    tb = getattr(error, "__traceback__", None)
+    while tb is not None:
+        frame = tb.tb_frame
+        frames.append((frame.f_code is apply_mock.__code__, tb.tb_lineno))
+        tb = tb.tb_next
+    return _thread_error_site_from_frames(frames)
+
+
+def _thread_error_message_pattern(error):
+    try:
+        parts = []
+        args = getattr(error, "args", ())
+        if isinstance(args, (tuple, list)):
+            parts = [part for part in args if isinstance(part, str)]
+        if not parts:
+            parts = [str(error)]
+        text = " ".join(parts).lower()
+    except Exception:
+        return "OTHER"
+    for token in (
+        "target page, context or browser has been closed", "target closed",
+        "browser has been closed", "page has been closed", "context has been closed",
+    ):
+        if token in text:
+            return "TARGET_CLOSED"
+    for token in (
+        "shared memory", "/dev/shm", "no space left on device", "enospc", "bus error",
+        "out of memory", "cannot allocate memory", "memory allocation", "enomem",
+    ):
+        if token in text:
+            return "SHARED_MEMORY"
+    for token in (
+        "resource temporarily unavailable", "pthread_create", "can't start new thread",
+        "cannot start new thread", "thread creation", "fork failed", "fork:",
+        "unable to create thread", "too many processes", "pids",
+    ):
+        if token in text:
+            return "PID_THREAD_PRESSURE"
+    for token in (
+        "permission denied", "operation not permitted", "access denied", "eacces", "eperm",
+        "transport", "protocol error", "connection closed", "connection reset", "broken pipe",
+        "econnreset", "epipe", "connection refused", "failed to connect", "pipe closed", "socket",
+    ):
+        if token in text:
+            return "TRANSPORT_PERMISSION"
+    return "OTHER"
+
+
+_CGROUP_ROOT = "/sys/fs/cgroup"
+_CGROUP_READ_BOUND = 256
+_CGROUP_MAX_PIDS = 100000
+_CGROUP_MAX_EVENTS = 1 << 20
+_CGROUP_MAX_SHM_MIB = 1 << 20
+
+
+def _cgroup_read_bytes(path):
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(_CGROUP_READ_BOUND)
+    except Exception:
+        return None
+
+
+def _cgroup_scalar(path, key=None, maximum=_CGROUP_MAX_EVENTS):
+    raw = _cgroup_read_bytes(path)
+    if raw is None:
+        return -1
+    try:
+        text = raw.decode("ascii", "strict")
+    except Exception:
+        return -1
+    if key is None:
+        token = text.strip()
+    else:
+        token = None
+        for line in text.splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0] == key:
+                token = parts[1]
+                break
+        if token is None:
+            return -1
+    if not token.isdigit() or len(token) > 12:
+        return -1
+    try:
+        value = int(token)
+    except Exception:
+        return -1
+    return value if 0 <= value <= maximum else -1
+
+
+def _cgroup_shm_free_mib():
+    statvfs = getattr(os, "statvfs", None)
+    if not callable(statvfs):
+        return -1
+    try:
+        v = statvfs("/dev/shm")
+        value = (v.f_bavail * v.f_frsize) // 1048576
+        return min(max(int(value), 0), _CGROUP_MAX_SHM_MIB)
+    except Exception:
+        return -1
+
+
+def _cgroup_snapshot():
+    return {
+        "pids_current": _cgroup_scalar(_CGROUP_ROOT + "/pids.current", maximum=_CGROUP_MAX_PIDS),
+        "pids_events_max": _cgroup_scalar(_CGROUP_ROOT + "/pids.events", "max"),
+        "memory_events_max": _cgroup_scalar(_CGROUP_ROOT + "/memory.events", "max"),
+        "memory_events_oom_kill": _cgroup_scalar(_CGROUP_ROOT + "/memory.events", "oom_kill"),
+        "shm_free_mib": _cgroup_shm_free_mib(),
+    }
+
+
+def _sample_worker_resources(worker, timeout_seconds=90):
+    start = time.monotonic()
+    initial = _cgroup_snapshot()
+    peak_pids = initial["pids_current"]
+    shm_min = initial["shm_free_mib"]
+    while worker.is_alive() and time.monotonic() - start < timeout_seconds:
+        snap = _cgroup_snapshot()
+        if snap["pids_current"] >= 0:
+            peak_pids = snap["pids_current"] if peak_pids < 0 else max(peak_pids, snap["pids_current"])
+        if snap["shm_free_mib"] >= 0:
+            shm_min = snap["shm_free_mib"] if shm_min < 0 else min(shm_min, snap["shm_free_mib"])
+        time.sleep(0.02)
+    remaining = max(0.0, timeout_seconds - (time.monotonic() - start))
+    worker.join(timeout=remaining)
+    final = _cgroup_snapshot()
+    if final["pids_current"] >= 0:
+        peak_pids = final["pids_current"] if peak_pids < 0 else max(peak_pids, final["pids_current"])
+    if final["shm_free_mib"] >= 0:
+        shm_min = final["shm_free_mib"] if shm_min < 0 else min(shm_min, final["shm_free_mib"])
+    return {
+        "pids_current_peak": peak_pids,
+        "pids_events_max_initial": initial["pids_events_max"],
+        "pids_events_max_final": final["pids_events_max"],
+        "memory_events_max_initial": initial["memory_events_max"],
+        "memory_events_max_final": final["memory_events_max"],
+        "memory_events_oom_kill_initial": initial["memory_events_oom_kill"],
+        "memory_events_oom_kill_final": final["memory_events_oom_kill"],
+        "shm_free_mib_min": shm_min,
+    }
+
+
+def _thread_error_diagnostic_message(error, resources):
+    return (
+        "THREAD_INSPECTION_ERROR:"
+        f"{_thread_error_enum(error)}:{_thread_error_stage(error)}:{_thread_error_site(error)}:"
+        f"{_thread_error_message_pattern(error)}:CG:"
+        f"{resources['pids_current_peak']}:{resources['pids_events_max_initial']}:"
+        f"{resources['pids_events_max_final']}:{resources['memory_events_max_initial']}:"
+        f"{resources['memory_events_max_final']}:{resources['memory_events_oom_kill_initial']}:"
+        f"{resources['memory_events_oom_kill_final']}:{resources['shm_free_mib_min']}"
+    )
 
 class ConditionalControlIdentityTests(unittest.TestCase):
     def test_replaced_control_cannot_inherit_inspected_identity(self):
@@ -359,10 +546,10 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
 
             worker = threading.Thread(target=run, daemon=True)
             worker.start()
-            worker.join(timeout=90)
+            resources = _sample_worker_resources(worker, timeout_seconds=90)
             self.assertFalse(worker.is_alive(), "Synthetic known-row inspection exceeded its bounded wait")
             if errors:
-                self.fail(f"THREAD_INSPECTION_ERROR:{_thread_error_enum(errors[0])}:{_thread_error_stage(errors[0])}")
+                self.fail(_thread_error_diagnostic_message(errors[0], resources))
             self.assertEqual(len(results), 1)
             self.assertEqual(results[0]["state"], "REVIEW_REQUIRED")
 
