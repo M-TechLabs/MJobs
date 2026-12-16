@@ -384,8 +384,10 @@
       "evidence": []
     },
     "MJ-REF-052": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-16-mj-ref-052-resume-impact.json"
+      ]
     },
     "MJ-REF-053": {
       "result": "NOT_RUN",
