@@ -40,6 +40,7 @@ from unittest.mock import patch
 
 import httpx
 from sqlalchemy import event, select
+from sqlalchemy.exc import NoResultFound
 
 from fixtures.postgres_ci_template import disposable_url
 from packages.persistence import models as m
@@ -99,6 +100,60 @@ def _is_audited_fence(filename, function_name, lineno, locals_):
 def _matches_late_profile_read(statement):
     normalized = ' '.join(statement.split()).upper()
     return normalized.startswith(LATE_PROFILE_READ) and 'FOR SHARE SKIP LOCKED' in normalized
+
+
+# Fixed controller dispositions. Exception text, SQL parameters and driver messages are
+# never copied into diagnostics; only these tokens and bounded integer counts are.
+LOCK_NOT_AVAILABLE_SQLSTATE = '55P03'
+CONTROLLER_FENCE_NOT_REACHED = 'FENCE_NOT_REACHED'
+CONTROLLER_PROFILE_LOCK_NOT_AVAILABLE = 'PROFILE_LOCK_NOT_AVAILABLE'
+CONTROLLER_PROFILE_ROW_MISSING = 'PROFILE_ROW_MISSING'
+CONTROLLER_OTHER = 'CONTROLLER_OTHER'
+CONTROLLER_DISPOSITIONS = frozenset({
+    CONTROLLER_FENCE_NOT_REACHED, CONTROLLER_PROFILE_LOCK_NOT_AVAILABLE,
+    CONTROLLER_PROFILE_ROW_MISSING, CONTROLLER_OTHER,
+})
+GATE_COUNT_KEYS = ('eligible', 'target_fence', 'flywheel_other', 'requests', 'other_issuer', 'unresolved')
+ACTOR_RESULT_CLASSES = frozenset({'NONE', 'PROFILE_CHANGED', 'PUBLIC_FETCH_OTHER', 'OTHER'})
+DIAGNOSTIC_COUNT_CAP = 99
+
+
+class FenceNotReached(RuntimeError):
+    """Typed holder-side timeout: the audited late profile fence was not reached in time."""
+
+
+class ProfileHoldTimeout(RuntimeError):
+    """Typed actor-side timeout: the controller did not hold the exact profile row in time."""
+
+
+def _sqlstate(error):
+    value = getattr(getattr(error, 'orig', None), 'sqlstate', None)
+    return value if isinstance(value, str) else None
+
+
+def _controller_disposition(error):
+    if isinstance(error, FenceNotReached):
+        return CONTROLLER_FENCE_NOT_REACHED
+    if isinstance(error, NoResultFound):
+        return CONTROLLER_PROFILE_ROW_MISSING
+    if _sqlstate(error) == LOCK_NOT_AVAILABLE_SQLSTATE:
+        return CONTROLLER_PROFILE_LOCK_NOT_AVAILABLE
+    return CONTROLLER_OTHER
+
+
+def _gate_bucket(filename):
+    if filename == 'flywheel.py':
+        return 'flywheel_other'
+    if filename == 'requests.py':
+        return 'requests'
+    return 'other_issuer'
+
+
+def _controller_summary(controller_errors, gate_counts, actor_class):
+    assert all(token in CONTROLLER_DISPOSITIONS for token in controller_errors), controller_errors
+    assert actor_class in ACTOR_RESULT_CLASSES, actor_class
+    counts = ','.join(f'{key}={min(int(gate_counts[key]), DIAGNOSTIC_COUNT_CAP)}' for key in GATE_COUNT_KEYS)
+    return f"CONTROLLER={','.join(controller_errors) or 'NONE'};GATE={counts};ACTOR={actor_class}"
 
 
 def _instant(value):
@@ -244,10 +299,12 @@ class VerifiedDomainFeedLineagePostgresTests(unittest.TestCase):
         controller_errors = []
         observed_matches = []
         fence_hits = []
+        gate_counts = {key: 0 for key in GATE_COUNT_KEYS}
 
         def gate_audited_profile_read(_connection, _cursor, statement, _parameters, _context, _executemany):
             if not _matches_late_profile_read(statement):
                 return
+            gate_counts['eligible'] += 1
             # The statement's issuer is the nearest frame outside SQLAlchemy, so SQL
             # issued by requests.py is never attributed to flywheel.py.
             issuer = sys._getframe(1)
@@ -255,22 +312,25 @@ class VerifiedDomainFeedLineagePostgresTests(unittest.TestCase):
                 issuer = issuer.f_back
             if issuer is None:
                 observed_matches.append(('unresolved-issuer', None, 0))
+                gate_counts['unresolved'] += 1
                 return
             site = (Path(issuer.f_code.co_filename).name, issuer.f_code.co_name, issuer.f_lineno)
             observed_matches.append(site)
             if not _is_audited_fence(issuer.f_code.co_filename, issuer.f_code.co_name,
                                      issuer.f_lineno, issuer.f_locals):
+                gate_counts[_gate_bucket(site[0])] += 1
                 return  # Earlier or unrelated skip-locked reads pass unlocked.
+            gate_counts['target_fence'] += 1
             fence_hits.append(site)
             if len(fence_hits) == 1:
                 fence_reached.set()
                 if not profile_held.wait(timeout=8):
-                    raise RuntimeError('controller did not hold the exact profile row in time')
+                    raise ProfileHoldTimeout('controller did not hold the exact profile row in time')
 
         def hold_exact_profile_row():
             try:
                 if not fence_reached.wait(timeout=8):
-                    raise RuntimeError('audited late profile fence was not reached')
+                    raise FenceNotReached('audited late profile fence was not reached')
                 with controller.engine.connect() as connection:
                     connection.execute(select(m.profiles.c.id).where(
                         m.profiles.c.id == profile_id).with_for_update(nowait=True)).scalar_one()
@@ -278,7 +338,7 @@ class VerifiedDomainFeedLineagePostgresTests(unittest.TestCase):
                     release.wait(timeout=15)
                     connection.rollback()
             except BaseException as error:
-                controller_errors.append(error)
+                controller_errors.append(_controller_disposition(error))
             finally:
                 profile_held.set()
 
@@ -301,7 +361,15 @@ class VerifiedDomainFeedLineagePostgresTests(unittest.TestCase):
             event.remove(actors[0].engine, 'before_cursor_execute', gate_audited_profile_read)
         self.assertFalse(actor_thread.is_alive(), 'refused actor must finish within its bound')
         self.assertFalse(controller_thread.is_alive(), 'profile holder must release within its bound')
-        self.assertEqual(controller_errors, [], 'the exact profile row lock must be acquired at the fence')
+        actor_error = refused[0].get('error')
+        if actor_error is None:
+            actor_class = 'NONE'
+        elif isinstance(actor_error, PublicFetchError):
+            actor_class = 'PROFILE_CHANGED' if actor_error.code == 'DISCOVERY_PROFILE_CHANGED' else 'PUBLIC_FETCH_OTHER'
+        else:
+            actor_class = 'OTHER'
+        self.assertEqual(controller_errors, [], 'the exact profile row lock must be acquired at the fence; '
+            + _controller_summary(controller_errors, gate_counts, actor_class))
         # Strict route oracle: exactly one audited hit, reached by the real discover call site.
         self.assertEqual(len(fence_hits), 1, f'audited fence must be hit exactly once: {observed_matches}')
         self.assertEqual(fence_hits[0][:2], ('flywheel.py', FLYWHEEL_FUNCTION))
@@ -379,3 +447,60 @@ class VerifiedDomainFeedLineagePostgresTests(unittest.TestCase):
             and row['payload']['attempt_count'] == receipt['payload']['operation_attempt']]
         self.assertEqual(len(attempt_starts), 1)
         self.assertGreaterEqual(_instant(receipt['timestamp']), _instant(attempt_starts[0]['timestamp']))
+
+
+class ControllerDispositionDeterministicTests(unittest.TestCase):
+    """Pure, PostgreSQL-free controls for the fixed controller and gate dispositions."""
+
+    class _Driver(Exception):
+        def __init__(self, sqlstate):
+            super().__init__('synthetic driver failure')
+            self.sqlstate = sqlstate
+
+    class _Wrapped(Exception):
+        def __init__(self, orig):
+            super().__init__('synthetic wrapped failure')
+            self.orig = orig
+
+    def test_fence_timeout_is_typed_and_checked_before_sqlstate(self):
+        self.assertEqual(_controller_disposition(FenceNotReached('x')), CONTROLLER_FENCE_NOT_REACHED)
+        self.assertEqual(_controller_disposition(RuntimeError('audited late profile fence was not reached')),
+                         CONTROLLER_OTHER)
+
+    def test_only_exact_lock_not_available_sqlstate_is_lock_disposition(self):
+        lock = self._Wrapped(self._Driver('55P03'))
+        self.assertEqual(_controller_disposition(lock), CONTROLLER_PROFILE_LOCK_NOT_AVAILABLE)
+        for sqlstate in ('55P02', '23505', '40001', '', None):
+            with self.subTest(sqlstate=sqlstate):
+                self.assertEqual(_controller_disposition(self._Wrapped(self._Driver(sqlstate))),
+                                 CONTROLLER_OTHER)
+        self.assertEqual(_controller_disposition(self._Driver('55P03')), CONTROLLER_OTHER,
+                         'the SQLSTATE must be read from orig, not from a bare driver error')
+
+    def test_missing_profile_row_is_typed(self):
+        self.assertEqual(_controller_disposition(NoResultFound('no row')), CONTROLLER_PROFILE_ROW_MISSING)
+
+    def test_gate_buckets_are_fixed_per_issuer_file(self):
+        self.assertEqual(_gate_bucket('flywheel.py'), 'flywheel_other')
+        self.assertEqual(_gate_bucket('requests.py'), 'requests')
+        self.assertEqual(_gate_bucket('other.py'), 'other_issuer')
+
+    def test_summary_contains_only_fixed_tokens_and_bounded_counts(self):
+        counts = {key: 0 for key in GATE_COUNT_KEYS}
+        counts['eligible'] = 1000
+        counts['requests'] = 2
+        summary = _controller_summary([CONTROLLER_FENCE_NOT_REACHED], counts, 'OTHER')
+        self.assertEqual(summary, 'CONTROLLER=FENCE_NOT_REACHED;GATE=eligible=99,target_fence=0,'
+                                  'flywheel_other=0,requests=2,other_issuer=0,unresolved=0;ACTOR=OTHER')
+        self.assertEqual(_controller_summary([], counts, 'NONE').split(';')[0], 'CONTROLLER=NONE')
+        with self.assertRaises(AssertionError):
+            _controller_summary(['synthetic raw text'], counts, 'NONE')
+        with self.assertRaises(AssertionError):
+            _controller_summary([], counts, 'raw message')
+
+    def test_summary_never_contains_exception_text(self):
+        error = self._Wrapped(self._Driver('55P03'))
+        error.args = ('secret parameter value',)
+        summary = _controller_summary([_controller_disposition(error)], {k: 0 for k in GATE_COUNT_KEYS}, 'NONE')
+        self.assertNotIn('secret', summary)
+        self.assertNotIn('55P03', summary)
