@@ -142,7 +142,7 @@ describe('AIStructuredOutputInspector local company_summary validation', () => {
     vi.unstubAllGlobals();
   });
 
-  it('accepts fixture-compatible samples and rejects a payload missing key_signals', async () => {
+  async function renderCompanySummaryInspector() {
     await act(async () =>
       root.render(
         <AIStructuredOutputInspector
@@ -150,8 +150,27 @@ describe('AIStructuredOutputInspector local company_summary validation', () => {
         />,
       ),
     );
-    const validateButton = getByTestId(container, 'validate-payload-btn');
-    const payloadInput = getByTestId(container, 'payload-input');
+    return {
+      payloadInput: getByTestId(container, 'payload-input'),
+      validateButton: getByTestId(container, 'validate-payload-btn'),
+    };
+  }
+
+  async function validatePayload(
+    payloadInput: HTMLElement,
+    validateButton: HTMLElement,
+    payloadText: string,
+  ) {
+    await act(async () => {
+      fireEvent.change(payloadInput, { target: { value: payloadText } });
+    });
+    await act(async () => {
+      fireEvent.click(validateButton);
+    });
+  }
+
+  it('accepts fixture-compatible samples and rejects a payload missing key_signals', async () => {
+    const { payloadInput, validateButton } = await renderCompanySummaryInspector();
 
     await act(async () => {
       fireEvent.click(validateButton);
@@ -159,24 +178,52 @@ describe('AIStructuredOutputInspector local company_summary validation', () => {
     expect(container.textContent).toContain('Schema Validation Passed');
 
     const { company_name, industry, summary } = JSON.parse(SAMPLE_PAYLOADS.company_summary.valid);
-    await act(async () => {
-      fireEvent.change(payloadInput, {
-        target: { value: JSON.stringify({ company_name, industry, summary }) },
-      });
-    });
-    await act(async () => {
-      fireEvent.click(validateButton);
-    });
+    await validatePayload(
+      payloadInput,
+      validateButton,
+      JSON.stringify({ company_name, industry, summary }),
+    );
     expect(container.textContent).toContain('Schema Validation Failed');
 
-    await act(async () => {
-      fireEvent.change(payloadInput, {
-        target: { value: SAMPLE_PAYLOADS.company_summary.valid },
-      });
-    });
-    await act(async () => {
-      fireEvent.click(validateButton);
-    });
+    await validatePayload(payloadInput, validateButton, SAMPLE_PAYLOADS.company_summary.valid);
     expect(container.textContent).toContain('Schema Validation Passed');
+  });
+
+  it('accepts valid string arrays for key_signals', async () => {
+    const { payloadInput, validateButton } = await renderCompanySummaryInspector();
+    const payload = JSON.parse(SAMPLE_PAYLOADS.company_summary.valid);
+
+    await validatePayload(
+      payloadInput,
+      validateButton,
+      JSON.stringify({ ...payload, key_signals: [] }),
+    );
+    expect(container.textContent).toContain('Schema Validation Passed');
+
+    await validatePayload(
+      payloadInput,
+      validateButton,
+      JSON.stringify({ ...payload, key_signals: ['Public careers page', 'Technology'] }),
+    );
+    expect(container.textContent).toContain('Schema Validation Passed');
+  });
+
+  it.each([
+    ['a number', 7],
+    ['a plain string', 'Public careers page'],
+    ['an array with non-string elements', ['Public careers page', 7, null]],
+  ])('rejects company_summary key_signals as %s', async (_label, keySignals) => {
+    const { payloadInput, validateButton } = await renderCompanySummaryInspector();
+    const { company_name, industry, summary } = JSON.parse(SAMPLE_PAYLOADS.company_summary.valid);
+
+    await validatePayload(
+      payloadInput,
+      validateButton,
+      JSON.stringify({ company_name, industry, summary, key_signals: keySignals }),
+    );
+    expect(container.textContent).toContain(
+      'Schema Validation Failed [AI_STRUCTURED_OUTPUT_INVALID]: key_signals must be an array of strings.',
+    );
+    expect(container.textContent).not.toContain('Schema Validation Passed');
   });
 });
