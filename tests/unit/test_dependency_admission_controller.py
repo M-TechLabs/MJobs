@@ -1066,6 +1066,55 @@ def test_graph_missing_prerequisite_schedules_approved_target_before_any_start()
     assert create_index < launch_index
 
 
+def test_shared_remediation_unblocks_more_current_consumers_before_single_consumer_tie():
+    shared_pin = DependencyPin("dep-shared-priority", DependencyKind.PRODUCER_TASK,
+                               "task_shared_producer", producer_actor_id="shared-actor")
+    single_pin = DependencyPin("dep-single-priority", DependencyKind.PRODUCER_TASK,
+                               "task_single_producer", producer_actor_id="single-actor")
+    tie_pin = DependencyPin("dep-tie-priority", DependencyKind.PRODUCER_TASK,
+                            "task_tie_producer", producer_actor_id="tie-actor")
+
+    single_target = registration(43, "task_single_remediation")
+    shared_target = registration(42, "task_shared_remediation")
+    tied_target = registration(44, "task_tied_remediation")
+    unrelated = registration(45, "task_unrelated_priority")
+    single_consumer = registration(50, "task_single_consumer",
+                                   DependencyContract((single_pin,), SCOPE))
+    shared_consumers = (
+        registration(51, "task_shared_consumer_a", DependencyContract((shared_pin,), SCOPE)),
+        registration(52, "task_shared_consumer_b", DependencyContract((shared_pin,), SCOPE)),
+    )
+    tied_consumer = registration(53, "task_tied_consumer",
+                                 DependencyContract((tie_pin,), SCOPE))
+    runtime = FakeRuntime([
+        single_target, shared_target, tied_target, unrelated, single_consumer,
+        *shared_consumers, tied_consumer,
+    ])
+    for consumer in (single_consumer, *shared_consumers, tied_consumer):
+        runtime.evidence_by_task[consumer.task_id] = pending_context(consumer.contract)
+    runtime.rules = (
+        RemediationRule("temporary_missing_evidence", single_pin.id,
+                        single_target.issue_number, single_target.task_id),
+        RemediationRule("temporary_missing_evidence", shared_pin.id,
+                        shared_target.issue_number, shared_target.task_id),
+        RemediationRule("temporary_missing_evidence", tie_pin.id,
+                        tied_target.issue_number, tied_target.task_id),
+    )
+    # Selector order prefers the one-consumer target over the two-consumer target.
+    eligible = (43, 42, 44, 45, 50, 51, 52, 53)
+
+    result = reconcile_once(runtime=runtime, run_id=runtime.run_id,
+                            eligible_issue_numbers=eligible)
+
+    launched = [call[1] for call in runtime.calls if call[0] == "launch"]
+    assert launched == [shared_target.task_id, single_target.task_id,
+                        tied_target.task_id, unrelated.task_id]
+    assert result.remediations_created == 3
+    assert all(any(row.issue_number == task.issue_number and row.state == "DISPATCHED"
+                   for row in result.candidates)
+               for task in (shared_target, single_target, tied_target, unrelated))
+
+
 def test_approved_plan_materializes_shared_exact_pin_once_and_unrelated_ready_continues():
     pin = DependencyPin("dep-plan", DependencyKind.PRODUCER_TASK, "task_producer",
                         producer_actor_id="producer")

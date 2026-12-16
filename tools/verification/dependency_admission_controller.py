@@ -522,6 +522,7 @@ def reconcile_once(
     report_conflict_tasks: set[str] = set()
     remediation_map: dict[tuple[str, str], RemediationRule] = {}
     remediation_intents_by_task: dict[str, Intent] = {}
+    current_unmet_consumers_by_task: dict[str, set[str]] = {}
     obsolete_pending_remediation_tasks: set[str] = set()
     remediation_targets: set[str] = set()
     remediation_conflict_tasks: set[str] = set()
@@ -1130,19 +1131,34 @@ def reconcile_once(
                 if (rule.target_issue_number not in issues_for_task.values()
                         and rule.approved_plan_id is None):
                     continue
-                create_remediation_for(rule, reg, pin_result)
+                remediation = create_remediation_for(rule, reg, pin_result)
+                if remediation is not None:
+                    intent, _created = remediation
+                    current_unmet_consumers_by_task.setdefault(intent.task_id, set()).add(reg.task_id)
             continue
 
         ready_candidates[issue_number] = (reg, evaluation, context)
 
     # The full eligible set is processed, with mapped remediation work ahead
     # of ordinary ready candidates and the selector's priority preserved.
-    ordered_issues = tuple(sorted(
-        selector_order,
-        key=lambda number: (0 if (by_issue.get(number) is not None
-                                  and by_issue[number].task_id in remediation_intents_by_task) else 1,
-                            selector_rank[number]),
-    ))
+    def launch_order_key(issue_number: int) -> tuple[int, int, int]:
+        registration = by_issue.get(issue_number)
+        task_id = registration.task_id if registration is not None else None
+        has_remediation = task_id is not None and task_id in remediation_intents_by_task
+        candidate_is_safe = (
+            has_remediation
+            and issue_number in ready_candidates
+            and task_id not in report_conflict_tasks
+            and task_id not in remediation_conflict_tasks
+        )
+        consumer_count = (len(current_unmet_consumers_by_task.get(task_id, ()))
+                          if candidate_is_safe else 0)
+        # Preserve the existing remediation-before-ordinary tier; among mapped
+        # targets prefer those serving more distinct current unmet consumers.
+        # The original selector rank remains the deterministic tie breaker.
+        return (0 if has_remediation else 1, -consumer_count, selector_rank[issue_number])
+
+    ordered_issues = tuple(sorted(selector_order, key=launch_order_key))
     for issue_number in ordered_issues:
         candidate = ready_candidates.get(issue_number)
         if candidate is None:
