@@ -326,9 +326,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-12-06-mj-ref-041-jd-quality-audit.json",
-        "docs/evidence/2026-12-14-protected-workflow-continuation.json"
+        "docs/evidence/2026-12-14-protected-workflow-continuation.json",
+        "docs/evidence/2026-12-16-mj-ref-041-protected-history-regeneration.json"
       ],
-      "note": "Protected PR #1445 verifies literal saved-text coverage with exact document and receipt binding. Invalid present metadata withholds the audit and substring boundaries preserve lexical accuracy. Broader quality and prerequisite acceptance remain open."
+      "note": "Protected PR #1445 verifies literal saved-text coverage with exact document and receipt binding. Invalid present metadata withholds the audit and substring boundaries preserve lexical accuracy. Protected #1643 (merge bc0ce625) and #1672 (merge eb2211a1) add guarded synthetic cold-rejection and SQLite reopen evidence, a mounted saved-resume feedback audit check, and a supported-omission preparation control. PostgreSQL-gated document-generation and submission-route preflight tests remain NOT_RUN, and broader quality and prerequisite acceptance remain open."
     },
     "MJ-REF-042": {
       "result": "PASS",
