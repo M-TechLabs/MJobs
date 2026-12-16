@@ -2,11 +2,13 @@
 import copy
 import threading
 import unittest
+import uuid
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 from sqlalchemy import select, update
-from services.applications.mock_adapter import apply_mock
+from services.applications.mock_adapter import FixtureMockBrowserSession, apply_mock
 
 import httpx
 from fixtures.mock_server import fixture_server
@@ -327,7 +329,19 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
 
             def run():
                 try:
-                    results.append(apply_mock(self.store, self.app_id, dynamic, self.root))
+                    self.store.assert_workspace_mode("FIXTURE")
+                    application = self.store.application(self.app_id)
+                    request_id = f"b125-known-rows-{uuid.uuid4().hex}"
+                    session = FixtureMockBrowserSession(
+                        operation_id=request_id,
+                        application_id=application["id"],
+                        profile_id=application["profile_id"],
+                        origin=dynamic,
+                        expires_at=datetime.now(timezone.utc) + timedelta(seconds=30),
+                    )
+                    results.append(apply_mock(
+                        self.store, self.app_id, dynamic, self.root,
+                        request_id=request_id, fixture_browser_session=session))
                 except BaseException as error:
                     errors.append(error)
 

@@ -14,6 +14,7 @@ import threading
 import unittest
 from unittest.mock import patch
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from playwright.sync_api import expect
@@ -24,7 +25,9 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import mock_dynamic_review
 from services.applications.form_analysis import analyze_questionnaire
-from services.applications.mock_adapter import _include_question_shape, apply_mock
+from services.applications.mock_adapter import (
+    FixtureMockBrowserSession, _include_question_shape, apply_mock,
+)
 from services.applications.preflight import (
     build_dynamic_form_snapshot,
     build_preflight_result,
@@ -539,7 +542,19 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
 
             def run():
                 try:
-                    results.append(apply_mock(self.store, self.app_id, dynamic, self.root))
+                    self.store.assert_workspace_mode("FIXTURE")
+                    application = self.store.application(self.app_id)
+                    request_id = f"b125-known-rows-{uuid.uuid4().hex}"
+                    session = FixtureMockBrowserSession(
+                        operation_id=request_id,
+                        application_id=application["id"],
+                        profile_id=application["profile_id"],
+                        origin=dynamic,
+                        expires_at=datetime.now(timezone.utc) + timedelta(seconds=30),
+                    )
+                    results.append(apply_mock(
+                        self.store, self.app_id, dynamic, self.root,
+                        request_id=request_id, fixture_browser_session=session))
                 except BaseException as error:
                     errors.append(error)
 
