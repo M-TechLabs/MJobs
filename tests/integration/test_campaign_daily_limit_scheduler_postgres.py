@@ -17,12 +17,12 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, delete, select, text, update
 
+from fixtures.postgres_ci_template import disposable_url
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.scheduler import schedule_due_search_profiles
 from services.discovery.search_profiles import save_search_profile
 from services.discovery.sources.collect import configure_source
-from tests.integration.test_lever_form_review_flow import _disposable_postgres_url
 from tests.integration.test_spine import PROFILE
 
 
@@ -35,6 +35,16 @@ SOURCE_B = "campaign-pg-source-b"
 TICK_APP_A = "mjobs-campaign-cap-pg-a"
 TICK_APP_B = "mjobs-campaign-cap-pg-b"
 TICK_AT = datetime(2026, 10, 8, 12, 0, tzinfo=timezone.utc)
+
+
+def _scoped_postgres_url(base, schema, application_name):
+    scoped = base.update_query_dict({
+        "options": (
+            "-csearch_path=" + schema
+            + " -clock_timeout=10000 -cstatement_timeout=30000"
+        ),
+    })
+    return scoped.update_query_dict({"application_name": application_name})
 
 
 def _blocker_chain_reaches_fence(worker_pid, fence_pid, blockers_by_pid, *,
@@ -68,10 +78,12 @@ def _blocker_chain_reaches_fence(worker_pid, fence_pid, blockers_by_pid, *,
 )
 class CampaignDailyLimitSchedulerPostgreSQLTests(unittest.TestCase):
     def setUp(self):
-        url = _disposable_postgres_url(POSTGRES_URL)
+        url = disposable_url(POSTGRES_URL)
         self.url = url
         self.schema = "mjobs_campaign_cap_pg_" + uuid4().hex
-        self.admin = create_engine(url, connect_args={"connect_timeout": 5})
+        self.admin = create_engine(
+            url, connect_args={"connect_timeout": 5}, hide_parameters=True,
+        )
         self.addCleanup(self.cleanup_schema)
         with self.admin.begin() as connection:
             connection.execute(text('CREATE SCHEMA "' + self.schema + '"'))
@@ -111,13 +123,9 @@ class CampaignDailyLimitSchedulerPostgreSQLTests(unittest.TestCase):
             self.admin.dispose()
 
     def _scoped_url(self, application_name):
-        return self.url.update_query_dict({
-            "options": (
-                "-csearch_path=" + self.schema
-                + " -capplication_name=" + application_name
-                + " -clock_timeout=10000 -cstatement_timeout=30000"
-            ),
-        }).render_as_string(hide_password=False)
+        return _scoped_postgres_url(
+            self.url, self.schema, application_name,
+        ).render_as_string(hide_password=False)
 
     def _store(self, application_name):
         store = Store(self._scoped_url(application_name))
@@ -359,6 +367,55 @@ class CampaignDailyLimitSchedulerPostgreSQLTests(unittest.TestCase):
                 (SEARCH_B, PROFILE_ID, self.source_b, self.at.isoformat(), True),
             },
         )
+
+
+class CampaignDailyLimitFixtureSafetyTests(unittest.TestCase):
+    def test_scoped_url_preserves_pinned_loopback_and_refuses_overrides(self):
+        schema = "mjobs_campaign_cap_pg_" + "a" * 32
+        application_name = "mjobs-campaign-cap-pg-test"
+        for host, expected in (
+            ("localhost", "127.0.0.1"),
+            ("127.0.0.1", "127.0.0.1"),
+            ("[::1]", "::1"),
+        ):
+            with self.subTest(host=host):
+                base = disposable_url(
+                    f"postgresql://mjobs@{host}/mjobs_test", env={},
+                )
+                self.assertEqual(
+                    (base.host, base.port, base.query.get("hostaddr")),
+                    (expected, 5432, expected),
+                )
+                scoped = _scoped_postgres_url(base, schema, application_name)
+                self.assertEqual(
+                    (scoped.host, scoped.port, scoped.query.get("hostaddr")),
+                    (expected, 5432, expected),
+                )
+                self.assertEqual(
+                    scoped.query.get("application_name"), application_name,
+                )
+                self.assertIn(
+                    "-csearch_path=" + schema, scoped.query.get("options", ""),
+                )
+        explicit = disposable_url(
+            "postgresql://mjobs@127.0.0.1:6543/mjobs_test", env={},
+        )
+        scoped_explicit = _scoped_postgres_url(
+            explicit, schema, application_name,
+        )
+        self.assertEqual(scoped_explicit.port, 6543)
+        self.assertEqual(scoped_explicit.query.get("hostaddr"), "127.0.0.1")
+        for name in (
+            "PGHOST", "PGHOSTADDR", "PGPORT", "PGDATABASE", "PGSERVICE",
+            "PGSERVICEFILE", "PGOPTIONS",
+        ):
+            with self.subTest(override=name), patch.dict(
+                os.environ, {name: "synthetic-override"}, clear=True,
+            ):
+                with self.assertRaisesRegex(
+                    ValueError, "Inherited PostgreSQL endpoint/options overrides",
+                ):
+                    disposable_url("postgresql+psycopg://mjobs@localhost/mjobs_test")
 
 
 class CampaignDailyLimitBlockerChainTests(unittest.TestCase):
