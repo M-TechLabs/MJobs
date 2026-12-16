@@ -11,6 +11,7 @@ import type {
   ProfessionalContact,
   ProfessionalContactsClient,
 } from './professional-contacts-client';
+import { ProfessionalContactOutcomeUncertainError } from './professional-contacts-client';
 
 const contact = (profileId: string, overrides: Partial<ProfessionalContact> = {}): ProfessionalContact => ({
   id: 'contact-1', profile_id: profileId, name: 'Morgan Example', role: 'Recruiter',
@@ -61,6 +62,14 @@ function memoryClient(initial: ProfessionalContact[] = []): ProfessionalContacts
       rows = rows.map(row => row.id === contactId ? saved : row);
       return saved;
     }),
+    pendingNoteInteractionId: vi.fn(async () => 'interaction-1'),
+    confirmCreateReadback: vi.fn(async () => undefined),
+    confirmNoteReadback: vi.fn(async () => undefined),
+    hasPendingCreateAction: vi.fn(() => false),
+    hasPendingNoteAction: vi.fn(() => false),
+    pendingAction: vi.fn(() => null),
+    confirmNewCreateAction: vi.fn(),
+    confirmNewNoteAction: vi.fn(),
     reviewDuplicate: vi.fn(async (requestedProfile, contactId, duplicateId, decision) => {
       const current = rows.find(row => row.id === contactId && row.profile_id === requestedProfile)!;
       const candidates = current.duplicate_candidates.filter(row => row.id !== duplicateId);
@@ -78,34 +87,30 @@ function memoryClient(initial: ProfessionalContact[] = []): ProfessionalContacts
   };
 }
 
-let mounted: {container: HTMLDivElement; root: Root} | undefined;
+let container: HTMLDivElement | undefined;
+let root: Root | undefined;
 beforeAll(() => { (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true; });
-
-async function unmount() {
-  if (!mounted) return;
-  const {root, container} = mounted;
-  await act(async () => root.unmount());
-  container.remove();
-  mounted = undefined;
-}
-
 afterEach(async () => {
-  await unmount();
+  if (root) await act(async () => root?.unmount());
+  container?.remove();
+  root = undefined;
+  container = undefined;
   vi.restoreAllMocks();
 });
 
 async function mount(props: ProfessionalContactsProps) {
-  await unmount();
-  const container = document.createElement('div');
+  if (root) {
+    const previousRoot = root;
+    await act(async () => previousRoot.unmount());
+  }
+  container?.remove();
+  container = document.createElement('div');
   document.body.append(container);
-  const root = createRoot(container);
-  mounted = {container, root};
-  const render = (next: ProfessionalContactsProps) => act(async () => {
-    root.render(<ProfessionalContacts {...next}/>);
-  });
-  await render(props);
-  await flush();
-  return {ui: within(container), container, render};
+  const nextRoot = createRoot(container);
+  root = nextRoot;
+  await act(async () => { nextRoot.render(<ProfessionalContacts {...props}/>); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  return within(container);
 }
 
 async function flush() {
@@ -113,9 +118,95 @@ async function flush() {
 }
 
 describe('ProfessionalContacts', () => {
+  it('surfaces a same-tab pending note when returning to its profile without replaying it', async () => {
+    const client = memoryClient([contact('profile-A')]);
+    vi.mocked(client.pendingAction).mockReturnValue({operation: 'note', scope_id: 'contact-1'});
+    const ui = await mount({profileId: 'profile-A', client});
+    expect(ui.getByRole('alert').textContent).toContain('retry will reconcile the same action ID');
+    expect(client.addInteraction).not.toHaveBeenCalled();
+    expect(ui.getByRole('button', {name: 'Confirm a separate new action'})).toBeTruthy();
+  });
+
+  it('keeps an acknowledged create uncertain when the durable profile readback fails', async () => {
+    const client = memoryClient();
+    vi.mocked(client.list).mockResolvedValueOnce({profile_id: 'profile-A', contacts: []})
+      .mockRejectedValueOnce(new Error('durable list unavailable'));
+    vi.mocked(client.hasPendingCreateAction).mockReturnValue(true);
+    const ui = await mount({profileId: 'profile-A', client});
+    fireEvent.change(ui.getByLabelText('Name'), {target: {value: 'Taylor Sample'}});
+    fireEvent.click(ui.getByRole('button', {name: 'Save contact'}));
+    await flush();
+    expect(client.create).toHaveBeenCalledOnce();
+    expect(client.confirmCreateReadback).not.toHaveBeenCalled();
+    expect(ui.getByRole('alert').textContent).toContain('durable list unavailable');
+    expect(ui.getByRole('button', {name: 'Confirm a separate new action'})).toBeTruthy();
+  });
+
+  it('requires explicit confirmation before starting a fresh action after an uncertain receipt', async () => {
+    const client = memoryClient();
+    vi.mocked(client.create).mockRejectedValueOnce(new ProfessionalContactOutcomeUncertainError(
+      'create', '', 'The earlier contact action is still unconfirmed.'));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const ui = await mount({profileId: 'profile-A', client});
+    fireEvent.change(ui.getByLabelText('Name'), {target: {value: 'Taylor Sample'}});
+    fireEvent.click(ui.getByRole('button', {name: 'Save contact'}));
+    await flush();
+    fireEvent.click(ui.getByRole('button', {name: 'Confirm a separate new action'}));
+    await flush();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(client.confirmNewCreateAction).not.toHaveBeenCalled();
+    expect(ui.getByRole('status').textContent).toBe(
+      'No additional save request was sent. The earlier action remains unconfirmed.');
+    expect(client.create).toHaveBeenCalledTimes(1);
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(ui.getByRole('button', {name: 'Confirm a separate new action'}));
+    expect(client.confirmNewCreateAction).toHaveBeenCalledWith('profile-A');
+    fireEvent.click(ui.getByRole('button', {name: 'Save contact'}));
+    await flush();
+    expect(client.create).toHaveBeenCalledTimes(2);
+    expect(ui.getByRole('status').textContent).toContain('saved and read back');
+  });
+
+  it('does not confirm a NOTE receipt when exact submitted content is absent from durable readback', async () => {
+    const initial = contact('profile-A');
+    const client = memoryClient([initial]);
+    vi.mocked(client.list).mockResolvedValue({profile_id: 'profile-A', contacts: [initial]});
+    vi.mocked(client.hasPendingNoteAction).mockReturnValue(true);
+    const ui = await mount({profileId: 'profile-A', client});
+    fireEvent.change(ui.getByLabelText('Note or interaction summary'), {target: {value: 'Private fixture note'}});
+    fireEvent.click(ui.getByRole('button', {name: 'Add to history'}));
+    await flush();
+    expect(client.addInteraction).toHaveBeenCalledOnce();
+    expect(client.confirmNoteReadback).not.toHaveBeenCalled();
+    expect(ui.getByRole('alert').textContent).toContain('exact interaction was not confirmed');
+    expect(ui.getByRole('button', {name: 'Confirm a separate new action'})).toBeTruthy();
+  });
+
+  it('confirms duplicate identical notes only by the opaque interaction ID from the receipt', async () => {
+    const initial = contact('profile-A');
+    const occurredAt = new Date('2026-12-14T12:00').toISOString();
+    const persisted = contact('profile-A', {interactions: [
+      {id: 'older-identical-note', kind: 'NOTE', occurred_at: occurredAt, text: 'Repeated fixture note'},
+      {id: 'receipt-bound-note', kind: 'NOTE', occurred_at: occurredAt, text: 'Repeated fixture note'},
+    ]});
+    const client = memoryClient([initial]);
+    vi.mocked(client.list).mockResolvedValueOnce({profile_id: 'profile-A', contacts: [initial]})
+      .mockResolvedValueOnce({profile_id: 'profile-A', contacts: [persisted]});
+    vi.mocked(client.addInteraction).mockResolvedValue(persisted);
+    vi.mocked(client.pendingNoteInteractionId).mockResolvedValue('receipt-bound-note');
+    const ui = await mount({profileId: 'profile-A', client});
+    fireEvent.change(ui.getByLabelText('Note or interaction summary'), {target: {value: 'Repeated fixture note'}});
+    fireEvent.change(ui.getByLabelText('When'), {target: {value: '2026-12-14T12:00'}});
+    fireEvent.click(ui.getByRole('button', {name: 'Add to history'}));
+    await flush();
+    expect(client.confirmNoteReadback).toHaveBeenCalledWith('profile-A', 'contact-1', 'receipt-bound-note');
+    expect(ui.getByRole('status').textContent).toContain('Interaction saved and read back');
+  });
+
   it('creates and edits user-entered contacts only after profile-scoped readback', async () => {
     const client = memoryClient();
-    const {ui, container} = await mount({profileId: 'profile-A', client});
+    const ui = await mount({profileId: 'profile-A', client});
     expect(ui.getByRole('heading', {name: 'Professional contacts'})).toBeTruthy();
     fireEvent.change(ui.getByLabelText('Name'), {target: {value: 'Taylor Sample'}});
     fireEvent.change(ui.getByLabelText('Identity source'), {target: {value: 'CITED_SOURCE'}});
@@ -132,15 +223,15 @@ describe('ProfessionalContacts', () => {
     await flush();
     expect(client.update).toHaveBeenCalledWith('profile-A', 'created-1', 1, expect.objectContaining({name: 'Taylor Updated'}));
     expect(ui.getByRole('article', {name: 'Contact Taylor Updated'})).toBeTruthy();
-    expect(container.textContent).toContain('revision 2');
-    expect(container.textContent).toContain('does not draft or send outreach');
+    expect(container!.textContent).toContain('revision 2');
+    expect(container!.textContent).toContain('does not draft or send outreach');
   });
 
   it('saves links, linked history, and explicit duplicate decisions without merging records', async () => {
     const initial = contact('profile-A', {duplicate_review: 'POSSIBLE_DUPLICATE',
       duplicate_candidates: [{id: 'contact-2', name: 'Morgan E.'}]});
     const client = memoryClient([initial]);
-    const {ui, container} = await mount({profileId: 'profile-A', client});
+    const ui = await mount({profileId: 'profile-A', client});
     // Enter a synthetic linked record ID without contacting a provider.
     fireEvent.change(ui.getByLabelText('Linked record ID'), {target: {value: 'company-A'}});
     fireEvent.change(ui.getByLabelText('Link label'), {target: {value: 'Employer'}});
@@ -149,11 +240,11 @@ describe('ProfessionalContacts', () => {
     expect(client.addLink).toHaveBeenCalledWith('profile-A', 'contact-1', {
       type: 'company', entity_id: 'company-A', label: 'Employer',
     });
-    expect(container.textContent).toContain('company: Employer');
+    expect(container!.textContent).toContain('company: Employer');
     fireEvent.click(ui.getByRole('button', {name: 'Remove link'}));
     await flush();
     expect(client.removeLink).toHaveBeenCalledWith('profile-A', 'contact-1', 'link-1');
-    expect(container.textContent).not.toContain('company: Employer');
+    expect(container!.textContent).not.toContain('company: Employer');
 
     fireEvent.change(ui.getByLabelText('Note or interaction summary'), {target: {value: 'Met at a synthetic event.'}});
     fireEvent.click(ui.getByRole('button', {name: 'Add to history'}));
@@ -161,7 +252,8 @@ describe('ProfessionalContacts', () => {
     expect(client.addInteraction).toHaveBeenCalledWith('profile-A', 'contact-1', expect.objectContaining({
       kind: 'NOTE', text: 'Met at a synthetic event.',
     }));
-    expect(container.textContent).toContain('Met at a synthetic event.');
+    expect(client.confirmNoteReadback).toHaveBeenCalledWith('profile-A', 'contact-1', 'interaction-1');
+    expect(container!.textContent).toContain('Met at a synthetic event.');
 
     fireEvent.click(ui.getByRole('button', {name: 'Mark as same person'}));
     await flush();
@@ -172,7 +264,7 @@ describe('ProfessionalContacts', () => {
   it('does not claim a save or deletion when durable readback contradicts the write', async () => {
     const client = memoryClient();
     vi.mocked(client.list).mockResolvedValue({profile_id: 'profile-A', contacts: []});
-    const {ui} = await mount({profileId: 'profile-A', client});
+    const ui = await mount({profileId: 'profile-A', client});
     fireEvent.change(ui.getByLabelText('Name'), {target: {value: 'Unconfirmed Person'}});
     fireEvent.click(ui.getByRole('button', {name: 'Save contact'}));
     await flush();
@@ -183,14 +275,14 @@ describe('ProfessionalContacts', () => {
     const deletionClient = memoryClient([row]);
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.mocked(deletionClient.remove).mockRejectedValue(new Error('local write failed'));
-    const {ui: deletionUi} = await mount({profileId: 'profile-A', client: deletionClient});
+    const deletionUi = await mount({profileId: 'profile-A', client: deletionClient});
     fireEvent.click(deletionUi.getByRole('button', {name: 'Delete contact and history'}));
     await flush();
     expect(deletionUi.getByRole('alert').textContent).toContain('local write failed');
     expect(deletionUi.getByRole('article', {name: 'Contact Morgan Example'})).toBeTruthy();
 
     const successfulDeletion = memoryClient([row]);
-    const {ui: deleteUi} = await mount({profileId: 'profile-A', client: successfulDeletion});
+    const deleteUi = await mount({profileId: 'profile-A', client: successfulDeletion});
     fireEvent.click(deleteUi.getByRole('button', {name: 'Delete contact and history'}));
     await flush();
     expect(successfulDeletion.remove).toHaveBeenCalledWith('profile-A', 'contact-1');
@@ -203,7 +295,7 @@ describe('ProfessionalContacts', () => {
     vi.mocked(client.export).mockResolvedValue({version: 1, profile_id: 'profile-B',
       exported_at: '2026-12-14T00:00:00Z', contacts: [contact('profile-B')]});
     const onExport = vi.fn();
-    const {ui, container, render} = await mount({profileId: 'profile-A', client, onExport});
+    const ui = await mount({profileId: 'profile-A', client, onExport});
     expect(ui.getByRole('article', {name: 'Contact Morgan Example'})).toBeTruthy();
     fireEvent.click(ui.getByRole('button', {name: 'Export contacts and history'}));
     await flush();
@@ -222,14 +314,16 @@ describe('ProfessionalContacts', () => {
       fireEvent.click(ui.getByRole('button', {name: 'Export contacts and history'}));
     });
     expect(client.export).toHaveBeenCalledTimes(3);
-    await render({profileId: 'profile-B', client, onExport});
+    await act(async () => {
+      root!.render(<ProfessionalContacts profileId="profile-B" client={client} onExport={onExport}/>);
+    });
     await act(async () => {
       resolveExport({version: 1, profile_id: 'profile-A',
         exported_at: '2026-12-14T00:00:00Z', contacts: [contact('profile-A')]});
     });
     await flush();
     expect(onExport).toHaveBeenCalledTimes(1);
-    expect(container.textContent).not.toContain('Morgan Example');
+    expect(container!.textContent).not.toContain('Morgan Example');
     expect(client.list).toHaveBeenCalledWith('profile-B');
   });
 });
