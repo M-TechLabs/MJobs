@@ -66,13 +66,13 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
             return "MANUAL_AUTH_WINDOW_CLOSED"
 
         with patch("apps.api.manual_auth.open_mock_authentication", side_effect=window):
-            self.assertEqual(self.client.post(self.url).status_code, 409)
+            self.assertEqual(self.client.post(self.url, json=self.bound_manual_auth_body()).status_code, 409)
 
     def test_unavailable_api_process_identity_never_admits_or_launches(self):
         with patch("services.applications.browser_process.capture_owner_identity",
                    side_effect=ValueError("OWNER_IDENTITY_UNAVAILABLE")), \
                 patch("apps.api.manual_auth.open_mock_authentication") as launch:
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(self.store.count(m.operations.name), 0)
         launch.assert_not_called()
@@ -205,7 +205,7 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
                 self.assertTrue(row["cancel_requested"])
                 self.assertEqual(row["recovery_metadata"]["manual_auth_owner"], owner)
                 with patch("apps.api.manual_auth.open_mock_authentication") as launch:
-                    self.assertEqual(self.client.post(self.url).status_code, 409)
+                    self.assertEqual(self.client.post(self.url, json=self.bound_manual_auth_body()).status_code, 409)
                     launch.assert_not_called()
         self.assertEqual(self.store.application(self.application_id), before_application)
         self.assertEqual(self.store.count("application_attempts"), attempts)
@@ -215,7 +215,7 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
     def test_api_reports_failed_owner_release_without_claiming_success(self):
         with patch("apps.api.manual_auth.open_mock_authentication", return_value="MANUAL_AUTH_WINDOW_CLOSED"), \
                 patch("apps.api.manual_auth.finish_inline", return_value=False):
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(response.status_code, 503, response.text)
         self.assertIn("recovery", response.json()["detail"])
 
@@ -266,7 +266,7 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
                 peer.engine.dispose()
             return "MANUAL_AUTH_WINDOW_CLOSED"
         with patch("apps.api.manual_auth.open_mock_authentication", side_effect=window):
-            self.assertEqual(self.client.post(self.url).status_code, 200)
+            self.assertEqual(self.client.post(self.url, json=self.bound_manual_auth_body()).status_code, 200)
         with self.store.engine.connect() as connection:
             row = connection.execute(select(m.operations).where(
                 m.operations.c.kind == "MANUAL_AUTH")).mappings().one()
@@ -280,7 +280,7 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
         recover_expired(self.store)
         self.assertFalse(finish_inline(self.store, identifier, "COMPLETED", browser_closed=True))
         with patch("apps.api.manual_auth.open_mock_authentication") as launch:
-            self.assertEqual(self.client.post(self.url).status_code, 409)
+            self.assertEqual(self.client.post(self.url, json=self.bound_manual_auth_body()).status_code, 409)
             launch.assert_not_called()
 
     def test_two_api_instances_reject_duplicate_before_launch_and_allow_explicit_retry(self):
@@ -299,17 +299,17 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
             with patch.dict(os.environ, {"MJOBS_APPLICATION_AUTOMATION_CONCURRENCY": "2"}), \
                     patch("apps.api.manual_auth.open_mock_authentication", side_effect=window) as launch:
                 with ThreadPoolExecutor(max_workers=1) as pool:
-                    first = pool.submit(self.client.post, self.url)
+                    first = pool.submit(self.client.post, self.url, json=self.bound_manual_auth_body())
                     try:
                         self.assertTrue(entered.wait(10))
-                        busy = client.post(self.url)
+                        busy = client.post(self.url, json=self.bound_manual_auth_body())
                         self.assertEqual(busy.status_code, 409, busy.text)
                         self.assertIn("retry", busy.json()["detail"].lower())
                         self.assertEqual(launch.call_count, 1)
                     finally:
                         release.set()
                     self.assertEqual(first.result(timeout=10).status_code, 200)
-                self.assertEqual(client.post(self.url).status_code, 200)
+                self.assertEqual(client.post(self.url, json=self.bound_manual_auth_body()).status_code, 200)
                 self.assertEqual(launch.call_count, 2)
             self.assertEqual(self.store.application(self.application_id)["state"], "AUTH_REQUIRED")
             self.assertEqual(self.store.count("application_attempts"), 1)
@@ -322,7 +322,7 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
         with patch.dict(os.environ, {"MJOBS_APPLICATION_AUTOMATION_CONCURRENCY": "1"}):
             self.assertIsNotNone(claim(self.store, worker))
             with patch("apps.api.manual_auth.open_mock_authentication") as launch:
-                busy = self.client.post(self.url)
+                busy = self.client.post(self.url, json=self.bound_manual_auth_body())
             self.assertEqual(busy.status_code, 409, busy.text)
             launch.assert_not_called()
             with self.store.engine.begin() as connection:
@@ -336,7 +336,7 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
 
     def test_window_failure_releases_slot_and_crash_recovery_retains_uncertain_capacity(self):
         with patch("apps.api.manual_auth.open_mock_authentication", return_value="OPEN_UNAVAILABLE"):
-            self.assertEqual(self.client.post(self.url).status_code, 503)
+            self.assertEqual(self.client.post(self.url, json=self.bound_manual_auth_body()).status_code, 503)
         with self.store.engine.connect() as connection:
             operation = connection.execute(select(m.operations).where(m.operations.c.kind == "MANUAL_AUTH")).mappings().one()
         self.assertEqual(operation["state"], "FAILED")
@@ -349,22 +349,22 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
         self.assertEqual(recovered["state"], "BLOCKED")
         self.assertEqual(recovered["error"], "BROWSER_RELEASE_UNCONFIRMED")
         with patch("apps.api.manual_auth.open_mock_authentication") as launch:
-            self.assertEqual(self.client.post(self.url).status_code, 409)
+            self.assertEqual(self.client.post(self.url, json=self.bound_manual_auth_body()).status_code, 409)
             launch.assert_not_called()
         # Only the original owning call, after confirmed closure, can release.
         self.assertTrue(finish_inline(self.store, manual, "CANCELLED", "CANCEL_REQUESTED", browser_closed=True,
                                      owner_token="a" * 64))
         with patch("apps.api.manual_auth.open_mock_authentication", return_value="MANUAL_AUTH_WINDOW_CLOSED"):
-            self.assertEqual(self.client.post(self.url).status_code, 200)
+            self.assertEqual(self.client.post(self.url, json=self.bound_manual_auth_body()).status_code, 200)
         self.assertEqual(self.store.application(self.application_id)["state"], "AUTH_REQUIRED")
         self.assertEqual(self.store.count("application_attempts"), 1)
 
     def test_uncertain_close_retains_capacity_and_prevents_retry(self):
         with patch("apps.api.manual_auth.open_mock_authentication", return_value="CLOSE_UNCONFIRMED"):
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(response.status_code, 503, response.text)
         with patch("apps.api.manual_auth.open_mock_authentication") as launch:
-            self.assertEqual(self.client.post(self.url).status_code, 409)
+            self.assertEqual(self.client.post(self.url, json=self.bound_manual_auth_body()).status_code, 409)
             launch.assert_not_called()
         self.assertEqual(self.store.application(self.application_id)["state"], "AUTH_REQUIRED")
 
@@ -382,7 +382,7 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
             context.pages = [page]
             page.is_closed.return_value = True
             context.close.side_effect = RuntimeError("synthetic browser cleanup failure")
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(response.status_code, 503, response.text)
         self.assertNotIn("synthetic", response.text)
         with self.store.engine.connect() as connection:
@@ -407,7 +407,7 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
             page.wait_for_timeout.side_effect = Error("synthetic private transport diagnostic")
             context.close.side_effect = lambda: events.append("cleanup")
             manager.__exit__.side_effect = lambda *args: events.append("driver_exit")
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(response.json()["detail"], "Manual sign-in window is unavailable on this runtime")
         self.assertEqual(events, ["cleanup", "driver_exit"])
@@ -441,7 +441,7 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
 
             context.close.side_effect = fail_cleanup
             manager.__exit__.side_effect = lambda *args: events.append("driver_exit")
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(events, ["cleanup", "driver_exit"])
         with self.store.engine.connect() as connection:
@@ -449,7 +449,7 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
                 m.operations.c.kind == "MANUAL_AUTH")).mappings().one()
         self.assertEqual((row["state"], row["error"]), ("BLOCKED", "BROWSER_RELEASE_UNCONFIRMED"))
         with patch("apps.api.manual_auth.open_mock_authentication") as launch:
-            self.assertEqual(self.client.post(self.url).status_code, 409)
+            self.assertEqual(self.client.post(self.url, json=self.bound_manual_auth_body()).status_code, 409)
             launch.assert_not_called()
 
     @legacy_browser_adapter
@@ -477,7 +477,7 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
             page.wait_for_timeout.side_effect = cancel_during_wait
             context.close.side_effect = lambda: events.append("cleanup")
             manager.__exit__.side_effect = lambda *args: events.append("driver_exit")
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(events, ["cleanup", "driver_exit"])
         with self.store.engine.connect() as connection:
@@ -498,10 +498,10 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
             client.return_value.allowed.return_value = True
             launch = playwright.return_value.__enter__.return_value.chromium.launch_persistent_context
             launch.side_effect = RuntimeError("synthetic partial launch with private profile path")
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
             self.assertEqual(response.status_code, 503, response.text)
             self.assertNotIn("synthetic", response.text)
-            self.assertEqual(self.client.post(self.url).status_code, 409)
+            self.assertEqual(self.client.post(self.url, json=self.bound_manual_auth_body()).status_code, 409)
             launch.assert_called_once()
         with self.store.engine.connect() as connection:
             row = connection.execute(select(m.operations).where(m.operations.c.kind == "MANUAL_AUTH")).mappings().one()
@@ -518,13 +518,13 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
                 patch("playwright.sync_api.sync_playwright") as playwright:
             client.return_value.allowed.return_value = True
             playwright.return_value.__enter__.side_effect = RuntimeError("synthetic unavailable runtime")
-            self.assertEqual(self.client.post(self.url).status_code, 503)
+            self.assertEqual(self.client.post(self.url, json=self.bound_manual_auth_body()).status_code, 503)
             playwright.return_value.__enter__.return_value.chromium.launch_persistent_context.assert_not_called()
         with self.store.engine.connect() as connection:
             row = connection.execute(select(m.operations).where(m.operations.c.kind == "MANUAL_AUTH")).mappings().one()
         self.assertEqual(row["state"], "FAILED")
         with patch("apps.api.manual_auth.open_mock_authentication", return_value="MANUAL_AUTH_WINDOW_CLOSED"):
-            self.assertEqual(self.client.post(self.url).status_code, 200)
+            self.assertEqual(self.client.post(self.url, json=self.bound_manual_auth_body()).status_code, 200)
         self.assertEqual(self.store.application(self.application_id)["state"], "AUTH_REQUIRED")
         self.assertEqual(self.store.count("application_attempts"), 1)
 
@@ -532,15 +532,15 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
         identifier = admit_inline(self.store, "MANUAL_AUTH", self.application_id)
         self.assertTrue(finish_inline(self.store, identifier, "FAILED"))
         with patch("apps.api.manual_auth.open_mock_authentication") as launch:
-            self.assertEqual(self.client.post(self.url).status_code, 409)
+            self.assertEqual(self.client.post(self.url, json=self.bound_manual_auth_body()).status_code, 409)
             launch.assert_not_called()
 
     def test_unknown_window_status_retains_capacity(self):
         with patch("apps.api.manual_auth.open_mock_authentication", return_value=None):
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(response.status_code, 503, response.text)
         with patch("apps.api.manual_auth.open_mock_authentication") as launch:
-            self.assertEqual(self.client.post(self.url).status_code, 409)
+            self.assertEqual(self.client.post(self.url, json=self.bound_manual_auth_body()).status_code, 409)
             launch.assert_not_called()
 
     def test_cancel_closes_controlled_window_before_releasing_admission(self):
@@ -555,7 +555,7 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
                 # The real helper closes its context before returning this.
                 return "OPEN_UNAVAILABLE"
         with patch("apps.api.manual_auth.open_mock_authentication", side_effect=window):
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(response.status_code, 409, response.text)
         with self.store.engine.connect() as connection:
             row = connection.execute(select(m.operations).where(m.operations.c.kind == "MANUAL_AUTH")).mappings().one()
@@ -566,7 +566,7 @@ class ManualAuthConcurrencyTests(ManualAuthSessionApiTests):
     def test_deadline_releases_admission_without_retry(self):
         with patch("apps.api.manual_auth.monotonic", side_effect=[0, 0, 601]), \
                 patch("apps.api.manual_auth.open_mock_authentication", return_value="MANUAL_AUTH_WINDOW_CLOSED"):
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(response.status_code, 409, response.text)
         self.assertIn("timed out", response.json()["detail"])
         with self.store.engine.connect() as connection:

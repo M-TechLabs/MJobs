@@ -221,13 +221,28 @@ class MockAtsEnvironmentPublicFlowTests(unittest.TestCase):
             self.assertEqual(returned.status_code, 200, returned.text)
             self.assertEqual(returned.json()["current_page_id"], "identity")
 
+            # Non-current answers are fenced before persistence (c7554cb4a, #133 / MJ-REQ-132).
+            cross_page = client.post(path, json={
+                "request_id": "advance-with-non-current-answers",
+                "action": "NEXT",
+                "expected_version": 3,
+                "page_id": "identity",
+                "next_page_id": "experience",
+                "progress": progress,
+            })
+            self.assertEqual(cross_page.status_code, 422, cross_page.text)
+            self.assertEqual(cross_page.json()["detail"]["code"], "INVALID_PROGRESS")
+            unchanged = client.get(path)
+            self.assertEqual(unchanged.json()["version"], 3)
+            self.assertEqual(unchanged.json()["current_page_id"], "identity")
+
             advanced_again = client.post(path, json={
                 "request_id": "advance-to-experience-again",
                 "action": "NEXT",
                 "expected_version": 3,
                 "page_id": "identity",
                 "next_page_id": "experience",
-                "progress": progress,
+                "progress": {"identity": progress["identity"]},
             })
             self.assertEqual(advanced_again.status_code, 200, advanced_again.text)
             self.assertEqual(advanced_again.json()["current_page_id"], "experience")
