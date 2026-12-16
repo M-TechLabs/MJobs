@@ -148,6 +148,112 @@ class MockDynamicReviewTests(unittest.TestCase):
         self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(),
                          {"review": 0, "submit": 0})
 
+    def test_same_shape_post_consent_matches_current_and_stale_or_malformed_refuses(self):
+        observed, preflight = self.observe_manual_shape()
+        controls = [{
+            "question_id": "region", "id": "region", "name": "region",
+            "tag": "select", "input_type": "select-one", "required": False,
+            "repeatable": False, "optional": True, "optional_section_id": "details",
+            "visible": True, "conditional": True,
+        }]
+        candidate = observed["shape_choice"]
+        self.assertIsNotNone(candidate)
+        self.assertFalse(mock_dynamic_review.shape_choice_matches_current(
+            self.store, self.application_id, preflight, controls))
+        request = {"request_id": "shape-choice-same-1", "fingerprint": candidate["fingerprint"],
+                   "choice": {"version": 1, "optional_sections": ["details"],
+                              "repeatable_groups": []}, "acknowledged": True}
+        accepted = self.client.post(self.path + "/shape-choice", json=request)
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertTrue(mock_dynamic_review.shape_choice_matches_current(
+            self.store, self.application_id, preflight, controls))
+        current = self.client.get(self.path).json()
+        self.assertEqual(current["shape_choice"], candidate)
+        self.assertEqual(current["latest_shape_review"]["fingerprint"], candidate["fingerprint"])
+        self.assertFalse(current["submission_enabled"])
+        self.assertEqual(self.shape_review_count(), 1)
+        self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(),
+                         {"review": 0, "submit": 0})
+        bad_controls = [None, [], [None], controls + [controls[0]],
+                        [{**controls[0], "visible": False}],
+                        [{**controls[0], "optional": False}],
+                        [{**controls[0], "question_id": "unknown"}]]
+        for bad in bad_controls:
+            with self.subTest(controls=bad):
+                self.assertFalse(mock_dynamic_review.shape_choice_matches_current(
+                    self.store, self.application_id, preflight, bad))
+        self.assertFalse(mock_dynamic_review.shape_choice_matches_current(
+            self.store, self.application_id, None, controls))
+        self.assertFalse(mock_dynamic_review.shape_choice_matches_current(
+            self.store, self.application_id,
+            {**preflight, "metadata_fingerprint": "a" * 64}, controls))
+        self.assertEqual(self.shape_review_count(), 1)
+        with self.store.engine.begin() as connection:
+            route = connection.execute(select(m.routes).where(
+                m.routes.c.id == self.store.application(self.application_id)["route_id"])).mappings().one()
+            connection.execute(update(m.routes).where(m.routes.c.id == route["id"]).values(
+                url=route["url"] + "&changed=1"))
+        self.assertFalse(mock_dynamic_review.shape_choice_matches_current(
+            self.store, self.application_id, preflight, controls))
+        stale = self.client.get(self.path).json()
+        self.assertIsNone(stale["shape_choice"])
+        self.assertIsNone(stale["latest_shape_review"])
+        self.assertFalse(stale["submission_enabled"])
+        self.assertEqual(self.shape_review_count(), 1)
+        self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(),
+                         {"review": 0, "submit": 0})
+
+    def test_malformed_shape_receipt_state_fails_closed_without_submission(self):
+        observed, preflight = self.observe_manual_shape()
+        controls = [{
+            "question_id": "region", "id": "region", "name": "region",
+            "tag": "select", "input_type": "select-one", "required": False,
+            "repeatable": False, "optional": True, "optional_section_id": "details",
+            "visible": True, "conditional": True,
+        }]
+        candidate = observed["shape_choice"]
+        request = {"request_id": "shape-choice-malformed-1", "fingerprint": candidate["fingerprint"],
+                   "choice": {"version": 1, "optional_sections": ["details"],
+                              "repeatable_groups": []}, "acknowledged": True}
+        self.assertEqual(self.client.post(self.path + "/shape-choice", json=request).status_code, 200)
+        self.assertTrue(mock_dynamic_review.shape_choice_matches_current(
+            self.store, self.application_id, preflight, controls))
+        with self.store.engine.connect() as connection:
+            row = connection.execute(select(m.audit.c.id, m.audit.c.payload).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == mock_dynamic_review.SHAPE_REVIEW_ACTION,
+            ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).mappings().one()
+        original = copy.deepcopy(row["payload"])
+        mutations = {
+            "repeatable rows malformed": lambda p: p["choice"].update({"repeatable_groups": [
+                {"id": "details", "rows": None}]}),
+            "optional sections malformed": lambda p: p["choice"].update({"optional_sections": "bad"}),
+            "choice fingerprint malformed": lambda p: p["choice"].update({"fingerprint": "0" * 64}),
+            "acknowledgement revoked": lambda p: p.update({"acknowledged": False}),
+            "submission flag set": lambda p: p.update({"submission_enabled": True}),
+            "payload not mapping": None,
+        }
+        for label, mutate in mutations.items():
+            bad = "not-a-mapping" if mutate is None else copy.deepcopy(original)
+            if mutate is not None:
+                mutate(bad)
+            with self.subTest(case=label):
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.audit).where(m.audit.c.id == row["id"]).values(payload=bad))
+                self.assertFalse(mock_dynamic_review.shape_choice_matches_current(
+                    self.store, self.application_id, preflight, controls))
+                current = self.client.get(self.path).json()
+                self.assertIsNone(current["latest_shape_review"])
+                self.assertFalse(current["submission_enabled"])
+                self.assertEqual(self.shape_review_count(), 1)
+                self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(),
+                                 {"review": 0, "submit": 0})
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.audit).where(m.audit.c.id == row["id"]).values(payload=original))
+        self.assertTrue(mock_dynamic_review.shape_choice_matches_current(
+            self.store, self.application_id, preflight, controls))
+        self.assertEqual(self.shape_review_count(), 1)
+
     def test_review_survives_reopen_and_resumes_to_dry_run_without_submission(self):
         preview = self.observe()
         self.assertIsNone(preview["latest_review"])

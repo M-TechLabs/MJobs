@@ -220,6 +220,51 @@ def _shape_choice_details(profile, preflight, controls):
             "repeatable_groups": sorted(repeatable_groups, key=lambda item: item["id"])}
 
 
+def _shape_candidate(profile_id, application_id, profile_version, context,
+                     metadata_fingerprint, details):
+    """Build the exact value-free candidate shared by preview and receipt matching."""
+    if (not isinstance(details, dict)
+            or set(details) != {"version", "optional_sections", "repeatable_groups"}
+            or type(details.get("version")) is not int
+            or details["version"] != SHAPE_REVIEW_VERSION
+            or not isinstance(details.get("optional_sections"), list)
+            or not isinstance(details.get("repeatable_groups"), list)):
+        return None
+    return {"version": SHAPE_REVIEW_VERSION,
+            "fingerprint": _shape_fingerprint(profile_id, application_id, profile_version,
+                                               context, metadata_fingerprint, details),
+            "optional_sections": details["optional_sections"],
+            "repeatable_groups": details["repeatable_groups"]}
+
+
+def _valid_shape_candidate(candidate):
+    if (not isinstance(candidate, dict)
+            or set(candidate) != {"version", "fingerprint", "optional_sections", "repeatable_groups"}
+            or type(candidate.get("version")) is not int
+            or candidate["version"] != SHAPE_REVIEW_VERSION
+            or not isinstance(candidate.get("fingerprint"), str)
+            or not _FINGERPRINT.fullmatch(candidate["fingerprint"])
+            or not isinstance(candidate.get("optional_sections"), list)
+            or not isinstance(candidate.get("repeatable_groups"), list)):
+        return False
+    for section in candidate["optional_sections"]:
+        if (not isinstance(section, dict) or not isinstance(section.get("id"), str)
+                or not _ID.fullmatch(section["id"])):
+            return False
+    for group in candidate["repeatable_groups"]:
+        rows = group.get("rows") if isinstance(group, dict) else None
+        if (not isinstance(group, dict) or not isinstance(group.get("id"), str)
+                or not _ID.fullmatch(group["id"])
+                or not isinstance(rows, list)
+                or any(not isinstance(row, dict) or not isinstance(row.get("id"), str)
+                       or not _ID.fullmatch(row["id"]) for row in rows)
+                or type(group.get("minimum_rows")) is not int
+                or type(group.get("maximum_rows")) is not int
+                or type(group.get("required")) is not bool):
+            return False
+    return True
+
+
 def _shape_control_projection(controls):
     """Retain only bounded form structure needed to rederive a shape choice."""
     if not isinstance(controls, list) or len(controls) > 20:
@@ -485,10 +530,8 @@ def preview(store, profile_id, application_id):
         details = _shape_choice_details(profile, _shape_authority(current_preflight),
                                          observation.get("shape_controls"))
         if details is not None:
-            shape_fingerprint = _shape_fingerprint(profile_id, application_id, profile["version"],
-                context, current_metadata_fingerprint, details)
-            shape_choice = {"version": SHAPE_REVIEW_VERSION, "fingerprint": shape_fingerprint,
-                            **{key: details[key] for key in ("optional_sections", "repeatable_groups")}}
+            shape_choice = _shape_candidate(profile_id, application_id, profile["version"],
+                                             context, current_metadata_fingerprint, details)
     fingerprint = _digest({"purpose": "MOCK_DYNAMIC_DRY_RUN_V1", "observation": observation,
                            "current_inputs": context, "current_profile_version": profile["version"],
                            "blockers": blockers})
@@ -562,43 +605,63 @@ def _typed_shape_choice(selection, candidate):
 
 
 def _latest_shape_review(store, profile_id, application_id, candidate):
-    if not isinstance(candidate, dict):
+    if not _valid_shape_candidate(candidate):
         return None
     with store.engine.connect() as connection:
         rows = list(connection.execute(select(m.audit.c.payload, m.audit.c.timestamp).where(
             m.audit.c.entity_id == application_id,
             m.audit.c.action == SHAPE_REVIEW_ACTION,
         ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc())).mappings())
+    expected_keys = {"version", "profile_id", "application_id", "request_id",
+                     "shape_fingerprint", "choice", "acknowledged", "submission_enabled"}
     for row in rows:
         payload = row["payload"]
-        choice = payload.get("choice") if isinstance(payload, dict) else None
-        if (not isinstance(choice, dict) or choice.get("fingerprint") != candidate.get("fingerprint")
-                or not isinstance(choice.get("optional_sections"), list)
-                or not isinstance(choice.get("repeatable_groups"), list)):
+        if not isinstance(payload, dict) or set(payload) != expected_keys:
+            return None
+        if (type(payload.get("version")) is not int or payload["version"] != SHAPE_REVIEW_VERSION
+                or payload.get("profile_id") != profile_id
+                or payload.get("application_id") != application_id
+                or payload.get("acknowledged") is not True
+                or payload.get("submission_enabled") is not False
+                or not isinstance(payload.get("request_id"), str)
+                or not _REQUEST_ID.fullmatch(payload["request_id"])
+                or not isinstance(payload.get("shape_fingerprint"), str)
+                or not _FINGERPRINT.fullmatch(payload["shape_fingerprint"])):
+            return None
+        choice = payload.get("choice")
+        if (not isinstance(choice, dict)
+                or set(choice) != {"version", "fingerprint", "optional_sections", "repeatable_groups"}
+                or type(choice.get("version")) is not int or choice["version"] != SHAPE_REVIEW_VERSION
+                or not isinstance(choice.get("fingerprint"), str)
+                or not _FINGERPRINT.fullmatch(choice["fingerprint"])
+                or payload["shape_fingerprint"] != choice["fingerprint"]):
+            return None
+        sections, groups = choice.get("optional_sections"), choice.get("repeatable_groups")
+        if not isinstance(sections, list) or not isinstance(groups, list):
+            return None
+        if any(not isinstance(section, dict) or not isinstance(section.get("id"), str)
+               for section in sections):
+            return None
+        if any(not isinstance(group, dict) or not isinstance(group.get("id"), str)
+               or not isinstance(group.get("rows"), list)
+               or any(not isinstance(item, dict) or not isinstance(item.get("id"), str)
+                      for item in group["rows"]) for group in groups):
+            return None
+        if choice["fingerprint"] != candidate["fingerprint"]:
             continue
         requested = {"version": SHAPE_REVIEW_VERSION,
-            "optional_sections": [section.get("id") for section in choice["optional_sections"]
-                                  if isinstance(section, dict)],
+            "optional_sections": [section["id"] for section in sections],
             "repeatable_groups": [
-                {"id": group.get("id"), "row_ids": [item.get("id") for item in group.get("rows", [])
-                                                     if isinstance(item, dict)]}
-                for group in choice["repeatable_groups"] if isinstance(group, dict)
+                {"id": group["id"], "row_ids": [item["id"] for item in group["rows"]]}
+                for group in groups
             ]}
         normalized = _normalize_shape_choice(requested, candidate)
         typed = _typed_shape_choice(normalized, candidate) if normalized is not None else None
-        if (isinstance(payload, dict) and payload.get("version") == SHAPE_REVIEW_VERSION
-                and set(payload) == {"version", "profile_id", "application_id", "request_id",
-                                     "shape_fingerprint", "choice", "acknowledged", "submission_enabled"}
-                and payload.get("profile_id") == profile_id
-                and payload.get("application_id") == application_id
-                and payload.get("acknowledged") is True
-                and payload.get("submission_enabled") is False
-                and isinstance(payload.get("request_id"), str) and _REQUEST_ID.fullmatch(payload["request_id"])
-                and payload.get("shape_fingerprint") == candidate.get("fingerprint")
-                and typed == choice):
+        if typed == choice:
             return {"version": SHAPE_REVIEW_VERSION, "request_id": payload["request_id"],
                     "fingerprint": payload["shape_fingerprint"], "choice": typed,
                     "acknowledged": True, "reviewed_at": row["timestamp"]}
+        return None
     return None
 
 
@@ -678,17 +741,21 @@ def shape_choice_matches_current(store, application_id, preflight, controls):
     profile_id = application["profile_id"]
     application, context, profile = _context(store, profile_id, application_id)
     current_preflight = latest_preflight(store, application_id)
+    metadata_fingerprint = (current_preflight.get("metadata_fingerprint")
+                            if isinstance(current_preflight, dict) else None)
     if (not isinstance(preflight, dict) or not isinstance(current_preflight, dict)
             or current_preflight.get("is_current") is not True
-            or current_preflight.get("metadata_fingerprint") != preflight.get("metadata_fingerprint")
-            or current_preflight.get("metadata_fingerprint") is None):
+            or not isinstance(metadata_fingerprint, str)
+            or not _FINGERPRINT.fullmatch(metadata_fingerprint)
+            or metadata_fingerprint != preflight.get("metadata_fingerprint")):
         return False
-    details = _shape_choice_details(profile, preflight, controls)
+    details = _shape_choice_details(profile, _shape_authority(current_preflight), controls)
     if details is None:
         return False
-    fingerprint = _shape_fingerprint(profile_id, application_id, profile["version"],
-        context, current_preflight["metadata_fingerprint"], details)
-    candidate = {"fingerprint": fingerprint}
+    candidate = _shape_candidate(profile_id, application_id, profile["version"],
+                                 context, metadata_fingerprint, details)
+    if candidate is None:
+        return False
     return _latest_shape_review(store, profile_id, application_id, candidate) is not None
 
 

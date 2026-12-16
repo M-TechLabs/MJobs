@@ -172,6 +172,39 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         self.assertEqual(set(_thread_error_phase_from_frames([])
                              for _ in [0]), {"OTHER"})
 
+    def test_shape_candidate_exact_fields_and_malformed_refusal(self):
+        details = {"version": 1, "optional_sections": [], "repeatable_groups": []}
+        context = {"route": "r1", "profile_version": "v1"}
+        candidate = mock_dynamic_review._shape_candidate(
+            "fixture", "app-1", "v1", context, "a" * 64, details)
+        self.assertEqual(set(candidate), {"version", "fingerprint",
+                                          "optional_sections", "repeatable_groups"})
+        self.assertEqual(candidate["version"], 1)
+        self.assertEqual(candidate["fingerprint"], mock_dynamic_review._shape_fingerprint(
+            "fixture", "app-1", "v1", context, "a" * 64, details))
+        self.assertTrue(mock_dynamic_review._valid_shape_candidate(candidate))
+        bad_details = [
+            None, {}, {**details, "version": 2}, {**details, "optional_sections": "bad"},
+            {**details, "repeatable_groups": None},
+        ]
+        for bad in bad_details:
+            with self.subTest(details=bad):
+                self.assertIsNone(mock_dynamic_review._shape_candidate(
+                    "fixture", "app-1", "v1", context, "a" * 64, bad))
+        bad_candidates = [
+            None, {}, {**candidate, "version": 2}, {**candidate, "fingerprint": "short"},
+            {**candidate, "optional_sections": [None]},
+            {**candidate, "repeatable_groups": [{"id": "experience", "rows": None,
+                                                  "minimum_rows": 1, "maximum_rows": 2,
+                                                  "required": True}]},
+            {**candidate, "repeatable_groups": [{"id": "experience", "rows": [],
+                                                  "minimum_rows": 1, "maximum_rows": 2,
+                                                  "required": "yes"}]},
+        ]
+        for bad in bad_candidates:
+            with self.subTest(candidate=bad):
+                self.assertFalse(mock_dynamic_review._valid_shape_candidate(bad))
+
     def test_shape_authority_restores_repeatable_group_projection_fail_closed(self):
         profile = copy.deepcopy(PROFILE)
         profile["answers"].extend([
