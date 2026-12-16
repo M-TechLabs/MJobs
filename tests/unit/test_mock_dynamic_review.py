@@ -16,7 +16,10 @@ from services.applications.preflight import build_preflight_result, persist_pref
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
-from services.applications.mock_dynamic_review import _fields, _shape_observations
+from services.applications.mock_dynamic_review import (
+    _fields, _normalize_shape_choice, _shape_authority, _shape_choice_details,
+    _shape_observations,
+)
 
 
 class MockDynamicFieldContractTests(unittest.TestCase):
@@ -87,6 +90,348 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                     [{**controls[0], "optional_section_id": None}]):
             with self.subTest(bad=bad):
                 self.assertIsNone(_shape_observations(bad))
+
+    def test_manual_shape_choice_is_versioned_ordered_unique_and_value_free(self):
+        profile = copy.deepcopy(PROFILE)
+        profile["answers"].extend([
+            {"id": "state", "question": "State or province", "text": "Oklahoma",
+             "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
+            {"id": "role-one", "question": "Remote role", "text": "yes",
+             "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
+            {"id": "role-two", "question": "Approved fixture answer", "text": "Controlled fictional test application.",
+             "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
+        ])
+        answers = {item["id"]: item for item in profile["answers"]}
+        optional = {**self.row, "question_id": "optional-region", "optional": True,
+                    "optional_sections": ["details"]}
+        repeat_one = {**self.row, "question_id": "experience-one", "question": answers["role-one"]["question"],
+                      "answer_ids": ["role-one"], "options": [answers["role-one"]["text"]],
+                      "optional": False, "optional_sections": [], "repeatable": True,
+                      "repeatable_group": "experience", "repeatable_min_rows": 1,
+                      "repeatable_max_rows": 2, "repeatable_group_required": True,
+                      "repeatable_group_visible": True}
+        repeat_two = {**self.row, "question_id": "experience-two", "question": answers["role-two"]["question"],
+                      "answer_ids": ["role-two"], "options": [answers["role-two"]["text"]],
+                      "optional": False, "optional_sections": [], "repeatable": True,
+                      "repeatable_group": "experience", "repeatable_min_rows": 1,
+                      "repeatable_max_rows": 2, "repeatable_group_required": True,
+                      "repeatable_group_visible": True}
+        def control(qid, **shape):
+            return {"question_id": qid, "id": qid, "name": qid, "tag": "select",
+                    "input_type": "select-one", "required": True, "repeatable": False,
+                    "optional": False, "visible": True, "conditional": True, **shape}
+        controls = [
+            control("optional-region", required=False, optional=True,
+                    optional_section_id="details"),
+            control("experience-one", repeatable=True, repeatable_group="experience",
+                    repeatable_row_id="row-one", repeatable_row_order=0),
+            control("experience-two", repeatable=True, repeatable_group="experience",
+                    repeatable_row_id="row-two", repeatable_row_order=1),
+        ]
+        details = _shape_choice_details(profile, {"mappings": [optional, repeat_one, repeat_two]}, controls)
+        self.assertEqual(details["version"], 1)
+        self.assertEqual([row["id"] for row in details["repeatable_groups"][0]["rows"]],
+                         ["row-one", "row-two"])
+        self.assertNotIn(answers["role-one"]["text"], repr(details))
+        selection = {"version": 1, "optional_sections": ["details"],
+                     "repeatable_groups": [{"id": "experience", "row_ids": ["row-one", "row-two"]}]}
+        self.assertEqual(_normalize_shape_choice(selection, details), selection)
+        self.assertIsNone(_normalize_shape_choice({**selection, "repeatable_groups": []}, details))
+        self.assertIsNone(_normalize_shape_choice({**selection,
+            "repeatable_groups": [{"id": "experience", "row_ids": ["row-two", "row-one"]}]}, details))
+        self.assertIsNone(_normalize_shape_choice({**selection,
+            "repeatable_groups": [{"id": "experience", "row_ids": ["row-one", "row-two", "row-three"]}]}, details))
+        reordered = _shape_choice_details(profile, {"mappings": [optional, repeat_one, repeat_two]}, [
+            controls[0], {**controls[1], "repeatable_row_order": 1},
+            {**controls[2], "repeatable_row_order": 0}])
+        self.assertEqual([row["id"] for row in reordered["repeatable_groups"][0]["rows"]],
+                         ["row-two", "row-one"])
+        self.assertIsNone(_shape_choice_details(profile,
+            {"mappings": [optional, repeat_one, repeat_two]},
+            [{**controls[0], "visible": False}, *controls[1:]]))
+        reused = {**repeat_two, "answer_ids": ["role-one"], "question": answers["role-one"]["question"],
+                  "options": [answers["role-one"]["text"]]}
+        self.assertIsNone(_shape_choice_details(profile,
+            {"mappings": [optional, repeat_one, reused]}, controls))
+
+    def test_thread_error_stage_and_subclass_classifiers_are_bounded_without_messages(self):
+        from tests.browser.test_mock_dynamic_review import (
+            _THREAD_ERROR_STAGE_RANGES, _thread_error_enum,
+            _thread_error_stage_from_frames,
+        )
+        from playwright._impl._errors import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError, TargetClosedError
+        for first, last, stage in _THREAD_ERROR_STAGE_RANGES:
+            with self.subTest(stage=stage, first=first, last=last):
+                self.assertEqual(_thread_error_stage_from_frames([(True, first)]), stage)
+                self.assertEqual(_thread_error_stage_from_frames([(True, last)]), stage)
+        self.assertEqual(_thread_error_stage_from_frames([(True, 0)]), "OTHER")
+        self.assertEqual(_thread_error_stage_from_frames([(True, 70000)]), "OTHER")
+        self.assertEqual(_thread_error_stage_from_frames([(False, 965)]), "OTHER")
+        self.assertEqual(_thread_error_stage_from_frames([]), "OTHER")
+        self.assertEqual(_thread_error_stage_from_frames([(False, 1200), (True, 1042)]), "FORM_DYNAMIC")
+        cases = [
+            (PlaywrightError("secret raw text"), "PLAYWRIGHT_ERROR"),
+            (PlaywrightTimeoutError("secret raw text"), "PLAYWRIGHT_TIMEOUT"),
+            (TargetClosedError("secret raw text"), "PLAYWRIGHT_TARGET_CLOSED"),
+            (TimeoutError("secret raw text"), "TIMEOUT_ERROR"),
+            (KeyError("secret raw text"), "KEY_ERROR"),
+            (TypeError("secret raw text"), "TYPE_ERROR"),
+            (RuntimeError("secret raw text"), "RUNTIME_ERROR"),
+            (ValueError("secret raw text"), "VALUE_ERROR"),
+            (OSError("secret raw text"), "OS_ERROR"),
+        ]
+        for error, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(_thread_error_enum(error), expected)
+                self.assertNotIn("secret", _thread_error_enum(error))
+        class Error(Exception):
+            pass
+        self.assertEqual(_thread_error_enum(Error("secret raw text")), "OTHER")
+        root = __import__("pathlib").Path(__file__).resolve().parents[2]
+        helper = (root / "tests/browser/test_mock_dynamic_review.py").read_text(encoding="utf-8")
+        helper = helper[helper.index("_THREAD_ERROR_CLASS_ENUMS = {"):helper.index("class ConditionalControlIdentityTests")]
+        self.assertNotIn("f_locals", helper)
+        self.assertNotIn("co_filename", helper)
+        self.assertNotIn("co_name", helper)
+        adapter = (root / "services/applications/mock_adapter.py").read_text(encoding="utf-8").splitlines()
+        self.assertIn("def apply_mock(", adapter[649])
+        self.assertIn('start_step("NAVIGATE")', adapter[962])
+        self.assertIn("page.goto(", adapter[964])
+        self.assertIn("shape_choice_matches_current(", adapter[1041])
+        self.assertIn("context.close()", adapter[1199])
+        self.assertIn("browser.close()", adapter[1202])
+
+    def test_context_site_and_message_patterns_are_bounded_without_raw_text(self):
+        from tests.browser.test_mock_dynamic_review import (
+            _THREAD_ERROR_SITE_RANGES, _THREAD_ERROR_SITE_ENUMS,
+            _THREAD_ERROR_MESSAGE_PATTERNS, _thread_error_site_from_frames,
+            _thread_error_message_pattern, _thread_error_diagnostic_message,
+        )
+        from playwright._impl._errors import Error as PlaywrightError
+        for first, last, site in _THREAD_ERROR_SITE_RANGES:
+            with self.subTest(site=site, first=first, last=last):
+                self.assertEqual(_thread_error_site_from_frames([(True, first)]), site)
+                self.assertEqual(_thread_error_site_from_frames([(True, last)]), site)
+        self.assertEqual(_thread_error_site_from_frames([(True, 950)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(True, 960)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(True, 961)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(True, 963)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(False, 958)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([]), "OTHER")
+        self.assertEqual(set(_THREAD_ERROR_SITE_ENUMS),
+                         {"RECORD_CONTEXT", "ROUTE_REGISTRATION", "NEW_PAGE", "DEFAULT_TIMEOUT", "OTHER"})
+        self.assertEqual(set(_THREAD_ERROR_MESSAGE_PATTERNS),
+                         {"PID_THREAD_PRESSURE", "SHARED_MEMORY", "TARGET_CLOSED", "TRANSPORT_PERMISSION", "OTHER"})
+        resources = {
+            "pids_current_peak": 7, "pids_events_max_initial": 1, "pids_events_max_final": 2,
+            "memory_events_max_initial": 3, "memory_events_max_final": 4,
+            "memory_events_oom_kill_initial": 5, "memory_events_oom_kill_final": 6,
+            "shm_free_mib_min": 8,
+        }
+        patterns = [
+            (PlaywrightError("browserType.launch: Target page, context or browser has been closed"), "TARGET_CLOSED"),
+            (PlaywrightError("/dev/shm/chromium: No space left on device"), "SHARED_MEMORY"),
+            (PlaywrightError("pthread_create failed: Resource temporarily unavailable"), "PID_THREAD_PRESSURE"),
+            (PlaywrightError("Permission denied: transport connection closed"), "TRANSPORT_PERMISSION"),
+            (PlaywrightError("SECRET_RAW_PLAYWRIGHT_TEXT"), "OTHER"),
+        ]
+        for error, expected in patterns:
+            with self.subTest(expected=expected):
+                self.assertEqual(_thread_error_message_pattern(error), expected)
+                message = _thread_error_diagnostic_message(error, resources)
+                tokens = message.split(":")
+                self.assertEqual(len(tokens), 14)
+                self.assertEqual(tokens[0], "THREAD_INSPECTION_ERROR")
+                self.assertEqual(tokens[1], "PLAYWRIGHT_ERROR")
+                self.assertEqual(tokens[4], expected)
+                self.assertEqual(tokens[5], "CG")
+                self.assertEqual(tokens[6:], ["7", "1", "2", "3", "4", "5", "6", "8"])
+                for secret in ("SECRET_RAW_PLAYWRIGHT_TEXT", "No space", "/dev/shm", "pthread_create", "Permission denied"):
+                    self.assertNotIn(secret, message)
+
+    def test_cgroup_snapshot_and_worker_sampler_are_guarded_scalars(self):
+        from tests.browser import test_mock_dynamic_review as browser_diag
+        from unittest.mock import Mock, patch
+        import io
+        payloads = {
+            "/sys/fs/cgroup/pids.current": b"7\n",
+            "/sys/fs/cgroup/pids.events": b"max 3\n",
+            "/sys/fs/cgroup/memory.events": b"high 1\nmax 2\noom_kill 4\n",
+        }
+        class FakeFile(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+        def fake_open(path, mode="rb"):
+            if path in payloads:
+                return FakeFile(payloads[path])
+            raise OSError("missing")
+        class Stat:
+            f_bavail = 100
+            f_frsize = 1048576 * 2
+        with patch("builtins.open", side_effect=fake_open), patch.object(
+                browser_diag, "_cgroup_shm_free_mib", lambda: 200):
+            snapshot = browser_diag._cgroup_snapshot()
+        self.assertEqual(snapshot, {
+            "pids_current": 7, "pids_events_max": 3, "memory_events_max": 2,
+            "memory_events_oom_kill": 4, "shm_free_mib": 200,
+        })
+        payloads.clear()
+        payloads.update({
+            "/sys/fs/cgroup/pids.current": b"100001\n",
+            "/sys/fs/cgroup/pids.events": b"max 1048577\n",
+            "/sys/fs/cgroup/memory.events": b"high 1\nmax 9999999\n",
+        })
+        with patch("builtins.open", side_effect=fake_open), patch.object(
+                browser_diag, "_cgroup_shm_free_mib", lambda: -1):
+            snapshot = browser_diag._cgroup_snapshot()
+        self.assertEqual(snapshot, {
+            "pids_current": -1, "pids_events_max": -1, "memory_events_max": -1,
+            "memory_events_oom_kill": -1, "shm_free_mib": -1,
+        })
+        self.assertEqual(browser_diag._cgroup_scalar("/sys/fs/cgroup/pids.current", maximum=100000), -1)
+        initial = {"pids_current": 5, "pids_events_max": 1, "memory_events_max": 2,
+                   "memory_events_oom_kill": 0, "shm_free_mib": 90}
+        middle = {"pids_current": 9, "pids_events_max": 2, "memory_events_max": 5,
+                  "memory_events_oom_kill": 1, "shm_free_mib": 40}
+        final = {"pids_current": 6, "pids_events_max": 3, "memory_events_max": 4,
+                 "memory_events_oom_kill": 2, "shm_free_mib": 70}
+        worker = Mock()
+        worker.is_alive.side_effect = [True, False]
+        with patch.object(browser_diag, "_cgroup_snapshot", side_effect=[initial, middle, final]), patch.object(
+                browser_diag.time, "sleep", lambda seconds: None):
+            sampled = browser_diag._sample_worker_resources(worker, timeout_seconds=90)
+        self.assertEqual(sampled, {
+            "pids_current_peak": 9, "pids_events_max_initial": 1, "pids_events_max_final": 3,
+            "memory_events_max_initial": 2, "memory_events_max_final": 4,
+            "memory_events_oom_kill_initial": 0, "memory_events_oom_kill_final": 2,
+            "shm_free_mib_min": 40,
+        })
+        worker.join.assert_called_once()
+
+    def test_shape_candidate_exact_fields_and_malformed_refusal(self):
+        details = {"version": 1, "optional_sections": [], "repeatable_groups": []}
+        context = {"route": "r1", "profile_version": "v1"}
+        candidate = mock_dynamic_review._shape_candidate(
+            "fixture", "app-1", "v1", context, "a" * 64, details)
+        self.assertEqual(set(candidate), {"version", "fingerprint",
+                                          "optional_sections", "repeatable_groups"})
+        self.assertEqual(candidate["version"], 1)
+        self.assertEqual(candidate["fingerprint"], mock_dynamic_review._shape_fingerprint(
+            "fixture", "app-1", "v1", context, "a" * 64, details))
+        self.assertTrue(mock_dynamic_review._valid_shape_candidate(candidate))
+        bad_details = [
+            None, {}, {**details, "version": 2}, {**details, "optional_sections": "bad"},
+            {**details, "repeatable_groups": None},
+        ]
+        for bad in bad_details:
+            with self.subTest(details=bad):
+                self.assertIsNone(mock_dynamic_review._shape_candidate(
+                    "fixture", "app-1", "v1", context, "a" * 64, bad))
+        bad_candidates = [
+            None, {}, {**candidate, "version": 2}, {**candidate, "fingerprint": "short"},
+            {**candidate, "optional_sections": [None]},
+            {**candidate, "repeatable_groups": [{"id": "experience", "rows": None,
+                                                  "minimum_rows": 1, "maximum_rows": 2,
+                                                  "required": True}]},
+            {**candidate, "repeatable_groups": [{"id": "experience", "rows": [],
+                                                  "minimum_rows": 1, "maximum_rows": 2,
+                                                  "required": "yes"}]},
+        ]
+        for bad in bad_candidates:
+            with self.subTest(candidate=bad):
+                self.assertFalse(mock_dynamic_review._valid_shape_candidate(bad))
+
+    def test_shape_authority_restores_repeatable_group_projection_fail_closed(self):
+        profile = copy.deepcopy(PROFILE)
+        profile["answers"].extend([
+            {"id": "role-one", "question": "Remote role", "text": "yes",
+             "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
+            {"id": "role-two", "question": "Approved fixture answer", "text": "Controlled fictional test application.",
+             "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
+        ])
+        answers = {item["id"]: item for item in profile["answers"]}
+        repeat_one = {**self.row, "question_id": "experience-one", "question": answers["role-one"]["question"],
+                      "answer_ids": ["role-one"], "options": [answers["role-one"]["text"]],
+                      "optional": False, "optional_sections": [], "repeatable": True,
+                      "repeatable_group": "experience"}
+        repeat_two = {**self.row, "question_id": "experience-two", "question": answers["role-two"]["question"],
+                      "answer_ids": ["role-two"], "options": [answers["role-two"]["text"]],
+                      "optional": False, "optional_sections": [], "repeatable": True,
+                      "repeatable_group": "experience"}
+        def control(qid, row_id, order):
+            return {"question_id": qid, "id": qid, "name": qid, "tag": "select",
+                    "input_type": "select-one", "required": True, "repeatable": True,
+                    "repeatable_group": "experience", "repeatable_row_id": row_id,
+                    "repeatable_row_order": order, "optional": False, "visible": True, "conditional": True}
+        controls = [control("experience-one", "row-one", 0), control("experience-two", "row-two", 1)]
+        def field(qid):
+            return {"field_id": qid, "question_id": qid, "question": answers[
+                "role-one" if qid == "experience-one" else "role-two"]["question"],
+                "condition": {"question_id": "country", "equals": "United States"},
+                "options": repeat_one["options"] if qid == "experience-one" else repeat_two["options"],
+                "optional": False, "optional_sections": [], "repeatable": True,
+                "repeatable_group": "experience", "repeatable_min_rows": 1, "repeatable_max_rows": 2,
+                "type": "select", "supported": True, "sensitivity": "STANDARD",
+                "ambiguous": False, "manual_review_required": False}
+        preflight = {"mappings": [repeat_one, repeat_two], "dynamic_form_metadata": {
+            "fields": [field("experience-one"), field("experience-two")],
+            "repeatable_groups": [{"group_id": "experience",
+                "field_ids": ["experience-one", "experience-two"], "minimum_rows": 1,
+                "maximum_rows": 2, "required": True, "visible": True}],
+        }}
+        authority = _shape_authority(preflight)
+        self.assertIsNotNone(authority)
+        details = _shape_choice_details(profile, authority, controls)
+        self.assertIsNotNone(details)
+        group = details["repeatable_groups"][0]
+        self.assertEqual((group["minimum_rows"], group["maximum_rows"], group["required"]), (1, 2, True))
+        self.assertEqual([row["id"] for row in group["rows"]], ["row-one", "row-two"])
+        missing_bindings = [
+            [],
+            [{"group_id": "experience", "field_ids": ["experience-one"],
+              "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": True}],
+        ]
+        for groups in missing_bindings:
+            with self.subTest(groups=groups):
+                bad = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
+                    **preflight["dynamic_form_metadata"], "repeatable_groups": groups}}
+                self.assertIsNone(_shape_authority(bad))
+                self.assertIsNone(_shape_choice_details(profile, _shape_authority(bad), controls))
+        hidden = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
+            **preflight["dynamic_form_metadata"], "repeatable_groups": [{
+                "group_id": "experience", "field_ids": ["experience-one", "experience-two"],
+                "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": False}]}}
+        self.assertIsNotNone(_shape_authority(hidden))
+        self.assertIsNone(_shape_choice_details(profile, _shape_authority(hidden), controls))
+        malformed_field_id_lists = [[{}], [["experience-one"]], [None], [1]]
+        valid_group = {"group_id": "experience", "field_ids": ["experience-one", "experience-two"],
+                       "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": True}
+        for field_ids in malformed_field_id_lists:
+            with self.subTest(malformed_field_ids=field_ids):
+                bad = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
+                    **preflight["dynamic_form_metadata"],
+                    "repeatable_groups": [{**valid_group, "field_ids": field_ids}]}}
+                self.assertIsNone(_shape_authority(bad))
+                self.assertIsNone(_shape_choice_details(profile, _shape_authority(bad), controls))
+        duplicate_group_ids = [
+            {"group_id": "experience", "field_ids": ["experience-one"],
+             "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": True},
+            {"group_id": "experience", "field_ids": ["experience-two"],
+             "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": True},
+        ]
+        bad_duplicate = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
+            **preflight["dynamic_form_metadata"], "repeatable_groups": duplicate_group_ids}}
+        self.assertIsNone(_shape_authority(bad_duplicate))
+        self.assertIsNone(_shape_choice_details(profile, _shape_authority(bad_duplicate), controls))
+        unregistered = {"group_id": "experience",
+                        "field_ids": ["experience-one", "unregistered-field"],
+                        "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": True}
+        bad_unregistered = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
+            **preflight["dynamic_form_metadata"], "repeatable_groups": [unregistered]}}
+        self.assertIsNone(_shape_authority(bad_unregistered))
+        self.assertIsNone(_shape_choice_details(profile, _shape_authority(bad_unregistered), controls))
 
 
 class MockDynamicReviewMetadataScopeTests(unittest.TestCase):

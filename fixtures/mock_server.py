@@ -29,7 +29,8 @@ _NATIVE_SYNTHETIC_PERSONAS = (
 
 def create_mock_app(receipt_file=None, *, scenario="baseline"):
     scenarios = {"baseline", "coverage", "native-greenhouse", "native-lever",
-                 "native-ashby", "dynamic-134", "dynamic-134-late"}
+                 "native-ashby", "dynamic-134", "dynamic-134-late",
+                 "dynamic-134-interactive", "dynamic-134-known-rows"}
     if not isinstance(scenario, str) or scenario not in scenarios:
         raise ValueError("Unknown fictional fixture scenario")
     dynamic_scenario = scenario == "dynamic-134"
@@ -38,6 +39,8 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
     app = FastAPI(title="MJobs fictional mock ATS")
     receipts = json.loads(Path(receipt_file).read_text(encoding="utf-8")) if receipt_file and Path(receipt_file).exists() else {}
     request_counts = {"review": 0, "submit": 0}
+    known_row_state = {"value": "two"}
+    known_row_fill_count = {"value": 0}
     challenge_tokens = {}
     completed_challenge_sessions = {}
     supporting_uploads = []
@@ -58,6 +61,36 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
     @app.get("/health")
     def health():
         return {"status": "ok", "mode": "MOCK"}
+
+    @app.post("/_test/known-row-state")
+    async def set_known_row_state(request: Request):
+        if scenario != "dynamic-134-known-rows":
+            return HTMLResponse("Unknown fixture scenario", status_code=404)
+        try:
+            payload = await request.json()
+        except ValueError:
+            return HTMLResponse("Invalid fixture state", status_code=422)
+        value = payload.get("state") if isinstance(payload, dict) else None
+        if value not in {"two", "one", "reversed", "hidden", "duplicate", "unknown"}:
+            return HTMLResponse("Invalid fixture state", status_code=422)
+        with lock:
+            known_row_state["value"] = value
+        return {"state": value}
+
+    @app.post("/_test/known-row-fill")
+    def record_known_row_fill():
+        if scenario != "dynamic-134-known-rows":
+            return HTMLResponse("Unknown fixture scenario", status_code=404)
+        with lock:
+            known_row_fill_count["value"] += 1
+        return {"row_fills": known_row_fill_count["value"]}
+
+    @app.get("/_test/known-row-counts")
+    def known_row_counts():
+        if scenario != "dynamic-134-known-rows":
+            return HTMLResponse("Unknown fixture scenario", status_code=404)
+        with lock:
+            return {"row_fills": known_row_fill_count["value"]}
 
     @app.get("/board/jobs")
     def board(request: Request):
@@ -103,10 +136,13 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
         if requisition not in ("A", "B"):
             return HTMLResponse("Question metadata is unavailable", status_code=404)
         selected = dynamic if dynamic in {
-            "known", "unknown", "optional", "repeatable", "optional_repeatable",
-        } else ("optional_repeatable" if dynamic_scenario else None)
+            "known", "unknown", "optional", "repeatable", "optional_repeatable", "interactive",
+        } else ("known-rows" if scenario == "dynamic-134-known-rows"
+                else "optional_repeatable" if dynamic_scenario else None)
         if scenario == "dynamic-134-late":
             selected = "late"
+        elif scenario == "dynamic-134-interactive":
+            selected = "interactive"
         return question_schema(requisition, selected)
 
     def question_schema(requisition, dynamic=None):
@@ -138,7 +174,7 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
                  "requirements": {"answer_ids": ["state"]}},
             ],
         }
-        if dynamic in {"optional", "repeatable", "optional_repeatable"}:
+        if dynamic in {"optional", "repeatable", "optional_repeatable", "interactive", "known-rows"}:
             country = next(question for question in schema["questions"]
                            if question["id"] == "country")
             country["tag"] = "select"
@@ -156,6 +192,23 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
                 "optional_sections": ["optional-details"],
                 "requirements": {},
             })
+        if dynamic == "known-rows":
+            schema["questions"] = [question for question in schema["questions"]
+                                   if question["id"] != "region"]
+            for question_id, label, answer_id, options in (
+                ("known-row-country", "Country", "country", ["United States", "Canada"]),
+                ("known-row-remote", "Remote role", "remote", ["yes", "no"]),
+            ):
+                schema["questions"].append({
+                    "id": question_id, "label": label, "tag": "select",
+                    "required": True, "options": options,
+                    "condition": {"question_id": "country", "equals": "United States"},
+                    "repeatable": True, "repeatable_group": "experience",
+                    "repeatable_min_rows": 1, "repeatable_max_rows": 2,
+                    "repeatable_group_required": True,
+                    "repeatable_group_visible": True,
+                    "requirements": {"answer_ids": [answer_id]},
+                })
         if dynamic in {"repeatable", "optional_repeatable"}:
             schema["questions"].append({
                 "id": "experience-role", "label": "Prior role",
@@ -200,8 +253,61 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
         } else ("optional_repeatable" if dynamic_scenario else None)
         if scenario == "dynamic-134-late":
             dynamic_mode = "late"
+        elif scenario == "dynamic-134-interactive":
+            dynamic_mode = "interactive"
+        repeatable_group = ""
+        if scenario == "dynamic-134-known-rows" and dynamic_mode == "known":
+            with lock:
+                row_state = known_row_state["value"]
+            first = {"id": "experience-row-country", "question_id": "known-row-country",
+                     "name": "known-row-country", "label": "Country",
+                     "answer": "United States", "options": ["United States", "Canada"]}
+            second = {"id": "experience-row-remote", "question_id": "known-row-remote",
+                      "name": "known-row-remote", "label": "Remote role",
+                      "answer": "yes", "options": ["yes", "no"]}
+            rows = [first, second]
+            if row_state == "one":
+                rows = rows[:1]
+            elif row_state == "reversed":
+                rows.reverse()
+            elif row_state == "duplicate":
+                rows[1] = {**rows[1], "question_id": first["question_id"],
+                           "label": first["label"], "answer": first["answer"],
+                           "options": first["options"]}
+            elif row_state == "unknown":
+                rows[1] = {**rows[1], "question_id": "unknown-row"}
+            row_markup = "".join(
+                f'''<div data-mjobs-repeatable-row="{escape(row["id"], quote=True)}"{(
+                    ' hidden' if row_state == "hidden" and index == 0 else "")}>
+                  <label for="{escape(row["name"], quote=True)}">{escape(row["label"])} {index + 1}</label>
+                  <select id="{escape(row["name"], quote=True)}" name="{escape(row["name"], quote=True)}"
+                          required data-mjobs-question-id="{escape(row["question_id"], quote=True)}"
+                          data-mjobs-dynamic-field>
+                    <option value="">Choose</option>{"".join(f'<option>{escape(option)}</option>' for option in row["options"])}</select>
+                </div>'''
+                for index, row in enumerate(rows)
+            )
+            repeatable_group = f'''<fieldset data-mjobs-repeatable="experience">
+              <legend>Experience</legend>{row_markup}</fieldset>
+              <div aria-label="Synthetic row controls">
+                <button type="button" id="known-row-add">Add second known row</button>
+                <button type="button" id="known-row-remove">Remove second known row</button>
+                <button type="button" id="known-row-reorder">Reorder known rows</button>
+              </div>
+              <script>
+              async function setKnownRowState(state) {{
+                const response = await fetch('/_test/known-row-state', {{method:'POST',
+                  headers:{{'content-type':'application/json'}}, body:JSON.stringify({{state}})}});
+                if (response.ok) location.reload();
+              }}
+              document.getElementById('known-row-add').addEventListener('click', () => setKnownRowState('two'));
+              document.getElementById('known-row-remove').addEventListener('click', () => setKnownRowState('one'));
+              document.getElementById('known-row-reorder').addEventListener('click', () => setKnownRowState('reversed'));
+              document.querySelectorAll('[data-mjobs-repeatable-row] select').forEach(control =>
+                control.addEventListener('change', () => fetch('/_test/known-row-fill', {{method:'POST'}})));
+              </script>'''
         dynamic_field = ""
-        if dynamic_mode == "known":
+        if dynamic_mode == "known" and scenario != "dynamic-134-known-rows":
             dynamic_field = '''<label for="region">State or province</label>
                 <select id="region" name="region" data-mjobs-dynamic-field
                         data-mjobs-question-id="region">
@@ -221,8 +327,7 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
                   <input id="optional-details" name="optional-details" required
                          data-mjobs-question-id="optional-details" data-mjobs-dynamic-field>
                 </section>'''
-        repeatable_group = ""
-        if dynamic_mode in {"repeatable", "optional_repeatable"}:
+        if dynamic_mode in {"repeatable", "optional_repeatable"} and not repeatable_group:
             repeatable_group = '''<fieldset data-mjobs-repeatable="experience">
                   <legend>Experience</legend>
                   <label for="experience-role-1">Prior role 1</label>
@@ -249,6 +354,43 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
                 </select>
               </fieldset>
             </section>'''
+        interactive_fields = ""
+        if dynamic_mode == "interactive":
+            interactive_fields = '''<section id="country-dependent" hidden>
+              <section id="optional-details-section" data-mjobs-optional-section="optional-details">
+                <label for="optional-details-toggle">Add optional details</label>
+                <input id="optional-details-toggle" name="optional_details_enabled" type="checkbox"
+                       value="yes" data-mjobs-question-id="optional-details-toggle">
+                <div id="optional-details-fields" hidden>
+                  <label for="optional-details">Optional details</label>
+                  <input id="optional-details" name="optional-details"
+                         data-mjobs-question-id="optional-details" data-mjobs-dynamic-field>
+                </div>
+              </section>
+              <fieldset data-mjobs-repeatable="experience" data-min-rows="1" data-max-rows="2">
+                <legend>Experience</legend>
+                <div data-experience-row="1">
+                  <label for="experience-role-1">Prior role 1</label>
+                  <select id="experience-role-1" name="experience-role" required
+                          data-mjobs-question-id="experience-role-1" data-mjobs-dynamic-field>
+                    <option value="">Choose</option>
+                    <option value="Engineer">Engineer</option><option value="Analyst">Analyst</option>
+                  </select>
+                </div>
+                <template id="experience-row-template">
+                  <div data-experience-row="2">
+                    <label for="experience-role-2">Prior role 2</label>
+                    <select id="experience-role-2" name="experience-role" required
+                            data-mjobs-question-id="experience-role-2" data-mjobs-dynamic-field>
+                      <option value="">Choose</option>
+                      <option value="Engineer">Engineer</option><option value="Analyst">Analyst</option>
+                    </select>
+                    <button type="button" data-remove-experience-row>Remove role 2</button>
+                  </div>
+                </template>
+                <button id="add-experience-row" type="button">Add experience row</button>
+              </fieldset>
+            </section>'''
         review_query = escape(f"?dynamic={dynamic_mode}", quote=True) if dynamic_mode else ""
         form_route = "onepage" if one_page else "review"
         extra_country = '<option>Canada</option>' if dynamic_mode or one_page else ""
@@ -263,7 +405,7 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
         <label>Cover letter<input name="cover" type="file" accept=".pdf" required></label>
         <label>Supporting documents<input name="supporting" type="file" accept=".pdf,.docx,.txt" multiple></label>
         <label for="country">Country</label><select id="country" name="country" required><option value="">Choose</option><option>United States</option>{extra_country}</select>
-        {f'<section id="conditional-field" hidden>{dynamic_field}</section>' if dynamic_mode in {"known", "unknown"} else ''}{optional_section}{repeatable_group}{late_fields}
+        {f'<section id="conditional-field" hidden>{dynamic_field}</section>' if dynamic_mode in {"known", "unknown"} else ''}{optional_section}{repeatable_group}{late_fields}{interactive_fields}
         <label>Remote role<input type="radio" name="remote" value="yes" required>Yes</label>
         <label><input name="reviewed" type="checkbox" required>Documents reviewed</label>
         {submission_fields}
@@ -277,7 +419,7 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
           field.required = visible;
           if (!visible) field.value = '';
         }});
-        </script>''' if dynamic_mode in {"known", "unknown"} else ''}{f'''<script>
+        </script>''' if dynamic_mode in {"known", "unknown"} and scenario != "dynamic-134-known-rows" else ''}{f'''<script>
         document.getElementById('optional-details-toggle').addEventListener('change', event => {{
           const visible = event.target.checked;
           const section = document.getElementById('optional-details-section');
@@ -290,7 +432,58 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
         document.getElementById('country').addEventListener('change', event => {{
           document.getElementById('country-dependent').hidden = event.target.value !== 'United States';
         }});
-        </script>''' if dynamic_mode == "late" else ''}'''
+        </script>''' if dynamic_mode == "late" else ''}{f'''<script>
+        const country = document.getElementById('country');
+        const dependent = document.getElementById('country-dependent');
+        const optionalToggle = document.getElementById('optional-details-toggle');
+        const optionalFields = document.getElementById('optional-details-fields');
+        const optionalValue = document.getElementById('optional-details');
+        const experience = document.querySelector('[data-mjobs-repeatable="experience"]');
+        const addExperience = document.getElementById('add-experience-row');
+        const rowTemplate = document.getElementById('experience-row-template');
+        const rows = () => Array.from(experience.querySelectorAll('[data-experience-row]'));
+        const updateExperienceControls = () => {{
+          const active = country.value === 'United States';
+          addExperience.disabled = !active || rows().length >= 2;
+        }};
+        const clearOptional = () => {{
+          optionalToggle.checked = false;
+          optionalFields.hidden = true;
+          optionalValue.required = false;
+          optionalValue.disabled = true;
+          optionalValue.value = '';
+        }};
+        dependent.querySelectorAll('input,select,textarea').forEach(control => {{ control.disabled = true; }});
+        optionalValue.disabled = true;
+        optionalToggle.addEventListener('change', () => {{
+          optionalFields.hidden = !optionalToggle.checked;
+          optionalValue.required = optionalToggle.checked;
+          optionalValue.disabled = !optionalToggle.checked;
+          if (!optionalToggle.checked) optionalValue.value = '';
+        }});
+        experience.addEventListener('click', event => {{
+          if (event.target.closest('[data-remove-experience-row]')) {{
+            event.target.closest('[data-experience-row]').remove();
+            updateExperienceControls();
+          }}
+        }});
+        addExperience.addEventListener('click', () => {{
+          if (rows().length >= 2 || country.value !== 'United States') return;
+          experience.insertBefore(rowTemplate.content.cloneNode(true), addExperience);
+          updateExperienceControls();
+        }});
+        country.addEventListener('change', () => {{
+          const visible = country.value === 'United States';
+          dependent.hidden = !visible;
+          dependent.querySelectorAll('input,select,textarea').forEach(control => {{ control.disabled = !visible; }});
+          if (!visible) {{
+            clearOptional();
+            rows().slice(1).forEach(row => row.remove());
+            document.getElementById('experience-role-1').value = '';
+          }}
+          updateExperienceControls();
+        }});
+        </script>''' if dynamic_mode == "interactive" else ''}'''
 
     @app.post("/ats/challenge/{requisition}/complete")
     async def complete_manual_challenge(requisition: str, request: Request):
@@ -362,6 +555,19 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
             return "Dependent field validation failed", []
         if active_condition and dynamic_mode == "unknown" and not form.get("unlisted"):
             return "Dependent field validation failed", []
+        if dynamic_mode == "interactive":
+            optional_enabled = form.get("optional_details_enabled") == "yes"
+            optional_value = form.get("optional-details")
+            experience_rows = form.getlist("experience-role")
+            if active_condition:
+                if optional_enabled and not optional_value:
+                    return "Optional section validation failed", []
+                if not optional_enabled and optional_value:
+                    return "Optional section state mismatch", []
+                if not 1 <= len(experience_rows) <= 2 or any(not row for row in experience_rows):
+                    return "Repeatable row validation failed", []
+            elif optional_enabled or optional_value or any(experience_rows):
+                return "Dependent field validation failed", []
         if (dynamic_mode in {"optional", "optional_repeatable"}
                 and form.get("optional_details_enabled")
                 and not form.get("optional-details")):
