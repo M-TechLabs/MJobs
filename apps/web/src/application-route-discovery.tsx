@@ -232,6 +232,7 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
   const inFlight = useRef<'check' | 'save' | 'discover' | null>(null);
   const saveRequestId = useRef<string | null>(null);
   const mounted = useRef(true);
+  const routeIntentEpoch = useRef(0);
   const readCallback = useRef(onReadVerifiedRouteIntents);
   readCallback.current = onReadVerifiedRouteIntents;
 
@@ -242,10 +243,11 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
 
   useEffect(() => {
     let current = true;
+    const readEpoch = routeIntentEpoch.current;
     const callback = readCallback.current;
     if (callback && profileId && jobId) {
       void callback(routeId).then((receipts) => {
-        if (!current || !mounted.current) return;
+        if (!current || !mounted.current || readEpoch !== routeIntentEpoch.current) return;
         const validated = receipts.map(receipt => validateVerifiedRouteIntentReceipt(
           receipt, routeId, profileId, jobId,
         ));
@@ -300,6 +302,7 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
       );
       if (receipt !== null && !validated) throw new Error('STALE_OR_FOREIGN_ROUTE_INTENT');
       if (mounted.current) {
+        routeIntentEpoch.current += 1;
         setRouteIntents(validated ? [validated] : []);
         setSaved(true);
       }
@@ -322,9 +325,12 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
       const updated = await callback(target.request_id, target.revision);
       const validated = validateVerifiedRouteIntentReceipt(updated, routeId, profileId, jobId);
       if (!validated) throw new Error('STALE_OR_FOREIGN_ROUTE_INTENT');
-      if (mounted.current) setRouteIntents(current => current.map(item =>
-        item.request_id === validated.request_id ? validated : item,
-      ));
+      if (mounted.current) {
+        routeIntentEpoch.current += 1;
+        setRouteIntents(current => current.map(item =>
+          item.request_id === validated.request_id ? validated : item,
+        ));
+      }
     } catch {
       if (mounted.current) setRouteIntentFailed(true);
     } finally {

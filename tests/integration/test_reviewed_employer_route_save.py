@@ -463,6 +463,133 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
                     response = client.post(path, json=body)
                 self.assertEqual(response.status_code, 409, response.text)
                 resolver.assert_not_called()
+        with patch("apps.api.main.resolve_aggregator_redirect") as resolver:
+            with self.client() as client:
+                mismatched = client.post(
+                    "/jobs/another-job/routes/route-save-aggregator/save-verified-destination",
+                    json={"profile_id": self.profile["id"],
+                          "expected_profile_version": self.profile_version,
+                          "request_id": "pre-resolver-mismatched-job"},
+                )
+        self.assertEqual(mismatched.status_code, 404, mismatched.text)
+        resolver.assert_not_called()
+
+    def test_disabled_discovery_still_allows_typed_direct_employer_route_only_save(self):
+        profile = self.store.profile(self.profile["id"])
+        profile["preferences"].setdefault("company_discovery", {})[
+            "company_discovery_enabled"] = False
+        self.profile_version = self.store.save_profile(
+            profile, expected_version=self.profile_version, require_expected_version=True,
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.matches).where(
+                m.matches.c.job_id == "route-save-job",
+                m.matches.c.profile_id == self.profile["id"],
+            ).values(profile_version=self.profile_version))
+        result = {
+            "status": "RESOLVED_EMPLOYER_ROUTE",
+            "candidate_url": "https://routesave.example/careers/req-7",
+        }
+        body = {"profile_id": self.profile["id"],
+                "expected_profile_version": self.profile_version,
+                "request_id": "disabled-discovery-direct-route"}
+        with patch("apps.api.main.resolve_aggregator_redirect", return_value=result) as resolver:
+            with self.client() as client:
+                response = client.post(
+                    "/jobs/route-save-job/routes/route-save-aggregator/save-verified-destination",
+                    json=body,
+                )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["route"]["url"], result["candidate_url"])
+        self.assertIsNone(response.json()["verified_route_discovery_intent"])
+        resolver.assert_called_once()
+        self.assertEqual(self.store.count("verified_route_discovery_intents"), 0)
+        self.assertEqual(self.operation_count(), 0)
+
+    def test_below_discovery_match_threshold_still_allows_typed_route_only_save(self):
+        profile = self.store.profile(self.profile["id"])
+        profile["preferences"].setdefault("company_discovery", {})[
+            "minimum_match_for_discovery"] = 95
+        profile["preferences"]["company_discovery"]["priority_match_for_discovery"] = 100
+        self.profile_version = self.store.save_profile(
+            profile, expected_version=self.profile_version, require_expected_version=True,
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.matches).where(
+                m.matches.c.job_id == "route-save-job",
+                m.matches.c.profile_id == self.profile["id"],
+            ).values(profile_version=self.profile_version))
+        body = {"profile_id": self.profile["id"],
+                "expected_profile_version": self.profile_version,
+                "request_id": "below-threshold-route-only"}
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()) as resolver:
+            with self.client() as client:
+                response = client.post(
+                    "/jobs/route-save-job/routes/route-save-aggregator/save-verified-destination",
+                    json=body,
+                )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertTrue(response.json()["created"])
+        self.assertEqual(response.json()["route"]["url"], self.verified_ats_result()["candidate_url"])
+        self.assertIsNone(response.json()["verified_route_discovery_intent"])
+        resolver.assert_called_once()
+        self.assertEqual(self.store.count("verified_route_discovery_intents"), 0)
+        self.assertEqual(self.operation_count(), 0)
+
+    def test_typed_profile_change_during_resolution_is_rechecked_before_route_write(self):
+        body = {"profile_id": self.profile["id"],
+                "expected_profile_version": self.profile_version,
+                "request_id": "stale-after-resolution"}
+
+        def change_profile_during_resolve(*_args, **_kwargs):
+            profile = self.store.profile(self.profile["id"])
+            profile["preferences"].setdefault("company_discovery", {})[
+                "minimum_match_for_discovery"] = 61
+            self.store.save_profile(
+                profile, expected_version=self.profile_version,
+                require_expected_version=True,
+            )
+            return self.verified_ats_result()
+
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   side_effect=change_profile_during_resolve) as resolver:
+            with self.client() as client:
+                response = client.post(
+                    "/jobs/route-save-job/routes/route-save-aggregator/save-verified-destination",
+                    json=body,
+                )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"], "VERIFIED_ROUTE_DISCOVERY_PROFILE_STALE")
+        resolver.assert_called_once()
+        self.assertEqual(self.route_count(), 1)
+        self.assertEqual(self.store.count("verified_route_discovery_intents"), 0)
+        self.assertEqual(self.operation_count(), 0)
+
+    def test_fixture_mode_keeps_typed_save_route_only_without_enabling_collection(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.workspace_identity).where(
+                m.workspace_identity.c.id == "workspace",
+            ).values(operation_mode="FIXTURE"))
+        self.app = create_app(
+            self.store, "http://127.0.0.1:8090", self.root,
+            "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
+        )
+        body = {"profile_id": self.profile["id"],
+                "expected_profile_version": self.profile_version,
+                "request_id": "fixture-route-only"}
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()) as resolver:
+            with self.client() as client:
+                response = client.post(
+                    "/jobs/route-save-job/routes/route-save-aggregator/save-verified-destination",
+                    json=body,
+                )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertIsNone(response.json()["verified_route_discovery_intent"])
+        resolver.assert_called_once()
+        self.assertEqual(self.store.count("verified_route_discovery_intents"), 0)
+        self.assertEqual(self.operation_count(), 0)
 
     def test_saved_pending_intent_reopens_by_scoped_route_and_approves_without_resolving(self):
         with self.store.engine.begin() as connection:

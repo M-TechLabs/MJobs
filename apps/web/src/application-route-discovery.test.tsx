@@ -101,6 +101,30 @@ describe('application route discovery', () => {
     expect(onSaveDestination).not.toHaveBeenCalled();
   });
 
+  it('does not let an older mount readback overwrite a successful save receipt', async () => {
+    const read = deferred<VerifiedRouteDiscoveryIntentReceipt[]>();
+    const save = deferred<VerifiedRouteDiscoveryIntentReceipt | null>();
+    const onReadVerifiedRouteIntents = vi.fn<NonNullable<Props['onReadVerifiedRouteIntents']>>()
+      .mockReturnValue(read.promise);
+    const onSaveDestination = vi.fn<NonNullable<Props['onSaveDestination']>>()
+      .mockReturnValue(save.promise);
+    const onApproveVerifiedRouteIntent = vi.fn<NonNullable<Props['onApproveVerifiedRouteIntent']>>()
+      .mockResolvedValue({...pendingRouteIntent, state: 'QUEUED', operation_id: 'operation-race-1',
+        revision: 2, can_approve: false});
+    const value = props({profileId: pendingRouteIntent.profile_id, jobId: pendingRouteIntent.job_id,
+      onReadVerifiedRouteIntents, onSaveDestination, onApproveVerifiedRouteIntent});
+    await render(value);
+    expect(onReadVerifiedRouteIntents).toHaveBeenCalledExactlyOnceWith(destinationA.source_route_id);
+    await click(checkLabel);
+    await click(saveLabel);
+    await act(async () => save.resolve(pendingRouteIntent));
+    expect(container.textContent).toContain('is saved for this profile and job');
+    expect(button('Approve employer discovery').disabled).toBe(false);
+    await act(async () => read.resolve([]));
+    expect(container.textContent).toContain('is saved for this profile and job');
+    expect(button('Approve employer discovery').disabled).toBe(false);
+  });
+
   it('rejects unsafe destination schemes, credentials, query strings and fragments', () => {
     for (const url of ['javascript:alert(1)', 'https://user:private@ats.example/job',
       'https://ats.example/job?token=private', 'https://ats.example/job#private']) {

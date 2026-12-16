@@ -2517,6 +2517,16 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             with store.engine.begin() as connection:
                 if body is not None and connection.dialect.name == "sqlite":
                     connection.exec_driver_sql("BEGIN IMMEDIATE")
+                discovery_eligible = False
+                if body is not None:
+                    from services.company_discovery.verified_route_intents import (
+                        validate_verified_route_save_scope,
+                    )
+                    discovery_eligible = validate_verified_route_save_scope(
+                        connection, store, profile_id=body.profile_id,
+                        profile_version=body.expected_profile_version,
+                        job_id=job_id, source_route_id=route_id, lock=True,
+                    )
                 current = connection.execute(
                     select(m.routes).where(
                         m.routes.c.job_id == job_id, m.routes.c.id == route_id,
@@ -2527,7 +2537,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                         or route_authority(dict(current)) != "AGGREGATOR"):
                     raise HTTPException(409, "APPLICATION_ROUTE_CHANGED")
                 saved = save_verified_redirect_destination(connection, dict(current), result)
-                if body is not None and result.get("status") == "RESOLVED_ATS_ROUTE":
+                if (body is not None and discovery_eligible
+                        and result.get("status") == "RESOLVED_ATS_ROUTE"):
                     from services.company_discovery.verified_route_intents import (
                         create_verified_route_discovery_intent,
                     )
