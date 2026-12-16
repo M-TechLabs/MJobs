@@ -9,7 +9,7 @@ from threading import Barrier
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, update
+from sqlalchemy import event, func, select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -623,6 +623,57 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
             )
             self.assertEqual(non_aggregator.status_code, 409)
         self.assertEqual(self.route_count(), 2)
+
+    def test_full_save_phase_two_keeps_profile_share_through_intent_creation(self):
+        from types import SimpleNamespace
+        from sqlalchemy.dialects import postgresql
+        from services.company_discovery import verified_route_intents
+
+        profile_locks = []
+        original_lock_query = verified_route_intents._lock_query
+
+        def record_postgres_profile_lock(query, connection, lock, *, exclusive=False):
+            if lock and any(table.name == m.profiles.name for table in query.get_final_froms()):
+                postgres_query = original_lock_query(
+                    query, SimpleNamespace(dialect=SimpleNamespace(name="postgresql")),
+                    lock, exclusive=exclusive,
+                )
+                profile_locks.append(str(postgres_query.compile(
+                    dialect=postgresql.dialect(),
+                )).rstrip())
+            return original_lock_query(query, connection, lock, exclusive=exclusive)
+
+        path = ("/jobs/route-save-job/routes/route-save-aggregator/"
+                "save-verified-destination")
+        body = {"profile_id": self.profile["id"],
+                "expected_profile_version": self.profile_version,
+                "request_id": "phase-two-profile-lock-mode"}
+        intent_inserts = []
+
+        def record_intent_insert(_connection, _cursor, statement, _parameters,
+                                 _context, _executemany):
+            if "INSERT INTO verified_route_discovery_intents" in statement:
+                intent_inserts.append(statement.upper())
+
+        event.listen(self.store.engine, "before_cursor_execute", record_intent_insert)
+        with patch.object(verified_route_intents, "_lock_query",
+                          side_effect=record_postgres_profile_lock), \
+             patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            try:
+                with self.client() as client:
+                    response = client.post(path, json=body)
+            finally:
+                event.remove(self.store.engine, "before_cursor_execute", record_intent_insert)
+
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["verified_route_discovery_intent"]["state"],
+                         "NEEDS_ORIGIN_REVIEW")
+        self.assertEqual(len(profile_locks), 2, profile_locks)
+        self.assertTrue(all(statement.endswith("FOR SHARE") for statement in profile_locks),
+                        profile_locks)
+        self.assertEqual(len(intent_inserts), 1, intent_inserts)
+        self.assertIn("ON CONFLICT DO NOTHING RETURNING", intent_inserts[0])
 
     def test_explicit_verified_route_save_creates_review_gated_typed_intent_and_stable_operation(self):
         request_id = "route-save-review-001"
@@ -1603,6 +1654,107 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
         self.assertEqual(conflict.json()["detail"],
                          "VERIFIED_ROUTE_DISCOVERY_ROUTE_PAIR_REQUEST_CONFLICT")
         self.assertEqual(self.store.count("verified_route_discovery_intents"), 1)
+
+    def test_same_request_id_for_distinct_route_pair_returns_conflict(self):
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.routes, {
+                "id": "route-save-aggregator-alt", "job_id": "route-save-job",
+                "company_id": "route-save-company", "provider": "job-board",
+                "tenant": "", "requisition": "req-7-alt",
+                "url": "https://board.example/jobs/req-7-alt",
+            })
+        request_id = "shared-request-distinct-pair"
+        paths = [
+            "/jobs/route-save-job/routes/route-save-aggregator/save-verified-destination",
+            "/jobs/route-save-job/routes/route-save-aggregator-alt/save-verified-destination",
+        ]
+
+        def save(path):
+            with self.client() as client:
+                return client.post(path, json={
+                    "profile_id": self.profile["id"],
+                    "expected_profile_version": self.profile_version,
+                    "request_id": request_id,
+                })
+
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                responses = list(executor.map(save, paths))
+
+        self.assertEqual(sorted(response.status_code for response in responses), [201, 409])
+        conflict = next(response for response in responses if response.status_code == 409)
+        self.assertEqual(conflict.json()["detail"],
+                         "VERIFIED_ROUTE_DISCOVERY_REQUEST_CONFLICT")
+        self.assertEqual(self.store.count("verified_route_discovery_intents"), 1)
+
+    def test_intent_insert_race_is_read_back_as_controlled_request_conflict(self):
+        path = ("/jobs/route-save-job/routes/route-save-aggregator/"
+                "save-verified-destination")
+        body = {"profile_id": self.profile["id"],
+                "expected_profile_version": self.profile_version,
+                "request_id": "intent-insert-race-request"}
+        injected = []
+
+        def insert_concurrent_winner(_connection, cursor, statement, parameters,
+                                     context, _executemany):
+            if (injected or "INSERT INTO verified_route_discovery_intents" not in statement):
+                return
+            ordered = list(parameters)
+            fingerprint_index = context.compiled.positiontup.index("fingerprint")
+            ordered[fingerprint_index] = "f" * 64
+            injected.append(True)
+            # Seed a synthetic concurrent row immediately before the real
+            # atomic insert so its ON CONFLICT path and winner readback run.
+            cursor.execute(statement, tuple(ordered))
+
+        event.listen(self.store.engine, "before_cursor_execute", insert_concurrent_winner)
+        try:
+            with patch("apps.api.main.resolve_aggregator_redirect",
+                       return_value=self.verified_ats_result()):
+                with self.client() as client:
+                    response = client.post(path, json=body)
+        finally:
+            event.remove(self.store.engine, "before_cursor_execute", insert_concurrent_winner)
+
+        self.assertEqual(injected, [True])
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"],
+                         "VERIFIED_ROUTE_DISCOVERY_REQUEST_CONFLICT")
+        self.assertEqual(self.store.count("verified_route_discovery_intents"), 0)
+
+    def test_distinct_route_pairs_with_distinct_request_ids_both_create_intents(self):
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.routes, {
+                "id": "route-save-aggregator-alt", "job_id": "route-save-job",
+                "company_id": "route-save-company", "provider": "job-board",
+                "tenant": "", "requisition": "req-7-alt",
+                "url": "https://board.example/jobs/req-7-alt",
+            })
+        paths = [
+            "/jobs/route-save-job/routes/route-save-aggregator/save-verified-destination",
+            "/jobs/route-save-job/routes/route-save-aggregator-alt/save-verified-destination",
+        ]
+
+        def save(index_and_path):
+            index, path = index_and_path
+            with self.client() as client:
+                return client.post(path, json={
+                    "profile_id": self.profile["id"],
+                    "expected_profile_version": self.profile_version,
+                    "request_id": f"distinct-pair-request-{index}",
+                })
+
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                responses = list(executor.map(save, enumerate(paths)))
+
+        self.assertEqual(sorted(response.status_code for response in responses), [200, 201])
+        intent_ids = [response.json()["verified_route_discovery_intent"]["id"]
+                      for response in responses]
+        self.assertEqual(len(set(intent_ids)), 2)
+        self.assertEqual(self.store.count("verified_route_discovery_intents"), 2)
 
     def test_concurrent_same_request_save_replays_one_route_intent(self):
         barrier = Barrier(2)

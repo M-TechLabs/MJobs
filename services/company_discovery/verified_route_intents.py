@@ -5,6 +5,8 @@ import hashlib
 import json
 
 from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import models as m
@@ -67,10 +69,11 @@ def _lock_query(query, connection, lock, *, exclusive=False):
 
 def _load_bound_context(connection, store, *, profile_id, profile_version,
                         job_id, source_route_id, destination_route_id, lock=False,
-                        lock_tenant=True):
+                        lock_tenant=True, profile_exclusive=True):
     _mode(connection)
     profile_row = connection.execute(_lock_query(select(m.profiles).where(
-        m.profiles.c.id == profile_id), connection, lock, exclusive=True)).mappings().one_or_none()
+        m.profiles.c.id == profile_id), connection, lock,
+        exclusive=profile_exclusive)).mappings().one_or_none()
     if profile_row is None:
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_PROFILE_NOT_FOUND")
     profile = store.profile(profile_id, connection=connection)
@@ -201,10 +204,13 @@ def create_verified_route_discovery_intent(
     if (not isinstance(resolver_result, dict)
             or resolver_result.get("status") != "RESOLVED_ATS_ROUTE"):
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_RESULT_INVALID")
+    # Save phase two already holds the profile's version-fencing FOR SHARE lock;
+    # do not upgrade it after the route rows are locked. Review/worker callers
+    # retain the default exclusive profile lock through _context_for_row.
     context = _load_bound_context(
         connection, store, profile_id=profile_id, profile_version=profile_version,
         job_id=job_id, source_route_id=source_route_id,
-        destination_route_id=destination_route_id, lock=True,
+        destination_route_id=destination_route_id, lock=True, profile_exclusive=False,
     )
     if not context["policy_enabled"]:
         return {"status": "POLICY_DISABLED", "intent": None}
@@ -269,7 +275,41 @@ def create_verified_route_discovery_intent(
         "created_at": timestamp,
         "updated_at": timestamp,
     }
-    connection.execute(m.verified_route_discovery_intents.insert().values(**values))
+    insert_by_dialect = {
+        "postgresql": postgres_insert,
+        "sqlite": sqlite_insert,
+    }.get(connection.dialect.name)
+    if insert_by_dialect is None:
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_DATABASE_UNSUPPORTED")
+    inserted_id = connection.execute(
+        insert_by_dialect(m.verified_route_discovery_intents).values(**values)
+        .on_conflict_do_nothing().returning(m.verified_route_discovery_intents.c.id)
+    ).scalar_one_or_none()
+    if inserted_id is None:
+        # The unlocked idempotency reads above can race across different route
+        # pairs sharing one request id, or same-pair requests with different
+        # ids; recover the committed winner instead of leaking IntegrityError.
+        by_request = connection.execute(select(m.verified_route_discovery_intents).where(
+            m.verified_route_discovery_intents.c.profile_id == profile_id,
+            m.verified_route_discovery_intents.c.request_id == request_id,
+        )).mappings().one_or_none()
+        if by_request is not None:
+            if by_request["fingerprint"] != fingerprint:
+                raise ValueError("VERIFIED_ROUTE_DISCOVERY_REQUEST_CONFLICT")
+            return _intent_payload(by_request)
+        by_pair = connection.execute(select(m.verified_route_discovery_intents).where(
+            m.verified_route_discovery_intents.c.profile_id == profile_id,
+            m.verified_route_discovery_intents.c.profile_version == profile_version,
+            m.verified_route_discovery_intents.c.job_id == job_id,
+            m.verified_route_discovery_intents.c.source_route_id == source_route_id,
+            m.verified_route_discovery_intents.c.destination_route_id == destination_route_id,
+        )).mappings().one_or_none()
+        if by_pair is not None:
+            if by_pair["request_id"] != request_id:
+                raise ValueError("VERIFIED_ROUTE_DISCOVERY_ROUTE_PAIR_REQUEST_CONFLICT")
+            _assert_snapshot(by_pair, context)
+            return _intent_payload(by_pair)
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_REQUEST_CONFLICT")
     store._audit(connection, intent_id, "VERIFIED_ROUTE_DISCOVERY_INTENT_CREATED", {
         "intent_id": intent_id,
         "request_id": request_id,
