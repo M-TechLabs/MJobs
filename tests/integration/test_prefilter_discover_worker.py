@@ -139,6 +139,12 @@ class DiscoverWorkerPrefilterTests(unittest.TestCase):
             "enabled": True, "source_ids": [self.source_id],
             "scheduler": {"enabled": True, "interval_seconds": 300},
         })
+        # Postings without classified skills have zero possible weight and a null score (#113).
+        # Give each synthetic posting the same skill-list construction used by the cheap prefilter
+        # fixtures so both profiles record finite, numeric match scores.
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().values(skills=["Linux"]))
+        recalculate(self.store, "fixture")
         recalculate(self.store, "other")
         with self.store.engine.begin() as connection:
             postings = list(connection.execute(select(m.postings)).mappings())
