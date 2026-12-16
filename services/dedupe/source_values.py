@@ -5,7 +5,7 @@ import hashlib
 import json
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -215,9 +215,20 @@ def _refresh_match(connection, job, profile):
         return
     from services.discovery.matching import build_explanation
     explanation = build_explanation(job, profile)
-    upsert(connection, m.matches, dict(id=identity(job['id'], profile['id'], profile['version']),
-        job_id=job['id'], profile_id=profile['id'], profile_version=profile['version'], **explanation),
-        replace=True)
+    data = dict(id=identity(job['id'], profile['id'], profile['version']),
+        job_id=job['id'], profile_id=profile['id'], profile_version=profile['version'], **explanation)
+    values = select(*(literal(data[column.name], type_=column.type) for column in m.matches.c)).select_from(
+        m.profiles).where(m.profiles.c.id == profile['id'],
+            m.profiles.c.version == profile['version'])
+    columns = list(m.matches.c)
+    insert = {"postgresql": postgres_insert, "sqlite": sqlite_insert}.get(connection.dialect.name)
+    if insert is None:
+        raise ValueError("Unsupported persistence backend")
+    statement = insert(m.matches).from_select(columns, values).on_conflict_do_update(
+        index_elements=[m.matches.c.id],
+        set_={column.name: getattr(insert(m.matches).excluded, column.name)
+              for column in columns if column.name != 'id'})
+    connection.execute(statement)
 
 
 def _candidate_field_provenance(winner):

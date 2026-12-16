@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REF-041",
+  "issue": 424,
+  "title": "Post-generation JD quality audit and bounded regeneration loop",
+  "acceptance_decision": "PARTIAL",
+  "recorded_at_utc": "2026-12-16T15:28:10Z",
+  "scope": "Completion-evidence record for the MJ-REF-041 matrix row. It cites protected history for the saved-document audit, the guarded synthetic cold-rejection and SQLite reopen checks, the mounted saved-resume feedback audit, and the supported-omission preparation control. It makes no new execution claim: the commit that adds this record is documentation-only and is not counted as test execution.",
+  "source": {
+    "evidence_recorded_on_base": "eb2211a1ab9ea0a9fdc8756503101483d8528a29",
+    "evidence_branch": "codex/mj-ref-041-protected-history-20261216",
+    "publication": "NOT_PUBLISHED as of authoring time (recorded_at_utc). At that time no push, pull request or GitHub write had been performed for this record. This field describes that point only and is not a current-state claim after any later publication.",
+    "hosted_execution": "NOT_RUN"
+  },
+  "protected_history": [
+    {
+      "pull_request": 1643,
+      "tested_head": "59df4ff423e93742f2fad680c4e3aa37ed673839",
+      "tested_head_tree": "b89516b52c2642bada07c291954ce331b5e74ae2",
+      "protected_base": "5e77d2c02cd0de15103b57fec44d4d87d283afde",
+      "protected_merge": "bc0ce625a67a8e2ded35d9d4ad51b92b088e53c6",
+      "protected_merge_tree": "b89516b52c2642bada07c291954ce331b5e74ae2",
+      "status_reference": "https://github.com/MulattoTech/MJobs/pull/1643#issuecomment-7774061549",
+      "verified": "Guarded synthetic cold rejection and SQLite reopen checks, recorded as author and independent passes in the status reference above. No counts are asserted in this record beyond that status.",
+      "remaining": "PostgreSQL-gated document-generation and submission-route preflight tests remain NOT_RUN."
+    },
+    {
+      "pull_request": 1672,
+      "tested_head": "494ff054eb8ea3bacf584503d935310e074f215f",
+      "tested_head_tree": "9fe53dc6172152a0b4c5eaefe8ec36e4ddab80c1",
+      "protected_base": "7b29553aba4a3e896a728171f9cc66ce68cdd9d6",
+      "protected_merge": "eb2211a1ab9ea0a9fdc8756503101483d8528a29",
+      "protected_merge_tree": "9fe53dc6172152a0b4c5eaefe8ec36e4ddab80c1",
+      "status_reference": "https://github.com/MulattoTech/MJobs/pull/1672",
+      "verified": "Independent offline build and DocumentHistoryBrowserTests::test_saved_resume_feedback_audit_is_mounted_from_local_preparation_history passed 1/1 in 8.62s under synthetic temporary SQLite and loopback, with one tested feedback pass, before/after, privacy and reload checks. No external browser requests were made. Author supported-omission preparation control passed 1/1.",
+      "remaining": "PostgreSQL-gated document-generation and submission-route preflight tests remain NOT_RUN. Broader quality and prerequisite acceptance remain open."
+    }
+  ],
+  "criteria": [
+    {
+      "id": "AC4",
+      "criterion": "Update the reference feature matrix and completion report when work begins and when verified.",
+      "result": "PARTIAL",
+      "evidence": "The MJ-REF-041 row in planning/REFERENCE_GAP_MATRIX.json cites this record and the protected history above. The row result remains PARTIAL. The start-time matrix update was not performed when that work began: 2026-12-06-mj-ref-041-jd-quality-audit.json states this explicitly, and that missing start-time update remains recorded there as written. This receipt does not backdate it, and it is not a substitute for the start-time update."
+    }
+  ],
+  "executed_validation": {
+    "scope": "Local planning-artifact validation on the evidence branch only. No browser, runtime, database, provider, hosted build or submission was run for this record.",
+    "commands": [
+      "python -m tools.mjobs_reconcile_planning --apply",
+      "python -m tools.verification.catalogue",
+      "python -m tools.verification.progress validate",
+      "python -m tools.verification.progress_dashboard --check",
+      "git diff --check",
+      "python -I -c \"import json; [json.load(open(p, encoding='utf-8')) for p in ['planning/REFERENCE_GAP_MATRIX.json', 'docs/evidence/2026-12-16-mj-ref-041-protected-history-regeneration.json']]\"",
+      "python -m tools.verification.commit_provenance --commit HEAD"
+    ],
+    "results": [
+      "tools.mjobs_reconcile_planning --apply: ran; it also rewrote unrelated rows (MJ-REF-025, MJ-REF-033, MJ-REF-042) and planning/CAPABILITY_MATRIX.json, planning/GITHUB_ISSUE_MAP.json and planning/LABELS.json. Those unrelated rewrites were reverted with git checkout, so they are not in the commit.",
+      "Final derived state: planning/REQUIREMENT_INDEX.json is unchanged from its base content, so the MJ-REF-041 index entry (status PARTIAL) is also unchanged. Only planning/REFERENCE_GAP_MATRIX.json (MJ-REF-041 row) and this evidence file are in the commit.",
+      "tools.verification.catalogue: PASS (exit 0).",
+      "tools.verification.progress validate: PASS (exit 0).",
+      "tools.verification.progress_dashboard --check: CURRENT (exit 0). The dashboard was not refreshed.",
+      "git diff --check: PASS (no output).",
+      "JSON parse of the matrix and this evidence file: PASS.",
+      "tools.verification.commit_provenance --commit HEAD: PASS (no source-code changes in the commit)."
+    ]
+  },
+  "limitations": [
+    "This record cites protected history; it does not re-execute the cited tests on this branch.",
+    "PostgreSQL-gated tests (document generation audit and submission route preflight) remain NOT_RUN.",
+    "The matrix row, index and acceptance levels remain PARTIAL; this record does not assert hosted review, merge or release acceptance.",
+    "The dashboard was not refreshed because the verdict is unchanged."
+  ]
+}

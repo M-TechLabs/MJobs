@@ -8,6 +8,8 @@ export type MockInterviewSession = {
   startedAt: string;
   stoppedAt: string | null;
   retentionDays: number | null;
+  /** Absent or 'volatile' means audio stays in memory only; 'local' is an explicit per-session opt-in for durable private audio. */
+  audioPersistence?: 'volatile' | 'local';
   questions: Array<{id: string; prompt: string}>;
   responses: InterviewResponse[];
 };
@@ -37,6 +39,7 @@ function validSession(value: unknown, profileId: string, jobId: string): value i
     && typeof row.startedAt === 'string' && Number.isFinite(Date.parse(row.startedAt))
     && (row.stoppedAt === null || (typeof row.stoppedAt === 'string' && Number.isFinite(Date.parse(row.stoppedAt))))
     && (row.retentionDays === null || [30, 90, 365].includes(row.retentionDays))
+    && (row.audioPersistence === undefined || row.audioPersistence === 'volatile' || row.audioPersistence === 'local')
     && new Set(row.questions.map(q => q.id)).size === row.questions.length
     && new Set(row.responses.map(r => r.questionId)).size === row.responses.length
     && row.responses.every(r => row.questions.some(q => q.id === r.questionId));

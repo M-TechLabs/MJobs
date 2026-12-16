@@ -106,6 +106,7 @@ import { JobPrefilter, type JobPrefilterCriteria, type JobPrefilterResponse } fr
 import {EmployerSearchRules, type EmployerSearchCriteria} from './employer-search-rules';
 import { ResumePageFit, type ResumePageFitGenerated, type ResumePageFitPreview } from './resume-page-fit';
 import { CareerStoryBankConnected } from './career-story-bank-connected';
+import { ProfileSectionRecommendationsConnected } from './profile-section-recommendations';
 import { InterviewPreparationConnected } from './interview-preparation-connected';
 import { NetworkingOutreachConnected } from './networking-outreach-connected';
 import { ProfessionalContacts } from './professional-contacts';
@@ -131,6 +132,7 @@ import { FirstRunWizard, type FirstRunWizardStep } from './first-run-wizard';
 import {AutomationScreen, MainNavigation, firstRunNavigationTarget, navigationSurface, tabTitle, type AutomationQueueDepth, type Tab} from './navigation';
 import {SourceAttributionAnalytics} from './source-attribution-analytics';
 import {ResumeOutcomeAnalytics} from './resume-outcome-analytics';
+import {CampaignAnalytics} from './campaign-analytics';
 import {
   CareerFactRejection, CareerFactReviewReload,
   FACT_REVIEW_VERSION_MISMATCH_MESSAGE, assertProfileDraftUnchanged, factReviewMatchesProfileVersion,
@@ -2733,6 +2735,11 @@ function App() {
         facts={editor.facts}
         api={api}
       />}
+      {contentTab==='Career Stories'&&profileId&&editor.id===profileId&&<ProfileSectionRecommendationsConnected
+        key={`${profileId}:${editor.version||'unversioned'}:section-recommendations`}
+        profileId={profileId}
+        api={api}
+      />}
       {contentTab==='Automation'&&<AutomationScreen
         schedulerReady={ready?.checks.scheduler??null}
         queueDepth={automationCounts?.profileId===profileId?automationCounts.queueDepth:null}
@@ -2956,6 +2963,7 @@ function App() {
             })}>Save schedule</button>}
             </>}
           </div>})}
+          <CampaignAnalytics key={`campaigns:${profileId}`} profileId={profileId}/>
         </section>
         {operationMode==='FIXTURE'&&<section className="panel"><h2>Fictional local source</h2><p>Collect fictional jobs for your saved profile to test document preparation, dry-run, mock confirmation and tracking without contacting an employer.</p>{!activeSearchViewOnly&&<button type="button" disabled={!!busy||!profileId} onClick={()=>void action('Collecting local fixture jobs',collectLocalFixtureJobs)}>Collect local fixture jobs</button>}<p>The demo creates a separate fictional profile.</p><button disabled={!!busy} onClick={()=>void action('Loading fictional demo',demo)}>Load fictional demo</button></section>}
       </>}

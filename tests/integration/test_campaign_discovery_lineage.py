@@ -1,9 +1,10 @@
 """Synthetic saved-search campaign snapshot lineage checks for #459."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import json
 import tempfile
 import unittest
+from copy import deepcopy
 from unittest.mock import patch
 
 from sqlalchemy import select, update
@@ -169,6 +170,83 @@ class CampaignDiscoveryLineageTests(unittest.TestCase):
             )).all()
         self.assertEqual(operations, [])
         collect.assert_not_called()
+
+    def test_disabling_campaign_after_enqueue_blocks_exact_profile_after_restart(self):
+        scheduled = schedule_due_search_profiles(self.store, self.at)
+        self.assertEqual(len(scheduled["scheduled"]), 1)
+        operation_id = scheduled["scheduled"][0]["operation_id"]
+        queued_params = self.operation_params(operation_id)
+        self.assertEqual(queued_params["profile_ids"], ["fixture"])
+        self.assertEqual(queued_params["search_profile_id"], "campaign-search")
+        self.assertTrue(
+            queued_params["campaign_snapshot"]["criteria"]["campaign_configuration"]
+            ["automation_policy"]["allow_scheduled_discovery"]
+        )
+        selected_profile_before = self.store.profile("fixture")
+        unrelated_profile = deepcopy(PROFILE)
+        unrelated_profile.update({"id": "fixture-unrelated", "name": "Jordan Fixture"})
+        unrelated_profile["email"] = "jordan@example.test"
+        self.store.save_profile(unrelated_profile)
+        unrelated_profile_before = self.store.profile("fixture-unrelated")
+        # Persist only this saved campaign's switch. Global automation switches
+        # from spec section 152 are separate and are not part of this proof.
+        self.save_search(allow_scheduled_discovery=False)
+        disabled_campaign_before = get_search_profile(self.store, "campaign-search")
+        self.assertEqual(self.store.profile("fixture"), selected_profile_before)
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        self.assertEqual(self.operation_params(operation_id), queued_params)
+        self.assertEqual(get_search_profile(self.store, "campaign-search")["criteria"]["campaign_configuration"]["automation_policy"]["allow_scheduled_discovery"], False)
+        self.assertEqual(self.store.profile("fixture-unrelated"), unrelated_profile_before)
+        self.assertEqual(self.store.profile("fixture"), selected_profile_before)
+
+        environment = {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_OUTPUT_DIR": str(self.root),
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:8090",
+        }
+        with patch.dict("os.environ", environment), \
+                patch("workers.tasks.revalidate_browser_discovery_admission") as browser, \
+                patch("workers.tasks.record_running_operation_progress") as progress, \
+                patch("workers.tasks.collect_source") as collect:
+            result = execute_operation(operation_id)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["error_category"], "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID")
+        browser.assert_not_called()
+        progress.assert_not_called()
+        collect.assert_not_called()
+        with self.store.engine.connect() as connection:
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one()
+            self.assertEqual(operation["entity_id"], "fixture")
+            self.assertEqual(operation["state"], "BLOCKED")
+            self.assertEqual(operation["error"], "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID")
+            operation_count = connection.execute(select(m.operations.c.id).where(
+                m.operations.c.kind == "DISCOVER",
+                m.operations.c.params["search_profile_id"].as_string() == "campaign-search",
+            )).all()
+        self.assertEqual(len(operation_count), 1)
+        self.assertEqual(get_search_profile(self.store, "campaign-search"), disabled_campaign_before)
+        self.assertEqual(self.store.profile("fixture-unrelated"), unrelated_profile_before)
+        self.assertEqual(self.store.profile("fixture"), selected_profile_before)
+
+        follow_up = schedule_due_search_profiles(self.store, self.at + timedelta(seconds=600))
+        self.assertEqual(follow_up["scheduled"], [])
+        self.assertTrue(any(
+            row["search_profile_id"] == "campaign-search"
+            and row["reason"] == "CAMPAIGN_AUTOMATION_DISABLED"
+            for row in follow_up["skipped"]
+        ))
+        with self.store.engine.connect() as connection:
+            operation_count_after = connection.execute(select(m.operations.c.id).where(
+                m.operations.c.kind == "DISCOVER",
+                m.operations.c.params["search_profile_id"].as_string() == "campaign-search",
+            )).all()
+        self.assertEqual(operation_count_after, operation_count)
+        self.assertEqual(self.store.profile("fixture-unrelated"), unrelated_profile_before)
 
     def test_edit_after_enqueue_blocks_before_browser_progress_or_collection(self):
         scheduled = schedule_due_search_profiles(self.store, self.at)

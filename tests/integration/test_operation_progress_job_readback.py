@@ -4,6 +4,7 @@ import unittest
 from sqlalchemy import select, update
 
 from packages.persistence import models as m
+from services.discovery.manual_capture import capture_manual_job
 from tests.integration.test_preparation_priority import PreparationPriorityTests
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
@@ -51,10 +52,24 @@ class OperationProgressJobReadbackTests(PreparationPriorityTests):
     def test_other_profile_only_job_id_is_not_disclosed(self):
         self.store.save_profile({**PROFILE, "id": "other", "name": "Other synthetic profile",
                                  "email": "other@example.test"})
-        foreign_job = self.job("foreign-only")
+        foreign_job = capture_manual_job(self.store, {
+            "request_id": "foreign-only", "title": "Synthetic foreign-only",
+            "company": "Example Systems",
+            "description": "Responsibilities:\n- Build Python SQL services for this fictional employer.",
+            "profile_id": "other",
+            "application_url": "https://boards.greenhouse.io/example/jobs/foreign-only",
+            "reference_url": "https://example.test/jobs/foreign-only",
+        })["job"]["id"]
         scored = self.client.post("/matches", json={"profile_id": "other", "request_id": "other-match"})
         self.assertEqual(scored.status_code, 202, scored.text)
         self.assertEqual(execute_operation(scored.json()["operation_id"])["status"], "COMPLETED")
+        with self.store.engine.connect() as connection:
+            associations = list(connection.execute(select(
+                m.matches.c.profile_id, m.matches.c.profile_version
+            ).where(m.matches.c.job_id == foreign_job)).all())
+        self.assertEqual({profile_id for profile_id, _ in associations}, {"other"})
+        self.assertEqual(len(associations), 1)
+        self.assertEqual(associations[0].profile_version, self.store.profile("other")["version"])
         operation_id = enqueue_operation(self.store, "PREPARE", "fixture", {"job_id": foreign_job})
         rows = self.client.get("/profiles/fixture/operations/progress").json()["operations"]
         row = next(item for item in rows if item["operation_id"] == operation_id)
