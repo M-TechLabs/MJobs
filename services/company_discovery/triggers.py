@@ -61,9 +61,10 @@ def queue_company_discovery(store, candidate, reason, profile_id=None, *, public
 
 def _refuse_shared_origin(candidate):
     """Shared ATS hosts never bind a company by name; they stay in review."""
-    website = str(candidate.get("company_website") or "").strip()
-    if website and is_shared_ats_domain(normalize_domain(website) or ""):
-        raise PublicFetchError("COMPANY_DOMAIN_REVIEW_REQUIRED")
+    for key in ("company_website", "website_url"):
+        website = str(candidate.get(key) or "").strip()
+        if website and is_shared_ats_domain(normalize_domain(website) or ""):
+            raise PublicFetchError("COMPANY_DOMAIN_REVIEW_REQUIRED")
 
 
 def _params(candidate, reason, profile_id, public, resolved, request_id):

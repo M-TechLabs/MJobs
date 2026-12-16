@@ -111,13 +111,21 @@ class CompanyDiscoveryTriggerMatrix054Tests(unittest.TestCase):
         self.assertEqual(len(self._company_operations()), 1)
 
     def test_shared_platform_origin_is_refused_for_review_without_an_operation(self):
-        for host in ("https://remotive.com/matrix-board", "https://matrix-tenant.wd5.myworkdayjobs.com"):
-            with self.subTest(host=host):
-                candidate = {"company_name": "Synthetic Shared Origin Co", "company_website": host}
-                with self.assertRaises((ValueError, PublicFetchError)):
-                    queue_company_discovery(self.store, candidate, "USER_ADDED_COMPANY",
-                                            "fixture", public=True)
-                self.assertEqual(self._company_operations(), [])
+        workday = "https://matrix-tenant.wd5.myworkdayjobs.com"
+        cases = (
+            ("company_website", "https://remotive.com/matrix-board"),
+            ("company_website", workday),
+            ("website_url", workday),
+        )
+        for reason in ("USER_ADDED_COMPANY", "HIGH_MATCH_JOB"):
+            for key, host in cases:
+                with self.subTest(reason=reason, key=key, host=host):
+                    candidate = {"company_name": "Synthetic Shared Origin Co", key: host}
+                    with self.assertRaises(PublicFetchError) as raised:
+                        queue_company_discovery(self.store, candidate, reason,
+                                                "fixture", public=True)
+                    self.assertEqual(str(raised.exception), "COMPANY_DOMAIN_REVIEW_REQUIRED")
+                    self.assertEqual(self._company_operations(), [])
 
     def test_automatic_intake_with_shared_origin_is_review_only_and_coalesced(self):
         def response(request):
