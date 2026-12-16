@@ -4,7 +4,7 @@ import {createRoot} from 'react-dom/client';
 import {fireEvent, getAllByRole, getByRole, queryByRole, waitFor} from '@testing-library/dom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {InterviewPreparation, type InterviewPrepPack} from './interview-preparation';
-import type {PrivateAudioRecord} from './private-audio-store';
+import {PrivateAudioSuperseded, type PrivateAudioRecord} from './private-audio-store';
 
 const pack: InterviewPrepPack = {
   schema_version: 1, pack_id: 'pack-1', pack_version: 1, profile_id: 'profile', profile_version: 'v1',
@@ -482,18 +482,25 @@ describe('mock interview session UI', () => {
 type AudioScope = {profileId: string; jobId: string; sessionId: string};
 function memoryAudioStore(options: {available?: boolean; putGate?: Promise<void>; putError?: Error} = {}) {
   const rows = new Map<string, PrivateAudioRecord>();
+  const boundaries = new Map<string, number>();
+  const restored: string[] = [];
   const control: {readback?: 'mismatch' | 'error'; beforeReadback?: () => void; gateNextGet?: Promise<void>;
-    gateFaultedRead?: Promise<void>; compensateFails?: boolean} = {};
+    gateFaultedRead?: Promise<void>; gateCompensate?: Promise<void>; compensateFails?: boolean} = {};
   // A readback fault applies only to the read that follows a put, never to the pre-save snapshot read.
   let pendingFault: 'mismatch' | 'error' | undefined;
   const keyOf = (scope: AudioScope) => JSON.stringify([scope.profileId, scope.jobId, scope.sessionId]);
+  const boundaryOf = (scope: AudioScope) => JSON.stringify(['boundary', scope.profileId, scope.jobId, scope.sessionId]);
+  const generationOf = (scope: AudioScope) => boundaries.get(boundaryOf(scope)) ?? 0;
   return {
     rows,
+    restored,
     control,
     available: vi.fn(() => options.available ?? true),
+    generation: vi.fn(async (scope: AudioScope) => generationOf(scope)),
     // Like IndexedDB, a write is applied when issued; the gate only delays its reported completion.
-    put: vi.fn(async (record: PrivateAudioRecord) => {
+    put: vi.fn(async (record: PrivateAudioRecord, generation: number) => {
       if (options.putError) throw options.putError;
+      if (generationOf(record) !== generation) throw new PrivateAudioSuperseded();
       rows.set(keyOf(record), record);
       pendingFault = control.readback;
       await options.putGate;
@@ -509,12 +516,21 @@ function memoryAudioStore(options: {available?: boolean; putGate?: Promise<void>
       if (fault === 'mismatch' && row) return {...row, bytes: row.bytes + 1};
       return row;
     }),
-    remove: vi.fn(async (scope: AudioScope) => { rows.delete(keyOf(scope)); }),
-    compensate: vi.fn(async (scope: AudioScope, expectedVersion: string, previous: PrivateAudioRecord | null) => {
+    forget: vi.fn(async (scope: AudioScope, expectedVersion: string | null) => {
+      const current = rows.get(keyOf(scope));
+      const generation = generationOf(scope);
+      if (expectedVersion !== null && current && current.version !== expectedVersion) return {removed: false, generation};
+      if (current) rows.delete(keyOf(scope));
+      boundaries.set(boundaryOf(scope), generation + 1);
+      return {removed: Boolean(current), generation: generation + 1};
+    }),
+    compensate: vi.fn(async (scope: AudioScope, expectedVersion: string, previous: PrivateAudioRecord | null, generation: number) => {
+      if (control.gateCompensate) { const gate = control.gateCompensate; control.gateCompensate = undefined; await gate; }
       if (control.compensateFails) throw new Error('compensation unavailable');
       const current = rows.get(keyOf(scope));
       if (!current || current.version !== expectedVersion) return 'skipped';
-      if (previous) { rows.set(keyOf(scope), previous); return 'restored'; }
+      // Mirrors the store: restore only while the generation that authorized the prior clip is still current.
+      if (previous && generationOf(scope) === generation) { rows.set(keyOf(scope), previous); restored.push(previous.version); return 'restored'; }
       rows.delete(keyOf(scope));
       return 'removed';
     }),
@@ -594,7 +610,7 @@ describe('durable private audio (synthetic media only)', () => {
       await waitFor(() => expect(statusText(container).some(text => text.includes('Audio saved in this browser only'))).toBe(true));
       expect(store.put).toHaveBeenCalledWith(expect.objectContaining({
         profileId: 'profile', jobId: 'job', mimeType: 'audio/webm', bytes: 'synthetic-only'.length, expiresAt: expect.any(String),
-      }));
+      }), expect.any(Number));
       const sessionId = JSON.parse(localStorage.getItem(key) ?? '[]')[0].id as string;
       expect(store.put.mock.calls[0][0].sessionId).toBe(sessionId);
       expect(localStorage.getItem(key)).not.toContain('synthetic-only');
@@ -690,7 +706,7 @@ describe('durable private audio (synthetic media only)', () => {
       expect(store.put).toHaveBeenCalledTimes(1);
       expect(store.rows.size).toBe(1);
       await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Delete session'})));
-      expect(store.remove).toHaveBeenCalledTimes(1);
+      expect(store.forget).toHaveBeenCalledTimes(1);
       await act(async () => gate.resolve());
       await waitFor(() => expect(statusText(container).some(text => text.includes('Audio saved in this browser only'))).toBe(false));
       expect(store.rows.size).toBe(0);
@@ -715,7 +731,7 @@ describe('durable private audio (synthetic media only)', () => {
       await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Stop audio recording'})));
       await act(async () => root.render(<InterviewPreparation profileId="profile-b" jobId="job-b" packs={[otherPack]} sessionStorage={localStorage} privateAudio={store} fetcher={scopedFetcher('profile-b', 'job-b', otherPack)}/>));
       await act(async () => gate.resolve());
-      await waitFor(() => expect(store.compensate).toHaveBeenCalledWith(expect.objectContaining({profileId: 'profile', jobId: 'job'}), expect.any(String), null));
+      await waitFor(() => expect(store.compensate).toHaveBeenCalledWith(expect.objectContaining({profileId: 'profile', jobId: 'job'}), expect.any(String), null, expect.any(Number)));
       expect(store.rows.size).toBe(0);
       expect(statusText(container).some(text => text.includes('Saved audio in this browser'))).toBe(false);
     } finally {
@@ -747,7 +763,7 @@ describe('durable audio readback failures and interruption (synthetic media only
       await waitFor(() => expect(statusText(container).some(text => text.includes('could not be saved in this browser'))).toBe(true));
       // Causal: the committed row written by put was removed after the failed verification.
       expect(store.put).toHaveBeenCalledTimes(1);
-      expect(store.compensate).toHaveBeenCalledWith(expect.objectContaining({profileId: 'profile', jobId: 'job'}), expect.any(String), null);
+      expect(store.compensate).toHaveBeenCalledWith(expect.objectContaining({profileId: 'profile', jobId: 'job'}), expect.any(String), null, expect.any(Number));
       expect(store.rows.size).toBe(0);
       expect(statusText(container).some(text => text.includes('Saved audio in this browser'))).toBe(false);
 
@@ -949,6 +965,75 @@ describe('review repairs: live binding and unknown state (synthetic media only)'
       await waitFor(() => expect(statusText(container).some(text => text.includes('Saved audio state is unknown'))).toBe(true));
       expect(statusText(container).some(text => text.includes('Saved audio in this browser ·'))).toBe(false);
       expect(getByRole(container, 'button', {name: 'Delete saved audio'})).toBeTruthy();
+    } finally {
+      await act(async () => root.unmount()); container.remove(); mic.restore();
+    }
+  });
+});
+
+describe('consent boundary and stale compensation (synthetic media only)', () => {
+  const key = 'mjobs.mock-interview.v1:profile:job';
+  const scopeKey = (sessionId: string) => JSON.stringify(['profile', 'job', sessionId]);
+
+  async function recordOnce(container: HTMLElement) {
+    await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+    await waitFor(() => expect(statusText(container).some(text => text.includes('Microphone recording is active'))).toBe(true));
+    await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Stop audio recording'})));
+  }
+
+  it('a deletion that commits before a stale restore is never followed by a restored prior clip', async () => {
+    const mic = stubMicrophone(true);
+    const store = memoryAudioStore();
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} privateAudio={store} fetcher={fetcher}/>));
+      await startDurableSession(container);
+      await recordOnce(container);
+      await waitFor(() => expect(statusText(container).some(text => text.includes('Audio saved in this browser only'))).toBe(true));
+      const sessionId = JSON.parse(localStorage.getItem(key) ?? '[]')[0].id as string;
+      const gate = deferred<void>();
+      store.control.readback = 'mismatch';
+      store.control.gateCompensate = gate.promise;
+      await recordOnce(container);
+      await waitFor(() => expect(store.compensate).toHaveBeenCalled());
+      // The deletion's transaction commits first; the restoring transaction is still waiting to run.
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Delete session'})));
+      expect(store.forget).toHaveBeenCalledWith(expect.objectContaining({sessionId}), null);
+      await act(async () => gate.resolve());
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+      expect(store.restored).toEqual([]);
+      expect(store.rows.get(scopeKey(sessionId))).toBeUndefined();
+      expect(statusText(container).some(text => text.includes('Saved audio in this browser'))).toBe(false);
+    } finally {
+      await act(async () => root.unmount()); container.remove(); mic.restore();
+    }
+  });
+
+  it('a still-authorized newer clip survives a stale compensation for an older failed write', async () => {
+    const mic = stubMicrophone(true);
+    const store = memoryAudioStore();
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} privateAudio={store} fetcher={fetcher}/>));
+      await startDurableSession(container);
+      await recordOnce(container);
+      await waitFor(() => expect(statusText(container).some(text => text.includes('Audio saved in this browser only'))).toBe(true));
+      const sessionId = JSON.parse(localStorage.getItem(key) ?? '[]')[0].id as string;
+      const gate = deferred<void>();
+      store.control.readback = 'mismatch';
+      store.control.gateCompensate = gate.promise;
+      await recordOnce(container);
+      await waitFor(() => expect(store.compensate).toHaveBeenCalled());
+      // A newer clip is authorized under the same generation while the stale compensation waits.
+      const newer = {profileId: 'profile', jobId: 'job', sessionId, blob: new Blob(['newer synthetic clip'], {type: 'audio/webm'}),
+        mimeType: 'audio/webm', bytes: 'newer synthetic clip'.length, savedAt: '2026-12-14T23:30:00.000Z', expiresAt: null, version: 'newer-authorized'};
+      store.rows.set(scopeKey(sessionId), newer);
+      await act(async () => gate.resolve());
+      await waitFor(() => expect(statusText(container).some(text => text.includes('Saved audio in this browser'))).toBe(true));
+      expect(store.rows.get(scopeKey(sessionId))?.version).toBe('newer-authorized');
+      expect(store.restored).toEqual([]);
     } finally {
       await act(async () => root.unmount()); container.remove(); mic.restore();
     }

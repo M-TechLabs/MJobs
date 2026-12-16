@@ -1,22 +1,33 @@
 // Durable, browser-local storage for opt-in mock-interview audio. Nothing here uploads audio or touches the server.
-// Records are keyed by profile, job and session so a clip can never be read under another scope.
+// Clips are keyed by profile, job and session. Each session also has a consent generation in a boundaries store.
+// Every clip put, restore and forget reads that generation in the same IndexedDB transaction as the clip change,
+// so a deletion can never be undone by work that was authorized under an older generation.
 
 export type PrivateAudioScope = {profileId: string; jobId: string; sessionId: string};
 export type PrivateAudioMeta = PrivateAudioScope & {mimeType: string; bytes: number; savedAt: string; expiresAt: string | null; version: string};
-export type CompensationOutcome = 'restored' | 'removed' | 'skipped';
 export type PrivateAudioRecord = PrivateAudioMeta & {blob: Blob};
+export type CompensationOutcome = 'restored' | 'removed' | 'skipped';
+export type ForgetOutcome = {removed: boolean; generation: number};
 
 export type PrivateAudioStore = {
   /** Synchronous capability check; false means no request may be started that depends on durable storage. */
   available(): boolean;
-  put(record: PrivateAudioRecord): Promise<void>;
+  /** Current consent generation for one session. Capture it when consent is given, before any write it authorizes. */
+  generation(scope: PrivateAudioScope): Promise<number>;
+  /** Writes only while the session generation still equals `generation`; otherwise rejects with PrivateAudioSuperseded. */
+  put(record: PrivateAudioRecord, generation: number): Promise<void>;
   get(scope: PrivateAudioScope): Promise<PrivateAudioRecord | null>;
-  remove(scope: PrivateAudioScope): Promise<void>;
   /**
-   * Conditional compensation for a write whose verification failed after commit. It acts only while the stored version
-   * is still expectedVersion: it restores previous (or removes the row if null) and is a no-op after a later write or deletion.
+   * Deletion boundary. expectedVersion null deletes any clip. A non-null expectedVersion deletes only that clip; when a
+   * different clip is stored, nothing changes and removed is false. Every forget bumps the generation atomically.
    */
-  compensate(scope: PrivateAudioScope, expectedVersion: string, previous: PrivateAudioRecord | null): Promise<CompensationOutcome>;
+  forget(scope: PrivateAudioScope, expectedVersion: string | null): Promise<ForgetOutcome>;
+  /**
+   * Conditional compensation for a write whose verification failed. It acts only while the stored version equals
+   * expectedVersion. It restores `previous` only while the generation still equals `generation`; otherwise it removes
+   * the expected version and never revives older bytes.
+   */
+  compensate(scope: PrivateAudioScope, expectedVersion: string, previous: PrivateAudioRecord | null, generation: number): Promise<CompensationOutcome>;
   /** Deletes expired clips and clips whose session is no longer kept for this profile/job, then returns surviving metadata. */
   reconcile(profileId: string, jobId: string, keptSessionIds: ReadonlySet<string>, now: number): Promise<PrivateAudioMeta[]>;
 };
@@ -24,9 +35,13 @@ export type PrivateAudioStore = {
 export type IndexedDbFactoryLike = Pick<IDBFactory, 'open'>;
 
 export const PRIVATE_AUDIO_DB_NAME = 'mjobs.private-audio.v1';
+export const PRIVATE_AUDIO_DB_VERSION = 2;
 export const PRIVATE_AUDIO_STORE_NAME = 'clips';
+export const PRIVATE_AUDIO_BOUNDARY_STORE_NAME = 'boundaries';
 export const MAX_PRIVATE_AUDIO_BYTES = 25_000_000;
 export const MAX_PRIVATE_AUDIO_RECORDS = 50;
+/** Version given to rows written before clip versions existed; any other missing or malformed version is invalid. */
+export const LEGACY_CLIP_VERSION = 'legacy';
 
 export class PrivateAudioUnavailableError extends Error {
   constructor(message = 'Private audio storage is unavailable in this browser.') {
@@ -35,10 +50,22 @@ export class PrivateAudioUnavailableError extends Error {
   }
 }
 
+/** The session's consent generation changed (deletion or opt-out) before this write could commit. Nothing was written. */
+export class PrivateAudioSuperseded extends Error {
+  constructor() {
+    super('Private audio consent changed before this clip was saved; nothing was written.');
+    this.name = 'PrivateAudioSuperseded';
+  }
+}
+
 type StoredRow = PrivateAudioRecord & {key: string};
 
 function rowKey(scope: PrivateAudioScope) {
   return JSON.stringify([scope.profileId, scope.jobId, scope.sessionId]);
+}
+
+function boundaryKey(scope: PrivateAudioScope) {
+  return JSON.stringify(['boundary', scope.profileId, scope.jobId, scope.sessionId]);
 }
 
 function requestValue<T>(request: IDBRequest<T>): Promise<T> {
@@ -62,11 +89,15 @@ function openDatabase(factory: IndexedDbFactoryLike | undefined): Promise<IDBDat
   }
   return new Promise((resolve, reject) => {
     let request: IDBOpenDBRequest;
-    try { request = factory.open(PRIVATE_AUDIO_DB_NAME, 1); }
+    try { request = factory.open(PRIVATE_AUDIO_DB_NAME, PRIVATE_AUDIO_DB_VERSION); }
     catch { reject(new PrivateAudioUnavailableError()); return; }
     request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(PRIVATE_AUDIO_STORE_NAME)) {
-        request.result.createObjectStore(PRIVATE_AUDIO_STORE_NAME, {keyPath: 'key'});
+      const db = request.result;
+      if (!db.objectStoreNames.contains(PRIVATE_AUDIO_STORE_NAME)) {
+        db.createObjectStore(PRIVATE_AUDIO_STORE_NAME, {keyPath: 'key'});
+      }
+      if (!db.objectStoreNames.contains(PRIVATE_AUDIO_BOUNDARY_STORE_NAME)) {
+        db.createObjectStore(PRIVATE_AUDIO_BOUNDARY_STORE_NAME, {keyPath: 'key'});
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -74,9 +105,6 @@ function openDatabase(factory: IndexedDbFactoryLike | undefined): Promise<IDBDat
     request.onblocked = () => reject(new PrivateAudioUnavailableError('Private audio storage is blocked by another open page.'));
   });
 }
-
-/** Version given to rows written before clip versions existed; any other missing or malformed version is invalid. */
-export const LEGACY_CLIP_VERSION = 'legacy';
 
 function isStoredRow(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false;
@@ -115,6 +143,21 @@ async function withDatabase<T>(factory: IndexedDbFactoryLike | undefined, work: 
   finally { db.close(); }
 }
 
+function openTransaction(db: IDBDatabase, mode: IDBTransactionMode) {
+  // Clips and boundaries share one transaction, so the generation check and the clip change commit or abort together.
+  const transaction = db.transaction([PRIVATE_AUDIO_STORE_NAME, PRIVATE_AUDIO_BOUNDARY_STORE_NAME], mode);
+  return {
+    transaction,
+    clips: transaction.objectStore(PRIVATE_AUDIO_STORE_NAME),
+    bounds: transaction.objectStore(PRIVATE_AUDIO_BOUNDARY_STORE_NAME),
+  };
+}
+
+async function readGeneration(bounds: IDBObjectStore, scope: PrivateAudioScope): Promise<number> {
+  const row = await requestValue(bounds.get(boundaryKey(scope)) as IDBRequest<{generation: number} | undefined>);
+  return row?.generation ?? 0;
+}
+
 /** IndexedDB-backed store. Each operation uses its own connection and transaction, and every write is bounded. */
 export function createPrivateAudioStore(
   factoryProvider: () => IndexedDbFactoryLike | undefined = () => globalThis.indexedDB,
@@ -125,7 +168,16 @@ export function createPrivateAudioStore(
       return Boolean(factory && typeof factory.open === 'function');
     },
 
-    async put(record) {
+    async generation(scope) {
+      return withDatabase(factoryProvider(), async db => {
+        const {transaction, bounds} = openTransaction(db, 'readonly');
+        const generation = await readGeneration(bounds, scope);
+        await transactionDone(transaction);
+        return generation;
+      });
+    },
+
+    async put(record, generation) {
       if (!(record.blob instanceof Blob) || record.blob.size !== record.bytes) {
         throw new Error('Private audio record size is inconsistent.');
       }
@@ -133,21 +185,23 @@ export function createPrivateAudioStore(
         throw new Error('Audio exceeds the local storage limit; export it now instead.');
       }
       await withDatabase(factoryProvider(), async db => {
-        const transaction = db.transaction(PRIVATE_AUDIO_STORE_NAME, 'readwrite');
-        const store = transaction.objectStore(PRIVATE_AUDIO_STORE_NAME);
+        const {transaction, clips, bounds} = openTransaction(db, 'readwrite');
+        if (await readGeneration(bounds, record) !== generation) {
+          transaction.abort();
+          throw new PrivateAudioSuperseded();
+        }
         const key = rowKey(record);
-        const existing = await requestValue(store.get(key));
+        const existing = await requestValue(clips.get(key));
         if (existing === undefined) {
-          const count = await requestValue(store.count());
+          const count = await requestValue(clips.count());
           if (count >= MAX_PRIVATE_AUDIO_RECORDS) {
             transaction.abort();
             throw new Error('Private audio storage is full; delete saved audio to keep another clip.');
           }
         }
-        const row: StoredRow = {...record, key};
-        store.put(row);
-        // Verify the committed-to-be row inside the same transaction. A mismatch aborts, so the prior clip survives and nothing new commits.
-        const readback = rowOf(await requestValue(store.get(key)));
+        clips.put({...record, key});
+        // Verify the committed-to-be row inside the same transaction. A mismatch aborts, so the prior clip survives.
+        const readback = rowOf(await requestValue(clips.get(key)));
         if (!readback || !sameRecord(readback, record)) {
           transaction.abort();
           throw new Error('Private audio readback did not match the written clip; nothing was saved.');
@@ -158,8 +212,8 @@ export function createPrivateAudioStore(
 
     async get(scope) {
       return withDatabase(factoryProvider(), async db => {
-        const transaction = db.transaction(PRIVATE_AUDIO_STORE_NAME, 'readonly');
-        const value = rowOf(await requestValue(transaction.objectStore(PRIVATE_AUDIO_STORE_NAME).get(rowKey(scope))));
+        const {transaction, clips} = openTransaction(db, 'readonly');
+        const value = rowOf(await requestValue(clips.get(rowKey(scope))));
         await transactionDone(transaction);
         if (!value) return null;
         // A record is returned only when its stored identity exactly matches the requested scope.
@@ -169,28 +223,42 @@ export function createPrivateAudioStore(
       });
     },
 
-    async remove(scope) {
-      await withDatabase(factoryProvider(), async db => {
-        const transaction = db.transaction(PRIVATE_AUDIO_STORE_NAME, 'readwrite');
-        transaction.objectStore(PRIVATE_AUDIO_STORE_NAME).delete(rowKey(scope));
+    async forget(scope, expectedVersion) {
+      return withDatabase(factoryProvider(), async db => {
+        const {transaction, clips, bounds} = openTransaction(db, 'readwrite');
+        const current = rowOf(await requestValue(clips.get(rowKey(scope))));
+        const generation = await readGeneration(bounds, scope);
+        if (expectedVersion !== null && current && current.version !== expectedVersion) {
+          // A different (newer, still-authorized) clip is stored: leave it and its generation untouched.
+          await transactionDone(transaction);
+          return {removed: false, generation};
+        }
+        if (current) clips.delete(rowKey(scope));
+        bounds.put({key: boundaryKey(scope), generation: generation + 1});
         await transactionDone(transaction);
+        return {removed: current !== null, generation: generation + 1};
       });
     },
 
-    async compensate(scope, expectedVersion, previous) {
+    async compensate(scope, expectedVersion, previous, generation) {
       if (previous && (previous.profileId !== scope.profileId || previous.jobId !== scope.jobId
           || previous.sessionId !== scope.sessionId || previous.version === expectedVersion)) {
         throw new Error('Compensation target does not match the failed write.');
       }
       return withDatabase(factoryProvider(), async db => {
-        const transaction = db.transaction(PRIVATE_AUDIO_STORE_NAME, 'readwrite');
-        const store = transaction.objectStore(PRIVATE_AUDIO_STORE_NAME);
+        const {transaction, clips, bounds} = openTransaction(db, 'readwrite');
         const key = rowKey(scope);
-        const current = rowOf(await requestValue(store.get(key)));
+        const current = rowOf(await requestValue(clips.get(key)));
         let outcome: CompensationOutcome = 'skipped';
         if (current && current.version === expectedVersion) {
-          if (previous) { store.put({...previous, key}); outcome = 'restored'; }
-          else { store.delete(key); outcome = 'removed'; }
+          // Restore only under the generation that authorized the prior clip; otherwise remove our own failed bytes.
+          if (previous && await readGeneration(bounds, scope) === generation) {
+            clips.put({...previous, key});
+            outcome = 'restored';
+          } else {
+            clips.delete(key);
+            outcome = 'removed';
+          }
         }
         await transactionDone(transaction);
         return outcome;
@@ -199,16 +267,15 @@ export function createPrivateAudioStore(
 
     async reconcile(profileId, jobId, keptSessionIds, now) {
       return withDatabase(factoryProvider(), async db => {
-        const transaction = db.transaction(PRIVATE_AUDIO_STORE_NAME, 'readwrite');
-        const store = transaction.objectStore(PRIVATE_AUDIO_STORE_NAME);
-        const rows = await requestValue(store.getAll());
+        const {transaction, clips} = openTransaction(db, 'readwrite');
+        const rows = await requestValue(clips.getAll());
         const survivors: PrivateAudioMeta[] = [];
         for (const row of rows) {
           // Rows that are malformed or belong to another profile/job are left untouched.
           const stored = rowOf(row);
           if (!stored || stored.profileId !== profileId || stored.jobId !== jobId) continue;
           const expired = stored.expiresAt !== null && Date.parse(stored.expiresAt) <= now;
-          if (expired || !keptSessionIds.has(stored.sessionId)) store.delete(stored.key);
+          if (expired || !keptSessionIds.has(stored.sessionId)) clips.delete(stored.key);
           else survivors.push(metaOf(stored));
         }
         await transactionDone(transaction);

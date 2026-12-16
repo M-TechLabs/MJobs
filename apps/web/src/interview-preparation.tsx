@@ -4,7 +4,7 @@ import {
   saveMockInterviewSession, type MockInterviewSession, type SessionStorage,
 } from './mock-interview-history';
 import {
-  MAX_PRIVATE_AUDIO_BYTES, privateAudioStore, retentionExpiry, type PrivateAudioMeta, type PrivateAudioRecord,
+  MAX_PRIVATE_AUDIO_BYTES, PrivateAudioSuperseded, privateAudioStore, retentionExpiry, type PrivateAudioMeta, type PrivateAudioRecord,
   type PrivateAudioScope, type PrivateAudioStore,
 } from './private-audio-store';
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
@@ -78,7 +78,7 @@ type OwnedAudioClip = RecordingRequest & {blob: Blob};
 type ActiveAudioRecording = {
   request: RecordingRequest; recorder: MediaRecorder; stream: MediaStream; chunks: Blob[]; interrupted: boolean;
   /** Set only for sessions that explicitly opted in to durable local audio when recording started. */
-  durable: {retentionDays: number | null} | null;
+  durable: {retentionDays: number | null; generation: number} | null;
 };
 
 function stopMediaTracks(stream: MediaStream) {
@@ -460,7 +460,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
   }
 
   /** Writes one confirmed clip to durable local storage. Only a matching readback is reported as saved. */
-  async function persistAudio(request: RecordingRequest, blob: Blob, mimeType: string, retentionDays: number | null) {
+  async function persistAudio(request: RecordingRequest, blob: Blob, mimeType: string, retentionDays: number | null, generation: number) {
     const owner = {profileId: request.profileId, jobId: request.jobId, sessionId: request.sessionId};
     const epoch = audioEpoch(owner.sessionId);
     // Live: same mounted scope, no deletion or saved-audio invalidation since recording stopped, and the session is still durable.
@@ -490,15 +490,20 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     }
     if (!live()) { stopSaving(); return; }
     try {
-      await privateAudio.put({...meta, blob});
+      await privateAudio.put({...meta, blob}, generation);
     } catch (failure) {
       stopSaving();
+      if (failure instanceof PrivateAudioSuperseded) {
+        // Consent or deletion superseded this clip inside the store transaction: nothing was written, so show the store's truth.
+        await refreshSavedAudio(owner);
+        return;
+      }
       failNotice(failure instanceof Error ? failure.message : 'local storage write failed');
       return;
     }
     // Every compensation is keyed by this exact version, so it never deletes or revives a later write or deletion.
     const compensate = async (restore: PrivateAudioRecord | null) => {
-      try { return await privateAudio.compensate(owner, version, restore); }
+      try { return await privateAudio.compensate(owner, version, restore, generation); }
       catch { return 'failed' as const; }
     };
     if (!live()) {
@@ -528,10 +533,6 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     }
     // Verification failed while live: restore the accepted prior clip if our version is still current.
     const outcome = await compensate(previous);
-    if (outcome === 'restored' && previous && !live()) {
-      // Invalidated while restoring: remove the restored copy by its exact version so nothing is revived.
-      try { await privateAudio.compensate(owner, previous.version, null); } catch { /* reported as unknown below */ }
-    }
     if (!matchesScopeOf(request)) return;
     if (!live()) {
       await refreshSavedAudio(owner);
@@ -616,8 +617,8 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     invalidateAudio(session.id);
     try {
       // Delete exactly the clip the user saw; a newer or unknown copy is never removed by key.
-      if (shown) await privateAudio.compensate(owner, shown.version, null);
-      else await privateAudio.remove(owner);
+      // Deletion is a consent boundary: it bumps the generation atomically and removes only the clip the user saw.
+      await privateAudio.forget(owner, shown ? shown.version : null);
       const current = await privateAudio.get(owner);
       if (!matchesScopeOf(owner)) return;
       setAudioState(session.id, current ? metaOf(current) : null);
@@ -681,6 +682,27 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     }
     recordingRequest.current = request;
     setPendingRecording(request);
+    // Consent boundary: capture the session generation now, before permission, so later deletion or opt-out supersedes this clip.
+    let durableConsent: {retentionDays: number | null; generation: number} | null = null;
+    if (durable) {
+      try {
+        durableConsent = {
+          retentionDays: durable.retentionDays,
+          generation: await privateAudio.generation({profileId, jobId, sessionId: request.sessionId}),
+        };
+      } catch {
+        if (recordingRequest.current === request) recordingRequest.current = null;
+        if (matchesCurrentIdentity(request)) {
+          setPendingRecording(null);
+          setRecordingNotice('Durable local audio storage could not confirm consent, so no microphone access was requested. Your text responses remain saved.', request);
+        }
+        return;
+      }
+      if (recordingRequest.current !== request || !matchesCurrentIdentity(request)) {
+        if (recordingRequest.current === request) recordingRequest.current = null;
+        return;
+      }
+    }
     let stream: MediaStream | null = null;
     try {
       // This is the only permission request, and it runs only from the explicit user action.
@@ -692,7 +714,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
         return;
       }
       const recorder = new MediaRecorder(grantedStream);
-      const entry: ActiveAudioRecording = {request, recorder, stream: grantedStream, chunks: [], interrupted: false, durable};
+      const entry: ActiveAudioRecording = {request, recorder, stream: grantedStream, chunks: [], interrupted: false, durable: durableConsent};
       recording.current = entry;
       recorder.ondataavailable = event => {
         if (matchesCurrentIdentity(request) && recording.current === entry && event.data.size) entry.chunks.push(event.data);
@@ -715,7 +737,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
           : 'Audio stopped before any data was captured. Text responses remain saved.', request);
         else if (entry.durable && blob) {
           setRecordingNotice('Saving audio in this browser only…', request);
-          void persistAudio(request, blob, blob.type || recorder.mimeType || 'audio/webm', entry.durable.retentionDays);
+          void persistAudio(request, blob, blob.type || recorder.mimeType || 'audio/webm', entry.durable.retentionDays, entry.durable.generation);
         }
         else setRecordingNotice(blob
           ? 'Audio is ready for local export. It has not been uploaded or saved in interview history.'
@@ -779,7 +801,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     // Deleting the session also deletes its durable audio. In-flight writes for it become non-live and compensate by version.
     const owner = {profileId, jobId, sessionId: session.id};
     setAudioState(session.id, null);
-    void privateAudio.remove(owner).catch(() => setError('The session was deleted, but its saved audio could not be removed. Try again.'));
+    void privateAudio.forget(owner, null).catch(() => setError('The session was deleted, but its saved audio could not be removed. Try again.'));
   }
 
   async function openVersion(expected: InterviewPrepPack) {
