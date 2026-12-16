@@ -170,6 +170,21 @@ class WorkdayFormAnalyzerTests(unittest.TestCase):
         self.assertIsNone(result["fields"][0]["repeatable"])
         self.assertTrue(result["fields"][0]["requires_human_review"])
 
+    def test_required_blank_and_whitespace_labels_require_value_free_human_review(self):
+        for label in (None, "   "):
+            with self.subTest(label=label):
+                result = analyze_workday_form(form([field("custom-question-1", label=label,
+                    type="text")]))
+                self.assertEqual(result["status"], "REVIEW_REQUIRED")
+                self.assertIn("UNLABELED_REQUIRED_FIELD", result["reason"])
+                self.assertIsNone(result["fields"][0]["label"])
+                self.assertTrue(result["fields"][0]["requires_human_review"])
+                self.assertTrue(requires_workday_human_review(result))
+                self.assertNotIn("value", result["fields"][0])
+                self.assertNotIn("answer", result["fields"][0])
+                self.assertFalse(WORKDAY_FORM_CAPABILITIES["autofill"])
+                self.assertFalse(WORKDAY_FORM_CAPABILITIES["submission"])
+
     def test_workday_html_analyzer_ignores_input_option_and_textarea_values(self):
         result = analyze_workday_form_html(
             '<form><label for="email">Email</label>'
