@@ -479,4 +479,36 @@ describe('application route discovery', () => {
     expect(container.textContent).not.toContain('Employer discovery completed');
     expect(container.textContent).toContain('Discovery status could not be read');
   });
+
+  it('does not report a stale initial-read rejection after a successful save', async () => {
+    const read = deferred<VerifiedRouteDiscoveryIntentReceipt[]>();
+    const save = deferred<VerifiedRouteDiscoveryIntentReceipt | null>();
+    const onReadVerifiedRouteIntents = vi.fn<NonNullable<Props['onReadVerifiedRouteIntents']>>()
+      .mockReturnValue(read.promise);
+    const onSaveDestination = vi.fn<NonNullable<Props['onSaveDestination']>>()
+      .mockReturnValue(save.promise);
+    const value = props({profileId: pendingRouteIntent.profile_id, jobId: pendingRouteIntent.job_id,
+      onReadVerifiedRouteIntents, onSaveDestination});
+    await render(value);
+    await click(checkLabel);
+    await click(saveLabel);
+    await act(async () => save.resolve(pendingRouteIntent));
+    expect(container.textContent).toContain('is saved for this profile and job');
+    await act(async () => read.reject(new Error('STALE_READ')));
+    expect(container.textContent).toContain('is saved for this profile and job');
+    expect(container.textContent).not.toContain('could not be updated');
+    expect(container.textContent).not.toContain('Discovery status could not be read');
+  });
+
+  it('states that discovery is unavailable for a saved provider without creating a review', async () => {
+    const onSaveDestination = vi.fn<NonNullable<Props['onSaveDestination']>>()
+      .mockResolvedValue({discovery: 'UNAVAILABLE_PROVIDER'} as never);
+    const value = props({profileId: 'profile-a', jobId: 'job-1', onSaveDestination});
+    await render(value);
+    await click(checkLabel);
+    await click(saveLabel);
+    expect(container.textContent).toContain('Discovery is not available for this provider');
+    expect(container.textContent).not.toContain('is saved for this profile and job');
+    expect(container.textContent).not.toContain('could not be saved');
+  });
 });

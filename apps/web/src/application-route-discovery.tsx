@@ -64,11 +64,14 @@ type Props = {
   disabled?: boolean;
   onCheck: (routeId: string) => Promise<ApplicationRouteDiscoveryResult>;
   onReadVerifiedRouteIntents?: (routeId: string) => Promise<VerifiedRouteDiscoveryIntentReceipt[]>;
-  onSaveDestination?: (routeId: string, requestId: string) => Promise<VerifiedRouteDiscoveryIntentReceipt | null>;
+  onSaveDestination?: (routeId: string, requestId: string) => Promise<VerifiedRouteDiscoveryIntentReceipt | RouteSaveDiscoveryUnavailable | null>;
   onDiscoverBlockedAts?: (routeId: string) => Promise<BlockedAtsDiscoveryReceipt>;
   onApproveVerifiedRouteIntent?: (requestId: string, revision: number) => Promise<VerifiedRouteDiscoveryIntentReceipt>;
   onDismissVerifiedRouteIntent?: (requestId: string, revision: number) => Promise<VerifiedRouteDiscoveryIntentReceipt>;
 };
+
+// The route was saved, but this provider has no discovery collector.
+export type RouteSaveDiscoveryUnavailable = { discovery: 'UNAVAILABLE_PROVIDER' };
 
 export function safeCandidateUrl(value?: string) {
   if (!value) return null;
@@ -273,6 +276,7 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
   const routeIntent = routeIntents[0] ?? null;
   const [routeIntentAction, setRouteIntentAction] = useState<'approve' | 'dismiss' | null>(null);
   const [routeIntentFailed, setRouteIntentFailed] = useState(false);
+  const [discoveryUnavailable, setDiscoveryUnavailable] = useState(false);
   const [discoveryReceipt, setDiscoveryReceipt] = useState<BlockedAtsDiscoveryReceipt | null>(null);
   const [discoveryFailed, setDiscoveryFailed] = useState(false);
   const inFlight = useRef<'check' | 'save' | 'discover' | null>(null);
@@ -300,7 +304,8 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
         if (validated.some(receipt => receipt === null)) throw new Error('STALE_OR_FOREIGN_ROUTE_INTENT');
         setRouteIntents(validated as VerifiedRouteDiscoveryIntentReceipt[]);
       }).catch(() => {
-        if (current && mounted.current) setRouteIntentFailed(true);
+        // A read that predates a later save or review change must not report failure over it.
+        if (current && mounted.current && readEpoch === routeIntentEpoch.current) setRouteIntentFailed(true);
       });
     }
     return () => { current = false; };
@@ -342,7 +347,17 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
     try {
       const requestId = saveRequestId.current ?? crypto.randomUUID();
       saveRequestId.current = requestId;
-      const receipt = await onSaveDestination(routeId, requestId);
+      const outcome = await onSaveDestination(routeId, requestId);
+      if (outcome !== null && 'discovery' in outcome) {
+        if (mounted.current) {
+          routeIntentEpoch.current += 1;
+          setRouteIntents([]);
+          setDiscoveryUnavailable(true);
+          setSaved(true);
+        }
+        return;
+      }
+      const receipt = outcome;
       const validated = receipt === null ? null : validateVerifiedRouteIntentReceipt(
         receipt, routeId, profileId, jobId,
       );
@@ -350,6 +365,7 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
       if (mounted.current) {
         routeIntentEpoch.current += 1;
         setRouteIntents(validated ? [validated] : []);
+        setDiscoveryUnavailable(false);
         setSaved(true);
       }
     } catch {
@@ -437,6 +453,7 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
       {intent.state === 'COALESCED' && <p>This exact ATS tenant is already monitored; no duplicate discovery operation was queued.</p>}
       {intent.state === 'DISMISSED' && <p>The discovery review was dismissed. The saved route and route selection are unchanged.</p>}
     </div>)}
+    {saved && discoveryUnavailable && <p role="status">Discovery is not available for this provider. No discovery review was created. Your saved route and selection are unchanged. Nothing is submitted.</p>}
     {routeIntentFailed && routeIntents.length === 0 && <p role="alert">Discovery status could not be read. Reload the selected job to read its durable state. Nothing was resent.</p>}
     {result?.status === 'RESOLVED_EMPLOYER_ROUTE' && candidate && <div role="status">
       <p>Redirect reached a verified employer domain. Review the destination before using it. Your saved route and selection are unchanged.</p>

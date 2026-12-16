@@ -26,6 +26,9 @@ from workers.dispatch import enqueue_operation
 _ROUTE_FIELDS = ("id", "job_id", "company_id", "provider", "tenant", "requisition", "url")
 _ROUTE_INTENT_PREFIX = "verified-route-discovery-v1"
 _TYPED_REASON = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+# Providers with a bounded discovery collector. Other resolver-verifiable ATS
+# providers still save their route; they simply have no discovery intent.
+DISCOVERY_PROVIDERS = frozenset({"greenhouse", "lever"})
 
 
 def _digest(value):
@@ -195,6 +198,13 @@ def _intent_payload(row, *, can_approve=False):
     }
 
 
+def _intent_receipt(connection, row):
+    """Return the intent payload with the same outcome projection on every path."""
+    payload = _intent_payload(row)
+    payload["outcome"] = _route_intent_outcome(connection, row)
+    return payload
+
+
 def _route_intent_outcome(connection, row):
     """Project the durable worker state of an approved intent's operation.
 
@@ -250,6 +260,10 @@ def create_verified_route_discovery_intent(
     if (not isinstance(resolver_result, dict)
             or resolver_result.get("status") != "RESOLVED_ATS_ROUTE"):
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_RESULT_INVALID")
+    if str(resolver_result.get("provider") or "").casefold() not in DISCOVERY_PROVIDERS:
+        # The route save itself is already verified; discovery simply has no
+        # collector for this provider. Do not create an intent or fail the save.
+        return {"status": "UNSUPPORTED_PROVIDER", "intent": None}
     # Save phase two already holds the profile's version-fencing FOR SHARE lock;
     # do not upgrade it after the route rows are locked. Review/worker callers
     # retain the default exclusive profile lock through _context_for_row.
@@ -636,7 +650,7 @@ def dismiss_verified_route_discovery_intent(
                 and revision == row["revision"] - 1):
             raise ValueError("VERIFIED_ROUTE_DISCOVERY_REVISION_CONFLICT")
     if row["state"] == "DISMISSED":
-        return _intent_payload(row)
+        return _intent_receipt(connection, row)
     if row["state"] != "NEEDS_ORIGIN_REVIEW":
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_NOT_REVIEWABLE")
     timestamp = now()
@@ -648,7 +662,7 @@ def dismiss_verified_route_discovery_intent(
         "intent_id": row["id"], "fingerprint": row["fingerprint"],
         "profile_id": profile_id, "new_revision": revision + 1,
     })
-    return _intent_payload(dict(row, state="DISMISSED", revision=revision + 1))
+    return _intent_receipt(connection, dict(row, state="DISMISSED", revision=revision + 1))
 
 
 def _operation_params(connection, row, context, origin):
@@ -727,11 +741,11 @@ def approve_verified_route_discovery_intent(
     if row["state"] == "QUEUED":
         if type(revision) is not int or revision not in {row["revision"], row["revision"] - 1}:
             raise ValueError("VERIFIED_ROUTE_DISCOVERY_REVISION_CONFLICT")
-        return _intent_payload(row)
+        return _intent_receipt(connection, row)
     if row["state"] == "COALESCED":
         if type(revision) is not int or revision not in {row["revision"], row["revision"] - 1}:
             raise ValueError("VERIFIED_ROUTE_DISCOVERY_REVISION_CONFLICT")
-        return _intent_payload(row)
+        return _intent_receipt(connection, row)
     if type(revision) is not int or row["revision"] != revision:
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_REVISION_CONFLICT")
     if row["state"] != "NEEDS_ORIGIN_REVIEW":
@@ -759,7 +773,7 @@ def approve_verified_route_discovery_intent(
             "provider": row["provider"], "tenant": row["tenant"],
             "origin_sha256": origin_digest, "new_revision": revision + 1,
         })
-        return _intent_payload(dict(row, state="COALESCED", revision=revision + 1))
+        return _intent_receipt(connection, dict(row, state="COALESCED", revision=revision + 1))
 
     new_revision = revision + 1
     next_row = dict(row, revision=new_revision)
@@ -781,9 +795,7 @@ def approve_verified_route_discovery_intent(
         "origin_snapshot": origin, "origin_sha256": origin_digest,
     })
     queued = dict(next_row, state="QUEUED", operation_id=operation_id)
-    payload = _intent_payload(queued)
-    payload["outcome"] = _route_intent_outcome(connection, queued)
-    return payload
+    return _intent_receipt(connection, queued)
 
 
 def authorize_verified_route_discovery_intent(

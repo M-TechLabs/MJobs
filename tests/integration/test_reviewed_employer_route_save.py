@@ -1980,6 +1980,103 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
                 self.assertEqual(outcome["operation_state"], values["state"])
                 self.assertNotIn("https://private.example", str(outcome))
 
+    def test_typed_save_for_every_resolver_supported_provider_persists_route(self):
+        # Every host family the redirect resolver can verify must save (201). Only
+        # greenhouse and lever may create a discovery intent; the rest must report
+        # an explicit unavailable outcome rather than rolling the route save back.
+        from services.dedupe.route_redirects import ATS_HOSTS
+        path = ("/jobs/route-save-job/routes/route-save-aggregator/"
+                "save-verified-destination")
+        with self.store.engine.begin() as connection:
+            for provider in ATS_HOSTS:
+                if provider == "greenhouse":
+                    continue
+                upsert(connection, m.company_ats_tenants, {
+                    "id": f"route-save-tenant-{provider}",
+                    "company_id": "route-save-company",
+                    "provider": provider,
+                    "tenant_identifier": ("global:routesave" if provider == "lever"
+                                          else "routesave"),
+                    "organization_identifier": "", "board_identifier": "",
+                    "confidence": 0.95, "evidence": ["PUBLIC_API_BOARD"],
+                    "first_seen_at": "2026-10-09T00:00:00Z",
+                    "last_seen_at": "2026-10-09T00:00:00Z",
+                })
+        with self.client() as client:
+            for provider in sorted(ATS_HOSTS):
+                with self.subTest(provider=provider):
+                    host = ("jobs.lever.co" if provider == "lever"
+                            else sorted(ATS_HOSTS[provider])[0].replace("*.", "routesave."))
+                    tenant = "global:routesave" if provider == "lever" else "routesave"
+                    path_tail = ("00000000-0000-0000-0000-000000000001" if provider == "lever"
+                                 else "jobs/77")
+                    result = {
+                        "status": "RESOLVED_ATS_ROUTE",
+                        "candidate_url": f"https://{host}/routesave/{path_tail}",
+                        "provider": provider, "tenant": tenant,
+                    }
+                    before = self.route_count()
+                    with patch("apps.api.main.resolve_aggregator_redirect", return_value=result):
+                        saved = client.post(path, json={
+                            "profile_id": self.profile["id"],
+                            "expected_profile_version": self.profile_version,
+                            "request_id": f"typed-provider-{provider}",
+                        })
+                    self.assertEqual(saved.status_code, 201, f"{provider}: {saved.text}")
+                    self.assertTrue(saved.json()["created"])
+                    self.assertEqual(saved.json()["route"]["provider"], provider)
+                    self.assertEqual(self.route_count(), before + 1)
+                    discovery = saved.json()["verified_route_discovery_intent"]
+                    if provider in {"greenhouse", "lever"}:
+                        self.assertEqual(discovery["state"], "NEEDS_ORIGIN_REVIEW")
+                    else:
+                        self.assertEqual(discovery, {"status": "UNSUPPORTED_PROVIDER", "intent": None})
+        with self.store.engine.connect() as connection:
+            intents = connection.execute(select(m.verified_route_discovery_intents.c.provider)).scalars().all()
+        self.assertEqual(sorted(intents), ["greenhouse", "lever"])
+
+    def test_approve_and_dismiss_replays_carry_the_same_outcome_field_as_first_response(self):
+        path = ("/jobs/route-save-job/routes/route-save-aggregator/"
+                "save-verified-destination")
+        second = {"status": "RESOLVED_ATS_ROUTE",
+                  "candidate_url": "https://boards.greenhouse.io/routesave/jobs/78",
+                  "provider": "greenhouse", "tenant": "routesave"}
+        with self.client() as client:
+            with patch("apps.api.main.resolve_aggregator_redirect",
+                       return_value=self.verified_ats_result()):
+                saved = client.post(path, json={
+                    "profile_id": self.profile["id"],
+                    "expected_profile_version": self.profile_version,
+                    "request_id": "replay-approve-route"})
+            self.assertEqual(saved.status_code, 201, saved.text)
+            approve = f"/profiles/{self.profile['id']}/verified-route-discovery-intents/replay-approve-route/approve"
+            first = client.post(approve, json={
+                "expected_profile_version": self.profile_version, "revision": 1})
+            self.assertEqual(first.status_code, 200, first.text)
+            self.assertIn("outcome", first.json())
+            replay = client.post(approve, json={
+                "expected_profile_version": self.profile_version, "revision": 1})
+            self.assertEqual(replay.status_code, 200, replay.text)
+            self.assertIn("outcome", replay.json())
+            self.assertEqual(replay.json()["operation_id"], first.json()["operation_id"])
+            self.assertEqual(replay.json()["outcome"]["status"], first.json()["outcome"]["status"])
+
+            with patch("apps.api.main.resolve_aggregator_redirect", return_value=second):
+                saved_second = client.post(path, json={
+                    "profile_id": self.profile["id"],
+                    "expected_profile_version": self.profile_version,
+                    "request_id": "replay-dismiss-route"})
+            self.assertEqual(saved_second.status_code, 201, saved_second.text)
+            dismiss = f"/profiles/{self.profile['id']}/verified-route-discovery-intents/replay-dismiss-route/dismiss"
+            dismissed = client.post(dismiss, json={
+                "expected_profile_version": self.profile_version, "revision": 1})
+            self.assertEqual(dismissed.status_code, 200, dismissed.text)
+            self.assertIn("outcome", dismissed.json())
+            dismissed_replay = client.post(dismiss, json={
+                "expected_profile_version": self.profile_version, "revision": 1})
+            self.assertEqual(dismissed_replay.status_code, 200, dismissed_replay.text)
+            self.assertEqual(dismissed_replay.json(), dismissed.json())
+
 
 if __name__ == "__main__":
     unittest.main()

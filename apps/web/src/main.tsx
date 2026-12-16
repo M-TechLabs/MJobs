@@ -2670,7 +2670,10 @@ function App() {
                 );
                 if(!isCurrent())throw new Error('STALE_SCOPE');
                 let intent:VerifiedRouteDiscoveryIntentReceipt|null=null;
-                const rawIntent=saveReceipt.verified_route_discovery_intent as {request_id?:unknown}|undefined;
+                const rawIntent=saveReceipt.verified_route_discovery_intent as {request_id?:unknown;status?:unknown}|undefined;
+                if(rawIntent?.status==='UNSUPPORTED_PROVIDER'){
+                  return {discovery:'UNAVAILABLE_PROVIDER'} as const;
+                }
                 if(selectedProfile&&editor.id===selectedProfile&&editor.version&&typeof rawIntent?.request_id==='string'){
                   intent=await api<VerifiedRouteDiscoveryIntentReceipt>(
                     `/profiles/${encodeURIComponent(selectedProfile)}/verified-route-discovery-intents/${encodeURIComponent(rawIntent.request_id)}?expected_profile_version=${encodeURIComponent(editor.version)}`,
