@@ -352,6 +352,7 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
         if (mounted.current) {
           routeIntentEpoch.current += 1;
           setRouteIntents([]);
+          setRouteIntentFailed(false);
           setDiscoveryUnavailable(true);
           setSaved(true);
         }
@@ -365,6 +366,7 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
       if (mounted.current) {
         routeIntentEpoch.current += 1;
         setRouteIntents(validated ? [validated] : []);
+        setRouteIntentFailed(false);
         setDiscoveryUnavailable(false);
         setSaved(true);
       }

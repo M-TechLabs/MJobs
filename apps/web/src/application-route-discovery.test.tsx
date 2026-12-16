@@ -500,6 +500,25 @@ describe('application route discovery', () => {
     expect(container.textContent).not.toContain('Discovery status could not be read');
   });
 
+  it('clears an initial-read failure that settled before a successful save', async () => {
+    const save = deferred<VerifiedRouteDiscoveryIntentReceipt | null>();
+    const read = deferred<VerifiedRouteDiscoveryIntentReceipt[]>();
+    const onReadVerifiedRouteIntents = vi.fn<NonNullable<Props['onReadVerifiedRouteIntents']>>()
+      .mockReturnValue(read.promise);
+    const onSaveDestination = vi.fn<NonNullable<Props['onSaveDestination']>>()
+      .mockReturnValue(save.promise);
+    const value = props({profileId: pendingRouteIntent.profile_id, jobId: pendingRouteIntent.job_id,
+      onReadVerifiedRouteIntents, onSaveDestination});
+    await render(value);
+    await click(checkLabel);
+    await act(async () => read.reject(new Error('READ_FAILED')));
+    await click(saveLabel);
+    await act(async () => save.resolve(pendingRouteIntent));
+    expect(container.textContent).toContain('is saved for this profile and job');
+    expect(container.textContent).not.toContain('could not be updated');
+    expect(container.textContent).not.toContain('Discovery status could not be read');
+  });
+
   it('states that discovery is unavailable for a saved provider without creating a review', async () => {
     const onSaveDestination = vi.fn<NonNullable<Props['onSaveDestination']>>()
       .mockResolvedValue({discovery: 'UNAVAILABLE_PROVIDER'} as never);
