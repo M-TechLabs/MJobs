@@ -765,6 +765,15 @@ class CompanyDiscoveryInput(BaseModel):
 
     request_id: str | None = Field(default=None, min_length=1, max_length=128)
 
+
+class VerifiedDestinationSaveInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile_id: str = Field(min_length=1, max_length=128)
+    expected_profile_version: str = Field(min_length=1, max_length=128, pattern=r"^\S+$")
+    request_id: str = Field(min_length=1, max_length=128, pattern=r"^\S+$")
+
+
 class CompanySourcePinInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     pinned: bool
@@ -2465,7 +2474,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
 
     @app.post("/jobs/{job_id}/routes/{route_id}/save-verified-destination")
     def save_job_application_route_destination(job_id: str, route_id: str,
-                                               response: Response):
+                                               response: Response,
+                                               body: VerifiedDestinationSaveInput | None = None):
         """Recheck and explicitly persist one verified destination as a selectable route."""
         with store.engine.connect() as connection:
             source = connection.execute(
@@ -2476,6 +2486,18 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             source = dict(source)
             if route_authority(source) != "AGGREGATOR":
                 raise HTTPException(409, "Only an aggregator route can be checked")
+            if body is not None:
+                from services.company_discovery.verified_route_intents import (
+                    validate_verified_route_save_scope,
+                )
+                try:
+                    validate_verified_route_save_scope(
+                        connection, store, profile_id=body.profile_id,
+                        profile_version=body.expected_profile_version,
+                        job_id=job_id, source_route_id=route_id,
+                    )
+                except ValueError as error:
+                    raise HTTPException(409, str(error)) from None
             domains = connection.execute(
                 select(m.company_domains.c.domain).where(
                     m.company_domains.c.company_id == source["company_id"],
@@ -2491,7 +2513,20 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             source["url"], verified_domains=domains, ats_tenants=tenants,
         )
         try:
+            discovery_intent = None
             with store.engine.begin() as connection:
+                if body is not None and connection.dialect.name == "sqlite":
+                    connection.exec_driver_sql("BEGIN IMMEDIATE")
+                discovery_eligible = False
+                if body is not None:
+                    from services.company_discovery.verified_route_intents import (
+                        validate_verified_route_save_scope,
+                    )
+                    discovery_eligible = validate_verified_route_save_scope(
+                        connection, store, profile_id=body.profile_id,
+                        profile_version=body.expected_profile_version,
+                        job_id=job_id, source_route_id=route_id, lock=True,
+                    )
                 current = connection.execute(
                     select(m.routes).where(
                         m.routes.c.job_id == job_id, m.routes.c.id == route_id,
@@ -2502,6 +2537,21 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                         or route_authority(dict(current)) != "AGGREGATOR"):
                     raise HTTPException(409, "APPLICATION_ROUTE_CHANGED")
                 saved = save_verified_redirect_destination(connection, dict(current), result)
+                if (body is not None and discovery_eligible
+                        and result.get("status") == "RESOLVED_ATS_ROUTE"):
+                    from services.company_discovery.verified_route_intents import (
+                        create_verified_route_discovery_intent,
+                    )
+                    discovery_intent = create_verified_route_discovery_intent(
+                        connection, store,
+                        profile_id=body.profile_id,
+                        profile_version=body.expected_profile_version,
+                        job_id=job_id,
+                        source_route_id=route_id,
+                        destination_route_id=saved["route_id"],
+                        resolver_result=result,
+                        request_id=body.request_id,
+                    )
                 if saved["created"]:
                     store._audit(connection, job_id, "APPLICATION_ROUTE_DESTINATION_SAVED", {
                         "source_route_id": route_id,
@@ -2511,7 +2561,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     })
         except ValueError as error:
             code = str(error)
-            raise HTTPException(409 if code == "ROUTE_DESTINATION_NOT_VERIFIED" else 422, code) from None
+            status = (409 if code == "ROUTE_DESTINATION_NOT_VERIFIED"
+                      or code.startswith("VERIFIED_ROUTE_DISCOVERY_") else 422)
+            raise HTTPException(status, code) from None
         saved_route = next(
             route for route in load_job_routes(store, job_id)
             if route["id"] == saved["route_id"]
@@ -2522,6 +2574,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             "status": result["status"],
             "created": saved["created"],
             "route": saved_route,
+            "verified_route_discovery_intent": discovery_intent,
         }
 
     @app.get("/jobs/{job_id}")

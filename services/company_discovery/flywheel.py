@@ -578,6 +578,21 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 **_search_provenance(candidate, search_provider, search_context,
                                      rejected_search_candidates, attempted=search_attempted),
             })
+        typed_route_authorization = (initial_authorization if initial_authorization
+            and initial_authorization.get("authorization") == "VERIFIED_ROUTE_TENANT" else None)
+        if typed_route_authorization:
+            # A reviewed route intent authorizes one exact ATS tenant. Keep it
+            # out of the generic public-feed enrollment branch, even when the
+            # same page advertises a feed or a different board.
+            if (detected.status != "MATCH"
+                    or detected.provider not in {"greenhouse", "lever"}):
+                raise PublicFetchError("VERIFIED_ROUTE_DISCOVERY_TENANT_CHANGED")
+            from services.company_discovery.ats_enrollment import enroll_public_ats
+            return enroll_public_ats(store, candidate, resolved, str(careers.url), careers.text,
+                profile_id=profile_id, profile_version=profile_version, check=check,
+                enrollment_guard=enrollment_guard, preserve_source_id=preserve_source_id,
+                provider=detected.provider,
+                web_search_origin=_web_search_origin(search_context, homepage.url))
         # Supported official APIs keep priority. An unsupported ATS does not
         # invalidate an independently advertised same-origin job feed, while
         # conflicting ATS identities still require explicit review.
