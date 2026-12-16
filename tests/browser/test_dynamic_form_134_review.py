@@ -52,22 +52,90 @@ BASELINE_SHA256 = {
 
 
 _THREAD_ERROR_CLASS_ENUMS = {
-    "Error": "PLAYWRIGHT_ERROR",
-    "TimeoutError": "TIMEOUT",
-    "BrowserProfileUnsafe": "BROWSER_PROFILE_UNSAFE",
-    "ValueError": "VALUE_ERROR",
-    "KeyError": "KEY_ERROR",
-    "LaunchRefused": "LAUNCH_REFUSED",
-    "RehearsalStoreError": "REHEARSAL_STORE_ERROR",
-    "ApplicationValidationError": "APPLICATION_VALIDATION_ERROR",
-    "AssertionError": "ASSERTION_ERROR",
-    "error": "GREENLET_ERROR",
+    ("playwright._impl._errors", "Error"): "PLAYWRIGHT_ERROR",
+    ("playwright._impl._errors", "TargetClosedError"): "PLAYWRIGHT_TARGET_CLOSED",
+    ("playwright._impl._errors", "TimeoutError"): "PLAYWRIGHT_TIMEOUT",
+    ("builtins", "TimeoutError"): "TIMEOUT_ERROR",
+    ("services.applications.browser_profiles", "BrowserProfileUnsafe"): "BROWSER_PROFILE_UNSAFE",
+    ("builtins", "ValueError"): "VALUE_ERROR",
+    ("builtins", "KeyError"): "KEY_ERROR",
+    ("builtins", "TypeError"): "TYPE_ERROR",
+    ("builtins", "AttributeError"): "ATTRIBUTE_ERROR",
+    ("builtins", "RuntimeError"): "RUNTIME_ERROR",
+    ("builtins", "LaunchRefused"): "LAUNCH_REFUSED",
+    ("builtins", "IndexError"): "INDEX_ERROR",
+    ("builtins", "OSError"): "OS_ERROR",
+    ("builtins", "PermissionError"): "PERMISSION_ERROR",
+    ("builtins", "FileNotFoundError"): "FILE_NOT_FOUND_ERROR",
+    ("builtins", "AssertionError"): "ASSERTION_ERROR",
+    ("builtins", "NotImplementedError"): "NOT_IMPLEMENTED_ERROR",
+    ("builtins", "MemoryError"): "MEMORY_ERROR",
+    ("builtins", "Exception"): "EXCEPTION",
+    ("services.applications.rehearsal_store", "RehearsalStoreError"): "REHEARSAL_STORE_ERROR",
+    ("services.applications.errors", "ApplicationValidationError"): "APPLICATION_VALIDATION_ERROR",
+    ("services.documents.errors", "PreparationError"): "DOCUMENT_PREPARATION_ERROR",
+    ("fixtures.company_monitoring_stack", "FixtureError"): "FIXTURE_ERROR",
+    ("greenlet", "error"): "GREENLET_ERROR",
+    ("json", "JSONDecodeError"): "JSON_DECODE_ERROR",
+    ("sqlalchemy.exc", "SQLAlchemyError"): "SQLALCHEMY_ERROR",
+    ("sqlalchemy.exc", "OperationalError"): "SQLALCHEMY_OPERATIONAL_ERROR",
+    ("sqlalchemy.exc", "IntegrityError"): "SQLALCHEMY_INTEGRITY_ERROR",
+    ("httpx", "HTTPError"): "HTTPX_ERROR",
 }
 
 
 def _thread_error_enum(error):
-    return _THREAD_ERROR_CLASS_ENUMS.get(type(error).__name__, "OTHER")
+    kind = type(error)
+    return _THREAD_ERROR_CLASS_ENUMS.get((kind.__module__, kind.__qualname__), "OTHER")
 
+
+_THREAD_ERROR_STAGE_RANGES = (
+    (650, 930, "PRE_CONTEXT"),
+    (931, 949, "PROFILE_LAUNCH"),
+    (950, 962, "CONTEXT_SETUP"),
+    (963, 969, "NAVIGATE"),
+    (970, 989, "DETECT_FORM"),
+    (990, 1007, "UPLOAD_DOCUMENTS"),
+    (1008, 1014, "FILL_CONTACT"),
+    (1015, 1094, "FORM_DYNAMIC"),
+    (1095, 1107, "ANSWER_STANDARD"),
+    (1108, 1120, "UPLOAD_RECHECK"),
+    (1121, 1129, "REVIEW_FORM"),
+    (1130, 1136, "ANSWER_CUSTOM"),
+    (1137, 1170, "VALIDATE"),
+    (1171, 1179, "SUBMIT"),
+    (1180, 1194, "VERIFY_CONFIRMATION"),
+    (1195, 1197, "FAILURE_HANDLING"),
+    (1198, 1213, "TERMINAL_CLOSE"),
+)
+
+_THREAD_ERROR_STAGE_ENUMS = (
+    "PRE_CONTEXT", "PROFILE_LAUNCH", "CONTEXT_SETUP", "NAVIGATE", "DETECT_FORM",
+    "UPLOAD_DOCUMENTS", "FILL_CONTACT", "FORM_DYNAMIC", "ANSWER_STANDARD",
+    "UPLOAD_RECHECK", "REVIEW_FORM", "ANSWER_CUSTOM", "VALIDATE", "SUBMIT",
+    "VERIFY_CONFIRMATION", "FAILURE_HANDLING", "TERMINAL_CLOSE", "OTHER",
+)
+
+
+def _thread_error_stage_from_frames(frames):
+    for is_apply_mock, lineno in reversed(frames):
+        if not is_apply_mock:
+            continue
+        for first, last, stage in _THREAD_ERROR_STAGE_RANGES:
+            if first <= lineno <= last:
+                return stage
+        return "OTHER"
+    return "OTHER"
+
+
+def _thread_error_stage(error):
+    frames = []
+    tb = getattr(error, "__traceback__", None)
+    while tb is not None:
+        frame = tb.tb_frame
+        frames.append((frame.f_code is apply_mock.__code__, tb.tb_lineno))
+        tb = tb.tb_next
+    return _thread_error_stage_from_frames(frames)
 
 class DynamicForm134FixtureTests(unittest.TestCase):
     def test_default_fixture_bytes_stay_compatible(self):
@@ -480,7 +548,7 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
             worker.join(timeout=90)
             self.assertFalse(worker.is_alive(), "Synthetic known-row inspection exceeded its bounded wait")
             if errors:
-                self.fail(f"THREAD_INSPECTION_ERROR:{_thread_error_enum(errors[0])}:{_thread_error_phase(errors[0])}")
+                self.fail(f"THREAD_INSPECTION_ERROR:{_thread_error_enum(errors[0])}:{_thread_error_stage(errors[0])}")
             self.assertEqual(len(results), 1)
             self.assertEqual(results[0]["state"], "REVIEW_REQUIRED")
 
@@ -623,39 +691,3 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
 
 if __name__ == "__main__":
     unittest.main()
-
-_THREAD_ERROR_PHASE_ENUMS = ("PROFILE_OR_LAUNCH", "PAGE_OR_NAVIGATION", "OTHER")
-
-
-def _thread_error_phase_from_frames(frames):
-    launch = page = False
-    for filename, function, has_context, has_page in frames:
-        normalized = filename.replace("\\", "/")
-        if normalized.endswith("/services/applications/browser_profiles.py"):
-            launch = True
-        elif normalized.endswith("/services/applications/mock_adapter.py"):
-            if function == "apply_mock":
-                if not has_context and not has_page:
-                    launch = True
-                else:
-                    page = True
-            elif function == "_validate_fixture_mock_browser_session":
-                launch = True
-            else:
-                page = True
-    if launch:
-        return "PROFILE_OR_LAUNCH"
-    if page:
-        return "PAGE_OR_NAVIGATION"
-    return "OTHER"
-
-
-def _thread_error_phase(error):
-    frames = []
-    tb = getattr(error, "__traceback__", None)
-    while tb is not None:
-        frame = tb.tb_frame
-        frames.append((frame.f_code.co_filename, frame.f_code.co_name,
-                       "context" in frame.f_locals, "page" in frame.f_locals))
-        tb = tb.tb_next
-    return _thread_error_phase_from_frames(frames)

@@ -154,23 +154,52 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         self.assertIsNone(_shape_choice_details(profile,
             {"mappings": [optional, repeat_one, reused]}, controls))
 
-    def test_thread_error_phase_classifier_is_bounded_without_messages(self):
-        from tests.browser.test_mock_dynamic_review import _thread_error_phase_from_frames
-        mock_adapter = "/repo/services/applications/mock_adapter.py"
-        browser_profiles = "/repo/services/applications/browser_profiles.py"
+    def test_thread_error_stage_and_subclass_classifiers_are_bounded_without_messages(self):
+        from tests.browser.test_mock_dynamic_review import (
+            _THREAD_ERROR_STAGE_RANGES, _thread_error_enum,
+            _thread_error_stage_from_frames,
+        )
+        from playwright._impl._errors import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError, TargetClosedError
+        for first, last, stage in _THREAD_ERROR_STAGE_RANGES:
+            with self.subTest(stage=stage, first=first, last=last):
+                self.assertEqual(_thread_error_stage_from_frames([(True, first)]), stage)
+                self.assertEqual(_thread_error_stage_from_frames([(True, last)]), stage)
+        self.assertEqual(_thread_error_stage_from_frames([(True, 0)]), "OTHER")
+        self.assertEqual(_thread_error_stage_from_frames([(True, 70000)]), "OTHER")
+        self.assertEqual(_thread_error_stage_from_frames([(False, 965)]), "OTHER")
+        self.assertEqual(_thread_error_stage_from_frames([]), "OTHER")
+        self.assertEqual(_thread_error_stage_from_frames([(False, 1200), (True, 1042)]), "FORM_DYNAMIC")
         cases = [
-            ([(mock_adapter, "apply_mock", False, False)], "PROFILE_OR_LAUNCH"),
-            ([(browser_profiles, "browser_profile_path", False, False),
-              (mock_adapter, "apply_mock", False, False)], "PROFILE_OR_LAUNCH"),
-            ([(mock_adapter, "apply_mock", True, True)], "PAGE_OR_NAVIGATION"),
-            ([(mock_adapter, "_visible_form_controls", True, True)], "PAGE_OR_NAVIGATION"),
-            ([("/repo/other.py", "outside", False, False)], "OTHER"),
+            (PlaywrightError("secret raw text"), "PLAYWRIGHT_ERROR"),
+            (PlaywrightTimeoutError("secret raw text"), "PLAYWRIGHT_TIMEOUT"),
+            (TargetClosedError("secret raw text"), "PLAYWRIGHT_TARGET_CLOSED"),
+            (TimeoutError("secret raw text"), "TIMEOUT_ERROR"),
+            (KeyError("secret raw text"), "KEY_ERROR"),
+            (TypeError("secret raw text"), "TYPE_ERROR"),
+            (RuntimeError("secret raw text"), "RUNTIME_ERROR"),
+            (ValueError("secret raw text"), "VALUE_ERROR"),
+            (OSError("secret raw text"), "OS_ERROR"),
         ]
-        for frames, expected in cases:
-            with self.subTest(frames=frames):
-                self.assertEqual(_thread_error_phase_from_frames(frames), expected)
-        self.assertEqual(set(_thread_error_phase_from_frames([])
-                             for _ in [0]), {"OTHER"})
+        for error, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(_thread_error_enum(error), expected)
+                self.assertNotIn("secret", _thread_error_enum(error))
+        class Error(Exception):
+            pass
+        self.assertEqual(_thread_error_enum(Error("secret raw text")), "OTHER")
+        root = __import__("pathlib").Path(__file__).resolve().parents[2]
+        helper = (root / "tests/browser/test_mock_dynamic_review.py").read_text(encoding="utf-8")
+        helper = helper[helper.index("_THREAD_ERROR_CLASS_ENUMS = {"):helper.index("class ConditionalControlIdentityTests")]
+        self.assertNotIn("f_locals", helper)
+        self.assertNotIn("co_filename", helper)
+        self.assertNotIn("co_name", helper)
+        adapter = (root / "services/applications/mock_adapter.py").read_text(encoding="utf-8").splitlines()
+        self.assertIn("def apply_mock(", adapter[649])
+        self.assertIn('start_step("NAVIGATE")', adapter[962])
+        self.assertIn("page.goto(", adapter[964])
+        self.assertIn("shape_choice_matches_current(", adapter[1041])
+        self.assertIn("context.close()", adapter[1199])
+        self.assertIn("browser.close()", adapter[1202])
 
     def test_shape_candidate_exact_fields_and_malformed_refusal(self):
         details = {"version": 1, "optional_sections": [], "repeatable_groups": []}
