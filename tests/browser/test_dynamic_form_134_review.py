@@ -8,6 +8,7 @@ POST is made.
 import hashlib
 import os
 import copy
+from contextlib import contextmanager
 from pathlib import Path
 import shutil
 import threading
@@ -518,13 +519,24 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
                 m.routes.c.id == app["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == app["route_id"]).values(
                 url=f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known"))
-        fixture_context = self.page.context.browser.new_context()
-        self.addCleanup(fixture_context.close)
-        fixture_page = fixture_context.new_page()
-        fixture_page.goto(f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known")
-        expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(2)
-        self.assertEqual(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(0).input_value(), "")
-        self.assertEqual(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(1).input_value(), "")
+        fixture_url = f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known"
+
+        @contextmanager
+        def fixture_form_page():
+            # Each block of real fixture controls gets a short-lived page. The page is closed
+            # before apply_mock starts its own worker Chromium, so no extra browser stays open.
+            context = self.page.context.browser.new_context()
+            try:
+                page = context.new_page()
+                page.goto(fixture_url)
+                yield page
+            finally:
+                context.close()
+
+        with fixture_form_page() as fixture_page:
+            expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(2)
+            self.assertEqual(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(0).input_value(), "")
+            self.assertEqual(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(1).input_value(), "")
 
         answers = {row["id"]: row for row in self.store.profile("fixture")["answers"]}
         self.assertNotEqual("country", "remote")
@@ -623,12 +635,13 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
 
         # Remove then add a row through the fixture's real rendered controls before consent.
         set_fixture_state("two")
-        fixture_page.goto(f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known")
-        fixture_page.get_by_role("button", name="Remove second known row", exact=True).click()
-        expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(1)
+        with fixture_form_page() as fixture_page:
+            fixture_page.get_by_role("button", name="Remove second known row", exact=True).click()
+            expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(1)
         inspect_real_form()
-        fixture_page.get_by_role("button", name="Add second known row", exact=True).click()
-        expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(2)
+        with fixture_form_page() as fixture_page:
+            fixture_page.get_by_role("button", name="Add second known row", exact=True).click()
+            expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(2)
         inspect_real_form()
 
         review = refresh_review()
@@ -679,20 +692,22 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
         self.assertTrue(exact_replay.json()["replayed"])
 
         # Reordering or removing current form rows makes the prior exact receipt stale.
-        fixture_page.get_by_role("button", name="Reorder known rows", exact=True).click()
-        expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(2)
-        expect(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(0)).to_have_attribute(
-            "data-mjobs-question-id", "known-row-remote")
+        with fixture_form_page() as fixture_page:
+            fixture_page.get_by_role("button", name="Reorder known rows", exact=True).click()
+            expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(2)
+            expect(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(0)).to_have_attribute(
+                "data-mjobs-question-id", "known-row-remote")
         inspect_real_form()
         review = refresh_review()
         expect(review).not_to_contain_text("Manual shape choice saved for this current form shape")
         stale = httpx.post(self.origin + f"/profiles/fixture/applications/{self.app_id}/mock-dynamic-review/shape-choice",
                            json=replay_body, trust_env=False)
         self.assertEqual(stale.status_code, 409)
-        fixture_page.get_by_role("button", name="Remove second known row", exact=True).click()
-        expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(1)
-        expect(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(0)).to_have_attribute(
-            "data-mjobs-question-id", "known-row-country")
+        with fixture_form_page() as fixture_page:
+            fixture_page.get_by_role("button", name="Remove second known row", exact=True).click()
+            expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(1)
+            expect(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(0)).to_have_attribute(
+                "data-mjobs-question-id", "known-row-country")
         inspect_real_form()
         stale = httpx.post(self.origin + f"/profiles/fixture/applications/{self.app_id}/mock-dynamic-review/shape-choice",
                            json=replay_body, trust_env=False)
