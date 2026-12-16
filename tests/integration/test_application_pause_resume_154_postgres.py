@@ -30,6 +30,14 @@ POSTGRES_URL = os.environ.get("MJOBS_TEST_POSTGRES_URL")
 CONTROL_ACTION = "CONTROLLED_APPLICATION_CONTROLS_CHANGED"
 ADMISSION_ACTION = "CONTROLLED_APPLICATION_ADMITTED"
 KIND = "APPLICATION_DRY_RUN"
+# Single source for the lock/statement budgets applied to the actor connections.
+LOCK_TIMEOUT_MS = 8000
+STATEMENT_TIMEOUT_MS = 20000
+# The pause writer may legitimately wait up to LOCK_TIMEOUT_MS on the
+# application/profile row locks before it writes its control event, so the
+# pre-admission wait must exceed that budget rather than undercut it.
+PAUSE_CONTROL_MARGIN_S = 5.0
+PAUSE_CONTROL_WAIT_S = LOCK_TIMEOUT_MS / 1000 + PAUSE_CONTROL_MARGIN_S
 
 
 class ApplicationPauseResume154PostgresSafetyTests(unittest.TestCase):
@@ -89,8 +97,8 @@ class ApplicationPauseResume154PostgresTests(unittest.TestCase):
         self.schema_created = True
         scoped_base = base.update_query_dict({
             "options": (
-                f"-csearch_path={self.schema} -clock_timeout=8000 "
-                "-cstatement_timeout=20000"
+                f"-csearch_path={self.schema} -clock_timeout={LOCK_TIMEOUT_MS} "
+                f"-cstatement_timeout={STATEMENT_TIMEOUT_MS}"
             ),
         })
         self.actor_a_name = "mjobs_pause154_a_" + uuid4().hex
@@ -190,6 +198,40 @@ class ApplicationPauseResume154PostgresTests(unittest.TestCase):
             f"the application-row FOR UPDATE fence; last observation={observed!r}"
         )
 
+    def _pause_wait_diagnostics(self, pause_future, pause_errors):
+        """Describe the pause thread and PostgreSQL lock state after a wait expiry."""
+        lines = [
+            f"pause_future_done={pause_future.done() if pause_future else None}",
+            f"pause_errors={pause_errors!r}",
+        ]
+        if pause_future is not None and pause_future.done():
+            try:
+                lines.append(f"pause_result={pause_future.result(timeout=0)!r}")
+            except BaseException as error:  # diagnostic only; never masks the failure
+                lines.append(f"pause_exception={error!r}")
+        try:
+            with self.admin.connect() as connection:
+                activity = connection.execute(text(
+                    "SELECT pid, application_name, state, wait_event_type, wait_event, "
+                    "pg_blocking_pids(pid) AS blockers, left(query, 160) AS query "
+                    "FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND application_name IN "
+                    "(:a, :b) ORDER BY application_name"
+                ), {"a": self.actor_a_name, "b": self.actor_b_name}).mappings().all()
+                locks = connection.execute(text(
+                    "SELECT l.pid, l.locktype, l.mode, l.granted, "
+                    "c.relname AS relation "
+                    "FROM pg_locks l LEFT JOIN pg_class c ON c.oid = l.relation "
+                    "WHERE l.pid IN (SELECT pid FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND application_name IN "
+                    "(:a, :b)) ORDER BY l.pid"
+                ), {"a": self.actor_a_name, "b": self.actor_b_name}).mappings().all()
+            lines.append(f"pg_stat_activity={[dict(r) for r in activity]!r}")
+            lines.append(f"pg_locks={[dict(r) for r in locks]!r}")
+        except Exception as error:  # diagnostic only; report the query failure
+            lines.append(f"pg diagnostics unavailable: {error!r}")
+        return "; ".join(lines)
+
     def test_committed_pause_wins_over_concurrent_real_admission(self):
         path = self._path()
         preview_response = self.fixture.client.get(path)
@@ -219,7 +261,7 @@ class ApplicationPauseResume154PostgresTests(unittest.TestCase):
                     and compiled[0].get("action") == CONTROL_ACTION
                     and compiled[0].get("entity_id") == self.fixture.application_id):
                 control_inserted.set()
-                if not commit_pause.wait(8.0):
+                if not commit_pause.wait(LOCK_TIMEOUT_MS / 1000):
                     raise TimeoutError("bounded pause transaction release expired")
 
         def before_admission_fence(connection, cursor, statement, parameters,
@@ -255,10 +297,13 @@ class ApplicationPauseResume154PostgresTests(unittest.TestCase):
         pause_future = admission_future = None
         try:
             pause_future = pause_pool.submit(pause_writer)
-            self.assertTrue(
-                control_inserted.wait(5.0),
-                "pause API did not write its control event within the bounded wait",
-            )
+            if not control_inserted.wait(PAUSE_CONTROL_WAIT_S):
+                self.fail(
+                    "pause API did not write its control event within "
+                    f"{PAUSE_CONTROL_WAIT_S:.1f}s (lock_timeout={LOCK_TIMEOUT_MS}ms "
+                    f"+ {PAUSE_CONTROL_MARGIN_S:.1f}s margin); "
+                    + self._pause_wait_diagnostics(pause_future, pause_errors)
+                )
             admission_future = admission_pool.submit(admission_writer)
             self.assertTrue(admission_started.wait(5.0))
 
