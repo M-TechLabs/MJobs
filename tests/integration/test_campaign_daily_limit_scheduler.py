@@ -2,14 +2,18 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import os
 import tempfile
 import threading
 import unittest
+from unittest.mock import Mock, patch
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.discovery.campaign_configuration import effective_campaign_limits
+from services.discovery import scheduler as scheduler_module
 from services.discovery.scheduler import schedule_due_search_profiles
 from services.discovery.search_profiles import save_search_profile
 from services.discovery.sources.collect import configure_source
@@ -84,7 +88,21 @@ class CampaignDailyLimitSchedulerTests(unittest.TestCase):
             for row in result["skipped"]
         }
 
-    def test_campaign_daily_limit_allows_one_then_denies_and_rolls_after_24_hours(self):
+    def _mutate_receipt_scheduled_for(self, search_id, value):
+        with self.store.engine.begin() as connection:
+            receipt = connection.execute(select(
+                m.audit.c.id, m.audit.c.payload,
+            ).where(
+                m.audit.c.action == "SEARCH_PROFILE_SCHEDULE_ENQUEUED",
+                m.audit.c.entity_id == search_id,
+            )).mappings().one()
+            payload = dict(receipt["payload"])
+            payload["scheduled_for"] = value
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == receipt["id"],
+            ).values(payload=payload))
+
+    def test_campaign_daily_limit_allows_one_then_denies_and_rolls_after_inclusive_24_hours(self):
         self._save_search("daily-one", limits={"daily": 1})
         # Campaign daily=1 is stricter than the global daily=5 allowance.
         first = schedule_due_search_profiles(
@@ -119,8 +137,18 @@ class CampaignDailyLimitSchedulerTests(unittest.TestCase):
         )
         self.assertEqual(len(self._operations()), 1)
 
-        rolled = schedule_due_search_profiles(
+        exact_boundary = schedule_due_search_profiles(
             self.store, self.at + timedelta(days=1), global_limits={"daily": 5},
+        )
+        self.assertEqual(exact_boundary["scheduled"], [])
+        self.assertIn(
+            ("daily-one", "CAMPAIGN_DAILY_LIMIT_REACHED"),
+            self._skipped_reasons(exact_boundary),
+        )
+
+        rolled = schedule_due_search_profiles(
+            self.store, self.at + timedelta(days=1, seconds=1),
+            global_limits={"daily": 5},
         )
         self.assertEqual(
             [row["search_profile_id"] for row in rolled["scheduled"]],
@@ -193,7 +221,7 @@ class CampaignDailyLimitSchedulerTests(unittest.TestCase):
         })
         self.assertEqual(len(self._operations()), 2)
 
-    def test_existing_queued_and_running_work_consumes_daily_limit(self):
+    def test_mutable_operation_state_timestamps_are_not_counted(self):
         self._save_search(
             "active-daily", source_ids=[self.source_a, self.source_b],
             limits={"daily": 1},
@@ -206,44 +234,14 @@ class CampaignDailyLimitSchedulerTests(unittest.TestCase):
                     "profile_ids": ["fixture"],
                     "search_profile_id": "active-daily",
                 },
-                state="QUEUED", error=None, updated_at=self.at.isoformat(),
+                state="COMPLETED", error=None, updated_at=self.at.isoformat(),
+                completed_at=self.at.isoformat(), started_at=self.at.isoformat(),
+                last_attempt_at=self.at.isoformat(),
             ))
 
-        queued = schedule_due_search_profiles(self.store, self.at)
-        self.assertEqual(queued["scheduled"], [])
-        self.assertIn(
-            ("active-daily", "CAMPAIGN_DAILY_LIMIT_REACHED"),
-            self._skipped_reasons(queued),
-        )
-        self.assertEqual(len(self._operations()), 1)
-
-        with self.store.engine.begin() as connection:
-            connection.execute(update(m.operations).where(
-                m.operations.c.id == "existing-queued-discovery",
-            ).values(state="RUNNING"))
-        running = schedule_due_search_profiles(
-            self.store, self.at + timedelta(minutes=6),
-        )
-        self.assertEqual(running["scheduled"], [])
-        self.assertIn(
-            ("active-daily", "CAMPAIGN_DAILY_LIMIT_REACHED"),
-            self._skipped_reasons(running),
-        )
-        self.assertEqual(len(self._operations()), 1)
-
-        with self.store.engine.begin() as connection:
-            connection.execute(update(m.operations).where(
-                m.operations.c.id == "existing-queued-discovery",
-            ).values(state="COMPLETED"))
-        completed = schedule_due_search_profiles(
-            self.store, self.at + timedelta(minutes=12),
-        )
-        self.assertEqual(completed["scheduled"], [])
-        self.assertIn(
-            ("active-daily", "CAMPAIGN_DAILY_LIMIT_REACHED"),
-            self._skipped_reasons(completed),
-        )
-        self.assertEqual(len(self._operations()), 1)
+        result = schedule_due_search_profiles(self.store, self.at)
+        self.assertEqual(len(result["scheduled"]), 1)
+        self.assertEqual(len(self._operations()), 2)
 
     def test_scheduler_created_queued_and_running_work_consumes_daily_limit(self):
         self._save_search(
@@ -275,6 +273,174 @@ class CampaignDailyLimitSchedulerTests(unittest.TestCase):
             self._skipped_reasons(running),
         )
         self.assertEqual(len(self._operations()), 1)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(delete(m.operations).where(
+                m.operations.c.id == operation_id,
+            ))
+        receipt_only = schedule_due_search_profiles(
+            self.store, self.at + timedelta(minutes=18),
+        )
+        self.assertEqual(receipt_only["scheduled"], [])
+        self.assertIn(
+            ("scheduled-active", "CAMPAIGN_DAILY_LIMIT_REACHED"),
+            self._skipped_reasons(receipt_only),
+        )
+        self.assertEqual(len(self._operations()), 0)
+
+    def test_malformed_naive_and_future_admission_stamps_fail_closed(self):
+        for label, value in (
+            ("naive", "2026-10-08T12:00:00"),
+            ("malformed", "not-a-timestamp"),
+            ("future", "2026-10-09T12:00:00+00:00"),
+        ):
+            with self.subTest(case=label):
+                profile_id = f"stamp-profile-{label}"
+                self.store.save_profile({
+                    **PROFILE, "id": profile_id, "name": f"Stamp profile {label}",
+                    "email": f"{label}@example.test",
+                })
+                source_a = configure_source(
+                    self.store, f"stamp-source-a-{label}",
+                    poll_interval=300, jitter_seconds=0,
+                )
+                source_b = configure_source(
+                    self.store, f"stamp-source-b-{label}",
+                    poll_interval=300, jitter_seconds=0,
+                )
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.job_sources).where(
+                        m.job_sources.c.id.in_([source_a, source_b]),
+                    ).values(
+                        last_attempt="2026-10-08T11:55:00+00:00", jitter_seconds=0,
+                    ))
+                bad_search = f"stamp-a-{label}"
+                other_search = f"stamp-b-{label}"
+                self._save_search(
+                    bad_search, profile_id=profile_id, source_ids=[source_a],
+                    limits={"daily": 5},
+                )
+                self._save_search(
+                    other_search, profile_id=profile_id, source_ids=[source_b],
+                    limits={"daily": 5},
+                )
+                first = schedule_due_search_profiles(
+                    self.store, self.at, global_limits={"daily": 1},
+                )
+                self.assertEqual(
+                    [row["search_profile_id"] for row in first["scheduled"]],
+                    [bad_search],
+                )
+                self._mutate_receipt_scheduled_for(bad_search, value)
+                later = schedule_due_search_profiles(
+                    self.store, self.at + timedelta(minutes=6),
+                    global_limits={"daily": 1},
+                )
+                self.assertEqual(later["scheduled"], [])
+                self.assertIn(
+                    (other_search, "GLOBAL_LIMIT_HISTORY_INVALID"),
+                    self._skipped_reasons(later),
+                )
+
+    def test_zero_denies_all_and_above_100_global_limits_are_valid(self):
+        self.assertEqual(effective_campaign_limits(
+            {}, {"hourly": 0, "daily": 150},
+        )["daily"], 150)
+        self.assertEqual(effective_campaign_limits(
+            {"daily": None}, {"daily": 0},
+        )["daily"], 0)
+
+        self._save_search("zero-daily", limits={"daily": 5})
+        denied_daily = schedule_due_search_profiles(
+            self.store, self.at, global_limits={"daily": 0},
+        )
+        self.assertEqual(denied_daily["scheduled"], [])
+        self.assertIn(
+            ("zero-daily", "GLOBAL_DAILY_LIMIT_REACHED"),
+            self._skipped_reasons(denied_daily),
+        )
+
+        self._save_search(
+            "zero-hourly", source_ids=[self.source_b], limits={"daily": 5},
+        )
+        denied_hourly = schedule_due_search_profiles(
+            self.store, self.at, global_limits={"hourly": 0, "daily": 150},
+        )
+        self.assertEqual(denied_hourly["scheduled"], [])
+        self.assertIn(
+            ("zero-hourly", "GLOBAL_HOURLY_LIMIT_REACHED"),
+            self._skipped_reasons(denied_hourly),
+        )
+
+        self._save_search(
+            "large-global", source_ids=[self.source_b],
+            limits={"daily": 100},
+        )
+        allowed = schedule_due_search_profiles(
+            self.store, self.at, global_limits={"daily": 150},
+        )
+        self.assertIn(
+            "large-global",
+            {row["search_profile_id"] for row in allowed["scheduled"]},
+        )
+
+    def test_real_loop_and_tick_receive_established_global_caps(self):
+        environment = {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/15",
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_SCHEDULER_TICK_SECONDS": "5",
+            "MJOBS_SUBMISSION_HOURLY_LIMIT": "0",
+            "MJOBS_SUBMISSION_DAILY_LIMIT": "150",
+            "MJOBS_SUBMISSION_COMPANY_LIMIT": "7",
+        }
+        expected_limits = {"hourly": 0, "daily": 150, "company": 7}
+        store, redis = Mock(), Mock()
+        with patch.dict(os.environ, environment, clear=True), \
+                patch.object(scheduler_module, "Store", return_value=store) as create_store, \
+                patch.object(scheduler_module.Redis, "from_url", return_value=redis), \
+                patch.object(scheduler_module, "scheduler_tick",
+                             side_effect=SystemExit(0)) as tick:
+            with self.assertRaises(SystemExit):
+                scheduler_module.run_forever()
+        create_store.assert_called_once_with(self.store.url)
+        tick.assert_called_once_with(
+            store, redis, interval_seconds=5, global_limits=expected_limits,
+        )
+
+        tick_store, tick_redis = object(), object()
+        with patch.dict(os.environ, environment, clear=True), \
+                patch.object(scheduler_module, "schedule_due_sources",
+                             return_value={}) as schedule, \
+                patch.object(scheduler_module, "publish_scheduler_heartbeat"):
+            scheduler_module.scheduler_tick(tick_store, tick_redis, at=self.at)
+        schedule.assert_called_once_with(
+            tick_store, self.at, global_limits=expected_limits,
+        )
+
+        invalid_environment = {
+            **environment, "MJOBS_SUBMISSION_DAILY_LIMIT": "not-a-number",
+        }
+        with patch.dict(os.environ, invalid_environment, clear=True), \
+                patch.object(scheduler_module, "Store") as create_store, \
+                patch.object(scheduler_module.Redis, "from_url") as create_redis:
+            with self.assertRaises(ValueError):
+                scheduler_module.run_forever()
+        create_store.assert_not_called()
+        create_redis.assert_not_called()
+
+    def test_company_limit_does_not_invent_a_discovery_admission_unit(self):
+        # MJ-REQ-151 defines the company cap as applications per company per
+        # day; a discovery source run has no single company attribution, so
+        # scheduler admission neither blocks nor invents one.
+        self._save_search("company-only", limits={"company": 1})
+        result = schedule_due_search_profiles(
+            self.store, self.at, global_limits={"company": 0},
+        )
+        self.assertEqual(
+            [row["search_profile_id"] for row in result["scheduled"]],
+            ["company-only"],
+        )
 
     def test_concurrent_scheduler_ticks_admit_only_one_campaign_run(self):
         self._save_search(

@@ -34,6 +34,12 @@ LIMIT_WINDOWS = {
     "hourly": timedelta(hours=1),
     "daily": timedelta(days=1),
 }
+MAX_LIMIT_ADMISSIONS = 10000
+GLOBAL_LIMIT_ENV_NAMES = (
+    "MJOBS_SUBMISSION_HOURLY_LIMIT",
+    "MJOBS_SUBMISSION_DAILY_LIMIT",
+    "MJOBS_SUBMISSION_COMPANY_LIMIT",
+)
 
 
 def _parse_timestamp(value):
@@ -44,34 +50,36 @@ def _parse_timestamp(value):
 
 
 def _admission_stamp(value):
-    try:
-        stamp = _parse_timestamp(value)
-    except (TypeError, ValueError, OverflowError):
+    if not isinstance(value, str) or not value or len(value) > 64:
         return None, False
-    return (stamp, True) if stamp is not None else (None, False)
+    try:
+        stamp = datetime.fromisoformat(value)
+    except (ValueError, OverflowError):
+        return None, False
+    if stamp.tzinfo is None or stamp.utcoffset() is None:
+        return None, False
+    return stamp.astimezone(timezone.utc), True
 
 
 def _limit_usage(records, at, window):
-    """Return rolling usage, or None when receipt evidence is inconclusive.
+    """Return inclusive rolling usage, or None for inconclusive evidence.
 
     The window is a timezone-independent duration (the previous hour/day),
-    never an inferred calendar-day boundary. Active queued/running work always
-    reserves capacity; malformed durable evidence fails closed.
+    never an inferred calendar-day boundary. Malformed, naive, or future
+    admission stamps fail closed instead of being silently discarded.
     """
     if not records:
         return 0
+    if len(records) > MAX_LIMIT_ADMISSIONS:
+        return None
     start = at - window
     used = 0
-    for stamp, active, valid in records:
-        if active:
-            # Queued/running work reserves capacity regardless of clock skew.
-            used += 1
-            continue
+    for stamp, valid in records:
         if not valid or stamp is None:
             return None
         if stamp > at:
-            continue
-        if stamp > start:
+            return None
+        if stamp >= start:
             used += 1
     return used
 
@@ -79,6 +87,8 @@ def _limit_usage(records, at, window):
 def _campaign_limit_failure(campaign_usage, profile_usage, at, search_id,
                             profile_id, campaign_limits, global_limits,
                             effective_limits):
+    # Company caps are application-per-company submission limits (MJ-REQ-151);
+    # no per-company discovery-run unit exists at scheduler admission.
     for name in ("hourly", "daily"):
         if effective_limits.get(name) is None:
             continue
@@ -100,45 +110,18 @@ def _campaign_limit_failure(campaign_usage, profile_usage, at, search_id,
     return None
 
 
-def _limit_usage_records(receipts, operations):
-    """Build deduplicated campaign/profile admission records for limit checks."""
+def _limit_usage_records(receipts, at):
+    """Build bounded immutable campaign/profile admissions from durable receipts."""
     campaign_usage = {}
     profile_usage = {}
+    window_start = at - LIMIT_WINDOWS["daily"]
     seen = set()
-    for operation in operations:
-        params = operation["params"]
-        if not isinstance(params, dict):
-            continue
-        campaign_id = params.get("search_profile_id")
-        if not isinstance(campaign_id, str) or not campaign_id:
-            continue
-        profile_id = operation["entity_id"]
-        if not isinstance(profile_id, str) or not profile_id:
-            continue
-        source_id = params.get("source_id")
-        raw_stamp = params.get("scheduled_for")
-        if isinstance(source_id, str) and isinstance(raw_stamp, str):
-            key = (campaign_id, source_id, raw_stamp)
-            if key in seen:
-                continue
-            seen.add(key)
-        stamp, valid = _admission_stamp(raw_stamp)
-        if not valid:
-            # Manual/legacy campaign runs lack scheduled_for; use the durable
-            # operation timestamp instead of treating them as free capacity.
-            for field in ("updated_at", "completed_at", "started_at", "last_attempt_at"):
-                stamp, valid = _admission_stamp(operation.get(field))
-                if valid:
-                    break
-        active = operation["state"] in ACTIVE_STATES
-        campaign_usage.setdefault(campaign_id, []).append((stamp, active, valid))
-        profile_usage.setdefault(profile_id, []).append((stamp, active, valid))
     for receipt in receipts:
         payload = receipt["payload"]
-        if not isinstance(payload, dict):
-            continue
         campaign_id = receipt["entity_id"]
-        profile_id = payload.get("profile_id")
+        profile_id = payload.get("profile_id") if isinstance(payload, dict) else None
+        if not isinstance(campaign_id, str) or not isinstance(profile_id, str):
+            continue
         source_id = payload.get("source_id")
         raw_stamp = payload.get("scheduled_for")
         if (isinstance(campaign_id, str) and isinstance(source_id, str)
@@ -147,12 +130,29 @@ def _limit_usage_records(receipts, operations):
             if key in seen:
                 continue
             seen.add(key)
-        if not isinstance(campaign_id, str) or not isinstance(profile_id, str):
-            continue
         stamp, valid = _admission_stamp(raw_stamp)
-        campaign_usage.setdefault(campaign_id, []).append((stamp, False, valid))
-        profile_usage.setdefault(profile_id, []).append((stamp, False, valid))
+        if valid and stamp <= at and stamp < window_start:
+            continue
+        for mapping, scope_id in ((campaign_usage, campaign_id),
+                                  (profile_usage, profile_id)):
+            bucket = mapping.setdefault(scope_id, [])
+            if len(bucket) <= MAX_LIMIT_ADMISSIONS:
+                bucket.append((stamp, valid))
     return campaign_usage, profile_usage
+
+
+def _configured_global_limits(environ=None):
+    """Read explicit established global safety limits, or None when unset."""
+    environment = os.environ if environ is None else environ
+    if not any(name in environment for name in GLOBAL_LIMIT_ENV_NAMES):
+        return None
+    from services.applications.configuration import configured_submission_policy
+    policy = configured_submission_policy(environment)
+    return {
+        "hourly": policy.hourly_limit,
+        "daily": policy.daily_limit,
+        "company": policy.company_limit,
+    }
 
 
 def _jitter(source_id, maximum):
@@ -413,11 +413,7 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
             m.audit.c.action == "SEARCH_PROFILE_SCHEDULE_ENQUEUED")).mappings()]
         active = list(connection.execute(select(m.operations).where(
             m.operations.c.state.in_(ACTIVE_STATES))).mappings())
-        discover_operations = list(connection.execute(select(m.operations).where(
-            m.operations.c.kind == "DISCOVER")).mappings())
-        campaign_usage, profile_usage = _limit_usage_records(
-            receipts, discover_operations,
-        )
+        campaign_usage, profile_usage = _limit_usage_records(receipts, at)
 
         last_enqueued = {}
         for receipt in receipts:
@@ -425,8 +421,8 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
             if not isinstance(payload, dict) or not isinstance(payload.get("source_id"), str):
                 continue
             key = (receipt["entity_id"], payload["source_id"])
-            stamp = _parse_timestamp(payload.get("scheduled_for"))
-            if stamp and (key not in last_enqueued or stamp > last_enqueued[key]):
+            stamp, valid = _admission_stamp(payload.get("scheduled_for"))
+            if valid and (key not in last_enqueued or stamp > last_enqueued[key]):
                 last_enqueued[key] = stamp
 
         active_sources = {
@@ -560,8 +556,8 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
                               "operation_id": operation_id, "scheduled_for": scheduled_for})
             scheduled_sources.add(source_id)
             last_enqueued[(search_id, source_id)] = at
-            campaign_usage.setdefault(search_id, []).append((at, True, True))
-            profile_usage.setdefault(profile_id, []).append((at, True, True))
+            campaign_usage.setdefault(search_id, []).append((at, True))
+            profile_usage.setdefault(profile_id, []).append((at, True))
     return {"scheduled": scheduled, "skipped": skipped, "checked_at": at.isoformat()}
 
 
@@ -652,6 +648,8 @@ def scheduler_tick(store, redis_connection, at=None, interval_seconds=30,
                    global_limits=None):
     """Run one complete scheduler pass and refresh health only on success."""
     if global_limits is None:
+        global_limits = _configured_global_limits()
+    if global_limits is None:
         result = schedule_due_sources(store, at)
     else:
         result = schedule_due_sources(store, at, global_limits=global_limits)
@@ -669,6 +667,7 @@ def run_forever():
                                             str(DEFAULT_RETENTION_INTERVAL_SECONDS)))
     if not 300 <= retention_interval <= 2592000:
         raise ValueError(f"{RETENTION_INTERVAL_ENV} must be 300 through 2592000")
+    global_limits = _configured_global_limits()
     store = Store(os.environ["MJOBS_DATABASE_URL"])
     redis = None
     next_retention_at = 0.0
@@ -678,7 +677,11 @@ def run_forever():
                                socket_connect_timeout=2, socket_timeout=2)
         while True:
             try:
-                scheduler_tick(store, redis, interval_seconds=interval)
+                if global_limits is None:
+                    scheduler_tick(store, redis, interval_seconds=interval)
+                else:
+                    scheduler_tick(store, redis, interval_seconds=interval,
+                                   global_limits=global_limits)
             except Exception:
                 # Dependency errors can contain secrets in messages or tracebacks.
                 logging.error("SCHEDULER_TICK_FAILED: retrying without losing durable state")

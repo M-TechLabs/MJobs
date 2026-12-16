@@ -20,6 +20,7 @@ DOCUMENT_POLICY_MODES = frozenset({
 })
 CAMPAIGN_LIMITS = ("hourly", "daily", "company")
 MAX_CAMPAIGN_LIMIT = 100
+MAX_GLOBAL_LIMIT = 10000
 _VERSION_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 _SETTINGS_FIELDS = {"document_policy", "automation_policy", "limits"}
 _CONFIGURATION_FIELDS = {
@@ -60,6 +61,22 @@ def _normalize_limits(value):
         limit = value.get(key)
         if limit is not None and (type(limit) is not int or not 1 <= limit <= MAX_CAMPAIGN_LIMIT):
             raise ValueError(f"Campaign {key} limit must be a whole number from 1 to {MAX_CAMPAIGN_LIMIT}")
+        result[key] = limit
+    return result
+
+
+def _normalize_global_limits(value):
+    if value is None:
+        value = {}
+    if not isinstance(value, Mapping) or set(value) - set(CAMPAIGN_LIMITS):
+        raise ValueError("Global limits contain unsupported fields")
+    result = {}
+    for key in CAMPAIGN_LIMITS:
+        limit = value.get(key)
+        if limit is not None and (type(limit) is not int or not 0 <= limit <= MAX_GLOBAL_LIMIT):
+            raise ValueError(
+                f"Global {key} limit must be a whole number from 0 to {MAX_GLOBAL_LIMIT}",
+            )
         result[key] = limit
     return result
 
@@ -222,9 +239,14 @@ def effective_campaign_actions(
 
 
 def effective_campaign_limits(campaign_limits, global_limits):
-    """Combine campaign caps with current global caps; a campaign never raises one."""
+    """Combine campaign caps with current global caps; a campaign never raises one.
+
+    Campaign caps are user-editable values from 1 to 100. Global deployment
+    caps are from 0 to 10000; zero denies every admission, matching the
+    established global safety-limit configuration.
+    """
     campaign = _normalize_limits(campaign_limits)
-    global_values = _normalize_limits(global_limits)
+    global_values = _normalize_global_limits(global_limits)
     return {
         key: (min(campaign[key], global_values[key])
               if campaign[key] is not None and global_values[key] is not None
@@ -235,7 +257,7 @@ def effective_campaign_limits(campaign_limits, global_limits):
 
 __all__ = [
     "CAMPAIGN_CONFIGURATION_SCHEMA_VERSION", "CAMPAIGN_LIMITS",
-    "DOCUMENT_POLICY_MODES", "MAX_CAMPAIGN_LIMIT",
+    "DOCUMENT_POLICY_MODES", "MAX_CAMPAIGN_LIMIT", "MAX_GLOBAL_LIMIT",
     "build_campaign_configuration", "editable_campaign_settings", "effective_campaign_actions",
     "effective_campaign_limits", "normalize_campaign_settings",
     "validate_campaign_configuration",
