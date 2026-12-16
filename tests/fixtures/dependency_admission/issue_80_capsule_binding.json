@@ -1,0 +1,240 @@
+{
+  "capsule": {
+    "commit": "98510dff48f1c07c03c41859d5abb71165e1d2ca",
+    "files": [
+      {
+        "blob": "de9c2b0a5abb186b5c672e0d3ae23ee7afac8e96",
+        "bytes": 37392,
+        "mode": "100644",
+        "path": "services/company_discovery/ats_enrollment.py",
+        "sha256": "aead0aeeeabbb4eb0b67c82b482471da61af91ea5c85e1bb1d48c64dec23273b"
+      },
+      {
+        "blob": "b573be9b7331c66357ddf631b5479b5a7b5d5525",
+        "bytes": 69700,
+        "mode": "100644",
+        "path": "services/company_discovery/flywheel.py",
+        "sha256": "22edc8839ce11fd72b000bd8648ebf4f323fa7cc8d18232e90d97adb049b6550"
+      },
+      {
+        "blob": "928ea05baa12a16a7f206f81b368a9131aba2271",
+        "bytes": 102279,
+        "mode": "100644",
+        "path": "tests/integration/test_aggregator_bootstrap_worker.py",
+        "sha256": "bcc145138abbc9bad6cff5a8db8f69152a466b9dd80fd3daba232c4da372c24c"
+      },
+      {
+        "blob": "5b6602ad21b9cab94e262d5441cfae35d836757f",
+        "bytes": 32670,
+        "mode": "100644",
+        "path": "tests/integration/test_verified_domain_feed_lineage_079.py",
+        "sha256": "47f4fcd2444275d70857d06d4243d9bd1d9868f6d1045aa7d26faac8a4bea7b5"
+      },
+      {
+        "blob": "1cc0cbd6b0f22398fa1c9a08675ec3b0bad56e5e",
+        "bytes": 26940,
+        "mode": "100644",
+        "path": "tests/integration/test_verified_domain_feed_lineage_079_postgres.py",
+        "sha256": "3668dc56c5d1c06988fe47b8d82dc64e75a3d763c5c9669ce351da2f4796e845"
+      }
+    ],
+    "manifest_sha256": "284f67b558ae6d47caa6d44ba5d76e4eac11452664e9f765b1876b1257ec9cf1",
+    "offline_verification": {
+      "method": "helper verify over the exact PR-head objects, and independent re-derivation in the generator; no network, database or service",
+      "scope": "exactly the five source/test blobs listed in files",
+      "status": "CALCULATED_PASS"
+    },
+    "schema": "mjobs.source_capsule.v1",
+    "tree": "09aabd06bcb9995c97aa8d81bfbd993438f7df72"
+  },
+  "controls": [
+    {
+      "expected": "pass",
+      "id": "positive_pr_head",
+      "mutation": "none: exact PR-head capsule",
+      "observed_errors": [],
+      "observed_verdict": "pass"
+    },
+    {
+      "expected": "reject",
+      "id": "wrong_ref_main_commit",
+      "mutation": "commit and tree replaced by main, digest recomputed",
+      "observed_errors": [
+        "blob or mode differs for services/company_discovery/ats_enrollment.py",
+        "content digest differs for services/company_discovery/ats_enrollment.py",
+        "blob or mode differs for services/company_discovery/flywheel.py",
+        "content digest differs for services/company_discovery/flywheel.py",
+        "blob or mode differs for tests/integration/test_aggregator_bootstrap_worker.py",
+        "content digest differs for tests/integration/test_aggregator_bootstrap_worker.py",
+        "tests/integration/test_verified_domain_feed_lineage_079.py: path is not present exactly once at commit: tests/integration/test_verified_domain_feed_lineage_079.py",
+        "tests/integration/test_verified_domain_feed_lineage_079_postgres.py: path is not present exactly once at commit: tests/integration/test_verified_domain_feed_lineage_079_postgres.py"
+      ],
+      "observed_verdict": "reject"
+    },
+    {
+      "expected": "reject",
+      "id": "wrong_ref_v42_commit_same_blobs",
+      "mutation": "commit replaced by V42 (five blobs equal), tree kept, digest recomputed",
+      "observed_errors": [
+        "commit or tree does not match the repository"
+      ],
+      "observed_verdict": "reject"
+    },
+    {
+      "expected": "reject",
+      "id": "tampered_sha256_no_redigest",
+      "mutation": "one recorded sha256 changed, digest not recomputed",
+      "observed_errors": [
+        "manifest digest does not match its contents",
+        "content digest differs for services/company_discovery/ats_enrollment.py"
+      ],
+      "observed_verdict": "reject"
+    },
+    {
+      "expected": "reject",
+      "id": "tampered_sha256_redigested",
+      "mutation": "one recorded sha256 changed, digest recomputed",
+      "observed_errors": [
+        "content digest differs for services/company_discovery/ats_enrollment.py"
+      ],
+      "observed_verdict": "reject"
+    },
+    {
+      "expected": "reject",
+      "id": "tampered_blob_redigested",
+      "mutation": "one recorded blob id changed, digest recomputed",
+      "observed_errors": [
+        "blob or mode differs for tests/integration/test_aggregator_bootstrap_worker.py"
+      ],
+      "observed_verdict": "reject"
+    }
+  ],
+  "derivation": {
+    "method": "Blob ids and sha256 values were recomputed from raw object bytes; blob ids checked with sha1('blob <n>\\0' + bytes); capsule body digest recomputed as sha256 of the canonical JSON (sort_keys, compact separators, ascii) of schema/commit/tree/files.",
+    "public_sources": [
+      "GitHub issue #80 ([MJ-REQ-079] Discovery Provenance), OPEN",
+      "GitHub PR #1618 (draft, OPEN), head 98510dff, base main 6017eeaf, supersedes #1616",
+      "GitHub PR #1616 (draft, CLOSED), head a34f6c7f",
+      "GitHub issue #79 ([MJ-REQ-078] Company Discovery Confidence), CLOSED; not the predecessor PR",
+      "Retained branch codex/mj-079-source-capsule-helper (not required at test time)"
+    ],
+    "repository": "MulattoTech/MJobs"
+  },
+  "fixture_id": "issue_80_capsule_binding",
+  "gates": {
+    "helper_capsule_proof": {
+      "meaning": "The exact contract (PR head on a candidate that contains the verifier) lacks the helper and a re-verification of the capsule on that checkout.",
+      "required_before_pass": [
+        "verifier source present at the candidate revision with the blobs listed in retained_helper.files",
+        "verify PASS of the five-path capsule run from that checkout"
+      ],
+      "status": "BLOCKED_MISSING"
+    },
+    "v42_owner_native_admission": {
+      "independent_of": "helper_capsule_proof",
+      "meaning": "V42 source 98aff317 equals the PR-head blobs but requires explicit human approval and a fresh operator admission/live gate after R33. A passing capsule does not authorize native dispatch.",
+      "status": "NOT_GRANTED"
+    }
+  },
+  "main": {
+    "commit": "6017eeaf0227749a87db4889e3eb94f67db6f702",
+    "tree": "04f4a0fb398fe0917173c4ea630f54c8bb8e79cd"
+  },
+  "not_run": {
+    "full_runtime_archive": {
+      "cited_by_pr_body": {
+        "archive_sha256": "27c95d11de8d44ecf15083c7dde7fb61cadbfb0b9ef6acb3ebf291c911196457",
+        "capsule_files": 505
+      },
+      "status": "UNKNOWN_NOT_RECOVERED"
+    },
+    "postgresql_witness": {
+      "reason": "native witness pending; no PostgreSQL run in this slice",
+      "status": "NOT_RUN"
+    },
+    "receipt": {
+      "cited_by_pr_body_sha256": "5299c6bbb78757c6b3e001e7a0b07112b15078972a35d3011c9a89d00fad0094",
+      "status": "UNKNOWN_NOT_RECOVERED"
+    }
+  },
+  "pr_1616": {
+    "head": {
+      "commit": "a34f6c7fed0561daf0c6ad695eddecf5db3c9610"
+    },
+    "state": "CLOSED",
+    "superseded_by": 1618
+  },
+  "pr_1618": {
+    "base_ref": "main",
+    "changed_by_head_commit": [
+      "tests/integration/test_verified_domain_feed_lineage_079_postgres.py"
+    ],
+    "changed_paths_vs_main": [
+      "services/company_discovery/ats_enrollment.py",
+      "services/company_discovery/flywheel.py",
+      "tests/integration/test_aggregator_bootstrap_worker.py",
+      "tests/integration/test_verified_domain_feed_lineage_079.py",
+      "tests/integration/test_verified_domain_feed_lineage_079_postgres.py"
+    ],
+    "draft": true,
+    "head": {
+      "commit": "98510dff48f1c07c03c41859d5abb71165e1d2ca",
+      "tree": "09aabd06bcb9995c97aa8d81bfbd993438f7df72"
+    },
+    "parent": {
+      "commit": "c2e2b3a9d40731f0667ff403afdd8431926ccd91",
+      "tree": "0d309cb5bb369c33f44b36b0d0d000ab60f20cd3"
+    },
+    "replays_eight_commits_onto_main": true,
+    "state": "OPEN"
+  },
+  "purpose": "Portable, deterministic inputs for the issue-80 (MJ-REQ-079) source-capsule binding regression. Values are derived from the retained Git objects and public issue/PR metadata. Normal tests consume this file alone.",
+  "requirement": {
+    "area": "company_ats_discovery",
+    "id": "MJ-REQ-079",
+    "issue": 80,
+    "priority": "P2"
+  },
+  "retained_helper": {
+    "branch": "codex/mj-079-source-capsule-helper",
+    "commit": {
+      "commit": "222eed92a5be9c1e1e5a9241a3d19bd34926d46e",
+      "tree": "0a92148188fb5b3629d9c3c366b8fa9a8623ab5d"
+    },
+    "files": {
+      "tests/unit/test_source_capsule.py": {
+        "blob": "3225ee450dc72b2125d149c68b69809bc9a95198",
+        "bytes": 4066,
+        "mode": "100644",
+        "sha256": "a5d10de99cd4448480c6456ec7f822cb58c9f372912a803ed325d8d2c2f416cb"
+      },
+      "tools/verification/source_capsule.py": {
+        "blob": "ba8c38353d5084ffdaf8d2336cf034c6753079ef",
+        "bytes": 8862,
+        "mode": "100644",
+        "sha256": "40bcc10ca948104cf3db0ff2f41a2f3ef9ef6db0324b31e936cccfdf9172835a"
+      }
+    },
+    "parent": {
+      "commit": "14d140557d8b1097fa87866f8b3485c2d13d4abf",
+      "tree": "56d3edc14b932bbc7504fc3b96e778f775d2f8c1"
+    },
+    "present_on_main": false,
+    "present_on_pr_head": false,
+    "verifier_cli": "python -m tools.verification.source_capsule {build|verify}",
+    "verifier_schema": "mjobs.source_capsule.v1"
+  },
+  "schema_version": 1,
+  "v42_source": {
+    "commit": {
+      "commit": "98aff317c95db9bda8016735159b03e3ac2a637c",
+      "tree": "312b666ba44a15d3e2930e82f7f302e9faee0153"
+    },
+    "five_path_blobs_equal_pr_head": true,
+    "parent": {
+      "commit": "9d74e1d6509950153c05499d04107b48633c841a"
+    },
+    "retained_ref_observed": "replay/mj-1618-80-on-1998709",
+    "tree_equal_pr_head": false
+  }
+}
