@@ -2,9 +2,11 @@
 
 Offline SQLite/worker proof only. The configured source uses a synthetic
 in-memory adapter; no Redis, RQ, Docker, provider, or public network is used.
-The normal source-policy scheduler persists no request identity, so this test
-intentionally does not claim an aggregator v2 child request.
+For this FIXTURE profile's live immutable snapshot the source-policy scheduler
+binds its snapshot version and deterministic request ID. This fictional
+non-aggregator source still creates no COMPANY_DISCOVER child.
 """
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -15,7 +17,7 @@ from unittest.mock import patch
 from sqlalchemy import select
 
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from services.discovery.scheduler import schedule_due_sources
 from services.discovery.search_profiles import save_search_profile
 from services.discovery.sources.collect import configure_source
@@ -79,6 +81,19 @@ class ScheduledFixtureDiscoverTests(unittest.TestCase):
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
         self.store.save_profile(dict(PROFILE))
+        self.guards = ExitStack()
+        self.addCleanup(self.guards.close)
+        for target in (
+            "socket.getaddrinfo",
+            "socket.create_connection",
+            "socket.socket.connect",
+            "subprocess.Popen",
+            "subprocess.run",
+        ):
+            self.guards.enter_context(patch(
+                target,
+                side_effect=AssertionError(f"forbidden external I/O: {target}"),
+            ))
         self.registry = SourceAdapterRegistry((
             ("fixture_scheduled", _ScheduledFixtureAdapter),
         ))
@@ -103,6 +118,21 @@ class ScheduledFixtureDiscoverTests(unittest.TestCase):
         self.directory.cleanup()
 
     def test_scheduler_enqueues_and_worker_completion_persists_same_operation_attempt_after_reopen(self):
+        profile = self.store.profile("fixture")
+        expected_profile_version = profile["version"]
+        with self.store.engine.connect() as connection:
+            snapshot_versions = list(connection.execute(select(
+                m.profile_versions.c.version).where(
+                    m.profile_versions.c.profile_id == profile["id"],
+                )).scalars())
+        self.assertIn(expected_profile_version, snapshot_versions)
+        expected_request_id = identity(
+            "source-policy-parent-request-v1",
+            self.source_id,
+            "initial",
+            profile["id"],
+            expected_profile_version,
+        )
         tick = schedule_due_sources(self.store, at=AT)
         scheduled = [row for row in tick["scheduled"] if row["source_id"] == self.source_id]
         self.assertEqual(len(scheduled), 1, tick)
@@ -121,10 +151,11 @@ class ScheduledFixtureDiscoverTests(unittest.TestCase):
         self.assertEqual(queued["params"], {
             "source_id": self.source_id,
             "profile_ids": ["fixture"],
+            "profile_version": expected_profile_version,
+            "request_id": expected_request_id,
             "scheduled_for": "initial",
             "scheduler": "source-policy-v1",
         })
-        self.assertNotIn("request_id", queued["params"])
 
         environment = {
             "MJOBS_DATABASE_URL": self.url,
@@ -138,6 +169,8 @@ class ScheduledFixtureDiscoverTests(unittest.TestCase):
         self.assertEqual(result["operation_id"], operation_id)
 
         with self.store.engine.connect() as connection:
+            child_ids = list(connection.execute(select(m.operations.c.id).where(
+                m.operations.c.kind == "COMPANY_DISCOVER")).scalars())
             completed = dict(connection.execute(select(m.operations).where(
                 m.operations.c.id == operation_id)).mappings().one())
             audit_query = select(m.audit).where(
@@ -146,6 +179,7 @@ class ScheduledFixtureDiscoverTests(unittest.TestCase):
                     "OPERATION_ATTEMPT_STARTED", "OPERATION_ATTEMPT_FINISHED")),
             )
             terminal = [dict(row) for row in connection.execute(audit_query).mappings()]
+        self.assertEqual(child_ids, [], "fixture non-aggregator creates no child operation")
         self.assertEqual((completed["id"], completed["state"], completed["attempt_count"]),
                          (operation_id, "COMPLETED", 1))
         self.assertEqual(completed["retry_count"], 0)
