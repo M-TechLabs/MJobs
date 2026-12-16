@@ -391,6 +391,8 @@ def execute_operation(operation_id, *, registry_module=None,
             before_job_ids = {}
             history_results = None
         retry_failure = None
+        pause_resume_safe = operation["kind"] in {"APPLY_MOCK", "APPLICATION_FORM_REVIEW"}
+        pause_rescheduled = False
         malformed_campaign_history_suppressed = False
         canonical_error_category = None
         collection_budget = None
@@ -748,6 +750,9 @@ def execute_operation(operation_id, *, registry_module=None,
                 validate_resume_binding(store, operation)
                 fixture_session_options = ({"fixture_browser_session": fixture_browser_session}
                                            if fixture_browser_session is not None else {})
+                # Once the adapter starts, a pause can race physical actions.
+                # Keep the existing manual-review outcome for that uncertain case.
+                pause_resume_safe = False
                 application = apply_mock(store, operation["entity_id"], origin, Path(os.environ["MJOBS_OUTPUT_DIR"]),
                            submit=operation["params"].get("submit", False), check=check,
                            debug_capture=os.environ.get("MJOBS_BROWSER_DEBUG_CAPTURE", "0") == "1",
@@ -780,9 +785,19 @@ def execute_operation(operation_id, *, registry_module=None,
         except AttemptConflict as failure:
             state, error = "BLOCKED", failure.code
         except ControlledDryRunError as failure:
-            state, error = "BLOCKED", failure.code
+            error = failure.code
+            if error == "APPLICATION_AUTOMATION_PAUSED" and pause_resume_safe:
+                state, pause_rescheduled = "QUEUED", True
+            else:
+                state = "BLOCKED"
         except RehearsalStoreError as failure:
-            state, error = "BLOCKED", failure.code
+            error = failure.code
+            if (error == "APPLICATION_AUTOMATION_PAUSED"
+                    and operation["kind"] == "APPLICATION_FORM_REVIEW"
+                    and pause_resume_safe):
+                state, pause_rescheduled = "QUEUED", True
+            else:
+                state = "BLOCKED"
         except OperationTimedOut:
             state, error = "FAILED", "OPERATION_TIMEOUT"
             if collection_budget is not None:
@@ -868,6 +883,7 @@ def execute_operation(operation_id, *, registry_module=None,
                 return {"operation_id": operation_id, "status": "OWNERSHIP_EXPIRED"}
             if current["cancel_requested"] and operation["kind"] != "APPLY_MOCK":
                 state, error, retry_failure = "CANCELLED", "CANCEL_REQUESTED", None
+                pause_rescheduled = False
                 if collection_budget is not None:
                     collection_stop_reason = error
             # A receipt transaction already committed its complete result.
@@ -876,6 +892,7 @@ def execute_operation(operation_id, *, registry_module=None,
             result_saved = company_refresh_saved(connection, current) or dry_run_saved(connection, current)
             if result_saved:
                 state, error, retry_failure = "COMPLETED", None, None
+                pause_rescheduled = False
             resume_result = None
             if operation["kind"] == "APPLY_MOCK" and state == "COMPLETED":
                 try:
@@ -926,10 +943,12 @@ def execute_operation(operation_id, *, registry_module=None,
                 canonical_error_category or operation_error_category(error))
             values = {"state": state, "error": error, "lease_expires_at": None,
                       "updated_at": finished_at,
-                      "current_step": "COMPLETED" if state == "COMPLETED" else "FINALIZING",
-                      "completed_at": None if retry else finished_at,
+                      "current_step": ("COMPLETED" if state == "COMPLETED" else
+                                       "PAUSED" if pause_rescheduled else "FINALIZING"),
+                      "completed_at": None if retry is not None or pause_rescheduled else finished_at,
                       "next_attempt_at": None,
                       "recovery_metadata": ({"action": "NONE"} if state == "COMPLETED" else
+                                            {"action": "RESUME"} if pause_rescheduled else
                                             {"action": "MANUAL_REVIEW"} if state in {"DEAD_LETTERED", "BLOCKED"} else {})}
             if resume_result is not None:
                 values["params"] = {**current["params"], "resume_result": resume_result}
@@ -1050,7 +1069,8 @@ def execute_operation(operation_id, *, registry_module=None,
         log_operation_finished(logged_operation, state, error, time.monotonic() - started_at)
         # Preserve the legacy diagnostic field for existing queue consumers;
         # new callers use the explicit structured failure, as the public API does.
-        return {"operation_id": operation_id, "status": state, "error_category": error,
+        return {"operation_id": operation_id,
+                "status": "PAUSED" if pause_rescheduled else state, "error_category": error,
                 "failure": ({"code": error, "category": canonical_error_category}
                             if error is not None else None)}
     finally:

@@ -3201,6 +3201,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         try:
             return queue_mock_run(store, profile_id, application_id,
                                   submit=value.submit, request_id=value.request_id)
+        except RehearsalStoreError as error:
+            raise HTTPException(409, {"code": error.code}) from None
         except AttemptConflict as error:
             raise HTTPException(409, {"code": error.code}) from None
 

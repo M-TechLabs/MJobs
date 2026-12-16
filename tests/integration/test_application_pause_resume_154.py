@@ -64,6 +64,7 @@ class ApplicationPauseResume154Tests(unittest.TestCase):
                 "submit": False, "request_id": "resumable-mock-run",
             })
             self.assertEqual(queued.status_code, 202, queued.text)
+            self.assertFalse(queued.json()["external_submission_enabled"])
             operation_id = queued.json()["operation_id"]
             self._set_controls(case, application_id, request_id="pause-after-mock-queue", paused=True)
             replay = case.client.post(path + "/mock-run", json={
@@ -109,6 +110,160 @@ class ApplicationPauseResume154Tests(unittest.TestCase):
                 )).all()
             self.assertEqual(tuple(operation), ("COMPLETED", 1))
             self.assertEqual(len(request_count), 1)
+        finally:
+            case.tearDown()
+
+    def test_mock_run_pause_between_precheck_and_claim_requeues_same_operation(self):
+        from tests.integration.test_application_pipeline import ApplicationPipelineTests
+        from workers import tasks
+
+        case = ApplicationPipelineTests()
+        case.setUp()
+        try:
+            application_id = case.application_id
+            path = f"/profiles/fixture/applications/{application_id}"
+            queued = case.client.post(path + "/mock-run", json={
+                "submit": False, "request_id": "pause-during-claim",
+            })
+            self.assertEqual(queued.status_code, 202, queued.text)
+            operation_id = queued.json()["operation_id"]
+            original_claim = tasks.claim
+
+            def pause_before_claim(store, requested_operation_id, **kwargs):
+                self._set_controls(
+                    case, application_id, request_id="pause-after-precheck", paused=True,
+                )
+                return original_claim(store, requested_operation_id, **kwargs)
+
+            with patch("workers.tasks.claim", side_effect=pause_before_claim):
+                paused, unused_adapter = self._execute(
+                    case, operation_id, patch_target="workers.tasks.apply_mock",
+                    stub=lambda *args, **kwargs: self.fail("paused race reached mock adapter"),
+                )
+            self.assertEqual(paused["status"], "PAUSED", paused)
+            with case.store.engine.connect() as connection:
+                operation = connection.execute(select(
+                    m.operations.c.id, m.operations.c.state, m.operations.c.error,
+                    m.operations.c.attempt_count, m.operations.c.completed_at,
+                    m.operations.c.recovery_metadata,
+                ).where(m.operations.c.id == operation_id)).mappings().one()
+                run_audits = connection.execute(select(m.audit.c.id).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == "APPLICATION_RUN_REQUESTED_V1",
+                )).all()
+            self.assertEqual(operation["id"], operation_id)
+            self.assertEqual(operation["state"], "QUEUED")
+            self.assertEqual(operation["error"], "APPLICATION_AUTOMATION_PAUSED")
+            self.assertEqual(operation["attempt_count"], 1)
+            self.assertIsNone(operation["completed_at"])
+            self.assertEqual(operation["recovery_metadata"], {"action": "RESUME"})
+            self.assertEqual(len(run_audits), 1)
+
+            self._set_controls(case, application_id, request_id="resume-claim-race", paused=False)
+            completed, adapter = self._execute(
+                case, operation_id, patch_target="workers.tasks.apply_mock",
+                stub=lambda *args, **kwargs: {"state": "DRY_RUN_COMPLETE"},
+            )
+            self.assertEqual(completed["operation_id"], operation_id)
+            self.assertEqual(completed["status"], "COMPLETED", completed)
+            self.assertEqual(adapter.call_count, 1)
+            with case.store.engine.connect() as connection:
+                final = connection.execute(select(
+                    m.operations.c.state, m.operations.c.attempt_count,
+                ).where(m.operations.c.id == operation_id)).one()
+                final_run_audits = connection.execute(select(m.audit.c.id).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == "APPLICATION_RUN_REQUESTED_V1",
+                )).all()
+            self.assertEqual(tuple(final), ("COMPLETED", 2))
+            self.assertEqual(len(final_run_audits), 1)
+        finally:
+            case.tearDown()
+
+    def test_mock_run_pause_after_adapter_start_keeps_uncertain_operation_blocked(self):
+        from tests.integration.test_application_pipeline import ApplicationPipelineTests
+        from services.applications.controlled_dry_run import ControlledDryRunError
+
+        case = ApplicationPipelineTests()
+        case.setUp()
+        try:
+            application_id = case.application_id
+            path = f"/profiles/fixture/applications/{application_id}"
+            queued = case.client.post(path + "/mock-run", json={
+                "submit": False, "request_id": "pause-after-adapter-start",
+            })
+            self.assertEqual(queued.status_code, 202, queued.text)
+            operation_id = queued.json()["operation_id"]
+            side_effects = []
+
+            def uncertain_adapter(*args, **kwargs):
+                side_effects.append("fixture-action-started")
+                self._set_controls(
+                    case, application_id, request_id="pause-during-adapter", paused=True,
+                )
+                raise ControlledDryRunError("APPLICATION_AUTOMATION_PAUSED")
+
+            blocked, adapter = self._execute(
+                case, operation_id, patch_target="workers.tasks.apply_mock",
+                stub=uncertain_adapter,
+            )
+            self.assertEqual(blocked["status"], "BLOCKED", blocked)
+            self.assertEqual(adapter.call_count, 1)
+            self.assertEqual(side_effects, ["fixture-action-started"])
+            with case.store.engine.connect() as connection:
+                operation = connection.execute(select(
+                    m.operations.c.state, m.operations.c.error,
+                    m.operations.c.attempt_count, m.operations.c.recovery_metadata,
+                ).where(m.operations.c.id == operation_id)).mappings().one()
+            self.assertEqual(operation["state"], "BLOCKED")
+            self.assertEqual(operation["error"], "APPLICATION_AUTOMATION_PAUSED")
+            self.assertEqual(operation["attempt_count"], 1)
+            self.assertEqual(operation["recovery_metadata"]["action"], "MANUAL_REVIEW")
+
+            retried, unused_adapter = self._execute(
+                case, operation_id, patch_target="workers.tasks.apply_mock",
+                stub=lambda *args, **kwargs: self.fail("uncertain operation was replayed"),
+            )
+            self.assertEqual(retried["status"], "ALREADY_CLAIMED_OR_CAPACITY")
+            self.assertEqual(side_effects, ["fixture-action-started"])
+        finally:
+            case.tearDown()
+
+    def test_request_id_queue_fence_rejects_pause_after_api_precheck(self):
+        from tests.integration.test_application_pipeline import ApplicationPipelineTests
+        from services.applications import run_requests
+
+        case = ApplicationPipelineTests()
+        case.setUp()
+        try:
+            application_id = case.application_id
+            path = f"/profiles/fixture/applications/{application_id}"
+            original_queue = run_requests.queue_mock_run
+
+            def pause_before_queue(store, profile_id, requested_application_id, **kwargs):
+                self._set_controls(
+                    case, application_id, request_id="pause-after-api-precheck", paused=True,
+                )
+                return original_queue(
+                    store, profile_id, requested_application_id, **kwargs,
+                )
+
+            with patch("services.applications.run_requests.queue_mock_run",
+                       side_effect=pause_before_queue):
+                response = case.client.post(path + "/mock-run", json={
+                    "submit": False, "request_id": "pause-at-queue-fence",
+                })
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()["detail"]["code"], "APPLICATION_AUTOMATION_PAUSED")
+            with case.store.engine.connect() as connection:
+                self.assertEqual(connection.execute(select(m.operations.c.id).where(
+                    m.operations.c.kind == "APPLY_MOCK",
+                    m.operations.c.entity_id == application_id,
+                )).all(), [])
+                self.assertEqual(connection.execute(select(m.audit.c.id).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == "APPLICATION_RUN_REQUESTED_V1",
+                )).all(), [])
         finally:
             case.tearDown()
 
@@ -204,6 +359,95 @@ class ApplicationPauseResume154Tests(unittest.TestCase):
                     m.audit.c.action == "APPLICATION_FORM_REVIEW",
                 )).all()
             self.assertEqual(tuple(operation), ("COMPLETED", 1))
+            self.assertEqual(len(reviews), 1)
+        finally:
+            case.tearDown()
+
+    def test_form_review_pause_at_final_audit_fence_requeues_without_receipt(self):
+        from tests.integration.test_application_form_review_flow import ApplicationFormReviewFlowTests
+        from services.applications.rehearsal_store import RehearsalStoreError
+
+        case = ApplicationFormReviewFlowTests()
+        case.setUp()
+        try:
+            application_id = case.application_id
+            path = f"/profiles/fixture/applications/{application_id}/form-reviews"
+            queued = case.client.post(path, json={"request_id": "pause-at-form-audit"})
+            self.assertEqual(queued.status_code, 202, queued.text)
+            operation_id = queued.json()["operation_id"]
+
+            class FakeResponse:
+                headers = {"content-type": "text/html; charset=utf-8"}
+                content = b"<form><input id='name' name='name' type='text'></form>"
+
+            class FakePublicClient:
+                gets = 0
+
+                def __init__(self, url, check=None, total_timeout=None):
+                    self.url = url
+
+                def get(self, url):
+                    type(self).gets += 1
+                    response = FakeResponse()
+                    response.url = url
+                    return response
+
+                def allowed(self, url):
+                    return url == self.url
+
+                def close(self):
+                    pass
+
+            def pause_at_final_fence(*args, **kwargs):
+                raise RehearsalStoreError("APPLICATION_AUTOMATION_PAUSED")
+
+            with patch("workers.application_form_review.require_application_unpaused",
+                       side_effect=pause_at_final_fence):
+                paused, public_client = self._execute(
+                    case, operation_id, patch_target="workers.tasks.PublicCompanyClient",
+                    stub=FakePublicClient,
+                )
+            self.assertEqual(paused["status"], "PAUSED", paused)
+            self.assertEqual(public_client.call_count, 1)
+            self.assertEqual(FakePublicClient.gets, 1)
+            with case.store.engine.connect() as connection:
+                operation = connection.execute(select(
+                    m.operations.c.id, m.operations.c.state, m.operations.c.error,
+                    m.operations.c.attempt_count, m.operations.c.completed_at,
+                    m.operations.c.recovery_metadata,
+                ).where(m.operations.c.id == operation_id)).mappings().one()
+                review_audits = connection.execute(select(m.audit.c.id).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == "APPLICATION_FORM_REVIEW",
+                )).all()
+            self.assertEqual(operation["id"], operation_id)
+            self.assertEqual(operation["state"], "QUEUED")
+            self.assertEqual(operation["error"], "APPLICATION_AUTOMATION_PAUSED")
+            self.assertEqual(operation["attempt_count"], 1)
+            self.assertIsNone(operation["completed_at"])
+            self.assertEqual(operation["recovery_metadata"], {"action": "RESUME"})
+            self.assertEqual(review_audits, [])
+
+            class ResumedPublicClient(FakePublicClient):
+                gets = 0
+
+            completed, resumed_client = self._execute(
+                case, operation_id, patch_target="workers.tasks.PublicCompanyClient",
+                stub=ResumedPublicClient,
+            )
+            self.assertEqual(completed["operation_id"], operation_id)
+            self.assertEqual(completed["status"], "COMPLETED", completed)
+            self.assertEqual(resumed_client.call_count, 1)
+            self.assertEqual(ResumedPublicClient.gets, 1)
+            with case.store.engine.connect() as connection:
+                final = connection.execute(select(
+                    m.operations.c.state, m.operations.c.attempt_count,
+                ).where(m.operations.c.id == operation_id)).one()
+                reviews = connection.execute(select(m.audit.c.id).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == "APPLICATION_FORM_REVIEW",
+                )).all()
+            self.assertEqual(tuple(final), ("COMPLETED", 2))
             self.assertEqual(len(reviews), 1)
         finally:
             case.tearDown()
