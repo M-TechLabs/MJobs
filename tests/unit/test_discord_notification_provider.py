@@ -175,3 +175,33 @@ def test_transport_setup_exception_is_sanitized_inside_private_scope(
     assert result.status == "UNKNOWN"
     assert result.code == "NOTIFICATION_TRANSPORT_UNCERTAIN"
     assert_private(result, caplog)
+
+
+def test_repeated_conflicting_retry_after_hint_keeps_rate_limit_stop_without_resend(
+        tmp_path, caplog):
+    # Conflicting duplicate headers must not turn an unsupported 429 into a retry.
+    class RateLimitedTransport(httpx.BaseTransport):
+        def __init__(self):
+            self.requests = []
+            self.closed = 0
+
+        def handle_request(self, request):
+            self.requests.append(request)
+            return httpx.Response(
+                429,
+                headers=[("Content-Type", "application/json"),
+                         ("Retry-After", "1"), ("Retry-After", "2")],
+                content=b'{"retry_after": 1}',
+            )
+
+        def close(self):
+            self.closed += 1
+
+    transport = RateLimitedTransport()
+    result = sender(tmp_path, transport).send(event())
+    assert result.status == "REJECTED"
+    assert result.code == "NOTIFICATION_RATE_LIMIT_UNSUPPORTED"
+    assert result.retry_after == 0
+    assert len(transport.requests) == 1
+    assert transport.closed == 1
+    assert_private(result, caplog)
