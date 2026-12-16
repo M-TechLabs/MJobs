@@ -196,6 +196,7 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
             changed = {**payload, "source_version": "0" * 64}
             conflict = client.post(f"/company-sources/{source_id}/rediscover", json=changed)
             self.assertEqual(conflict.status_code, 409)
+            self.assertEqual(conflict.json()["detail"], "MONITOR_REDISCOVERY_REQUEST_CONFLICT")
             active = client.post(f"/company-sources/{source_id}/rediscover",
                                  json={**payload, "request_id": "request-active"})
             self.assertEqual(active.status_code, 409)
