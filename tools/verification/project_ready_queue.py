@@ -981,7 +981,10 @@ def _parent_number(value: Any) -> int | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Read-only Project #1 Ready queue")
+    parser = argparse.ArgumentParser(
+        description=("Project #1 Ready selector and campaign admission. A supervised native worker_done "
+                     "completion wake can request one authenticated, selector-bound pass; use explicit "
+                     "reconcile for startup catch-up because Orca automation triggers do not expose worker_done."))
     parser.add_argument("--snapshot", help="synthetic or exported normalized JSON snapshot")
     parser.add_argument("--pilot", action="store_true", help="limit to explicitly supplied authorized pilot issues")
     parser.add_argument("--pilot-issue", action="append", type=int, default=[],
@@ -990,8 +993,117 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--now", help="fixed UTC clock for a synthetic --snapshot only")
     parser.add_argument("--reviewed-ownership", help="local coordinator-reviewed ownership JSON for exact legacy task scopes")
     parser.add_argument("--dry-run", action="store_true", help="explicitly affirm read-only queue inspection")
+    parser.add_argument("--admission-reconcile", action="store_true",
+                        help="run one live campaign admission pass through the configured local campaign runtime")
+    parser.add_argument("--admission-worker-done", action="store_true",
+                        help="authenticate a supervised native worker_done wake and run one selector-bound pass (not an automation trigger or inbox poll)")
+    parser.add_argument("--run-id", help="exact run identity supplied with --admission-worker-done")
+    parser.add_argument("--task-id", help="exact task identity supplied with --admission-worker-done")
+    parser.add_argument("--dispatch-id", help="exact dispatch identity supplied with --admission-worker-done")
+    parser.add_argument("--message-id", help="exact worker_done message identity supplied with --admission-worker-done")
+    parser.add_argument("--admission-status", action="store_true",
+                        help="show bounded read-only campaign admission status from the existing local ledger")
     args = parser.parse_args(argv)
+    if args.admission_status:
+        if (args.admission_reconcile or args.admission_worker_done or args.snapshot or args.pilot or args.now
+                or args.reviewed_ownership or args.run_id or args.task_id or args.dispatch_id or args.message_id):
+            print(json.dumps({
+                "state": "BLOCKED_STATUS_INPUTS",
+                "read_only": True,
+                "reason": "--admission-status must use its approved local status inputs alone.",
+                "next_step": "Run --admission-status by itself; do not combine it with selector or reconcile inputs.",
+            }, ensure_ascii=True, indent=2))
+            return 2
+        try:
+            from tools.verification.dependency_admission_runtime import load_status_inputs
+            from tools.verification.dependency_admission_status import (
+                admission_status,
+                render_admission_status,
+            )
+
+            inputs = load_status_inputs()
+            store = inputs.store
+            if getattr(store, "read_only", None) is not True:
+                raise ValueError("status ledger was not opened read-only")
+            status = admission_status(
+                store=store,
+                run_id=inputs.run_id,
+                scope=inputs.scope,
+                registrations=inputs.registrations,
+                remediation_rules=inputs.remediation_rules,
+            )
+            print(render_admission_status(status))
+            return 0
+        except Exception:
+            # Do not expose configuration values, exception messages, or local
+            # paths: this failure shape is actionable and bounded by design.
+            print(json.dumps({
+                "state": "BLOCKED_STATUS_INPUTS",
+                "read_only": True,
+                "reason": "Approved status inputs or the existing compatible ledger could not be read.",
+                "next_step": "Check the local status configuration and existing ledger permissions/schema.",
+            }, ensure_ascii=True, indent=2))
+            return 2
     try:
+        wake_values = (args.run_id, args.task_id, args.dispatch_id, args.message_id)
+        if not args.admission_worker_done and any(wake_values):
+            raise SourceError("worker_done identity fields require --admission-worker-done")
+        if args.admission_worker_done:
+            if (args.admission_reconcile or args.snapshot or args.pilot or args.now
+                    or args.dry_run or args.reviewed_ownership):
+                raise SourceError("--admission-worker-done accepts only its exact callback identity and selector limit")
+            if any(not isinstance(value, str) or not value.strip() for value in wake_values):
+                raise SourceError("--admission-worker-done requires --run-id, --task-id, --dispatch-id and --message-id")
+            from dataclasses import asdict
+            from tools.verification.dependency_admission_controller import (
+                WorkerDoneWakeError,
+                load_runtime,
+                run_worker_done_wake_pass,
+            )
+            runtime = load_runtime()
+            try:
+                result = run_worker_done_wake_pass(
+                    selector_loader=lambda: evaluate(live_snapshot(), limit=args.limit),
+                    runtime=runtime,
+                    run_id=args.run_id, task_id=args.task_id,
+                    dispatch_id=args.dispatch_id, message_id=args.message_id,
+                )
+            except WorkerDoneWakeError:
+                print(json.dumps({
+                    "state": "BLOCKED_ADMISSION_WAKE",
+                    "reason": "The exact approved worker completion could not be authenticated.",
+                    "next_step": "Check run, task, dispatch and message identity with the supervised completion wake.",
+                    "dispatch_started": False,
+                }, indent=2))
+                return 2
+            except Exception as exc:
+                print(json.dumps({"state": "BLOCKED_ADMISSION",
+                                  "reason": f"campaign callback pass failed closed ({type(exc).__name__})",
+                                  "candidates": []}, indent=2))
+                return 2
+            print(json.dumps(asdict(result), indent=2))
+            return 0
+        if args.admission_reconcile:
+            if (args.admission_worker_done or args.snapshot or args.pilot or args.now
+                    or args.dry_run or args.reviewed_ownership or any(wake_values)):
+                raise SourceError("--admission-reconcile requires a fresh live selector pass and cannot be combined with read-only/synthetic options")
+            from dataclasses import asdict
+            from tools.verification.dependency_admission_controller import (
+                load_runtime,
+                run_live_selector_pass,
+            )
+            selector_snapshot = live_snapshot()
+            selector_report = evaluate(selector_snapshot, limit=args.limit)
+            runtime = load_runtime()
+            try:
+                result = run_live_selector_pass(selector_report=selector_report, runtime=runtime)
+            except Exception as exc:
+                print(json.dumps({"state": "BLOCKED_ADMISSION",
+                                  "reason": f"campaign runtime failed closed ({type(exc).__name__})",
+                                  "candidates": []}, indent=2))
+                return 2
+            print(json.dumps(asdict(result), indent=2))
+            return 0
         env_reviewed = os.environ.get("MJOBS_REVIEWED_OWNERSHIP_FILE")
         reviewed_ownership_file = _reviewed_ownership_path(args.reviewed_ownership, env_reviewed)
         if args.pilot and not args.pilot_issue:
@@ -1006,7 +1118,8 @@ def main(argv: list[str] | None = None) -> int:
         now = _time(args.now) if args.now else None
         report = evaluate(snapshot, now=now, pilot=args.pilot,
                           pilot_issues=set(args.pilot_issue), limit=args.limit)
-    except (OSError, json.JSONDecodeError, SourceError, subprocess.TimeoutExpired) as exc:
+    except (OSError, ImportError, json.JSONDecodeError, SourceError, subprocess.TimeoutExpired,
+            RuntimeError, ValueError) as exc:
         print(json.dumps({"state": "BLOCKED_SOURCE", "reason": str(exc), "candidates": [],
                           "authorization": "none; /goal alone does not authorize implementation"}, indent=2))
         return 2

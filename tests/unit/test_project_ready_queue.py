@@ -1,8 +1,11 @@
 """Synthetic, offline regression tests for Project-first Ready intake."""
 from datetime import datetime, timedelta, timezone
 import copy
+import gc
 import hashlib
+import io
 import json
+from types import ModuleType, SimpleNamespace
 from pathlib import Path
 import subprocess
 import sys
@@ -74,6 +77,268 @@ class ProjectReadyQueueTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, expected.rstrip("\n") + "\n")
         self.assertLessEqual(len(result.stdout.encode("utf-8")), 3000)
+
+    def test_admission_status_is_read_only_and_available_after_restart(self):
+        from tools.verification.dependency_admission import (
+            DependencyContract, DependencyKind, DependencyPin, ScopeIdentity,
+        )
+        from tools.verification.dependency_admission_controller import Registration
+        from tools.verification.dependency_admission_orca import LaunchSettings, Placement
+        from tools.verification.dependency_admission_store import DependencyAdmissionStore
+        import tools.verification.project_ready_queue as queue_module
+
+        run_id = "run_status01"
+        scope = ScopeIdentity("project-1", run_id, "campaign-1")
+        pin = DependencyPin("dep-status", DependencyKind.PRODUCER_TASK, "task_producer",
+                            producer_actor_id="producer")
+        reg = Registration(31, "task_status01", "registered-agent", "worker-agent",
+                           DependencyContract((pin,), scope), "b" * 64,
+                           LaunchSettings("codex-gpt-6-luna-medium"),
+                           Placement.existing("id:workspace-approved"))
+        tempdir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tempdir.cleanup)
+        path = Path(tempdir.name) / "status.sqlite3"
+        writable = DependencyAdmissionStore(path)
+        from tools.verification.dependency_admission_controller import _identity
+        intent_id = _identity("intent", run_id, reg.task_id, scope.campaign_id,
+                              reg.contract.fingerprint)
+        intent = writable.admit_intent(
+            intent_id=intent_id, task_id=reg.task_id, run_id=run_id,
+            campaign_id=scope.campaign_id, contract_fingerprint=reg.contract.fingerprint,
+            campaign_fingerprint="b" * 64, retry_limit=1, expected_version=0)
+        claim = writable.claim_delivery(intent_id, expected_version=intent.version,
+                                        attempt_id="attempt-status")
+        writable.bind_dispatch(intent_id, expected_version=claim.version,
+                               attempt_id=claim.attempt_id, actual_dispatch_id="ctx_secret123",
+                               authenticated_receipt_ref="private-receipt-value")
+        writable.record_worker_result(intent_id, attempt_id=claim.attempt_id,
+                                      dispatch_id="ctx_secret123", result="FAILED",
+                                      outcome="settled test result")
+        writable.record_event(intent_id, attempt_id=claim.attempt_id, event_id="evt-status",
+                              event_type="ORCA_BLOCKER_REPORT", payload={
+                                  "task_id": reg.task_id,
+                                  "run_id": run_id,
+                                  "campaign_id": scope.campaign_id,
+                                  "contract_fingerprint": reg.contract.fingerprint,
+                                  "campaign_fingerprint": "b" * 64,
+                                  "dispatch_id": "ctx_secret123",
+                                  "class": "temporary_missing_evidence",
+                                  "missing_dependencies": [pin.id],
+                                  "summary": "private-worker-summary",
+                                  "evidence_refs": [["sha256", "c" * 64]],
+                              })
+        before_intent = writable.get_intent(intent_id)
+        before_events = writable.events(intent_id)
+
+        def load_inputs():
+            return SimpleNamespace(
+                store=DependencyAdmissionStore.open_read_only(path),
+                run_id=run_id,
+                scope=scope,
+                registrations=(reg,),
+                remediation_rules=(),
+            )
+
+        runtime_module = ModuleType("tools.verification.dependency_admission_runtime")
+        runtime_module.load_status_inputs = load_inputs
+        with patch.dict(sys.modules, {runtime_module.__name__: runtime_module}):
+            with patch.object(queue_module, "live_snapshot",
+                              side_effect=AssertionError("selector must not run")):
+                with patch.object(queue_module, "evaluate",
+                                  side_effect=AssertionError("selector must not run")):
+                    with patch("sys.stdout", new=io.StringIO()) as output:
+                        assert queue_module.main(["--admission-status"]) == 0
+                        first = json.loads(output.getvalue())
+                    assert first["read_only"] is True and first["complete"] is True
+                    assert first["tasks"][0]["intent"]["state"] == "FAILED"
+                    first_text = json.dumps(first, sort_keys=True)
+                    for private in ("ctx_secret123", "private-receipt-value", "private-worker-summary",
+                                    "c" * 64, str(path)):
+                        assert private not in first_text
+
+                    # Reopen the existing file in mode=ro as a restarted process would.
+                    with patch("sys.stdout", new=io.StringIO()) as output:
+                        assert queue_module.main(["--admission-status"]) == 0
+                        second_text = json.dumps(json.loads(output.getvalue()), sort_keys=True)
+        assert second_text == first_text
+        final_store = DependencyAdmissionStore.open_read_only(path)
+        self.assertTrue(final_store.read_only)
+        self.assertEqual(final_store.get_intent(intent_id), before_intent)
+        self.assertEqual(final_store.events(intent_id), before_events)
+        gc.collect()
+
+    def test_admission_status_missing_or_unsupported_inputs_are_actionable_and_bounded(self):
+        import tools.verification.project_ready_queue as queue_module
+
+        secret_path = str(Path(tempfile.gettempdir()) / "private-status-config")
+        runtime_module = ModuleType("tools.verification.dependency_admission_runtime")
+        runtime_module.load_status_inputs = lambda: (_ for _ in ()).throw(
+            RuntimeError(f"cannot open {secret_path}"))
+        with patch.dict(sys.modules, {runtime_module.__name__: runtime_module}):
+            with patch.object(queue_module, "live_snapshot", side_effect=AssertionError("selector ran")):
+                with patch("sys.stdout", new=io.StringIO()) as output:
+                    self.assertEqual(queue_module.main(["--admission-status"]), 2)
+                    text = output.getvalue()
+        data = json.loads(text)
+        self.assertEqual(data["state"], "BLOCKED_STATUS_INPUTS")
+        self.assertIn("next_step", data)
+        self.assertLess(len(text.encode("utf-8")), 1000)
+        self.assertNotIn(secret_path, text)
+
+    def test_admission_status_does_not_initialize_an_absent_ledger(self):
+        from tools.verification.dependency_admission_store import DependencyAdmissionStore
+        import tools.verification.project_ready_queue as queue_module
+
+        tempdir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tempdir.cleanup)
+        absent = Path(tempdir.name) / "missing.sqlite3"
+        runtime_module = ModuleType("tools.verification.dependency_admission_runtime")
+        runtime_module.load_status_inputs = lambda: DependencyAdmissionStore.open_read_only(absent)
+        with patch.dict(sys.modules, {runtime_module.__name__: runtime_module}):
+            with patch.object(queue_module, "live_snapshot", side_effect=AssertionError("selector ran")):
+                with patch("sys.stdout", new=io.StringIO()) as output:
+                    self.assertEqual(queue_module.main(["--admission-status"]), 2)
+                    data = json.loads(output.getvalue())
+        self.assertEqual(data["state"], "BLOCKED_STATUS_INPUTS")
+        self.assertTrue(data["read_only"])
+        self.assertFalse(absent.exists())
+
+    def test_admission_status_rejects_other_modes_before_loading_runtime(self):
+        import tools.verification.project_ready_queue as queue_module
+
+        runtime_module = ModuleType("tools.verification.dependency_admission_runtime")
+        runtime_module.load_status_inputs = lambda: (_ for _ in ()).throw(
+            AssertionError("status runtime should not load for mixed modes"))
+        with patch.dict(sys.modules, {runtime_module.__name__: runtime_module}):
+            with patch("sys.stdout", new=io.StringIO()) as output:
+                self.assertEqual(queue_module.main(["--admission-status", "--admission-reconcile"]), 2)
+                self.assertEqual(json.loads(output.getvalue())["state"], "BLOCKED_STATUS_INPUTS")
+
+    def test_worker_done_wake_authenticates_before_loading_live_selector(self):
+        from tools.verification.dependency_admission_controller import (
+            Gates, Registration, VerifiedWorkerDoneWake,
+        )
+        from tools.verification.dependency_admission import DependencyContract, EvaluationContext
+        from tools.verification.dependency_admission_orca import LaunchSettings, Placement
+        from tools.verification.dependency_admission_store import DependencyAdmissionStore
+
+        tempdir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tempdir.cleanup)
+
+        run_id = "run_abcdef"
+        reg = Registration(41, "task_abcdef", "registered-agent", "worker-agent",
+                           DependencyContract(), "b" * 64,
+                           LaunchSettings("codex-gpt-6-luna-medium"),
+                           Placement.existing("id:workspace-approved"))
+
+        class Runtime:
+            def __init__(self):
+                self.run_id = run_id
+                from tools.verification.dependency_admission import ScopeIdentity
+                self.scope = ScopeIdentity("project-1", run_id, "campaign-1")
+                self.trusted_verifier_ids = frozenset()
+                self.store = DependencyAdmissionStore(Path(tempdir.name) / "wake.sqlite3")
+                self.transport = SimpleNamespace(
+                    list_tasks=lambda run: SimpleNamespace(
+                        run_id=run, legacy_read_only=False,
+                        tasks=({"id": reg.task_id, "status": "ready", "dispatchId": None,
+                                "spec": "registered"},)))
+                self.calls = []
+                self.wake = VerifiedWorkerDoneWake(
+                    run_id, reg.task_id, "ctx_abcdef", "msg_abcdef", "succeeded", "auth-ref")
+
+            def verify_worker_done_wake(self, *args):
+                self.calls.append(("verify", args))
+                return self.wake
+
+            def registrations(self, run):
+                self.calls.append(("registrations", run))
+                return (reg,)
+
+            def remediation_rules(self):
+                return ()
+
+            def report_messages(self, run):
+                return ()
+
+            def delivery_context(self, *args):
+                return None
+
+            def gates(self, run, task):
+                self.calls.append(("gates", task))
+                return Gates(False, False, False, False, True, "clear")
+
+            def evidence(self, registration):
+                self.calls.append(("evidence", registration.task_id))
+                return EvaluationContext({}, scope=self.scope, trusted_verifier_ids=self.trusted_verifier_ids)
+
+            def launch(self, *args, **kwargs):
+                self.calls.append(("launch", args, kwargs))
+                return SimpleNamespace(outcome="ready", dispatch_id="ctx_launch01", reason="ready")
+
+            def bind_launch(self, intent_id, attempt_id, outcome):
+                self.calls.append(("bind", intent_id))
+                current = self.store.get_intent(intent_id)
+                return self.store.bind_dispatch(
+                    intent_id, expected_version=current.version, attempt_id=attempt_id,
+                    actual_dispatch_id=outcome.dispatch_id,
+                    authenticated_receipt_ref=f"receipt-{outcome.dispatch_id}")
+
+            def reconcile_launch(self, *args):
+                self.calls.append(("reconcile", args))
+
+        runtime = Runtime()
+        module = ModuleType("tools.verification.dependency_admission_runtime")
+        module.load_runtime = lambda: runtime
+        selector_calls = []
+        def selector(*args, **kwargs):
+            assert runtime.calls and runtime.calls[0][0] == "verify"
+            selector_calls.append(True)
+            return {"state": "READY", "candidates": [{"issue": 41}]}
+
+        with patch.dict(sys.modules, {module.__name__: module}):
+            with patch.object(queue_module, "live_snapshot", return_value={"selector": "snapshot"}):
+                with patch.object(queue_module, "evaluate", side_effect=selector):
+                    with patch("sys.stdout", new=io.StringIO()) as output:
+                        self.assertEqual(queue_module.main([
+                            "--admission-worker-done", "--run-id", run_id,
+                            "--task-id", reg.task_id, "--dispatch-id", "ctx_abcdef",
+                            "--message-id", "msg_abcdef",
+                        ]), 0)
+                        data = json.loads(output.getvalue())
+        self.assertEqual(selector_calls, [True])
+        self.assertEqual(data["candidates"][0]["state"], "DISPATCHED")
+
+    def test_worker_done_wake_rejects_unauthenticated_before_selector_and_help_is_truthful(self):
+        from tools.verification.dependency_admission import ScopeIdentity
+
+        class Runtime:
+            run_id = "run_abcdef"
+            scope = ScopeIdentity("project-1", "run_abcdef", "campaign-1")
+            def verify_worker_done_wake(self, *args):
+                raise RuntimeError("private readback detail")
+
+        module = ModuleType("tools.verification.dependency_admission_runtime")
+        module.load_runtime = lambda: Runtime()
+        with patch.dict(sys.modules, {module.__name__: module}):
+            with patch.object(queue_module, "live_snapshot",
+                              side_effect=AssertionError("selector must not run")):
+                with patch("sys.stdout", new=io.StringIO()) as output:
+                    self.assertEqual(queue_module.main([
+                        "--admission-worker-done", "--run-id", "run_abcdef",
+                        "--task-id", "task_abcdef", "--dispatch-id", "ctx_abcdef",
+                        "--message-id", "msg_abcdef",
+                    ]), 2)
+                    body = output.getvalue()
+        self.assertNotIn("private readback detail", body)
+        self.assertEqual(json.loads(body)["state"], "BLOCKED_ADMISSION_WAKE")
+        with patch("sys.stdout", new=io.StringIO()) as output:
+            with self.assertRaises(SystemExit):
+                queue_module.main(["--help"])
+            help_text = output.getvalue()
+        normalized_help = " ".join(help_text.split())
+        self.assertIn("automation triggers do not expose worker_done", normalized_help)
+        self.assertIn("not an automation trigger or inbox poll", normalized_help)
 
     def test_rest_custom_field_query_is_repeatable_and_percent_encoded(self):
         query = project_items_query([424527177, 424528328])
