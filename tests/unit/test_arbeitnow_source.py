@@ -173,6 +173,102 @@ def test_normal_localities_still_project_their_city_and_country(payload, locatio
     assert job["attributes"]["country"] == country
 
 
+@pytest.mark.parametrize(("raw_location", "expected_location"), (
+    (None, "Unknown"),
+    ("", "Unknown"),
+    ("   \t\n ", "Unknown"),
+    ("<p>   </p>", "Unknown"),
+    ("Unknown", "Unknown"),
+    ("  unknown  ", "unknown"),
+    ("UNKNOWN", "UNKNOWN"),
+    ("N/A", "N/A"),
+    (" n/a ", "n/a"),
+    ("N/a", "N/a"),
+    ("Not Specified", "Not Specified"),
+    (" not specified ", "not specified"),
+    ("NOT SPECIFIED", "NOT SPECIFIED"),
+    ("  Not   Specified  ", "Not Specified"),
+    ("<p> N/A </p>", "N/A"),
+))
+@pytest.mark.parametrize(("remote", "expected_remote_type", "expected_remote_indicated"), (
+    (True, "REMOTE", True),
+    (False, "UNKNOWN", False),
+    (None, "UNKNOWN", None),
+))
+def test_placeholder_locations_do_not_become_cities_and_preserve_location_and_remote_classification(
+        payload, raw_location, expected_location, remote, expected_remote_type, expected_remote_indicated):
+    raw = dict(payload["data"][0], location=raw_location, remote=remote)
+    original = deepcopy(raw)
+    job = Arbeitnow().normalize(raw)
+    assert raw == original
+    assert job["location"] == expected_location
+    assert job["remote_type"] == expected_remote_type
+    attrs = job["attributes"]
+    assert attrs["remote_indicated"] is expected_remote_indicated
+    assert attrs["remote_regions"] == []
+    assert attrs["city"] is None
+    assert attrs["state"] is None
+    assert attrs["country"] is None
+
+
+@pytest.mark.parametrize(("remote", "expected_remote_type", "expected_remote_indicated"), (
+    (True, "REMOTE", True),
+    (False, "UNKNOWN", False),
+    (None, "UNKNOWN", None),
+))
+def test_missing_location_key_is_treated_as_no_geographic_location(
+        payload, remote, expected_remote_type, expected_remote_indicated):
+    raw = dict(payload["data"][0], remote=remote)
+    raw.pop("location", None)
+    original = deepcopy(raw)
+    job = Arbeitnow().normalize(raw)
+    assert raw == original
+    assert job["location"] == "Unknown"
+    assert job["remote_type"] == expected_remote_type
+    attrs = job["attributes"]
+    assert attrs["remote_indicated"] is expected_remote_indicated
+    assert attrs["remote_regions"] == []
+    assert attrs["city"] is None
+    assert attrs["state"] is None
+    assert attrs["country"] is None
+
+
+@pytest.mark.parametrize(("raw_location", "remote", "expected_remote_type", "expected_city",
+                          "expected_state", "expected_country", "expected_regions"), (
+    ("Hybrid - Not Specified", False, "HYBRID", None, None, None, []),
+    ("On-site - N/A", False, "ONSITE", None, None, None, []),
+    ("N/A, United Kingdom", False, "UNKNOWN", None, None, "GB", []),
+    ("Unknown, United States", True, "REMOTE", None, None, "US", ["US"]),
+    ("Berlin, Unknown", False, "UNKNOWN", "Berlin", None, None, []),
+    ("Berlin, Germany", True, "REMOTE", "Berlin", None, None, []),
+    ("London, United Kingdom (hybrid)", False, "HYBRID", "London", None, "GB", []),
+    ("Austin, TX, United States", True, "REMOTE", "Austin", "TX", "US", ["US"]),
+    ("Remote, United States", True, "REMOTE", None, None, "US", ["US"]),
+))
+def test_placeholder_city_parts_and_valid_locality_projections(
+        payload, raw_location, remote, expected_remote_type, expected_city,
+        expected_state, expected_country, expected_regions):
+    raw = dict(payload["data"][0], location=raw_location, remote=remote)
+    job = Arbeitnow().normalize(raw)
+    assert job["location"] == raw_location
+    assert job["remote_type"] == expected_remote_type
+    attrs = job["attributes"]
+    assert attrs["city"] == expected_city
+    assert attrs["state"] == expected_state
+    assert attrs["country"] == expected_country
+    assert attrs["remote_regions"] == expected_regions
+
+
+def test_search_preserves_raw_placeholder_location_provenance(payload):
+    payload["data"][0]["location"] = "  N/A  "
+    payload["data"][1]["location"] = " not specified "
+    original = deepcopy(payload)
+    batch = adapter_for(payload).search()
+    assert [item.raw for item in batch.items] == original["data"]
+    assert batch.items[0].raw["location"] == "  N/A  "
+    assert batch.items[1].raw["location"] == " not specified "
+
+
 @pytest.mark.parametrize("created_at", (None, True, False, "tomorrow", {}, [], 0, -1,
                                        float("nan"), float("inf"), 10**400, -(10**400)))
 def test_malformed_optional_posted_date_is_unknown(payload, created_at):
