@@ -19,6 +19,8 @@ from packages.persistence.store import Store
 from services.credentials.vault import CredentialCipher, CredentialConfigurationError
 from tests.integration.test_spine import PROFILE
 
+WEB_BUNDLE_INDEX = Path(__file__).resolve().parents[2] / "apps" / "web" / "dist" / "index.html"
+
 
 class SecretManagementSustainTests(unittest.TestCase):
     def setUp(self):
@@ -103,6 +105,39 @@ class SecretManagementSustainTests(unittest.TestCase):
             with self.subTest(value=value[:24]):
                 self.assertNotIn(value, joined)
 
+    @unittest.skipUnless(
+        WEB_BUNDLE_INDEX.is_file(),
+        "NOT_RUN: apps/web/dist/index.html is absent; build apps/web to exercise the static root",
+    )
+    def test_static_root_html_is_served_and_redacted_across_reopen(self):
+        secret, _ = self._save()
+        ciphertext = self._ciphertext()
+        encoded_ciphertext = base64.urlsafe_b64encode(ciphertext).decode("ascii")
+        html = self.client.get("/")
+        self.assertEqual(html.status_code, 200, html.text)
+        self.assertIn("text/html", html.headers["content-type"])
+
+        self.client.close()
+        self.store.engine.dispose()
+        reopened = Store(self.database_url)
+        reopened_client = TestClient(create_app(
+            reopened,
+            "http://127.0.0.1:1",
+            self.root,
+            "redis://127.0.0.1:1/0",
+            operation_mode="PERSONAL",
+        ))
+        try:
+            reopened_html = reopened_client.get("/")
+            self.assertEqual(reopened_html.status_code, 200, reopened_html.text)
+            self._assert_absent(
+                (html.text, reopened_html.text, self.logs.getvalue()),
+                secret, encoded_ciphertext, ciphertext.hex(),
+            )
+        finally:
+            reopened_client.close()
+            reopened.engine.dispose()
+
     def test_log_capture_negative_control_observes_debug_records(self):
         marker = "SYNTHETIC_LOWER_LEVEL_CAPTURE_CONTROL"
         logging.getLogger("mjobs.secret-management.canary").debug(marker)
@@ -130,14 +165,11 @@ class SecretManagementSustainTests(unittest.TestCase):
         other = self.client.get("/profiles/other-profile/provider-credentials")
         profile_export = self.client.get("/profiles/fixture/exports/profile.json")
         backup_export = self.client.get("/profiles/fixture/exports/backup.json")
-        html = self.client.get("/")
         self.assertEqual(listed.status_code, 200, listed.text)
         self.assertEqual(listed.json()["credentials"][0]["masked"], "********")
         self.assertEqual(other.json()["credentials"], [])
         self.assertEqual(profile_export.status_code, 200, profile_export.text)
         self.assertEqual(backup_export.status_code, 200, backup_export.text)
-        self.assertEqual(html.status_code, 200, html.text)
-        self.assertIn("text/html", html.headers["content-type"])
 
         self.client.close()
         self.store.engine.dispose()
@@ -152,10 +184,8 @@ class SecretManagementSustainTests(unittest.TestCase):
         try:
             reopened_list = reopened_client.get("/profiles/fixture/provider-credentials")
             reopened_backup = reopened_client.get("/profiles/fixture/exports/backup.json")
-            reopened_html = reopened_client.get("/")
             self.assertEqual(reopened_list.json()["credentials"][0]["masked"], "********")
             self.assertEqual(reopened_backup.status_code, 200, reopened_backup.text)
-            self.assertEqual(reopened_html.status_code, 200, reopened_html.text)
             self.assertEqual(reopened.encrypted_provider_credential("fixture", "openai"), ciphertext)
         finally:
             reopened_client.close()
@@ -163,8 +193,7 @@ class SecretManagementSustainTests(unittest.TestCase):
 
         corpus = (
             created.text, listed.text, other.text, profile_export.text, backup_export.text,
-            html.text, reopened_list.text, reopened_backup.text, reopened_html.text,
-            self.logs.getvalue(),
+            reopened_list.text, reopened_backup.text, self.logs.getvalue(),
         )
         self._assert_absent(corpus, secret, encoded_ciphertext, hex_ciphertext)
         self.provider_probe.assert_not_called()
