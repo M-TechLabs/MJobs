@@ -105,11 +105,15 @@ class RemoteRocketshipSandbox:
     def search(self):
         self.check()
         deadline = time.monotonic() + self.request_timeout
+        remaining_seconds = getattr(self.check, "remaining_seconds", None)
 
         def bounded_check():
             self.check()
             if time.monotonic() >= deadline:
                 raise SourceError("SOURCE_TIME_LIMIT")
+
+        if callable(remaining_seconds):
+            bounded_check.remaining_seconds = remaining_seconds
 
         bounded_check()
         transport = (self.transport if self.transport is not None
