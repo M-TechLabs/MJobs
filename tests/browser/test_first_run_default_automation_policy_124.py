@@ -276,7 +276,7 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
                     self.assertTrue(scored_job["id"], "DURABLE_JOB_ID_MISSING")
                     self.assertEqual(scored_job["attributes"]["source_id"], source["id"], "JOB_SOURCE_MISMATCH")
                     score = scored_job["match_score"]
-                    self.assertIsInstance(score, (int, float), "DURABLE_MATCH_SCORE_TYPE")
+                    self.assertIn(type(score), (int, float), "DURABLE_MATCH_SCORE_TYPE")
                     self.assertTrue(0 <= score <= 100, "DURABLE_MATCH_SCORE_RANGE")
                     persisted_scored_job = store.job(scored_job["id"], profile_id)
                     self.assertEqual(len(persisted_scored_job["routes"]), 1, "DURABLE_ROUTE_COUNT")
