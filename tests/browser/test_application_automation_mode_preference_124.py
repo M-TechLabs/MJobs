@@ -1,16 +1,12 @@
 """Mounted FIXTURE browser proof for application-scoped mode preferences."""
-import os
 from contextlib import ExitStack
 from pathlib import Path
 import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from alembic import command
-from alembic.config import Config
 from playwright.sync_api import expect, sync_playwright
 from sqlalchemy import func, select
 import uvicorn
@@ -36,14 +32,9 @@ class ApplicationAutomationModePreferenceBrowserTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="mjobs-automation-mode-124-browser-") as temporary, ExitStack() as resources:
             root = Path(temporary)
             database_url = f"sqlite:///{(root / 'mode-browser.db').as_posix()}"
-            config = Config(str(ROOT / "alembic.ini"))
-            config.set_main_option("script_location", str(ROOT / "migrations"))
-            config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
-            with patch.dict(os.environ, {"MJOBS_DATABASE_URL": database_url}):
-                command.upgrade(config, "20261214am01")
-
             store = Store(database_url)
             resources.callback(store.engine.dispose)
+            store.migrate()
             store.bind_workspace_mode("FIXTURE")
             store.save_profile(dict(PROFILE))
             store.save_profile({**PROFILE, "id": "other-profile", "name": "Other synthetic applicant",
