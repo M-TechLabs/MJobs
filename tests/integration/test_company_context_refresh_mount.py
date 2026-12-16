@@ -1,0 +1,724 @@
+"""Connected profile-scoped generated company-context routes over SQLite."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import httpx
+from fastapi.testclient import TestClient
+from sqlalchemy import select, update
+
+from apps.api.main import create_app
+from packages.persistence import models as m
+from packages.persistence.store import Store, upsert
+from services.ai.providers import ProviderCapabilities
+from services.ai.tasks import AITaskRouter
+from services.audit_history import record_company_source_enrolled
+from services.company_discovery.company_context_refresh import (
+    refresh_company_context,
+    review_generated_company_context,
+)
+from services.company_discovery.domains import record_company_domain
+from services.company_discovery.public_client import (
+    PublicCompanyClient,
+    PublicFetchError,
+)
+from services.company_discovery.sources import upsert_company_job_source
+
+
+PROFILE = {
+    "id": "fixture", "name": "Alex Fixture", "email": "alex@example.test",
+    "facts": [
+        {"id": "python", "text": "Python", "kind": "skill",
+         "source": "fictional-test-profile", "verified": True,
+         "user_approved": True, "confidence": 100},
+        {"id": "unapproved", "text": "Unapproved synthetic claim",
+         "kind": "skill", "source": "fictional-test-profile",
+         "verified": True, "user_approved": False, "confidence": 100},
+        {"id": "pending", "text": "Pending synthetic claim", "kind": "skill",
+         "source": "fictional-test-profile", "verified": False,
+         "user_approved": False, "confidence": 100},
+    ],
+}
+OTHER_PROFILE = {
+    **PROFILE, "id": "other", "name": "Other Fixture",
+    "email": "other@example.test",
+}
+
+
+class SyntheticClient:
+    def __init__(self, pages=None, error=None):
+        self.pages = pages or {"/about": "Acme builds regional infrastructure."}
+        self.error = error
+        self.requested = []
+
+    def get(self, url):
+        self.requested.append(url)
+        if self.error is not None:
+            raise self.error
+        request = httpx.Request("GET", url)
+        body = self.pages.get(request.url.path, self.pages.get("default"))
+        if body is None:
+            raise AssertionError(f"unexpected synthetic path: {request.url.path}")
+        return httpx.Response(
+            200, text=body,
+            headers={"content-type": "text/html; charset=utf-8"},
+            request=request,
+        )
+
+
+class SyntheticProvider:
+    name = "synthetic"
+
+    def __init__(self, raw=None, *, capabilities=None, error=None):
+        self.raw = raw
+        self.capabilities = (
+            capabilities
+            if capabilities is not None
+            else ProviderCapabilities(text_generation=True, structured_output=True)
+        )
+        self.error = error
+        self.calls = []
+
+    def generate(self, **request):
+        self.calls.append(request)
+        if self.error is not None:
+            raise self.error
+        return self.raw
+
+
+class CompanyContextRefreshMountTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix="mjobs-context-refresh-mount-")
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.url = f"sqlite:///{(self.root / 'mount.db').as_posix()}"
+        self.store = Store(self.url)
+        self.addCleanup(lambda: self.store.engine.dispose())
+        self.store.migrate()
+        self.store.bind_workspace_mode("PERSONAL")
+        self.profile_version = self.store.save_profile(PROFILE)
+        self.other_version = self.store.save_profile(OTHER_PROFILE)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "acme", "name": "Acme", "domain": "acme.example",
+            })
+            upsert(connection, m.companies, {
+                "id": "beta", "name": "Beta", "domain": "beta.example",
+            })
+        record_company_domain(
+            self.store, "acme", "acme.example",
+            "VERIFIED_EXISTING_DOMAIN", ["synthetic verified record"],
+        )
+        record_company_domain(
+            self.store, "beta", "beta.example",
+            "VERIFIED_EXISTING_DOMAIN", ["synthetic beta verified record"],
+        )
+        self.source = upsert_company_job_source(
+            self.store, company_id="acme", provider="rss",
+            tenant_identifier="acme",
+            career_url="https://careers.acme.example/jobs",
+            feed_url="https://careers.acme.example/jobs.xml",
+            collection_strategy="RSS", confidence=0.90,
+            profile_id="fixture",
+        )
+        self.beta_source = upsert_company_job_source(
+            self.store, company_id="beta", provider="rss",
+            tenant_identifier="beta",
+            career_url="https://careers.beta.example/jobs",
+            feed_url="https://careers.beta.example/jobs.xml",
+            collection_strategy="RSS", confidence=0.90,
+            profile_id="other",
+        )
+        self.clients = []
+        self.pages = {"/about": "Acme builds regional infrastructure."}
+        self.fetch_error = None
+        self.router_factory_calls = 0
+
+    def _open_app(self, *, store=None, client_factory=None, router_factory=None):
+        store = store or self.store
+        app = create_app(
+            store, "http://127.0.0.1:8090", self.root,
+            operation_mode="PERSONAL",
+            company_context_client_factory=client_factory,
+            company_context_router_factory=router_factory,
+        )
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        return client
+
+    def _client_factory(self, _url):
+        client = SyntheticClient(pages=self.pages, error=self.fetch_error)
+        self.clients.append(client)
+        return client
+
+    def _router_factory(self, provider):
+        def factory(configuration):
+            self.router_factory_calls += 1
+            return AITaskRouter(
+                configuration,
+                provider_factory=lambda _name: provider,
+            )
+        return factory
+
+    @staticmethod
+    def _valid_summary(summary="Acme builds regional infrastructure."):
+        return json.dumps({
+            "company_name": "Acme",
+            "industry": "Regional infrastructure",
+            "summary": summary,
+            "key_signals": ["Regional infrastructure"],
+        })
+
+    def _enable_provider(self, profile_id="fixture"):
+        self.store.save_ai_task_settings(profile_id, {
+            "company_summarization": {
+                "provider": "openai", "model": "synthetic-model",
+            },
+        })
+
+    def _rows(self, store=None):
+        store = store or self.store
+        result = {}
+        with store.engine.connect() as connection:
+            for table in sorted(m.metadata.sorted_tables, key=lambda item: item.name):
+                order = table.c.id if "id" in table.c else next(iter(table.columns))
+                result[table.name] = [
+                    dict(row) for row in connection.execute(
+                        select(table).order_by(order)).mappings()
+                ]
+        return result
+
+    def _revision_rows(self, store=None):
+        store = store or self.store
+        with store.engine.connect() as connection:
+            return [
+                dict(row) for row in connection.execute(
+                    select(m.company_intelligence_revisions).order_by(
+                        m.company_intelligence_revisions.c.revision,
+                        m.company_intelligence_revisions.c.id,
+                    )).mappings()
+            ]
+
+    def _seed_revision(self, *, profile_id="fixture", profile_version=None,
+                       source_id=None, source_url="https://careers.acme.example/about",
+                       request_id="seed-revision", approved=True,
+                       summary="Acme builds regional infrastructure."):
+        source_id = source_id or self.source["id"]
+        profile_version = profile_version or self.profile_version
+        client = SyntheticClient(pages={"/about": summary})
+
+        def summarize(_payload):
+            return self._valid_summary(summary)
+
+        revision = refresh_company_context(
+            self.store, source_id, profile_id=profile_id,
+            expected_profile_version=profile_version, expected_revision=0,
+            request_id=request_id, source_url=source_url,
+            summarize=summarize, client=client,
+        )
+        if approved:
+            revision = review_generated_company_context(
+                self.store, revision["id"], profile_id=profile_id,
+                company_source_id=source_id, approved=True,
+                content_sha256=revision["content_sha256"],
+            )
+        return revision
+
+    def _list_request(self, client, profile_id, source_id, *,
+                      profile_version, header=None):
+        headers = (
+            {"X-Profile-ID": header}
+            if header is not None else {"X-Profile-ID": profile_id}
+        )
+        return client.get(
+            f"/profiles/{profile_id}/company-sources/{source_id}/generated-contexts",
+            params={"profile_version": profile_version}, headers=headers,
+        )
+
+    def _refresh_request(self, client, profile_id, source_id, *,
+                         profile_version, expected_revision, request_id,
+                         source_url="https://careers.acme.example/about",
+                         header=None):
+        headers = (
+            {"X-Profile-ID": header}
+            if header is not None else {"X-Profile-ID": profile_id}
+        )
+        return client.post(
+            f"/profiles/{profile_id}/company-sources/{source_id}/"
+            "generated-contexts/refresh",
+            headers=headers,
+            json={
+                "expected_profile_version": profile_version,
+                "expected_revision": expected_revision,
+                "request_id": request_id,
+                "source_url": source_url,
+            },
+        )
+
+    def _review_request(self, client, profile_id, source_id, revision_id, *,
+                        profile_version, approved, content_sha256,
+                        header=None):
+        headers = (
+            {"X-Profile-ID": header}
+            if header is not None else {"X-Profile-ID": profile_id}
+        )
+        return client.post(
+            f"/profiles/{profile_id}/company-sources/{source_id}/"
+            f"generated-contexts/{revision_id}/review",
+            headers=headers,
+            json={
+                "profile_version": profile_version,
+                "approved": approved,
+                "content_sha256": content_sha256,
+            },
+        )
+
+    def test_default_and_capability_disabled_providers_do_not_fetch_or_mutate(self):
+        accepted = self._seed_revision(request_id="seed-accepted-provider")
+        client = self._open_app(client_factory=self._client_factory)
+        baseline = self._rows()
+
+        defaults = client.get("/profiles/fixture/ai-task-settings")
+        self.assertEqual(defaults.status_code, 200, defaults.text)
+        tasks = defaults.json()["tasks"]
+        self.assertEqual(
+            tasks["company_summarization"],
+            {"provider": "disabled", "model": None},
+        )
+        self.assertTrue(all(
+            row == {"provider": "disabled", "model": None}
+            for row in tasks.values()
+        ))
+
+        with patch.object(
+            PublicCompanyClient, "_request_once",
+            side_effect=AssertionError("disabled provider must not fetch"),
+        ):
+            response = self._refresh_request(
+                client, "fixture", self.source["id"],
+                profile_version=self.profile_version, expected_revision=1,
+                request_id="mount-default-disabled",
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "AI_PROVIDER_DISABLED")
+        self.assertEqual(self.clients, [])
+        self.assertEqual(self.router_factory_calls, 0)
+        self.assertEqual(self._rows(), baseline)
+        self.assertEqual(
+            [row["id"] for row in self._revision_rows()], [accepted["id"]],
+        )
+
+        self._enable_provider()
+        provider = SyntheticProvider(
+            self._valid_summary(),
+            capabilities=ProviderCapabilities(
+                text_generation=True, structured_output=False,
+            ),
+        )
+        capability_client = self._open_app(
+            client_factory=self._client_factory,
+            router_factory=self._router_factory(provider),
+        )
+        baseline = self._rows()
+        with patch.object(
+            PublicCompanyClient, "_request_once",
+            side_effect=AssertionError("capability-disabled provider must not fetch"),
+        ):
+            response = self._refresh_request(
+                capability_client, "fixture", self.source["id"],
+                profile_version=self.profile_version, expected_revision=1,
+                request_id="mount-capability-disabled",
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()["detail"]["code"], "AI_STRUCTURED_OUTPUT_UNSUPPORTED",
+        )
+        self.assertEqual(self.clients, [])
+        self.assertEqual(provider.calls, [])
+        self.assertEqual(self._rows(), baseline)
+        self.assertEqual(
+            [row["id"] for row in self._revision_rows()], [accepted["id"]],
+        )
+
+    def test_shared_ats_origin_and_capability_disabled_source_leave_rows_untouched(self):
+        accepted = self._seed_revision(request_id="seed-accepted-source")
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "legacyats", "name": "Legacy ATS Employer",
+                "domain": "boards.greenhouse.io",
+            })
+        record_company_domain(
+            self.store, "legacyats", "boards.greenhouse.io",
+            "VERIFIED_EXISTING_DOMAIN", ["synthetic legacy shared origin"],
+        )
+        legacy_source = upsert_company_job_source(
+            self.store, company_id="legacyats", provider="greenhouse",
+            tenant_identifier="legacyats",
+            career_url="https://boards.greenhouse.io/acme",
+            feed_url="https://boards.greenhouse.io/acme/jobs.xml",
+            collection_strategy="API", confidence=0.90,
+            profile_id="fixture",
+        )
+        self._enable_provider()
+        provider = SyntheticProvider(self._valid_summary())
+        client = self._open_app(
+            client_factory=self._client_factory,
+            router_factory=self._router_factory(provider),
+        )
+        baseline = self._rows()
+
+        shared_response = self._refresh_request(
+            client, "fixture", legacy_source["id"],
+            profile_version=self.profile_version, expected_revision=0,
+            request_id="mount-shared-ats",
+            source_url="https://boards.greenhouse.io/acme",
+        )
+        self.assertEqual(shared_response.status_code, 409, shared_response.text)
+        self.assertEqual(
+            shared_response.json()["detail"]["code"],
+            "COMPANY_CONTEXT_SOURCE_ORIGIN_NOT_FIRST_PARTY",
+        )
+        shared_url_response = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, expected_revision=1,
+            request_id="mount-shared-ats-url",
+            source_url="https://boards.greenhouse.io/acme",
+        )
+        self.assertEqual(shared_url_response.status_code, 409, shared_url_response.text)
+        self.assertEqual(
+            shared_url_response.json()["detail"]["code"],
+            "COMPANY_CONTEXT_SOURCE_ORIGIN_NOT_FIRST_PARTY",
+        )
+        self.assertEqual(self.clients, [])
+        self.assertEqual(provider.calls, [])
+        self.assertEqual(self._rows(), baseline)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_sources).where(
+                m.company_sources.c.id == self.source["id"],
+            ).values(collection_strategy="UNKNOWN"))
+        disabled_baseline = self._rows()
+        capability_response = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, expected_revision=1,
+            request_id="mount-source-capability-disabled",
+        )
+        self.assertEqual(capability_response.status_code, 409, capability_response.text)
+        self.assertEqual(
+            capability_response.json()["detail"]["code"],
+            "COMPANY_CONTEXT_SOURCE_CAPABILITY_DISABLED",
+        )
+        self.assertEqual(self.clients, [])
+        self.assertEqual(provider.calls, [])
+        self.assertEqual(self._rows(), disabled_baseline)
+        history = self._list_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version,
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual(
+            [row["id"] for row in history.json()["revisions"]],
+            [accepted["id"]],
+        )
+
+    def test_wrong_profile_source_and_version_are_refused_before_revision_access(self):
+        accepted = self._seed_revision(request_id="seed-accepted-scope")
+        with self.store.engine.begin() as connection:
+            record_company_source_enrolled(
+                connection, "other", "acme", self.source["id"],
+            )
+        other_revision = self._seed_revision(
+            profile_id="other", profile_version=self.other_version,
+            request_id="seed-other-revision",
+        )
+        self._enable_provider()
+        provider = SyntheticProvider(self._valid_summary())
+        client = self._open_app(
+            client_factory=self._client_factory,
+            router_factory=self._router_factory(provider),
+        )
+        baseline = self._rows()
+
+        wrong_header = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, expected_revision=1,
+            request_id="mount-wrong-header", header="other",
+        )
+        self.assertEqual(wrong_header.status_code, 404, wrong_header.text)
+        self.assertEqual(
+            wrong_header.json()["detail"]["code"],
+            "COMPANY_CONTEXT_PROFILE_NOT_FOUND",
+        )
+        wrong_source = self._refresh_request(
+            client, "fixture", self.beta_source["id"],
+            profile_version=self.profile_version, expected_revision=1,
+            request_id="mount-wrong-source",
+            source_url="https://careers.beta.example/about",
+        )
+        self.assertEqual(wrong_source.status_code, 404, wrong_source.text)
+        self.assertEqual(
+            wrong_source.json()["detail"]["code"],
+            "COMPANY_CONTEXT_SOURCE_NOT_FOUND",
+        )
+        stale_version = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version="0" * 64, expected_revision=1,
+            request_id="mount-stale-version",
+        )
+        self.assertEqual(stale_version.status_code, 409, stale_version.text)
+        self.assertEqual(
+            stale_version.json()["detail"]["code"],
+            "COMPANY_CONTEXT_PROFILE_VERSION_STALE",
+        )
+        wrong_header_list = self._list_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, header="other",
+        )
+        self.assertEqual(wrong_header_list.status_code, 404)
+        wrong_source_list = self._list_request(
+            client, "fixture", self.beta_source["id"],
+            profile_version=self.profile_version,
+        )
+        self.assertEqual(wrong_source_list.status_code, 404)
+        stale_list = self._list_request(
+            client, "fixture", self.source["id"],
+            profile_version="0" * 64,
+        )
+        self.assertEqual(stale_list.status_code, 409)
+        wrong_header_review = self._review_request(
+            client, "fixture", self.source["id"], accepted["id"],
+            profile_version=self.profile_version, approved=True,
+            content_sha256=accepted["content_sha256"], header="other",
+        )
+        self.assertEqual(wrong_header_review.status_code, 404)
+        wrong_source_review = self._review_request(
+            client, "fixture", self.beta_source["id"], accepted["id"],
+            profile_version=self.profile_version, approved=True,
+            content_sha256=accepted["content_sha256"],
+        )
+        self.assertEqual(wrong_source_review.status_code, 404)
+        cross_profile_review = self._review_request(
+            client, "fixture", self.source["id"], other_revision["id"],
+            profile_version=self.profile_version, approved=True,
+            content_sha256=other_revision["content_sha256"],
+        )
+        self.assertEqual(cross_profile_review.status_code, 404, cross_profile_review.text)
+        self.assertEqual(
+            cross_profile_review.json()["detail"]["code"],
+            "COMPANY_CONTEXT_REVISION_NOT_FOUND",
+        )
+        stale_review = self._review_request(
+            client, "fixture", self.source["id"], accepted["id"],
+            profile_version="0" * 64, approved=True,
+            content_sha256=accepted["content_sha256"],
+        )
+        self.assertEqual(stale_review.status_code, 409)
+        self.assertEqual(self.clients, [])
+        self.assertEqual(provider.calls, [])
+        self.assertEqual(self._rows(), baseline)
+
+        owned_history = self._list_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version,
+        )
+        self.assertEqual(owned_history.status_code, 200, owned_history.text)
+        self.assertEqual(
+            [row["id"] for row in owned_history.json()["revisions"]],
+            [accepted["id"]],
+        )
+        other_history = self._list_request(
+            client, "other", self.source["id"],
+            profile_version=self.other_version,
+        )
+        self.assertEqual(other_history.status_code, 200, other_history.text)
+        self.assertEqual(
+            [row["id"] for row in other_history.json()["revisions"]],
+            [other_revision["id"]],
+        )
+
+    def test_connected_refresh_review_typed_output_failed_refresh_and_reopen(self):
+        self._enable_provider()
+        provider = SyntheticProvider(raw='{"company_name": "Acme"}')
+        client = self._open_app(
+            client_factory=self._client_factory,
+            router_factory=self._router_factory(provider),
+        )
+        empty_baseline = self._rows()
+        invalid = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, expected_revision=0,
+            request_id="mount-invalid-typed-output",
+        )
+        self.assertEqual(invalid.status_code, 409, invalid.text)
+        self.assertEqual(
+            invalid.json()["detail"]["code"], "COMPANY_CONTEXT_SUMMARY_INVALID",
+        )
+        self.assertEqual(len(provider.calls), 1)
+        call = provider.calls[0]
+        self.assertEqual(call["task"], "company_summarization")
+        self.assertEqual(call["model"], "synthetic-model")
+        self.assertIn("key_signals", call["response_schema"]["properties"])
+        self.assertIn("Python", call["prompt"])
+        self.assertIn("Acme builds regional infrastructure.", call["prompt"])
+        self.assertNotIn("Unapproved synthetic claim", call["prompt"])
+        self.assertNotIn("Pending synthetic claim", call["prompt"])
+        self.assertNotIn("alex@example.test", call["prompt"])
+        self.assertEqual(self._rows(), empty_baseline)
+        self.assertEqual(len(self.clients), 1)
+        self.assertEqual(
+            self.clients[0].requested,
+            ["https://careers.acme.example/about"],
+        )
+
+        provider.raw = self._valid_summary()
+        first = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, expected_revision=0,
+            request_id="mount-refresh-one",
+        )
+        self.assertEqual(first.status_code, 201, first.text)
+        revision = first.json()
+        self.assertEqual(revision["revision"], 1)
+        self.assertEqual(revision["content_origin"], "GENERATED")
+        self.assertEqual(revision["content_status"], "SOURCE_GROUNDED")
+        self.assertEqual(revision["review_state"], "PENDING")
+        self.assertFalse(revision["user_reviewed"])
+        self.assertFalse(revision["user_approved"])
+        self.assertIsNone(revision["reviewed_at"])
+        self.assertEqual(revision["profile_version"], self.profile_version)
+        self.assertEqual(revision["approved_fact_ids"], ["python"])
+        self.assertEqual(revision["identity_status"], "VERIFIED")
+        self.assertEqual(
+            revision["source_snapshot"]["text_excerpt"],
+            "Acme builds regional infrastructure.",
+        )
+        self.assertEqual(len(provider.calls), 2)
+        self.assertEqual(len(self.clients), 2)
+
+        wrong_hash = self._review_request(
+            client, "fixture", self.source["id"], revision["id"],
+            profile_version=self.profile_version, approved=True,
+            content_sha256="0" * 64,
+        )
+        self.assertEqual(wrong_hash.status_code, 409, wrong_hash.text)
+        self.assertEqual(
+            wrong_hash.json()["detail"]["code"],
+            "COMPANY_CONTEXT_CONTENT_CHANGED",
+        )
+        pending_row = self._revision_rows()[0]
+        self.assertEqual(pending_row["review_state"], "PENDING")
+
+        reviewed = self._review_request(
+            client, "fixture", self.source["id"], revision["id"],
+            profile_version=self.profile_version, approved=True,
+            content_sha256=revision["content_sha256"],
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        accepted = reviewed.json()
+        self.assertEqual(accepted["review_state"], "APPROVED")
+        self.assertTrue(accepted["user_reviewed"])
+        self.assertTrue(accepted["user_approved"])
+        accepted_row = self._revision_rows()[0]
+        accepted_baseline = self._rows()
+
+        self.fetch_error = PublicFetchError("HTTP_STATUS_ERROR")
+        provider_calls_before = len(provider.calls)
+        failed = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, expected_revision=1,
+            request_id="mount-failed-refresh",
+        )
+        self.assertEqual(failed.status_code, 409, failed.text)
+        self.assertEqual(
+            failed.json()["detail"]["code"], "COMPANY_CONTEXT_FETCH_FAILED",
+        )
+        self.assertEqual(len(provider.calls), provider_calls_before)
+        self.assertEqual(self._rows(), accepted_baseline)
+
+        self.fetch_error = None
+        provider.raw = json.dumps({
+            "company_name": "Acme", "industry": "Regional infrastructure",
+            "summary": "Acme builds regional infrastructure.",
+            "key_signals": "not-a-list",
+        })
+        invalid_after = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, expected_revision=1,
+            request_id="mount-invalid-after-accepted",
+        )
+        self.assertEqual(invalid_after.status_code, 409, invalid_after.text)
+        self.assertEqual(
+            invalid_after.json()["detail"]["code"],
+            "COMPANY_CONTEXT_SUMMARY_INVALID",
+        )
+        self.assertEqual(self._rows(), accepted_baseline)
+        self.assertEqual(self._revision_rows()[0], accepted_row)
+
+        provider.raw = self._valid_summary("Acme expands regional infrastructure.")
+        second = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, expected_revision=1,
+            request_id="mount-refresh-two",
+        )
+        self.assertEqual(second.status_code, 201, second.text)
+        second_revision = second.json()
+        self.assertEqual(second_revision["revision"], 2)
+        self.assertEqual(second_revision["review_state"], "PENDING")
+        self.assertFalse(second_revision["user_approved"])
+        history = self._list_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version,
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        rows = history.json()["revisions"]
+        self.assertEqual([row["revision"] for row in rows], [2, 1])
+        self.assertEqual(
+            [row["review_state"] for row in rows], ["PENDING", "APPROVED"],
+        )
+        self.assertEqual(rows[1]["content_sha256"], revision["content_sha256"])
+        self.assertEqual(rows[1]["source_snapshot_sha256"],
+                         revision["source_snapshot_sha256"])
+        self.assertEqual(self._revision_rows()[0], accepted_row)
+
+        second_review = self._review_request(
+            client, "fixture", self.source["id"], second_revision["id"],
+            profile_version=self.profile_version, approved=True,
+            content_sha256=second_revision["content_sha256"],
+        )
+        self.assertEqual(second_review.status_code, 200, second_review.text)
+        self.assertTrue(second_review.json()["user_approved"])
+
+        client.close()
+        self.store.engine.dispose()
+        reopened = Store(self.url)
+        self.addCleanup(lambda: reopened.engine.dispose())
+        reopened_client = self._open_app(store=reopened)
+        reopened_history = reopened_client.get(
+            f"/profiles/fixture/company-sources/{self.source['id']}/"
+            "generated-contexts",
+            params={"profile_version": self.profile_version},
+        )
+        self.assertEqual(reopened_history.status_code, 200, reopened_history.text)
+        reopened_rows = reopened_history.json()["revisions"]
+        self.assertEqual([row["revision"] for row in reopened_rows], [2, 1])
+        self.assertEqual(
+            [row["id"] for row in reopened_rows],
+            [second_revision["id"], revision["id"]],
+        )
+        self.assertEqual(
+            reopened_rows[1]["content_sha256"], revision["content_sha256"],
+        )
+        self.assertEqual(
+            reopened_rows[1]["source_snapshot_sha256"],
+            revision["source_snapshot_sha256"],
+        )
+        self.assertTrue(reopened_rows[1]["user_approved"])
+        self.assertEqual(self._revision_rows(reopened)[0], accepted_row)
+
+
+if __name__ == "__main__":
+    unittest.main()
