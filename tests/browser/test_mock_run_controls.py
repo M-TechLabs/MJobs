@@ -51,26 +51,46 @@ class MockRunBrowserHarness(unittest.TestCase):
             if not self.thread.is_alive() or time.monotonic()>deadline:
                 self.fail("Isolated run-controls API did not start")
             time.sleep(0.02)
-        playwright = self.enterContext(sync_playwright())
-        browser = playwright.chromium.launch(headless=True)
-        self.addCleanup(browser.close)
-        self.context = browser.new_context(); self.addCleanup(self.context.close)
+        self.playwright = self.enterContext(sync_playwright())
         self.external = []
-        def local_only(route):
-            if urlsplit(route.request.url).netloc != urlsplit(self.origin).netloc:
-                self.external.append(route.request.url); route.abort()
-            else:
-                route.continue_()
-        self.context.route("**/*", local_only)
-        self.page = self.context.new_page(); self.page.set_default_timeout(12000)
         self.posts = []
-        def track(request):
-            if request.method == "POST" and urlsplit(request.url).path.endswith("/mock-run"):
-                self.posts.append(request.post_data_json)
-        self.page.on("request", track)
+        self.addCleanup(self.close_browser_ui)
+        self.open_browser_ui()
+        self.open_initial_view()
+
+    def open_browser_ui(self):
+        # Reopening reuses the one Playwright handle owned by setUp and restores any in-memory
+        # browser-local state captured by close_browser_ui(preserve_state=True).
+        browser = self.playwright.chromium.launch(headless=True)
+        self.browser = browser
+        state = getattr(self, "_preserved_storage_state", None)
+        self._preserved_storage_state = None
+        options = {"storage_state": state} if state is not None else {}
+        self.context = browser.new_context(**options)
+        self.context.route("**/*", self._local_only)
+        self.page = self.context.new_page(); self.page.set_default_timeout(12000)
+        self.page.on("request", self._track_mock_run)
         self.page.goto(self.origin, wait_until="domcontentloaded")
         self.page.evaluate("localStorage.setItem('mjobs-profile','fixture')")
-        self.open_initial_view()
+
+    def close_browser_ui(self, preserve_state=False):
+        # Idempotent: closes only a still-connected browser and therefore only the current pair.
+        browser = getattr(self, "browser", None)
+        if browser is None or not browser.is_connected():
+            return
+        if preserve_state:
+            self._preserved_storage_state = self.context.storage_state()
+        browser.close()
+
+    def _local_only(self, route):
+        if urlsplit(route.request.url).netloc != urlsplit(self.origin).netloc:
+            self.external.append(route.request.url); route.abort()
+        else:
+            route.continue_()
+
+    def _track_mock_run(self, request):
+        if request.method == "POST" and urlsplit(request.url).path.endswith("/mock-run"):
+            self.posts.append(request.post_data_json)
 
     def seed_workflow(self):
         discover(self.store, self.fixture, "fixture")
