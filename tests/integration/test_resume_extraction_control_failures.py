@@ -310,9 +310,9 @@ def test_termination_refusal_preserves_control_without_durable_result(
             with caplog.at_level(logging.INFO, logger="mjobs.operations"):
                 result = tasks.execute_operation(operation_id)
         assert injected == [True]
-        terminal_state = ("BLOCKED" if cleanup_mode == "wait-times-out" else expected_state)
+        terminal_state = ("BLOCKED" if cleanup_mode != "reaped" else expected_state)
         terminal_error = ("RESUME_EXTRACTION_CLEANUP_UNPROVED"
-                          if cleanup_mode == "wait-times-out" else expected_error)
+                          if cleanup_mode != "reaped" else expected_error)
         assert result["status"] == terminal_state
         assert result["error_category"] == terminal_error
         assert result["failure"] == {"code": terminal_error, "category": None}
@@ -335,7 +335,7 @@ def test_termination_refusal_preserves_control_without_durable_result(
                 assert reopened.profile(profile_id) == before
         finally:
             reopened.engine.dispose()
-        if cleanup_mode == "wait-times-out":
+        if cleanup_mode != "reaped":
             assert "RESUME_EXTRACTION_CLEANUP_UNPROVED" in caplog.text
         assert "SYNTHETIC_PRIVATE_CONTROL_DETAIL" not in caplog.text
         assert "SYNTHETIC_PRIVATE_CLEANUP_DETAIL" not in caplog.text
