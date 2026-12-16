@@ -6,6 +6,8 @@ import hashlib
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
@@ -319,8 +321,24 @@ def save_verified_redirect_destination(connection, source_route, resolution):
     }
     if qualify_route_authority(connection, [route])[0]["authority"] != expected_authority:
         raise ValueError("ROUTE_DESTINATION_NOT_VERIFIED")
-    upsert(connection, m.routes, route)
-    return {"route_id": route["id"], "created": True}
+    insert = {"postgresql": postgres_insert, "sqlite": sqlite_insert}.get(connection.dialect.name)
+    if insert is None:
+        raise ValueError("ROUTE_DESTINATION_STORAGE_UNSUPPORTED")
+    inserted_id = connection.execute(
+        insert(m.routes).values(**route).on_conflict_do_nothing().returning(m.routes.c.id)
+    ).scalar_one_or_none()
+    created = inserted_id == route["id"]
+    saved = connection.execute(select(m.routes).where(
+        m.routes.c.id == route["id"],
+    )).mappings().one_or_none()
+    if saved is None:
+        raise ValueError("ROUTE_DESTINATION_CONFLICT")
+    if any(saved[key] != route[key] for key in (
+            "id", "job_id", "company_id", "provider", "tenant", "requisition", "url")):
+        raise ValueError("ROUTE_DESTINATION_CONFLICT")
+    if qualify_route_authority(connection, [dict(saved)])[0]["authority"] != expected_authority:
+        raise ValueError("ROUTE_DESTINATION_NOT_VERIFIED")
+    return {"route_id": str(saved["id"]), "created": created}
 
 
 def direct_employer_route_discovery(routes, source_route_id):
