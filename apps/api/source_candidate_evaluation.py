@@ -82,6 +82,14 @@ def _readback(profile_id: str, candidate: dict) -> dict:
     candidate = dict(candidate)
     def safe(value):
         return _safe_url(value) if isinstance(value, str) else None
+    def safe_hop(value):
+        if isinstance(value, str):
+            return _safe_url(value)
+        if (isinstance(value, dict) and len(value) == 1
+                and value.get("state") == "UNKNOWN"
+                and type(value.get("state")) is str):
+            return {"state": "UNKNOWN"}
+        return None
     observations = []
     for row in candidate.get("observations") or []:
         observation = dict(row)
@@ -90,7 +98,7 @@ def _readback(profile_id: str, candidate: dict) -> dict:
         hops = observation.get("observed_hops")
         observation["observed_hops"] = [
             sanitized for value in (hops if isinstance(hops, list) else [])
-            if (sanitized := safe(value)) is not None
+            if (sanitized := safe_hop(value)) is not None
         ]
         observations.append(observation)
     candidate["observations"] = observations
