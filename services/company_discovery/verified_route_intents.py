@@ -484,7 +484,6 @@ def validate_typed_route_dispatch(connection, operation):
     marked = any(key in params for key in (
         "verified_route_intent_id",
         "verified_route_intent_fingerprint",
-        "discovery_request_revision",
     ))
     if not linked and not marked:
         return

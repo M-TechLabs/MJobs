@@ -1396,7 +1396,6 @@ def _authorize_discovery_request(store, operation, connection, *, lock):
     typed_route_markers = {
         "verified_route_intent_id",
         "verified_route_intent_fingerprint",
-        "discovery_request_revision",
     }
     if any(key in params for key in typed_route_markers):
         try:

@@ -874,6 +874,126 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
         network_connect.assert_not_called()
         create_connection.assert_not_called()
 
+    def test_ordinary_revision_bound_request_keeps_existing_client_path(self):
+        from services.company_discovery.requests import (
+            approve_discovery_request, authorize_discovery_request, record_discovery_request,
+        )
+        from services.company_discovery.public_client import PublicFetchError
+        from workers.tasks import execute_operation
+        import socket
+        import subprocess
+        import rq
+
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.company_sources, {
+                "id": "ordinary-source", "company_id": "route-save-company",
+                "provider": "rss", "tenant": "", "endpoint": "https://routesave.example/jobs",
+                "discovered_automatically": True,
+            })
+            upsert(connection, m.postings, {
+                "id": "ordinary-posting", "job_id": "route-save-job",
+                "source": "ordinary-source", "source_job_id": "ordinary-job-1",
+                "source_url": "https://routesave.example/jobs/1",
+                "application_url": "https://routesave.example/apply/1", "raw": {},
+                "fetched_at": "2026-10-09T00:00:00Z",
+            })
+            upsert(connection, m.posting_snapshots, {
+                "id": "ordinary-snapshot", "posting_id": "ordinary-posting",
+                "raw": {}, "sha256": "0" * 64, "retrieved_at": "2026-10-09T00:00:00Z",
+            })
+            upsert(connection, m.source_quality_observations, {
+                "id": "ordinary-quality", "company_source_id": "ordinary-source",
+                "source_endpoint": "https://routesave.example/jobs",
+                "observed_at": "2026-10-09T00:00:00Z", "succeeded": True, "available": True,
+            })
+            upsert(connection, m.posting_value_candidates, {
+                "id": "ordinary-candidate", "posting_id": "ordinary-posting",
+                "posting_snapshot_id": "ordinary-snapshot", "company_source_id": "ordinary-source",
+                "quality_observation_id": "ordinary-quality", "observed_at": "2026-10-09T00:00:00Z",
+                "normalized": {"attributes": {"source_endpoint": "https://routesave.example/jobs"}},
+                "application_url": "https://routesave.example/apply/1",
+            })
+            connection.execute(update(m.jobs).where(m.jobs.c.id == "route-save-job").values(
+                attributes={"source_resolution": {"selected_candidate_id": "ordinary-candidate"}}))
+            request_id = record_discovery_request(
+                connection, "route-save-job", self.store.profile(self.profile["id"]),
+                explicit_reason="USER_SAVED_COMPANY",
+            )
+        self.assertIsNotNone(request_id)
+        with self.store.engine.connect() as connection:
+            request = dict(connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == request_id)).mappings().one())
+        if request["state"] != "QUEUED":
+            queued = approve_discovery_request(
+                self.store, request_id, "https://routesave.example/careers", revision=request["revision"],
+            )
+            operation_id = queued["operation_id"]
+        else:
+            operation_id = request["operation_id"]
+        with self.store.engine.connect() as connection:
+            operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+        self.assertEqual(operation["params"]["discovery_request_id"], request_id)
+        self.assertEqual(operation["params"]["discovery_request_revision"], request["revision"])
+        self.assertNotIn("verified_route_intent_id", operation["params"])
+        self.assertEqual(authorize_discovery_request(self.store, operation)["company_id"],
+                         "route-save-company")
+
+        def client_trap(*args, **kwargs):
+            raise PublicFetchError("SYNTHETIC_CLIENT_TRAP")
+
+        with patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "PERSONAL",
+        }), patch("workers.tasks.PublicCompanyClient", side_effect=client_trap) as client, \
+             patch("socket.socket.connect", side_effect=AssertionError("network trap")) as network_connect, \
+             patch("socket.create_connection", side_effect=AssertionError("network trap")) as create_connection, \
+             patch("subprocess.Popen", side_effect=AssertionError("subprocess trap")), \
+             patch.object(rq.Queue, "enqueue", side_effect=AssertionError("RQ trap")):
+            outcome = execute_operation(operation_id)
+        self.assertEqual(outcome["error_category"], "SYNTHETIC_CLIENT_TRAP")
+        client.assert_called_once()
+        network_connect.assert_not_called()
+        create_connection.assert_not_called()
+
+    def test_forged_typed_marker_durably_blocks_before_client(self):
+        operation_id, intent = self.create_approved_route_intent_operation(
+            "worker-forged-route-marker"
+        )
+        with self.store.engine.begin() as connection:
+            operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+            forged = dict(operation["params"])
+            forged["verified_route_intent_fingerprint"] = "forged-fingerprint"
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation_id).values(params=forged))
+
+        from workers.tasks import execute_operation
+        import socket
+        import subprocess
+        import rq
+        with patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "PERSONAL",
+        }), patch("workers.tasks.PublicCompanyClient") as client, \
+             patch("socket.socket.connect", side_effect=AssertionError("network trap")) as network_connect, \
+             patch("socket.create_connection", side_effect=AssertionError("network trap")) as create_connection, \
+             patch("subprocess.Popen", side_effect=AssertionError("subprocess trap")), \
+             patch.object(rq.Queue, "enqueue", side_effect=AssertionError("RQ trap")):
+            outcome = execute_operation(operation_id)
+        self.assertEqual(outcome["status"], "BLOCKED")
+        self.assertEqual(outcome["error_category"], "DISCOVERY_AUTHORIZATION_CHANGED")
+        client.assert_not_called()
+        network_connect.assert_not_called()
+        create_connection.assert_not_called()
+        with self.store.engine.connect() as connection:
+            durable = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+            self.assertEqual(durable["state"], "BLOCKED")
+            linked = connection.execute(select(m.verified_route_discovery_intents.c.operation_id).where(
+                m.verified_route_discovery_intents.c.id == intent["id"])).scalar_one()
+            self.assertEqual(linked, operation_id)
+
     def test_dismissed_intent_retries_return_the_same_receipt(self):
         request_id = "dismiss-replay-route"
         with patch("apps.api.main.resolve_aggregator_redirect",
