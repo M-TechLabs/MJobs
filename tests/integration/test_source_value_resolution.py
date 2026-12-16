@@ -75,6 +75,112 @@ class SourceValueResolutionTests(unittest.TestCase):
         self.assertEqual(job['title'], 'Python Engineer')
         self.assertEqual(job['attributes']['source_resolution']['candidate_count'], 2)
 
+    def test_stale_profile_resolution_witness(self):
+        """Stale snapshots cannot create matches; current and historical matches remain durable."""
+        historical_import = self.collect(self.rich, True)
+        stale_job_id = identity('company', 'rss', 'company', 'stale-only-role')
+        stale_import = import_company_feed_jobs(
+            self.store, company_id='company', source_id=self.rich['id'], provider='rss',
+            tenant='company', endpoint=self.rich['endpoint'], strategy='RSS',
+            items=[{'guid': 'stale-only-role', 'title': 'Synthetic stale-only role',
+                    'description': 'Synthetic role description.', 'location': 'Remote - United States',
+                    'link': '/jobs/stale-only'}], fetch_available=True,
+        )
+        with self.store.engine.connect() as connection:
+            baseline_stale_matches = list(connection.execute(select(m.matches).where(
+                m.matches.c.job_id == stale_job_id,
+                m.matches.c.profile_id == 'fixture')).mappings())
+        self.assertFalse(baseline_stale_matches)
+        old_profile = self.store.profile('fixture')
+        with self.store.engine.begin() as connection:
+            resolve_job_values(connection, self.job_id, at=now(), profile=old_profile)
+        with self.store.engine.connect() as connection:
+            historical_v1_rows = [dict(row) for row in connection.execute(select(m.matches).where(
+                m.matches.c.job_id == self.job_id,
+                m.matches.c.profile_id == 'fixture')).mappings()]
+        self.assertEqual([row['profile_version'] for row in historical_v1_rows], [old_profile['version']])
+        changed = dict(old_profile)
+        changed['facts'] = list(old_profile.get('facts') or []) + [{
+            'id': 'synthetic-witness-skill', 'text': 'Synthetic witness skill', 'kind': 'skill',
+            'source': 'fictional-test-profile', 'verified': True, 'user_approved': True,
+            'confidence': 100,
+        }]
+        self.store.save_profile(changed)
+        current = self.store.profile('fixture')
+        self.assertNotEqual(old_profile['version'], current['version'])
+        with self.store.engine.connect() as connection:
+            historical_after_save = dict(connection.execute(select(m.matches).where(
+                m.matches.c.job_id == self.job_id,
+                m.matches.c.profile_id == 'fixture',
+                m.matches.c.profile_version == old_profile['version'])).mappings().one())
+
+        with self.store.engine.begin() as connection:
+            resolve_job_values(connection, stale_job_id, at=now(), profile=old_profile)
+        stale_job = self.store.job(stale_job_id, 'fixture')
+        with self.store.engine.connect() as connection:
+            historical_after_stale = dict(connection.execute(select(m.matches).where(
+                m.matches.c.id == historical_after_save['id'])).mappings().one())
+        with self.store.engine.connect() as connection:
+            stale_matches = list(connection.execute(select(m.matches).where(
+                m.matches.c.job_id == stale_job_id,
+                m.matches.c.profile_id == 'fixture')).mappings())
+            stale_events = [dict(row) for row in connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == 'fixture',
+                m.audit.c.action == 'JOB_DISCOVERED')).mappings()
+                if row['payload'].get('job_id') == stale_job_id]
+        stale_revisions = stale_job['description_revisions']
+        stale_profile_readback = self.store.profile('fixture')
+
+        with self.store.engine.begin() as connection:
+            resolve_job_values(connection, stale_job_id, at=now(), profile=current)
+        fresh_job = self.store.job(stale_job_id, 'fixture')
+        with self.store.engine.connect() as connection:
+            historical_after_current = dict(connection.execute(select(m.matches).where(
+                m.matches.c.id == historical_after_save['id'])).mappings().one())
+        with self.store.engine.connect() as connection:
+            matches = list(connection.execute(select(m.matches).where(
+                m.matches.c.job_id == stale_job_id,
+                m.matches.c.profile_id == 'fixture')).mappings())
+            events = [dict(row) for row in connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == 'fixture',
+                m.audit.c.action == 'JOB_DISCOVERED')).mappings()
+                if row['payload'].get('job_id') == stale_job_id]
+            imports = list(connection.execute(select(m.postings).where(
+                m.postings.c.job_id == stale_job_id)).mappings())
+            candidates = list(connection.execute(select(m.posting_value_candidates).where(
+                m.posting_value_candidates.c.posting_id.in_([row['id'] for row in imports]))).mappings())
+
+        print({
+            'witness': 'stale_profile_resolution',
+            'stored_profile_version': stale_profile_readback['version'],
+            'stale_input_version': old_profile['version'],
+            'current_input_version': current['version'],
+            'stale_job': stale_job_id,
+            'baseline_stale_match_count': len(baseline_stale_matches),
+            'historical_v1_match_versions': [row['profile_version'] for row in historical_v1_rows],
+            'historical_match_unchanged': historical_after_save == historical_after_stale == historical_after_current,
+            'stale_phase': {'candidate_count': len(candidates), 'revision_count': len(stale_revisions),
+                'match_versions': [row['profile_version'] for row in stale_matches],
+                'job_discovered_count': len(stale_events)},
+            'current_phase': {'match_versions': [row['profile_version'] for row in matches],
+                'job_discovered_count': len(events)},
+        })
+
+        self.assertTrue(historical_import)
+        self.assertTrue(stale_import)
+        self.assertEqual(len(imports), 1)
+        self.assertTrue(candidates)
+        self.assertTrue(stale_revisions)
+        self.assertFalse(stale_matches)
+        self.assertEqual(historical_after_save['profile_version'], old_profile['version'])
+        self.assertEqual(historical_after_stale, historical_after_save)
+        self.assertEqual(historical_after_current, historical_after_save)
+        self.assertFalse(stale_events)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(fresh_job['match']['profile_version'], current['version'])
+        self.assertEqual({row['profile_version'] for row in matches}, {current['version']})
+        self.assertTrue(fresh_job['description_revisions'])
+
     def test_verified_employer_authority_beats_better_quality_unverified_source(self):
         record_company_domain(self.store, 'company', 'sparse.example', 'FIRST_PARTY_JOB_LINK',
                               ['Synthetic independent first-party evidence'])
