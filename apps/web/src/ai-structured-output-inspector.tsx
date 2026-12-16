@@ -3,7 +3,10 @@ import React, { useState } from 'react';
 export interface JSONSchemaDefinition {
   title?: string;
   type?: string;
-  properties?: Record<string, { type?: string; title?: string; description?: string }>;
+  properties?: Record<
+    string,
+    { type?: string; title?: string; description?: string; items?: { type?: string } }
+  >;
   required?: string[];
   additionalProperties?: boolean;
 }
@@ -50,8 +53,14 @@ export const CANONICAL_SCHEMA_DEFINITIONS: Record<string, JSONSchemaDefinition> 
       company_name: { type: 'string', title: 'Company Name' },
       industry: { type: 'string', title: 'Industry' },
       summary: { type: 'string', title: 'Summary' },
+      key_signals: {
+        type: 'array',
+        title: 'Key Signals',
+        description: 'Source-grounded company signals',
+        items: { type: 'string' },
+      },
     },
-    required: ['company_name', 'industry', 'summary'],
+    required: ['company_name', 'industry', 'summary', 'key_signals'],
     additionalProperties: false,
   },
 };
@@ -66,7 +75,7 @@ export const SAMPLE_PAYLOADS: Record<string, { valid: string; invalid: string }>
     invalid: '{\n  "requirement": "Active Directory",\n  "classification": 12,\n  "confidence": 0.95\n}',
   },
   company_summary: {
-    valid: '{\n  "company_name": "Acme Corp",\n  "industry": "Enterprise Software",\n  "summary": "Specializes in identity and access management tools."\n}',
+    valid: '{\n  "company_name": "Acme Corp",\n  "industry": "Enterprise Software",\n  "summary": "Specializes in identity and access management tools.",\n  "key_signals": [\n    "Enterprise identity and access management"\n  ]\n}',
     invalid: '{\n  "company_name": "Acme Corp"\n}',
   },
 };
