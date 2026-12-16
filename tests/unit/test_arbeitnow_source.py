@@ -235,6 +235,10 @@ def test_missing_location_key_is_treated_as_no_geographic_location(
 
 @pytest.mark.parametrize(("raw_location", "remote", "expected_remote_type", "expected_city",
                           "expected_state", "expected_country", "expected_regions"), (
+    ("Hybrid - Not Specified", False, "HYBRID", None, None, None, []),
+    ("On-site - N/A", False, "ONSITE", None, None, None, []),
+    ("N/A, United Kingdom", False, "UNKNOWN", None, None, "GB", []),
+    ("Unknown, United States", True, "REMOTE", None, None, "US", ["US"]),
     ("Berlin, Unknown", False, "UNKNOWN", "Berlin", None, None, []),
     ("Berlin, Germany", True, "REMOTE", "Berlin", None, None, []),
     ("London, United Kingdom (hybrid)", False, "HYBRID", "London", None, "GB", []),
