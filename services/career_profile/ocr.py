@@ -70,6 +70,8 @@ def reap_owned_process(process, cause=None):
             process.kill()
         except ProcessLookupError:
             pass
+        except PermissionError:
+            raise ResumeProcessCleanupUnproved() from cause
     try:
         process.wait(timeout=PROCESS_CLEANUP_TIMEOUT)
     except subprocess.TimeoutExpired:
