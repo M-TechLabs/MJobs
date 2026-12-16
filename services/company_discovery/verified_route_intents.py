@@ -333,12 +333,13 @@ def _load_intent(connection, profile_id, request_id, *, lock):
     )).mappings().one_or_none()
 
 
-def _context_for_row(connection, store, row, *, lock, lock_tenant=True):
+def _context_for_row(connection, store, row, *, lock, lock_tenant=True,
+                     profile_exclusive=True):
     context = _load_bound_context(
         connection, store, profile_id=row["profile_id"], profile_version=row["profile_version"],
         job_id=row["job_id"], source_route_id=row["source_route_id"],
         destination_route_id=row["destination_route_id"], lock=lock,
-        lock_tenant=lock_tenant,
+        lock_tenant=lock_tenant, profile_exclusive=profile_exclusive,
     )
     _assert_snapshot(row, context)
     return context
@@ -763,7 +764,14 @@ def authorize_verified_route_discovery_intent(
         )).mappings().one_or_none()
     if row is None or row["company_id"] != initial["company_id"]:
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
-    context = _context_for_row(connection, store, row, lock=lock, lock_tenant=False)
+    # The typed worker later takes source-host fences for its enrollment
+    # receipt. SHARE still fences profile-version updates while remaining
+    # compatible with ordinary match inserts' FK KEY SHARE lock on profiles.
+    # Keep approvals and state transitions on the default exclusive lock.
+    context = _context_for_row(
+        connection, store, row, lock=lock, lock_tenant=False,
+        profile_exclusive=False,
+    )
     if not context["policy_enabled"] or row["state"] != "QUEUED":
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
     if (row["operation_id"] != operation.get("id")

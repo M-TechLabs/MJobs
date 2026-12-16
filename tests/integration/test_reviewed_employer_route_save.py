@@ -1240,22 +1240,55 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
 
     def test_typed_collect_revalidates_before_and_after_bound_source_locks(self):
         from services.company_discovery import ats_enrollment, verified_route_intents
+        from services.company_discovery import source_host_locks
+        from sqlalchemy.dialects import postgresql
+        from types import SimpleNamespace
 
         events = {}
+        active_typed_guard = {}
         original_authorize = verified_route_intents.authorize_verified_route_discovery_intent
         original_bound = ats_enrollment.bound_company_source
+        original_lock_query = verified_route_intents._lock_query
+        original_host_lock = source_host_locks.lock_company_source_hosts
+
+        def record_postgres_profile_lock(query, connection, lock, *, exclusive=False):
+            if (lock and active_typed_guard.get(connection)
+                    and any(table.name == m.profiles.name for table in query.get_final_froms())):
+                postgres_query = original_lock_query(
+                    query, SimpleNamespace(dialect=SimpleNamespace(name="postgresql")),
+                    lock, exclusive=exclusive,
+                )
+                sql = str(postgres_query.compile(dialect=postgresql.dialect())).rstrip()
+                events.setdefault(connection, []).append(("profile_lock", sql))
+            return original_lock_query(query, connection, lock, exclusive=exclusive)
 
         def record_authorization(store, operation, connection, **kwargs):
             events.setdefault(connection, []).append("typed_guard")
-            return original_authorize(store, operation, connection, **kwargs)
+            locked = bool(kwargs.get("lock"))
+            events[connection].append(("typed_guard_enter", locked))
+            active_typed_guard[connection] = locked
+            try:
+                return original_authorize(store, operation, connection, **kwargs)
+            finally:
+                events[connection].append("typed_guard_exit")
+                active_typed_guard.pop(connection, None)
 
         def record_bound_source(store, connection, source, **kwargs):
             events.setdefault(connection, []).append("bound_source")
             return original_bound(store, connection, source, **kwargs)
 
+        def record_host_lock(connection, hosts):
+            if active_typed_guard.get(connection):
+                events.setdefault(connection, []).append("host_fence")
+            return original_host_lock(connection, hosts)
+
         with patch.object(verified_route_intents,
                           "authorize_verified_route_discovery_intent",
                           side_effect=record_authorization), \
+             patch.object(verified_route_intents, "_lock_query",
+                          side_effect=record_postgres_profile_lock), \
+             patch.object(source_host_locks, "lock_company_source_hosts",
+                          side_effect=record_host_lock), \
              patch.object(ats_enrollment, "bound_company_source",
                           side_effect=record_bound_source):
             _operation_id, _intent, outcome, _employer_calls, ats_calls = (
@@ -1274,6 +1307,45 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
                     for index, event in enumerate(sequence) if event == "typed_guard")
             for sequence in events.values()
         ), events)
+        locked_authorizations = []
+        for sequence in events.values():
+            current = None
+            for event in sequence:
+                if isinstance(event, tuple) and event[0] == "typed_guard_enter":
+                    current = [] if event[1] else None
+                elif event == "typed_guard_exit":
+                    if current is not None:
+                        locked_authorizations.append(current)
+                    current = None
+                elif current is not None:
+                    current.append(event)
+        self.assertTrue(locked_authorizations, events)
+        for sequence in locked_authorizations:
+            profile_locks = [event[1] for event in sequence
+                             if isinstance(event, tuple) and event[0] == "profile_lock"]
+            host_positions = [index for index, event in enumerate(sequence)
+                              if event == "host_fence"]
+            self.assertTrue(profile_locks, sequence)
+            self.assertTrue(host_positions, sequence)
+            self.assertTrue(all(sql.endswith("FOR SHARE") for sql in profile_locks),
+                            profile_locks)
+            first_host = min(host_positions)
+            self.assertTrue(all(index < first_host for index, event in enumerate(sequence)
+                                if isinstance(event, tuple) and event[0] == "profile_lock"),
+                            sequence)
+
+        # The PostgreSQL row-lock mode corresponding to a profile FK check is
+        # KEY SHARE; SHARE remains compatible with it and blocks profile writes.
+        key_share_sql = str(select(m.profiles).with_for_update(
+            read=True, key_share=True,
+        ).compile(dialect=postgresql.dialect())).rstrip()
+        profile_update_sql = str(update(m.profiles).where(
+            m.profiles.c.id == self.profile["id"],
+        ).values(version=m.profiles.c.version + 1).compile(
+            dialect=postgresql.dialect(),
+        )).rstrip()
+        self.assertTrue(key_share_sql.endswith("FOR KEY SHARE"), key_share_sql)
+        self.assertIn("UPDATE career_profiles", profile_update_sql)
 
     def test_typed_collect_revocation_after_fetch_blocks_before_posting_import(self):
         from services.discovery.sources import collect
