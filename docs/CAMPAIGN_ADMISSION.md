@@ -67,14 +67,24 @@ python -m tools.verification.project_ready_queue --admission-worker-done `
   --run-id <run_id> --task-id <task_id> --dispatch-id <dispatch_id> --message-id <message_id>
 ```
 
-Orca automation triggers do not expose `worker_done`, so this is an event-driven
-native callback, not an inbox poll or a periodic worker. The runtime authenticates
-the exact run, registered task or approved verifier, dispatch, and message before
-loading and running the selector-bound pass. A verifier wake is accepted only for
-the exact configured verifier with a successful result; a worker failure is
-handled only under the registered worker failure rules. Callback text is not
-evidence and does not grant launch authority. An unauthenticated wake returns
-`BLOCKED_ADMISSION_WAKE` with dispatch not started.
+Orca's native supervised `worker_done` delivery wakes its coordinator. The
+coordinator may invoke this callback only after explicit operator opt-in for the
+preconfigured managed run and only from that exact delivered event, copying the
+four identities directly from the event. This is a single event callback, not an
+inbox poll or periodic worker; an initial catch-up, when separately authorized,
+uses `--admission-reconcile`. Orca supports other event triggers, but the
+installed trigger list has no `worker_done`; the installed agent hooks report
+agent status and do not bind this callback. The checked-in `mjobs-delivery`
+instructions and isolated event-to-CLI test document the manual coordinator
+step, but do not activate or guarantee automatic invocation by Orca.
+
+The runtime authenticates the exact run, registered task or approved verifier,
+dispatch, and message before loading and running the selector-bound pass. A
+verifier wake is accepted only for the exact configured verifier with a
+successful result; a worker failure is handled only under the registered worker
+failure rules. Callback text is not evidence and does not grant launch
+authority. An unauthenticated wake returns `BLOCKED_ADMISSION_WAKE` with
+dispatch not started.
 
 ## Task creation and recovery
 

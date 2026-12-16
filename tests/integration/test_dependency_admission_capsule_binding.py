@@ -1221,12 +1221,15 @@ class IssueEightyOrdinaryLocalTests(unittest.TestCase):
         for task in state["tasks"]:
             if task["id"] in (ORD_SCHEMA_PROD, ORD_HELPER, ORD_VSCH, ORD_VART):
                 task["status"] = "completed"
-        for dispatch_id, task_id in (("ctx_schema84ab", ORD_SCHEMA_PROD), ("ctx_helper83ab", ORD_HELPER),
-                                     ("ctx_vsch85ab", ORD_VSCH), ("ctx_vart86ab", ORD_VART)):
+        for dispatch_id, task_id, assignee in (
+                ("ctx_schema84ab", ORD_SCHEMA_PROD, "schema-agent"),
+                ("ctx_helper83ab", ORD_HELPER, "helper-agent"),
+                ("ctx_vsch85ab", ORD_VSCH, "verify-schema-agent"),
+                ("ctx_vart86ab", ORD_VART, "verify-art-agent")):
             state["dispatches"].append({"id": dispatch_id, "run_id": ORD_RUN, "task_id": task_id,
                                         "status": "completed", "retry_of": None,
                                         "worker_state": "succeeded", "createdAt": "2026-12-16T06:00:00.000Z",
-                                        "assignee": "worker-" + task_id, "residual": [], "last_failure": None})
+                                        "assignee": assignee, "residual": [], "last_failure": None})
         def worker_done(sequence, task_id, dispatch_id, sender, report):
             return self._live_row(sequence, sender, {
                 "taskId": task_id, "dispatchId": dispatch_id, "outcome": "succeeded", "reportPath": report,
@@ -1341,6 +1344,86 @@ class IssueEightyOrdinaryLocalTests(unittest.TestCase):
         inbox_argv = [argv for argv in self._argv_log() if len(argv) > 1 and argv[1] == "inbox"]
         self.assertTrue(inbox_argv)
         self.assertTrue(all(argv[argv.index("--terminal") + 1] == f"run:{ORD_RUN}" for argv in inbox_argv))
+
+    def test_native_worker_done_event_drives_one_exact_first_party_cli_pass(self) -> None:
+        # The only initial catch-up is the explicit reconcile. Later progress is driven by one
+        # exact native verifier completion event through the production CLI and real runtime/store.
+        code, text = self._cli("--admission-reconcile")
+        self.assertEqual(code, 0, text)
+        self.assertNotEqual(self._candidates(text)[80]["state"], "DISPATCHED")
+        self.assertEqual(self._starts(ORD_DEP), [])
+        self._finish_unrelated_attempt()
+        self._complete_external_producers()
+
+        verifier_event = next(row for row in self._state()["inbox"]
+                              if row["id"] == "msg_ord07004")
+        self.assertEqual(verifier_event["run_id"], ORD_RUN)
+        self.assertEqual(verifier_event["from_handle"], "verify-art-agent")
+        self.assertEqual(verifier_event["to_handle"], f"run:{ORD_RUN}")
+        verifier_payload = json.loads(verifier_event["payload"])
+        self.assertEqual(verifier_payload["outcome"], "succeeded")
+        delivered_task_id = verifier_payload["taskId"]
+        delivered_dispatch_id = verifier_payload["dispatchId"]
+        self.assertEqual(delivered_task_id, ORD_VART)
+        self.assertEqual(delivered_dispatch_id, "ctx_vart86ab")
+        callback = ["--admission-worker-done", "--run-id", verifier_event["run_id"],
+                    "--task-id", delivered_task_id, "--dispatch-id", delivered_dispatch_id,
+                    "--message-id", verifier_event["id"]]
+
+        # Foreign run, foreign dispatch, and absent message fail before selector evaluation.
+        for identity_patch in (
+            {"--run-id": "run_foreign80"},
+            {"--dispatch-id": "ctx_foreign80"},
+            {"--message-id": "msg_absent80"},
+        ):
+            with self.subTest(identity_patch=identity_patch):
+                invalid = list(callback)
+                for flag, value in identity_patch.items():
+                    invalid[invalid.index(flag) + 1] = value
+                code, output = self._cli(*invalid)
+                self.assertEqual(code, 2, output)
+                self.assertEqual(json.loads(output)["state"], "BLOCKED_ADMISSION_WAKE")
+                self.assertEqual(self._starts(ORD_DEP), [])
+                self.assertEqual(self._starts(ORD_V42), [])
+
+        code, output = self._cli(*callback)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self._candidates(output)[80]["state"], "DISPATCHED")
+        self.assertEqual(len(self._starts(ORD_DEP)), 1)
+        self.assertEqual(self._starts(ORD_V42), [])
+
+        # Replaying the same native event is harmless; the durable claim prevents a second start.
+        code, output = self._cli(*callback)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(len(self._starts(ORD_DEP)), 1)
+        self.assertEqual(self._starts(ORD_V42), [])
+
+    def test_failed_worker_done_event_uses_same_authenticated_cli_callback(self) -> None:
+        # The failed registered worker's real-shaped event and retained Orca failure flow through
+        # the same four-ID callback; the controller journals failure without duplicating the origin.
+        self._complete_external_producers()
+        code, output = self._cli("--admission-reconcile")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(len(self._starts(ORD_DEP)), 1)
+        first = next(dispatch["id"] for dispatch in reversed(self._state()["dispatches"])
+                     if dispatch["task_id"] == ORD_DEP)
+        self._fail_dependent_attempt(first)
+        self._finish_unrelated_attempt()
+
+        failure_event = next(row for row in self._state()["inbox"] if row["id"] == "msg_ord07005")
+        payload = json.loads(failure_event["payload"])
+        self.assertEqual((failure_event["run_id"], failure_event["from_handle"],
+                          failure_event["to_handle"], payload["outcome"]),
+                         (ORD_RUN, "worker-80", f"run:{ORD_RUN}", "failed"))
+        callback = ["--admission-worker-done", "--run-id", failure_event["run_id"],
+                    "--task-id", payload["taskId"], "--dispatch-id", payload["dispatchId"],
+                    "--message-id", failure_event["id"]]
+        self.assertEqual((payload["taskId"], payload["dispatchId"]), (ORD_DEP, first))
+        code, output = self._cli(*callback)
+        self.assertEqual(code, 0, output)
+        self._assert_failure_journal(first)
+        self.assertEqual(len(self._starts(ORD_DEP)), 1)
+        self.assertEqual(self._starts(ORD_V42), [])
 
     def test_verified_chain_dispatches_once_then_retries_same_origin_after_durable_backoff_and_restart(self) -> None:
         # Trusted live-shaped worker_done rows verify evidence before the first dependent dispatch; the retry follows.
