@@ -66,7 +66,8 @@ def _lock_query(query, connection, lock, *, exclusive=False):
 
 
 def _load_bound_context(connection, store, *, profile_id, profile_version,
-                        job_id, source_route_id, destination_route_id, lock=False):
+                        job_id, source_route_id, destination_route_id, lock=False,
+                        lock_tenant=True):
     _mode(connection)
     profile_row = connection.execute(_lock_query(select(m.profiles).where(
         m.profiles.c.id == profile_id), connection, lock, exclusive=True)).mappings().one_or_none()
@@ -114,8 +115,14 @@ def _load_bound_context(connection, store, *, profile_id, profile_version,
         m.company_ats_tenants.c.provider == destination["provider"],
         m.company_ats_tenants.c.tenant_identifier == destination["tenant"],
     )
-    tenants = connection.execute(_lock_query(tenant_query.order_by(
-        m.company_ats_tenants.c.id), connection, lock)).mappings().all()
+    tenant_query = tenant_query.order_by(m.company_ats_tenants.c.id)
+    if not lock_tenant:
+        tenant_rows = connection.execute(tenant_query).mappings().all()
+    else:
+        tenant_rows = connection.execute(_lock_query(
+            tenant_query, connection, lock,
+        )).mappings().all()
+    tenants = tenant_rows
     if len(tenants) != 1:
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_TENANT_CHANGED")
     if qualify_route_authority(connection, [destination])[0]["authority"] != "VERIFIED_ATS":
@@ -127,6 +134,14 @@ def _load_bound_context(connection, store, *, profile_id, profile_version,
             or tenant["provider"] != provider
             or tenant["tenant_identifier"] != tenant_id):
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_TENANT_CHANGED")
+    if provider == "greenhouse":
+        from services.discovery.sources.greenhouse import tenant_identifier
+        collector_endpoint = "https://boards-api.greenhouse.io/v1/boards/" + tenant_identifier(tenant_id) + "/jobs"
+    elif provider == "lever":
+        from services.discovery.sources.lever import endpoint as lever_endpoint
+        collector_endpoint = lever_endpoint(tenant_id)
+    else:
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_TENANT_CHANGED")
     return {
         "profile": profile,
         "policy_enabled": policy.get("company_discovery_enabled", True) is True,
@@ -135,6 +150,9 @@ def _load_bound_context(connection, store, *, profile_id, profile_version,
         "destination": destination,
         "provider": provider,
         "tenant": tenant_id,
+        "tenant_record_id": tenant["id"],
+        "destination_url": destination["url"],
+        "collector_endpoint": collector_endpoint,
         "company_id": job["company_id"],
     }
 
@@ -275,14 +293,113 @@ def _load_intent(connection, profile_id, request_id, *, lock):
     )).mappings().one_or_none()
 
 
-def _context_for_row(connection, store, row, *, lock):
+def _context_for_row(connection, store, row, *, lock, lock_tenant=True):
     context = _load_bound_context(
         connection, store, profile_id=row["profile_id"], profile_version=row["profile_version"],
         job_id=row["job_id"], source_route_id=row["source_route_id"],
         destination_route_id=row["destination_route_id"], lock=lock,
+        lock_tenant=lock_tenant,
     )
     _assert_snapshot(row, context)
     return context
+
+
+def _lock_tenant_after_domain(connection, context, *, lock):
+    if not lock or connection.dialect.name != "postgresql":
+        return
+    tenant = connection.execute(select(m.company_ats_tenants).where(
+        m.company_ats_tenants.c.id == context["tenant_record_id"],
+    ).with_for_update(read=True)).mappings().one_or_none()
+    if (tenant is None or tenant["company_id"] != context["company_id"]
+            or tenant["provider"] != context["provider"]
+            or tenant["tenant_identifier"] != context["tenant"]):
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_TENANT_CHANGED")
+    if qualify_route_authority(connection, [context["destination"]])[0]["authority"] != "VERIFIED_ATS":
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_TENANT_CHANGED")
+
+
+def _typed_enrollment_receipt(connection, row, operation_row, context, *, lock):
+    source_query = select(m.company_sources).where(
+        m.company_sources.c.company_id == row["company_id"],
+        m.company_sources.c.provider == row["provider"],
+        m.company_sources.c.tenant == row["tenant"],
+    ).order_by(m.company_sources.c.id)
+    initial_sources = connection.execute(source_query).mappings().all()
+    if lock:
+        from services.company_discovery.source_host_locks import lock_company_source_hosts
+        hosts = [context["collector_endpoint"], "https://" + context["origin"]["domain"]]
+        hosts.extend(source["career_url"] for source in initial_sources if source["career_url"])
+        lock_company_source_hosts(connection, hosts)
+        if connection.dialect.name == "postgresql":
+            source_query = source_query.with_for_update()
+    sources = connection.execute(source_query).mappings().all()
+    if ({source["id"] for source in initial_sources}
+            != {source["id"] for source in sources}):
+        raise ValueError("DISCOVERY_ENROLLMENT_RECEIPT_CHANGED")
+    if not sources:
+        return None
+    if len(sources) != 1:
+        raise ValueError("DISCOVERY_ENROLLMENT_RECEIPT_CHANGED")
+    source = dict(sources[0])
+    audit_rows = connection.execute(select(m.audit).where(
+        m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+        m.audit.c.payload["discovery_operation_id"].as_string() == row["operation_id"],
+    ).order_by(m.audit.c.id)).mappings().all()
+    if len(audit_rows) != 1:
+        raise ValueError("DISCOVERY_ENROLLMENT_RECEIPT_CHANGED")
+    audit = dict(audit_rows[0])
+    payload = audit["payload"] if isinstance(audit["payload"], dict) else {}
+    attempt = payload.get("discovery_attempt")
+    expected = {
+        "company_source_id": source["id"],
+        "provider": row["provider"],
+        "tenant": row["tenant"],
+        "discovery_request_id": row["id"],
+        "discovery_operation_id": row["operation_id"],
+        "verified_route_intent_id": row["id"],
+        "verified_route_intent_fingerprint": row["fingerprint"],
+        "source_route_id": row["source_route_id"],
+        "destination_route_id": row["destination_route_id"],
+        "endpoint": context["collector_endpoint"],
+        "careers_url": source["career_url"],
+        "discovery_authorization": "VERIFIED_ROUTE_TENANT",
+    }
+    if (audit["entity_id"] != row["company_id"]
+            or type(attempt) is not int or not 1 <= attempt <= operation_row["attempt_count"]
+            or any(type(payload.get(key)) is not type(value) or payload.get(key) != value
+                   for key, value in expected.items())):
+        raise ValueError("DISCOVERY_ENROLLMENT_RECEIPT_CHANGED")
+    if (not source["enabled"] or not source["discovered_automatically"]
+            or source["collector_source_id"] is None
+            or source["endpoint"] != context["collector_endpoint"]
+            or source["public_api_url"] != context["collector_endpoint"]
+            or source["collection_strategy"] != "API"
+            or source["career_url"] != payload["careers_url"]
+            or not isinstance(source["career_url"], str)
+            or not source["career_url"].startswith("https://")):
+        raise ValueError("DISCOVERY_ENROLLMENT_RECEIPT_CHANGED")
+    collector = connection.execute(select(m.job_sources).where(
+        m.job_sources.c.id == source["collector_source_id"],
+    )).mappings().one_or_none()
+    tenant_record = connection.execute(select(m.company_ats_tenants).where(
+        m.company_ats_tenants.c.id == source["ats_tenant_id"],
+    )).mappings().one_or_none() if source["ats_tenant_id"] else None
+    if (collector is None or collector["id"] != identity(row["provider"], row["tenant"])
+            or collector["provider"] != row["provider"]
+            or collector["tenant"] != row["tenant"] or not collector["enabled"]
+            or collector["strategy"] != "API" or tenant_record is None
+            or tenant_record["company_id"] != row["company_id"]
+            or tenant_record["provider"] != row["provider"]
+            or tenant_record["tenant_identifier"] != row["tenant"]):
+        raise ValueError("DISCOVERY_ENROLLMENT_RECEIPT_CHANGED")
+    return {
+        "company_source_id": source["id"],
+        "collector_source_id": source["collector_source_id"],
+        "tenant_record_id": source["ats_tenant_id"],
+        "endpoint": context["collector_endpoint"],
+        "careers_url": source["career_url"],
+        "attempt": attempt,
+    }
 
 
 def _origin_snapshot(connection, company_id, *, lock):
@@ -500,10 +617,18 @@ def approve_verified_route_discovery_intent(
 ):
     if connection.dialect.name == "sqlite" and not connection.in_transaction():
         connection.exec_driver_sql("BEGIN IMMEDIATE")
-    row = _load_intent(connection, profile_id, request_id, lock=True)
-    if row is None:
+    initial = connection.execute(select(m.verified_route_discovery_intents).where(
+        m.verified_route_discovery_intents.c.profile_id == profile_id,
+        m.verified_route_discovery_intents.c.request_id == request_id,
+    )).mappings().one_or_none()
+    if initial is None:
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_INTENT_NOT_FOUND")
-    context = _context_for_row(connection, store, row, lock=True)
+    from services.dedupe.ingestion_identity import lock_company_ingestion
+    lock_company_ingestion(connection, [initial["company_id"]])
+    row = _load_intent(connection, profile_id, request_id, lock=True)
+    if row is None or row["company_id"] != initial["company_id"]:
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_INTENT_NOT_FOUND")
+    context = _context_for_row(connection, store, row, lock=True, lock_tenant=False)
     if row["profile_version"] != profile_version:
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_PROFILE_STALE")
     if not context["policy_enabled"]:
@@ -524,6 +649,7 @@ def approve_verified_route_discovery_intent(
     origin = _origin_snapshot(connection, row["company_id"], lock=True)
     if origin is None:
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_EMPLOYER_ORIGIN_UNPROVEN")
+    _lock_tenant_after_domain(connection, context, lock=True)
     origin_digest = _digest(origin)
     monitored_id = connection.execute(select(m.company_sources.c.id).where(
         m.company_sources.c.company_id == row["company_id"],
@@ -579,17 +705,23 @@ def authorize_verified_route_discovery_intent(
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
     if operation.get("kind") != "COMPANY_DISCOVER":
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
-    row = connection.execute(select(m.verified_route_discovery_intents).where(
-        m.verified_route_discovery_intents.c.id == intent_id
+    initial = connection.execute(select(m.verified_route_discovery_intents).where(
+        m.verified_route_discovery_intents.c.id == intent_id,
     )).mappings().one_or_none()
-    if row is None:
+    if initial is None:
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
     if lock:
-        if connection.dialect.name == "postgresql":
-            connection.execute(select(m.verified_route_discovery_intents.c.id).where(
-                m.verified_route_discovery_intents.c.id == intent_id
-            ).with_for_update()).scalar_one_or_none()
-    context = _context_for_row(connection, store, row, lock=lock)
+        from services.dedupe.ingestion_identity import lock_company_ingestion
+        lock_company_ingestion(connection, [initial["company_id"]])
+    row = connection.execute(select(m.verified_route_discovery_intents).where(
+        m.verified_route_discovery_intents.c.id == intent_id
+    ).with_for_update() if lock and connection.dialect.name == "postgresql" else
+        select(m.verified_route_discovery_intents).where(
+            m.verified_route_discovery_intents.c.id == intent_id,
+        )).mappings().one_or_none()
+    if row is None or row["company_id"] != initial["company_id"]:
+        raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
+    context = _context_for_row(connection, store, row, lock=lock, lock_tenant=False)
     if not context["policy_enabled"] or row["state"] != "QUEUED":
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
     if (row["operation_id"] != operation.get("id")
@@ -626,6 +758,7 @@ def authorize_verified_route_discovery_intent(
     origin = _origin_snapshot(connection, row["company_id"], lock=lock)
     if origin is None or origin != row["origin_snapshot"]:
         raise ValueError("DISCOVERY_DOMAIN_AUTHORIZATION_CHANGED")
+    _lock_tenant_after_domain(connection, context, lock=lock)
     approval = connection.execute(select(m.audit.c.payload).where(
         m.audit.c.entity_id == row["id"],
         m.audit.c.action == "VERIFIED_ROUTE_DISCOVERY_INTENT_APPROVED",
@@ -638,13 +771,12 @@ def authorize_verified_route_discovery_intent(
                for payload in approval if isinstance(payload, dict)):
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
 
-    monitored_id = connection.execute(select(m.company_sources.c.id).where(
-        m.company_sources.c.company_id == row["company_id"],
-        m.company_sources.c.provider == row["provider"],
-        m.company_sources.c.tenant == row["tenant"],
-    ).limit(1)).scalar_one_or_none()
-    if monitored_id is not None:
-        raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
+    context = dict(context, origin=origin)
+    receipt = _typed_enrollment_receipt(
+        connection, dict(row), dict(operation_row), context, lock=lock,
+    )
+    if receipt is not None:
+        context = dict(context, enrollment_receipt=receipt)
     expected_params = _operation_params(connection, dict(row), context, origin)
     if expected_params != params:
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
@@ -657,4 +789,13 @@ def authorize_verified_route_discovery_intent(
         "route_intent_id": row["id"],
         "operation_id": row["operation_id"],
         "revision": row["revision"],
+        "fingerprint": row["fingerprint"],
+        "provider": row["provider"],
+        "tenant": row["tenant"],
+        "source_route_id": row["source_route_id"],
+        "destination_route_id": row["destination_route_id"],
+        "destination_url": context["destination_url"],
+        "collector_endpoint": context["collector_endpoint"],
+        "attempt_count": operation_row["attempt_count"],
+        "enrollment_receipt": receipt,
     }

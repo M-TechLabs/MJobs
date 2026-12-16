@@ -751,6 +751,14 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
             _collection_parent_lineage(connection, source_id, profile,
                                        parent_operation_id, parent_operation_attempt)
             source = dict(connection.execute(select(m.job_sources).where(m.job_sources.c.id == source_id)).mappings().one())
+            if import_guard and getattr(import_guard, "typed_route_intent", False):
+                # Typed authority locks the company, profile, job and exact
+                # route pair before generic source binding takes domain/source locks.
+                authority = import_guard(connection)
+                receipt = authority.get("enrollment_receipt") if isinstance(authority, dict) else None
+                if (not isinstance(receipt, dict)
+                        or receipt.get("collector_source_id") != source_id):
+                    raise SourceError("DISCOVERY_ENROLLMENT_RECEIPT_CHANGED")
             from services.company_discovery.ats_enrollment import bound_company_source
             bound = bound_company_source(store, connection, source, lock=True)
             source = dict(connection.execute(select(m.job_sources).where(m.job_sources.c.id == source_id).with_for_update()).mappings().one())

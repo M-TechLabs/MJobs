@@ -115,6 +115,263 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
                 self.assertEqual(approved.json()["state"], "QUEUED")
                 return approved.json()["operation_id"], saved.json()["verified_route_discovery_intent"]
 
+    def execute_typed_operation_with_fictional_board(self, request_id, board_tenant, *, public_feed=False):
+        from types import SimpleNamespace
+        import httpx
+        import json
+        import rq
+        import socket
+        import subprocess
+        from services.discovery.sources.greenhouse import Greenhouse
+        from workers.tasks import execute_operation
+
+        operation_id, intent = self.create_approved_route_intent_operation(request_id)
+        home = '<html><title>Route Save Employer</title><a href="/careers">Careers</a></html>'
+        feed = ('<link rel="alternate" type="application/json" title="Jobs feed" '
+                'href="/jobs.json">' if public_feed else '')
+        board_link = (f'<a href="https://boards.greenhouse.io/{board_tenant}/jobs/77">'
+                      'Open roles</a>' if board_tenant else '')
+        careers = ('<html><title>Route Save Employer Careers</title><h1>Route Save Employer</h1>'
+                   f'{feed}{board_link}</html>')
+        pages = {
+            "https://routesave.example": home,
+            "https://routesave.example/careers": careers,
+        }
+        response_calls = []
+
+        def bounded_page(_client, url, *_args, **_kwargs):
+            response_calls.append(url)
+            if str(url) == "https://routesave.example/jobs.json":
+                body = json.dumps({
+                    "version": "https://jsonfeed.org/version/1",
+                    "items": [{
+                        "id": "synthetic-wrong-board-job",
+                        "title": "Synthetic unapproved board job",
+                        "url": "https://boards.greenhouse.io/unapproved/jobs/9",
+                        "content_text": "Synthetic public feed fixture.",
+                    }],
+                })
+                return SimpleNamespace(
+                    url=str(url), text=body, content=body.encode("utf-8"), history=(),
+                    status_code=200, headers={"content-type": "application/json"},
+                )
+            html = pages.get(str(url))
+            if html is None:
+                raise AssertionError(f"unexpected fictional employer request: {url}")
+            return SimpleNamespace(
+                url=str(url), text=html, content=html.encode("utf-8"),
+                history=(), status_code=200, headers={"content-type": "text/html"},
+            )
+
+        raw_job = {
+            "id": 7701, "internal_job_id": 771,
+            "title": "Synthetic Systems Engineer", "location": {"name": "Remote"},
+            "content": "Build and support synthetic systems with Python and SQL.",
+            "updated_at": "2026-12-16T00:00:00Z",
+            "absolute_url": f"https://job-boards.greenhouse.io/{board_tenant}/jobs/7701",
+        }
+        ats_calls = []
+
+        def fake_ats_transport(request):
+            ats_calls.append(str(request.url))
+            if request.url.host != "boards-api.greenhouse.io":
+                raise AssertionError(f"unexpected fictional ATS host: {request.url.host}")
+            if request.url.path.endswith("/jobs"):
+                return httpx.Response(200, json={"jobs": [raw_job], "meta": {"total": 1}})
+            return httpx.Response(200, json={"name": "Route Save Employer"})
+
+        class FakeClient:
+            def close(self):
+                return None
+
+        with patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "PERSONAL",
+        }), patch("workers.tasks.PublicCompanyClient", return_value=FakeClient()) as client, \
+             patch("services.company_discovery.flywheel.internal_career_links",
+                   return_value=["https://routesave.example/careers"]), \
+             patch("services.company_discovery.flywheel.bounded_get", side_effect=bounded_page), \
+             patch.object(Greenhouse, "_new_request_client", autospec=True,
+                          side_effect=lambda _self, _timeout: httpx.Client(
+                              transport=httpx.MockTransport(fake_ats_transport))), \
+             patch("socket.socket.connect", side_effect=AssertionError("network trap")) as network_connect, \
+             patch("socket.create_connection", side_effect=AssertionError("network trap")) as create_connection, \
+             patch("subprocess.Popen", side_effect=AssertionError("subprocess trap")), \
+             patch.object(rq.Queue, "enqueue", side_effect=AssertionError("RQ trap")):
+            outcome = execute_operation(operation_id)
+        client.assert_called_once()
+        network_connect.assert_not_called()
+        create_connection.assert_not_called()
+        return operation_id, intent, outcome, response_calls, ats_calls
+
+    def seed_typed_source_receipt(self, operation_id, intent, *, receipt_count, attempt=1):
+        from packages.persistence.store import identity
+        from services.discovery.sources.collect import configure_source
+
+        with self.store.engine.connect() as connection:
+            fingerprint = connection.execute(select(
+                m.verified_route_discovery_intents.c.fingerprint,
+            ).where(m.verified_route_discovery_intents.c.id == intent["id"])).scalar_one()
+        collector_id = configure_source(
+            self.store, "routesave", provider="greenhouse", preserve_existing=True,
+        )
+        endpoint = "https://boards-api.greenhouse.io/v1/boards/routesave/jobs"
+        career_url = "https://routesave.example/careers"
+        source_id = identity(
+            "route-save-company", "greenhouse", "routesave", career_url,
+        )
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.company_sources, {
+                "id": source_id, "company_id": "route-save-company",
+                "provider": "greenhouse", "tenant": "routesave", "endpoint": endpoint,
+                "public_api_url": endpoint, "career_url": career_url,
+                "collection_strategy": "API", "confidence": 0.99,
+                "enabled": True, "discovered_automatically": True,
+                "ats_tenant_id": "route-save-tenant", "collector_source_id": collector_id,
+            })
+            receipt = {
+                "company_source_id": source_id,
+                "provider": "greenhouse", "tenant": "routesave",
+                "careers_url": career_url, "endpoint": endpoint,
+                "discovery_method": "VERIFIED_OFFICIAL_ATS_BOARD",
+                "independent_verification": True, "collection_strategy": "API",
+                "discovery_request_id": intent["id"],
+                "discovery_operation_id": operation_id,
+                "discovery_authorization": "VERIFIED_ROUTE_TENANT",
+                "verified_route_intent_id": intent["id"],
+                "verified_route_intent_fingerprint": fingerprint,
+                "source_route_id": intent["source_route_id"],
+                "destination_route_id": intent["destination_route_id"],
+                "discovery_attempt": attempt,
+            }
+            for _ in range(receipt_count):
+                self.store._audit(connection, "route-save-company",
+                                  "COMPANY_SOURCE_DISCOVERED", dict(receipt))
+
+    def assert_bad_typed_receipt_blocks_before_client(self, request_id, *, receipt_count, attempt=1):
+        import rq
+        import socket
+        import subprocess
+        from workers.tasks import execute_operation
+
+        operation_id, intent = self.create_approved_route_intent_operation(request_id)
+        self.seed_typed_source_receipt(
+            operation_id, intent, receipt_count=receipt_count, attempt=attempt,
+        )
+        with patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "PERSONAL",
+        }), patch("workers.tasks.PublicCompanyClient") as client, \
+             patch("socket.socket.connect", side_effect=AssertionError("network trap")) as network_connect, \
+             patch("socket.create_connection", side_effect=AssertionError("network trap")) as create_connection, \
+             patch("subprocess.Popen", side_effect=AssertionError("subprocess trap")), \
+             patch.object(rq.Queue, "enqueue", side_effect=AssertionError("RQ trap")):
+            outcome = execute_operation(operation_id)
+        self.assertEqual(outcome["status"], "BLOCKED", outcome)
+        self.assertEqual(outcome["error_category"], "DISCOVERY_ENROLLMENT_RECEIPT_CHANGED")
+        client.assert_not_called()
+        network_connect.assert_not_called()
+        create_connection.assert_not_called()
+
+    def test_typed_existing_source_without_operation_receipt_blocks_before_client(self):
+        self.assert_bad_typed_receipt_blocks_before_client(
+            "worker-missing-enrollment-receipt", receipt_count=0,
+        )
+
+    def test_typed_duplicate_enrollment_receipts_block_before_client(self):
+        self.assert_bad_typed_receipt_blocks_before_client(
+            "worker-duplicate-enrollment-receipt", receipt_count=2,
+        )
+
+    def test_typed_wrong_attempt_enrollment_receipt_blocks_before_client(self):
+        self.assert_bad_typed_receipt_blocks_before_client(
+            "worker-wrong-attempt-enrollment-receipt", receipt_count=1, attempt=99,
+        )
+
+    def test_typed_worker_revalidates_mutated_route_before_client(self):
+        operation_id, _intent = self.create_approved_route_intent_operation(
+            "worker-mutated-route-before-client"
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == "route-save-aggregator",
+            ).values(url="https://changed.example/jobs/req-7"))
+        import rq
+        import socket
+        import subprocess
+        from workers.tasks import execute_operation
+        with patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "PERSONAL",
+        }), patch("workers.tasks.PublicCompanyClient") as client, \
+             patch("socket.socket.connect", side_effect=AssertionError("network trap")) as network_connect, \
+             patch("socket.create_connection", side_effect=AssertionError("network trap")) as create_connection, \
+             patch("subprocess.Popen", side_effect=AssertionError("subprocess trap")), \
+             patch.object(rq.Queue, "enqueue", side_effect=AssertionError("RQ trap")):
+            outcome = execute_operation(operation_id)
+        self.assertEqual(outcome["status"], "BLOCKED", outcome)
+        self.assertEqual(outcome["error_category"], "VERIFIED_ROUTE_DISCOVERY_SNAPSHOT_CHANGED")
+        client.assert_not_called()
+        network_connect.assert_not_called()
+        create_connection.assert_not_called()
+
+    def test_typed_worker_revalidates_revoked_profile_before_client(self):
+        operation_id, _intent = self.create_approved_route_intent_operation(
+            "worker-revoked-profile-before-client"
+        )
+        updated_profile = self.store.profile(self.profile["id"])
+        updated_profile["preferences"]["company_discovery"]["company_discovery_enabled"] = False
+        self.store.save_profile(
+            updated_profile, expected_version=self.profile_version,
+            require_expected_version=True,
+        )
+        import rq
+        import socket
+        import subprocess
+        from workers.tasks import execute_operation
+        with patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "PERSONAL",
+        }), patch("workers.tasks.PublicCompanyClient") as client, \
+             patch("socket.socket.connect", side_effect=AssertionError("network trap")) as network_connect, \
+             patch("socket.create_connection", side_effect=AssertionError("network trap")) as create_connection, \
+             patch("subprocess.Popen", side_effect=AssertionError("subprocess trap")), \
+             patch.object(rq.Queue, "enqueue", side_effect=AssertionError("RQ trap")):
+            outcome = execute_operation(operation_id)
+        self.assertEqual(outcome["status"], "BLOCKED", outcome)
+        self.assertEqual(outcome["error_category"], "VERIFIED_ROUTE_DISCOVERY_PROFILE_STALE")
+        client.assert_not_called()
+        network_connect.assert_not_called()
+        create_connection.assert_not_called()
+
+
+    def test_typed_worker_revalidates_revoked_origin_before_client(self):
+        operation_id, _intent = self.create_approved_route_intent_operation(
+            "worker-revoked-origin-before-client"
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_domains.delete().where(
+                m.company_domains.c.company_id == "route-save-company",
+            ))
+        import rq
+        import socket
+        import subprocess
+        from workers.tasks import execute_operation
+        with patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "PERSONAL",
+        }), patch("workers.tasks.PublicCompanyClient") as client, \
+             patch("socket.socket.connect", side_effect=AssertionError("network trap")) as network_connect, \
+             patch("socket.create_connection", side_effect=AssertionError("network trap")) as create_connection, \
+             patch("subprocess.Popen", side_effect=AssertionError("subprocess trap")), \
+             patch.object(rq.Queue, "enqueue", side_effect=AssertionError("RQ trap")):
+            outcome = execute_operation(operation_id)
+        self.assertEqual(outcome["status"], "BLOCKED", outcome)
+        self.assertEqual(outcome["error_category"], "DISCOVERY_DOMAIN_AUTHORIZATION_CHANGED")
+        client.assert_not_called()
+        network_connect.assert_not_called()
+        create_connection.assert_not_called()
+
     def test_explicit_save_rechecks_and_persists_a_verified_route_without_selecting_it(self):
         with patch("apps.api.main.resolve_aggregator_redirect",
                    return_value=self.verified_ats_result()) as resolve:
@@ -211,6 +468,58 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 409, response.text)
                     self.assertEqual(response.json()["detail"], "ROUTE_DESTINATION_NOT_VERIFIED")
         self.assertEqual(self.route_count(), 1)
+
+    def test_route_insert_conflict_reads_verified_winner_without_claiming_creation(self):
+        import hashlib
+        from packages.persistence.store import identity
+        from services.dedupe.routes import qualify_route_authority, save_verified_redirect_destination
+
+        destination_url = self.verified_ats_result()["candidate_url"]
+        route_id = identity(
+            "verified-redirect-route", "route-save-company", "route-save-job",
+            "greenhouse", "routesave", destination_url,
+        )
+        requisition = "redirect-" + hashlib.sha256(
+            f"route-save-job\n{destination_url}".encode("utf-8")
+        ).hexdigest()[:48]
+
+        class InsertRaceConnection:
+            def __init__(self, connection):
+                self.connection = connection
+                self.seeded = False
+
+            def __getattr__(self, name):
+                return getattr(self.connection, name)
+
+            def execute(self, statement, *args, **kwargs):
+                if (not self.seeded and getattr(statement, "is_insert", False)
+                        and getattr(statement, "table", None) is m.routes):
+                    self.seeded = True
+                    self.connection.execute(m.routes.insert().values(
+                        id=route_id, job_id="route-save-job", company_id="route-save-company",
+                        provider="greenhouse", tenant="routesave", requisition=requisition,
+                        url=destination_url,
+                    ))
+                return self.connection.execute(statement, *args, **kwargs)
+
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            with self.client() as client:
+                source = client.get(f"/jobs/route-save-job?profile_id={self.profile['id']}")
+                self.assertEqual(source.status_code, 200, source.text)
+                source_route = next(row for row in source.json()["routes"]
+                                    if row["id"] == "route-save-aggregator")
+            with self.store.engine.begin() as connection:
+                saved = save_verified_redirect_destination(
+                    InsertRaceConnection(connection), source_route, self.verified_ats_result(),
+                )
+                winner = connection.execute(select(m.routes).where(
+                    m.routes.c.id == route_id,
+                )).mappings().one()
+                winner_authority = qualify_route_authority(connection, [dict(winner)])[0]["authority"]
+        self.assertEqual(saved, {"route_id": route_id, "created": False})
+        self.assertEqual(winner_authority, "VERIFIED_ATS")
+        self.assertEqual(self.route_count(), 2)
 
     def test_matching_tenant_metadata_cannot_verify_a_different_url_identity(self):
         cases = [
@@ -833,6 +1142,103 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
             intent_row = connection.execute(select(m.verified_route_discovery_intents).where(
                 m.verified_route_discovery_intents.c.id == intent["id"])).mappings().one()
             self.assertEqual(intent_row["operation_id"], operation_id)
+
+    def test_typed_worker_own_enrollment_receipt_allows_inventory_read_and_import(self):
+        from packages.persistence.store import identity
+
+        operation_id, intent, outcome, _employer_calls, ats_calls = (
+            self.execute_typed_operation_with_fictional_board(
+                "worker-owned-enrollment", "routesave"
+            )
+        )
+        self.assertEqual(outcome["status"], "COMPLETED", outcome)
+        self.assertTrue(ats_calls)
+        tenant_api = "https://boards-api.greenhouse.io/v1/boards/routesave"
+        self.assertTrue(all(url == tenant_api or url.startswith(tenant_api + "/")
+                            for url in ats_calls), ats_calls)
+        with self.store.engine.connect() as connection:
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+            intent_row = connection.execute(select(m.verified_route_discovery_intents).where(
+                m.verified_route_discovery_intents.c.id == intent["id"])).mappings().one()
+            sources = connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == "route-save-company",
+                m.company_sources.c.provider == "greenhouse",
+                m.company_sources.c.tenant == "routesave",
+            )).mappings().all()
+            receipt_rows = connection.execute(select(m.audit).where(
+                m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+                m.audit.c.payload["discovery_operation_id"].as_string() == operation_id,
+            )).mappings().all()
+            imported = connection.execute(select(func.count()).select_from(m.postings).where(
+                m.postings.c.source == sources[0]["endpoint"],
+            )).scalar_one()
+        self.assertEqual(operation["state"], "COMPLETED")
+        self.assertEqual(intent_row["operation_id"], operation_id)
+        self.assertEqual(len(sources), 1)
+        self.assertEqual(len(receipt_rows), 1)
+        self.assertEqual(receipt_rows[0]["payload"]["company_source_id"], sources[0]["id"])
+        self.assertEqual(receipt_rows[0]["entity_id"], "route-save-company")
+        self.assertEqual(receipt_rows[0]["payload"]["provider"], "greenhouse")
+        self.assertEqual(receipt_rows[0]["payload"]["tenant"], "routesave")
+        self.assertEqual(receipt_rows[0]["payload"]["source_route_id"], "route-save-aggregator")
+        self.assertEqual(receipt_rows[0]["payload"]["destination_route_id"], intent["destination_route_id"])
+        self.assertEqual(receipt_rows[0]["payload"]["discovery_attempt"], 1)
+        self.assertEqual(sources[0]["collector_source_id"], identity("greenhouse", "routesave"))
+        self.assertEqual(imported, 1)
+
+    def test_typed_worker_refuses_substituted_board_before_source_or_feed_enrollment(self):
+        operation_id, intent, outcome, _employer_calls, ats_calls = (
+            self.execute_typed_operation_with_fictional_board(
+                "worker-wrong-board", "other-board", public_feed=True
+            )
+        )
+        self.assertEqual(outcome["status"], "BLOCKED", outcome)
+        self.assertEqual(outcome["error_category"], "VERIFIED_ROUTE_DISCOVERY_TENANT_CHANGED")
+        self.assertEqual(ats_calls, [])
+        with self.store.engine.connect() as connection:
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+            intent_row = connection.execute(select(m.verified_route_discovery_intents).where(
+                m.verified_route_discovery_intents.c.id == intent["id"])).mappings().one()
+            sources = connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == "route-save-company",
+            )).mappings().all()
+            receipts = connection.execute(select(func.count()).select_from(m.audit).where(
+                m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+                m.audit.c.payload["discovery_operation_id"].as_string() == operation_id,
+            )).scalar_one()
+        self.assertEqual(operation["state"], "BLOCKED")
+        self.assertEqual(intent_row["operation_id"], operation_id)
+        self.assertEqual(sources, [])
+        self.assertEqual(receipts, 0)
+
+    def test_typed_worker_does_not_fall_back_to_public_feed_without_approved_board(self):
+        operation_id, intent, outcome, employer_calls, ats_calls = (
+            self.execute_typed_operation_with_fictional_board(
+                "worker-unapproved-public-feed", "", public_feed=True
+            )
+        )
+        self.assertEqual(outcome["status"], "BLOCKED", outcome)
+        self.assertEqual(outcome["error_category"], "VERIFIED_ROUTE_DISCOVERY_TENANT_CHANGED")
+        self.assertEqual(employer_calls, [
+            "https://routesave.example", "https://routesave.example/careers",
+        ])
+        self.assertEqual(ats_calls, [])
+        self.assertEqual(self.store.count("company_job_sources"), 0)
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+        with self.store.engine.connect() as connection:
+            operation = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+            intent_row = connection.execute(select(m.verified_route_discovery_intents).where(
+                m.verified_route_discovery_intents.c.id == intent["id"])).mappings().one()
+            receipts = connection.execute(select(func.count()).select_from(m.audit).where(
+                m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+                m.audit.c.payload["discovery_operation_id"].as_string() == operation_id,
+            )).scalar_one()
+        self.assertEqual(operation["state"], "BLOCKED")
+        self.assertEqual(intent_row["operation_id"], operation_id)
+        self.assertEqual(receipts, 0)
 
     def test_legacy_new_ats_tenant_reason_without_typed_link_keeps_existing_client_path(self):
         from workers.dispatch import enqueue_operation

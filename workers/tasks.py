@@ -595,6 +595,9 @@ def execute_operation(operation_id, *, registry_module=None,
                         validate_typed_route_dispatch(authority_connection, operation)
                 except ValueError as error:
                     raise PublicFetchError(str(error)) from None
+                typed_route_dispatch = any(key in params for key in (
+                    "verified_route_intent_id", "verified_route_intent_fingerprint",
+                ))
                 fixture_native = "fixture_native_acquisition" in params
                 if fixture_native and (operation_mode != "FIXTURE" or not params.get("discovery_request_id")):
                     raise FixtureOperationDisabled()
@@ -629,8 +632,13 @@ def execute_operation(operation_id, *, registry_module=None,
                             monitoring_revision=params.get("monitoring_revision"),
                         )
                     if params.get("discovery_request_id"):
-                        discovery_kwargs["enrollment_guard"] = lambda connection: authorize_discovery_request(
-                            store, operation, connection=connection)
+                        def enrollment_guard(connection):
+                            return authorize_discovery_request(
+                                store, operation, connection=connection,
+                            )
+                        if typed_route_dispatch:
+                            enrollment_guard.typed_route_intent = True
+                        discovery_kwargs["enrollment_guard"] = enrollment_guard
                     result = discover_company_source(store, params["candidate"], client, **discovery_kwargs)
                 finally:
                     client.close()
