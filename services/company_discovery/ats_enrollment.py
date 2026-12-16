@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import or_, select, update
 
 from packages.persistence import models as m
-from packages.persistence.store import now
+from packages.persistence.store import identity, now
 from services.ats_detection.board_links import greenhouse_board_tenants, lever_board_tenants
 from services.company_discovery.public_client import PublicFetchError
 from services.company_discovery.public_resolution import resolve_public_company
@@ -381,6 +381,18 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
             connection.exec_driver_sql('BEGIN IMMEDIATE')
         from services.dedupe.ingestion_identity import lock_company_ingestion
         lock_company_ingestion(connection, [resolved['company_id']])
+        typed_route_authorization = None
+        if enrollment_guard and getattr(enrollment_guard, 'typed_route_intent', False):
+            authorization = enrollment_guard(connection)
+            if (not authorization
+                    or authorization.get('authorization') != 'VERIFIED_ROUTE_TENANT'
+                    or authorization.get('company_id') != resolved['company_id']):
+                raise PublicFetchError('DISCOVERY_AUTHORIZATION_CHANGED')
+            if (provider != authorization.get('provider')
+                    or tenant != authorization.get('tenant')
+                    or endpoint != authorization.get('collector_endpoint')):
+                raise PublicFetchError('VERIFIED_ROUTE_DISCOVERY_TENANT_CHANGED')
+            typed_route_authorization = authorization
         if identity_confirmation:
             # Acquire domain before source-host locks, then require the live
             # operation admission guard; caller-supplied flags grant no authority.
@@ -389,11 +401,17 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
                 'career_url': career_url}, lock=True)
             fresh = resolved
         else:
-            fresh = resolve_public_company(store, candidate, connection=connection, lock_verified=True)
-            if fresh['company_id'] != resolved['company_id'] or 'VERIFIED_DOMAIN_MATCH' not in fresh['evidence']:
-                raise PublicFetchError('COMPANY_DOMAIN_REVIEW_REQUIRED')
+            if typed_route_authorization:
+                # Its early guard already locked and revalidated the exact
+                # current employer origin before any source or tenant writes.
+                fresh = resolved
+            else:
+                fresh = resolve_public_company(store, candidate, connection=connection, lock_verified=True)
+                if fresh['company_id'] != resolved['company_id'] or 'VERIFIED_DOMAIN_MATCH' not in fresh['evidence']:
+                    raise PublicFetchError('COMPANY_DOMAIN_REVIEW_REQUIRED')
         lock_company_source_hosts(connection, (endpoint, career_url))
-        authorization = enrollment_guard(connection) if enrollment_guard else None
+        if not typed_route_authorization:
+            authorization = enrollment_guard(connection) if enrollment_guard else None
         if identity_confirmation and (not authorization or authorization != identity_confirmation):
             raise PublicFetchError('DISCOVERY_DOMAIN_AUTHORIZATION_CHANGED')
         if native_apply_proof is not None and authorization != native_apply_authorization:
@@ -406,6 +424,12 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
             m.job_sources.c.id == collector_id).with_for_update()).mappings().one()
         if not collector['enabled']:
             raise PublicFetchError('COMPANY_SOURCE_DISABLED')
+        if typed_route_authorization and (
+                collector_id != identity(provider, tenant)
+                or collector['provider'] != typed_route_authorization['provider']
+                or collector['tenant'] != typed_route_authorization['tenant']
+                or collector['strategy'] != 'API'):
+            raise PublicFetchError('DISCOVERY_ENROLLMENT_RECEIPT_CHANGED')
         # Never re-parent an already configured board's historical employer/jobs.
         owners = list(connection.execute(select(m.company_sources).where(
             _owner_clause(provider,tenant))
@@ -437,7 +461,14 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
             values['identity_authorization'] = dict(reference,
                 binding_sha256=source_binding_digest(dict(source, collector_source_id=collector_id)))
         connection.execute(update(m.company_sources).where(m.company_sources.c.id == source['id']).values(**values))
-        bound_company_source(store, connection, collector, lock=True)
+        bound = bound_company_source(store, connection, collector, lock=True)
+        if typed_route_authorization and (
+                not bound or bound['company_id'] != typed_route_authorization['company_id']
+                or bound['provider'] != typed_route_authorization['provider']
+                or bound['tenant'] != typed_route_authorization['tenant']
+                or bound['collector_source_id'] != collector_id
+                or bound['endpoint'] != endpoint or bound['career_url'] != career_url):
+            raise PublicFetchError('DISCOVERY_ENROLLMENT_RECEIPT_CHANGED')
         source_audit = {
             'company_source_id': source['id'], 'provider': provider, 'tenant': tenant,
             'careers_url': career_url, 'endpoint': endpoint,
@@ -453,6 +484,18 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
                 discovery_request_id=request_id,
                 discovery_operation_id=operation_id,
                 discovery_authorization='VERIFIED_DOMAIN')
+        if typed_route_authorization:
+            receipt = typed_route_authorization.get('enrollment_receipt') or {}
+            source_audit.update(
+                discovery_request_id=typed_route_authorization['route_intent_id'],
+                discovery_operation_id=typed_route_authorization['operation_id'],
+                discovery_authorization='VERIFIED_ROUTE_TENANT',
+                verified_route_intent_id=typed_route_authorization['route_intent_id'],
+                verified_route_intent_fingerprint=typed_route_authorization['fingerprint'],
+                source_route_id=typed_route_authorization['source_route_id'],
+                destination_route_id=typed_route_authorization['destination_route_id'],
+                discovery_attempt=receipt.get('attempt', typed_route_authorization['attempt_count']),
+            )
         if identity_confirmation:
             # A reviewed enrollment is still learned from the exact discovery
             # request/operation that triggered it. Keep that binding so the
