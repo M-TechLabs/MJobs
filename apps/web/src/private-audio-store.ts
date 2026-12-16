@@ -1,0 +1,174 @@
+// Durable, browser-local storage for opt-in mock-interview audio. Nothing here uploads audio or touches the server.
+// Records are keyed by profile, job and session so a clip can never be read under another scope.
+
+export type PrivateAudioScope = {profileId: string; jobId: string; sessionId: string};
+export type PrivateAudioMeta = PrivateAudioScope & {mimeType: string; bytes: number; savedAt: string; expiresAt: string | null};
+export type PrivateAudioRecord = PrivateAudioMeta & {blob: Blob};
+
+export type PrivateAudioStore = {
+  /** Synchronous capability check; false means no request may be started that depends on durable storage. */
+  available(): boolean;
+  put(record: PrivateAudioRecord): Promise<void>;
+  get(scope: PrivateAudioScope): Promise<PrivateAudioRecord | null>;
+  remove(scope: PrivateAudioScope): Promise<void>;
+  /** Deletes expired clips and clips whose session is no longer kept for this profile/job, then returns surviving metadata. */
+  reconcile(profileId: string, jobId: string, keptSessionIds: ReadonlySet<string>, now: number): Promise<PrivateAudioMeta[]>;
+};
+
+export type IndexedDbFactoryLike = Pick<IDBFactory, 'open'>;
+
+export const PRIVATE_AUDIO_DB_NAME = 'mjobs.private-audio.v1';
+export const PRIVATE_AUDIO_STORE_NAME = 'clips';
+export const MAX_PRIVATE_AUDIO_BYTES = 25_000_000;
+export const MAX_PRIVATE_AUDIO_RECORDS = 50;
+
+export class PrivateAudioUnavailableError extends Error {
+  constructor(message = 'Private audio storage is unavailable in this browser.') {
+    super(message);
+    this.name = 'PrivateAudioUnavailableError';
+  }
+}
+
+type StoredRow = PrivateAudioRecord & {key: string};
+
+function rowKey(scope: PrivateAudioScope) {
+  return JSON.stringify([scope.profileId, scope.jobId, scope.sessionId]);
+}
+
+function requestValue<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error('Private audio request failed.'));
+  });
+}
+
+function transactionDone(transaction: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error('Private audio transaction failed.'));
+    transaction.onabort = () => reject(transaction.error ?? new PrivateAudioUnavailableError('Private audio transaction was aborted.'));
+  });
+}
+
+function openDatabase(factory: IndexedDbFactoryLike | undefined): Promise<IDBDatabase> {
+  if (!factory || typeof factory.open !== 'function') {
+    return Promise.reject(new PrivateAudioUnavailableError());
+  }
+  return new Promise((resolve, reject) => {
+    let request: IDBOpenDBRequest;
+    try { request = factory.open(PRIVATE_AUDIO_DB_NAME, 1); }
+    catch { reject(new PrivateAudioUnavailableError()); return; }
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(PRIVATE_AUDIO_STORE_NAME)) {
+        request.result.createObjectStore(PRIVATE_AUDIO_STORE_NAME, {keyPath: 'key'});
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(new PrivateAudioUnavailableError('Private audio storage could not be opened.'));
+    request.onblocked = () => reject(new PrivateAudioUnavailableError('Private audio storage is blocked by another open page.'));
+  });
+}
+
+function isStoredRow(value: unknown): value is StoredRow {
+  if (!value || typeof value !== 'object') return false;
+  const row = value as Partial<StoredRow>;
+  return typeof row.key === 'string' && typeof row.profileId === 'string' && typeof row.jobId === 'string'
+    && typeof row.sessionId === 'string' && row.blob instanceof Blob && typeof row.mimeType === 'string'
+    && Number.isSafeInteger(row.bytes) && typeof row.savedAt === 'string'
+    && (row.expiresAt === null || typeof row.expiresAt === 'string');
+}
+
+function metaOf(row: StoredRow): PrivateAudioMeta {
+  return {
+    profileId: row.profileId, jobId: row.jobId, sessionId: row.sessionId,
+    mimeType: row.mimeType, bytes: row.bytes, savedAt: row.savedAt, expiresAt: row.expiresAt,
+  };
+}
+
+async function withDatabase<T>(factory: IndexedDbFactoryLike | undefined, work: (db: IDBDatabase) => Promise<T>): Promise<T> {
+  const db = await openDatabase(factory);
+  try { return await work(db); }
+  finally { db.close(); }
+}
+
+/** IndexedDB-backed store. Each operation uses its own connection and transaction, and every write is bounded. */
+export function createPrivateAudioStore(
+  factoryProvider: () => IndexedDbFactoryLike | undefined = () => globalThis.indexedDB,
+): PrivateAudioStore {
+  return {
+    available() {
+      const factory = factoryProvider();
+      return Boolean(factory && typeof factory.open === 'function');
+    },
+
+    async put(record) {
+      if (!(record.blob instanceof Blob) || record.blob.size !== record.bytes) {
+        throw new Error('Private audio record size is inconsistent.');
+      }
+      if (record.bytes < 1 || record.bytes > MAX_PRIVATE_AUDIO_BYTES) {
+        throw new Error('Audio exceeds the local storage limit; export it now instead.');
+      }
+      await withDatabase(factoryProvider(), async db => {
+        const transaction = db.transaction(PRIVATE_AUDIO_STORE_NAME, 'readwrite');
+        const store = transaction.objectStore(PRIVATE_AUDIO_STORE_NAME);
+        const key = rowKey(record);
+        const existing = await requestValue(store.get(key));
+        if (existing === undefined) {
+          const count = await requestValue(store.count());
+          if (count >= MAX_PRIVATE_AUDIO_RECORDS) {
+            transaction.abort();
+            throw new Error('Private audio storage is full; delete saved audio to keep another clip.');
+          }
+        }
+        const row: StoredRow = {...record, key};
+        store.put(row);
+        await transactionDone(transaction);
+      });
+    },
+
+    async get(scope) {
+      return withDatabase(factoryProvider(), async db => {
+        const transaction = db.transaction(PRIVATE_AUDIO_STORE_NAME, 'readonly');
+        const value: unknown = await requestValue(transaction.objectStore(PRIVATE_AUDIO_STORE_NAME).get(rowKey(scope)));
+        await transactionDone(transaction);
+        if (!isStoredRow(value)) return null;
+        // A record is returned only when its stored identity exactly matches the requested scope.
+        if (value.profileId !== scope.profileId || value.jobId !== scope.jobId || value.sessionId !== scope.sessionId) return null;
+        const {key: _key, ...record} = value;
+        return record;
+      });
+    },
+
+    async remove(scope) {
+      await withDatabase(factoryProvider(), async db => {
+        const transaction = db.transaction(PRIVATE_AUDIO_STORE_NAME, 'readwrite');
+        transaction.objectStore(PRIVATE_AUDIO_STORE_NAME).delete(rowKey(scope));
+        await transactionDone(transaction);
+      });
+    },
+
+    async reconcile(profileId, jobId, keptSessionIds, now) {
+      return withDatabase(factoryProvider(), async db => {
+        const transaction = db.transaction(PRIVATE_AUDIO_STORE_NAME, 'readwrite');
+        const store = transaction.objectStore(PRIVATE_AUDIO_STORE_NAME);
+        const rows = await requestValue(store.getAll());
+        const survivors: PrivateAudioMeta[] = [];
+        for (const row of rows) {
+          // Rows that are malformed or belong to another profile/job are left untouched.
+          if (!isStoredRow(row) || row.profileId !== profileId || row.jobId !== jobId) continue;
+          const expired = row.expiresAt !== null && Date.parse(row.expiresAt) <= now;
+          if (expired || !keptSessionIds.has(row.sessionId)) store.delete(row.key);
+          else survivors.push(metaOf(row));
+        }
+        await transactionDone(transaction);
+        return survivors;
+      });
+    },
+  };
+}
+
+export const privateAudioStore: PrivateAudioStore = createPrivateAudioStore();
+
+export function retentionExpiry(savedAt: string, retentionDays: number | null): string | null {
+  return retentionDays === null ? null : new Date(Date.parse(savedAt) + retentionDays * 86_400_000).toISOString();
+}

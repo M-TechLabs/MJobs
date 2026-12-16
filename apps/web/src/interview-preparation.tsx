@@ -3,6 +3,9 @@ import {
   deleteMockInterviewSession, loadMockInterviewSessions, mockInterviewExportFilename,
   saveMockInterviewSession, type MockInterviewSession, type SessionStorage,
 } from './mock-interview-history';
+import {
+  MAX_PRIVATE_AUDIO_BYTES, privateAudioStore, retentionExpiry, type PrivateAudioMeta, type PrivateAudioStore,
+} from './private-audio-store';
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 
 export type InterviewPrepSource = string;
@@ -63,13 +66,19 @@ export type InterviewPreparationProps = {
   fetcher?: typeof fetch;
   /** Local-only storage override for deterministic tests; never sends session text to the server. */
   sessionStorage?: SessionStorage;
+  /** Durable private audio store override for deterministic tests; defaults to browser-local IndexedDB. */
+  privateAudio?: PrivateAudioStore;
 };
 
 type PackCollection = {schema_version: 1; profile_id: string; job_id: string; packs: InterviewPrepPack[]};
 type JsonFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 type RecordingRequest = {sessionId: string; profileId: string; jobId: string; generation: number};
 type OwnedAudioClip = RecordingRequest & {blob: Blob};
-type ActiveAudioRecording = {request: RecordingRequest; recorder: MediaRecorder; stream: MediaStream; chunks: Blob[]; interrupted: boolean};
+type ActiveAudioRecording = {
+  request: RecordingRequest; recorder: MediaRecorder; stream: MediaStream; chunks: Blob[]; interrupted: boolean;
+  /** Set only for sessions that explicitly opted in to durable local audio when recording started. */
+  durable: {retentionDays: number | null} | null;
+};
 
 function stopMediaTracks(stream: MediaStream) {
   for (const track of stream.getTracks()) {
@@ -220,6 +229,14 @@ function SourceRefs({refs}: {refs: readonly string[]}) {
   return <p><strong>Sources:</strong> {refs.length ? refs.join(' · ') : 'No source references supplied.'}</p>;
 }
 
+function sessionScopeKey(profileId: string, jobId: string) {
+  return `${profileId}\u0000${jobId}`;
+}
+
+function kilobytes(bytes: number) {
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
 function shortDate(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
@@ -229,7 +246,7 @@ export function InterviewPreparation(props: InterviewPreparationProps) {
   return <ScopedInterviewPreparation key={JSON.stringify([props.profileId, props.jobId])} {...props} />;
 }
 
-function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, availableStories = [], packs: initialPacks, fetcher = fetch, sessionStorage}: InterviewPreparationProps) {
+function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, availableStories = [], packs: initialPacks, fetcher = fetch, sessionStorage, privateAudio = privateAudioStore}: InterviewPreparationProps) {
   const [initial] = useState(() => {
     const history = initialPacks === undefined ? [] : initialPacks;
     try {
@@ -253,18 +270,21 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
   const [pendingRecording, setPendingRecording] = useState<RecordingRequest | null>(null);
   const [recordingBlob, setRecordingBlob] = useState<OwnedAudioClip | null>(null);
   const [recordingMessage, setRecordingMessage] = useState('');
+  const [audioOptIn, setAudioOptIn] = useState(false);
+  const [savedAudio, setSavedAudio] = useState<Record<string, PrivateAudioMeta>>({});
+  const [savingAudioSessionId, setSavingAudioSessionId] = useState<string | null>(null);
   const scope = useRef<AbortController | null>(null);
   const action = useRef<AbortController | null>(null);
   const recording = useRef<ActiveAudioRecording | null>(null);
   const recordingRequest = useRef<RecordingRequest | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
   const transitionGeneration = useRef(0);
-  const scopeIdentity = useRef(`${profileId}\u0000${jobId}`);
+  const scopeIdentity = useRef(sessionScopeKey(profileId, jobId));
   const recordingMessageOwner = useRef<RecordingRequest | null>(null);
   const exportObjectUrl = useRef<string | null>(null);
   const mounted = useRef(false);
 
-  const currentScopeKey = `${profileId}\u0000${jobId}`;
+  const currentScopeKey = sessionScopeKey(profileId, jobId);
   if (scopeIdentity.current !== currentScopeKey) {
     scopeIdentity.current = currentScopeKey;
     transitionGeneration.current += 1;
@@ -366,16 +386,25 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
   }, [profileId, jobId, fetcher]);
 
   useEffect(() => {
+    let cancelled = false;
     advanceSessionIdentity(null);
+    setSavedAudio({});
     try {
       const saved = loadMockInterviewSessions(profileId, jobId, sessionStorage);
       setSessions(saved);
       setActiveSessionId(saved.find(session => !session.stoppedAt)?.id ?? null);
       activeSessionIdRef.current = saved.find(session => !session.stoppedAt)?.id ?? null;
+      // Expired or deleted text sessions also drop their durable audio; a failed store leaves text untouched.
+      void privateAudio.reconcile(profileId, jobId, new Set(saved.map(session => session.id)), Date.now())
+        .then(metas => {
+          if (!cancelled) setSavedAudio(Object.fromEntries(metas.map(meta => [meta.sessionId, meta])));
+        })
+        .catch(() => { if (!cancelled) setSavedAudio({}); });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Private interview history is unavailable.');
     }
-  }, [profileId, jobId, sessionStorage]);
+    return () => { cancelled = true; };
+  }, [profileId, jobId, sessionStorage, privateAudio]);
 
   useEffect(() => {
     if (!activeSessionId) return;
@@ -390,10 +419,16 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
 
   function startMockSession() {
     if (!activePack || !selectedQuestionIds.length) return;
+    // Fail closed before creating a session that promises durable audio this browser cannot store.
+    if (audioOptIn && !privateAudio.available()) {
+      setError('Durable local audio storage is unavailable in this browser, so this session cannot keep audio. Turn off audio keeping to start a text-only session.');
+      return;
+    }
     const session: MockInterviewSession = {
       id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       profileId, jobId, packId: activePack.pack_id, packVersion: activePack.pack_version,
       startedAt: new Date().toISOString(), stoppedAt: null, retentionDays,
+      audioPersistence: audioOptIn ? 'local' : 'volatile',
       questions: activePack.questions.filter(question => selectedQuestionIds.includes(question.id))
         .map(question => ({id: question.id, prompt: question.prompt})),
       responses: [],
@@ -405,6 +440,82 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
       setSessionClock(Date.now());
       setError('');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not save the private session.'); }
+  }
+
+  /** Writes one confirmed clip to durable local storage. Only a matching readback is reported as saved. */
+  async function persistAudio(request: RecordingRequest, blob: Blob, mimeType: string, retentionDays: number | null) {
+    const savedAt = new Date().toISOString();
+    const meta: PrivateAudioMeta = {
+      profileId: request.profileId, jobId: request.jobId, sessionId: request.sessionId,
+      mimeType, bytes: blob.size, savedAt, expiresAt: retentionExpiry(savedAt, retentionDays),
+    };
+    const failNotice = (reason: string) => {
+      if (matchesScopeOf(request) && recordingMessageOwner.current?.sessionId === request.sessionId) {
+        setRecordingNotice(`Audio could not be saved in this browser (${reason}). The clip stays available to export in this tab; text responses remain saved.`, request);
+      }
+    };
+    if (blob.size > MAX_PRIVATE_AUDIO_BYTES) { failNotice('it is larger than the local storage limit'); return; }
+    setSavingAudioSessionId(request.sessionId);
+    try {
+      await privateAudio.put({...meta, blob});
+    } catch (failure) {
+      if (matchesScopeOf(request)) setSavingAudioSessionId(null);
+      failNotice(failure instanceof Error ? failure.message : 'local storage write failed');
+      return;
+    }
+    // The profile/job changed while the write was pending: remove the copy so no clip outlives its scope.
+    if (!matchesScopeOf(request)) {
+      void privateAudio.remove(request).catch(() => undefined);
+      return;
+    }
+    setSavingAudioSessionId(null);
+    let confirmed: PrivateAudioMeta | null = null;
+    try {
+      const readback = await privateAudio.get(request);
+      if (readback && readback.bytes === meta.bytes && readback.savedAt === meta.savedAt && readback.sessionId === request.sessionId) {
+        confirmed = meta;
+      }
+    } catch { confirmed = null; }
+    if (!matchesScopeOf(request)) {
+      void privateAudio.remove(request).catch(() => undefined);
+      return;
+    }
+    if (!confirmed) { failNotice('the saved copy could not be confirmed'); return; }
+    setSavedAudio(current => ({...current, [request.sessionId]: confirmed}));
+    if (recordingMessageOwner.current?.sessionId === request.sessionId) {
+      setRecordingNotice(`Audio saved in this browser only, ${meta.expiresAt ? `until ${shortDate(meta.expiresAt)}` : 'until you delete it'}. It has not been uploaded.`, request);
+    }
+  }
+
+  // Stale-write guard for asynchronous storage work: true only while the same profile/job scope is mounted.
+  function matchesScopeOf(owner: {profileId: string; jobId: string}) {
+    return mounted.current && scopeIdentity.current === sessionScopeKey(owner.profileId, owner.jobId);
+  }
+
+  async function exportSavedAudio(session: MockInterviewSession) {
+    const generation = transitionGeneration.current;
+    const owner = {profileId, jobId, sessionId: session.id};
+    let record: Awaited<ReturnType<PrivateAudioStore['get']>> = null;
+    try { record = await privateAudio.get(owner); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : 'Saved audio could not be read.'); return; }
+    if (!record || transitionGeneration.current !== generation || !matchesScopeOf(owner)) return;
+    revokeExportObjectUrl();
+    const blobUrl = URL.createObjectURL(record.blob);
+    exportObjectUrl.current = blobUrl;
+    const link = document.createElement('a');
+    link.href = blobUrl; link.download = `mock-interview-audio-${session.startedAt.slice(0, 10)}.${record.mimeType.includes('ogg') ? 'ogg' : 'webm'}`;
+    link.click();
+    window.setTimeout(() => { if (exportObjectUrl.current === blobUrl) revokeExportObjectUrl(); }, 0);
+  }
+
+  async function deleteSavedAudio(session: MockInterviewSession) {
+    const owner = {profileId, jobId, sessionId: session.id};
+    try {
+      await privateAudio.remove(owner);
+      if (!matchesScopeOf(owner)) return;
+      setSavedAudio(current => { const next = {...current}; delete next[session.id]; return next; });
+      setError('');
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Saved audio could not be deleted.'); }
   }
 
   function updateResponse(session: MockInterviewSession, questionId: string, text: string) {
@@ -446,6 +557,14 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     clearRecordingNotice();
     const request = currentRecordingIdentity(requestedSessionId);
     if (!request) return;
+    const requestedSession = sessions.find(session => session.id === requestedSessionId);
+    const durable = requestedSession?.audioPersistence === 'local'
+      ? {retentionDays: requestedSession.retentionDays} : null;
+    // Check durable storage before any permission request, so a fail-closed session never opens the microphone.
+    if (durable && !privateAudio.available()) {
+      setRecordingNotice('Durable local audio storage is unavailable, so no microphone access was requested. Your text responses remain saved.', request);
+      return;
+    }
     const mediaDevices = navigator.mediaDevices;
     if (!mediaDevices?.getUserMedia || typeof globalThis.MediaRecorder !== 'function') {
       if (matchesCurrentIdentity(request)) {
@@ -466,7 +585,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
         return;
       }
       const recorder = new MediaRecorder(grantedStream);
-      const entry: ActiveAudioRecording = {request, recorder, stream: grantedStream, chunks: [], interrupted: false};
+      const entry: ActiveAudioRecording = {request, recorder, stream: grantedStream, chunks: [], interrupted: false, durable};
       recording.current = entry;
       recorder.ondataavailable = event => {
         if (matchesCurrentIdentity(request) && recording.current === entry && event.data.size) entry.chunks.push(event.data);
@@ -485,8 +604,12 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
         const blob = entry.chunks.length ? new Blob(entry.chunks, {type: recorder.mimeType || 'audio/webm'}) : null;
         setRecordingBlob(blob ? {...request, blob} : null);
         if (entry.interrupted) setRecordingNotice(blob
-          ? 'Audio stopped unexpectedly. Export the partial recording if you want it; text responses remain saved.'
+          ? `Audio stopped unexpectedly. Export the partial recording if you want it; text responses remain saved.${entry.durable ? ' Interrupted audio is not kept in this browser.' : ''}`
           : 'Audio stopped before any data was captured. Text responses remain saved.', request);
+        else if (entry.durable && blob) {
+          setRecordingNotice('Saving audio in this browser only…', request);
+          void persistAudio(request, blob, blob.type || recorder.mimeType || 'audio/webm', entry.durable.retentionDays);
+        }
         else setRecordingNotice(blob
           ? 'Audio is ready for local export. It has not been uploaded or saved in interview history.'
           : 'No audio data was captured. Text responses remain saved.', request);
@@ -544,7 +667,11 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
           || activeSessionIdRef.current === session.id) advanceSessionIdentity(null);
       if (activeSessionId === session.id) setActiveSessionId(null);
       setError('');
-    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not delete the private session.'); }
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not delete the private session.'); return; }
+    // Deleting the session also deletes its durable audio. Any in-flight write for it is removed by the stale-write guard.
+    const owner = {profileId, jobId, sessionId: session.id};
+    setSavedAudio(current => { const next = {...current}; delete next[session.id]; return next; });
+    void privateAudio.remove(owner).catch(() => setError('The session was deleted, but its saved audio could not be removed. Try again.'));
   }
 
   async function openVersion(expected: InterviewPrepPack) {
@@ -689,7 +816,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
       </section>
       <section aria-label="Private mock interview sessions">
         <h4>Private practice session</h4>
-        <p>Text answers are stored only in this browser for this profile and job. They are not encrypted and anyone with access to this browser profile can read them. Audio is never requested unless you explicitly start it; captured audio stays in memory until you export it and is not uploaded or added to interview history.</p>
+        <p>Text answers are stored only in this browser for this profile and job. They are not encrypted and anyone with access to this browser profile can read them. Audio is never requested unless you explicitly start it. By default captured audio stays in memory until you export it. Only a session you explicitly opt in to keeps audio in this browser, under that session's retention setting; audio is never uploaded or added to interview history.</p>
         {!activeSessionId && <>
           <fieldset>
             <legend>Select questions</legend>
@@ -699,12 +826,16 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
               {question.prompt}
             </label>)}
           </fieldset>
+          <label>
+            <input type="checkbox" checked={audioOptIn} onChange={event => setAudioOptIn(event.target.checked)} />
+            {' '}Keep audio recordings in this browser for this session (off by default; not uploaded)
+          </label>
           <label>Keep sessions
             <select value={retentionDays ?? 'forever'} onChange={event => setRetentionDays(event.target.value === 'forever' ? null : Number(event.target.value))}>
               <option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option><option value="forever">Until I delete them</option>
             </select>
           </label>
-          <button type="button" disabled={!selectedQuestionIds.length} onClick={startMockSession}>Start text-only practice session</button>
+          <button type="button" disabled={!selectedQuestionIds.length} onClick={startMockSession}>{audioOptIn ? 'Start practice session with local audio' : 'Start text-only practice session'}</button>
         </>}
         {sessions.map(session => <article key={session.id} aria-label={`Practice session ${session.startedAt}`}>
           <h5>{shortDate(session.startedAt)} · prep version {session.packVersion}</h5>
@@ -729,6 +860,14 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
             && recordingMessageOwner.current.sessionId === session.id && <p role="status">{recordingMessage}</p>}
           {recordingBlob && recordingBlob.sessionId === session.id && matchesCurrentIdentity(recordingBlob)
             && <button type="button" onClick={() => exportAudioRecording(session)}>Export audio recording</button>}
+          {session.audioPersistence === 'local' && savedAudio[session.id] && <>
+            <p role="status">Saved audio in this browser · {kilobytes(savedAudio[session.id].bytes)} · saved {shortDate(savedAudio[session.id].savedAt)} · {savedAudio[session.id].expiresAt ? `kept until ${shortDate(savedAudio[session.id].expiresAt ?? '')}` : 'kept until you delete it'}</p>
+            <button type="button" onClick={() => void exportSavedAudio(session)}>Export saved audio</button>
+            <button type="button" onClick={() => void deleteSavedAudio(session)}>Delete saved audio</button>
+          </>}
+          {session.audioPersistence === 'local' && !savedAudio[session.id] && savingAudioSessionId !== session.id
+            && !(recordingBlob && recordingBlob.sessionId === session.id)
+            && <p role="status">No audio is saved in this browser for this session.</p>}
           <button type="button" onClick={() => exportMockSession(session)}>Export private session</button>
           <button type="button" onClick={() => removeMockSession(session)}>Delete session</button>
         </article>)}
