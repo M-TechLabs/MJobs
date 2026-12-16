@@ -4,8 +4,9 @@ import {
   retentionExpiry, type PrivateAudioRecord,
 } from './private-audio-store';
 
-// Offline IndexedDB double: requests complete on a later task, and a transaction completes once its requests settle.
-function fakeIndexedDb() {
+// Offline IndexedDB double: requests settle on a later task, writes roll back on abort, and faults are injectable.
+type FakeFaults = {mutatePut?: (row: Record<string, unknown>) => Record<string, unknown>; failGet?: boolean};
+function fakeIndexedDb(faults: FakeFaults = {}) {
   const stores = new Map<string, Map<string, Record<string, unknown>>>();
   const factory = {
     open() {
@@ -17,28 +18,42 @@ function fakeIndexedDb() {
           close: () => undefined,
           transaction(name: string) {
             const data = stores.get(name)!;
+            const journal: Array<() => void> = [];
             let pending = 0;
             const transaction: Record<string, unknown> = {error: null};
-            const settle = (run: () => unknown) => {
+            const settle = (run: () => unknown, fail = false) => {
               pending += 1;
               const req: Record<string, unknown> = {};
               const value = run();
               setTimeout(() => {
-                req.result = value;
-                (req.onsuccess as (() => void) | undefined)?.();
+                if (fail) (req.onerror as (() => void) | undefined)?.();
+                else { req.result = value; (req.onsuccess as (() => void) | undefined)?.(); }
                 pending -= 1;
                 if (pending === 0) setTimeout(() => (transaction.oncomplete as (() => void) | undefined)?.());
               });
               return req;
             };
+            const remember = (key: string) => {
+              const had = data.has(key); const previous = data.get(key);
+              journal.push(() => { if (had) data.set(key, previous!); else data.delete(key); });
+            };
             transaction.objectStore = () => ({
-              get: (key: string) => settle(() => data.get(key)),
+              get: (key: string) => settle(() => data.get(key), Boolean(faults.failGet)),
               getAll: () => settle(() => [...data.values()]),
               count: () => settle(() => data.size),
-              put: (row: Record<string, unknown>) => settle(() => { data.set(row.key as string, row); return row.key; }),
-              delete: (key: string) => settle(() => { data.delete(key); return undefined; }),
+              put: (row: Record<string, unknown>) => settle(() => {
+                const key = row.key as string;
+                remember(key);
+                data.set(key, faults.mutatePut ? faults.mutatePut({...row}) : row);
+                return key;
+              }),
+              delete: (key: string) => settle(() => { remember(key); data.delete(key); return undefined; }),
             });
-            transaction.abort = () => setTimeout(() => (transaction.onabort as (() => void) | undefined)?.());
+            transaction.abort = () => {
+              // Rollback is synchronous, matching IndexedDB: an aborted transaction leaves no partial writes.
+              while (journal.length) journal.pop()!();
+              setTimeout(() => (transaction.onabort as (() => void) | undefined)?.());
+            };
             return transaction;
           },
         };
@@ -126,5 +141,28 @@ describe('private audio store', () => {
     expect(await store.get({profileId: 'profile', jobId: 'job', sessionId: 'orphan'})).toBeNull();
     // Another profile's clip is never touched by this reconciliation.
     expect(await store.get({profileId: 'other', jobId: 'job', sessionId: 'elsewhere'})).not.toBeNull();
+  });
+
+  it('aborts a write whose readback mismatches, leaving the prior clip intact and nothing new committed', async () => {
+    let corrupt = false;
+    const {factory, stores} = fakeIndexedDb({mutatePut: row => corrupt ? {...row, bytes: Number(row.bytes) + 1} : row});
+    const store = createPrivateAudioStore(() => factory as unknown as IDBFactory);
+    await store.put(clip({sessionId: 'same', savedAt: '2026-12-14T12:00:00.000Z'}));
+    corrupt = true;
+    await expect(store.put(clip({sessionId: 'same', savedAt: '2026-12-14T13:00:00.000Z'}))).rejects.toThrow('nothing was saved');
+    const survivor = await store.get({profileId: 'profile', jobId: 'job', sessionId: 'same'});
+    expect(survivor?.savedAt).toBe('2026-12-14T12:00:00.000Z');
+    await expect(store.put(clip({sessionId: 'fresh'}))).rejects.toThrow('nothing was saved');
+    expect(stores.get('clips')?.size).toBe(1);
+  });
+
+  it('aborts a write whose readback errors, so a failed save is absent after reopen', async () => {
+    const {factory, stores} = fakeIndexedDb({failGet: true});
+    const store = createPrivateAudioStore(() => factory as unknown as IDBFactory);
+    await expect(store.put(clip({sessionId: 'unverified'}))).rejects.toBeTruthy();
+    expect(stores.get('clips')?.size ?? 0).toBe(0);
+    // A reopened store with working reads sees no clip for the failed session.
+    const reopened = createPrivateAudioStore(() => fakeIndexedDb().factory as unknown as IDBFactory);
+    expect(await reopened.get({profileId: 'profile', jobId: 'job', sessionId: 'unverified'})).toBeNull();
   });
 });

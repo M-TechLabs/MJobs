@@ -78,6 +78,12 @@ function isStoredRow(value: unknown): value is StoredRow {
     && (row.expiresAt === null || typeof row.expiresAt === 'string');
 }
 
+function sameRecord(row: StoredRow, record: PrivateAudioRecord) {
+  return row.profileId === record.profileId && row.jobId === record.jobId && row.sessionId === record.sessionId
+    && row.mimeType === record.mimeType && row.bytes === record.bytes && row.savedAt === record.savedAt
+    && row.expiresAt === record.expiresAt && row.blob.size === record.blob.size && row.blob.type === record.blob.type;
+}
+
 function metaOf(row: StoredRow): PrivateAudioMeta {
   return {
     profileId: row.profileId, jobId: row.jobId, sessionId: row.sessionId,
@@ -122,6 +128,12 @@ export function createPrivateAudioStore(
         }
         const row: StoredRow = {...record, key};
         store.put(row);
+        // Verify the committed-to-be row inside the same transaction. A mismatch aborts, so the prior clip survives and nothing new commits.
+        const readback: unknown = await requestValue(store.get(key));
+        if (!isStoredRow(readback) || !sameRecord(readback, record)) {
+          transaction.abort();
+          throw new Error('Private audio readback did not match the written clip; nothing was saved.');
+        }
         await transactionDone(transaction);
       });
     },

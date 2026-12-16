@@ -469,19 +469,25 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
       return;
     }
     setSavingAudioSessionId(null);
-    let confirmed: PrivateAudioMeta | null = null;
+    let confirmed = false;
     try {
       const readback = await privateAudio.get(request);
-      if (readback && readback.bytes === meta.bytes && readback.savedAt === meta.savedAt && readback.sessionId === request.sessionId) {
-        confirmed = meta;
-      }
-    } catch { confirmed = null; }
+      confirmed = Boolean(readback && readback.bytes === meta.bytes && readback.savedAt === meta.savedAt
+        && readback.sessionId === request.sessionId && readback.blob.size === blob.size);
+    } catch { confirmed = false; }
     if (!matchesScopeOf(request)) {
       void privateAudio.remove(request).catch(() => undefined);
       return;
     }
-    if (!confirmed) { failNotice('the saved copy could not be confirmed'); return; }
-    setSavedAudio(current => ({...current, [request.sessionId]: confirmed}));
+    if (!confirmed) {
+      // The write committed but cannot be verified: remove it so the failed save is absent after reopen.
+      setSavedAudio(current => { const next = {...current}; delete next[request.sessionId]; return next; });
+      try { await privateAudio.remove(request); }
+      catch { failNotice('the unverified copy could not be removed; delete saved audio if it appears after reopening'); return; }
+      failNotice('the saved copy could not be confirmed, so it was removed');
+      return;
+    }
+    setSavedAudio(current => ({...current, [request.sessionId]: meta}));
     if (recordingMessageOwner.current?.sessionId === request.sessionId) {
       setRecordingNotice(`Audio saved in this browser only, ${meta.expiresAt ? `until ${shortDate(meta.expiresAt)}` : 'until you delete it'}. It has not been uploaded.`, request);
     }
@@ -594,7 +600,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
         if (!matchesCurrentIdentity(request) || recording.current !== entry) return;
         entry.interrupted = true;
         if (recorder.state === 'recording') recorder.stop();
-        setRecordingNotice('Audio recording stopped unexpectedly. Text responses remain saved.', request);
+        setRecordingNotice(`Audio recording stopped unexpectedly. Text responses remain saved.${entry.durable ? ' Interrupted audio is not kept in this browser.' : ''}`, request);
       };
       recorder.onstop = () => {
         stopMediaTracks(grantedStream);

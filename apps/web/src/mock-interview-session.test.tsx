@@ -482,9 +482,11 @@ describe('mock interview session UI', () => {
 type AudioScope = {profileId: string; jobId: string; sessionId: string};
 function memoryAudioStore(options: {available?: boolean; putGate?: Promise<void>; putError?: Error} = {}) {
   const rows = new Map<string, PrivateAudioRecord>();
+  const control: {readback?: 'mismatch' | 'error'} = {};
   const keyOf = (scope: AudioScope) => JSON.stringify([scope.profileId, scope.jobId, scope.sessionId]);
   return {
     rows,
+    control,
     available: vi.fn(() => options.available ?? true),
     // Like IndexedDB, a write is applied when issued; the gate only delays its reported completion.
     put: vi.fn(async (record: PrivateAudioRecord) => {
@@ -492,7 +494,12 @@ function memoryAudioStore(options: {available?: boolean; putGate?: Promise<void>
       rows.set(keyOf(record), record);
       await options.putGate;
     }),
-    get: vi.fn(async (scope: AudioScope) => rows.get(keyOf(scope)) ?? null),
+    get: vi.fn(async (scope: AudioScope) => {
+      const row = rows.get(keyOf(scope)) ?? null;
+      if (control.readback === 'error') throw new Error('readback unavailable');
+      if (control.readback === 'mismatch' && row) return {...row, bytes: row.bytes + 1};
+      return row;
+    }),
     remove: vi.fn(async (scope: AudioScope) => { rows.delete(keyOf(scope)); }),
     reconcile: vi.fn(async (profileId: string, jobId: string, kept: ReadonlySet<string>, now: number) =>
       [...rows.values()].filter(row => row.profileId === profileId && row.jobId === jobId && kept.has(row.sessionId)
@@ -693,6 +700,78 @@ describe('durable private audio (synthetic media only)', () => {
       await act(async () => gate.resolve());
       await waitFor(() => expect(store.remove).toHaveBeenCalledWith(expect.objectContaining({profileId: 'profile', jobId: 'job'})));
       expect(store.rows.size).toBe(0);
+      expect(statusText(container).some(text => text.includes('Saved audio in this browser'))).toBe(false);
+    } finally {
+      await act(async () => root.unmount()); container.remove(); mic.restore();
+    }
+  });
+});
+
+describe('durable audio readback failures and interruption (synthetic media only)', () => {
+  const key = 'mjobs.mock-interview.v1:profile:job';
+
+  async function recordOnce(container: HTMLElement) {
+    await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+    await waitFor(() => expect(statusText(container).some(text => text.includes('Microphone recording is active'))).toBe(true));
+    await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Stop audio recording'})));
+  }
+
+  it.each(['mismatch', 'error'] as const)('removes a committed clip whose readback is %s, shows no saved clip, and recovers on a later save', async mode => {
+    const mic = stubMicrophone(true);
+    const store = memoryAudioStore();
+    const container = document.createElement('div'); document.body.append(container);
+    let root = createRoot(container);
+    const render = () => act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} privateAudio={store} fetcher={fetcher}/>));
+    try {
+      await render();
+      await startDurableSession(container);
+      store.control.readback = mode;
+      await recordOnce(container);
+      await waitFor(() => expect(statusText(container).some(text => text.includes('could not be saved in this browser'))).toBe(true));
+      // Causal: the committed row written by put was removed after the failed verification.
+      expect(store.put).toHaveBeenCalledTimes(1);
+      expect(store.remove).toHaveBeenCalledWith(expect.objectContaining({profileId: 'profile', jobId: 'job'}));
+      expect(store.rows.size).toBe(0);
+      expect(statusText(container).some(text => text.includes('Saved audio in this browser'))).toBe(false);
+
+      // After reopen, the failed save is absent: no saved-clip status and no export control.
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      await render();
+      await waitFor(() => expect(statusText(container).some(text => text.includes('No audio is saved in this browser for this session.'))).toBe(true));
+      expect(queryByRole(container, 'button', {name: 'Export saved audio'})).toBeNull();
+
+      // A later successful save for the same session replaces the state and is verified on reopen.
+      store.control.readback = undefined;
+      await recordOnce(container);
+      await waitFor(() => expect(statusText(container).some(text => text.includes('Audio saved in this browser only'))).toBe(true));
+      expect(store.rows.size).toBe(1);
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      await render();
+      await waitFor(() => expect(statusText(container).some(text => text.includes('Saved audio in this browser'))).toBe(true));
+    } finally {
+      await act(async () => root.unmount()); container.remove(); mic.restore();
+    }
+  });
+
+  it('cleans up an interrupted durable clip: no write, no stored record, and text preserved', async () => {
+    const mic = stubMicrophone(true);
+    const store = memoryAudioStore();
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} privateAudio={store} fetcher={fetcher}/>));
+      await startDurableSession(container);
+      await act(async () => fireEvent.change(getByRole(container, 'textbox', {name: /Describe a challenge\./}), {target: {value: 'Text before interruption.'}}));
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+      await waitFor(() => expect(statusText(container).some(text => text.includes('Microphone recording is active'))).toBe(true));
+      const instance = mic.recorders[0];
+      await act(async () => instance.onerror?.(new Event('error')));
+      await waitFor(() => expect(statusText(container).some(text => text.includes('Interrupted audio is not kept in this browser'))).toBe(true));
+      expect(store.put).not.toHaveBeenCalled();
+      expect(store.rows.size).toBe(0);
+      expect(localStorage.getItem(key)).toContain('Text before interruption.');
       expect(statusText(container).some(text => text.includes('Saved audio in this browser'))).toBe(false);
     } finally {
       await act(async () => root.unmount()); container.remove(); mic.restore();
