@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import tempfile
 import unittest
+from copy import deepcopy
 from unittest.mock import patch
 
 from sqlalchemy import select, update
@@ -181,14 +182,23 @@ class CampaignDiscoveryLineageTests(unittest.TestCase):
             queued_params["campaign_snapshot"]["criteria"]["campaign_configuration"]
             ["automation_policy"]["allow_scheduled_discovery"]
         )
-        unrelated_profile_before = self.store.profile("fixture")
-
+        selected_profile_before = self.store.profile("fixture")
+        unrelated_profile = deepcopy(PROFILE)
+        unrelated_profile.update({"id": "fixture-unrelated", "name": "Jordan Fixture"})
+        unrelated_profile["email"] = "jordan@example.test"
+        self.store.save_profile(unrelated_profile)
+        unrelated_profile_before = self.store.profile("fixture-unrelated")
         # Persist only this saved campaign's switch. Global automation switches
         # from spec section 152 are separate and are not part of this proof.
         self.save_search(allow_scheduled_discovery=False)
-        self.assertEqual(self.store.profile("fixture"), unrelated_profile_before)
+        disabled_campaign_before = get_search_profile(self.store, "campaign-search")
+        self.assertEqual(self.store.profile("fixture"), selected_profile_before)
         self.store.engine.dispose()
         self.store = Store(self.store.url)
+        self.assertEqual(self.operation_params(operation_id), queued_params)
+        self.assertEqual(get_search_profile(self.store, "campaign-search")["criteria"]["campaign_configuration"]["automation_policy"]["allow_scheduled_discovery"], False)
+        self.assertEqual(self.store.profile("fixture-unrelated"), unrelated_profile_before)
+        self.assertEqual(self.store.profile("fixture"), selected_profile_before)
 
         environment = {
             "MJOBS_DATABASE_URL": self.store.url,
@@ -219,6 +229,9 @@ class CampaignDiscoveryLineageTests(unittest.TestCase):
                 m.operations.c.params["search_profile_id"].as_string() == "campaign-search",
             )).all()
         self.assertEqual(len(operation_count), 1)
+        self.assertEqual(get_search_profile(self.store, "campaign-search"), disabled_campaign_before)
+        self.assertEqual(self.store.profile("fixture-unrelated"), unrelated_profile_before)
+        self.assertEqual(self.store.profile("fixture"), selected_profile_before)
 
         follow_up = schedule_due_search_profiles(self.store, self.at + timedelta(seconds=600))
         self.assertEqual(follow_up["scheduled"], [])
@@ -233,7 +246,7 @@ class CampaignDiscoveryLineageTests(unittest.TestCase):
                 m.operations.c.params["search_profile_id"].as_string() == "campaign-search",
             )).all()
         self.assertEqual(operation_count_after, operation_count)
-        self.assertEqual(self.store.profile("fixture"), unrelated_profile_before)
+        self.assertEqual(self.store.profile("fixture-unrelated"), unrelated_profile_before)
 
     def test_edit_after_enqueue_blocks_before_browser_progress_or_collection(self):
         scheduled = schedule_due_search_profiles(self.store, self.at)
