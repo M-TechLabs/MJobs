@@ -206,7 +206,7 @@ class CompanyDiscoverySitemapSafetyTests(unittest.TestCase):
         }
         client = SitemapFixtureTransport(pages)
 
-        with self.assertRaisesRegex(ValueError, "COMPANY_CAREERS_LINK_UNPROVEN"):
+        with self.assertRaisesRegex(ValueError, r"^COMPANY_ATS_REVIEW_REQUIRED$"):
             self._discover(client)
 
         urls = [url for _, url in client.requests]
@@ -227,7 +227,7 @@ class CompanyDiscoverySitemapSafetyTests(unittest.TestCase):
         }
         client = SitemapFixtureTransport(pages)
 
-        with self.assertRaisesRegex(ValueError, "COMPANY_CAREERS_LINK_UNPROVEN"):
+        with self.assertRaisesRegex(ValueError, r"^COMPANY_ATS_REVIEW_REQUIRED$"):
             self._discover(client)
 
         urls = [url for _, url in client.requests]
