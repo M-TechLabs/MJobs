@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import threading
 import unittest
 import uuid
+from urllib.parse import urlsplit
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -291,6 +292,43 @@ def _thread_error_diagnostic_message(error, resources):
         f"{resources['memory_events_oom_kill_final']}:{resources['shm_free_mib_min']}"
     )
 
+def _release_outer_browser(test):
+    # Close the harness-owned outer Chromium before a real apply_mock worker starts, so the
+    # worker's own sanctioned launch is the only browser alive during the bounded wait.
+    test.page.context.browser.close()
+
+
+def _reopen_outer_ui(test):
+    # Reopen the real MJobs UI on the same loopback origin using a test-owned Playwright
+    # instance. External-request guard, request tracking and persisted fixture state match the harness.
+    playwright = test.enterContext(sync_playwright())
+    browser = playwright.chromium.launch(headless=True)
+    test.addCleanup(browser.close)
+    context = browser.new_context()
+    test.addCleanup(context.close)
+    external = test.external
+    origin = test.origin
+    def local_only(route):
+        if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
+            external.append(route.request.url)
+            route.abort()
+        else:
+            route.continue_()
+    context.route("**/*", local_only)
+    page = context.new_page()
+    page.set_default_timeout(12000)
+    posts = test.posts
+    def track(request):
+        if request.method == "POST" and urlsplit(request.url).path.endswith("/mock-run"):
+            posts.append(request.post_data_json)
+    page.on("request", track)
+    page.goto(origin, wait_until="domcontentloaded")
+    page.evaluate("localStorage.setItem('mjobs-profile','fixture')")
+    test.context = context
+    test.page = page
+    test.open_application()
+
+
 class ConditionalControlIdentityTests(unittest.TestCase):
     def test_replaced_control_cannot_inherit_inspected_identity(self):
         from services.applications.mock_adapter import _visible_form_controls
@@ -544,10 +582,12 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                 except BaseException as error:
                     errors.append(error)
 
+            _release_outer_browser(self)
             worker = threading.Thread(target=run, daemon=True)
             worker.start()
             resources = _sample_worker_resources(worker, timeout_seconds=90)
             self.assertFalse(worker.is_alive(), "Synthetic known-row inspection exceeded its bounded wait")
+            _reopen_outer_ui(self)
             if errors:
                 self.fail(_thread_error_diagnostic_message(errors[0], resources))
             self.assertEqual(len(results), 1)
