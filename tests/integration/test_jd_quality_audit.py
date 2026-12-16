@@ -280,6 +280,33 @@ class JDQualityAuditIntegrationTests(unittest.TestCase):
         self.assertEqual(receipt_after, prior_receipt)
         self.assertEqual(resume_after['generation_context']['jd_quality_audit'], prior_audit)
 
+        # Close the live engine, then reopen from the same database URL so the
+        # rejected regeneration is proven against persisted state only.
+        self.store.engine.dispose()
+        reopened = type(self.store)(self.store.url)
+        try:
+            reopened_app = reopened.application(application_id)
+            self.assertEqual(reopened_app['document_version'], app_before['document_version'])
+            self.assertEqual(reopened_app['state'], app_before['state'])
+            reopened_resume = next(row for row in application_documents(
+                reopened, application_id, self.root) if row['kind'] == 'resume')
+            self.assertEqual(reopened_resume['id'], prior_resume['id'])
+            self.assertEqual(reopened_resume['version'], prior_resume['version'])
+            self.assertEqual(reopened_resume['sha256'], prior_hashes)
+            self.assertEqual(
+                reopened_resume['generation_context']['jd_quality_audit'], prior_audit)
+            for format, relative in reopened_resume['files'].items():
+                artifact = (self.root / application_id / relative).read_bytes()
+                self.assertEqual(artifact, prior_artifacts[format])
+                self.assertEqual(hashlib.sha256(artifact).hexdigest(), prior_hashes[format])
+            with reopened.engine.connect() as connection:
+                reopened_receipt = connection.execute(select(m.audit).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == 'DOCUMENTS_VALIDATED')).mappings().one()['payload']
+            self.assertEqual(reopened_receipt, prior_receipt)
+        finally:
+            reopened.engine.dispose()
+
     def test_explicit_selection_and_reviewed_rewrite_disable_regeneration(self):
         profile = dict(PROFILE, facts=[
             dict(PROFILE['facts'][0]),
