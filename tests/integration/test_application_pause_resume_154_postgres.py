@@ -421,7 +421,7 @@ class ApplicationPauseResume154PostgresTests(unittest.TestCase):
         )
         persisted_controls = self.client_b.get(path + "/controls")
         self.assertEqual(persisted_controls.status_code, 200, persisted_controls.text)
-        self.assertTrue(persisted_controls.json()["controls"]["paused"])
+        self.assertTrue(persisted_controls.json()["paused"])
 
         with self.store_b.engine.connect() as connection:
             operations = connection.execute(select(m.operations.c.id).where(
