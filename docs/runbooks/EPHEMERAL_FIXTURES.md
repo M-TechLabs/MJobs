@@ -41,6 +41,44 @@ For explicitly limited parallel tests, --max-fixtures 2 (maximum 3).
 The runner refuses to start new work above this budget, including legacy
 running fixture projects.
 
+## PostgreSQL-only profile (database integration, 1 container)
+
+For database-only integration checks that need a disposable PostgreSQL, use
+the PostgreSQL profile instead of the 11-service stack:
+
+    python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 60 -- <command>
+
+It starts **one** labelled `postgres` container from the image pinned in
+`compose.yml` (`postgres:17`), which must already be present locally (the
+guard never pulls). It has no Compose project, volumes or networks:
+
+- Loopback-only published port on a random host port (`127.0.0.1::5432`).
+- Database `mjobs_test`, user `mjobs`, and a one-run random password that
+  reaches Docker only through the client environment. It is never placed in
+  argv and never printed.
+- The child command receives `MJOBS_TEST_POSTGRES_URL` and
+  `MJOBS_57_DISPOSABLE_POSTGRES_URL` (the same loopback DSN). Inherited
+  `PGHOST`, `PGPORT`, `PGPASSWORD`, `PGDATABASE`, `PGSERVICE*`, `PGOPTIONS`
+  and `MJOBS_DATABASE_URL` are removed from the child environment, so the
+  validated DSN is the only database target.
+- `--restart no`, `--memory 512m`, `--cpus 1`, `--pids-limit 256`, tmpfs data
+  directory, `no-new-privileges`.
+- Lease label and TTL: default 60 minutes, hard maximum 240. A detached
+  watchdog reaps the container at expiry; `sweep --apply` reaps expired ones.
+- `--max-fixtures` (default 1) blocks a second running PostgreSQL fixture.
+- Cleanup removes the exact container ID after verifying every token-labelled
+  container's name, labels, lease and image. It then re-lists to prove removal.
+  Any ownership mismatch or failed verification exits non-zero and leaves the
+  watchdog/sweep to retry. It never prunes and never touches unlabelled or
+  other-project containers.
+
+Recovery/build/port/image options are refused with this profile. Use it for
+explicitly bounded, synthetic test data only, not for persistent state.
+
+Run the no-Docker tests for this profile with:
+
+    python -m unittest tests.unit.test_dev_fixture_postgres_profile -v
+
 ## Interruption recovery
 
 - Normal exit, nonzero test status, or keyboard interruption: finally
@@ -53,6 +91,9 @@ running fixture projects.
 
       python -m tools.dev_fixture_guard sweep
       python -m tools.dev_fixture_guard sweep --apply
+
+`sweep` also covers expired PostgreSQL-profile containers (token and lease
+verified, exact container IDs only).
 
 Both cleanup routes require a valid 12-hex fixture project, matching random
 ownership labels on **every** container, known service identities, and expected
