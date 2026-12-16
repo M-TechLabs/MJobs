@@ -1,5 +1,7 @@
 """Conditional-field admission rejects unsupported or changed control identity."""
 import copy
+import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -375,13 +377,32 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                 "repeatable_group": "experience", "repeatable_min_rows": 1, "repeatable_max_rows": 2,
                 "type": "select", "supported": True, "sensitivity": "STANDARD",
                 "ambiguous": False, "manual_review_required": False}
-        preflight = {"mappings": [repeat_one, repeat_two], "dynamic_form_metadata": {
+        snapshot = {
+            "schema_version": 1, "fingerprint": "a" * 64,
             "fields": [field("experience-one"), field("experience-two")],
             "repeatable_groups": [{"group_id": "experience",
                 "field_ids": ["experience-one", "experience-two"], "minimum_rows": 1,
                 "maximum_rows": 2, "required": True, "visible": True}],
-        }}
-        authority = _shape_authority(preflight)
+        }
+        # Match the producer: the digest covers the snapshot without snapshot_fingerprint.
+        snapshot["snapshot_fingerprint"] = hashlib.sha256(json.dumps(
+            snapshot, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+            allow_nan=False).encode("utf-8")).hexdigest()
+        preflight = {"mappings": [repeat_one, repeat_two], "metadata_fingerprint": "a" * 64,
+                     "dynamic_form_metadata": snapshot}
+        def signed_authority(candidate):
+            # Re-sign each variant so the structural checks, not a stale digest, decide the outcome.
+            signed = copy.deepcopy(candidate)
+            signed["metadata_fingerprint"] = "a" * 64
+            snapshot = signed["dynamic_form_metadata"]
+            snapshot["fingerprint"] = "a" * 64
+            snapshot.pop("snapshot_fingerprint", None)
+            snapshot["snapshot_fingerprint"] = hashlib.sha256(json.dumps(
+                snapshot, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+                allow_nan=False).encode("utf-8")).hexdigest()
+            return _shape_authority(signed)
+
+        authority = signed_authority(preflight)
         self.assertIsNotNone(authority)
         details = _shape_choice_details(profile, authority, controls)
         self.assertIsNotNone(details)
@@ -397,14 +418,14 @@ class MockDynamicFieldContractTests(unittest.TestCase):
             with self.subTest(groups=groups):
                 bad = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
                     **preflight["dynamic_form_metadata"], "repeatable_groups": groups}}
-                self.assertIsNone(_shape_authority(bad))
-                self.assertIsNone(_shape_choice_details(profile, _shape_authority(bad), controls))
+                self.assertIsNone(signed_authority(bad))
+                self.assertIsNone(_shape_choice_details(profile, signed_authority(bad), controls))
         hidden = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
             **preflight["dynamic_form_metadata"], "repeatable_groups": [{
                 "group_id": "experience", "field_ids": ["experience-one", "experience-two"],
                 "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": False}]}}
-        self.assertIsNotNone(_shape_authority(hidden))
-        self.assertIsNone(_shape_choice_details(profile, _shape_authority(hidden), controls))
+        self.assertIsNotNone(signed_authority(hidden))
+        self.assertIsNone(_shape_choice_details(profile, signed_authority(hidden), controls))
         malformed_field_id_lists = [[{}], [["experience-one"]], [None], [1]]
         valid_group = {"group_id": "experience", "field_ids": ["experience-one", "experience-two"],
                        "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": True}
@@ -413,8 +434,8 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                 bad = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
                     **preflight["dynamic_form_metadata"],
                     "repeatable_groups": [{**valid_group, "field_ids": field_ids}]}}
-                self.assertIsNone(_shape_authority(bad))
-                self.assertIsNone(_shape_choice_details(profile, _shape_authority(bad), controls))
+                self.assertIsNone(signed_authority(bad))
+                self.assertIsNone(_shape_choice_details(profile, signed_authority(bad), controls))
         duplicate_group_ids = [
             {"group_id": "experience", "field_ids": ["experience-one"],
              "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": True},
@@ -423,15 +444,15 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         ]
         bad_duplicate = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
             **preflight["dynamic_form_metadata"], "repeatable_groups": duplicate_group_ids}}
-        self.assertIsNone(_shape_authority(bad_duplicate))
-        self.assertIsNone(_shape_choice_details(profile, _shape_authority(bad_duplicate), controls))
+        self.assertIsNone(signed_authority(bad_duplicate))
+        self.assertIsNone(_shape_choice_details(profile, signed_authority(bad_duplicate), controls))
         unregistered = {"group_id": "experience",
                         "field_ids": ["experience-one", "unregistered-field"],
                         "minimum_rows": 1, "maximum_rows": 2, "required": True, "visible": True}
         bad_unregistered = {"mappings": preflight["mappings"], "dynamic_form_metadata": {
             **preflight["dynamic_form_metadata"], "repeatable_groups": [unregistered]}}
-        self.assertIsNone(_shape_authority(bad_unregistered))
-        self.assertIsNone(_shape_choice_details(profile, _shape_authority(bad_unregistered), controls))
+        self.assertIsNone(signed_authority(bad_unregistered))
+        self.assertIsNone(_shape_choice_details(profile, signed_authority(bad_unregistered), controls))
 
 
 class MockDynamicReviewMetadataScopeTests(unittest.TestCase):
