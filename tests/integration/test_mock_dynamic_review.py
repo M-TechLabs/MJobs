@@ -1,6 +1,8 @@
 """Known conditional controls need durable, input-bound consent before dry-run."""
 from pathlib import Path
 import copy
+import hashlib
+import json
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -250,6 +252,37 @@ class MockDynamicReviewTests(unittest.TestCase):
         # The historical requirement remains, so a later shape-free observation still needs consent.
         self.assertTrue(mock_dynamic_review.has_shape_observation(self.store, self.application_id))
         self.assertIs(self.client.get(self.path).json()["submission_enabled"], False)
+
+    def test_typed_authority_accepts_real_producer_and_refuses_tampered_snapshots(self):
+        self.observe_manual_shape()
+        current = mock_dynamic_review.latest_preflight(self.store, self.application_id)
+        self.assertIsNotNone(mock_dynamic_review._shape_authority(current))
+
+        def producer_digest(snapshot):
+            canonical = {key: value for key, value in snapshot.items() if key != "snapshot_fingerprint"}
+            return hashlib.sha256(json.dumps(canonical, sort_keys=True, ensure_ascii=False,
+                                             separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+
+        def corrupted(change, *, redigest):
+            typed = copy.deepcopy(current)
+            snapshot = typed["dynamic_form_metadata"]
+            change(snapshot)
+            if redigest:
+                snapshot["snapshot_fingerprint"] = producer_digest(snapshot)
+            return typed
+
+        refused = {
+            "boolean_schema_version": corrupted(lambda s: s.update(schema_version=True), redigest=True),
+            "other_schema_version": corrupted(lambda s: s.update(schema_version=2), redigest=True),
+            "metadata_fingerprint_mismatch": corrupted(lambda s: s.update(fingerprint="b" * 64), redigest=True),
+            "tampered_digest_values_agree": corrupted(
+                lambda s: s.update(snapshot_fingerprint="c" * 64), redigest=False),
+            "coherent_value_rewrite_without_digest": corrupted(
+                lambda s: s["fields"][0].update(supported=not s["fields"][0]["supported"]), redigest=False),
+        }
+        for name, typed in refused.items():
+            with self.subTest(name=name):
+                self.assertIsNone(mock_dynamic_review._shape_authority(typed))
 
     def test_same_shape_post_consent_matches_current_and_stale_or_malformed_refuses(self):
         observed, preflight = self.observe_manual_shape()

@@ -296,12 +296,39 @@ def _context(store, profile_id, application_id):
     return application, snapshot, profile
 
 
+def _snapshot_integrity_ok(snapshot, preflight):
+    """Check the producer's version, freshness binding, and digest before trusting typed authority.
+
+    The producer in preflight.build_dynamic_form_snapshot sets schema_version to 1, copies the
+    upstream metadata fingerprint, and hashes the snapshot without snapshot_fingerprint using the
+    same canonical JSON encoding recomputed here.
+    """
+    if type(snapshot.get("schema_version")) is not int or snapshot.get("schema_version") != 1:
+        return False
+    metadata_fingerprint = preflight.get("metadata_fingerprint")
+    if (not isinstance(metadata_fingerprint, str) or not _FINGERPRINT.fullmatch(metadata_fingerprint)
+            or snapshot.get("fingerprint") != metadata_fingerprint):
+        return False
+    digest = snapshot.get("snapshot_fingerprint")
+    if not isinstance(digest, str) or not _FINGERPRINT.fullmatch(digest):
+        return False
+    canonical = {key: value for key, value in snapshot.items() if key != "snapshot_fingerprint"}
+    try:
+        encoded = json.dumps(canonical, sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError, RecursionError, UnicodeError):
+        return False
+    return hashlib.sha256(encoded).hexdigest() == digest
+
+
 def _shape_authority(preflight):
     """Join the safe persisted answer IDs to the current value-free form projection."""
     if not isinstance(preflight, dict):
         return None
     mappings = preflight.get("mappings")
     snapshot = preflight.get("dynamic_form_metadata")
+    if isinstance(snapshot, dict) and not _snapshot_integrity_ok(snapshot, preflight):
+        return None
     fields = snapshot.get("fields") if isinstance(snapshot, dict) else None
     groups = snapshot.get("repeatable_groups", []) if isinstance(snapshot, dict) else None
     if not isinstance(mappings, list) or not isinstance(fields, list) or not isinstance(groups, list):
