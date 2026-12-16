@@ -165,10 +165,11 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
             self.store.transition(application_id, [application["state"]], state, step)
 
     def _transition_to(self, application_id, state, step, start_at):
-        path = [("QUEUED", "QUEUE"), ("STARTED", "START"),
-                ("FILLING", "NAVIGATE")]
+        path = [("PREPARED", "PREPARE"), ("QUEUED", "QUEUE"),
+                ("STARTED", "START"), ("FILLING", "NAVIGATE")]
         if state == "SUBMISSION_UNCONFIRMED":
-            path.extend([("SUBMITTING", "SUBMIT"),
+            path.extend([("READY_TO_SUBMIT", "VALIDATE"),
+                         ("SUBMITTING", "SUBMIT"),
                          ("SUBMISSION_UNCONFIRMED", step)])
         else:
             path.append((state, step))
@@ -194,7 +195,7 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self._create_application("profile-b", "job-1", "application-b")
         self._transition_to(
             "application-b", "SUBMISSION_UNCONFIRMED", "RECONCILE_CONFIRMATION",
-            datetime(2026, 12, 14, 19, 1, tzinfo=timezone.utc),
+            datetime(2026, 12, 14, 19, 0, 58, tzinfo=timezone.utc),
         )
 
         profile_a = self._get("profile-a")
@@ -412,7 +413,7 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self._create_application("profile-a", "job-material", "application-material")
         self._transition_to(
             "application-material", "AUTH_REQUIRED", "AUTH_REQUIRED",
-            datetime(2026, 12, 14, 17, 59, 57, tzinfo=timezone.utc),
+            datetime(2026, 12, 14, 17, 59, 56, tzinfo=timezone.utc),
         )
 
         before_read = self._read_state()

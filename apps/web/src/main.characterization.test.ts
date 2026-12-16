@@ -94,4 +94,9 @@ describe('web entrypoint characterization', () => {
       /initializeTheme\(\);\s*createRoot\(document\.getElementById\('root'\)!\)\.render\(<React\.StrictMode><App\/><\/React\.StrictMode>\);/,
     );
   });
+
+  it('mounts the resume impact panel only for the exact profile version and job fingerprint', () => {
+    expect(mainSource).toContain("import { ResumeImpactAnalysisConnected } from './resume-impact-analysis';");
+    expect(mainSource).toContain('<ResumeImpactAnalysisConnected key={`impact:${profileId}:${detail.id}:${editor.version}:${detail.alignment_fingerprint}`} profileId={profileId} jobId={detail.id} profileVersion={editor.version} jobFingerprint={detail.alignment_fingerprint}/>');
+  });
 });
