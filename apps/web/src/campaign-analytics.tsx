@@ -1,6 +1,13 @@
 import {useEffect, useState} from 'react';
 import {api} from './api';
 
+export type CampaignConfiguration = {
+  id: string;
+  name: string;
+  criteria: Record<string, unknown>;
+  source_ids: string[];
+  updated_at: string;
+};
 export type CampaignAnalyticsReport = {
   profile_id: string;
   window: {start_at: string | null; end_at: string | null};
@@ -16,7 +23,7 @@ export type CampaignAnalyticsReport = {
     responses: null;
     interviews: null;
     outcomes: {offers: null; rejections: null; withdrawals: null; unknown: null};
-    configurations: {snapshot_id: string; id: string; name: string; criteria: Record<string, unknown>; source_ids: string[]; updated_at: string}[];
+    configurations: CampaignConfiguration[];
     time_series: {date: string; search_runs: number; runs_with_new_job_counts: number; known_new_jobs: number; discovered_jobs: number | null}[];
     attribution_coverage: 'DISCOVERY_ONLY' | 'UNATTRIBUTED';
   }[];
@@ -33,8 +40,17 @@ function apiWindowBound(value?: string): string | null {
   return `${new Date(milliseconds).toISOString().slice(0, 19)}.${fraction.slice(0, 6).padEnd(6, '0')}+00:00`;
 }
 
-export function campaignConfigurationKey(configuration: CampaignAnalyticsReport['campaigns'][number]['configurations'][number]): string {
-  return configuration.snapshot_id;
+function stableConfigurationValue(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableConfigurationValue).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map(key => `${JSON.stringify(key)}:${stableConfigurationValue(record[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+export function campaignConfigurationKey(configuration: CampaignConfiguration): string {
+  return stableConfigurationValue(configuration);
 }
 
 export function CampaignAnalytics({profileId, startAt, endAt, request = defaultRequest}: {

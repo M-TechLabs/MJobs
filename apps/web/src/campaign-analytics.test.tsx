@@ -11,7 +11,7 @@ const report = (profile_id: string, overrides: Partial<CampaignAnalyticsReport> 
     sample_sizes: {search_runs: 2, runs_with_new_job_counts: 2, runs_missing_new_job_counts: 0},
     known_new_jobs: 0, discovered_jobs: 0, qualified_matches: null, applications: null,
     responses: null, interviews: null, outcomes: {offers: null, rejections: null, withdrawals: null, unknown: null},
-    configurations: [{snapshot_id: 'a'.repeat(64), id: 'campaign-a', name: 'Winter search', criteria: {}, source_ids: ['fixture'], updated_at: '2026-01-01T00:00:00.000000+00:00'}],
+    configurations: [{id: 'campaign-a', name: 'Winter search', criteria: {}, source_ids: ['fixture'], updated_at: '2026-01-01T00:00:00.000000+00:00'}],
     time_series: [{date: '2026-01-02', search_runs: 2, runs_with_new_job_counts: 2, known_new_jobs: 0, discovered_jobs: 0}],
     attribution_coverage: 'DISCOVERY_ONLY',
   }], limitations: ['Observational counts do not establish cause.'], ...overrides,
@@ -24,7 +24,7 @@ async function mount(node: React.ReactNode) {
 }
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => {resolve = done;}); return {promise, resolve: (value: T) => resolve(value)}; }
 beforeEach(() => {vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);});
-afterEach(() => {if (root) act(() => root!.unmount()); document.body.innerHTML = ''; root = undefined; vi.unstubAllGlobals();});
+afterEach(() => {if (root) act(() => root!.unmount()); document.body.innerHTML = ''; root = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks();});
 
 describe('CampaignAnalytics', () => {
   it('requests the exact encoded profile and selected UTC window', async () => {
@@ -73,15 +73,23 @@ describe('CampaignAnalytics', () => {
   });
   it('distinguishes a complete zero count from missing counts and unknown funnels', async () => {
     const base = report('profile-a').campaigns[0];
-    const capturedConfiguration = {snapshot_id: 'b'.repeat(64), id: 'search-a', name: 'Systems roles', criteria: {include_titles: ['Systems Administrator']}, source_ids: ['feed-a'], updated_at: '2026-10-07T09:00:00.000000+00:00'};
-    const revisedConfiguration = {...capturedConfiguration, snapshot_id: 'c'.repeat(64), name: 'Systems roles revised'};
+    const capturedConfiguration = {id: 'search-a', name: 'Systems roles', criteria: {include_titles: ['Systems Administrator']}, source_ids: ['feed-a'], updated_at: '2026-10-07T09:00:00.000000+00:00'};
+    const criteriaVariation = {...capturedConfiguration, criteria: {include_titles: ['Systems Administrator', 'NOC Engineer']}};
+    const revisedConfiguration = {...capturedConfiguration, name: 'Systems roles revised', criteria: {include_titles: ['Systems Administrator', 'NOC Engineer']}, source_ids: ['feed-a', 'feed-b'], updated_at: '2026-10-08T09:00:00.000000+00:00'};
+    expect(campaignConfigurationKey(capturedConfiguration)).not.toBe(campaignConfigurationKey(criteriaVariation));
     expect(campaignConfigurationKey(capturedConfiguration)).not.toBe(campaignConfigurationKey(revisedConfiguration));
-    const zero = report('profile-a', {campaigns: [{...base, configurations: [capturedConfiguration, revisedConfiguration]}]});
+    expect(campaignConfigurationKey({...capturedConfiguration, criteria: {b: 2, a: [1, 3]}}))
+      .toBe(campaignConfigurationKey({...capturedConfiguration, criteria: {a: [1, 3], b: 2}}));
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const zero = report('profile-a', {campaigns: [{...base, configurations: [capturedConfiguration, criteriaVariation, revisedConfiguration]}]});
     await mount(<CampaignAnalytics profileId="profile-a" request={async () => zero}/>);
     expect(host.textContent).toContain('Runs with job counts: 2 of 2; missing counts: 0');
     expect(host.textContent).toContain('Discovered jobs: 0');
     expect(host.textContent).toContain('Systems roles');
     expect(host.textContent).toContain('Systems roles revised');
+    expect(host.querySelectorAll('section[aria-label="Historical campaign configuration"] li')).toHaveLength(3);
+    expect(consoleError.mock.calls.flat().join(' ')).not.toContain('same key');
+    expect(host.textContent).not.toContain('snapshot_id');
     expect(host.textContent).toContain('applications, responses, interviews, and outcomes: unknown');
     expect(host.textContent).toContain('Observational counts do not establish cause.');
     const missing = report('profile-a', {campaigns: [{...report('profile-a').campaigns[0], sample_sizes: {search_runs: 2, runs_with_new_job_counts: 1, runs_missing_new_job_counts: 1}, known_new_jobs: 2, discovered_jobs: null, time_series: [{date: '2026-01-02', search_runs: 2, runs_with_new_job_counts: 1, known_new_jobs: 2, discovered_jobs: null}]}]});
