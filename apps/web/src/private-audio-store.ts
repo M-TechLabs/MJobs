@@ -2,7 +2,8 @@
 // Records are keyed by profile, job and session so a clip can never be read under another scope.
 
 export type PrivateAudioScope = {profileId: string; jobId: string; sessionId: string};
-export type PrivateAudioMeta = PrivateAudioScope & {mimeType: string; bytes: number; savedAt: string; expiresAt: string | null};
+export type PrivateAudioMeta = PrivateAudioScope & {mimeType: string; bytes: number; savedAt: string; expiresAt: string | null; version: string};
+export type CompensationOutcome = 'restored' | 'removed' | 'skipped';
 export type PrivateAudioRecord = PrivateAudioMeta & {blob: Blob};
 
 export type PrivateAudioStore = {
@@ -11,6 +12,11 @@ export type PrivateAudioStore = {
   put(record: PrivateAudioRecord): Promise<void>;
   get(scope: PrivateAudioScope): Promise<PrivateAudioRecord | null>;
   remove(scope: PrivateAudioScope): Promise<void>;
+  /**
+   * Conditional compensation for a write whose verification failed after commit. It acts only while the stored version
+   * is still expectedVersion: it restores previous (or removes the row if null) and is a no-op after a later write or deletion.
+   */
+  compensate(scope: PrivateAudioScope, expectedVersion: string, previous: PrivateAudioRecord | null): Promise<CompensationOutcome>;
   /** Deletes expired clips and clips whose session is no longer kept for this profile/job, then returns surviving metadata. */
   reconcile(profileId: string, jobId: string, keptSessionIds: ReadonlySet<string>, now: number): Promise<PrivateAudioMeta[]>;
 };
@@ -74,12 +80,13 @@ function isStoredRow(value: unknown): value is StoredRow {
   const row = value as Partial<StoredRow>;
   return typeof row.key === 'string' && typeof row.profileId === 'string' && typeof row.jobId === 'string'
     && typeof row.sessionId === 'string' && row.blob instanceof Blob && typeof row.mimeType === 'string'
-    && Number.isSafeInteger(row.bytes) && typeof row.savedAt === 'string'
+    && Number.isSafeInteger(row.bytes) && typeof row.savedAt === 'string' && typeof row.version === 'string'
     && (row.expiresAt === null || typeof row.expiresAt === 'string');
 }
 
 function sameRecord(row: StoredRow, record: PrivateAudioRecord) {
   return row.profileId === record.profileId && row.jobId === record.jobId && row.sessionId === record.sessionId
+    && row.version === record.version
     && row.mimeType === record.mimeType && row.bytes === record.bytes && row.savedAt === record.savedAt
     && row.expiresAt === record.expiresAt && row.blob.size === record.blob.size && row.blob.type === record.blob.type;
 }
@@ -87,7 +94,7 @@ function sameRecord(row: StoredRow, record: PrivateAudioRecord) {
 function metaOf(row: StoredRow): PrivateAudioMeta {
   return {
     profileId: row.profileId, jobId: row.jobId, sessionId: row.sessionId,
-    mimeType: row.mimeType, bytes: row.bytes, savedAt: row.savedAt, expiresAt: row.expiresAt,
+    mimeType: row.mimeType, bytes: row.bytes, savedAt: row.savedAt, expiresAt: row.expiresAt, version: row.version,
   };
 }
 
@@ -156,6 +163,26 @@ export function createPrivateAudioStore(
         const transaction = db.transaction(PRIVATE_AUDIO_STORE_NAME, 'readwrite');
         transaction.objectStore(PRIVATE_AUDIO_STORE_NAME).delete(rowKey(scope));
         await transactionDone(transaction);
+      });
+    },
+
+    async compensate(scope, expectedVersion, previous) {
+      if (previous && (previous.profileId !== scope.profileId || previous.jobId !== scope.jobId
+          || previous.sessionId !== scope.sessionId || previous.version === expectedVersion)) {
+        throw new Error('Compensation target does not match the failed write.');
+      }
+      return withDatabase(factoryProvider(), async db => {
+        const transaction = db.transaction(PRIVATE_AUDIO_STORE_NAME, 'readwrite');
+        const store = transaction.objectStore(PRIVATE_AUDIO_STORE_NAME);
+        const key = rowKey(scope);
+        const current: unknown = await requestValue(store.get(key));
+        let outcome: CompensationOutcome = 'skipped';
+        if (isStoredRow(current) && current.version === expectedVersion) {
+          if (previous) { store.put({...previous, key}); outcome = 'restored'; }
+          else { store.delete(key); outcome = 'removed'; }
+        }
+        await transactionDone(transaction);
+        return outcome;
       });
     },
 

@@ -4,7 +4,8 @@ import {
   saveMockInterviewSession, type MockInterviewSession, type SessionStorage,
 } from './mock-interview-history';
 import {
-  MAX_PRIVATE_AUDIO_BYTES, privateAudioStore, retentionExpiry, type PrivateAudioMeta, type PrivateAudioStore,
+  MAX_PRIVATE_AUDIO_BYTES, privateAudioStore, retentionExpiry, type PrivateAudioMeta, type PrivateAudioRecord,
+  type PrivateAudioStore,
 } from './private-audio-store';
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 
@@ -233,6 +234,15 @@ function sessionScopeKey(profileId: string, jobId: string) {
   return `${profileId}\u0000${jobId}`;
 }
 
+function newClipVersion() {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function metaOf(record: PrivateAudioRecord): PrivateAudioMeta {
+  const {blob: _blob, ...meta} = record;
+  return meta;
+}
+
 function kilobytes(bytes: number) {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
@@ -444,10 +454,11 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
 
   /** Writes one confirmed clip to durable local storage. Only a matching readback is reported as saved. */
   async function persistAudio(request: RecordingRequest, blob: Blob, mimeType: string, retentionDays: number | null) {
+    const owner = {profileId: request.profileId, jobId: request.jobId, sessionId: request.sessionId};
     const savedAt = new Date().toISOString();
+    const version = newClipVersion();
     const meta: PrivateAudioMeta = {
-      profileId: request.profileId, jobId: request.jobId, sessionId: request.sessionId,
-      mimeType, bytes: blob.size, savedAt, expiresAt: retentionExpiry(savedAt, retentionDays),
+      ...owner, mimeType, bytes: blob.size, savedAt, expiresAt: retentionExpiry(savedAt, retentionDays), version,
     };
     const failNotice = (reason: string) => {
       if (matchesScopeOf(request) && recordingMessageOwner.current?.sessionId === request.sessionId) {
@@ -456,6 +467,15 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     };
     if (blob.size > MAX_PRIVATE_AUDIO_BYTES) { failNotice('it is larger than the local storage limit'); return; }
     setSavingAudioSessionId(request.sessionId);
+    // Snapshot the accepted clip before writing. Compensation may restore only this snapshot, and only for this version.
+    let previous: PrivateAudioRecord | null;
+    try {
+      previous = await privateAudio.get(owner);
+    } catch {
+      if (matchesScopeOf(request)) setSavingAudioSessionId(null);
+      failNotice('existing saved audio could not be read, so the new clip was not saved');
+      return;
+    }
     try {
       await privateAudio.put({...meta, blob});
     } catch (failure) {
@@ -463,33 +483,57 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
       failNotice(failure instanceof Error ? failure.message : 'local storage write failed');
       return;
     }
-    // The profile/job changed while the write was pending: remove the copy so no clip outlives its scope.
+    // Conditional on this exact version: never deletes or revives a later write, a deletion, or another scope's clip.
+    const compensate = async () => {
+      try { return await privateAudio.compensate(owner, version, previous); }
+      catch { return 'failed' as const; }
+    };
     if (!matchesScopeOf(request)) {
-      void privateAudio.remove(request).catch(() => undefined);
+      await compensate();
       return;
     }
     setSavingAudioSessionId(null);
     let confirmed = false;
     try {
-      const readback = await privateAudio.get(request);
-      confirmed = Boolean(readback && readback.bytes === meta.bytes && readback.savedAt === meta.savedAt
-        && readback.sessionId === request.sessionId && readback.blob.size === blob.size);
+      const readback = await privateAudio.get(owner);
+      confirmed = Boolean(readback && readback.version === version && readback.bytes === meta.bytes
+        && readback.savedAt === meta.savedAt && readback.sessionId === request.sessionId && readback.blob.size === blob.size);
     } catch { confirmed = false; }
     if (!matchesScopeOf(request)) {
-      void privateAudio.remove(request).catch(() => undefined);
+      await compensate();
       return;
     }
-    if (!confirmed) {
-      // The write committed but cannot be verified: remove it so the failed save is absent after reopen.
+    if (confirmed) {
+      setSavedAudio(current => ({...current, [request.sessionId]: meta}));
+      if (recordingMessageOwner.current?.sessionId === request.sessionId) {
+        setRecordingNotice(`Audio saved in this browser only, ${meta.expiresAt ? `until ${shortDate(meta.expiresAt)}` : 'until you delete it'}. It has not been uploaded.`, request);
+      }
+      return;
+    }
+    // The write committed but cannot be verified: put back the accepted prior clip, or remove the failed one.
+    const outcome = await compensate();
+    if (!matchesScopeOf(request)) return;
+    if (outcome === 'restored' && previous) {
+      const restored = metaOf(previous);
+      setSavedAudio(current => ({...current, [request.sessionId]: restored}));
+      failNotice('the new clip could not be confirmed, so the previously saved clip was kept');
+    } else if (outcome === 'removed') {
       setSavedAudio(current => { const next = {...current}; delete next[request.sessionId]; return next; });
-      try { await privateAudio.remove(request); }
-      catch { failNotice('the unverified copy could not be removed; delete saved audio if it appears after reopening'); return; }
       failNotice('the saved copy could not be confirmed, so it was removed');
-      return;
+    } else if (outcome === 'failed') {
+      failNotice('the unverified copy could not be removed; delete saved audio if it appears after reopening');
     }
-    setSavedAudio(current => ({...current, [request.sessionId]: meta}));
-    if (recordingMessageOwner.current?.sessionId === request.sessionId) {
-      setRecordingNotice(`Audio saved in this browser only, ${meta.expiresAt ? `until ${shortDate(meta.expiresAt)}` : 'until you delete it'}. It has not been uploaded.`, request);
+    if (outcome === 'skipped') {
+      // A later write or a deletion owns this key: show exactly what the store holds now, never a stale saved status.
+      let current: PrivateAudioRecord | null = null;
+      try { current = await privateAudio.get(owner); } catch { current = null; }
+      if (!matchesScopeOf(request)) return;
+      setSavedAudio(state => {
+        const next = {...state};
+        if (current) next[request.sessionId] = metaOf(current);
+        else delete next[request.sessionId];
+        return next;
+      });
     }
   }
 

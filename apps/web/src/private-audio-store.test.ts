@@ -71,7 +71,8 @@ function clip(overrides: Partial<PrivateAudioRecord> = {}): PrivateAudioRecord {
   const blob = new Blob(['synthetic-audio-only'], {type: 'audio/webm'});
   return {
     profileId: 'profile', jobId: 'job', sessionId: 'session-1', blob, mimeType: 'audio/webm', bytes: blob.size,
-    savedAt: '2026-12-14T12:00:00.000Z', expiresAt: retentionExpiry('2026-12-14T12:00:00.000Z', 30), ...overrides,
+    savedAt: '2026-12-14T12:00:00.000Z', expiresAt: retentionExpiry('2026-12-14T12:00:00.000Z', 30),
+    version: 'v-default', ...overrides,
   };
 }
 
@@ -164,5 +165,40 @@ describe('private audio store', () => {
     // A reopened store with working reads sees no clip for the failed session.
     const reopened = createPrivateAudioStore(() => fakeIndexedDb().factory as unknown as IDBFactory);
     expect(await reopened.get({profileId: 'profile', jobId: 'job', sessionId: 'unverified'})).toBeNull();
+  });
+
+  it('restores a prior clip only while the failed write is still the current version', async () => {
+    const {factory} = fakeIndexedDb();
+    const store = createPrivateAudioStore(() => factory as unknown as IDBFactory);
+    const scope = {profileId: 'profile', jobId: 'job', sessionId: 'session-1'};
+    const prior = clip({version: 'v1', savedAt: '2026-12-14T12:00:00.000Z'});
+    await store.put(prior);
+    await store.put(clip({version: 'v2', savedAt: '2026-12-14T13:00:00.000Z'}));
+    expect(await store.compensate(scope, 'v2', {...prior, key: undefined} as unknown as PrivateAudioRecord)).toBe('restored');
+    expect((await store.get(scope))?.version).toBe('v1');
+  });
+
+  it('never deletes or revives over a later write or a deletion', async () => {
+    const {factory} = fakeIndexedDb();
+    const store = createPrivateAudioStore(() => factory as unknown as IDBFactory);
+    const scope = {profileId: 'profile', jobId: 'job', sessionId: 'session-1'};
+    const prior = clip({version: 'v1'});
+    await store.put(prior);
+    await store.put(clip({version: 'v2'}));
+    await store.put(clip({version: 'v3'}));
+    expect(await store.compensate(scope, 'v2', prior)).toBe('skipped');
+    expect((await store.get(scope))?.version).toBe('v3');
+    await store.remove(scope);
+    expect(await store.compensate(scope, 'v3', prior)).toBe('skipped');
+    expect(await store.get(scope)).toBeNull();
+  });
+
+  it('removes the failed version when no prior clip existed', async () => {
+    const {factory} = fakeIndexedDb();
+    const store = createPrivateAudioStore(() => factory as unknown as IDBFactory);
+    const scope = {profileId: 'profile', jobId: 'job', sessionId: 'session-1'};
+    await store.put(clip({version: 'v2'}));
+    expect(await store.compensate(scope, 'v2', null)).toBe('removed');
+    expect(await store.get(scope)).toBeNull();
   });
 });
