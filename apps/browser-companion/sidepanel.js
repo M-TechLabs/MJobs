@@ -14,6 +14,13 @@ const loadContactButton = byId('load-contact-button');
 const autofillFields = byId('autofill-fields');
 const fillContactButton = byId('fill-contact-button');
 const autofillStatus = byId('autofill-status');
+const offlineOptIn = byId('offline-opt-in');
+const offlineSaveButton = byId('offline-save-button');
+const offlineLoadButton = byId('offline-load-button');
+const offlineClearButton = byId('offline-clear-button');
+const offlineStatus = byId('offline-status');
+const MAX_RESCANS = 2;
+const RESCAN_DELAY_MS = 250;
 
 const CONTACT_FIELD_CONTROLS = [
   { token: 'name', input: 'profile-name', check: 'use-name', limit: 200 },
@@ -39,6 +46,16 @@ let connectionRevision = 0;
 let contactRevision = 0;
 let contactScope = null;
 let captureRevision = 0;
+let loadedContactValues = null;
+// Offline state is bound to one profile identity. offlineRevision changes on
+// opt-in/opt-out, removal and profile change so in-flight offline work stops.
+let offlineRevision = 0;
+let profileListLoaded = false;
+let rememberedProfileId = '';
+
+function sharedTaxonomy() {
+  return window.MJobsSemanticTaxonomy;
+}
 
 function setStatus(message) {
   status.textContent = message;
@@ -48,21 +65,193 @@ function selectedProfileId() {
   return profileSelect.value || '';
 }
 
+// The profile identity offline values may belong to: the selected profile once
+// the MJobs profile list is loaded, otherwise the last profile the user chose.
+function offlineProfileId() {
+  const id = profileListLoaded ? selectedProfileId() : rememberedProfileId;
+  return core.isProfileIdentity(id) ? id : '';
+}
+
 function resetContactReview() {
   contactRevision += 1;
   contactScope = null;
+  loadedContactValues = null;
   autofillFields.hidden = true;
   fillContactButton.disabled = false;
   for (const field of CONTACT_FIELD_CONTROLS) {
     byId(field.input).value = '';
+    byId(field.input).readOnly = false;
     byId(field.check).checked = false;
   }
   autofillStatus.textContent = 'Review each value and choose which fields to fill.';
 }
 
 function contactScopeIsCurrent(scope) {
-  return scope && scope.revision === contactRevision && scope.connection === connectionRevision
-    && scope.origin === backendOrigin && scope.profileId === selectedProfileId();
+  if (!scope || scope.revision !== contactRevision || scope.connection !== connectionRevision
+      || scope.origin !== backendOrigin) return false;
+  if (scope.offlineValues) {
+    return scope.offlineRevision === offlineRevision && core.isProfileIdentity(scope.profileId)
+      && scope.profileId === offlineProfileId();
+  }
+  return scope.profileId === selectedProfileId();
+}
+
+// ---- Offline consent authority -------------------------------------------
+// One extension-origin IndexedDB store holds the offline consent record and
+// the optional cached names. Nothing is imported from, or falls back to, older
+// chrome.storage.local keys. Transactions are short, read only these records
+// and never touch a web page.
+const OFFLINE_DB_NAME = 'mjobs-offline-name-fill';
+const OFFLINE_STORE = 'state';
+let offlineDbPromise = null;
+// The consent this panel last read; intents capture it when the user acts.
+let offlineObserved = null;
+// Local fences. They hold even when durable storage fails. offlineFenceEpoch
+// changes synchronously on every opt-out and Remove, so a delayed opt-in
+// completion can never clear a newer fence.
+let localOfflineRevoked = false;
+let localRemovedBinding = null;
+let offlineFenceEpoch = 0;
+// Generations this panel created; its own opt-out revokes them even if the
+// opt-in completion has not been observed yet.
+const ownOfflineGenerations = new Set();
+// Only the newest consent read may update what the panel shows.
+let offlineRefreshSeq = 0;
+
+function openOfflineDb() {
+  if (!offlineDbPromise) {
+    offlineDbPromise = new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined' || !indexedDB) {
+        reject(new Error('Offline storage is unavailable.'));
+        return;
+      }
+      const request = indexedDB.open(OFFLINE_DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(OFFLINE_STORE)) db.createObjectStore(OFFLINE_STORE);
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => { db.close(); offlineDbPromise = null; };
+        resolve(db);
+      };
+      request.onerror = () => reject(request.error || new Error('Offline storage could not be opened.'));
+      request.onblocked = () => reject(new Error('Offline storage is blocked.'));
+    });
+    offlineDbPromise.catch(() => { offlineDbPromise = null; });
+  }
+  return offlineDbPromise;
+}
+
+// Run one transaction: read consent and names, let decide() return a plan
+// synchronously, apply its writes, and resolve only after the transaction
+// commits. An abort or error rejects, so callers never report an uncommitted
+// outcome as done.
+async function runOfflineTransaction(mode, decide, durability) {
+  const db = await openOfflineDb();
+  return new Promise((resolve, reject) => {
+    let tx;
+    try {
+      tx = durability ? db.transaction(OFFLINE_STORE, mode, { durability }) : db.transaction(OFFLINE_STORE, mode);
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    let plan = null;
+    tx.oncomplete = () => (plan ? resolve(plan) : reject(new Error('The offline transaction had no outcome.')));
+    tx.onabort = () => reject(tx.error || new Error('The offline transaction was aborted.'));
+    const store = tx.objectStore(OFFLINE_STORE);
+    const consentRequest = store.get('consent');
+    const namesRequest = store.get('names');
+    namesRequest.onsuccess = () => {
+      try {
+        const decided = decide({ consent: consentRequest.result, names: namesRequest.result });
+        if (mode === 'readwrite') {
+          if (decided.consent !== undefined) store.put(decided.consent, 'consent');
+          if (decided.names === null) store.delete('names');
+          else if (decided.names !== undefined) store.put(decided.names, 'names');
+        }
+        plan = decided;
+      } catch {
+        try { tx.abort(); } catch { /* already finished */ }
+      }
+    };
+  });
+}
+
+async function readOfflineSnapshot() {
+  const plan = await runOfflineTransaction('readonly', state => ({ outcome: 'SNAPSHOT', state }));
+  return plan.state;
+}
+
+// Mutations: plan comes from core; revocation and deletions request strict
+// durability. Resolves with the committed plan outcome.
+async function commitOfflineChange(planFor, durability) {
+  const plan = await runOfflineTransaction('readwrite', planFor, durability);
+  return plan.outcome;
+}
+
+// Browser-owned private-mode signals; no new permission is needed.
+// extension.inIncognitoContext is true only in split incognito mode, so the
+// active tab's own incognito flag is also checked (see below).
+function inPrivateContext() {
+  return !!(typeof chrome !== 'undefined' && chrome.extension && chrome.extension.inIncognitoContext === true);
+}
+
+// Offline reads, display and changes run only when this panel's window has a
+// regular active tab. A private tab or an unknown answer fails closed. This
+// runs outside any transaction and reads no page.
+async function offlineTargetIsRegular() {
+  if (inPrivateContext()) return false;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    return !!tab && tab.incognito === false && !inPrivateContext();
+  } catch {
+    return false;
+  }
+}
+
+// Re-read the consent and names before each offline page write, outside any
+// write: profile, consent, bound revision, record, expiry and values must
+// all still match what this panel loaded.
+async function offlineScopeStillValid(scope) {
+  if (!scope.offlineValues) return true;
+  if (inPrivateContext() || localOfflineRevoked) return false;
+  let state;
+  try {
+    state = await readOfflineSnapshot();
+  } catch {
+    return false;
+  }
+  if (!contactScopeIsCurrent(scope) || localOfflineRevoked) return false;
+  const resolved = core.resolveOfflineNames(state, scope.profileId, Date.now(), sharedTaxonomy());
+  if (resolved.status !== 'AVAILABLE' || !resolved.binding) return false;
+  const bound = scope.offlineBinding;
+  if (!bound || resolved.binding.generation !== bound.generation || resolved.binding.revision !== bound.revision
+      || resolved.binding.write_id !== bound.write_id || resolved.binding.profile_id !== bound.profile_id) return false;
+  return Object.entries(scope.offlineValues).every(([token, value]) => resolved.values[token] === value)
+    && Object.keys(resolved.values).length === Object.keys(scope.offlineValues).length;
+}
+
+function invalidateOfflineState() {
+  offlineRevision += 1;
+  if (contactScope && contactScope.offlineValues) resetContactReview();
+}
+
+// Remove exact legacy chrome.storage.local keys from earlier candidates and
+// read them back. This is independent of offline consent and never imports
+// them; settings and unrelated keys stay.
+async function sweepLegacyOfflineStorage() {
+  try {
+    const items = await chrome.storage.local.get(null);
+    const keys = core.legacyOfflineStorageKeys(items);
+    if (!keys.length) return;
+    await chrome.storage.local.remove(keys);
+    const left = core.legacyOfflineStorageKeys(await chrome.storage.local.get(keys));
+    if (left.length) setStatus('Older offline data from a previous companion version is still pending deletion. It will be removed again next time.');
+  } catch {
+    setStatus('Older offline data from a previous companion version is pending deletion; removal could not be confirmed.');
+  }
 }
 
 function hostPattern(origin) {
@@ -104,6 +293,8 @@ async function loadProfiles(preferredProfileId = '', revision = connectionRevisi
   if (profiles.some(profile => profile && profile.id === preferredProfileId)) {
     profileSelect.value = preferredProfileId;
   }
+  profileListLoaded = true;
+  void refreshOfflineOptInControl();
   loadContactButton.disabled = !profileSelect.value;
   if (profileSelect.value) await loadMaterials();
 }
@@ -252,6 +443,7 @@ async function loadContactProfile() {
     for (const field of CONTACT_FIELD_CONTROLS) {
       byId(field.input).value = values[field.token] || '';
     }
+    loadedContactValues = values;
     contactScope = scope;
     autofillFields.hidden = false;
     autofillStatus.textContent = 'Profile contact values loaded for review. Saved answers, career facts, and documents are ignored and are never filled.';
@@ -340,7 +532,9 @@ async function fillSelectedContactFields() {
   const values = {};
   for (const field of CONTACT_FIELD_CONTROLS) {
     if (!byId(field.check).checked) continue;
-    const value = byId(field.input).value.trim().slice(0, field.limit);
+    // Offline values come only from the validated cache, never from edits.
+    const source = scope.offlineValues ? scope.offlineValues[field.token] : byId(field.input).value;
+    const value = typeof source === 'string' ? source.trim().slice(0, field.limit) : '';
     if (value) values[field.token] = value;
   }
   if (!Object.keys(values).length) {
@@ -354,6 +548,12 @@ async function fillSelectedContactFields() {
     if (!contactScopeIsCurrent(scope)) return;
     if (!tab || !Number.isInteger(tab.id) || !tab.url || !/^https?:\/\//i.test(tab.url)) {
       throw new Error('This browser page does not allow assisted fill.');
+    }
+    // Offline values are never used in a private window or on a private tab.
+    if (scope.offlineValues && (tab.incognito !== false || inPrivateContext())) {
+      offlineStatus.textContent = OFFLINE_MESSAGES.PRIVATE;
+      autofillStatus.textContent = 'Nothing was filled.';
+      return;
     }
     // Probe without contact data, then pin the write to that exact top-level
     // document. documentId/documentIds are available before our Chrome 114 floor.
@@ -369,6 +569,11 @@ async function fillSelectedContactFields() {
     const [currentTab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!contactScopeIsCurrent(scope)) return;
     if (!currentTab || currentTab.id !== tab.id || currentTab.url !== tab.url) throw new Error('The active tab changed.');
+    if (scope.offlineValues && !await offlineScopeStillValid(scope)) {
+      if (contactScopeIsCurrent(scope)) invalidateOfflineState();
+      offlineStatus.textContent = 'Offline values are no longer available for this profile. Nothing was filled.';
+      return;
+    }
     const result = await chrome.scripting.executeScript({
       target: { tabId: tab.id, documentIds: [page.documentId] },
       world: 'ISOLATED',
@@ -378,15 +583,352 @@ async function fillSelectedContactFields() {
     if (!contactScopeIsCurrent(scope)) return;
     const outcome = result && result[0] && result[0].result;
     if (!outcome || !Array.isArray(outcome.filled) || outcome.stalePage) throw new Error('The page did not return fill results.');
-    const count = outcome.filled.length;
+    const filled = new Set(outcome.filled);
+    const handled = new Set([...outcome.filled, ...(Array.isArray(outcome.skipped) ? outcome.skipped : [])]);
+    let rescans = 0;
+    let revealed = 0;
+    // A fill can reveal dependent fields. Rescan the same pinned document a
+    // bounded number of times, only for selected values that had no input yet,
+    // with the same blank-field and sensitive-prompt rules.
+    while (filled.size && rescans < MAX_RESCANS) {
+      const pending = {};
+      for (const [token, value] of Object.entries(values)) if (!handled.has(token)) pending[token] = value;
+      if (!Object.keys(pending).length) break;
+      await new Promise(resolve => setTimeout(resolve, RESCAN_DELAY_MS));
+      if (!contactScopeIsCurrent(scope)) return;
+      const [rescanTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!contactScopeIsCurrent(scope)) return;
+      if (!rescanTab || rescanTab.id !== tab.id || rescanTab.url !== tab.url
+          || (scope.offlineValues && rescanTab.incognito !== false)) break;
+      if (scope.offlineValues && !await offlineScopeStillValid(scope)) {
+        if (contactScopeIsCurrent(scope)) invalidateOfflineState();
+        offlineStatus.textContent = 'Offline values are no longer available for this profile. Rescanning stopped.';
+        return;
+      }
+      const rescan = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, documentIds: [page.documentId] },
+        world: 'ISOLATED',
+        func: pageFillFunction,
+        args: [pending, tab.url],
+      });
+      if (!contactScopeIsCurrent(scope)) return;
+      rescans += 1;
+      const next = rescan && rescan[0] && rescan[0].result;
+      if (!next || !Array.isArray(next.filled) || next.stalePage) break;
+      for (const token of next.filled) { filled.add(token); handled.add(token); revealed += 1; }
+      for (const token of Array.isArray(next.skipped) ? next.skipped : []) handled.add(token);
+      if (!next.filled.length) break;
+    }
+    const count = filled.size;
+    const rescanNote = rescans
+      ? ` Rescanned the page ${rescans} time${rescans === 1 ? '' : 's'} after filling; ${revealed} newly shown field${revealed === 1 ? ' was' : 's were'} filled.`
+      : '';
     autofillStatus.textContent = count
-      ? `Filled ${count} blank contact field${count === 1 ? '' : 's'}. Review them on the page. The companion did not click any controls.`
+      ? `Filled ${count} blank contact field${count === 1 ? '' : 's'}.${rescanNote} Review them on the page. The companion did not click any controls.`
       : 'No eligible blank fields were filled. Existing, unsupported, hidden, unlabeled, and sensitive fields stay unchanged.';
   } catch {
     if (contactScopeIsCurrent(scope)) autofillStatus.textContent = 'Assisted fill was unavailable or the page changed. Review the page before trying again.';
   } finally {
     if (contactScopeIsCurrent(scope)) fillContactButton.disabled = false;
   }
+}
+
+const OFFLINE_MESSAGES = {
+  CONTRACT_UNAVAILABLE: 'Offline fill is unavailable: the shared field contract is not loaded. Use the built extension.',
+  NO_PROFILE: 'Offline fill needs a selected MJobs profile. Connect once and choose your profile.',
+  NOT_OPTED_IN: 'Offline fill is not turned on for this profile. Opt in first; nothing is cached until you do.',
+  ABSENT: 'No offline values are saved. Connect to MJobs, load and review your profile, then save name fields for offline use.',
+  EXPIRED: 'The offline values expired. Nothing was filled.',
+  PROFILE_MISMATCH: 'Review required: the offline values belong to a different profile. Nothing was filled.',
+  UNSAFE_CACHE: 'Review required: the offline values failed validation. Nothing was filled.',
+  PRIVATE: 'Offline name fill is not available in a private browser window. Online contact fill is unchanged.',
+  LOCALLY_OFF: 'Offline name fill is off in this panel. Opt in again here to use it.',
+  UNREADABLE: 'Offline storage could not be read. Nothing was filled.',
+};
+const CLEANUP_SUFFIX = {
+  CLEANED: ' They were removed.',
+  NOTHING_TO_REMOVE: ' They were removed.',
+  STALE: ' Newer offline values were saved meanwhile and were kept; load them again to review.',
+  FAILED: ' Their removal could not be confirmed.',
+};
+
+// Read the durable consent, remember it for the next user intent, and show
+// the opt-in only for the exact current profile, only in a regular window,
+// and only if this panel has not been turned off locally. A read that a newer
+// read or a local change overtook is discarded.
+async function refreshOfflineOptInControl() {
+  const ticket = ++offlineRefreshSeq;
+  const revision = offlineRevision;
+  if (!await offlineTargetIsRegular()) {
+    if (ticket === offlineRefreshSeq) offlineOptIn.checked = false;
+    return;
+  }
+  let state;
+  try {
+    state = await readOfflineSnapshot();
+  } catch {
+    return;
+  }
+  if (ticket !== offlineRefreshSeq || revision !== offlineRevision) return;
+  offlineObserved = core.offlineConsentView(state);
+  const profileId = offlineProfileId();
+  offlineOptIn.checked = !localOfflineRevoked && !!profileId && offlineObserved.opted_in
+    && offlineObserved.profile_id === profileId;
+}
+
+async function setOfflineOptIn() {
+  if (!offlineOptIn.checked) {
+    await turnOfflineOff();
+    return;
+  }
+  invalidateOfflineState();
+  const revision = offlineRevision;
+  const fenceEpoch = offlineFenceEpoch;
+  // After this panel's own opt-out or Remove, re-enabling needs a new
+  // generation; the old consent and its names are never reused.
+  const forceNewGeneration = localOfflineRevoked || localRemovedBinding !== null;
+  const profileId = offlineProfileId();
+  const observed = offlineObserved;
+  if (!await offlineTargetIsRegular()) {
+    if (revision === offlineRevision) {
+      offlineOptIn.checked = false;
+      offlineStatus.textContent = OFFLINE_MESSAGES.PRIVATE;
+    }
+    return;
+  }
+  if (revision !== offlineRevision) return;
+  if (!core.isProfileIdentity(profileId)) {
+    offlineOptIn.checked = false;
+    offlineStatus.textContent = OFFLINE_MESSAGES.NO_PROFILE;
+    return;
+  }
+  if (!observed) {
+    offlineOptIn.checked = false;
+    offlineStatus.textContent = 'Offline settings are still loading. Nothing was changed; try again.';
+    void refreshOfflineOptInControl();
+    return;
+  }
+  offlineStatus.textContent = 'Turning on offline name fill…';
+  const generation = crypto.randomUUID();
+  ownOfflineGenerations.add(generation);
+  let outcome;
+  try {
+    // Bound to the consent revision this panel displayed; a new generation
+    // always starts with no names.
+    outcome = await commitOfflineChange(state => core.planOfflineOptIn(state,
+      { profileId, observedRevision: observed.revision, forceNewGeneration }, { generation, nowMs: Date.now() }));
+  } catch {
+    if (revision === offlineRevision) {
+      offlineOptIn.checked = false;
+      offlineStatus.textContent = 'Offline name fill could not be turned on. Nothing was changed.';
+    }
+    return;
+  }
+  // Only a committed new generation, with no opt-out or Remove since this
+  // click, clears this panel's local fences.
+  if (outcome === 'OPTED_IN' && fenceEpoch === offlineFenceEpoch && revision === offlineRevision) {
+    localOfflineRevoked = false;
+    localRemovedBinding = null;
+  }
+  await refreshOfflineOptInControl();
+  if (revision !== offlineRevision) return;
+  offlineStatus.textContent = {
+    OPTED_IN: 'Offline name fill is on for this profile. Only reviewed, unedited name fields you select are kept, for up to 24 hours.',
+    ALREADY_ON: 'Offline name fill is already on for this profile.',
+    STALE: 'Offline settings changed in another panel. Nothing was changed; check the setting and try again.',
+  }[outcome] || 'Offline name fill was not turned on.';
+}
+
+async function turnOfflineOff() {
+  // Fence this panel before any await: loaded values and any pending fill or
+  // rescan end now, whatever happens to the durable change.
+  localOfflineRevoked = true;
+  offlineFenceEpoch += 1;
+  invalidateOfflineState();
+  const revision = offlineRevision;
+  // Bound to what the user turned off: the displayed generation and any this
+  // panel created, even if that opt-in has not completed yet.
+  const generations = [...ownOfflineGenerations];
+  if (offlineObserved && offlineObserved.opted_in) generations.push(offlineObserved.generation);
+  if (!await offlineTargetIsRegular()) {
+    if (revision === offlineRevision) {
+      offlineStatus.textContent = 'Offline fill is off in this panel. Turn it off from a regular window to delete saved offline names.';
+    }
+    return;
+  }
+  offlineStatus.textContent = 'Turning off offline name fill…';
+  let outcome;
+  try {
+    // Revocation and deletion of the current names commit together.
+    outcome = await commitOfflineChange(state => core.planOfflineOptOut(state, { generations }, { nowMs: Date.now() }), 'strict');
+  } catch {
+    if (revision === offlineRevision) {
+      offlineStatus.textContent = 'Offline fill is off in this panel, but a durable opt-out and deletion of offline names across panels could not be confirmed. Try again.';
+    }
+    await sweepLegacyOfflineStorage();
+    return;
+  }
+  await refreshOfflineOptInControl();
+  if (revision === offlineRevision) {
+    offlineStatus.textContent = outcome === 'STALE_NEWER_CONSENT'
+      ? 'A newer offline opt-in was made in another panel and was not changed. Offline fill stays off in this panel until you opt in here.'
+      : 'Offline name fill is off. Offline names were deleted.';
+  }
+  await sweepLegacyOfflineStorage();
+}
+
+async function saveOfflineFieldCache() {
+  const scope = contactScope;
+  const revision = offlineRevision;
+  if (inPrivateContext()) {
+    offlineStatus.textContent = OFFLINE_MESSAGES.PRIVATE;
+    return;
+  }
+  if (!contactScopeIsCurrent(scope) || scope.offlineValues || !loadedContactValues) {
+    offlineStatus.textContent = 'Load and review profile contact details from MJobs before saving offline values.';
+    return;
+  }
+  const profileId = scope.profileId;
+  const observed = offlineObserved;
+  if (localOfflineRevoked || !observed || !observed.opted_in || observed.profile_id !== profileId
+      || profileId !== offlineProfileId() || !offlineOptIn.checked) {
+    offlineStatus.textContent = 'Opt in to offline name fill for this profile before saving. Nothing was stored.';
+    return;
+  }
+  const approved = {};
+  for (const field of CONTACT_FIELD_CONTROLS) {
+    // Only selected values still equal to the MJobs profile value count as verified.
+    const value = byId(field.input).value.trim();
+    if (byId(field.check).checked && value && value === loadedContactValues[field.token]) approved[field.token] = value;
+  }
+  const cache = core.createOfflineFieldCache(approved, sharedTaxonomy(), Date.now());
+  if (!cache) {
+    offlineStatus.textContent = 'No selected, unedited name field can be kept offline. Email, phone, address and sensitive fields are never cached.';
+    return;
+  }
+  // The intent is bound to the consent generation and revision displayed.
+  const intent = { profileId, generation: observed.generation, revision: observed.revision, cache };
+  if (!await offlineTargetIsRegular()) {
+    if (revision === offlineRevision) offlineStatus.textContent = OFFLINE_MESSAGES.PRIVATE;
+    return;
+  }
+  if (!contactScopeIsCurrent(scope) || revision !== offlineRevision || localOfflineRevoked) return;
+  offlineStatus.textContent = 'Saving reviewed name fields for offline use…';
+  let outcome;
+  try {
+    outcome = await commitOfflineChange(state => core.planOfflineSave(state, intent,
+      { writeId: crypto.randomUUID(), nowMs: Date.now() }));
+  } catch {
+    if (revision === offlineRevision) offlineStatus.textContent = 'Offline names could not be stored. Nothing was saved.';
+    return;
+  }
+  await refreshOfflineOptInControl();
+  if (revision !== offlineRevision) return;
+  const count = cache.entries.length;
+  offlineStatus.textContent = outcome === 'SAVED'
+    ? `Saved ${count} reviewed name field${count === 1 ? '' : 's'} for offline use with this profile for up to 24 hours.`
+    : 'Offline settings changed (opt-out, removal, expiry or another save) before this save. Nothing was stored; review and save again.';
+}
+
+function sameRecord(binding, fence) {
+  return !!binding && !!fence && binding.generation === fence.generation && binding.revision === fence.revision;
+}
+
+async function loadOfflineFieldCache() {
+  resetContactReview();
+  const scope = {
+    revision: contactRevision, connection: connectionRevision, origin: backendOrigin,
+    profileId: offlineProfileId(), offlineRevision, offlineValues: {},
+  };
+  if (localOfflineRevoked) {
+    offlineStatus.textContent = OFFLINE_MESSAGES.LOCALLY_OFF;
+    return;
+  }
+  if (!await offlineTargetIsRegular()) {
+    if (contactScopeIsCurrent(scope)) offlineStatus.textContent = OFFLINE_MESSAGES.PRIVATE;
+    return;
+  }
+  if (!contactScopeIsCurrent(scope) || localOfflineRevoked) return;
+  let state;
+  try {
+    state = await readOfflineSnapshot();
+  } catch {
+    if (contactScopeIsCurrent(scope)) offlineStatus.textContent = OFFLINE_MESSAGES.UNREADABLE;
+    return;
+  }
+  if (!contactScopeIsCurrent(scope) || localOfflineRevoked) return;
+  offlineRefreshSeq += 1;
+  offlineObserved = core.offlineConsentView(state);
+  const resolved = core.resolveOfflineNames(state, scope.profileId, Date.now(), sharedTaxonomy());
+  if (resolved.status !== 'AVAILABLE') {
+    if (['EXPIRED', 'UNSAFE_CACHE', 'PROFILE_MISMATCH'].includes(resolved.reason)) {
+      // Remove only this exact record, bound to the revision it was read at.
+      const bound = resolved.binding;
+      const intent = bound ? { generation: bound.generation, revision: bound.revision, writeId: bound.write_id } : null;
+      let outcome;
+      try {
+        outcome = await commitOfflineChange(current => core.planOfflineCleanup(current, intent, { nowMs: Date.now() }), 'strict');
+      } catch {
+        outcome = 'FAILED';
+      }
+      void refreshOfflineOptInControl();
+      if (!contactScopeIsCurrent(scope)) return;
+      offlineStatus.textContent = OFFLINE_MESSAGES[resolved.reason] + (CLEANUP_SUFFIX[outcome] || CLEANUP_SUFFIX.FAILED);
+      return;
+    }
+    offlineStatus.textContent = OFFLINE_MESSAGES[resolved.reason] || OFFLINE_MESSAGES.UNSAFE_CACHE;
+    return;
+  }
+  if (sameRecord(resolved.binding, localRemovedBinding)) {
+    offlineStatus.textContent = 'These offline values were removed in this panel. Nothing was filled.';
+    return;
+  }
+  for (const field of CONTACT_FIELD_CONTROLS) {
+    byId(field.input).value = resolved.values[field.token] || '';
+    byId(field.input).readOnly = true;
+  }
+  contactScope = { ...scope, offlineValues: { ...resolved.values }, offlineBinding: { ...resolved.binding } };
+  autofillFields.hidden = false;
+  offlineStatus.textContent = 'Offline name values loaded from this device for this profile. Choose fields, then fill blank fields on the page.';
+  autofillStatus.textContent = 'Offline values are read-only. Email, phone, address and sensitive fields are not available offline.';
+}
+
+async function clearOfflineFieldCache() {
+  const loaded = contactScope && contactScope.offlineBinding ? { ...contactScope.offlineBinding } : null;
+  // Fence this panel before any await.
+  offlineFenceEpoch += 1;
+  invalidateOfflineState();
+  const revision = offlineRevision;
+  const observed = offlineObserved;
+  const intent = loaded
+    ? { generation: loaded.generation, revision: loaded.revision }
+    : { generation: observed ? observed.generation : null, revision: observed ? observed.revision : null };
+  localRemovedBinding = intent;
+  if (!await offlineTargetIsRegular()) {
+    if (revision === offlineRevision) {
+      offlineStatus.textContent = 'Offline values are cleared in this panel. Remove them from a regular window to delete them across panels.';
+    }
+    return;
+  }
+  let outcome;
+  try {
+    outcome = await commitOfflineChange(state => core.planOfflineRemove(state, intent, { nowMs: Date.now() }), 'strict');
+  } catch {
+    if (revision === offlineRevision) {
+      offlineStatus.textContent = 'Offline values are cleared in this panel, but their deletion across panels could not be confirmed. Try again.';
+    }
+    await sweepLegacyOfflineStorage();
+    return;
+  }
+  await refreshOfflineOptInControl();
+  if (revision === offlineRevision) {
+    offlineStatus.textContent = {
+      REMOVED: 'Offline values were removed from this device. Your offline opt-in is unchanged.',
+      NOTHING_TO_REMOVE: 'No offline values were saved.',
+      STALE: 'Offline values changed in another panel since this panel read them. Nothing was removed; load them again to review, then remove.',
+    }[outcome] || 'Nothing was removed.';
+  }
+  await sweepLegacyOfflineStorage();
 }
 
 async function connect() {
@@ -400,6 +942,7 @@ async function connect() {
   const revision = ++connectionRevision;
   backendOrigin = '';
   profiles = [];
+  profileListLoaded = false;
   profileSelect.replaceChildren();
   profileSelect.disabled = true;
   loadContactButton.disabled = true;
@@ -537,12 +1080,20 @@ async function saveCapture() {
 connectButton.addEventListener('click', () => { void connect(); });
 loadContactButton.addEventListener('click', () => { void loadContactProfile(); });
 fillContactButton.addEventListener('click', () => { void fillSelectedContactFields(); });
+offlineOptIn.addEventListener('change', () => { void setOfflineOptIn(); });
+offlineSaveButton.addEventListener('click', () => { void saveOfflineFieldCache(); });
+offlineLoadButton.addEventListener('click', () => { void loadOfflineFieldCache(); });
+offlineClearButton.addEventListener('click', () => { void clearOfflineFieldCache(); });
 byId('capture-button').addEventListener('click', () => { void captureCurrentPage(); });
 matchButton.addEventListener('click', () => { void findExistingJob(); });
 saveButton.addEventListener('click', () => { void saveCapture(); });
 profileSelect.addEventListener('change', () => {
   void chrome.storage.local.set({ profileId: selectedProfileId() });
+  rememberedProfileId = selectedProfileId();
+  // A profile change ends any offline fill bound to the previous profile.
+  invalidateOfflineState();
   resetContactReview();
+  void refreshOfflineOptInControl();
   if (capture) invalidateMatch();
   loadContactButton.disabled = !selectedProfileId();
   void loadMaterials();
@@ -554,3 +1105,10 @@ for (const id of ['job-title', 'job-company', 'job-location', 'job-description',
 void chrome.storage.local.get('backendOrigin').then(saved => {
   if (typeof saved.backendOrigin === 'string') originInput.value = saved.backendOrigin;
 });
+void chrome.storage.local.get('profileId').then(saved => {
+  if (!profileListLoaded && core.isProfileIdentity(saved.profileId)) rememberedProfileId = saved.profileId;
+  return refreshOfflineOptInControl();
+});
+// Storage-only cleanup when the panel opens: exact legacy keys from earlier
+// candidates are removed and read back. It reads no page and sends nothing.
+void sweepLegacyOfflineStorage();
