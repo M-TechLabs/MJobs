@@ -611,6 +611,43 @@ company_discovery_requests = table(
     ),
 )
 Index("ix_company_discovery_requests_last_seen", company_discovery_requests.c.last_seen_at)
+verified_route_discovery_intents = table(
+    "verified_route_discovery_intents",
+    Column("request_id", String(128), nullable=False),
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("profile_version", String(64), nullable=False),
+    Column("job_id", ForeignKey("canonical_jobs.id", ondelete="CASCADE"), nullable=False),
+    Column("company_id", ForeignKey("companies.id", ondelete="CASCADE"), nullable=False),
+    Column("source_route_id", ForeignKey("application_routes.id", ondelete="CASCADE"), nullable=False),
+    Column("destination_route_id", ForeignKey("application_routes.id", ondelete="CASCADE"), nullable=False),
+    Column("provider", String(32), nullable=False),
+    Column("tenant", String(128), nullable=False),
+    Column("route_snapshot", JSON, nullable=False),
+    Column("fingerprint", String(64), nullable=False),
+    Column("state", String(32), nullable=False),
+    Column("revision", Integer, nullable=False, server_default="1"),
+    Column("origin_snapshot", JSON),
+    Column("operation_id", ForeignKey("worker_operations.id")),
+    Column("created_at", String(64), nullable=False),
+    Column("updated_at", String(64), nullable=False),
+    constraints=(
+        UniqueConstraint("profile_id", "request_id",
+                         name="uq_verified_route_discovery_profile_request"),
+        UniqueConstraint("profile_id", "profile_version", "job_id",
+                         "source_route_id", "destination_route_id",
+                         name="uq_verified_route_discovery_profile_route_pair"),
+        CheckConstraint(
+            "state IN ('NEEDS_ORIGIN_REVIEW', 'QUEUED', 'DISMISSED', 'COALESCED')",
+            name="ck_verified_route_discovery_state_valid",
+        ),
+        CheckConstraint("revision >= 1", name="ck_verified_route_discovery_revision_positive"),
+        CheckConstraint("source_route_id <> destination_route_id",
+                        name="ck_verified_route_discovery_routes_distinct"),
+    ),
+)
+Index("ix_verified_route_discovery_job_state",
+      verified_route_discovery_intents.c.job_id,
+      verified_route_discovery_intents.c.state)
 # Isolated staging ledger. No worker reads this table until a separate locked
 # authorization transition and read-time revalidation are implemented.
 lever_bootstrap_pending_intents = table(

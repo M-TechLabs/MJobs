@@ -41,7 +41,10 @@ def exercise_public_prepare_failure_recovery(client, store, root, job_id):
     with patch.dict(os.environ, env):
         failed = execute_operation(operation_id)
         assert failed["status"] == "DEAD_LETTERED", failed
-        assert failed["error_category"] in {"NotADirectoryError", "FileExistsError"}, failed
+        # Public category pinned by 2f214cf6d (#972 / MJ-REQ-171): the destination is
+        # refused before staging, so raw OS exception names never become the category.
+        assert failed["error_category"] == "DOCUMENT_DESTINATION_UNSAFE", failed
+        assert str(blocked) not in str(failed)
         assert execute_operation(operation_id)["status"] == "ALREADY_CLAIMED_OR_CAPACITY"
     with store.engine.connect() as connection:
         saved = connection.execute(select(m.operations).where(
@@ -56,6 +59,9 @@ def exercise_public_prepare_failure_recovery(client, store, root, job_id):
     assert len(failure_ids) == 1, events
     assert PRIVATE_ERROR_CANARY not in response.text
     assert "audit-private-retry-request" not in response.text
+    assert str(blocked) not in response.text
+    for os_message in ("NotADirectory", "FileExists", "Errno", "WinError"):
+        assert os_message not in response.text
     replay = client.post("/applications", json=payload)
     assert replay.status_code == 202 and replay.json()["operation_id"] == operation_id, replay.text
     assert [row["id"] for row in client.get(history_path).json()["events"]

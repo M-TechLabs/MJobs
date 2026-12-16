@@ -53,6 +53,29 @@ class ManualAuthSessionApiTests(unittest.TestCase):
         self.store.engine.dispose()
         self.directory.cleanup()
 
+    def bound_manual_auth_body(self):
+        """The open request must name the stopped attempt the user was shown (69ef23e75)."""
+        with self.store.engine.connect() as connection:
+            attempt = connection.execute(select(m.attempts).where(
+                m.attempts.c.application_id == self.application_id
+            ).order_by(m.attempts.c.started_at.desc(), m.attempts.c.id.desc())).mappings().first()
+        return {"expected_attempt_id": attempt["id"]}
+
+    def test_manual_auth_request_must_bind_stopped_attempt_before_opening_window(self):
+        before = self.store.application(self.application_id)
+        before_attempts = self.store.count("application_attempts")
+        before_operations = self.store.count(m.operations.name)
+        with patch("apps.api.manual_auth.open_mock_authentication") as open_window:
+            missing = self.client.post(self.url, json={})
+            mismatched = self.client.post(self.url, json={"expected_attempt_id": "0" * 32})
+        self.assertEqual(missing.status_code, 422, missing.text)
+        self.assertEqual(mismatched.status_code, 409, mismatched.text)
+        open_window.assert_not_called()
+        self.assertEqual(self.store.count(m.operations.name), before_operations)
+        self.assertEqual(self.store.count("application_attempts"), before_attempts)
+        self.assertEqual(self.store.application(self.application_id)["state"], "AUTH_REQUIRED")
+        self.assertEqual(self.store.application(self.application_id)["trace"], before["trace"])
+
     def test_user_started_sign_in_opens_same_attempt_profile_without_retry_or_submission(self):
         before = self.store.application(self.application_id)
         before_attempts = self.store.count("application_attempts")
@@ -63,7 +86,7 @@ class ManualAuthSessionApiTests(unittest.TestCase):
         attempt_id = attempt["id"]
         with patch("apps.api.manual_auth.open_mock_authentication",
                    return_value="MANUAL_AUTH_WINDOW_CLOSED") as open_window:
-            response = self.client.post(self.url, json={})
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {
@@ -95,9 +118,9 @@ class ManualAuthSessionApiTests(unittest.TestCase):
                                          operation_mode="PERSONAL"))
         try:
             with patch("apps.api.manual_auth.open_mock_authentication") as open_window:
-                unsupported = personal.post(self.url, json={})
+                unsupported = personal.post(self.url, json=self.bound_manual_auth_body())
                 foreign = self.client.post(
-                    f"/profiles/other/applications/{self.application_id}/manual-auth", json={})
+                    f"/profiles/other/applications/{self.application_id}/manual-auth", json=self.bound_manual_auth_body())
             self.assertEqual(unsupported.status_code, 409, unsupported.text)
             self.assertEqual(foreign.status_code, 404, foreign.text)
             open_window.assert_not_called()
@@ -109,7 +132,7 @@ class ManualAuthSessionApiTests(unittest.TestCase):
         before_attempts = self.store.count("application_attempts")
         with patch("apps.api.manual_auth.open_mock_authentication",
                    return_value="OPEN_UNAVAILABLE") as open_window:
-            response = self.client.post(self.url, json={})
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
 
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(response.json(), {
@@ -139,7 +162,7 @@ class ManualAuthSessionApiTests(unittest.TestCase):
         with patch('apps.api.manual_auth.monotonic', side_effect=lambda: now[0]), \
                 patch('apps.api.manual_auth.timeout', return_value=1), \
                 patch('apps.api.manual_auth.open_mock_authentication', side_effect=open_window):
-            response = self.client.post(self.url, json={})
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(observed, [1.0, .25])
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(self.store.application(self.application_id)['state'], 'AUTH_REQUIRED')
@@ -156,7 +179,7 @@ class ManualAuthSessionApiTests(unittest.TestCase):
                 patch('apps.api.manual_auth.timeout', return_value=1), \
                 patch('apps.api.manual_auth.check_cancelled', side_effect=cancellation_check), \
                 patch('apps.api.manual_auth.open_mock_authentication', side_effect=open_window):
-            response = self.client.post(self.url, json={})
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
         self.assertEqual(len(observed), 1)
         self.assertAlmostEqual(observed[0], .2)
         self.assertEqual(response.status_code, 409, response.text)

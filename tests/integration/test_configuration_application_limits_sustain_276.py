@@ -19,8 +19,11 @@ VALID_LIMITS = {
     "MJOBS_APPLICATION_AUTOMATION_CONCURRENCY": "1",
 }
 
+# BROWSER_COLLECTION_DIAGNOSTIC joined QUEUES in #403 (commit 5ce99bbd9) and shares
+# the source_collection category with DISCOVER, so it tracks the same bounded limit.
 EXPECTED_WORKER_LIMITS = {
     "DISCOVER": 4,
+    "BROWSER_COLLECTION_DIAGNOSTIC": 4,
     "COMPANY_DISCOVER": 2,
     "AI_EVALUATE_QUEUED": 2,
     "COMPANY_SOURCE_REFRESH": 2,
@@ -34,6 +37,7 @@ EXPECTED_WORKER_LIMITS = {
 
 DEFAULT_WORKER_LIMITS = {
     "DISCOVER": 2,
+    "BROWSER_COLLECTION_DIAGNOSTIC": 2,
     "COMPANY_DISCOVER": 1,
     "AI_EVALUATE_QUEUED": 1,
     "COMPANY_SOURCE_REFRESH": 1,
@@ -81,7 +85,8 @@ class ConfigurationApplicationLimitsSustain276Tests(unittest.TestCase):
                 first = response.json()
                 self.assert_personal_limits(first, EXPECTED_WORKER_LIMITS)
 
-                changed_limits = dict(EXPECTED_WORKER_LIMITS, DISCOVER=3)
+                changed_limits = dict(EXPECTED_WORKER_LIMITS, DISCOVER=3,
+                                      BROWSER_COLLECTION_DIAGNOSTIC=3)
                 with patch.dict(os.environ, {"MJOBS_SOURCE_COLLECTION_CONCURRENCY": "3"}):
                     changed = client.get("/settings")
                 self.assertEqual(changed.status_code, 200, changed.text)
