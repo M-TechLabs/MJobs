@@ -50,6 +50,8 @@ def test_configured_listing_uses_real_collector_without_claiming_employer_author
             assert len(requests) == 1
             assert requests[0].method == 'GET'
             assert str(requests[0].url) == 'https://app.testedrecruits.com/embedJobs/7/acme-company'
+            assert requests[0].headers['user-agent'] == 'MJobs-Discovery/1.0'
+            assert requests[0].headers['accept'] == 'text/html'
             assert result['jobs_seen'] == 2
             assert result['rejected'] == 0
             with store.engine.connect() as connection:
