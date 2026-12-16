@@ -83,6 +83,39 @@ class RemoteOKSalaryTests(unittest.TestCase):
         self.assertEqual(attributes["salary_max"], 120000.0)
         self.assertEqual(attributes["salary_source"], "SOURCE_PROVIDED")
 
+    def test_reversed_structured_bounds_in_string_or_fractional_form_are_unusable(self):
+        for low, high in ((150000, 120000), ("150000", "120000"), (150000.5, 150000)):
+            with self.subTest(salary_min=low, salary_max=high):
+                raw = raw_job(salary_min=low, salary_max=high)
+                before = dict(raw)
+                attributes = RemoteOK().normalize(raw)["attributes"]
+                self.assertIsNone(attributes["salary_min"])
+                self.assertIsNone(attributes["salary_max"])
+                self.assertEqual(attributes["salary_source"], "UNKNOWN")
+                self.assertEqual(raw, before)
+
+    def test_equal_structured_bounds_accept_mixed_numeric_types(self):
+        attributes = RemoteOK().normalize(raw_job(
+            salary_min=130000, salary_max="130000",
+        ))["attributes"]
+        self.assertEqual(attributes["salary_min"], 130000.0)
+        self.assertEqual(attributes["salary_max"], 130000.0)
+        self.assertEqual(attributes["salary_period"], "YEAR")
+        self.assertEqual(attributes["salary_source"], "SOURCE_PROVIDED")
+
+    def test_lone_valid_bound_with_absent_or_invalid_peer_is_preserved(self):
+        for field in ("salary_min", "salary_max"):
+            other = "salary_max" if field == "salary_min" else "salary_min"
+            for peer in (None, 0, -5, "NaN"):
+                with self.subTest(field=field, peer=peer):
+                    changes = {field: 140000}
+                    if peer is not None:
+                        changes[other] = peer
+                    attributes = RemoteOK().normalize(raw_job(**changes))["attributes"]
+                    self.assertEqual(attributes[field], 140000.0)
+                    self.assertIsNone(attributes[other])
+                    self.assertEqual(attributes["salary_source"], "SOURCE_PROVIDED")
+
     def test_finite_integer_float_and_numeric_string_amounts_still_work(self):
         for value in (120000, 120000.0, "120000", " 120000 ", "1.2e5"):
             with self.subTest(value=value):
