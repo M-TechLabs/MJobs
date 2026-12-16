@@ -106,10 +106,11 @@ class NewSourceImmediateEnumerationTests(unittest.TestCase):
                 self.assertEqual(outcome['status'], 'COMPLETED', outcome)
 
         # Immediate, bounded enumeration happened inside the discovery operation:
-        # the advertised feed was fetched exactly once and no job page more than once.
+        # the advertised feed was fetched exactly once, and each job page the
+        # fixture advertises was fetched exactly once (pinned, not just bounded).
         self.assertEqual(seen.count(FEED_URL), 1, seen)
         for index in (1, 2):
-            self.assertLessEqual(seen.count(f'https://employer.example/jobs/{index}'), 1, seen)
+            self.assertEqual(seen.count(f'https://employer.example/jobs/{index}'), 1, seen)
 
         with self.store.engine.connect() as connection:
             source = dict(connection.execute(select(m.company_sources).where(
