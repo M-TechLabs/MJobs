@@ -729,13 +729,20 @@ def read(store, profile_id, application_id):
 
 
 def has_shape_observation(store, application_id):
-    # Durable requirement: once any observation for this application recorded a shape, a later
-    # empty or fields-only observation must not clear it. Only a fresh exact shape choice does.
+    # Durable historical requirement: once any observation for this application recorded a shape,
+    # a later empty or fields-only observation must not clear it. A fresh exact shape choice
+    # satisfies a run through shape_choice_matches_current; it does not erase this requirement.
+    # Payloads are streamed inside the open connection and iteration stops at the first positive,
+    # so no full result list is materialised. A SQL JSON-length predicate is not used because
+    # the audit payload is a generic JSON column and array-length functions differ by dialect.
     with store.engine.connect() as connection:
         payloads = connection.execute(select(m.audit.c.payload).where(
             m.audit.c.entity_id == application_id, m.audit.c.action == ACTION
-        )).scalars().all()
-    return any(isinstance(payload, dict) and bool(payload.get("shapes")) for payload in payloads)
+        ).execution_options(yield_per=64)).scalars()
+        for payload in payloads:
+            if isinstance(payload, dict) and bool(payload.get("shapes")):
+                return True
+    return False
 
 
 def shape_choice_matches_current(store, application_id, preflight, controls):

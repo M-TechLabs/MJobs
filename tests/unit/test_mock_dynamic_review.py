@@ -194,12 +194,12 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         self.assertNotIn("co_filename", helper)
         self.assertNotIn("co_name", helper)
         adapter = (root / "services/applications/mock_adapter.py").read_text(encoding="utf-8").splitlines()
-        self.assertIn("def apply_mock(", adapter[648])
-        self.assertIn('start_step("NAVIGATE")', adapter[961])
-        self.assertIn("page.goto(", adapter[963])
-        self.assertIn("shape_choice_matches_current(", adapter[1040])
-        self.assertIn("context.close()", adapter[1198])
-        self.assertIn("browser.close()", adapter[1201])
+        self.assertIn("def apply_mock(", adapter[649])
+        self.assertIn('start_step("NAVIGATE")', adapter[962])
+        self.assertIn("page.goto(", adapter[964])
+        self.assertIn("shape_choice_matches_current(", adapter[1041])
+        self.assertIn("context.close()", adapter[1199])
+        self.assertIn("browser.close()", adapter[1202])
 
     def test_context_site_and_message_patterns_are_bounded_without_raw_text(self):
         from tests.browser.test_mock_dynamic_review import (

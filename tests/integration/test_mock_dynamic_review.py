@@ -73,7 +73,7 @@ class MockDynamicReviewTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return request, response.json()
 
-    def observe_manual_shape(self):
+    def build_shape_preflight(self):
         application = self.store.application(self.application_id)
         with self.store.engine.connect() as connection:
             route = dict(connection.execute(select(m.routes).where(
@@ -99,6 +99,10 @@ class MockDynamicReviewTests(unittest.TestCase):
                           "document_version": application["document_version"],
                           "route_id": application["route_id"]})
         persist_preflight(self.store, self.application_id, preflight)
+        return preflight
+
+    def observe_manual_shape(self):
+        preflight = self.build_shape_preflight()
         observed = mock_dynamic_review.observe(self.store, self.application_id, preflight, [{
             "question_id": "region", "id": "region", "name": "region",
             "tag": "select", "input_type": "select-one", "required": False,
@@ -153,40 +157,99 @@ class MockDynamicReviewTests(unittest.TestCase):
             return connection.execute(select(m.audit.c.payload).where(
                 m.audit.c.entity_id == self.application_id,
                 m.audit.c.action == mock_dynamic_review.ACTION,
-            ).order_by(m.audit.c.id)).scalars().all()
+            ).order_by(m.audit.c.timestamp.asc(), m.audit.c.id.asc())).scalars().all()
 
-    def test_unavailable_or_empty_observations_never_clear_durable_shape_requirement(self):
-        observed, preflight = self.observe_manual_shape()
-        self.assertIsNotNone(observed["shape_choice"])
+    def record_review(self, problem, preflight):
+        # Drive the real adapter recording path from the current application state, passing the
+        # in-memory preflight as apply_mock does, not the persisted projection.
+        state = self.store.application(self.application_id)["state"]
+        if state != "FILLING":
+            self.store.transition(self.application_id, [state], "FILLING", "FILL_LOCATION")
+        return mock_adapter._record_dynamic_review(self.store, self.application_id, preflight, problem)
+
+    def test_real_recording_path_keeps_durable_requirement_through_unavailable_and_empty_observations(self):
+        preflight = self.build_shape_preflight()
+        self.assertFalse(mock_dynamic_review.has_shape_observation(self.store, self.application_id))
+        region = {"question_id": "region", "id": "region", "name": "region",
+                  "tag": "select", "input_type": "select-one", "required": False,
+                  "repeatable": False, "optional": True, "optional_section_id": "details",
+                  "visible": True, "conditional": True}
+        state_required = {"question_id": "state", "id": "state", "name": "state", "tag": "select",
+                          "input_type": "select-one", "required": True, "repeatable": False,
+                          "optional": False, "visible": True, "conditional": True}
+
+        # 1. Valid shape through the real recording path, persisted with the shape.
+        self.record_review({"reason": "MOCK_DYNAMIC_SHAPE_REVIEW_REQUIRED", "question_id": "region",
+                            "fields": [region], "shape_observation": True}, preflight)
+        payloads = self.observation_payloads()
+        self.assertEqual(len(payloads), 1)
+        self.assertTrue(payloads[0]["shapes"])
         self.assertTrue(mock_dynamic_review.has_shape_observation(self.store, self.application_id))
-        payloads_before = self.observation_payloads()
-        self.assertTrue(payloads_before[-1]["shapes"])
+        self.assertIsNotNone(mock_dynamic_review.preview(
+            self.store, "fixture", self.application_id)["shape_choice"])
 
-        # Inspection unavailable: review-required, no fake observation, original audit intact.
-        self.store.transition(self.application_id, ["PREPARED"], "FILLING", "FILL_LOCATION")
-        unavailable = mock_adapter._record_dynamic_review(self.store, self.application_id, preflight, {
-            "reason": "DYNAMIC_FORM_STATE_UNAVAILABLE", "question_id": "dynamic-form"})
+        # 2. Inspection unavailable after the shape: REVIEW_REQUIRED, no new row, audit intact.
+        before = self.observation_payloads()
+        unavailable = self.record_review({"reason": "DYNAMIC_FORM_STATE_UNAVAILABLE",
+                                          "question_id": "dynamic-form"}, preflight)
         self.assertEqual(unavailable["state"], "REVIEW_REQUIRED")
-        self.assertEqual(self.observation_payloads(), payloads_before)
+        self.assertEqual(self.observation_payloads(), before)
         self.assertTrue(mock_dynamic_review.has_shape_observation(self.store, self.application_id))
 
-        # A legitimately empty latest observation does not clear the prior shape requirement.
-        empty = mock_dynamic_review.observe(self.store, self.application_id, preflight, [])
-        self.assertEqual(empty["observations"], [])
-        self.assertIsNone(empty["shape_choice"])
-        self.assertIsNone(empty["latest_shape_review"])
+        # 3. Legitimately empty latest observation: recorded, but the historical requirement stands.
+        self.record_review({"reason": "MOCK_DYNAMIC_SHAPE_REVIEW_REQUIRED", "question_id": "dynamic-form",
+                            "fields": [], "shape_observation": True}, preflight)
+        payloads = self.observation_payloads()
+        self.assertEqual(len(payloads), 2)
+        self.assertEqual(payloads[-1]["shapes"], [])
         self.assertTrue(mock_dynamic_review.has_shape_observation(self.store, self.application_id))
-        self.assertFalse(mock_dynamic_review.shape_choice_matches_current(
-            self.store, self.application_id, preflight, []))
+        preview = mock_dynamic_review.preview(self.store, "fixture", self.application_id)
+        self.assertIsNone(preview["shape_choice"])
+        self.assertIs(preview["submission_enabled"], False)
 
-        # A fields-only latest observation also keeps the requirement and never submits.
-        fields_only = mock_dynamic_review.observe(self.store, self.application_id, preflight, [{
-            "question_id": "state", "id": "state", "name": "state", "tag": "select",
-            "input_type": "select-one", "required": True, "repeatable": False, "optional": False,
-            "visible": True, "conditional": True}])
-        self.assertIs(fields_only["submission_enabled"], False)
+        # 4. Fields-only latest observation: a fixture row shaped like observe() output with fields
+        # and no shapes. Only the lookup semantics are under test here; _fields needs a conditional
+        # mapping that this fixture does not build.
+        fingerprint = preflight["metadata_fingerprint"]
+        with self.store.engine.begin() as connection:
+            self.store._audit(connection, self.application_id, mock_dynamic_review.ACTION, {
+                "version": 1, "context": mock_dynamic_review._context(
+                    self.store, "fixture", self.application_id)[1],
+                "metadata_fingerprint": fingerprint,
+                "fields": [{"question_id": "state", "label": "State or province",
+                            "answer_id": "state", "control_id": "state", "control_name": "state",
+                            "options": [{"label": "Oklahoma", "value": "oklahoma"}],
+                            "condition": {"question_id": "country", "equals": "United States"}}],
+                "shapes": [], "shape_controls": [], "submission_enabled": False})
+        payloads = self.observation_payloads()
+        self.assertEqual(len(payloads), 3)
+        self.assertTrue(payloads[-1]["fields"])
+        self.assertEqual(payloads[-1]["shapes"], [])
         self.assertTrue(mock_dynamic_review.has_shape_observation(self.store, self.application_id))
-        self.assertEqual(self.client.get(self.path).json()["submission_enabled"], False)
+        self.assertIs(self.client.get(self.path).json()["submission_enabled"], False)
+
+    def test_fresh_exact_shape_consent_satisfies_run_without_erasing_historical_requirement(self):
+        observed, preflight = self.observe_manual_shape()
+        candidate = observed["shape_choice"]
+        self.assertIsNotNone(candidate)
+        self.assertTrue(mock_dynamic_review.has_shape_observation(self.store, self.application_id))
+        request = {"request_id": "shape-choice-historical-1", "fingerprint": candidate["fingerprint"],
+                   "choice": {"version": 1, "optional_sections": ["details"], "repeatable_groups": []},
+                   "acknowledged": True}
+        consent = self.client.post(self.path + "/shape-choice", json=request)
+        self.assertEqual(consent.status_code, 200, consent.text)
+        # The exact current shape is consented, so the run is satisfied for this observation.
+        controls = [{
+            "question_id": "region", "id": "region", "name": "region",
+            "tag": "select", "input_type": "select-one", "required": False,
+            "repeatable": False, "optional": True, "optional_section_id": "details",
+            "visible": True, "conditional": True,
+        }]
+        self.assertTrue(mock_dynamic_review.shape_choice_matches_current(
+            self.store, self.application_id, preflight, controls))
+        # The historical requirement remains, so a later shape-free observation still needs consent.
+        self.assertTrue(mock_dynamic_review.has_shape_observation(self.store, self.application_id))
+        self.assertIs(self.client.get(self.path).json()["submission_enabled"], False)
 
     def test_same_shape_post_consent_matches_current_and_stale_or_malformed_refuses(self):
         observed, preflight = self.observe_manual_shape()

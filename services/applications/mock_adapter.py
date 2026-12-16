@@ -559,6 +559,7 @@ def _record_dynamic_review(store, application_id, preflight, problem):
     # descriptors. It is not a rehearsal acknowledgement and cannot authorize
     # refill or submission.
     descriptors = problem.get("fields") if isinstance(problem, dict) else None
+    from services.applications import mock_dynamic_review
     # Unavailable inspection supplies no descriptors, so it never writes an observation: a
     # fake empty observation would be a real-looking row that clears the durable shape requirement.
     record_shape = (problem.get("shape_observation") is True
