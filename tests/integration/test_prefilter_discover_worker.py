@@ -358,12 +358,12 @@ class SavedSearchCaptureScoringTests(unittest.TestCase):
     def test_edit_before_worker_snapshot_records_the_rules_actually_scored(self):
         from workers.tasks import _load_saved_search_for_discovery
 
-        def edit_then_load(*args):
+        def edit_then_load(*args, **kwargs):
             save_search_profile(self.store, {
                 **self.search, "include_titles": ["Accountant"],
                 "required_keywords": [], "exclude_titles": [], "excluded_keywords": [],
             })
-            return _load_saved_search_for_discovery(*args)
+            return _load_saved_search_for_discovery(*args, **kwargs)
 
         with patch("workers.tasks._load_saved_search_for_discovery", side_effect=edit_then_load):
             self.assertEqual(self._run(), [("2", "fixture")])
@@ -380,8 +380,8 @@ class SavedSearchCaptureScoringTests(unittest.TestCase):
         from workers.tasks import _load_saved_search_for_discovery
         original = get_search_profile(self.store, "selected-search")["criteria"]
 
-        def load_then_edit(*args):
-            snapshot = _load_saved_search_for_discovery(*args)
+        def load_then_edit(*args, **kwargs):
+            snapshot = _load_saved_search_for_discovery(*args, **kwargs)
             save_search_profile(self.store, {**self.search, "include_titles": ["Astronaut"]})
             return snapshot
 
@@ -435,6 +435,12 @@ class SavedSearchCaptureScoringTests(unittest.TestCase):
 
     def test_edited_search_preserves_excluded_existing_matches_and_score_history(self):
         self._run(selected=False)
+        # The excluded Accountant posting has no classified skill, so its eager baseline score
+        # is null and records no MATCH_SCORED event. Give it one synthetic skill before the
+        # baseline recalculation so the excluded match carries a finite score to preserve.
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(m.jobs.c.title == "Accountant").values(
+                skills=["Accounting"]))
         recalculate(self.store, "fixture")
         with self.store.engine.connect() as connection:
             accountant_id = connection.execute(select(m.jobs.c.id).where(
