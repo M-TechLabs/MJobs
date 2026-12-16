@@ -188,7 +188,9 @@ def evaluate_job_priority_full(
     if isinstance(match, (int, float)) and isfinite(match):
         match_score = float(match)
     elif isinstance(match, Mapping):
-        score_val = match.get("score", match.get("match_score"))
+        score_val = match.get("score")
+        if score_val is None:
+            score_val = match.get("match_score")
         if isinstance(score_val, (int, float)) and isfinite(score_val):
             match_score = float(score_val)
 

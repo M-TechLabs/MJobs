@@ -88,3 +88,18 @@ def test_evaluate_job_priority_full():
     assert result["queue"]["tier"] == 0
     assert result["queue"]["queue_priority"] == "CRITICAL"
     assert result["queue"]["expedited"] is True
+
+
+def test_evaluate_job_priority_uses_zero_match_score_fallback_consistently():
+    result = evaluate_job_priority_full(
+        {"id": "job-zero-match"},
+        {"score": None, "match_score": 0},
+        now=NOW,
+    )
+
+    assert result["match_score"] == 0.0
+    assert result["priority_score"] == 0.0
+    assert result["divergence"]["match_score"] == 0.0
+    assert result["divergence"]["classification"] == "STRONGLY_ALIGNED"
+    assert result["queue"]["match_score"] == 0.0
+    assert result["affects_match_score"] is False

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import NoResultFound
@@ -18,12 +18,25 @@ from services.company_discovery.requests import (
 )
 from services.dedupe.route_redirects import resolve_aggregator_redirect
 from services.dedupe.routes import route_authority
+from services.company_discovery.verified_route_intents import (
+    approve_verified_route_discovery_intent,
+    dismiss_verified_route_discovery_intent,
+    read_verified_route_discovery_intent,
+    read_verified_route_discovery_intents_for_source,
+)
 
 
 class RouteDiscoveryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_profile_version: str = Field(min_length=1, max_length=128, pattern=r"^\S+$")
+
+
+class VerifiedRouteIntentReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_profile_version: str = Field(min_length=1, max_length=128, pattern=r"^\S+$")
+    revision: int = Field(ge=1)
 
 
 def _load_bound_context(
@@ -187,6 +200,77 @@ def create_company_route_discovery_router(
     """Create the profile/job/route-scoped blocked-ATS discovery router."""
     router = APIRouter()
     probe = resolver or resolve_aggregator_redirect
+
+    @router.get("/profiles/{profile_id}/verified-route-discovery-intents/{request_id}")
+    def read_verified_route_intent(
+        profile_id: str,
+        request_id: str,
+        expected_profile_version: str = Query(min_length=1, max_length=128, pattern=r"^\S+$"),
+    ) -> dict[str, Any]:
+        try:
+            with store.engine.connect() as connection:
+                receipt = read_verified_route_discovery_intent(
+                    connection, store, profile_id=profile_id,
+                    profile_version=expected_profile_version, request_id=request_id,
+                )
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
+        if receipt is None:
+            raise HTTPException(404, "Verified route discovery intent not found")
+        return receipt
+
+    @router.get("/profiles/{profile_id}/jobs/{job_id}/routes/{route_id}/verified-route-discovery-intents")
+    def read_verified_route_intents_for_route(
+        profile_id: str,
+        job_id: str,
+        route_id: str,
+        expected_profile_version: str = Query(min_length=1, max_length=128, pattern=r"^\S+$"),
+    ) -> list[dict[str, Any]]:
+        try:
+            with store.engine.connect() as connection:
+                return read_verified_route_discovery_intents_for_source(
+                    connection, store, profile_id=profile_id,
+                    profile_version=expected_profile_version,
+                    job_id=job_id, source_route_id=route_id,
+                )
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
+
+    @router.post("/profiles/{profile_id}/verified-route-discovery-intents/{request_id}/approve")
+    def approve_verified_route_intent(
+        profile_id: str,
+        request_id: str,
+        body: VerifiedRouteIntentReviewRequest,
+    ) -> dict[str, Any]:
+        try:
+            with store.engine.begin() as connection:
+                if connection.dialect.name == "sqlite":
+                    connection.exec_driver_sql("BEGIN IMMEDIATE")
+                return approve_verified_route_discovery_intent(
+                    connection, store, profile_id=profile_id,
+                    profile_version=body.expected_profile_version,
+                    request_id=request_id, revision=body.revision,
+                )
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
+
+    @router.post("/profiles/{profile_id}/verified-route-discovery-intents/{request_id}/dismiss")
+    def dismiss_verified_route_intent(
+        profile_id: str,
+        request_id: str,
+        body: VerifiedRouteIntentReviewRequest,
+    ) -> dict[str, Any]:
+        try:
+            with store.engine.begin() as connection:
+                if connection.dialect.name == "sqlite":
+                    connection.exec_driver_sql("BEGIN IMMEDIATE")
+                return dismiss_verified_route_discovery_intent(
+                    connection, store, profile_id=profile_id,
+                    profile_version=body.expected_profile_version,
+                    request_id=request_id, revision=body.revision,
+                )
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
 
     @router.post("/profiles/{profile_id}/jobs/{job_id}/routes/{route_id}/discover-blocked-ats")
     def discover_blocked_ats_from_route(

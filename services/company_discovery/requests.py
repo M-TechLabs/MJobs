@@ -1393,6 +1393,23 @@ def authorize_discovery_request(store, operation, *, connection=None):
 
 def _authorize_discovery_request(store, operation, connection, *, lock):
     params = operation['params']
+    typed_route_markers = {
+        "verified_route_intent_id",
+        "verified_route_intent_fingerprint",
+    }
+    if any(key in params for key in typed_route_markers):
+        try:
+            from services.company_discovery.verified_route_intents import (
+                authorize_verified_route_discovery_intent,
+            )
+            if (params.get("trigger_reason") != "NEW_ATS_TENANT"
+                    or params.get("verified_route_intent_id") != params.get("discovery_request_id")):
+                raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
+            return authorize_verified_route_discovery_intent(
+                store, operation, connection, lock=lock,
+            )
+        except ValueError as error:
+            raise PublicFetchError(str(error)) from None
     try:
         initial = connection.execute(select(m.company_discovery_requests).where(
             m.company_discovery_requests.c.id == params['discovery_request_id'])).mappings().one_or_none()
