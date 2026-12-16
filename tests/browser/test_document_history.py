@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright, expect
@@ -14,13 +15,161 @@ from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket, run_owned_browser_server
 from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
+from packages.persistence import models as m
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.documents.history import application_documents
 from tests.integration.test_spine import PROFILE
+from sqlalchemy import select, update
 
 
 class DocumentHistoryBrowserTests(unittest.TestCase):
+    def test_saved_resume_feedback_audit_is_mounted_from_local_preparation_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = Store(f"sqlite:///{(root/'feedback-history.db').as_posix()}")
+            store.migrate()
+            store.bind_workspace_mode('FIXTURE')
+            profile = dict(PROFILE, facts=[
+                dict(PROFILE['facts'][0]),
+                dict(PROFILE['facts'][1], id='sql-experience', kind='experience',
+                     text='Built SQL automation for nightly reports.'),
+            ])
+            store.save_profile(profile)
+            with fixture_server() as fixture:
+                discover(store, fixture, 'fixture')
+                job = store.jobs()[0]
+                with store.engine.begin() as connection:
+                    connection.execute(update(m.jobs).where(m.jobs.c.id == job['id']).values(
+                        skills=['Python', 'SQL']))
+
+                # Match the integration witness: omit one fictional approved fact
+                # on the first selector pass and let prepare() perform feedback.
+                from services.documents import generate
+                select_bullets = generate.tailor.select_bullet_rows
+
+                def omit_supported_fact(rows, target_job):
+                    selected, evidence = select_bullets(rows, target_job)
+                    self.assertIn('sql-experience', [row['fact_id'] for row in selected])
+                    evidence = dict(evidence)
+                    evidence['selected_bullet_fact_ids'] = []
+                    evidence['omitted_bullet_fact_ids'] = ['sql-experience']
+                    evidence['adjusted'] = True
+                    return [row for row in selected if row['fact_id'] != 'sql-experience'], evidence
+
+                with patch('services.documents.generate.tailor.select_bullet_rows',
+                           side_effect=omit_supported_fact):
+                    application_id = prepare(
+                        store, job['id'], 'fixture', root, tailor_resume=True)
+
+            prepared_resume = next(row for row in application_documents(
+                store, application_id, root) if row['kind'] == 'resume')
+            with store.engine.connect() as connection:
+                receipt = connection.execute(select(m.audit).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == 'DOCUMENTS_VALIDATED')).mappings().one()
+            receipt_resume = next(row for row in receipt['payload']['documents']
+                                  if row['id'] == prepared_resume['id'])
+            self.assertEqual(receipt_resume['jd_quality_audit'],
+                             prepared_resume['generation_context']['jd_quality_audit'])
+            self.assertEqual(receipt_resume['sha256'], prepared_resume['sha256'])
+
+            app = create_app(store, 'http://127.0.0.1:1', root,
+                             'redis://127.0.0.1:1/0', operation_mode='FIXTURE')
+            sock = bound_browser_socket()
+            origin = f'http://127.0.0.1:{sock.getsockname()[1]}'
+            server = uvicorn.Server(uvicorn.Config(app, log_level='error'))
+            thread = threading.Thread(
+                target=run_owned_browser_server, args=(server,),
+                kwargs={'sockets': [sock]}, daemon=True)
+            thread.start()
+            try:
+                deadline = time.monotonic() + 10
+                while not server.started:
+                    if not thread.is_alive() or time.monotonic() > deadline:
+                        self.fail('Document feedback history API did not start')
+                    time.sleep(.02)
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch(headless=True)
+                    context = browser.new_context()
+                    external = []
+
+                    def local_only(route):
+                        if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
+                            external.append(route.request.url)
+                            route.abort()
+                        else:
+                            route.continue_()
+
+                    context.route('**/*', local_only)
+                    page = context.new_page()
+                    page.goto(origin)
+                    page.evaluate("localStorage.setItem('mjobs-profile','fixture')")
+                    page.reload()
+                    page.get_by_role('navigation', name='Main navigation', exact=True).get_by_role(
+                        'button', name='Documents', exact=True).click()
+                    library = page.get_by_role('region', name='Document library', exact=True)
+                    library.get_by_role(
+                        'button',
+                        name=f"Open saved application for {job['title']} at {job['company']}",
+                        exact=True,
+                    ).click()
+                    expect(page.get_by_role('heading', name='Application details', exact=True)).to_be_visible()
+
+                    history = context.request.get(
+                        f'{origin}/profiles/fixture/applications/{application_id}/documents')
+                    self.assertEqual(history.status, 200)
+                    saved_resume = next(row for row in history.json()['documents']
+                                        if row['kind'] == 'resume')
+                    audit = saved_resume['regeneration_audit']
+                    self.assertEqual(audit['status'], 'AVAILABLE')
+                    self.assertEqual(audit['regeneration_count'], 1)
+                    self.assertEqual(audit['max_regenerations'], 1)
+                    self.assertEqual(audit['added_fact_count'], 1)
+                    self.assertEqual(audit['before']['supported_omitted_terms'], ['SQL'])
+                    self.assertEqual(audit['after']['supported_omitted_terms'], [])
+                    self.assertEqual(audit['after']['mentioned_terms'], ['Python', 'SQL'])
+
+                    document = page.get_by_role('region', name='resume version 1', exact=True)
+                    audit_view = document.get_by_role(
+                        'region', name='Preparation keyword feedback', exact=True)
+                    expect(audit_view).to_contain_text('Feedback passes used: 1 of 1.')
+                    expect(audit_view).to_contain_text('Approved facts added by feedback: 1.')
+                    before = audit_view.get_by_role('region', name='Before feedback', exact=True)
+                    after = audit_view.get_by_role('region', name='After feedback', exact=True)
+                    expect(before).to_contain_text('Approved facts used: 1')
+                    expect(before.get_by_role(
+                        'region', name='Before feedback: supported by an approved fact that was not included',
+                        exact=True)).to_contain_text('SQL')
+                    expect(after).to_contain_text('Approved facts used: 2')
+                    expect(after.get_by_role(
+                        'region', name='After feedback: supported by an approved fact that was not included',
+                        exact=True)).to_contain_text('None.')
+                    expect(after.get_by_role(
+                        'region', name='After feedback: terms mentioned through approved facts',
+                        exact=True)).to_contain_text('SQL')
+
+                    audit_text = audit_view.inner_text()
+                    for private_fact_id in saved_resume['fact_ids']:
+                        self.assertNotIn(private_fact_id, audit_text)
+                    for evidence_hash in saved_resume['sha256'].values():
+                        self.assertNotIn(evidence_hash, audit_text)
+                    page.reload()
+                    expect(page.get_by_role('heading', name='Application details', exact=True)).to_be_visible()
+                    reloaded_audit = page.get_by_role('region', name='resume version 1', exact=True).get_by_role(
+                        'region', name='Preparation keyword feedback', exact=True)
+                    expect(reloaded_audit).to_contain_text('Feedback passes used: 1 of 1.')
+                    expect(reloaded_audit.get_by_role('region', name='After feedback', exact=True)).to_contain_text('SQL')
+                    self.assertFalse(external)
+                    context.close()
+                    browser.close()
+            finally:
+                server.should_exit = True
+                thread.join(timeout=10)
+                sock.close()
+                store.engine.dispose()
+                self.assertFalse(thread.is_alive())
+
     def test_cover_letter_comparison_uses_only_validated_same_application_previews(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
