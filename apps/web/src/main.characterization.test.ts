@@ -97,6 +97,6 @@ describe('web entrypoint characterization', () => {
 
   it('mounts the resume impact panel only for the exact profile version and job fingerprint', () => {
     expect(mainSource).toContain("import { ResumeImpactAnalysisConnected } from './resume-impact-analysis';");
-    expect(mainSource).toContain('<ResumeImpactAnalysisConnected key={`impact:${profileId}:${detail.id}:${editor.version}:${detail.alignment_fingerprint}`} profileId={profileId} jobId={detail.id} profileVersion={editor.version} jobFingerprint={detail.alignment_fingerprint}/>');
+    expect(mainSource).toContain(`<ResumeImpactAnalysisConnected key={\`impact:\${profileId}:\${detail.id}:\${editor.version}:\${detail.alignment_fingerprint}\`} profileId={profileId} jobId={detail.id} profileVersion={editor.version} jobFingerprint={detail.alignment_fingerprint}/>`);
   });
 });

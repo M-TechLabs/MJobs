@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "issue": 463,
+  "requirement": "MJ-REF-052",
+  "result": "PASS",
+  "proposal_status": "PROPOSED_ISOLATED_NOT_INTEGRATED",
+  "recorded_at_utc": "2026-12-16T05:45:39Z",
+  "scope": "Literal #463 acceptance: profile/job-scoped resume bullet impact review (measurable impact, specificity, readability), metric-to-verified-source linking with missing-evidence requests, reviewable suggestions that preserve original facts/text and append-only decision history, exercised through the normal app entrypoint and one connected Chromium Job Detail flow on one synthetic application.",
+  "criteria": [
+    {
+      "id": "C1",
+      "text": "Flag weak/general bullets and assess evidence-backed specificity, impact and readability.",
+      "result": "PASS",
+      "evidence": "tests/unit/test_resume_impact_analysis.py covers general-wording and long-bullet flags without rewriting text, outcome classification, and exclusion of unapproved facts and years from impact metrics."
+    },
+    {
+      "id": "C2",
+      "text": "Link every existing metric to its verified evidence; ask for missing evidence instead of inventing numbers.",
+      "result": "PASS",
+      "evidence": "Unit cases link source-supported metrics to the verified fact and produce a prompt without generating a number for unsupported ones; a mutation guard rejects larger-number substring matches. The browser proof shows 'source confirmation needed' for the unsupported metric."
+    },
+    {
+      "id": "C3",
+      "text": "Present reviewable suggestions with source facts and preserve original text and decision history.",
+      "result": "PASS",
+      "evidence": "Integration cases verify append-only revisions, stale-scope 409s with no history change, and decision readback after SQLite reopen; the app mount test verifies population, injected rollback and reopen; the connected browser proof dismisses a finding, reloads Job Detail, and confirms original profile facts and a synthetic generated resume/cover-letter artifact set are unchanged."
+    }
+  ],
+  "test_strategy_coverage": {
+    "supported_unsupported_metrics": "unit",
+    "vague_bullets_missing_facts": "unit",
+    "mutation_guard_regression": "unit (larger-number substring)",
+    "browser_review_rejection_unchanged_facts_and_documents": "browser, one synthetic application"
+  },
+  "prerequisites": {
+    "MJ-REQ-092": "PASS (CAPABILITY_MATRIX.json at protected base)",
+    "MJ-REQ-095": "PASS (CAPABILITY_MATRIX.json at protected base)",
+    "MJ-REQ-096": "PASS (CAPABILITY_MATRIX.json at protected base)",
+    "queue_prerequisites_MJ-PR-026_027_148_149": "NOT_VERIFIED_IN_THIS_PROPOSAL"
+  },
+  "source": {
+    "protected_base_commit": "1998709036b1e202c144008a05755b5790f7db67",
+    "protected_base_tree": "98a6d4d4a2da04c2ed962146b11779e04e7f3b05",
+    "protected_base_description": "Merge pull request #1631 (protected main)",
+    "witness_commit": "d0ab221052a3f7d92939c219442ea62d9c1316d9",
+    "witness_tree": "d6a43a6a67345a7f4d4999c32b2a99d1244ea5c0",
+    "witness_delta_from_base": "tests/browser/test_resume_impact_analysis_connected_463.py only",
+    "source_blobs_at_protected_tree": {
+      "services/career_profile/resume_impact_analysis.py": "097b02b63fbfd23792c62b71df9cd574a791644c",
+      "apps/api/resume_impact_analysis.py": "dee2a3f387a2e6333341ec1d3d11db3b3ebc5d12",
+      "apps/web/src/resume-impact-analysis.tsx": "d0dbf12d74f0b8fc93a4da84a0b7a05816ad3a3a",
+      "apps/web/src/resume-impact-analysis-client.ts": "f864b240d6785a8539071555dccc7610208cbc97",
+      "packages/persistence/resume_impact.py": "ad18e4f98e7be67da63d6b38e913d1c545985e04",
+      "migrations/versions/20261216ri01_resume_impact_analysis_revisions.py": "300a581bd12888e52595182224fff783debb85bf"
+    },
+    "test_blobs_at_witness_tree": {
+      "tests/unit/test_resume_impact_analysis.py": "709481f99561c69c812f7681c66b0bb5ccd5bb53",
+      "tests/integration/test_resume_impact_analysis_api.py": "3beca30e9e4b1aafe965ceb1b330900107192b29",
+      "tests/integration/test_resume_impact_app_mount.py": "e96c7c1faa0c5802f856b80c7a1e02482836da3c",
+      "tests/browser/test_resume_impact_analysis_connected_463.py": "e692db3cbe3217f4ab103c74b2136b60533b8403"
+    },
+    "blob_note": "Git blob IDs; not JUnit or artifact file hashes."
+  },
+  "commands": {
+    "backend": {
+      "command": "python -m pytest tests/unit/test_resume_impact_analysis.py tests/integration/test_resume_impact_analysis_api.py tests/integration/test_resume_impact_app_mount.py -q -p no:cacheprovider",
+      "tree": "d6a43a6a67345a7f4d4999c32b2a99d1244ea5c0",
+      "result": "18 passed (6 unit, 7 SQLite API, 5 app mount and migration), 5.53s",
+      "junit_retained": false
+    },
+    "typecheck": {
+      "command": "npx tsc --noEmit (apps/web)",
+      "tree": "d6a43a6a67345a7f4d4999c32b2a99d1244ea5c0",
+      "result": "exit 0",
+      "junit_retained": false
+    },
+    "frontend": {
+      "command": "npx vitest run src/resume-impact-analysis-client.test.ts src/resume-impact-analysis.test.tsx src/main.characterization.test.ts (apps/web)",
+      "tree": "d6a43a6a67345a7f4d4999c32b2a99d1244ea5c0",
+      "result": "3 files, 20 tests passed",
+      "junit_retained": false
+    },
+    "build": {
+      "command": "npx vite build (apps/web) from cached dependencies",
+      "tree": "98a6d4d4a2da04c2ed962146b11779e04e7f3b05",
+      "result": "exit 0",
+      "junit_retained": false
+    },
+    "browser": {
+      "command": "python -m pytest tests/browser/test_resume_impact_analysis_connected_463.py -q -p no:cacheprovider",
+      "commit": "d0ab221052a3f7d92939c219442ea62d9c1316d9",
+      "result": "1 passed, 8.17s, one loopback headless Chromium run, one synthetic application",
+      "junit_retained": false
+    }
+  },
+  "not_run": {
+    "postgresql": "NOT_RUN",
+    "hosted_ci_and_release_checks": "NOT_RUN",
+    "other_browser_flows": "NOT_RUN",
+    "independent_non_author_review": "NOT_RECORDED_BY_THIS_PROPOSAL",
+    "full_web_vitest_suite_at_protected_tree": "NOT_RUN"
+  },
+  "limitations": [
+    "The browser witness covers one synthetic application and one loopback Chromium run.",
+    "No JUnit XML or artifact hashes were retained, so none are recorded.",
+    "Protected-main integration and review are required before this proposal becomes canonical."
+  ],
+  "no_claim": "This file does not change the current protected main matrix or index."
+}
