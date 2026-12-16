@@ -1883,6 +1883,103 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
                          "VERIFIED_ROUTE_DISCOVERY_ROUTE_PAIR_REQUEST_CONFLICT")
         self.assertEqual(self.store.count("verified_route_discovery_intents"), 1)
 
+    def read_route_intent_outcome_through_api(self, request_id):
+        route_path = (f"/profiles/{self.profile['id']}/jobs/route-save-job/"
+                      "routes/route-save-aggregator/verified-route-discovery-intents")
+        single_path = (f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                       f"{request_id}")
+        params = {"expected_profile_version": self.profile_version}
+        with patch("apps.api.company_route_discovery.resolve_aggregator_redirect") as resolver:
+            with self.client() as client:
+                listed = client.get(route_path, params=params)
+                single = client.get(single_path, params=params)
+            resolver.assert_not_called()
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(single.status_code, 200, single.text)
+        self.assertEqual(len(listed.json()), 1)
+        self.assertEqual(listed.json()[0]["outcome"], single.json()["outcome"])
+        return single.json()
+
+    def test_approved_route_intent_outcome_is_read_back_through_mounted_api_after_worker_refusal(self):
+        operation_id, intent = self.create_approved_route_intent_operation(
+            "outcome-refused-route"
+        )
+        queued = self.read_route_intent_outcome_through_api("outcome-refused-route")
+        self.assertEqual(queued["state"], "QUEUED")
+        self.assertEqual(queued["operation_id"], operation_id)
+        self.assertEqual(queued["outcome"]["status"], "queued")
+        self.assertIsNone(queued["outcome"]["reason"])
+
+        # Revoke the verified employer origin after approval. The worker's own
+        # authorization then refuses before any client exists, and the operation
+        # parameters stay intact so the intent link remains provable.
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_domains.delete().where(
+                m.company_domains.c.company_id == "route-save-company"))
+
+        from services.company_discovery.public_client import PublicFetchError
+        from workers.tasks import execute_operation
+        import rq
+
+        def client_trap(*args, **kwargs):
+            raise PublicFetchError("SYNTHETIC_CLIENT_TRAP")
+
+        with patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "PERSONAL",
+        }), patch("workers.tasks.PublicCompanyClient", side_effect=client_trap) as client, \
+             patch("socket.create_connection", side_effect=AssertionError("network trap")), \
+             patch("subprocess.Popen", side_effect=AssertionError("subprocess trap")), \
+             patch.object(rq.Queue, "enqueue", side_effect=AssertionError("RQ trap")):
+            outcome = execute_operation(operation_id)
+        self.assertEqual(outcome["status"], "BLOCKED", outcome)
+        client.assert_not_called()
+
+        refused = self.read_route_intent_outcome_through_api("outcome-refused-route")
+        self.assertEqual(refused["state"], "QUEUED")
+        self.assertEqual(refused["outcome"], {
+            "status": "refused",
+            "reason": "DISCOVERY_DOMAIN_AUTHORIZATION_CHANGED",
+            "operation_state": "BLOCKED",
+            "updated_at": refused["outcome"]["updated_at"],
+        })
+        self.assertIsNotNone(refused["outcome"]["updated_at"])
+
+        with self.client() as client:
+            foreign = client.get(
+                "/profiles/foreign-profile/verified-route-discovery-intents/outcome-refused-route",
+                params={"expected_profile_version": self.profile_version},
+            )
+        self.assertEqual(foreign.status_code, 404, foreign.text)
+        self.assertNotIn("outcome", foreign.text)
+        self.assertNotIn("DISCOVERY_DOMAIN_AUTHORIZATION_CHANGED", foreign.text)
+
+    def test_approved_route_intent_outcome_reports_succeeded_failed_stale_and_unknown_states(self):
+        cases = [
+            ("outcome-succeeded-route", {"state": "COMPLETED", "error": None}, "succeeded", None),
+            ("outcome-failed-route", {"state": "FAILED", "error": "NETWORK_ERROR"}, "failed",
+             "NETWORK_ERROR"),
+            ("outcome-unsafe-route", {"state": "FAILED", "error": "https://private.example/x y"},
+             "failed", "UNRECOGNIZED_FAILURE"),
+            ("outcome-stale-route", {"state": "RUNNING",
+                                     "lease_expires_at": "2026-01-01T00:00:00Z"}, "stale", None),
+            ("outcome-running-route", {"state": "RUNNING",
+                                       "lease_expires_at": "2099-01-01T00:00:00Z"}, "running", None),
+            ("outcome-unknown-route", {"state": "RECOVERING"}, "unknown", None),
+        ]
+        operation_id, _ = self.create_approved_route_intent_operation("outcome-state-route")
+        for _request_id, values, status, reason in cases:
+            with self.subTest(status=status):
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.operations).where(
+                        m.operations.c.id == operation_id).values(
+                            {"error": None, "lease_expires_at": None, **values}))
+                outcome = self.read_route_intent_outcome_through_api("outcome-state-route")["outcome"]
+                self.assertEqual(outcome["status"], status)
+                self.assertEqual(outcome["reason"], reason)
+                self.assertEqual(outcome["operation_state"], values["state"])
+                self.assertNotIn("https://private.example", str(outcome))
+
 
 if __name__ == "__main__":
     unittest.main()

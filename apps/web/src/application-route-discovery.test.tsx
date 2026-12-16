@@ -24,6 +24,7 @@ const pendingRouteIntent: VerifiedRouteDiscoveryIntentReceipt = {
   provider: 'greenhouse', tenant: 'routefeedback', state: 'NEEDS_ORIGIN_REVIEW',
   revision: 1, operation_id: null, can_approve: true,
 };
+const queuedOutcome = {status: 'queued' as const, reason: null, operation_state: 'QUEUED', updated_at: null};
 const checkLabel = 'Check employer route';
 const saveLabel = 'Save detected destination as selectable route';
 const savedText = /Saved as a selectable route\./;
@@ -74,7 +75,7 @@ describe('application route discovery', () => {
 
   it('recovers a saved review on a fresh mount without checking or saving a route', async () => {
     const queued = {...pendingRouteIntent, state: 'QUEUED' as const,
-      operation_id: 'operation-route-1', revision: 2, can_approve: false};
+      operation_id: 'operation-route-1', revision: 2, can_approve: false, outcome: queuedOutcome};
     const onCheck = vi.fn<Props['onCheck']>().mockResolvedValue(destinationA);
     const onSaveDestination = vi.fn<NonNullable<Props['onSaveDestination']>>().mockResolvedValue(pendingRouteIntent);
     const onReadVerifiedRouteIntents = vi.fn<NonNullable<Props['onReadVerifiedRouteIntents']>>()
@@ -110,7 +111,7 @@ describe('application route discovery', () => {
       .mockReturnValue(save.promise);
     const onApproveVerifiedRouteIntent = vi.fn<NonNullable<Props['onApproveVerifiedRouteIntent']>>()
       .mockResolvedValue({...pendingRouteIntent, state: 'QUEUED', operation_id: 'operation-race-1',
-        revision: 2, can_approve: false});
+        revision: 2, can_approve: false, outcome: queuedOutcome});
     const value = props({profileId: pendingRouteIntent.profile_id, jobId: pendingRouteIntent.job_id,
       onReadVerifiedRouteIntents, onSaveDestination, onApproveVerifiedRouteIntent});
     await render(value);
@@ -188,7 +189,7 @@ describe('application route discovery', () => {
 
   it('approves a profile and route bound typed intent using its returned revision', async () => {
     const queued = {...pendingRouteIntent, state: 'QUEUED' as const,
-      revision: 2, operation_id: 'operation-1', can_approve: false};
+      revision: 2, operation_id: 'operation-1', can_approve: false, outcome: queuedOutcome};
     const onApproveVerifiedRouteIntent = vi.fn(async () => queued);
     const value = props({
       profileId: 'profile-a', jobId: 'job-1',
@@ -436,5 +437,46 @@ describe('application route discovery', () => {
 
     await click(discoverLabel);
     expect(container.textContent).toContain('ATS discovery review is unavailable for this route.');
+  });
+
+  it('renders every durable route-intent outcome from the API response, never static queued copy', async () => {
+    const base = {...pendingRouteIntent, state: 'QUEUED' as const, revision: 2,
+      operation_id: 'operation-outcome-1', can_approve: false};
+    const outcome = (status: string, reason: string | null, operation_state: string) =>
+      ({status, reason, operation_state, updated_at: null});
+    const cases: Array<[string, unknown, string, string?]> = [
+      ['queued', outcome('queued', null, 'QUEUED'), 'was approved and queued'],
+      ['running', outcome('running', null, 'RUNNING'), 'Employer discovery is running'],
+      ['succeeded', outcome('succeeded', null, 'COMPLETED'), 'Employer discovery completed'],
+      ['refused', outcome('refused', 'DISCOVERY_DOMAIN_AUTHORIZATION_CHANGED', 'BLOCKED'),
+        'refused by the worker. Reason: DISCOVERY_DOMAIN_AUTHORIZATION_CHANGED.'],
+      ['failed', outcome('failed', 'NETWORK_ERROR', 'FAILED'),
+        'Employer discovery failed. Reason: NETWORK_ERROR.'],
+      ['failed-unsafe', outcome('failed', 'https://private.example/x', 'FAILED'),
+        'Employer discovery failed. No application', 'private.example'],
+      ['stale', outcome('stale', null, 'RUNNING'), 'status is stale'],
+      ['unknown', outcome('unknown', null, 'RECOVERING'), 'status is unknown'],
+      ['missing', null, 'Discovery status is unavailable'],
+    ];
+    for (const [key, value, expected, forbidden] of cases) {
+      const receipt = {...base, outcome: value} as unknown as VerifiedRouteDiscoveryIntentReceipt;
+      const current = props({profileId: 'profile-a', jobId: 'job-1',
+        onReadVerifiedRouteIntents: vi.fn(async () => [receipt])});
+      await render(current, `outcome-${key}`);
+      expect(container.textContent, key).toContain(expected);
+      if (key !== 'queued') expect(container.textContent, key).not.toContain('was approved and queued');
+      if (forbidden) expect(container.textContent, key).not.toContain(forbidden);
+    }
+  });
+
+  it('rejects a route-intent outcome that is not a known typed shape', async () => {
+    const malformed = {...pendingRouteIntent, state: 'QUEUED' as const, revision: 2,
+      operation_id: 'operation-bad-1', can_approve: false,
+      outcome: {status: 'succeeded-ish', reason: null, operation_state: 'COMPLETED', updated_at: null}};
+    const value = props({profileId: 'profile-a', jobId: 'job-1',
+      onReadVerifiedRouteIntents: vi.fn(async () => [malformed as unknown as VerifiedRouteDiscoveryIntentReceipt])});
+    await render(value, 'malformed-outcome');
+    expect(container.textContent).not.toContain('Employer discovery completed');
+    expect(container.textContent).toContain('Discovery status could not be read');
   });
 });

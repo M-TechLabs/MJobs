@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
@@ -24,6 +25,7 @@ from workers.dispatch import enqueue_operation
 
 _ROUTE_FIELDS = ("id", "job_id", "company_id", "provider", "tenant", "requisition", "url")
 _ROUTE_INTENT_PREFIX = "verified-route-discovery-v1"
+_TYPED_REASON = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 
 
 def _digest(value):
@@ -191,6 +193,50 @@ def _intent_payload(row, *, can_approve=False):
         "operation_id": row["operation_id"],
         "can_approve": bool(can_approve),
     }
+
+
+def _route_intent_outcome(connection, row):
+    """Project the durable worker state of an approved intent's operation.
+
+    The intent row itself stays QUEUED after enqueue; the linked operation is
+    the only durable source of progress. Any missing, foreign, or unrecognized
+    state is reported as unknown rather than omitted.
+    """
+    if row["operation_id"] is None:
+        return None
+    operation = connection.execute(select(
+        m.operations.c.kind, m.operations.c.entity_id, m.operations.c.state,
+        m.operations.c.error, m.operations.c.params,
+        m.operations.c.lease_expires_at, m.operations.c.updated_at,
+    ).where(m.operations.c.id == row["operation_id"])).mappings().one_or_none()
+    if (operation is None or operation["kind"] != "COMPANY_DISCOVER"
+            or operation["entity_id"] != row["company_id"]
+            or not isinstance(operation["params"], dict)
+            or operation["params"].get("profile_id") != row["profile_id"]
+            or operation["params"].get("verified_route_intent_id") != row["id"]):
+        return {"status": "unknown", "reason": None,
+                "operation_state": None, "updated_at": None}
+    state = operation["state"]
+    error = operation["error"]
+    typed = error if isinstance(error, str) and _TYPED_REASON.fullmatch(error) else None
+    reason = None
+    if state == "QUEUED":
+        status = "queued"
+    elif state == "RUNNING":
+        lease = operation["lease_expires_at"]
+        status = "stale" if not lease or lease <= now() else "running"
+    elif state == "COMPLETED":
+        status = "succeeded"
+    elif state == "BLOCKED":
+        status, reason = "refused", typed or "UNRECOGNIZED_FAILURE"
+    elif state in ("FAILED", "DEAD_LETTERED"):
+        status, reason = "failed", typed or "UNRECOGNIZED_FAILURE"
+    elif state == "CANCELLED":
+        status, reason = "failed", "OPERATION_CANCELLED"
+    else:
+        status = "unknown"
+    return {"status": status, "reason": reason,
+            "operation_state": state, "updated_at": operation["updated_at"]}
 
 
 def create_verified_route_discovery_intent(
@@ -479,9 +525,11 @@ def read_verified_route_discovery_intent(
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_PROFILE_STALE")
     context = _context_for_row(connection, store, row, lock=False)
     origin = _origin_snapshot(connection, row["company_id"], lock=False)
-    return _intent_payload(row, can_approve=(
+    payload = _intent_payload(row, can_approve=(
         context["policy_enabled"] and row["state"] == "NEEDS_ORIGIN_REVIEW" and origin is not None
     ))
+    payload["outcome"] = _route_intent_outcome(connection, row)
+    return payload
 
 
 def read_verified_route_discovery_intents_for_source(
@@ -732,7 +780,10 @@ def approve_verified_route_discovery_intent(
         "operation_id": operation_id, "operation_revision": new_revision,
         "origin_snapshot": origin, "origin_sha256": origin_digest,
     })
-    return _intent_payload(dict(next_row, state="QUEUED", operation_id=operation_id))
+    queued = dict(next_row, state="QUEUED", operation_id=operation_id)
+    payload = _intent_payload(queued)
+    payload["outcome"] = _route_intent_outcome(connection, queued)
+    return payload
 
 
 def authorize_verified_route_discovery_intent(

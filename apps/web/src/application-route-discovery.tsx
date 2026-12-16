@@ -31,6 +31,13 @@ export type BlockedAtsDiscoveryReceipt = {
   } | null;
 };
 
+export type VerifiedRouteIntentOutcome = {
+  status: 'queued' | 'running' | 'succeeded' | 'refused' | 'failed' | 'stale' | 'unknown';
+  reason: string | null;
+  operation_state: string | null;
+  updated_at: string | null;
+};
+
 export type VerifiedRouteDiscoveryIntentReceipt = {
   id: string;
   request_id: string;
@@ -46,6 +53,7 @@ export type VerifiedRouteDiscoveryIntentReceipt = {
   revision: number;
   operation_id: string | null;
   can_approve: boolean;
+  outcome?: VerifiedRouteIntentOutcome | null;
 };
 
 type Props = {
@@ -100,6 +108,43 @@ const VALID_OPERATION_STATUSES = new Set([
 const VALID_ROUTE_INTENT_STATES = new Set([
   'NEEDS_ORIGIN_REVIEW', 'QUEUED', 'DISMISSED', 'COALESCED',
 ]);
+const VALID_ROUTE_INTENT_OUTCOMES = new Set([
+  'queued', 'running', 'succeeded', 'refused', 'failed', 'stale', 'unknown',
+]);
+const SAFE_TYPED_REASON = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+function isRouteIntentOutcome(value: unknown): value is VerifiedRouteIntentOutcome {
+  if (!value || typeof value !== 'object') return false;
+  const raw = value as Record<string, unknown>;
+  return typeof raw.status === 'string' && VALID_ROUTE_INTENT_OUTCOMES.has(raw.status)
+    && (raw.reason === null || typeof raw.reason === 'string')
+    && (raw.operation_state === null || typeof raw.operation_state === 'string')
+    && (raw.updated_at === null || typeof raw.updated_at === 'string');
+}
+
+function RouteIntentOutcome({ outcome }: { outcome: VerifiedRouteIntentOutcome | null | undefined }) {
+  if (!outcome) {
+    return <p role="alert">Discovery status is unavailable. Reload the selected job to read its durable state. Nothing was resent.</p>;
+  }
+  const reason = outcome.reason && SAFE_TYPED_REASON.test(outcome.reason)
+    ? ` Reason: ${outcome.reason}.` : '';
+  switch (outcome.status) {
+    case 'queued':
+      return <p>Employer discovery was approved and queued from verified employer-origin evidence. No application was submitted.</p>;
+    case 'running':
+      return <p>Employer discovery is running. No application was submitted.</p>;
+    case 'succeeded':
+      return <p>Employer discovery completed. No application was submitted.</p>;
+    case 'refused':
+      return <p>Employer discovery was refused by the worker.{reason} No application was submitted.</p>;
+    case 'failed':
+      return <p>Employer discovery failed.{reason} No application was submitted. It is not retried automatically.</p>;
+    case 'stale':
+      return <p role="alert">Employer discovery status is stale: its worker lease expired. Reload the selected job to refresh. Nothing was resent.</p>;
+    default:
+      return <p role="alert">Employer discovery status is unknown. Reload the selected job to refresh. Nothing was resent.</p>;
+  }
+}
 
 export function validateVerifiedRouteIntentReceipt(
   value: unknown,
@@ -125,6 +170,7 @@ export function validateVerifiedRouteIntentReceipt(
     || typeof raw.revision !== 'number' || !Number.isInteger(raw.revision) || raw.revision < 1
     || !(raw.operation_id === null || (typeof raw.operation_id === 'string' && raw.operation_id.length > 0))
     || typeof raw.can_approve !== 'boolean'
+    || (raw.outcome !== undefined && raw.outcome !== null && !isRouteIntentOutcome(raw.outcome))
     || (expectedProfileId !== undefined && raw.profile_id !== expectedProfileId)
     || (expectedJobId !== undefined && raw.job_id !== expectedJobId)
     || (raw.state === 'QUEUED' && raw.operation_id === null)
@@ -387,10 +433,11 @@ function RouteDiscoveryState({ routeId, routeLabel, profileId, jobId, disabled =
           onClick={() => void reviewVerifiedRouteIntent('dismiss', intent)}>{routeIntentAction === 'dismiss' && routeIntent?.request_id === intent.request_id ? 'Dismissing review…' : 'Dismiss discovery review'}</button>}
         {routeIntentFailed && <p role="alert">The discovery review could not be updated. It remains unchanged; reload the selected job before retrying.</p>}
       </>}
-      {intent.state === 'QUEUED' && <p>Employer discovery was approved and queued from verified employer-origin evidence. No application was submitted.</p>}
+      {intent.state === 'QUEUED' && <RouteIntentOutcome outcome={intent.outcome} />}
       {intent.state === 'COALESCED' && <p>This exact ATS tenant is already monitored; no duplicate discovery operation was queued.</p>}
       {intent.state === 'DISMISSED' && <p>The discovery review was dismissed. The saved route and route selection are unchanged.</p>}
     </div>)}
+    {routeIntentFailed && routeIntents.length === 0 && <p role="alert">Discovery status could not be read. Reload the selected job to read its durable state. Nothing was resent.</p>}
     {result?.status === 'RESOLVED_EMPLOYER_ROUTE' && candidate && <div role="status">
       <p>Redirect reached a verified employer domain. Review the destination before using it. Your saved route and selection are unchanged.</p>
       <a href={candidate} target="_blank" rel="noreferrer">Review detected employer destination ↗</a>
