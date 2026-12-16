@@ -74,10 +74,42 @@ from services.applications.provider_registry import (
     DEFAULT_APPLICATION_ADAPTER_REGISTRY,
 )
 from services.applications.controlled_dry_run import ControlledDryRunError, execute as execute_controlled_dry_run
+from services.applications.rehearsal_store import (
+    RehearsalStoreError, require_application_unpaused,
+)
 
 
 class FixtureOperationDisabled(Exception):
     """A queued fixture task must not run after switching to personal mode."""
+
+
+def _paused_application_operation(store, operation_id):
+    """Leave a queued application operation untouched while its app is paused."""
+    with store.engine.connect() as connection:
+        operation = connection.execute(select(
+            m.operations.c.kind, m.operations.c.entity_id,
+            m.operations.c.params, m.operations.c.state,
+            m.operations.c.cancel_requested,
+        ).where(m.operations.c.id == operation_id)).mappings().one_or_none()
+        if (operation is None or operation["kind"] not in {
+                "APPLY_MOCK", "APPLICATION_FORM_REVIEW"}
+                or operation["state"] != "QUEUED" or operation["cancel_requested"]):
+            return None
+        params = operation["params"] if isinstance(operation["params"], dict) else {}
+        profile_id = params.get("profile_id")
+        if not isinstance(profile_id, str) or not profile_id:
+            profile_id = connection.execute(select(m.applications.c.profile_id).where(
+                m.applications.c.id == operation["entity_id"],
+            )).scalar_one_or_none()
+        if not isinstance(profile_id, str) or not profile_id:
+            return "APPLICATION_AUTOMATION_CONTROL_UNAVAILABLE"
+        try:
+            require_application_unpaused(
+                connection, profile_id, operation["entity_id"],
+            )
+        except RehearsalStoreError as error:
+            return error.code
+    return None
 
 
 def _classify_unexpected_failure(error):
@@ -311,6 +343,12 @@ def execute_operation(operation_id, *, registry_module=None,
                 raise ValueError("FIXTURE_MOCK_SESSION_APPLY_MOCK_ONLY")
             if fixture_browser_session.operation_id != operation_id:
                 raise ValueError("FIXTURE_MOCK_SESSION_OPERATION_MISMATCH")
+        pause_refusal = _paused_application_operation(store, operation_id)
+        if pause_refusal:
+            return {"operation_id": operation_id,
+                    "status": ("PAUSED" if pause_refusal == "APPLICATION_AUTOMATION_PAUSED"
+                               else "BLOCKED"),
+                    "error": pause_refusal}
         operation = claim(store, operation_id, _return_diagnostic_refusal=True)
         if operation is None:
             return {"status": "ALREADY_CLAIMED_OR_CAPACITY"}
@@ -381,6 +419,22 @@ def execute_operation(operation_id, *, registry_module=None,
 
             def check():
                 remaining_seconds()
+                if operation["kind"] in {"APPLY_MOCK", "APPLICATION_FORM_REVIEW"}:
+                    profile_id = params.get("profile_id")
+                    if not isinstance(profile_id, str) or not profile_id:
+                        with store.engine.connect() as connection:
+                            profile_id = connection.execute(
+                                select(m.applications.c.profile_id).where(
+                                    m.applications.c.id == operation["entity_id"],
+                                )
+                            ).scalar_one_or_none()
+                    try:
+                        with store.engine.connect() as connection:
+                            require_application_unpaused(
+                                connection, profile_id, operation["entity_id"],
+                            )
+                    except RehearsalStoreError as failure:
+                        raise ControlledDryRunError(failure.code) from None
 
             def source_transport_poll():
                 remaining = deadline - time.monotonic()
@@ -726,6 +780,8 @@ def execute_operation(operation_id, *, registry_module=None,
         except AttemptConflict as failure:
             state, error = "BLOCKED", failure.code
         except ControlledDryRunError as failure:
+            state, error = "BLOCKED", failure.code
+        except RehearsalStoreError as failure:
             state, error = "BLOCKED", failure.code
         except OperationTimedOut:
             state, error = "FAILED", "OPERATION_TIMEOUT"

@@ -100,8 +100,10 @@ def _validated_control_payload(payload, profile_id: str, application_id: str) ->
     return payload
 
 
-def _controls_from_connection(connection, profile_id: str, application_id: str) -> dict:
-    _control_scope(connection, profile_id, application_id)
+def _controls_from_connection(
+    connection, profile_id: str, application_id: str, *, lock=False,
+) -> dict:
+    _control_scope(connection, profile_id, application_id, lock=lock)
     payload = _latest_control_payload(connection, application_id)
     if payload is not None:
         return _control_view(_validated_control_payload(payload, profile_id, application_id))
@@ -130,6 +132,16 @@ def get_controlled_controls(store, profile_id: str, application_id: str) -> dict
     """Return the latest durable controlled-rehearsal settings, fail closed by default."""
     with store.engine.connect() as connection:
         return _controls_from_connection(connection, profile_id, application_id)
+
+
+def require_application_unpaused(
+    connection, profile_id: str, application_id: str, *, lock=False,
+) -> dict:
+    """Require the durable per-application automation control to allow work."""
+    controls = _controls_from_connection(connection, profile_id, application_id, lock=lock)
+    if controls["paused"]:
+        raise RehearsalStoreError("APPLICATION_AUTOMATION_PAUSED")
+    return controls
 
 
 def set_controlled_controls(store, profile_id: str, application_id: str, *,

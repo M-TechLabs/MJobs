@@ -3167,9 +3167,37 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             reject_ashby_mock_submit(store, application, submit=value.submit)
         except AttemptConflict as error:
             raise HTTPException(409, {"code": error.code}) from None
+        from services.applications.rehearsal_store import (
+            RehearsalStoreError, require_application_unpaused,
+        )
         if value.request_id is None:
             # Existing clients retain their original deterministic outbox identity.
-            return queued("APPLY_MOCK", application_id, {"submit": value.submit})
+            try:
+                with store.engine.begin() as connection:
+                    require_application_unpaused(
+                        connection, profile_id, application_id, lock=True,
+                    )
+                    return queued("APPLY_MOCK", application_id,
+                                  {"submit": value.submit}, connection=connection)
+            except RehearsalStoreError as error:
+                raise HTTPException(409, {"code": error.code}) from None
+        operation_id = identity(
+            "application-run-request-v1", profile_id, application_id, value.request_id,
+        )
+        with store.engine.connect() as connection:
+            existing = connection.execute(select(m.operations.c.id).where(
+                m.operations.c.id == operation_id,
+                m.operations.c.kind == "APPLY_MOCK",
+                m.operations.c.entity_id == application_id,
+            )).scalar_one_or_none()
+        if existing is None:
+            try:
+                with store.engine.begin() as connection:
+                    require_application_unpaused(
+                        connection, profile_id, application_id, lock=True,
+                    )
+            except RehearsalStoreError as error:
+                raise HTTPException(409, {"code": error.code}) from None
         try:
             return queue_mock_run(store, profile_id, application_id,
                                   submit=value.submit, request_id=value.request_id)
