@@ -11,10 +11,11 @@ Two layers, both checked in:
    transport parses. Evidence for the prerequisite is an offline replay of the fixture capsule.
 
 Layer 3 (IssueEightyOrdinaryLocalTests) runs the production CLI over the first-party runtime
-(tools.verification.dependency_admission_runtime) with a recording external Orca stub. Only the Orca
-process runner and the Project #1 selector input are test-only. Ordinary-local work is released by the
-gates; the verified dependent chain is currently blocked at the adapter seam that lacks
-OrcaTransport.read_coordinator_inbox, and that failure is kept visible in the owned file.
+(tools.verification.dependency_admission_runtime), real SQLite ledger and current OrcaTransport.
+Only the external Orca process and Project #1 selector input are replaced by isolated recording
+test inputs. The tests cover exact worker/verifier evidence, coordinator-mailbox readback,
+durable retry/backoff across restart and approved remediation creation. Ordinary-local admission
+is separate from the V42 native/operator holds, which remain held; no live Orca Task is created.
 """
 
 from __future__ import annotations
