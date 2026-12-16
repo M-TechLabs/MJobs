@@ -284,14 +284,17 @@ class SourceHttpClient:
             active_response = []
 
             def interrupt_request():
+                # Close a per-request transport before response cleanup: a blocked
+                # body read can hold the response's cleanup, so the transport must
+                # be torn down first (restores the ordering from d52630068, #770).
+                if not pooled:
+                    try:
+                        client.close()
+                    except Exception:
+                        pass
                 if active_response:
                     try:
                         active_response[0].close()
-                    except Exception:
-                        pass
-                elif not pooled:
-                    try:
-                        client.close()
                     except Exception:
                         pass
 

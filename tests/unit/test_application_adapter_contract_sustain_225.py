@@ -159,7 +159,22 @@ class ApplicationAdapterContractTests(unittest.TestCase):
                         second = analyze_application_form(
                             provider, markup, route_url=ROUTES[provider])
                         self.assertEqual(first, second)
-                        self.assertEqual(first["status"], "REVIEW_REQUIRED")
+                        if provider == "generic_html":
+                            # PR #1544 (issue #123, MJ-REQ-122.A10): the metadata-only
+                            # analyzer pins each markup to one exact outcome. Challenge
+                            # markup pauses for review; markup it cannot prove fails closed.
+                            if markup is AUTH_CHALLENGE_HTML:
+                                self.assertEqual(first["status"], "REVIEW_REQUIRED")
+                                self.assertEqual(first["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                            else:
+                                self.assertEqual(first["status"], "UNKNOWN")
+                                self.assertEqual(first["reason"], "FORM_STRUCTURE_UNSUPPORTED")
+                                self.assertEqual(first["fields"], [])
+                            for field in first["fields"]:
+                                self.assertTrue(field["review_reason"])
+                                self.assertNotIn("value", field)
+                        else:
+                            self.assertEqual(first["status"], "REVIEW_REQUIRED")
                         serialized = json.dumps(first)
                         self.assertNotIn("PRIVATE_CHALLENGE", serialized)
                         self.assertNotIn("PRIVATE_PASSWORD", serialized)
