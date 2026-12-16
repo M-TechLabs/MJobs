@@ -305,6 +305,16 @@ def _latest_revision(connection, profile_id, source_id):
         )).scalar_one())
 
 
+def _require_scope(company_source_id, profile_id):
+    source_id = str(company_source_id or "").strip()
+    profile_id = str(profile_id or "").strip()
+    if not source_id:
+        raise ValueError("COMPANY_CONTEXT_SOURCE_REQUIRED")
+    if not profile_id:
+        raise ValueError("COMPANY_CONTEXT_PROFILE_REQUIRED")
+    return source_id, profile_id
+
+
 def refresh_company_context(store, company_source_id, *, profile_id,
                             expected_profile_version, expected_revision,
                             request_id, source_url, summarize, client=None,
@@ -468,21 +478,24 @@ def refresh_company_context(store, company_source_id, *, profile_id,
 
 
 def review_generated_company_context(store, revision_id, *, approved,
-                                     content_sha256, company_source_id=None):
-    """Record one explicit review on a pending generated revision."""
+                                     content_sha256, profile_id,
+                                     company_source_id):
+    """Record one explicit review on a pending revision in its exact scope."""
     if type(approved) is not bool:
         raise ValueError("COMPANY_CONTEXT_REVIEW_INVALID")
     if not isinstance(content_sha256, str) or not _SHA256.fullmatch(content_sha256):
         raise ValueError("COMPANY_CONTEXT_CONTENT_CHANGED")
+    source_id, profile_id = _require_scope(company_source_id, profile_id)
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
-        query = select(m.company_intelligence_revisions).where(
-            m.company_intelligence_revisions.c.id == revision_id)
-        if company_source_id is not None:
-            query = query.where(
-                m.company_intelligence_revisions.c.company_source_id == company_source_id)
-        row = connection.execute(query.with_for_update()).mappings().one_or_none()
+        scope = (
+            m.company_intelligence_revisions.c.id == revision_id,
+            m.company_intelligence_revisions.c.profile_id == profile_id,
+            m.company_intelligence_revisions.c.company_source_id == source_id,
+        )
+        row = connection.execute(select(m.company_intelligence_revisions).where(
+            *scope).with_for_update()).mappings().one_or_none()
         if row is None:
             raise ValueError("COMPANY_CONTEXT_REVISION_NOT_FOUND")
         actual_hash = hashlib.sha256(row["content"].encode("utf-8")).hexdigest()
@@ -512,24 +525,23 @@ def review_generated_company_context(store, revision_id, *, approved,
                     != list(row["approved_fact_ids"])):
                 raise ValueError("COMPANY_CONTEXT_PROFILE_STALE")
         timestamp = now()
-        connection.execute(m.company_intelligence_revisions.update().where(
-            m.company_intelligence_revisions.c.id == revision_id,
-        ).values(review_state=wanted_state, reviewed_at=timestamp))
+        changed = connection.execute(m.company_intelligence_revisions.update().where(
+            *scope).values(review_state=wanted_state, reviewed_at=timestamp))
+        if changed.rowcount != 1:
+            raise ValueError("COMPANY_CONTEXT_REVISION_NOT_FOUND")
         current = connection.execute(select(m.company_intelligence_revisions).where(
-            m.company_intelligence_revisions.c.id == revision_id,
-        )).mappings().one()
+            *scope)).mappings().one()
         return _display(connection, current)
 
 
-def list_generated_company_contexts(store, company_source_id, *, profile_id=None):
+def list_generated_company_contexts(store, company_source_id, *, profile_id):
     """Return immutable generated revisions newest first for the exact scope."""
+    source_id, profile_id = _require_scope(company_source_id, profile_id)
     with store.engine.connect() as connection:
-        query = select(m.company_intelligence_revisions).where(
-            m.company_intelligence_revisions.c.company_source_id == company_source_id)
-        if profile_id is not None:
-            query = query.where(
-                m.company_intelligence_revisions.c.profile_id == profile_id)
-        rows = connection.execute(query.order_by(
+        rows = connection.execute(select(m.company_intelligence_revisions).where(
+            m.company_intelligence_revisions.c.company_source_id == source_id,
+            m.company_intelligence_revisions.c.profile_id == profile_id,
+        ).order_by(
             m.company_intelligence_revisions.c.revision.desc(),
             m.company_intelligence_revisions.c.created_at.desc(),
         )).mappings()
@@ -538,9 +550,10 @@ def list_generated_company_contexts(store, company_source_id, *, profile_id=None
 
 def approved_generated_company_context(store, company_source_id, profile_id):
     """Return the newest approved generated revision that still passes fences."""
+    source_id, profile_id = _require_scope(company_source_id, profile_id)
     with store.engine.connect() as connection:
         rows = connection.execute(select(m.company_intelligence_revisions).where(
-            m.company_intelligence_revisions.c.company_source_id == company_source_id,
+            m.company_intelligence_revisions.c.company_source_id == source_id,
             m.company_intelligence_revisions.c.profile_id == profile_id,
             m.company_intelligence_revisions.c.review_state == "APPROVED",
         ).order_by(

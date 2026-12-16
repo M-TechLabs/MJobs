@@ -187,7 +187,8 @@ class CompanyContextRefreshTests(unittest.TestCase):
             summarize=self._summarize(), client=self._client(),
         )
         accepted = refresh.review_generated_company_context(
-            self.store, first["id"], approved=True,
+            self.store, first["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
             content_sha256=first["content_sha256"],
         )
         self.assertEqual(accepted["review_state"], "APPROVED")
@@ -355,7 +356,8 @@ class CompanyContextRefreshTests(unittest.TestCase):
         self.assertEqual(self.store.count("company_intelligence_revisions"), 1)
 
         accepted = refresh.review_generated_company_context(
-            self.store, first["id"], approved=True,
+            self.store, first["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
             content_sha256=first["content_sha256"],
         )
         self.assertEqual(accepted["review_state"], "APPROVED")
@@ -419,7 +421,8 @@ class CompanyContextRefreshTests(unittest.TestCase):
         )
 
         second_reviewed = refresh.review_generated_company_context(
-            self.store, second["id"], approved=True,
+            self.store, second["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
             content_sha256=second["content_sha256"],
         )
         self.assertTrue(second_reviewed["user_approved"])
@@ -507,6 +510,98 @@ class CompanyContextRefreshTests(unittest.TestCase):
             )
         self.assertEqual(client.requested, [])
         self.assertEqual(self._rows(), baseline)
+
+    def test_list_and_review_require_authorized_profile_and_source_scope(self):
+        other_profile = dict(PROFILE)
+        other_profile["id"] = "other"
+        other_profile["name"] = "Other Fixture"
+        other_profile["email"] = "other@example.test"
+        self.store.save_profile(other_profile)
+        other_source = upsert_company_job_source(
+            self.store, company_id="acme", provider="rss",
+            tenant_identifier="acme-other",
+            career_url="https://careers.acme.example/other",
+            feed_url="https://careers.acme.example/other.xml",
+            collection_strategy="RSS", confidence=0.90,
+        )
+        pending = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="refresh-scope-refusal",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(), client=self._client(),
+        )
+        self.assertEqual(pending["review_state"], "PENDING")
+        baseline = self._rows()
+
+        with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_PROFILE_REQUIRED"):
+            refresh.list_generated_company_contexts(
+                self.store, self.source["id"], profile_id="",
+            )
+        with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_SOURCE_REQUIRED"):
+            refresh.list_generated_company_contexts(
+                self.store, "", profile_id="fixture",
+            )
+        with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_PROFILE_REQUIRED"):
+            refresh.review_generated_company_context(
+                self.store, pending["id"], profile_id="",
+                company_source_id=self.source["id"], approved=True,
+                content_sha256=pending["content_sha256"],
+            )
+        with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_SOURCE_REQUIRED"):
+            refresh.review_generated_company_context(
+                self.store, pending["id"], profile_id="fixture",
+                company_source_id="", approved=True,
+                content_sha256=pending["content_sha256"],
+            )
+
+        for approved in (True, False):
+            for profile_id, source_id in (
+                ("other", self.source["id"]),
+                ("fixture", other_source["id"]),
+                ("other", other_source["id"]),
+            ):
+                with self.subTest(approved=approved, profile_id=profile_id,
+                                  source_id=source_id):
+                    with self.assertRaisesRegex(
+                        ValueError, "COMPANY_CONTEXT_REVISION_NOT_FOUND",
+                    ):
+                        refresh.review_generated_company_context(
+                            self.store, pending["id"], profile_id=profile_id,
+                            company_source_id=source_id, approved=approved,
+                            content_sha256=pending["content_sha256"],
+                        )
+                    self.assertEqual(
+                        refresh.list_generated_company_contexts(
+                            self.store, source_id, profile_id=profile_id,
+                        ),
+                        [],
+                    )
+                    self.assertEqual(self._rows(), baseline)
+
+        owned = refresh.list_generated_company_contexts(
+            self.store, self.source["id"], profile_id="fixture",
+        )
+        self.assertEqual([row["id"] for row in owned], [pending["id"]])
+        self.assertEqual(owned[0]["review_state"], "PENDING")
+        self.assertFalse(owned[0]["user_approved"])
+        accepted = refresh.review_generated_company_context(
+            self.store, pending["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
+            content_sha256=pending["content_sha256"],
+        )
+        self.assertEqual(accepted["review_state"], "APPROVED")
+        self.assertTrue(accepted["user_reviewed"])
+        self.assertTrue(accepted["user_approved"])
+        self.assertEqual(
+            self._revision_row(pending["id"])["review_state"], "APPROVED",
+        )
+        self.assertEqual(
+            refresh.approved_generated_company_context(
+                self.store, self.source["id"], "fixture",
+            )["id"],
+            pending["id"],
+        )
 
 
 class CompanyContextRefreshMigrationTests(unittest.TestCase):
