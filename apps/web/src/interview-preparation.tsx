@@ -5,7 +5,7 @@ import {
 } from './mock-interview-history';
 import {
   MAX_PRIVATE_AUDIO_BYTES, privateAudioStore, retentionExpiry, type PrivateAudioMeta, type PrivateAudioRecord,
-  type PrivateAudioStore,
+  type PrivateAudioScope, type PrivateAudioStore,
 } from './private-audio-store';
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 
@@ -283,6 +283,12 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
   const [audioOptIn, setAudioOptIn] = useState(false);
   const [savedAudio, setSavedAudio] = useState<Record<string, PrivateAudioMeta>>({});
   const [savingAudioSessionId, setSavingAudioSessionId] = useState<string | null>(null);
+  const [unknownAudio, setUnknownAudio] = useState<Record<string, true>>({});
+  // Latest sessions for asynchronous liveness checks; closures may be older than the last commit.
+  const sessionsRef = useRef<MockInterviewSession[]>([]);
+  sessionsRef.current = sessions;
+  // Bumped on deletion or saved-audio deletion, so in-flight audio work for that session stops being live.
+  const audioInvalidation = useRef(new Map<string, number>());
   const scope = useRef<AbortController | null>(null);
   const action = useRef<AbortController | null>(null);
   const recording = useRef<ActiveAudioRecording | null>(null);
@@ -399,6 +405,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     let cancelled = false;
     advanceSessionIdentity(null);
     setSavedAudio({});
+    setUnknownAudio({});
     try {
       const saved = loadMockInterviewSessions(profileId, jobId, sessionStorage);
       setSessions(saved);
@@ -455,6 +462,9 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
   /** Writes one confirmed clip to durable local storage. Only a matching readback is reported as saved. */
   async function persistAudio(request: RecordingRequest, blob: Blob, mimeType: string, retentionDays: number | null) {
     const owner = {profileId: request.profileId, jobId: request.jobId, sessionId: request.sessionId};
+    const epoch = audioEpoch(owner.sessionId);
+    // Live: same mounted scope, no deletion or saved-audio invalidation since recording stopped, and the session is still durable.
+    const live = () => matchesScopeOf(request) && audioEpoch(owner.sessionId) === epoch && sessionIsDurable(owner.sessionId);
     const savedAt = new Date().toISOString();
     const version = newClipVersion();
     const meta: PrivateAudioMeta = {
@@ -465,81 +475,123 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
         setRecordingNotice(`Audio could not be saved in this browser (${reason}). The clip stays available to export in this tab; text responses remain saved.`, request);
       }
     };
+    const stopSaving = () => { if (matchesScopeOf(request)) setSavingAudioSessionId(null); };
     if (blob.size > MAX_PRIVATE_AUDIO_BYTES) { failNotice('it is larger than the local storage limit'); return; }
-    setSavingAudioSessionId(request.sessionId);
-    // Snapshot the accepted clip before writing. Compensation may restore only this snapshot, and only for this version.
+    if (!live()) return;
+    setSavingAudioSessionId(owner.sessionId);
+    // Snapshot the accepted clip before writing; restoration may use only this snapshot, and only for this version.
     let previous: PrivateAudioRecord | null;
     try {
       previous = await privateAudio.get(owner);
     } catch {
-      if (matchesScopeOf(request)) setSavingAudioSessionId(null);
+      stopSaving();
       failNotice('existing saved audio could not be read, so the new clip was not saved');
       return;
     }
+    if (!live()) { stopSaving(); return; }
     try {
       await privateAudio.put({...meta, blob});
     } catch (failure) {
-      if (matchesScopeOf(request)) setSavingAudioSessionId(null);
+      stopSaving();
       failNotice(failure instanceof Error ? failure.message : 'local storage write failed');
       return;
     }
-    // Conditional on this exact version: never deletes or revives a later write, a deletion, or another scope's clip.
-    const compensate = async () => {
-      try { return await privateAudio.compensate(owner, version, previous); }
+    // Every compensation is keyed by this exact version, so it never deletes or revives a later write or deletion.
+    const compensate = async (restore: PrivateAudioRecord | null) => {
+      try { return await privateAudio.compensate(owner, version, restore); }
       catch { return 'failed' as const; }
     };
-    if (!matchesScopeOf(request)) {
-      await compensate();
+    if (!live()) {
+      stopSaving();
+      await compensate(null);
+      await refreshSavedAudio(owner);
       return;
     }
-    setSavingAudioSessionId(null);
+    stopSaving();
     let confirmed = false;
     try {
       const readback = await privateAudio.get(owner);
       confirmed = Boolean(readback && readback.version === version && readback.bytes === meta.bytes
         && readback.savedAt === meta.savedAt && readback.sessionId === request.sessionId && readback.blob.size === blob.size);
     } catch { confirmed = false; }
-    if (!matchesScopeOf(request)) {
-      await compensate();
-      return;
-    }
-    if (confirmed) {
-      setSavedAudio(current => ({...current, [request.sessionId]: meta}));
+    if (confirmed && live()) {
+      setAudioState(owner.sessionId, meta);
       if (recordingMessageOwner.current?.sessionId === request.sessionId) {
         setRecordingNotice(`Audio saved in this browser only, ${meta.expiresAt ? `until ${shortDate(meta.expiresAt)}` : 'until you delete it'}. It has not been uploaded.`, request);
       }
       return;
     }
-    // The write committed but cannot be verified: put back the accepted prior clip, or remove the failed one.
-    const outcome = await compensate();
+    if (!live()) {
+      await compensate(null);
+      await refreshSavedAudio(owner);
+      return;
+    }
+    // Verification failed while live: restore the accepted prior clip if our version is still current.
+    const outcome = await compensate(previous);
+    if (outcome === 'restored' && previous && !live()) {
+      // Invalidated while restoring: remove the restored copy by its exact version so nothing is revived.
+      try { await privateAudio.compensate(owner, previous.version, null); } catch { /* reported as unknown below */ }
+    }
     if (!matchesScopeOf(request)) return;
+    if (!live()) {
+      await refreshSavedAudio(owner);
+      return;
+    }
     if (outcome === 'restored' && previous) {
-      const restored = metaOf(previous);
-      setSavedAudio(current => ({...current, [request.sessionId]: restored}));
+      const {blob: _blob, ...restored} = previous;
+      setAudioState(owner.sessionId, restored);
       failNotice('the new clip could not be confirmed, so the previously saved clip was kept');
     } else if (outcome === 'removed') {
-      setSavedAudio(current => { const next = {...current}; delete next[request.sessionId]; return next; });
+      setAudioState(owner.sessionId, null);
       failNotice('the saved copy could not be confirmed, so it was removed');
-    } else if (outcome === 'failed') {
-      failNotice('the unverified copy could not be removed; delete saved audio if it appears after reopening');
+    } else if (outcome === 'skipped') {
+      await refreshSavedAudio(owner);
+    } else {
+      // Verification and compensation both failed: a copy may remain, so claim neither saved nor removed.
+      setAudioState(owner.sessionId, null, true);
+      failNotice('the unverified copy could not be removed; its saved state is unknown until you delete saved audio');
     }
-    if (outcome === 'skipped') {
-      // A later write or a deletion owns this key: show exactly what the store holds now, never a stale saved status.
-      let current: PrivateAudioRecord | null = null;
-      try { current = await privateAudio.get(owner); } catch { current = null; }
-      if (!matchesScopeOf(request)) return;
-      setSavedAudio(state => {
-        const next = {...state};
-        if (current) next[request.sessionId] = metaOf(current);
-        else delete next[request.sessionId];
-        return next;
-      });
+  }
+
+  // Shows exactly what the store holds now. An unreadable store is reported as unknown, never as saved.
+  async function refreshSavedAudio(owner: PrivateAudioScope) {
+    try {
+      const current = await privateAudio.get(owner);
+      if (!matchesScopeOf(owner)) return;
+      setAudioState(owner.sessionId, current ? metaOf(current) : null);
+    } catch {
+      if (matchesScopeOf(owner)) setAudioState(owner.sessionId, null, true);
     }
   }
 
   // Stale-write guard for asynchronous storage work: true only while the same profile/job scope is mounted.
   function matchesScopeOf(owner: {profileId: string; jobId: string}) {
     return mounted.current && scopeIdentity.current === sessionScopeKey(owner.profileId, owner.jobId);
+  }
+
+  function audioEpoch(sessionId: string) {
+    return audioInvalidation.current.get(sessionId) ?? 0;
+  }
+
+  function invalidateAudio(sessionId: string) {
+    audioInvalidation.current.set(sessionId, audioEpoch(sessionId) + 1);
+  }
+
+  function sessionIsDurable(sessionId: string) {
+    return sessionsRef.current.some(session => session.id === sessionId && session.audioPersistence === 'local');
+  }
+
+  function setAudioState(sessionId: string, meta: PrivateAudioMeta | null, unknown = false) {
+    setSavedAudio(current => {
+      const next = {...current};
+      if (meta) next[sessionId] = meta; else delete next[sessionId];
+      return next;
+    });
+    setUnknownAudio(current => {
+      const next = {...current};
+      if (unknown) next[sessionId] = true; else delete next[sessionId];
+      return next;
+    });
   }
 
   async function exportSavedAudio(session: MockInterviewSession) {
@@ -560,10 +612,15 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
 
   async function deleteSavedAudio(session: MockInterviewSession) {
     const owner = {profileId, jobId, sessionId: session.id};
+    const shown = savedAudio[session.id];
+    invalidateAudio(session.id);
     try {
-      await privateAudio.remove(owner);
+      // Delete exactly the clip the user saw; a newer or unknown copy is never removed by key.
+      if (shown) await privateAudio.compensate(owner, shown.version, null);
+      else await privateAudio.remove(owner);
+      const current = await privateAudio.get(owner);
       if (!matchesScopeOf(owner)) return;
-      setSavedAudio(current => { const next = {...current}; delete next[session.id]; return next; });
+      setAudioState(session.id, current ? metaOf(current) : null);
       setError('');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Saved audio could not be deleted.'); }
   }
@@ -711,6 +768,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
       setRecordingNotice('Stop audio recording before deleting this session.', recording.current.request);
       return;
     }
+    invalidateAudio(session.id);
     try {
       setSessions(deleteMockInterviewSession(profileId, jobId, session.id, sessionStorage));
       if (recordingRequest.current?.sessionId === session.id || recordingBlob?.sessionId === session.id
@@ -718,9 +776,9 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
       if (activeSessionId === session.id) setActiveSessionId(null);
       setError('');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not delete the private session.'); return; }
-    // Deleting the session also deletes its durable audio. Any in-flight write for it is removed by the stale-write guard.
+    // Deleting the session also deletes its durable audio. In-flight writes for it become non-live and compensate by version.
     const owner = {profileId, jobId, sessionId: session.id};
-    setSavedAudio(current => { const next = {...current}; delete next[session.id]; return next; });
+    setAudioState(session.id, null);
     void privateAudio.remove(owner).catch(() => setError('The session was deleted, but its saved audio could not be removed. Try again.'));
   }
 
@@ -915,7 +973,11 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
             <button type="button" onClick={() => void exportSavedAudio(session)}>Export saved audio</button>
             <button type="button" onClick={() => void deleteSavedAudio(session)}>Delete saved audio</button>
           </>}
-          {session.audioPersistence === 'local' && !savedAudio[session.id] && savingAudioSessionId !== session.id
+          {session.audioPersistence === 'local' && unknownAudio[session.id] && <>
+            <p role="status">Saved audio state is unknown in this browser after a failed save. A copy may still be stored. Delete saved audio to clear it; text responses remain saved.</p>
+            <button type="button" onClick={() => void deleteSavedAudio(session)}>Delete saved audio</button>
+          </>}
+          {session.audioPersistence === 'local' && !savedAudio[session.id] && !unknownAudio[session.id] && savingAudioSessionId !== session.id
             && !(recordingBlob && recordingBlob.sessionId === session.id)
             && <p role="status">No audio is saved in this browser for this session.</p>}
           <button type="button" onClick={() => exportMockSession(session)}>Export private session</button>

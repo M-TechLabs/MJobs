@@ -201,4 +201,38 @@ describe('private audio store', () => {
     expect(await store.compensate(scope, 'v2', null)).toBe('removed');
     expect(await store.get(scope)).toBeNull();
   });
+
+  it('reads a legacy row that predates clip versions as a restorable prior clip', async () => {
+    const {factory, stores} = fakeIndexedDb();
+    const store = createPrivateAudioStore(() => factory as unknown as IDBFactory);
+    const scope = {profileId: 'profile', jobId: 'job', sessionId: 'legacy-session'};
+    await store.get(scope);
+    const blob = new Blob(['legacy synthetic clip'], {type: 'audio/webm'});
+    stores.get('clips')!.set(JSON.stringify(['profile', 'job', 'legacy-session']), {
+      key: JSON.stringify(['profile', 'job', 'legacy-session']), profileId: 'profile', jobId: 'job',
+      sessionId: 'legacy-session', blob, mimeType: 'audio/webm', bytes: blob.size,
+      savedAt: '2026-12-14T12:00:00.000Z', expiresAt: null,
+    });
+    const legacy = await store.get(scope);
+    expect(legacy?.bytes).toBe(blob.size);
+    expect(legacy?.version).toBe('legacy');
+    await store.put(clip({sessionId: 'legacy-session', version: 'v2', savedAt: '2026-12-14T13:00:00.000Z'}));
+    expect(await store.compensate(scope, 'v2', legacy!)).toBe('restored');
+    expect((await store.get(scope))?.version).toBe('legacy');
+  });
+
+  it('still rejects rows whose clip version is present but malformed', async () => {
+    const {factory, stores} = fakeIndexedDb();
+    const store = createPrivateAudioStore(() => factory as unknown as IDBFactory);
+    const scope = {profileId: 'profile', jobId: 'job', sessionId: 'bad-version'};
+    await store.get(scope);
+    const blob = new Blob(['malformed synthetic clip'], {type: 'audio/webm'});
+    stores.get('clips')!.set(JSON.stringify(['profile', 'job', 'bad-version']), {
+      key: JSON.stringify(['profile', 'job', 'bad-version']), profileId: 'profile', jobId: 'job',
+      sessionId: 'bad-version', blob, mimeType: 'audio/webm', bytes: blob.size,
+      savedAt: '2026-12-14T12:00:00.000Z', expiresAt: null, version: 42,
+    });
+    expect(await store.get(scope)).toBeNull();
+    expect(await store.reconcile('profile', 'job', new Set(['bad-version']), Date.now())).toEqual([]);
+  });
 });

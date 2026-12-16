@@ -482,7 +482,8 @@ describe('mock interview session UI', () => {
 type AudioScope = {profileId: string; jobId: string; sessionId: string};
 function memoryAudioStore(options: {available?: boolean; putGate?: Promise<void>; putError?: Error} = {}) {
   const rows = new Map<string, PrivateAudioRecord>();
-  const control: {readback?: 'mismatch' | 'error'; beforeReadback?: () => void} = {};
+  const control: {readback?: 'mismatch' | 'error'; beforeReadback?: () => void; gateNextGet?: Promise<void>;
+    gateFaultedRead?: Promise<void>; compensateFails?: boolean} = {};
   // A readback fault applies only to the read that follows a put, never to the pre-save snapshot read.
   let pendingFault: 'mismatch' | 'error' | undefined;
   const keyOf = (scope: AudioScope) => JSON.stringify([scope.profileId, scope.jobId, scope.sessionId]);
@@ -498,9 +499,11 @@ function memoryAudioStore(options: {available?: boolean; putGate?: Promise<void>
       await options.putGate;
     }),
     get: vi.fn(async (scope: AudioScope) => {
+      if (control.gateNextGet) { const gate = control.gateNextGet; control.gateNextGet = undefined; await gate; }
       const row = rows.get(keyOf(scope)) ?? null;
       const fault = pendingFault;
       pendingFault = undefined;
+      if (fault && control.gateFaultedRead) await control.gateFaultedRead;
       if (fault) control.beforeReadback?.();
       if (fault === 'error') throw new Error('readback unavailable');
       if (fault === 'mismatch' && row) return {...row, bytes: row.bytes + 1};
@@ -508,6 +511,7 @@ function memoryAudioStore(options: {available?: boolean; putGate?: Promise<void>
     }),
     remove: vi.fn(async (scope: AudioScope) => { rows.delete(keyOf(scope)); }),
     compensate: vi.fn(async (scope: AudioScope, expectedVersion: string, previous: PrivateAudioRecord | null) => {
+      if (control.compensateFails) throw new Error('compensation unavailable');
       const current = rows.get(keyOf(scope));
       if (!current || current.version !== expectedVersion) return 'skipped';
       if (previous) { rows.set(keyOf(scope), previous); return 'restored'; }
@@ -866,6 +870,85 @@ describe('failed readback compensation is version-bound (synthetic media only)',
       await waitFor(() => expect(store.compensate).toHaveBeenCalled());
       expect(store.rows.get(scopeKey(sessionId))).toBeUndefined();
       expect(statusText(container).some(text => text.includes('Saved audio in this browser'))).toBe(false);
+    } finally {
+      await act(async () => root.unmount()); container.remove(); mic.restore();
+    }
+  });
+});
+
+describe('review repairs: live binding and unknown state (synthetic media only)', () => {
+  const key = 'mjobs.mock-interview.v1:profile:job';
+
+  async function recordOnce(container: HTMLElement) {
+    await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Request microphone and start audio recording'})));
+    await waitFor(() => expect(statusText(container).some(text => text.includes('Microphone recording is active'))).toBe(true));
+    await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Stop audio recording'})));
+  }
+
+  it('does not write a clip after the session is deleted during the snapshot read', async () => {
+    const mic = stubMicrophone(true);
+    const store = memoryAudioStore();
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} privateAudio={store} fetcher={fetcher}/>));
+      await startDurableSession(container);
+      const gate = deferred<void>();
+      store.control.gateNextGet = gate.promise;
+      await recordOnce(container);
+      await waitFor(() => expect(store.get).toHaveBeenCalled());
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Delete session'})));
+      await act(async () => gate.resolve());
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+      expect(store.put).not.toHaveBeenCalled();
+      expect(store.rows.size).toBe(0);
+      expect(localStorage.getItem(key)).toBeNull();
+    } finally {
+      await act(async () => root.unmount()); container.remove(); mic.restore();
+    }
+  });
+
+  it('deleting saved audio during an unverified replacement leaves neither clip behind', async () => {
+    const mic = stubMicrophone(true);
+    const store = memoryAudioStore();
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} privateAudio={store} fetcher={fetcher}/>));
+      await startDurableSession(container);
+      await recordOnce(container);
+      await waitFor(() => expect(statusText(container).some(text => text.includes('Audio saved in this browser only'))).toBe(true));
+      const gate = deferred<void>();
+      store.control.readback = 'mismatch';
+      store.control.gateFaultedRead = gate.promise;
+      await recordOnce(container);
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Delete saved audio'})));
+      await act(async () => gate.resolve());
+      await waitFor(() => expect(store.compensate).toHaveBeenCalled());
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+      expect(store.rows.size).toBe(0);
+      expect(statusText(container).some(text => text.includes('Saved audio in this browser'))).toBe(false);
+    } finally {
+      await act(async () => root.unmount()); container.remove(); mic.restore();
+    }
+  });
+
+  it('shows unknown saved-audio state when the replacement cannot be verified or compensated', async () => {
+    const mic = stubMicrophone(true);
+    const store = memoryAudioStore();
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} privateAudio={store} fetcher={fetcher}/>));
+      await startDurableSession(container);
+      await recordOnce(container);
+      await waitFor(() => expect(statusText(container).some(text => text.includes('Audio saved in this browser only'))).toBe(true));
+      store.control.readback = 'mismatch';
+      store.control.compensateFails = true;
+      await recordOnce(container);
+      await waitFor(() => expect(statusText(container).some(text => text.includes('Saved audio state is unknown'))).toBe(true));
+      expect(statusText(container).some(text => text.includes('Saved audio in this browser ·'))).toBe(false);
+      expect(getByRole(container, 'button', {name: 'Delete saved audio'})).toBeTruthy();
     } finally {
       await act(async () => root.unmount()); container.remove(); mic.restore();
     }

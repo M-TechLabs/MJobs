@@ -75,13 +75,24 @@ function openDatabase(factory: IndexedDbFactoryLike | undefined): Promise<IDBDat
   });
 }
 
-function isStoredRow(value: unknown): value is StoredRow {
+/** Version given to rows written before clip versions existed; any other missing or malformed version is invalid. */
+export const LEGACY_CLIP_VERSION = 'legacy';
+
+function isStoredRow(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false;
   const row = value as Partial<StoredRow>;
-  return typeof row.key === 'string' && typeof row.profileId === 'string' && typeof row.jobId === 'string'
+  const versionOk = row.version === undefined || (typeof row.version === 'string' && row.version.length > 0);
+  return versionOk && typeof row.key === 'string' && typeof row.profileId === 'string' && typeof row.jobId === 'string'
     && typeof row.sessionId === 'string' && row.blob instanceof Blob && typeof row.mimeType === 'string'
-    && Number.isSafeInteger(row.bytes) && typeof row.savedAt === 'string' && typeof row.version === 'string'
+    && Number.isSafeInteger(row.bytes) && typeof row.savedAt === 'string'
     && (row.expiresAt === null || typeof row.expiresAt === 'string');
+}
+
+/** Returns the normalised row for a valid stored value, or null. Legacy rows gain the explicit legacy version. */
+function rowOf(value: unknown): StoredRow | null {
+  if (!isStoredRow(value)) return null;
+  const row = value as StoredRow;
+  return row.version === undefined ? {...row, version: LEGACY_CLIP_VERSION} : row;
 }
 
 function sameRecord(row: StoredRow, record: PrivateAudioRecord) {
@@ -136,8 +147,8 @@ export function createPrivateAudioStore(
         const row: StoredRow = {...record, key};
         store.put(row);
         // Verify the committed-to-be row inside the same transaction. A mismatch aborts, so the prior clip survives and nothing new commits.
-        const readback: unknown = await requestValue(store.get(key));
-        if (!isStoredRow(readback) || !sameRecord(readback, record)) {
+        const readback = rowOf(await requestValue(store.get(key)));
+        if (!readback || !sameRecord(readback, record)) {
           transaction.abort();
           throw new Error('Private audio readback did not match the written clip; nothing was saved.');
         }
@@ -148,9 +159,9 @@ export function createPrivateAudioStore(
     async get(scope) {
       return withDatabase(factoryProvider(), async db => {
         const transaction = db.transaction(PRIVATE_AUDIO_STORE_NAME, 'readonly');
-        const value: unknown = await requestValue(transaction.objectStore(PRIVATE_AUDIO_STORE_NAME).get(rowKey(scope)));
+        const value = rowOf(await requestValue(transaction.objectStore(PRIVATE_AUDIO_STORE_NAME).get(rowKey(scope))));
         await transactionDone(transaction);
-        if (!isStoredRow(value)) return null;
+        if (!value) return null;
         // A record is returned only when its stored identity exactly matches the requested scope.
         if (value.profileId !== scope.profileId || value.jobId !== scope.jobId || value.sessionId !== scope.sessionId) return null;
         const {key: _key, ...record} = value;
@@ -175,9 +186,9 @@ export function createPrivateAudioStore(
         const transaction = db.transaction(PRIVATE_AUDIO_STORE_NAME, 'readwrite');
         const store = transaction.objectStore(PRIVATE_AUDIO_STORE_NAME);
         const key = rowKey(scope);
-        const current: unknown = await requestValue(store.get(key));
+        const current = rowOf(await requestValue(store.get(key)));
         let outcome: CompensationOutcome = 'skipped';
-        if (isStoredRow(current) && current.version === expectedVersion) {
+        if (current && current.version === expectedVersion) {
           if (previous) { store.put({...previous, key}); outcome = 'restored'; }
           else { store.delete(key); outcome = 'removed'; }
         }
@@ -194,10 +205,11 @@ export function createPrivateAudioStore(
         const survivors: PrivateAudioMeta[] = [];
         for (const row of rows) {
           // Rows that are malformed or belong to another profile/job are left untouched.
-          if (!isStoredRow(row) || row.profileId !== profileId || row.jobId !== jobId) continue;
-          const expired = row.expiresAt !== null && Date.parse(row.expiresAt) <= now;
-          if (expired || !keptSessionIds.has(row.sessionId)) store.delete(row.key);
-          else survivors.push(metaOf(row));
+          const stored = rowOf(row);
+          if (!stored || stored.profileId !== profileId || stored.jobId !== jobId) continue;
+          const expired = stored.expiresAt !== null && Date.parse(stored.expiresAt) <= now;
+          if (expired || !keptSessionIds.has(stored.sessionId)) store.delete(stored.key);
+          else survivors.push(metaOf(stored));
         }
         await transactionDone(transaction);
         return survivors;
