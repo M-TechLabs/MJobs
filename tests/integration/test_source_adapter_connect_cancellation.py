@@ -199,7 +199,10 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                         self.assertEqual(request.url.params["mode"], "json")
                     return httpx.Response(200, json=payload)
 
-                transport_module = "greenhouse" if provider == "lever" else provider
+                # SourceTransport moved behind the shared client (http_transport.py); remoteok and
+                # wwr now construct it in http_client.py, while greenhouse still owns its own call site.
+                transport_module = {"lever": "greenhouse", "remoteok": "http_client",
+                                    "wwr": "http_client"}.get(provider, provider)
                 with patch(f"services.discovery.sources.{transport_module}.SourceTransport",
                            side_effect=AssertionError("Injected transport must remain authoritative")):
                     adapter = source_adapter({"provider": provider, "tenant": tenant},
