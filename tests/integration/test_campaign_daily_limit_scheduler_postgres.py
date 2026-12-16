@@ -37,6 +37,31 @@ TICK_APP_B = "mjobs-campaign-cap-pg-b"
 TICK_AT = datetime(2026, 10, 8, 12, 0, tzinfo=timezone.utc)
 
 
+def _blocker_chain_reaches_fence(worker_pid, fence_pid, blockers_by_pid, *,
+                                 max_depth=8, max_nodes=32):
+    """Follow bounded pg_blocking_pids edges from a worker to the exact fence."""
+    if worker_pid == fence_pid or max_depth < 1 or max_nodes < 2:
+        return False
+    frontier = [worker_pid]
+    seen = {worker_pid}
+    for _ in range(max_depth):
+        next_frontier = []
+        for pid in frontier:
+            for blocker in blockers_by_pid.get(pid, ()):
+                if blocker == fence_pid:
+                    return True
+                if blocker in seen:
+                    continue
+                if len(seen) >= max_nodes:
+                    return False
+                seen.add(blocker)
+                next_frontier.append(blocker)
+        if not next_frontier:
+            return False
+        frontier = next_frontier
+    return False
+
+
 @unittest.skipUnless(
     POSTGRES_URL,
     "NOT_RUN: disposable loopback MJOBS_TEST_POSTGRES_URL absent",
@@ -138,27 +163,38 @@ class CampaignDailyLimitSchedulerPostgreSQLTests(unittest.TestCase):
             for row in result["skipped"]
         }
 
-    def _wait_for_blocked_ticks(self, fence_pid, expected, *, timeout=8.0):
+    def _wait_for_fenced_ticks(self, fence_pid, expected, *, timeout=8.0):
         # Observe the real PostgreSQL lock waits behind the explicit profile-row
-        # fence. Bounded observation replaces any assumed scheduling or fixed
-        # sleep before releasing the fence.
+        # fence. AUTOCOMMIT keeps each query on a fresh snapshot; worker PIDs
+        # are followed through any bounded soft-blocker chain to the fence.
         deadline = time.monotonic() + timeout
         statement = text(
-            "SELECT application_name, wait_event_type, pg_blocking_pids(pid) AS blockers "
-            "FROM pg_stat_activity "
-            "WHERE datname = current_database() AND state = 'active' "
-            "AND wait_event_type = 'Lock'",
+            "SELECT pid, application_name, state, "
+            "pg_blocking_pids(pid) AS blockers "
+            "FROM pg_stat_activity WHERE datname = current_database()",
         )
-        with self.admin.connect() as observer:
+        with self.admin.connect().execution_options(
+            isolation_level="AUTOCOMMIT",
+        ) as observer:
             while time.monotonic() < deadline:
                 rows = observer.execute(statement).mappings().all()
-                waiting = {
-                    row["application_name"]
+                blockers_by_pid = {
+                    row["pid"]: tuple(row["blockers"] or ())
                     for row in rows
-                    if fence_pid in (row["blockers"] or ())
                 }
-                if expected <= waiting:
-                    return
+                active_workers = {
+                    row["application_name"]: row["pid"]
+                    for row in rows
+                    if row["application_name"] in expected
+                    and row["state"] == "active"
+                }
+                if expected <= set(active_workers) and all(
+                    _blocker_chain_reaches_fence(
+                        active_workers[name], fence_pid, blockers_by_pid,
+                    )
+                    for name in expected
+                ):
+                    return active_workers
                 time.sleep(0.01)
         self.fail(
             "PostgreSQL tick sessions did not wait on the profile row fence: "
@@ -168,6 +204,7 @@ class CampaignDailyLimitSchedulerPostgreSQLTests(unittest.TestCase):
     def test_row_fenced_ticks_serialize_and_observe_first_receipt(self):
         self._save_campaign(SEARCH_A, self.source_a)
         self._save_campaign(SEARCH_B, self.source_b)
+        self.assertNotEqual(self.source_a, self.source_b)
         self.assertEqual(self._operations(), [])
         self.assertEqual(self._receipts(), [])
         tick_a = self._store(TICK_APP_A)
@@ -186,12 +223,20 @@ class CampaignDailyLimitSchedulerPostgreSQLTests(unittest.TestCase):
                     schedule_due_search_profiles, tick_a, self.at,
                     global_limits={"daily": 1},
                 )
-                self._wait_for_blocked_ticks(fence_pid, {TICK_APP_A})
+                first_pids = self._wait_for_fenced_ticks(fence_pid, {TICK_APP_A})
+                self.assertEqual(set(first_pids), {TICK_APP_A})
+                self.assertNotEqual(first_pids[TICK_APP_A], fence_pid)
                 future_b = executor.submit(
                     schedule_due_search_profiles, tick_b, self.at,
                     global_limits={"daily": 1},
                 )
-                self._wait_for_blocked_ticks(fence_pid, {TICK_APP_A, TICK_APP_B})
+                worker_pids = self._wait_for_fenced_ticks(
+                    fence_pid, {TICK_APP_A, TICK_APP_B},
+                )
+                self.assertEqual(set(worker_pids), {TICK_APP_A, TICK_APP_B})
+                self.assertEqual(worker_pids[TICK_APP_A], first_pids[TICK_APP_A])
+                self.assertNotEqual(worker_pids[TICK_APP_A], worker_pids[TICK_APP_B])
+                self.assertNotIn(fence_pid, worker_pids.values())
                 self.assertFalse(future_a.done())
                 self.assertFalse(future_b.done())
                 transaction.rollback()
@@ -204,18 +249,29 @@ class CampaignDailyLimitSchedulerPostgreSQLTests(unittest.TestCase):
         finally:
             executor.shutdown(wait=True)
 
+        results = {TICK_APP_A: result_a, TICK_APP_B: result_b}
+        winners = [name for name, result in results.items() if result["scheduled"]]
+        self.assertEqual(len(winners), 1)
+        winner_name = winners[0]
+        loser_name = TICK_APP_B if winner_name == TICK_APP_A else TICK_APP_A
+        winner_result = results[winner_name]
+        loser_result = results[loser_name]
+
+        # Candidate ordering is deterministic, so whichever tick wins the row
+        # fence admits campaign A; the other tick observes A's durable receipt
+        # after serialization and denies the distinct-source campaign B on the cap.
         self.assertEqual(
             [(row["search_profile_id"], row["source_id"])
-             for row in result_a["scheduled"]],
+             for row in winner_result["scheduled"]],
             [(SEARCH_A, self.source_a)],
         )
-        self.assertEqual(result_b["scheduled"], [])
+        self.assertEqual(loser_result["scheduled"], [])
         self.assertEqual(
-            self._skipped_reasons(result_a),
+            self._skipped_reasons(winner_result),
             {(SEARCH_B, "GLOBAL_DAILY_LIMIT_REACHED")},
         )
         self.assertEqual(
-            self._skipped_reasons(result_b),
+            self._skipped_reasons(loser_result),
             {
                 (SEARCH_A, "PROFILE_NOT_DUE"),
                 (SEARCH_B, "GLOBAL_DAILY_LIMIT_REACHED"),
@@ -303,6 +359,20 @@ class CampaignDailyLimitSchedulerPostgreSQLTests(unittest.TestCase):
                 (SEARCH_B, PROFILE_ID, self.source_b, self.at.isoformat(), True),
             },
         )
+
+
+class CampaignDailyLimitBlockerChainTests(unittest.TestCase):
+    def test_soft_blocker_chain_to_exact_fence_is_bounded(self):
+        fence, first, second = 101, 202, 303
+        direct = {first: (fence,), second: (first,)}
+        self.assertTrue(_blocker_chain_reaches_fence(first, fence, direct))
+        self.assertTrue(_blocker_chain_reaches_fence(second, fence, direct))
+        self.assertFalse(
+            _blocker_chain_reaches_fence(second, fence, direct, max_depth=1),
+        )
+        cycle = {first: (second,), second: (first,)}
+        self.assertFalse(_blocker_chain_reaches_fence(second, fence, cycle))
+        self.assertFalse(_blocker_chain_reaches_fence(fence, fence, direct))
 
 
 if __name__ == "__main__":
