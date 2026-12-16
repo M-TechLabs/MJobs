@@ -72,6 +72,35 @@ describe('application route discovery', () => {
     expect(button(checkLabel).disabled).toBe(false);
   });
 
+  it('recovers a saved review on a fresh mount without checking or saving a route', async () => {
+    const queued = {...pendingRouteIntent, state: 'QUEUED' as const,
+      operation_id: 'operation-route-1', revision: 2, can_approve: false};
+    const onCheck = vi.fn<Props['onCheck']>().mockResolvedValue(destinationA);
+    const onSaveDestination = vi.fn<NonNullable<Props['onSaveDestination']>>().mockResolvedValue(pendingRouteIntent);
+    const onReadVerifiedRouteIntents = vi.fn<NonNullable<Props['onReadVerifiedRouteIntents']>>()
+      .mockResolvedValue([pendingRouteIntent]);
+    const onApproveVerifiedRouteIntent = vi.fn<NonNullable<Props['onApproveVerifiedRouteIntent']>>()
+      .mockResolvedValue(queued);
+    const value = props({profileId: pendingRouteIntent.profile_id, jobId: pendingRouteIntent.job_id,
+      onCheck, onSaveDestination, onReadVerifiedRouteIntents,
+      onApproveVerifiedRouteIntent});
+    await render(value, 'first-mount');
+    expect(onReadVerifiedRouteIntents).toHaveBeenCalledExactlyOnceWith(destinationA.source_route_id);
+    expect(container.textContent).toContain('routefeedback');
+    expect(button('Approve employer discovery').disabled).toBe(false);
+    expect(onCheck).not.toHaveBeenCalled();
+    expect(onSaveDestination).not.toHaveBeenCalled();
+    await click('Approve employer discovery');
+    expect(onApproveVerifiedRouteIntent).toHaveBeenCalledExactlyOnceWith(
+      pendingRouteIntent.request_id, pendingRouteIntent.revision,
+    );
+    expect(container.textContent).toContain('approved and queued');
+    await render(value, 'fresh-mount');
+    expect(onReadVerifiedRouteIntents).toHaveBeenCalledTimes(2);
+    expect(onCheck).not.toHaveBeenCalled();
+    expect(onSaveDestination).not.toHaveBeenCalled();
+  });
+
   it('rejects unsafe destination schemes, credentials, query strings and fragments', () => {
     for (const url of ['javascript:alert(1)', 'https://user:private@ats.example/job',
       'https://ats.example/job?token=private', 'https://ats.example/job#private']) {

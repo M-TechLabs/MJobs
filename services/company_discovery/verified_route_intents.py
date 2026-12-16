@@ -5,6 +5,7 @@ import hashlib
 import json
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
@@ -323,6 +324,76 @@ def read_verified_route_discovery_intent(
     return _intent_payload(row, can_approve=(
         context["policy_enabled"] and row["state"] == "NEEDS_ORIGIN_REVIEW" and origin is not None
     ))
+
+
+def read_verified_route_discovery_intents_for_source(
+    connection, store, *, profile_id, profile_version, job_id, source_route_id,
+):
+    """Read saved intents for one current profile/job/source route scope."""
+    _mode(connection)
+    try:
+        profile = store.profile(profile_id, connection=connection)
+    except NoResultFound:
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_PROFILE_NOT_FOUND") from None
+    if profile["version"] != profile_version:
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_PROFILE_STALE")
+    source = connection.execute(select(m.routes).where(
+        m.routes.c.id == source_route_id,
+        m.routes.c.job_id == job_id,
+    )).mappings().one_or_none()
+    if source is None or route_authority(dict(source)) != "AGGREGATOR":
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_ROUTE_BINDING_CHANGED")
+    job = connection.execute(select(m.jobs.c.company_id).where(
+        m.jobs.c.id == job_id,
+    )).scalar_one_or_none()
+    if job is None or job != source["company_id"]:
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_JOB_INVALID")
+    rows = connection.execute(select(m.verified_route_discovery_intents.c.request_id).where(
+        m.verified_route_discovery_intents.c.profile_id == profile_id,
+        m.verified_route_discovery_intents.c.profile_version == profile_version,
+        m.verified_route_discovery_intents.c.job_id == job_id,
+        m.verified_route_discovery_intents.c.source_route_id == source_route_id,
+    ).order_by(m.verified_route_discovery_intents.c.created_at,
+               m.verified_route_discovery_intents.c.id)).scalars().all()
+    return [read_verified_route_discovery_intent(
+        connection, store, profile_id=profile_id,
+        profile_version=profile_version, request_id=request_id,
+    ) for request_id in rows]
+
+
+def validate_verified_route_save_scope(
+    connection, store, *, profile_id, profile_version, job_id, source_route_id,
+):
+    """Reject stale or foreign typed save scope before redirect resolution."""
+    _mode(connection)
+    try:
+        profile = store.profile(profile_id, connection=connection)
+    except NoResultFound:
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_PROFILE_NOT_FOUND") from None
+    if profile["version"] != profile_version:
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_PROFILE_STALE")
+    source = connection.execute(select(m.routes).where(
+        m.routes.c.id == source_route_id, m.routes.c.job_id == job_id,
+    )).mappings().one_or_none()
+    if source is None or route_authority(dict(source)) != "AGGREGATOR":
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_ROUTE_BINDING_CHANGED")
+    context = connection.execute(select(
+        m.jobs.c.company_id, m.matches.c.score,
+    ).select_from(m.jobs.join(m.matches, m.matches.c.job_id == m.jobs.c.id)).where(
+        m.jobs.c.id == job_id,
+        m.jobs.c.company_id == source["company_id"],
+        m.matches.c.profile_id == profile_id,
+        m.matches.c.profile_version == profile_version,
+    ).limit(1)).mappings().one_or_none()
+    if context is None:
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_MATCH_STALE")
+    policy = ((profile.get("preferences") or {}).get("company_discovery") or {})
+    if policy.get("company_discovery_enabled", True) is not True:
+        raise ValueError("COMPANY_DISCOVERY_DISABLED")
+    if context["score"] is None or float(context["score"]) < int(
+        policy.get("minimum_match_for_discovery", 60)
+    ):
+        raise ValueError("VERIFIED_ROUTE_DISCOVERY_MATCH_BELOW_POLICY")
 
 
 def dismiss_verified_route_discovery_intent(

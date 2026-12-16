@@ -22,6 +22,7 @@ from services.company_discovery.verified_route_intents import (
     approve_verified_route_discovery_intent,
     dismiss_verified_route_discovery_intent,
     read_verified_route_discovery_intent,
+    read_verified_route_discovery_intents_for_source,
 )
 
 
@@ -217,6 +218,23 @@ def create_company_route_discovery_router(
         if receipt is None:
             raise HTTPException(404, "Verified route discovery intent not found")
         return receipt
+
+    @router.get("/profiles/{profile_id}/jobs/{job_id}/routes/{route_id}/verified-route-discovery-intents")
+    def read_verified_route_intents_for_route(
+        profile_id: str,
+        job_id: str,
+        route_id: str,
+        expected_profile_version: str = Query(min_length=1, max_length=128, pattern=r"^\S+$"),
+    ) -> list[dict[str, Any]]:
+        try:
+            with store.engine.connect() as connection:
+                return read_verified_route_discovery_intents_for_source(
+                    connection, store, profile_id=profile_id,
+                    profile_version=expected_profile_version,
+                    job_id=job_id, source_route_id=route_id,
+                )
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
 
     @router.post("/profiles/{profile_id}/verified-route-discovery-intents/{request_id}/approve")
     def approve_verified_route_intent(

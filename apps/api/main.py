@@ -2486,6 +2486,18 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             source = dict(source)
             if route_authority(source) != "AGGREGATOR":
                 raise HTTPException(409, "Only an aggregator route can be checked")
+            if body is not None:
+                from services.company_discovery.verified_route_intents import (
+                    validate_verified_route_save_scope,
+                )
+                try:
+                    validate_verified_route_save_scope(
+                        connection, store, profile_id=body.profile_id,
+                        profile_version=body.expected_profile_version,
+                        job_id=job_id, source_route_id=route_id,
+                    )
+                except ValueError as error:
+                    raise HTTPException(409, str(error)) from None
             domains = connection.execute(
                 select(m.company_domains.c.domain).where(
                     m.company_domains.c.company_id == source["company_id"],

@@ -83,6 +83,10 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
         with self.store.engine.connect() as connection:
             return connection.execute(select(func.count()).select_from(m.routes)).scalar_one()
 
+    def operation_count(self):
+        with self.store.engine.connect() as connection:
+            return connection.execute(select(func.count()).select_from(m.operations)).scalar_one()
+
     def verified_ats_result(self):
         return {
             "status": "RESOLVED_ATS_ROUTE",
@@ -443,6 +447,102 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
             operations = connection.execute(select(m.operations)).mappings().all()
         self.assertEqual(intents, [])
         self.assertEqual(operations, [])
+
+    def test_typed_wrong_profile_and_stale_scope_fail_before_redirect_resolver(self):
+        path = ("/jobs/route-save-job/routes/route-save-aggregator/"
+                "save-verified-destination")
+        for body in (
+            {"profile_id": "foreign-profile", "expected_profile_version": self.profile_version,
+             "request_id": "pre-resolver-foreign"},
+            {"profile_id": self.profile["id"], "expected_profile_version": "stale-version",
+             "request_id": "pre-resolver-stale"},
+        ):
+            with self.subTest(profile_id=body["profile_id"], version=body["expected_profile_version"]), \
+                    patch("apps.api.main.resolve_aggregator_redirect") as resolver:
+                with self.client() as client:
+                    response = client.post(path, json=body)
+                self.assertEqual(response.status_code, 409, response.text)
+                resolver.assert_not_called()
+
+    def test_saved_pending_intent_reopens_by_scoped_route_and_approves_without_resolving(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_domains.delete().where(
+                m.company_domains.c.company_id == "route-save-company"))
+        path = ("/jobs/route-save-job/routes/route-save-aggregator/"
+                "save-verified-destination")
+        body = {"profile_id": self.profile["id"],
+                "expected_profile_version": self.profile_version,
+                "request_id": "reopened-route-intent"}
+        with patch("apps.api.main.resolve_aggregator_redirect",
+                   return_value=self.verified_ats_result()):
+            with self.client() as client:
+                saved = client.post(path, json=body)
+        self.assertEqual(saved.status_code, 201, saved.text)
+        initial = saved.json()["verified_route_discovery_intent"]
+        self.assertEqual(initial["state"], "NEEDS_ORIGIN_REVIEW")
+        self.assertFalse(initial["can_approve"])
+        self.assertEqual(self.operation_count(), 0)
+
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.company_domains, {
+                "id": "route-save-domain-restored", "company_id": "route-save-company",
+                "domain": "routesave.example", "confidence": 0.99, "verified": True,
+                "verification_method": "VERIFIED_EXISTING_DOMAIN",
+                "first_seen_at": "2026-10-09T00:00:00Z",
+                "last_verified_at": "2026-10-09T00:00:00Z",
+                "evidence": ["SYNTHETIC_VERIFIED_EMPLOYER_DOMAIN"],
+            })
+        database_url = f"sqlite:///{(self.root / 'routes.db').as_posix()}"
+        self.store.engine.dispose()
+        self.store = Store(database_url)
+        self.app = create_app(
+            self.store, "http://127.0.0.1:8090", self.root,
+            "redis://127.0.0.1:1/0", operation_mode="PERSONAL",
+        )
+        route_path = (f"/profiles/{self.profile['id']}/jobs/route-save-job/"
+                      "routes/route-save-aggregator/verified-route-discovery-intents")
+        with patch("apps.api.company_route_discovery.resolve_aggregator_redirect") as resolver:
+            with self.client() as client:
+                reopened = client.get(route_path, params={
+                    "expected_profile_version": self.profile_version,
+                })
+                self.assertEqual(reopened.status_code, 200, reopened.text)
+                receipts = reopened.json()
+                self.assertEqual(len(receipts), 1)
+                receipt = receipts[0]
+                self.assertEqual(receipt["request_id"], "reopened-route-intent")
+                self.assertTrue(receipt["can_approve"])
+                self.assertEqual(receipt["destination_route_id"], initial["destination_route_id"])
+                self.assertEqual(self.operation_count(), 0)
+                stale = client.get(route_path, params={"expected_profile_version": "stale-version"})
+                foreign = client.get(route_path.replace(self.profile["id"], "foreign-profile"), params={
+                    "expected_profile_version": self.profile_version,
+                })
+                self.assertEqual(stale.status_code, 409, stale.text)
+                self.assertEqual(foreign.status_code, 409, foreign.text)
+                resolver.assert_not_called()
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.routes).where(
+                        m.routes.c.id == "route-save-aggregator",
+                    ).values(url="https://changed.example/jobs/req-7"))
+                mutated = client.get(route_path, params={
+                    "expected_profile_version": self.profile_version,
+                })
+                self.assertEqual(mutated.status_code, 409, mutated.text)
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.routes).where(
+                        m.routes.c.id == "route-save-aggregator",
+                    ).values(url="https://board.example/jobs/req-7"))
+                approved = client.post(
+                    f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                    "reopened-route-intent/approve",
+                    json={"expected_profile_version": self.profile_version,
+                          "revision": receipt["revision"]},
+                )
+                self.assertEqual(approved.status_code, 200, approved.text)
+                self.assertEqual(approved.json()["state"], "QUEUED")
+                self.assertIsNotNone(approved.json()["operation_id"])
+        self.assertEqual(self.operation_count(), 1)
 
     def test_unverified_employer_origin_stays_pending_and_cannot_enqueue(self):
         with self.store.engine.begin() as connection:

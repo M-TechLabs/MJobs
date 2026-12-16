@@ -2633,6 +2633,19 @@ function App() {
             profileId={profileId||undefined} jobId={detail.id}
             disabled={!!busy} onCheck={routeId=>api<ApplicationRouteDiscoveryResult>(
               `/jobs/${encodeURIComponent(detail.id)}/routes/${encodeURIComponent(routeId)}/resolve`, {method:'POST'})}
+            onReadVerifiedRouteIntents={profileId&&editor.id===profileId&&editor.version?async routeId=>{
+              const selectedProfile=profileId, selectedVersion=editor.version!, selectedJobId=detail.id, sequence=detailSequence.current;
+              const isCurrent=()=>selectedProfile===profileRef.current&&sequence===detailSequence.current;
+              if(!isCurrent())throw new Error('STALE_SCOPE');
+              const receipts=await api<VerifiedRouteDiscoveryIntentReceipt[]>(
+                `/profiles/${encodeURIComponent(selectedProfile)}/jobs/${encodeURIComponent(selectedJobId)}/routes/${encodeURIComponent(routeId)}/verified-route-discovery-intents?expected_profile_version=${encodeURIComponent(selectedVersion)}`,
+              );
+              if(!isCurrent()||!Array.isArray(receipts)||receipts.some(receipt=>receipt.profile_id!==selectedProfile
+                ||receipt.profile_version!==selectedVersion||receipt.job_id!==selectedJobId||receipt.source_route_id!==routeId)){
+                throw new Error('STALE_OR_FOREIGN_ROUTE_INTENT');
+              }
+              return receipts;
+            }:undefined}
             onDiscoverBlockedAts={profileId&&editor.id===profileId&&editor.version?async routeId=>{
               const selectedProfile=profileId, selectedVersion=editor.version!, selectedJobId=detail.id, sequence=detailSequence.current;
               const isCurrent=()=>selectedProfile===profileRef.current&&sequence===detailSequence.current;
