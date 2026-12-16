@@ -49,11 +49,27 @@ class LinkedInProfileImportMountTests(unittest.TestCase):
         contacts = graph.get_revision(CONTACTS_REVISION)
         importer = graph.get_revision(LINKEDIN_IMPORT_REVISION)
         self.assertEqual(importer.down_revision, contacts.revision)
+        heads = graph.get_heads()
+        self.assertEqual(len(heads), 1, f"expected one Alembic head, found {heads}")
+        current_head = heads[0]
+        ancestors = set()
+        pending = [current_head]
+        while pending:
+            revision_id = pending.pop()
+            if revision_id is None or revision_id in ancestors:
+                continue
+            ancestors.add(revision_id)
+            parents = graph.get_revision(revision_id).down_revision
+            pending.extend((parents,) if isinstance(parents, str) else parents or ())
+        self.assertIn(CONTACTS_REVISION, ancestors)
+        self.assertIn(LINKEDIN_IMPORT_REVISION, ancestors)
         with patch.dict(os.environ, {"MJOBS_DATABASE_URL": self.database_url}):
             command.upgrade(config, CONTACTS_REVISION)
             command.upgrade(config, LINKEDIN_IMPORT_REVISION)
+            command.upgrade(config, current_head)
 
         self.store = Store(self.database_url)
+        self.addCleanup(self.store.engine.dispose)
         # create_app binds an empty migrated database before synthetic profiles
         # are written. The test never calls Store.migrate() or creates tables.
         self.app = create_app(
@@ -61,7 +77,6 @@ class LinkedInProfileImportMountTests(unittest.TestCase):
             operation_mode="PERSONAL",
         )
         self.client = TestClient(self.app)
-        self.addCleanup(self.store.engine.dispose)
         self.addCleanup(self.client.close)
         self.store.save_profile({
             "id": "linkedin-owner", "name": "Synthetic Owner",

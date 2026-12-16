@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-14T15:27:57Z",
+  "generated_at": "2026-12-16T09:27:50Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -326,9 +326,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-12-06-mj-ref-041-jd-quality-audit.json",
-        "docs/evidence/2026-12-14-protected-workflow-continuation.json"
+        "docs/evidence/2026-12-14-protected-workflow-continuation.json",
+        "docs/evidence/2026-12-16-mj-ref-041-protected-history-regeneration.json"
       ],
-      "note": "Protected PR #1445 verifies literal saved-text coverage with exact document and receipt binding. Invalid present metadata withholds the audit and substring boundaries preserve lexical accuracy. Broader quality and prerequisite acceptance remain open."
+      "note": "Protected PR #1445 verifies literal saved-text coverage with exact document and receipt binding. Invalid present metadata withholds the audit and substring boundaries preserve lexical accuracy. Protected #1643 (merge bc0ce625) and #1672 (merge eb2211a1) add guarded synthetic cold-rejection and SQLite reopen evidence, a mounted saved-resume feedback audit check, and a supported-omission preparation control. PostgreSQL-gated document-generation and submission-route preflight tests remain NOT_RUN, and broader quality and prerequisite acceptance remain open."
     },
     "MJ-REF-042": {
       "result": "PASS",
@@ -345,8 +346,11 @@
       "note": "The Documents workflow imports a supported user-supplied ZIP locally, retains private original bytes and section/field lineage, and reuses the same import identity within its profile. Claims remain unverified through edits, require explicit approval, and cannot enter trusted document generation while pending. Scoped approval recovery and restart readback are verified."
     },
     "MJ-REF-044": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-16-mj-ref-044-profile-section-recommendations.json"
+      ],
+      "note": "Protected #1656 verifies local section recommendations against selected goals and sourced facts, visible before/after and missing evidence, and durable private decisions through the mounted Profile workflow."
     },
     "MJ-REF-045": {
       "result": "PARTIAL",
@@ -384,8 +388,10 @@
       "evidence": []
     },
     "MJ-REF-052": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-16-mj-ref-052-resume-impact.json"
+      ]
     },
     "MJ-REF-053": {
       "result": "NOT_RUN",

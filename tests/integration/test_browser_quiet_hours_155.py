@@ -27,6 +27,7 @@ from workers.browser_quiet_hours import (
     is_application_browser_quiet,
     is_document_quiet,
     is_high_cpu_quiet,
+    _load_policy,
     is_quiet,
     quiet_hours_policy,
     should_defer_high_cpu,
@@ -529,6 +530,12 @@ class BrowserQuietHours155Tests(unittest.TestCase):
                     )
                 for op_id in (prepare_id, extract_id, compare_id):
                     self.assertIsNone(claim(self.store, op_id))
+        # The document policy has no public raiser; its typed code is checked
+        # through the same bounded loader and must not echo the malformed value.
+        with self.assertRaisesRegex(ValueError, "^DOCUMENT_QUIET_HOURS_CONFIG_INVALID$") as error:
+            _load_policy(DOCUMENT_CONFIG_ENV, "DOCUMENT_QUIET_HOURS_CONFIG_INVALID",
+                         environ={DOCUMENT_CONFIG_ENV: malformed_inputs[1]})
+        self.assertNotIn("Private/Value", str(error.exception))
         with patch.dict(os.environ, {DOCUMENT_CONFIG_ENV: malformed_inputs[1]}), \
                 patch("workers.browser_quiet_hours._utc_now", return_value=_QUIET_START):
             self.assertEqual(claim(self.store, scheduled_browser_id)["id"], scheduled_browser_id)

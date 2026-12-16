@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications.manual_auth import _resolve_auth_attempt
+from services.documents.private_storage import create_private_directory
 from services.discovery.search_profiles import (
     FixtureSearchUnavailable,
     get_fixture_search_profile,
@@ -49,7 +50,7 @@ class CoreDomainModelContractTests(unittest.TestCase):
             "scheduler": {"enabled": True, "interval_seconds": 900},
         })
         self._insert_relational_graph()
-        (self.root / APPLICATION_ID / "browser-profile").mkdir(parents=True, mode=0o700)
+        create_private_directory(self.root / APPLICATION_ID / "browser-profile", create_parents=True)
 
     def tearDown(self):
         self.store.engine.dispose()

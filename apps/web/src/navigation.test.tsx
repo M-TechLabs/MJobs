@@ -74,10 +74,15 @@ describe('primary navigation destinations', () => {
       ['Diagnostics', 'Diagnostics', 'diagnostics'],
     ]);
     expect(html).toContain('<summary>Workspace tools</summary>');
-    expect(buttons.slice(12).map(([, , content]) => content.replace(/<span>.*?<\/span>/s, '').trim())).toEqual([
+    expect(destinations).toHaveLength(12);
+    expect(buttons).toHaveLength(19);
+    const workspaceDestinations = buttons.slice(12).map(([, , content]) => content.replace(/<span>.*?<\/span>/s, '').trim());
+    expect(workspaceDestinations).toHaveLength(7);
+    expect(workspaceDestinations).toEqual([
       'Pipeline',
       'Profile',
       'Career Stories',
+      'Contacts',
       'Learning',
       'AI Settings',
       'Activity',
@@ -117,6 +122,13 @@ describe('primary navigation destinations', () => {
       ['Settings', undefined],
       ['Diagnostics', 'diagnostics'],
     ]);
+
+    const workspaceNavigation = within(container).getByRole('navigation', { name: 'Workspace tools' });
+    const contactsButton = within(workspaceNavigation).getByRole('button', { name: 'Contacts' });
+    expect(contactsButton.getAttribute('data-navigation-destination')).toBe('Contacts');
+    expect(contactsButton.getAttribute('data-navigation-anchor')).toBeNull();
+    fireEvent.click(contactsButton);
+    expect(onNavigate).toHaveBeenLastCalledWith('Contacts', undefined);
 
     act(() => root.unmount());
     container.remove();

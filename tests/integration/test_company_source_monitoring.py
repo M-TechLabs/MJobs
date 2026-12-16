@@ -729,6 +729,55 @@ class CompanySourceMonitoringTests(unittest.TestCase):
             })
         self.assertIsNone(list_company_source_view(self.store)[0]['monitoring']['duration_ms'])
 
+    def test_monitor_duration_is_isolated_per_source_and_never_read_from_audit_receipts(self):
+        # Ported from c2e64b1a/f355b0f8. The view reads only this source's monitor
+        # column behind a completed_operation_id, so receipt payloads are not a source.
+        self.configure()
+        other_source = upsert_company_job_source(
+            self.store, company_id=self.company, provider='rss',
+            tenant_identifier=self.company, career_url='https://employer.example/careers-rss',
+            feed_url='https://employer.example/jobs.xml', collection_strategy='RSS',
+            enabled=True, discovered_automatically=True, confidence=.45,
+        )
+        configure_monitoring(self.store, other_source['id'], source_version(other_source), 0, 3600)
+        stamp = now()
+        with self.store.engine.begin() as c:
+            for op_id, entity in (('legacy-op', self.source['id']), ('other-op', other_source['id'])):
+                c.execute(m.operations.insert().values(
+                    id=op_id, kind='COMPANY_SOURCE_REFRESH', entity_id=entity,
+                    params={}, state='COMPLETED', updated_at=stamp,
+                ))
+            c.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == other_source['id']
+            ).values(completed_operation_id='other-op', status='HEALTHY', updated_at=stamp,
+                     last_collection_duration_ms=777))
+            c.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == self.source['id']
+            ).values(completed_operation_id='legacy-op', status='HEALTHY', updated_at=stamp,
+                     last_collection_duration_ms=None))
+
+        def view_for(source_id):
+            return next(row for row in list_company_source_view(self.store) if row['id'] == source_id)
+
+        self.assertIsNone(view_for(self.source['id'])['monitoring']['duration_ms'])
+        self.assertEqual(view_for(other_source['id'])['monitoring']['duration_ms'], 777)
+
+        # A foreign completed operation id must never borrow the other source's duration.
+        with self.store.engine.begin() as c:
+            c.execute(update(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == self.source['id']
+            ).values(completed_operation_id='other-op'))
+        self.assertIsNone(view_for(self.source['id'])['monitoring']['duration_ms'])
+        self.assertEqual(view_for(other_source['id'])['monitoring']['duration_ms'], 777)
+
+        # An audit receipt carrying a duration never becomes the monitor duration.
+        with self.store.engine.begin() as c:
+            self.store._audit(c, self.source['id'], 'COMPANY_SOURCE_REFRESHED', {
+                'company_source_id': self.source['id'], 'operation_id': 'other-op',
+                'jobs_enumerated': 1, 'duration_ms': 999,
+            })
+        self.assertIsNone(view_for(self.source['id'])['monitoring']['duration_ms'])
+
     def _clear_cooldown(self, source_id=None):
         target_id = source_id or self.source['id']
         with self.store.engine.begin() as c:

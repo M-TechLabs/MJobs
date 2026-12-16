@@ -360,7 +360,10 @@ class DatabaseParameterizationApiTests(unittest.TestCase):
                     and row["action"] == "MANUAL_JOB_CAPTURED"]
         self.assertEqual({row["entity_id"] for row in captures}, set(created))
         self.assertEqual(len(captures), 2)
-        self.assertEqual(len(after_audit) - len(before_audit), 2)
+        # #113 (MJ-REQ-112) also records JOB_DISCOVERED per capture. MATCH_SCORED is written only
+        # when the match explanation score is finite and numeric, which this fixture does not produce.
+        new_actions = sorted(row["action"] for key, row in after_audit.items() if key not in before_audit)
+        self.assertEqual(new_actions, sorted(["MANUAL_JOB_CAPTURED", "JOB_DISCOVERED"] * 2))
         self.assertTrue(all(row["payload"]["source"] == "MANUAL_USER_ENTRY" for row in captures))
         with self.store.engine.connect() as connection:
             provenance = connection.execute(select(m.source_candidate_observations)).mappings().all()

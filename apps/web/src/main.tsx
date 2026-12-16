@@ -106,6 +106,7 @@ import { JobPrefilter, type JobPrefilterCriteria, type JobPrefilterResponse } fr
 import {EmployerSearchRules, type EmployerSearchCriteria} from './employer-search-rules';
 import { ResumePageFit, type ResumePageFitGenerated, type ResumePageFitPreview } from './resume-page-fit';
 import { CareerStoryBankConnected } from './career-story-bank-connected';
+import { ProfileSectionRecommendationsConnected } from './profile-section-recommendations';
 import { InterviewPreparationConnected } from './interview-preparation-connected';
 import { NetworkingOutreachConnected } from './networking-outreach-connected';
 import { ProfessionalContacts } from './professional-contacts';
@@ -131,6 +132,7 @@ import { FirstRunWizard, type FirstRunWizardStep } from './first-run-wizard';
 import {AutomationScreen, MainNavigation, firstRunNavigationTarget, navigationSurface, tabTitle, type AutomationQueueDepth, type Tab} from './navigation';
 import {SourceAttributionAnalytics} from './source-attribution-analytics';
 import {ResumeOutcomeAnalytics} from './resume-outcome-analytics';
+import {CampaignAnalytics} from './campaign-analytics';
 import {
   CareerFactRejection, CareerFactReviewReload,
   FACT_REVIEW_VERSION_MISMATCH_MESSAGE, assertProfileDraftUnchanged, factReviewMatchesProfileVersion,
@@ -147,6 +149,7 @@ import { ExplainableMatchingBreakdown, type MatchBreakdownState, type MatchFacto
 import { JobComparisonWorkspace } from './job-comparison-workspace';
 import { createJobComparisonClient, JobComparisonClientError, requireJobsMembership, type JobsMembershipContext } from './job-comparison-client';
 import { ResumeWorkspaceConnected } from './resume-workspace-connected';
+import { ResumeImpactAnalysisConnected } from './resume-impact-analysis';
 import { SettingsTransfer } from './settings-transfer';
 import { DataExport } from './data-export';
 import { SourceRelationshipGraph } from './source-relationship-graph';
@@ -1974,7 +1977,7 @@ function App() {
     if(editor.preferences?.application_route_preference==='USER_CHOICE'&&(routeMode!=='THIS_ROUTE'||!routeId))
       throw new Error('Choose the application route for this job before preparing documents.');
     if(tailorResume&&resumeSelection&&(!resumeSelection.version||!resumeSelection.ids.length||resumeSelection.profileId!==profileId||resumeSelection.jobId!==job.id))throw new Error('Reload approved facts and select at least one fact for this resume.');
-    if(tailorResume&&(!resumeAlignmentPreview||resumeAlignmentPreview.profileId!==profileId||resumeAlignmentPreview.jobId!==job.id||resumeAlignmentPreview.jobFingerprint!==job.alignment_fingerprint||(resumeSelection&&resumeAlignmentPreview.profileVersion!==resumeSelection.version)))throw new Error('Preview resume keyword alignment for the current saved job and profile before preparing documents.');
+    if(tailorResume&&(!resumeAlignmentPreview||resumeAlignmentPreview.profileId!==profileId||resumeAlignmentPreview.jobId!==job.id||resumeAlignmentPreview.profileVersion!==editor.version||resumeAlignmentPreview.jobFingerprint!==job.alignment_fingerprint||(resumeSelection&&resumeAlignmentPreview.profileVersion!==resumeSelection.version)))throw new Error('Preview resume keyword alignment for the current saved job and profile before preparing documents.');
     if(tailorResume&&resumeSelection&&(!resumeSelection.version||!resumeSelection.ids.length))throw new Error('Reload approved facts and select at least one fact for this resume.');
     if(tailorResume&&resumeSelection?.rewrites.some(item=>!item.reviewed))throw new Error('Review each rewritten resume fact before preparing documents.');
     const confirmedRoleLens = roleLensSelection?.profileId===profileId&&roleLensSelection.jobId===job.id
@@ -2351,7 +2354,7 @@ function App() {
     ? applicationRoutePlan.plan : null;
   const directRouteAvailable=Boolean(activeApplicationRoutePlan?.all_options.some(option=>
     ['VERIFIED_EMPLOYER','VERIFIED_ATS','DIRECT_EMPLOYER'].includes(option.preferred_route.authority)));
-  const resumePreparationBlocked=tailorResume&&(!resumeAlignmentPreview||resumeAlignmentPreview.profileId!==profileId||resumeAlignmentPreview.jobId!==detail?.id||resumeAlignmentPreview.jobFingerprint!==detail?.alignment_fingerprint||(resumeSelection&&(!resumeSelection.version||!resumeSelection.ids.length||resumeAlignmentPreview.profileVersion!==resumeSelection.version)));
+  const resumePreparationBlocked=tailorResume&&(!resumeAlignmentPreview||resumeAlignmentPreview.profileId!==profileId||resumeAlignmentPreview.jobId!==detail?.id||resumeAlignmentPreview.profileVersion!==editor.version||resumeAlignmentPreview.jobFingerprint!==detail?.alignment_fingerprint||(resumeSelection&&(!resumeSelection.version||!resumeSelection.ids.length||resumeAlignmentPreview.profileVersion!==resumeSelection.version)));
   const manualApplicationUrlMissing=detail?.attributes.source_type==='MANUAL_USER_ENTRY'&&!detail.postings?.some(posting=>posting.source==='manual'&&posting.raw?.submitted_fields?.application_url);
   const applicationActionsDisabled=!!busy||!profileId||!!resumePreparationBlocked||!!manualApplicationUrlMissing;
   const applicationReviewIssues:string[]=[];
@@ -2593,6 +2596,7 @@ function App() {
            {profileId&&<RecruiterClassificationCard key={`classification:${profileId}:${detail.id}`} jobId={detail.id} client={recruiterClassificationClient}/>}
            {profileId&&<MatchFeedback key={`feedback:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} client={matchFeedbackClient}/>}
            {profileId&&editor.version&&detail.alignment_fingerprint&&<ResumeWorkspaceConnected key={`${profileId}:${detail.id}:${editor.version}`} profileId={profileId} jobId={detail.id} profileVersion={editor.version} jobFingerprint={detail.alignment_fingerprint} facts={editor.facts}/>}
+           {profileId&&editor.version&&detail.alignment_fingerprint&&<ResumeImpactAnalysisConnected key={`impact:${profileId}:${detail.id}:${editor.version}:${detail.alignment_fingerprint}`} profileId={profileId} jobId={detail.id} profileVersion={editor.version} jobFingerprint={detail.alignment_fingerprint}/>}
            {detail.attributes.certifications?.length?<section className="panel" aria-label="Certification mentions"><h3>Certification mentions</h3><p className="muted">Strength reflects wording in this job description. UNKNOWN means the description does not state whether a certification is required or preferred.</p><ul aria-label="Certification requirement strength">{detail.attributes.certifications.map((item,index)=><li key={item.id+index}><strong>{item.name}</strong> — {item.strength.replaceAll('_',' ')}</li>)}</ul></section>:null}
           <label className="consent"><input type="checkbox" checked={tailorResume} disabled={!!busy||!profileId} onChange={e=>{setTailorResume(e.target.checked);setResumeSelection(null);setResumeAlignmentPreview(null);}}/> Order approved skills for this job</label><p className="muted">A read-only keyword alignment preview runs before preparation. Unmatched job terms stay visibly unmatched and are never inserted into resume content. Job-matched skills and technology facts appear in bold in DOCX and PDF. Approved profile facts stay unchanged. Review the generated document before use.</p>
            <label className="consent"><input type="checkbox" checked={includeResumeContact} disabled={!!busy||!profileId} onChange={e=>setIncludeResumeContact(e.target.checked)}/> Include saved resume contact details</label><p className="muted">Include saved phones, city/region/country and LinkedIn, GitHub and portfolio links in this resume.</p>
@@ -2729,6 +2733,11 @@ function App() {
         key={`${profileId}:${editor.version||'unversioned'}`}
         profileId={profileId}
         facts={editor.facts}
+        api={api}
+      />}
+      {contentTab==='Career Stories'&&profileId&&editor.id===profileId&&<ProfileSectionRecommendationsConnected
+        key={`${profileId}:${editor.version||'unversioned'}:section-recommendations`}
+        profileId={profileId}
         api={api}
       />}
       {contentTab==='Automation'&&<AutomationScreen
@@ -2954,6 +2963,7 @@ function App() {
             })}>Save schedule</button>}
             </>}
           </div>})}
+          <CampaignAnalytics key={`campaigns:${profileId}`} profileId={profileId}/>
         </section>
         {operationMode==='FIXTURE'&&<section className="panel"><h2>Fictional local source</h2><p>Collect fictional jobs for your saved profile to test document preparation, dry-run, mock confirmation and tracking without contacting an employer.</p>{!activeSearchViewOnly&&<button type="button" disabled={!!busy||!profileId} onClick={()=>void action('Collecting local fixture jobs',collectLocalFixtureJobs)}>Collect local fixture jobs</button>}<p>The demo creates a separate fictional profile.</p><button disabled={!!busy} onClick={()=>void action('Loading fictional demo',demo)}>Load fictional demo</button></section>}
       </>}

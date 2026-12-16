@@ -80,6 +80,16 @@ class CampaignAnalyticsApiTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 200, response.text)
+        # Ported from 4880829b: a repeated read of the same durable window is identical.
+        repeated = self.client.get(
+            "/profiles/fixture/campaign-analytics",
+            params={
+                "start_at": "2026-10-08T00:00:00Z",
+                "end_at": "2026-10-09T23:59:59Z",
+            },
+        )
+        self.assertEqual(repeated.status_code, 200, repeated.text)
+        self.assertEqual(repeated.json(), response.json())
         self.assertEqual(response.json(), {
             "profile_id": "fixture",
             "window": {

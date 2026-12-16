@@ -47,20 +47,48 @@ unsafe paths, malformed counts, and pass/fail/error receipts.
 ## Provider/task completeness
 
 `tools/ci/provider_task_matrix.json` declares all enabled provider names and
-the seven AI tasks. CI checks that the declarations match the provider factory
+the eight AI tasks. CI checks that the declarations match the provider factory
 and task/schema registry, then requires exactly one valid offline fixture for
-each provider/task pair. The current six providers and seven tasks produce 42
+each provider/task pair. The current six providers and eight tasks produce 48
 checked combinations. Prompt sources, schemas, synthetic inputs, and bounded
-results are validated; routing uses a fake in-process provider.
+results are validated; routing uses a fake in-process provider. This describes
+the current declared deterministic matrix; it does not establish that this
+revision has passed the full CI workflow or hosted acceptance.
+
+Reproduce this bounded check locally without live providers or network calls
+from the repository root, writing the receipt to a private scratch path outside
+the repository (PowerShell):
+
+```powershell
+python -B -m tools.ci.provider_task_matrix --output $env:TEMP\mjobs-provider-task-matrix.json
+```
+
+The command prints a machine-readable receipt and writes it to the supplied
+output path. A valid receipt reports 6 providers, 8 tasks, 48 pairings and
+`live_model_calls: 0`; it also identifies two caller-fixture-only tasks:
+`requirement_extraction` and `company_summarization`. Those tasks use prompts
+supplied by the fixture caller; the matrix does not demonstrate integrated
+source-owned prompt producers or shipped defaults for them. The command checks
+only this offline matrix and does not run coverage collection or the full CI
+workflow.
 
 No live model or network call is made by this check. A passing receipt reports
 `live_model_calls: 0`. Caller-fixture-only tasks are identified in the receipt
 and do not imply a shipped default prompt or live-provider capability. Changes
 to supported providers or tasks must update the matrix and its regression tests.
+Historical dated evidence that records earlier task or pair counts remains a
+record of those source revisions; consult this policy and the checked-in
+manifest for the current declared matrix, and do not rewrite old receipts as
+current evidence.
 
 ## CI artifacts
 
-The fast CI workflow uploads machine-readable receipts even when a gate fails:
+Repository GitHub Actions are disabled, so the artifact names below describe
+the retained workflow's historical design and are reference only; they are not
+produced by a current hosted run. Operator-owned local checks, as described in
+[`docs/PR_PUBLICATION_POLICY.md`](PR_PUBLICATION_POLICY.md), are the current
+evidence path. The retained fast CI workflow, when it was enabled, uploaded
+machine-readable receipts even when a gate failed:
 
 - `unit-results` contains `backend-coverage.json`,
   `backend-coverage-gate.json`, and `provider-task-matrix.json` alongside the

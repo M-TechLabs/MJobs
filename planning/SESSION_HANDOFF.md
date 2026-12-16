@@ -1,3 +1,14 @@
+## 2026-12-15 protected reconciliation checkpoint
+
+Protected product main before this checkpoint was `cc83c9351645f9922af762ec1b679bb1fb896b89`. The integration checkout and GitHub main matched after the last verified product merge. Orca item 11 tracks the retained work and remaining owners.
+
+- The protected interval began at PR [#1590](https://github.com/MulattoTech/MJobs/pull/1590). It included mounted first-run and persisted-route evidence in [#1613](https://github.com/MulattoTech/MJobs/pull/1613#issuecomment-7754552460) and [#1615](https://github.com/MulattoTech/MJobs/pull/1615#issuecomment-7755211879), native PostgreSQL monetary admission evidence in [#1610](https://github.com/MulattoTech/MJobs/pull/1610#issuecomment-7753672264), and the scoped mock-shape consent correction in [#1617](https://github.com/MulattoTech/MJobs/pull/1617#issuecomment-7756637249).
+- [#1619](https://github.com/MulattoTech/MJobs/pull/1619#issuecomment-7757163298) verifies stored mock form shape authority through 18 local offline checks and seven mounted Chromium cases. The broader dynamic forms issue remains open.
+- [#80](https://github.com/MulattoTech/MJobs/issues/80) remains open. Draft [#1618](https://github.com/MulattoTech/MJobs/pull/1618#issuecomment-7757349355) passed three exact SQLite cases. The native PostgreSQL witness failed at the held-profile assertion on base `6017eeaf`. Teardown and watchdog were verified. The successor diagnostic needs a current-base native result in a fresh supervised window.
+- [#403](https://github.com/MulattoTech/MJobs/issues/403) remains open. The revised fixture passed its archive and dependency checks and reached the exact Linux RQ test. The test failed an assertion during its call phase. Both fixture containers were removed and the watchdog was reaped. The next controlled diagnostic needs a bounded failing assertion location and a current-base source closure.
+- Local reconciliation records retain 689 normalized work groups. The coordinator recorded 13 protected product merges in this pass and kept unresolved owner intent and private artifacts in local custody. Private and uncertain artifacts remain preserved.
+- The scope was local and synthetic. GitHub Actions stayed disabled. Production deployment, real provider operation, real application submission and full release acceptance remain outside the verified scope.
+
 ## 2026-12-14 protected Windows checkpoint
 
 Protected main at checkout `fec104a973e974fd14fbd6daaa0c7ab980f565a7`, tree `1e42a846af95b9f2fce03ba90b04180a8f9b63f7`. GitHub showed 130 open issues. The canonical index recorded 306 PASS, 69 PARTIAL and 50 NOT_RUN. The active item is Orca 11.

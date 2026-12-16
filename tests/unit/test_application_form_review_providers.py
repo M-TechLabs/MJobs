@@ -7,6 +7,7 @@ from services.applications.form_review_providers import (
     analyze_application_form,
     normalize_application_route,
 )
+from services.applications.adapters.workday_forms import WORKDAY_FORM_CAPABILITIES
 from services.applications.workday_dynamic_review import validate_workday_dynamic_review
 
 
@@ -125,6 +126,26 @@ class ApplicationFormReviewProvidersTests(unittest.TestCase):
         analyzer.assert_called_once_with(html)
         self.assertEqual(report["status"], "REVIEW_REQUIRED")
         self.assertEqual(report["reason"], "WORKDAY_DYNAMIC_SEMANTICS_UNOBSERVED")
+
+    def test_workday_required_blank_label_projects_distinct_safe_review_reason(self):
+        for label in ("", "   "):
+            with self.subTest(label=label):
+                report = analyze_application_form(
+                    "workday",
+                    f'<form><input id="custom-question-1" name="custom_question" '
+                    f'type="text" required aria-label="{label}" '
+                    'data-workday-conditional="false" data-workday-repeatable="false"></form>',
+                    route_url=self.workday_route,
+                )
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "MANUAL_REVIEW_REQUIRED")
+                self.assertEqual(report["fields"][0]["review_reason"],
+                                 "UNLABELED_REQUIRED_FIELD")
+                self.assertNotIn("value", report["fields"][0])
+                self.assertNotIn("answer", report["fields"][0])
+                self.assertNotIn("aria-label", json.dumps(report))
+                self.assertFalse(WORKDAY_FORM_CAPABILITIES["autofill"])
+                self.assertFalse(WORKDAY_FORM_CAPABILITIES["submission"])
 
     def test_workday_projects_visible_metadata_and_never_returns_control_values(self):
         html = (

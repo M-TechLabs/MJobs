@@ -4,9 +4,11 @@ import {MockDynamicReviewView} from './mock-dynamic-review';
 type Snapshot=NonNullable<Parameters<typeof MockDynamicReviewView>[0]['snapshot']>;
 const snapshot:Snapshot={profile_id:'profile-a',application_id:'application-a',ready:true,fingerprint:'a'.repeat(64),
   fields:[{question_id:'region',label:'State or province',value:'Oklahoma'}],observations:[],blockers:[],
-  latest_review:null,submission_enabled:false as const};
-const base={profileId:'profile-a',applicationId:'application-a',snapshot,checked:false,busy:false,disabled:false,
-  error:'',notice:'',onChecked:()=>{},onSave:()=>{},onRefresh:()=>{}};
+  shape_choice:null,latest_shape_review:null,latest_review:null,submission_enabled:false as const};
+const base={profileId:'profile-a',applicationId:'application-a',snapshot,checked:false,busy:false,
+  shapeChecked:false,shapeSelection:{version:1 as const,optional_sections:[],repeatable_groups:[]},disabled:false,
+  error:'',notice:'',onChecked:()=>{},onShapeChecked:()=>{},onShapeSelection:()=>{},
+  onSave:()=>{},onSaveShape:()=>{},onRefresh:()=>{}};
 const render=(change:Partial<Parameters<typeof MockDynamicReviewView>[0]>={})=>renderToStaticMarkup(<MockDynamicReviewView {...base} {...change}/>);
 describe('conditional dry-run review',()=>{
   it('requires explicit consent for the current displayed values',()=>{
@@ -41,6 +43,12 @@ describe('conditional dry-run review',()=>{
     expect(html).toContain('Optional section');expect(html).toContain('additional-details');
     expect(html).not.toContain('Save conditional-field review');
     expect(html).not.toContain('Oklahoma');
+  });
+  it('intentionally hides the panel when no conditional controls were observed',()=>{
+    expect(render()).toContain('Refresh conditional review');
+    const html=render({snapshot:{...snapshot,ready:false,fields:[],observations:[],
+      blockers:['NO_OBSERVED_CONDITIONAL_FIELDS'],shape_choice:null,latest_shape_review:null,latest_review:null}});
+    expect(html).toBe('');
   });
   it('hides stale scope and malformed observation descriptors',()=>{
     const observation={question_id:'repeat-id',kind:'REPEAT',group:'group-id'};

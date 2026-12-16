@@ -278,6 +278,7 @@ describe('source health dashboard', () => {
     expect(companyTable).toBeDefined();
     expect(companyTable).not.toContain('ms</td>');
     expect(companyTable).not.toContain('>-1 ms</td>');
+    expect(companyTable).not.toMatch(/<td>-1<\/td>|>-1 ms<\/td>/);
     expect(companyTable).not.toContain('12.5');
     expect(companyTable).not.toContain('NaN');
     expect(companyTable).not.toContain('Infinity');

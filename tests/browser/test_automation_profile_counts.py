@@ -133,6 +133,9 @@ class AutomationProfileCountsBrowserTests(unittest.TestCase):
                         f"{origin}/applications?include_daily_submission_count=true").json()
                     self.assertEqual(workspace_readback["daily_submission_count"], 1)
                     self.assertEqual(workspace_readback["daily_submission_count_scope"], "WORKSPACE")
+                    workspace_pending_readback = page.request.get(f"{origin}/applications").json()
+                    self.assertEqual(set(workspace_pending_readback), {"applications", "pending_count"})
+                    self.assertEqual(workspace_pending_readback["pending_count"], 3)
 
                     held = []
 

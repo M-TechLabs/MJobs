@@ -189,6 +189,14 @@ class FirstRunAutomationDefaults124Tests(unittest.TestCase):
                     self.assertIn("Python", letter_text)
                     self.assertNotIn("UNAPPROVED_PRIVATE_FACT", resume_text + letter_text)
                     self.assertEqual(store.application(application_id)["state"], "PREPARED")
+                    # Bind the prepared application to the submitted job and a persisted
+                    # route for that job, without a submission or external request.
+                    prepared_application = store.application(application_id)
+                    self.assertEqual(prepared_application["profile_id"], "fixture")
+                    self.assertEqual(prepared_application["job_id"], first_payload["job_id"])
+                    persisted_job = store.job(prepared_application["job_id"], profile_id="fixture")
+                    self.assertIn(prepared_application["route_id"],
+                                  [route["id"] for route in persisted_job["routes"]])
 
                     page.reload(wait_until="domcontentloaded")
                     navigate_to_tab(page, "Applications")

@@ -1012,7 +1012,9 @@ def _decode_company_sources_cursor(cursor: str, expected_scope: str, *, max_offs
 def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379/0",
                operation_mode="PERSONAL", *,
                source_registry: SourceAdapterRegistry = DEFAULT_SOURCE_ADAPTER_REGISTRY,
-               application_registry: ApplicationAdapterRegistry = DEFAULT_APPLICATION_ADAPTER_REGISTRY):
+               application_registry: ApplicationAdapterRegistry = DEFAULT_APPLICATION_ADAPTER_REGISTRY,
+               company_context_client_factory=None,
+               company_context_router_factory=None):
     from services.applications.configuration import configured_submission_policy
     submission_policy = configured_submission_policy()
     from services.applications.browser_profiles import configured_browser_profile
@@ -1085,6 +1087,14 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_daily_review_inbox_router(store))
     from apps.api.resume_outcomes import create_resume_outcomes_router
     app.include_router(create_resume_outcomes_router(store))
+    from apps.api.resume_impact_analysis import create_resume_impact_analysis_router
+    app.include_router(create_resume_impact_analysis_router(store))
+    from apps.api.company_context_refresh import create_company_context_refresh_router
+    app.include_router(create_company_context_refresh_router(
+        store,
+        client_factory=company_context_client_factory,
+        router_factory=company_context_router_factory,
+    ))
     from apps.api.application_confirmation_recovery import create_application_confirmation_recovery_router
     app.include_router(create_application_confirmation_recovery_router(store, mock_origin, operation_mode))
     from apps.api.application_form_review import create_application_form_review_router
@@ -1125,6 +1135,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_career_story_bank_router(store))
     from apps.api.career_story_selection import create_career_story_selection_router
     app.include_router(create_career_story_selection_router(store))
+    from apps.api.profile_section_recommendations import create_profile_section_recommendations_router
+    app.include_router(create_profile_section_recommendations_router(store))
     from apps.api.cover_letter_preview import create_cover_letter_preview_router
     app.include_router(create_cover_letter_preview_router(store, output_dir))
     from apps.api.interview_preparation import create_interview_preparation_router
