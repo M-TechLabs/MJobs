@@ -420,6 +420,8 @@ class DurableAIEvaluationTests(unittest.TestCase):
                     }, sort_keys=True)
                     self.assertNotIn(invalid_rationale, evidence)
                     self.assertNotIn(invalid_extra, evidence)
+                    self.assertNotIn(malformed_raw, evidence)
+                    self.assertNotIn(json.dumps(malformed_raw)[1:-1], evidence)
                 with reopened.engine.connect() as connection:
                     score = connection.execute(select(m.matches.c.score).where(
                         m.matches.c.profile_id == 'fixture', m.matches.c.job_id == job_id)).scalar_one()

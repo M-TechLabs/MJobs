@@ -107,6 +107,8 @@ class ApplicationMultipageStateApiTests(unittest.TestCase):
         self.assertEqual(advanced_state["current_page_id"], "experience")
         self.assertEqual(advanced_state["version"], 2)
         self.assertEqual(advanced_state["progress"], updated_progress)
+        self.assertEqual(self.client.post(self.url, json=next_payload).json(), advanced_state)
+        self.assertEqual(self.client.get(self.url).json(), advanced_state)
 
         audit_before_rejection = self._audit_snapshot()
         rejected = self.client.post(self.url, json={
