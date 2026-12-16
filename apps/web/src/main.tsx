@@ -147,6 +147,7 @@ import { ExplainableMatchingBreakdown, type MatchBreakdownState, type MatchFacto
 import { JobComparisonWorkspace } from './job-comparison-workspace';
 import { createJobComparisonClient, JobComparisonClientError, requireJobsMembership, type JobsMembershipContext } from './job-comparison-client';
 import { ResumeWorkspaceConnected } from './resume-workspace-connected';
+import { ResumeImpactAnalysisConnected } from './resume-impact-analysis';
 import { SettingsTransfer } from './settings-transfer';
 import { DataExport } from './data-export';
 import { SourceRelationshipGraph } from './source-relationship-graph';
@@ -2593,6 +2594,7 @@ function App() {
            {profileId&&<RecruiterClassificationCard key={`classification:${profileId}:${detail.id}`} jobId={detail.id} client={recruiterClassificationClient}/>}
            {profileId&&<MatchFeedback key={`feedback:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} client={matchFeedbackClient}/>}
            {profileId&&editor.version&&detail.alignment_fingerprint&&<ResumeWorkspaceConnected key={`${profileId}:${detail.id}:${editor.version}`} profileId={profileId} jobId={detail.id} profileVersion={editor.version} jobFingerprint={detail.alignment_fingerprint} facts={editor.facts}/>}
+           {profileId&&editor.version&&detail.alignment_fingerprint&&<ResumeImpactAnalysisConnected key={`impact:${profileId}:${detail.id}:${editor.version}:${detail.alignment_fingerprint}`} profileId={profileId} jobId={detail.id} profileVersion={editor.version} jobFingerprint={detail.alignment_fingerprint}/>}
            {detail.attributes.certifications?.length?<section className="panel" aria-label="Certification mentions"><h3>Certification mentions</h3><p className="muted">Strength reflects wording in this job description. UNKNOWN means the description does not state whether a certification is required or preferred.</p><ul aria-label="Certification requirement strength">{detail.attributes.certifications.map((item,index)=><li key={item.id+index}><strong>{item.name}</strong> — {item.strength.replaceAll('_',' ')}</li>)}</ul></section>:null}
           <label className="consent"><input type="checkbox" checked={tailorResume} disabled={!!busy||!profileId} onChange={e=>{setTailorResume(e.target.checked);setResumeSelection(null);setResumeAlignmentPreview(null);}}/> Order approved skills for this job</label><p className="muted">A read-only keyword alignment preview runs before preparation. Unmatched job terms stay visibly unmatched and are never inserted into resume content. Job-matched skills and technology facts appear in bold in DOCX and PDF. Approved profile facts stay unchanged. Review the generated document before use.</p>
            <label className="consent"><input type="checkbox" checked={includeResumeContact} disabled={!!busy||!profileId} onChange={e=>setIncludeResumeContact(e.target.checked)}/> Include saved resume contact details</label><p className="muted">Include saved phones, city/region/country and LinkedIn, GitHub and portfolio links in this resume.</p>
