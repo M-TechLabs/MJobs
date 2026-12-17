@@ -197,11 +197,11 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         self.assertNotIn("co_name", helper)
         adapter = (root / "services/applications/mock_adapter.py").read_text(encoding="utf-8").splitlines()
         self.assertIn("def apply_mock(", adapter[649])
-        self.assertIn('start_step("NAVIGATE")', adapter[962])
-        self.assertIn("page.goto(", adapter[964])
-        self.assertIn("shape_choice_matches_current(", adapter[1041])
-        self.assertIn("context.close()", adapter[1199])
-        self.assertIn("browser.close()", adapter[1202])
+        self.assertIn('start_step("NAVIGATE")', adapter[970])
+        self.assertIn("page.goto(", adapter[972])
+        self.assertIn("shape_choice_matches_current(", adapter[1049])
+        self.assertIn("context.close()", adapter[1209])
+        self.assertIn("browser.close()", adapter[1220])
 
     def test_context_site_and_message_patterns_are_bounded_without_raw_text(self):
         from tests.browser.test_mock_dynamic_review import (
@@ -215,9 +215,9 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                 self.assertEqual(_thread_error_site_from_frames([(True, first)]), site)
                 self.assertEqual(_thread_error_site_from_frames([(True, last)]), site)
         self.assertEqual(_thread_error_site_from_frames([(True, 950)]), "OTHER")
-        self.assertEqual(_thread_error_site_from_frames([(True, 960)]), "OTHER")
-        self.assertEqual(_thread_error_site_from_frames([(True, 961)]), "OTHER")
-        self.assertEqual(_thread_error_site_from_frames([(True, 963)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(True, 968)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(True, 969)]), "OTHER")
+        self.assertEqual(_thread_error_site_from_frames([(True, 971)]), "OTHER")
         self.assertEqual(_thread_error_site_from_frames([(False, 958)]), "OTHER")
         self.assertEqual(_thread_error_site_from_frames([]), "OTHER")
         self.assertEqual(set(_THREAD_ERROR_SITE_ENUMS),

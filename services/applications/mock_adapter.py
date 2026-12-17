@@ -930,6 +930,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 )
             with sync_playwright() as playwright:
                 browser_profile = None
+                owned_session = None
                 if application_context.browser_profile.scope == "OPERATION_EPHEMERAL_FIXTURE":
                     browser = playwright.chromium.launch(
                         headless=True, args=["--disable-gpu"],
@@ -944,9 +945,16 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                         raise
                 else:
                     from services.applications.browser_profiles import browser_profile_path
+                    from services.applications.browser_profiles import begin_owned_browser_session
                     browser_profile = browser_profile_path(root, initialize=True)
-                    context = playwright.chromium.launch_persistent_context(str(browser_profile), headless=True,
-                        args=["--disable-gpu"], timeout=_playwright_action_timeout_ms(check, 15000))
+                    owned_session = begin_owned_browser_session(browser_profile)
+                    try:
+                        context = playwright.chromium.launch_persistent_context(str(browser_profile), headless=True,
+                            args=["--disable-gpu"], timeout=_playwright_action_timeout_ms(check, 15000))
+                    except BaseException:
+                        # Launch failure does not prove the browser exited. Keep the gate closed.
+                        owned_session.abandon()
+                        raise
                 try:
                     if browser_profile is not None:
                         from services.applications.browser_profile_metadata import (
@@ -1197,7 +1205,17 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     raise
                 finally:
                     try:
-                        context.close()
+                        if owned_session is not None:
+                            try:
+                                context.close()
+                            except BaseException:
+                                owned_session.abandon()
+                                raise
+                            # The persistent context has exited. End the session:
+                            # remove only ACEs absent from the pre-launch baseline.
+                            owned_session.end()
+                        else:
+                            context.close()
                     finally:
                         if browser is not None:
                             browser.close()
