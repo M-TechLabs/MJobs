@@ -7,7 +7,7 @@ import pytest
 from tools.verification.pr_queue import assess, classify, github_pulls, main, validate_policy
 
 
-POLICY = {"max_active_prs": 32, "capacity_behavior": "warn"}
+POLICY = {"max_active_prs": 64, "capacity_behavior": "warn"}
 
 
 def pull(number=1, **updates):
@@ -69,15 +69,23 @@ def test_drafts_categories_and_dependency_exclusion_are_orthogonal():
     assert result["ci"] == "NOT_QUERIED"
 
 
-def test_capacity_threshold_warns_at_32_and_hard_blocks_only_over_projected_limit():
-    prs = [pull(i) for i in range(1, 33)]
+def test_capacity_threshold_warns_at_64_and_hard_blocks_only_over_projected_limit():
+    prs = [pull(i) for i in range(1, 65)]
     result = assess(prs, POLICY, {}, candidate())
     assert result["capacity"] == "WARNING"
     assert result["allowed"]
     hard = dict(POLICY, capacity_behavior="block")
-    assert assess(prs[:31], hard, {}, candidate())["allowed"]
+    assert assess(prs[:63], hard, {}, candidate())["allowed"]
     assert not assess(prs, hard, {}, candidate())["allowed"]
-    assert assess(prs[:30], POLICY, {}, candidate())["capacity"] == "OK"
+    assert assess(prs[:62], POLICY, {}, candidate())["capacity"] == "OK"
+
+
+def test_missing_policy_cap_falls_back_to_64_and_still_fails_closed():
+    policy = {"capacity_behavior": "warn"}
+    assert validate_policy(policy)
+    assert not assess([pull(i) for i in range(1, 64)], policy, {}, candidate())["allowed"]
+    assert assess([pull(i) for i in range(1, 63)], policy, {}, candidate())["capacity"] == "OK"
+    assert assess([pull(i) for i in range(1, 64)], policy, {}, candidate())["capacity"] == "WARNING"
 
 
 @pytest.mark.parametrize("updates", [{"commit_count": 0}, {"changed_files": 0},

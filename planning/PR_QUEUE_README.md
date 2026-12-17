@@ -5,5 +5,5 @@
 Planned PR units: **161**.
 
 The queue is intentionally large for traceability, but is **not** permission to open every PR simultaneously.
-Default active limit: 4. Section requirements are grouped into small same-area units; provider-specific children
+Publication capacity is the live limit in `planning/PR_QUEUE.json` (`max_active_prs`, currently **64** concurrently open development PRs including drafts; see `docs/PR_PUBLICATION_POLICY.md`). The former default of 4 is retired. Integration stays serialized under one owner. Section requirements are grouped into small same-area units; provider-specific children
 receive independent PR units. Empty PRs are prohibited.

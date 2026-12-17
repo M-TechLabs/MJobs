@@ -1,5 +1,7 @@
 # MJobs modernization: verified delivery and next development step
 
+> **Reconciled 17 Dec 2026 (historical closeout, evidence unchanged).** Current publication rules are in [PR publication policy](../PR_PUBLICATION_POLICY.md): 64 concurrently open development PRs including drafts; GitHub Actions run as non-blocking checks; the live required status is `MJobs / local change validation`; DeepSeek Flash High is the accepted independent AI reviewer and may run in parallel with a Codex or Claude reviewer. Where the text below says code PRs use native required checks, five required Actions checks, or documentation PRs are approved by a bot, read it as the 2026-10 state. The bot APPROVE path is still in current code until issue #1705 lands; see [automation policy](AUTOMATION.md).
+
 The original modernization is merged in [PR #528](https://github.com/MulattoTech/MJobs/pull/528). Its verified continuation is merged in [PR #533](https://github.com/MulattoTech/MJobs/pull/533), main revision `253db58e5e5eab13f3c29d4bcb84d62dc4f12bf2`. This handoff records what exists; it does not claim the application is production-ready.
 
 ## Open the delivered work
