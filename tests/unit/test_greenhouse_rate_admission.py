@@ -61,6 +61,45 @@ class GreenhouseRateAdmissionTests(unittest.TestCase):
         self.assertAlmostEqual(requests[2][1], 0.1)
         self.assertEqual(requests[2][0], "greenhouse")
 
+    def test_provider_status_and_retry_after_classifications_are_stable(self):
+        cases = (
+            (429, {}, "SOURCE_RATE_LIMITED", 60),
+            (429, {"Retry-After": "invalid"}, "SOURCE_RATE_LIMITED", 86400),
+            (503, {}, "SOURCE_HTTP_503", 60),
+            (404, {}, "SOURCE_HTTP_404", 60),
+        )
+        for status, headers, code, retry_seconds in cases:
+            with self.subTest(status=status, headers=headers):
+                requests = []
+
+                def handler(request):
+                    requests.append(request)
+                    return httpx.Response(status, headers=headers, json={"error": "fixture"})
+
+                adapter = greenhouse.Greenhouse("example", rate_limit=600)
+                with patch.object(greenhouse, "SourceTransport",
+                                  side_effect=lambda _check: httpx.MockTransport(handler)):
+                    with self.assertRaises(SourceError) as raised:
+                        adapter._request("/jobs")
+
+                self.assertEqual(raised.exception.code, code)
+                self.assertEqual(raised.exception.retry_seconds, retry_seconds)
+                self.assertEqual(len(requests), 1, "Greenhouse must return cooldowns without retrying")
+
+    def test_content_type_precedes_json_parsing_and_malformed_json_keeps_its_code(self):
+        cases = (
+            ("text/plain", b"not-json", "SOURCE_INVALID_CONTENT_TYPE"),
+            ("application/json; charset=utf-8", b"not-json", "SOURCE_INVALID_JSON"),
+        )
+        for content_type, body, expected in cases:
+            with self.subTest(content_type=content_type):
+                transport = httpx.MockTransport(lambda request: httpx.Response(
+                    200, headers={"content-type": content_type}, content=body, request=request))
+                adapter = greenhouse.Greenhouse("example", transport=transport)
+                with self.assertRaises(SourceError) as raised:
+                    adapter._request("/jobs")
+                self.assertEqual(raised.exception.code, expected)
+
     def test_delayed_client_setup_does_not_consume_request_spacing(self):
         clock = AdmissionClock()
         dispatches = []
