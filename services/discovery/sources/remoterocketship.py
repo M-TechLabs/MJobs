@@ -86,11 +86,14 @@ class RemoteRocketshipSandbox:
             raise ValueError("SOURCE_INVALID_REQUEST_TIMEOUT")
         if type(rate_limit) is not int or not 1 <= rate_limit <= 600:
             raise ValueError("SOURCE_INVALID_RATE_LIMIT")
+        if type(concurrency) is not int or not 1 <= concurrency <= 8:
+            raise ValueError("SOURCE_INVALID_CONCURRENCY")
         self.tenant = str(tenant or "default").strip().casefold()
         self.transport = transport
         self.check = check or (lambda: None)
         self.request_timeout = request_timeout
         self.rate_limit = rate_limit
+        self.concurrency = concurrency
         self.status = "NOT_CHECKED"
 
     def capabilities(self):
