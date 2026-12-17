@@ -14,6 +14,9 @@ from packages.persistence import models as m
 from packages.persistence.store import now
 from services.applications.form_review_providers import normalize_application_route
 from services.applications.provider_registry import providers
+from services.applications.rehearsal_store import (
+    RehearsalStoreError, require_application_unpaused,
+)
 from services.applications.manual_auth import (
     ManualAuthCompletionError, current_user_auth_completion,
 )
@@ -229,6 +232,12 @@ def create_application_form_review_router(store, *, registry=None) -> APIRouter:
                     raise HTTPException(409, {"code": "FORM_REVIEW_IDEMPOTENCY_CONFLICT"})
                 operation_id, state = existing[0]["id"], existing[0]["state"]
             else:
+                try:
+                    require_application_unpaused(
+                        connection, profile_id, application_id, lock=True,
+                    )
+                except RehearsalStoreError as error:
+                    raise HTTPException(409, {"code": error.code}) from None
                 # This metadata survives progress updates, retries and recovery.
                 # Legacy rows retain their old ordering behind new admissions.
                 params["admitted_at"] = now()

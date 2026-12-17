@@ -13,6 +13,7 @@ from services.applications.form_review_providers import (
     analyze_application_form,
     normalize_application_route,
 )
+from services.applications.rehearsal_store import require_application_unpaused
 from services.applications.workday_dynamic_review import validate_workday_dynamic_review
 from workers.operations import OperationCancelled, OperationTimedOut
 
@@ -343,6 +344,9 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None):
         )
         if replay is not None:
             return replay
+        require_application_unpaused(
+            connection, params["profile_id"], application_id, lock=True,
+        )
         _validate_application(connection, operation, params, registry=registry)
         store._audit(connection, application_id, _AUDIT_ACTION, payload)
     return {"operation_id": operation_id, "status": analysis["status"],

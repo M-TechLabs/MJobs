@@ -183,6 +183,40 @@ def test_sandbox_whole_command_deadline_stops_drip_before_retaining_chunk(monkey
         adapter.search()
 
 
+def test_sandbox_worker_remaining_budget_caps_http_and_body_deadline(monkeypatch):
+    from services.discovery.sources import remoterocketship
+
+    class Clock:
+        now = 0.0
+
+    clock = Clock()
+    monkeypatch.setattr(remoterocketship.time, "monotonic", lambda: clock.now)
+
+    class Drip(httpx.SyncByteStream):
+        def __iter__(self):
+            clock.now = 0.26
+            yield b'{"jobOpenings":[]}'
+
+        def close(self):
+            pass
+
+    transport = httpx.MockTransport(lambda _request: httpx.Response(
+        200, headers={"content-type": "application/json"}, stream=Drip()))
+
+    def check():
+        return None
+
+    check.remaining_seconds = lambda: 0.25
+    adapter = source_adapter(
+        {"provider": "remoterocketship", "sandbox_preview": True,
+         "request_timeout": 10},
+        transport=transport,
+        check=check,
+    )
+    with pytest.raises(SourceError, match="SOURCE_TIME_LIMIT"):
+        adapter.search()
+
+
 def test_operator_preview_entrypoint_is_explicit_and_prints_only_safe_fields():
     output = StringIO()
 

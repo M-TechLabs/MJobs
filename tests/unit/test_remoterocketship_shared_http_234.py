@@ -555,6 +555,9 @@ def test_injected_transport_is_closed_on_success_and_failure():
     ({"rate_limit": 0}, "SOURCE_INVALID_RATE_LIMIT"),
     ({"rate_limit": 601}, "SOURCE_INVALID_RATE_LIMIT"),
     ({"rate_limit": True}, "SOURCE_INVALID_RATE_LIMIT"),
+    ({"concurrency": 0}, "SOURCE_INVALID_CONCURRENCY"),
+    ({"concurrency": 9}, "SOURCE_INVALID_CONCURRENCY"),
+    ({"concurrency": True}, "SOURCE_INVALID_CONCURRENCY"),
 ])
 def test_constructor_bounds_remain_explicit(kwargs, code):
     with pytest.raises(ValueError, match="^" + code + "$"):
