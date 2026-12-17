@@ -60,7 +60,7 @@ class ManualCaptureReviewReceiptSafetyTests(unittest.TestCase):
                 unexpected_writes = []
                 visits = VisitOracle(self, store, origin, [(profile_id, job["id"])])
                 preview_posts = []
-                resume_preview_posts = []
+                resume_preview_guard = []
                 confirm_posts = []
                 held_recovery_reads = []
                 page_errors = []
@@ -127,10 +127,18 @@ class ManualCaptureReviewReceiptSafetyTests(unittest.TestCase):
                                 elif request.method == "POST" and re.fullmatch(
                                         r"/profiles/fixture/jobs/[^/]+/resume-alignment-preview",
                                         parsed.path):
-                                    # Read-only alignment preview (read_only: true); the
-                                    # DB-count checks below still prove that no row is written.
-                                    resume_preview_posts.append(parsed.path)
-                                    route.continue_()
+                                    # Read-only alignment preview: admit only this exact path,
+                                    # and prove per request that the store is unchanged across it.
+                                    before_resume = counts()
+                                    response = route.fetch(max_redirects=0)
+                                    after_resume = counts()
+                                    resume_preview_guard.append({
+                                        "status": response.status,
+                                        "read_only": response.status == 200 and
+                                        response.json().get("read_only") is True,
+                                        "unchanged": before_resume == after_resume,
+                                    })
+                                    route.fulfill(response=response)
                                 elif request.method == "POST" and parsed.path == confirm_path:
                                     confirm_posts.append(request.post_data_json)
                                     if len(confirm_posts) == 1:
@@ -373,7 +381,21 @@ class ManualCaptureReviewReceiptSafetyTests(unittest.TestCase):
                         self.assertEqual(submission_requests, [])
                         visits.finish()
                         self.assertEqual(unexpected_writes, [])
-                        self.assertEqual(failed_requests, [])
+                        # Only aborted read-only GETs (for example, benign /readiness
+                        # polls cancelled on teardown) may fail; anything else is unexpected.
+                        unexpected_failures = [
+                            item for item in failed_requests
+                            if not (item["request"].method == "GET" and
+                                    item["failure"] == "net::ERR_ABORTED")
+                        ]
+                        self.assertEqual(unexpected_failures, [])
+                        self.assertTrue(resume_preview_guard,
+                                        "resume-alignment preview was never admitted")
+                        for guard in resume_preview_guard:
+                            self.assertEqual(guard["status"], 200)
+                            self.assertTrue(guard["read_only"])
+                            self.assertTrue(guard["unchanged"],
+                                            "resume-alignment preview changed persisted state")
                         self.assertEqual(page_errors, [])
                         browser.close()
                 finally:
