@@ -197,6 +197,31 @@ class ResumeOutcomeObservationTests(unittest.TestCase):
                                         kind, timestamp, "invalid")
         self.assertEqual(analyze_resume_outcomes(self.store, "fixture")["sample_size"], 0)
 
+    def test_empty_aggregation_is_distinct_from_a_bound_zero_outcome_sample(self):
+        """No reported version has no denominator; a reported version has a zero-count sample."""
+        empty = self.client.get("/profiles/fixture/resume-outcomes")
+        self.assertEqual(empty.status_code, 200, empty.text)
+        self.assertEqual(empty.json(), analyze_resume_outcomes(self.store, "fixture"))
+        self.assertEqual(empty.json()["sample_size"], 0)
+        self.assertEqual(empty.json()["versions"], [])
+        self.assertEqual(empty.json()["totals"]["counts"],
+                         {"response": 0, "screen": 0, "interview": 0, "outcome": 0})
+        self.assertEqual(empty.json()["totals"]["unknown"],
+                         {"response": 0, "screen": 0, "interview": 0, "outcome": 0})
+        self.assertEqual(empty.json()["totals"]["rates"],
+                         {"response": None, "screen": None, "interview": None, "outcome": None})
+
+        self.bind()
+        zero_outcomes = self.client.get("/profiles/fixture/resume-outcomes").json()
+        self.assertEqual(zero_outcomes["sample_size"], 1)
+        self.assertEqual(len(zero_outcomes["versions"]), 1)
+        self.assertEqual(zero_outcomes["totals"]["counts"], empty.json()["totals"]["counts"])
+        self.assertEqual(zero_outcomes["totals"]["unknown"],
+                         {"response": 1, "screen": 1, "interview": 1, "outcome": 1})
+        self.assertEqual(zero_outcomes["totals"]["rates"],
+                         {"response": 0.0, "screen": 0.0, "interview": 0.0, "outcome": 0.0})
+        self.assertNotEqual(zero_outcomes, empty.json())
+
     def test_windows_exclude_other_submissions_and_late_outcomes(self):
         self.bind()
         record_observed_outcome(self.store, "fixture", self.application_id,
