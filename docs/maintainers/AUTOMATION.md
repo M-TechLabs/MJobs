@@ -17,11 +17,11 @@ All third-party actions are pinned to commit SHAs. Defaults are `contents: read`
 
 ## Publication capacity and execution capacity
 
-The [PR publication policy](../PR_PUBLICATION_POLICY.md) defaults to 32 concurrently
+The [PR publication policy](../PR_PUBLICATION_POLICY.md) defaults to 64 concurrently
 open development PRs, including drafts, with a configurable soft warning. Only
 authenticated dependency automation is excluded. Use the read-only live queue
 preflight; report unknown authorship/category, backlog, conflicts and exact-head CI.
-The 32 publication slots are independent of expensive CI capacity. Aim for 4–6
+The 64 publication slots are independent of expensive CI capacity. Aim for 4–6
 expensive jobs where supported; existing per-run matrices and workflow/PR concurrency
 groups do not enforce an aggregate repository semaphore. Preserve all required and
 security checks, unrelated runs, billing and runner configuration. One integration

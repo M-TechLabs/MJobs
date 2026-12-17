@@ -47,8 +47,11 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
 7. **Independent review.** Review is by a reviewer who did not author the change.
    DeepSeek Flash High is an accepted independent non-author reviewer and may run in
    parallel with a Codex or Claude reviewer. Security or data-integrity changes get a
-   second independent reviewer. An automated AI review comment is never human review
-   or approval, and neither is a status check.
+   second independent reviewer. Dylan approved review automation that posts comments
+   only: it never approves, merges, labels, changes required checks or settings, and
+   never receives secrets or write tokens from PR code. Secret-scan results are
+   reported redacted. An automated AI review comment is never human review or
+   approval, and neither is a status check.
 
 ## Read-only preflight and classification
 

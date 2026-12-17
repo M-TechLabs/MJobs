@@ -20,9 +20,9 @@ Priority:
 
 Do not blindly follow issue number order or choose cosmetic work because it is easier.
 
-## Local-only budget boundary
+## Budget boundary
 
-GitHub Actions, hosted/cloud CI, cloud agents, bot reviews, and extra AI reviewer sessions remain disabled. Do not enable or rerun them. Do not buy credits, raise spending limits, start Codespaces, or substitute paid provider/model calls.
+GitHub Actions run as non-blocking PR checks; the required status is MJobs / local change validation. Cloud agents, bot reviews (never approval), and extra AI reviewer sessions beyond the accepted DeepSeek Flash High reviewer remain off. Do not change required checks, workflows or settings from a task. Do not buy credits, raise spending limits, start Codespaces, or substitute paid provider/model calls.
 
 Use explicit deterministic local tests/builds and isolated synthetic browser/database acceptance. Missing hosted/independent checks remain NOT_RUN rather than being relabeled PASS.
 
