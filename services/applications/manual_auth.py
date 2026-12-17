@@ -570,9 +570,16 @@ def run_browser(profile: Path, login_url: str, client: MockClient,
 
         with sync_playwright() as playwright:
             launch_timeout = _browser_wait_ms(check, 15000)
+            from services.applications.browser_profiles import begin_owned_browser_session
+            owned_session = begin_owned_browser_session(profile)
             launch_attempted = True
-            context = playwright.chromium.launch_persistent_context(
-                str(profile), headless=False, args=["--disable-gpu", "--enable-automation"], timeout=launch_timeout)
+            try:
+                context = playwright.chromium.launch_persistent_context(
+                    str(profile), headless=False, args=["--disable-gpu", "--enable-automation"], timeout=launch_timeout)
+            except BaseException:
+                # Launch failure does not prove the browser exited. Keep the gate closed.
+                owned_session.abandon()
+                raise
             try:
                 if on_process is not None:
                     from services.applications.browser_process import capture_browser_identity
@@ -620,13 +627,16 @@ def run_browser(profile: Path, login_url: str, client: MockClient,
             finally:
                 # The context needs its live driver even after the page closes.
                 # Cleanup must precede sync_playwright's __exit__ on every path.
-                context.close()
+                try:
+                    context.close()
+                except BaseException:
+                    owned_session.abandon()
+                    raise
                 close_confirmed = True
-                # The owned browser has exited. Remove only the capability ACE
-                # Chromium added to the cookie store; the reuse gate re-verifies
-                # the result and refuses reuse if the restore did not succeed.
-                from services.applications.browser_profile_acl import restore_cookie_store_acls
-                restore_cookie_store_acls(profile)
+                # The owned browser has exited. End the session: remove only the
+                # capability ACEs absent from the pre-launch baseline. A failure
+                # leaves the reuse gate closed.
+                owned_session.end()
         return MANUAL_AUTH_WINDOW_CLOSED
     except Exception:
         # Browser/desktop availability errors can include local profile paths
