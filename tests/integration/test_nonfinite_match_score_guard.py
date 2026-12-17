@@ -29,6 +29,7 @@ from sqlalchemy.pool import NullPool
 from packages.persistence import models as m
 from packages.persistence.models import FiniteFloat, InvalidMatchScoreError
 from packages.persistence.store import Store
+from tests.integration import test_profile_recovery_history_migration as guarded_pg
 from tests.integration.test_spine import PROFILE
 
 
@@ -317,6 +318,41 @@ class NonFiniteMatchScoreMigrationTests(unittest.TestCase):
         self.assertEqual(heads, [TARGET_REVISION])
         module = ScriptDirectory.from_config(self.config).get_revision(TARGET_REVISION).module
         self.assertEqual(module.down_revision, PARENT_REVISION)
+
+
+# PostgreSQL accepts NaN and Infinity in double precision columns, so the non-finite
+# pre-existing rows are inserted as bound floats instead of SQLite-only literals.
+_PG_SCORE_VALUES = {"42.5": 42.5, "'NaN'": NAN, "1e999": INF}
+
+
+@unittest.skipUnless(os.environ.get("MJOBS_TEST_POSTGRES_URL"),
+                     "Requires guarded disposable loopback MJOBS_TEST_POSTGRES_URL PostgreSQL fixture")
+class NonFiniteMatchScoreMigrationPostgresTests(NonFiniteMatchScoreMigrationTests):
+    # Reuse the guarded loopback/database check, per-test schema and ownership-local
+    # cleanup from the PostgreSQL profile migration helper; never touch public schemas.
+    cleanup_schema = guarded_pg.PostgreSQLProfileRecoveryHistoryMigrationTests.cleanup_schema
+
+    def setUp(self):
+        guarded_pg.PostgreSQLProfileRecoveryHistoryMigrationTests.setUp(self)
+        self.url = self.postgres_url
+        root = Path(__file__).resolve().parents[2]
+        self.config = Config(str(root / "alembic.ini"))
+        self.config.set_main_option("script_location", str(root / "migrations"))
+        self.config.set_main_option("sqlalchemy.url", self.url.replace("%", "%%"))
+
+    def _insert_discovery_score(self, value_sql):
+        engine = self._engine()
+        try:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "INSERT INTO company_discovery_requests "
+                    "(id,company_id,company_source_id,candidate_id,trigger_job_id,reasons,"
+                    "highest_match_score,created_at,last_seen_at,state,revision,domain_evidence,"
+                    "source_snapshot) VALUES ('request','company','source','candidate','job','[]',"
+                    f":score,'{TIMESTAMP}','{TIMESTAMP}','QUEUED',1,'{{}}','{{}}')"
+                ), {"score": _PG_SCORE_VALUES[value_sql]})
+        finally:
+            engine.dispose()
 
 
 if __name__ == "__main__":
