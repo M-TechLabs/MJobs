@@ -38,7 +38,7 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - name: Verify exact-head gates and submit a clearly identified bot review
+      - name: Verify exact-head gates and post a clearly identified bot comment
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           PR_NUMBER: ${{ inputs.pr_number || '' }}
