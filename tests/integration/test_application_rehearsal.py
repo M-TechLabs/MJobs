@@ -227,6 +227,42 @@ class ApplicationRehearsalApiTests(unittest.TestCase):
         self.assertEqual(no_review.status_code, 409, no_review.text)
         self.assertEqual(no_review.json()["detail"]["code"], "APPLICATION_REHEARSAL_FORM_REVIEW_REQUIRED")
 
+    def test_post_review_refuses_missing_form_review_without_audit_or_queue_changes(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.delete().where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == "APPLICATION_FORM_REVIEW",
+            ))
+
+        with self.store.engine.connect() as connection:
+            audit_before = list(connection.execute(select(m.audit).order_by(m.audit.c.id)).mappings())
+            table_counts_before = {
+                table.name: connection.execute(select(func.count()).select_from(table)).scalar_one()
+                for table in m.metadata.sorted_tables
+            }
+
+        response = self.client.post(
+            self._path() + "/reviews",
+            json={"request_id": "review-without-form-review",
+                  "fingerprint": "a" * 64, "acknowledged": True},
+        )
+
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()["detail"]["code"],
+            "APPLICATION_REHEARSAL_FORM_REVIEW_REQUIRED",
+        )
+        with self.store.engine.connect() as connection:
+            audit_after = list(connection.execute(select(m.audit).order_by(m.audit.c.id)).mappings())
+            table_counts_after = {
+                table.name: connection.execute(select(func.count()).select_from(table)).scalar_one()
+                for table in m.metadata.sorted_tables
+            }
+
+        self.assertEqual(audit_after, audit_before)
+        self.assertEqual(table_counts_after, table_counts_before)
+        self.assertEqual(self._review_events(), [])
+
     def test_invalid_acknowledgement_body_is_sanitized_and_not_persisted(self):
         fingerprint, _ = self._fingerprint()
         response = self._review(

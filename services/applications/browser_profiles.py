@@ -12,6 +12,9 @@ from pathlib import Path
 import re
 import stat
 
+from services.applications.browser_profile_acl import (
+    BrowserProfileACLError, begin_session, recover_pending_restore, session_blocked,
+)
 from services.documents.private_storage import (
     PrivateStorageError,
     create_private_directory,
@@ -201,9 +204,48 @@ def browser_profile_path(application_root: Path, *, initialize: bool = False) ->
         _profile_directory(profile_root, initialize=initialize)
         if profile != profile_root:
             _profile_directory(profile, initialize=initialize)
+        if initialize and session_blocked(profile_root):
+            # Another owned session holds the lock, or a previous browser exit was
+            # not attributed. Launch admission stays closed until that clears.
+            # Read-only lookups are not refused here: they run while a browser is
+            # live (browser_profile_metadata records use after launch).
+            raise BrowserProfileUnsafe()
         _check_cookie_database_acls(profile)
         return profile
     except OSError:
         # OS errors can contain private local paths. Consumers already handle
         # the fixed unsafe-profile refusal; preserve that public boundary.
         raise BrowserProfileUnsafe() from None
+
+
+def begin_owned_browser_session(profile: Path, *, store=None):
+    """Start the attribution session for a profile this process is about to launch.
+
+    The profile must be the one the reuse gate resolves for its application root,
+    so a caller cannot pass a path outside the owned profile root. The lock and
+    baseline are taken here, before launch. The caller must call ``end`` or
+    ``abandon`` on the returned session.
+    """
+    candidate = Path(profile).absolute()
+    for profile_root in (candidate, candidate.parent):
+        if profile_root.name != "browser-profile":
+            continue
+        root = profile_root.parent
+        expected = browser_profile_path(root)
+        if os.path.normcase(str(expected.absolute())) == os.path.normcase(str(candidate)):
+            try:
+                return begin_session(profile_root, candidate, store=store)
+            except BrowserProfileACLError:
+                raise BrowserProfileUnsafe() from None
+    raise BrowserProfileUnsafe()
+
+
+def recover_browser_profile(application_root: Path) -> bool:
+    """Operator recovery for an unresolved profile. Returns True only when the
+    profile was verified clean against its recorded baseline and cleared.
+
+    Confirm first that no Chromium process is using the profile. Otherwise the
+    result may describe a moving target. Command line:
+    ``python -m services.applications.browser_profile_acl <application-root>``.
+    """
+    return recover_pending_restore(Path(application_root).absolute() / "browser-profile")

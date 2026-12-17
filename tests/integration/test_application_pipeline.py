@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from contextlib import contextmanager
+
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
@@ -18,6 +20,20 @@ from services.tracking.applications import record_external_application_report
 from services.documents.generate import prepare
 from services.applications.mock_adapter import apply_mock
 from tests.integration.test_spine import PROFILE
+
+
+@contextmanager
+def owned_profile(profile):
+    """Every launch of a saved profile is an owned session. The manual sign-in
+    stand-ins below use the same attribution path as the product."""
+    from services.applications.browser_profiles import begin_owned_browser_session
+    session = begin_owned_browser_session(profile)
+    try:
+        yield
+    except BaseException:
+        session.abandon()
+        raise
+    assert session.end(), "owned session end must succeed"
 
 
 class ApplicationPipelineTests(unittest.TestCase):
@@ -316,7 +332,7 @@ class ApplicationPipelineTests(unittest.TestCase):
 
                 # The user signs into the fictional fixture manually using the
                 # same private persistent browser profile that the mock adapter uses.
-                with sync_playwright() as playwright:
+                with owned_profile(self.root / self.application_id / "browser-profile"), sync_playwright() as playwright:
                     context = playwright.chromium.launch_persistent_context(
                         str(self.root / self.application_id / "browser-profile"),
                         headless=True)
@@ -332,7 +348,7 @@ class ApplicationPipelineTests(unittest.TestCase):
                     finally:
                         context.close()
 
-                with sync_playwright() as playwright:
+                with owned_profile(self.root / self.application_id / "browser-profile"), sync_playwright() as playwright:
                     context = playwright.chromium.launch_persistent_context(
                         str(self.root / self.application_id / "browser-profile"),
                         headless=True)
@@ -450,7 +466,7 @@ class ApplicationPipelineTests(unittest.TestCase):
             self.assertTrue(opened.call_args.kwargs["challenge_intervention"])
 
             from playwright.sync_api import sync_playwright
-            with sync_playwright() as playwright:
+            with owned_profile(self.root / self.application_id / "browser-profile"), sync_playwright() as playwright:
                 context = playwright.chromium.launch_persistent_context(
                     str(self.root / self.application_id / "browser-profile"), headless=True)
                 try:

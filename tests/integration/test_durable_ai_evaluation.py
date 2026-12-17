@@ -420,6 +420,8 @@ class DurableAIEvaluationTests(unittest.TestCase):
                     }, sort_keys=True)
                     self.assertNotIn(invalid_rationale, evidence)
                     self.assertNotIn(invalid_extra, evidence)
+                    self.assertNotIn(malformed_raw, evidence)
+                    self.assertNotIn(json.dumps(malformed_raw)[1:-1], evidence)
                 with reopened.engine.connect() as connection:
                     score = connection.execute(select(m.matches.c.score).where(
                         m.matches.c.profile_id == 'fixture', m.matches.c.job_id == job_id)).scalar_one()
@@ -563,6 +565,28 @@ class DurableAIEvaluationTests(unittest.TestCase):
         self.assertEqual((status['state'], status['retry_count']), ('QUEUED', 1))
         self.assertEqual(self.calls, [])
 
+    def test_expired_persisted_second_not_sent_proof_stays_terminal(self):
+        """Attempt-2 typed unsent proof is not eligible for another retry."""
+        response = self.queue()
+        operation_id = response.json()['operation_id']
+        claim(self.store, operation_id)
+        with self.store.engine.begin() as connection:
+            batch = connection.execute(select(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id)).mappings().one()
+            states = dict(batch['candidate_states'])
+            states[next(iter(states))] = {
+                'state': 'NOT_SENT', 'attempt': 2,
+                'error_code': 'AI_PROVIDER_CONCURRENCY_LIMIT',
+            }
+            connection.execute(update(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id).values(candidate_states=states))
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(
+                lease_expires_at='2000-01-01T00:00:00+00:00'))
+        recover_expired(self.store)
+        status = self.client.get('/profiles/fixture/ai-cost-plan/operations/' + operation_id).json()
+        self.assertEqual((status['state'], status['error']), ('BLOCKED', 'AI_PROVIDER_NOT_SENT'))
+        self.assertEqual(self.calls, [])
+
     def test_result_publication_failure_rolls_back_completion_and_reuses_staged_response(self):
         response = self.queue()
         self.assertEqual(response.status_code, 202, response.text)
@@ -645,6 +669,36 @@ class DurableAIEvaluationTests(unittest.TestCase):
                 self.assertEqual(result['status'], 'BLOCKED')
                 self.assertEqual(result['error_category'], 'AI_ERROR')
                 self.assertEqual(self.store.ai_evaluation_history('fixture'), [])
+
+    def test_provider_not_sent_checkpoint_is_durable_and_retry_scheduled(self):
+        from services.ai.providers import AIProviderNotSentError
+
+        response = self.client.post('/profiles/fixture/ai-cost-plan/evaluate/queued',
+            json={'request_id': 'provider-not-sent-checkpoint'})
+        self.assertEqual(response.status_code, 202, response.text)
+        operation_id = response.json()['operation_id']
+        class DeniedRouter(self.router):
+            def generate_structured(self, **kwargs):
+                raise AIProviderNotSentError('AI_PROVIDER_CONCURRENCY_LIMIT')
+        with patch('services.ai.durable_evaluation.AITaskRouter', DeniedRouter), \
+                patch.dict(os.environ, {'MJOBS_DATABASE_URL': self.url, 'MJOBS_OPERATION_MODE': 'PERSONAL'}):
+            result = execute_operation(operation_id)
+        self.assertEqual(result['status'], 'QUEUED')
+        self.assertEqual(self.store.ai_evaluation_history('fixture'), [])
+        with self.store.engine.connect() as connection:
+            state = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                m.ai_evaluation_batches.c.id == operation_id)).scalar_one()
+        checkpoint = next(iter(state.values()))
+        self.assertEqual(checkpoint, {
+            'state': 'NOT_SENT', 'attempt': 1,
+            'error_code': 'AI_PROVIDER_CONCURRENCY_LIMIT',
+        })
+        reopened = Store(self.url)
+        with reopened.engine.connect() as connection:
+            persisted = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                m.ai_evaluation_batches.c.id == operation_id)).scalar_one()
+        reopened.engine.dispose()
+        self.assertEqual(persisted, state)
 
     def test_known_unsent_retries_once_after_reopen_and_preserves_completed_peer(self):
         """Only attempt-1 typed concurrency proof is eligible, for the exact run/candidate."""

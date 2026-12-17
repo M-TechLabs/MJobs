@@ -11,7 +11,8 @@ from sqlalchemy import String, case, cast, select, update
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now, upsert
 from services.company_discovery.domains import (
-    VERIFIED_METHODS, is_aggregator_domain, lock_domain_evidence, normalize_domain,
+    SHARED_ATS_HOSTS, SHARED_ATS_SUFFIXES, VERIFIED_METHODS, is_aggregator_domain,
+    is_shared_ats_domain, lock_domain_evidence, normalize_domain,
 )
 from services.company_discovery.public_client import PublicFetchError, _parse_url
 from services.company_discovery.public_resolution import resolve_public_company
@@ -21,10 +22,6 @@ from services.dedupe.ingestion_identity import lock_company_ingestion
 from workers.dispatch import enqueue_operation
 
 
-SHARED_ATS_HOSTS = {'boards.greenhouse.io', 'boards-api.greenhouse.io', 'job-boards.greenhouse.io',
-                    'jobs.lever.co', 'api.lever.co', 'jobs.eu.lever.co', 'api.eu.lever.co',
-                    'jobs.ashbyhq.com', 'api.ashbyhq.com'}
-SHARED_ATS_SUFFIXES = {'myworkdayjobs.com', 'icims.com', 'smartrecruiters.com', 'applytojob.com'}
 SOURCE_FIELDS = ('company_id', 'provider', 'tenant', 'endpoint', 'collector_source_id')
 REVIEWABLE = {'NEEDS_ORIGIN_REVIEW', 'FAILED', 'BLOCKED', 'CANCELLED'}
 FIXTURE_NATIVE_ACQUISITION = 'native-ats-job-link-v1'
@@ -83,8 +80,7 @@ def _website(value):
     if parsed is None:
         raise ValueError('DISCOVERY_WEBSITE_INVALID')
     _, host, _ = parsed
-    if (is_aggregator_domain(host) or host in SHARED_ATS_HOSTS or
-            any(host == suffix or host.endswith('.' + suffix) for suffix in SHARED_ATS_SUFFIXES)):
+    if is_aggregator_domain(host) or is_shared_ats_domain(host):
         raise ValueError('DISCOVERY_EMPLOYER_ORIGIN_REQUIRED')
     # Preserve the explicitly supplied path; the public client owns DNS and redirects.
     return value
@@ -1397,6 +1393,23 @@ def authorize_discovery_request(store, operation, *, connection=None):
 
 def _authorize_discovery_request(store, operation, connection, *, lock):
     params = operation['params']
+    typed_route_markers = {
+        "verified_route_intent_id",
+        "verified_route_intent_fingerprint",
+    }
+    if any(key in params for key in typed_route_markers):
+        try:
+            from services.company_discovery.verified_route_intents import (
+                authorize_verified_route_discovery_intent,
+            )
+            if (params.get("trigger_reason") != "NEW_ATS_TENANT"
+                    or params.get("verified_route_intent_id") != params.get("discovery_request_id")):
+                raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
+            return authorize_verified_route_discovery_intent(
+                store, operation, connection, lock=lock,
+            )
+        except ValueError as error:
+            raise PublicFetchError(str(error)) from None
     try:
         initial = connection.execute(select(m.company_discovery_requests).where(
             m.company_discovery_requests.c.id == params['discovery_request_id'])).mappings().one_or_none()

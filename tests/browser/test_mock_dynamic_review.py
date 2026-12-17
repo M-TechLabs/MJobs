@@ -60,22 +60,22 @@ def _thread_error_enum(error):
 
 _THREAD_ERROR_STAGE_RANGES = (
     (650, 930, "PRE_CONTEXT"),
-    (931, 949, "PROFILE_LAUNCH"),
-    (950, 962, "CONTEXT_SETUP"),
-    (963, 969, "NAVIGATE"),
-    (970, 989, "DETECT_FORM"),
-    (990, 1007, "UPLOAD_DOCUMENTS"),
-    (1008, 1014, "FILL_CONTACT"),
-    (1015, 1094, "FORM_DYNAMIC"),
-    (1095, 1107, "ANSWER_STANDARD"),
-    (1108, 1120, "UPLOAD_RECHECK"),
-    (1121, 1129, "REVIEW_FORM"),
-    (1130, 1136, "ANSWER_CUSTOM"),
-    (1137, 1170, "VALIDATE"),
-    (1171, 1179, "SUBMIT"),
-    (1180, 1194, "VERIFY_CONFIRMATION"),
-    (1195, 1197, "FAILURE_HANDLING"),
-    (1198, 1213, "TERMINAL_CLOSE"),
+    (931, 957, "PROFILE_LAUNCH"),
+    (958, 970, "CONTEXT_SETUP"),
+    (971, 977, "NAVIGATE"),
+    (978, 997, "DETECT_FORM"),
+    (998, 1015, "UPLOAD_DOCUMENTS"),
+    (1016, 1022, "FILL_CONTACT"),
+    (1023, 1102, "FORM_DYNAMIC"),
+    (1103, 1115, "ANSWER_STANDARD"),
+    (1116, 1128, "UPLOAD_RECHECK"),
+    (1129, 1137, "REVIEW_FORM"),
+    (1138, 1144, "ANSWER_CUSTOM"),
+    (1145, 1178, "VALIDATE"),
+    (1179, 1187, "SUBMIT"),
+    (1188, 1202, "VERIFY_CONFIRMATION"),
+    (1203, 1205, "FAILURE_HANDLING"),
+    (1206, 1231, "TERMINAL_CLOSE"),
 )
 
 _THREAD_ERROR_STAGE_ENUMS = (
@@ -108,10 +108,10 @@ def _thread_error_stage(error):
 
 
 _THREAD_ERROR_SITE_RANGES = (
-    (951, 957, "RECORD_CONTEXT"),
-    (958, 958, "ROUTE_REGISTRATION"),
-    (959, 959, "NEW_PAGE"),
-    (962, 962, "DEFAULT_TIMEOUT"),
+    (959, 965, "RECORD_CONTEXT"),
+    (966, 966, "ROUTE_REGISTRATION"),
+    (967, 967, "NEW_PAGE"),
+    (970, 970, "DEFAULT_TIMEOUT"),
 )
 
 _THREAD_ERROR_SITE_ENUMS = (
@@ -340,11 +340,34 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                 url=f"{self.fixture}/ats/apply/{route['requisition']}?dynamic=known"))
         self.open_application()
 
+    def client_receipt(self, request_id):
+        response = self.context.request.get(
+            f"{self.origin}/profiles/fixture/applications/{self.app_id}/mock-runs/{request_id}")
+        self.assertEqual(response.status, 200, response.text())
+        return response.json()
+
     def test_review_lost_reply_reload_new_worker_and_replay_never_submit(self):
+        def run_worker_with_public_receipt(operation_id, request_id, **kwargs):
+            try:
+                return self.run_worker(operation_id, **kwargs)
+            except AssertionError:
+                try:
+                    receipt = self.client_receipt(request_id)
+                    state = receipt["state"]
+                    error_code = receipt["error_code"]
+                except Exception:
+                    state = error_code = "UNAVAILABLE"
+                self.fail(
+                    "Worker assertion failed; public scoped mock-run receipt "
+                    f"state={state} error_code={error_code}"
+                )
+
         self.panel.get_by_role("button", name="Run dry-run", exact=True).click()
         expect(self.panel).to_contain_text("QUEUED")
         first = self.operations()[0]["id"]
-        self.run_worker(first, expected_status="BLOCKED", refresh_panel=False)
+        first_request = self.posts[0]["request_id"]
+        run_worker_with_public_receipt(
+            first, first_request, expected_status="BLOCKED", refresh_panel=False)
         self.panel.get_by_role("button", name="Refresh run status", exact=True).click()
         expect(self.panel).to_contain_text("BLOCKED")
         self.assertEqual(self.store.application(self.app_id)["state"], "REVIEW_REQUIRED")
@@ -377,7 +400,8 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
         self.panel.get_by_role("button", name="Run dry-run", exact=True).click()
         expect(self.panel).to_contain_text("QUEUED")
         second = next(row["id"] for row in self.operations() if row["id"] != first)
-        self.run_worker(second)
+        second_request = self.posts[1]["request_id"]
+        run_worker_with_public_receipt(second, second_request)
         self.assertEqual(self.store.application(self.app_id)["state"], "DRY_RUN_COMPLETE")
         self.run_worker(second, expected_status="ALREADY_CLAIMED_OR_CAPACITY", refresh_panel=False)
         self.open_application()

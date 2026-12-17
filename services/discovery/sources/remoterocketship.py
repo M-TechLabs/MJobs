@@ -15,10 +15,24 @@ from services.discovery.sources.contract import (
     SourceCompany, SourceItem,
 )
 from services.discovery.sources.errors import SourceError
+from services.discovery.sources.http_client import SourceHttpClient
 from services.discovery.sources.http_transport import SourceTransport
 
 SANDBOX_URL = "https://www.remoterocketship.com/api/openclaw/sandbox/"
 MAX_RESPONSE_BYTES = 256_000
+_SANDBOX_REQUEST_BODY = b'{"filters":{}}'
+# The shared client classifies transport outcomes more finely than this adapter's
+# original public contract. Translate them back to the unchanged adapter codes.
+_SHARED_HTTP_CODES = {
+    "SOURCE_REDIRECT_BLOCKED": "SOURCE_REDIRECT_BLOCKED",
+    "SOURCE_RATE_LIMITED": "SOURCE_UNAVAILABLE",
+    "SOURCE_SERVER_ERROR": "SOURCE_UNAVAILABLE",
+    "SOURCE_UNAVAILABLE": "SOURCE_UNAVAILABLE",
+    "SOURCE_TIMEOUT": "SOURCE_NETWORK_ERROR",
+    "SOURCE_NETWORK_ERROR": "SOURCE_NETWORK_ERROR",
+    "SOURCE_PAYLOAD_LIMIT": "SOURCE_RESPONSE_TOO_LARGE",
+    "SOURCE_PAYLOAD_INVALID": "SOURCE_PAYLOAD_INVALID",
+}
 
 
 def _invalid_json_constant(_value):
@@ -32,6 +46,34 @@ def _finite_json_float(value):
     return parsed
 
 
+class _SandboxPostTransport(httpx.BaseTransport):
+    """Issue only the fixed sandbox POST over the shared bounded transport.
+
+    The shared SourceHttpClient owns timeouts, redirect refusal, response
+    byte admission, request identity headers, cancellation and logging, but its
+    request surface is bounded GET reads. The provider requires one explicit POST
+    route with a fixed JSON body, so this transport retains that provider shape,
+    the original identity request encoding header and refuses any other method
+    or route before it reaches the network.
+    """
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def handle_request(self, request):
+        if request.method != "GET" or str(request.url) != SANDBOX_URL:
+            raise SourceError("SOURCE_UNSUPPORTED")
+        headers = dict(request.headers)
+        headers["content-type"] = "application/json"
+        headers["accept-encoding"] = "identity"
+        return self._inner.handle_request(httpx.Request(
+            "POST", SANDBOX_URL, headers=headers, content=_SANDBOX_REQUEST_BODY,
+        ))
+
+    def close(self):
+        self._inner.close()
+
+
 class RemoteRocketshipSandbox:
     def __init__(self, tenant="default", *, transport=None, check=None,
                  request_timeout=10, rate_limit=60, concurrency=1,
@@ -42,10 +84,16 @@ class RemoteRocketshipSandbox:
             raise SourceError("SOURCE_CREDENTIALS_UNSUPPORTED")
         if type(request_timeout) is not int or not 2 <= request_timeout <= 60:
             raise ValueError("SOURCE_INVALID_REQUEST_TIMEOUT")
+        if type(rate_limit) is not int or not 1 <= rate_limit <= 600:
+            raise ValueError("SOURCE_INVALID_RATE_LIMIT")
+        if type(concurrency) is not int or not 1 <= concurrency <= 8:
+            raise ValueError("SOURCE_INVALID_CONCURRENCY")
         self.tenant = str(tenant or "default").strip().casefold()
         self.transport = transport
         self.check = check or (lambda: None)
         self.request_timeout = request_timeout
+        self.rate_limit = rate_limit
+        self.concurrency = concurrency
         self.status = "NOT_CHECKED"
 
     def capabilities(self):
@@ -60,46 +108,59 @@ class RemoteRocketshipSandbox:
     def search(self):
         self.check()
         deadline = time.monotonic() + self.request_timeout
+        remaining_seconds = getattr(self.check, "remaining_seconds", None)
 
         def bounded_check():
             self.check()
             if time.monotonic() >= deadline:
                 raise SourceError("SOURCE_TIME_LIMIT")
 
+        if callable(remaining_seconds):
+            bounded_check.remaining_seconds = remaining_seconds
+
         bounded_check()
-        transport = self.transport if self.transport is not None else SourceTransport(bounded_check)
+        transport = (self.transport if self.transport is not None
+                     else SourceTransport(bounded_check))
+        client = SourceHttpClient(
+            transport=_SandboxPostTransport(transport),
+            check=bounded_check,
+            request_timeout=self.request_timeout,
+            rate_limit=self.rate_limit,
+            user_agent="MJobs-Discovery/1.0",
+            accept="application/json",
+            # The old direct client requested identity encoding yet accepted
+            # decodable compressed responses. The shared client's opt-in
+            # identity-only rejection is not part of this adapter's contract;
+            # its transport wrapper keeps the same request header while the
+            # shared decoded-byte and per-fragment deadline bounds still apply.
+            identity_encoding_only=False,
+            max_body_bytes=MAX_RESPONSE_BYTES,
+            watcher_name="mjobs-remoterocketship-cancellation",
+            log_label="remoterocketship",
+            # Preserve the adapter's existing request pacing contract.
+            admit_rate_limit=False,
+        )
         try:
-            with httpx.Client(transport=transport, timeout=self.request_timeout,
-                              follow_redirects=False, trust_env=False,
-                              headers={"Accept": "application/json",
-                                       "Content-Type": "application/json",
-                                       "Accept-Encoding": "identity"}) as client:
+            with client:
                 bounded_check()
-                with client.stream("POST", SANDBOX_URL, json={"filters": {}}) as response:
-                    bounded_check()
-                    if response.is_redirect:
-                        raise SourceError("SOURCE_REDIRECT_BLOCKED")
-                    if response.status_code != 200:
-                        raise SourceError("SOURCE_UNAVAILABLE")
-                    media_type = response.headers.get("content-type", "").partition(";")[0].strip().casefold()
-                    if media_type != "application/json":
-                        raise SourceError("SOURCE_PAYLOAD_INVALID")
-                    content = bytearray()
-                    for chunk in response.iter_bytes(chunk_size=None):
-                        bounded_check()
-                        if len(content) + len(chunk) > MAX_RESPONSE_BYTES:
-                            raise SourceError("SOURCE_RESPONSE_TOO_LARGE")
-                        content.extend(chunk)
-                    bounded_check()
-                    payload = json.loads(content, parse_constant=_invalid_json_constant,
-                                         parse_float=_finite_json_float)
-                    bounded_check()
+                content = client.get_bytes(
+                    SANDBOX_URL, content_type="application/json",
+                    absolute_deadline=deadline)
+            bounded_check()
+            try:
+                payload = json.loads(content, parse_constant=_invalid_json_constant,
+                                     parse_float=_finite_json_float)
+            except (ValueError, UnicodeError, RecursionError):
+                self.status = "SOURCE_NETWORK_ERROR"
+                raise SourceError("SOURCE_NETWORK_ERROR") from None
+            bounded_check()
         except SourceError as failure:
-            self.status = failure.code
-            raise
-        except (httpx.HTTPError, ValueError, UnicodeError, RecursionError):
-            self.status = "SOURCE_NETWORK_ERROR"
-            raise SourceError("SOURCE_NETWORK_ERROR") from None
+            mapped = _SHARED_HTTP_CODES.get(failure.code)
+            if mapped is None:
+                self.status = failure.code
+                raise
+            self.status = mapped
+            raise SourceError(mapped) from None
         if not isinstance(payload, dict) or not isinstance(payload.get("jobOpenings"), list):
             self.status = "SOURCE_INVALID_RESPONSE"
             raise SourceError("SOURCE_INVALID_RESPONSE")

@@ -72,7 +72,8 @@ def test_registry_capabilities_do_not_claim_submission_or_real_upload(provider, 
     ("breezy", True),
     ("icims", True),
     ("bamboohr", False),
-    ("generic_html", False),
+    # Metadata-only generic extraction shipped in PR #1544 (issue #123, MJ-REQ-122.A10).
+    ("generic_html", True),
 ])
 def test_registry_distinguishes_form_metadata_extraction_from_route_support(provider, expected):
     assert capabilities(provider)["form_metadata_extraction"] is expected

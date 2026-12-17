@@ -141,6 +141,52 @@ class CompanyDiscoveryActivityApiTests(unittest.TestCase):
         self.assertTrue(all(event["event_type"] != "COMPANY_DISCOVERY_DIAGNOSTIC"
                             for event in events))
 
+    def test_feed_import_and_match_counts_are_projected_as_safe_profile_scoped_events(self):
+        with self.store.engine.begin() as connection:
+            # Associate the same company with a second profile so a receipt for
+            # that profile is a meaningful isolation control for the projection.
+            connection.execute(m.audit.insert().values(
+                id="activity-other-profile-acme", entity_id="other",
+                action="COMPANY_DISCOVERED", timestamp="2026-10-08T09:30:00+00:00",
+                payload={"company_id": "activity-company-a"},
+            ))
+            connection.execute(m.audit.insert(), [
+                {
+                    "id": "activity-fixture-feed-result", "entity_id": "activity-company-a",
+                    "action": "COMPANY_FEED_IMPORT_COMPLETE", "timestamp": "2026-10-08T09:40:00+00:00",
+                    "payload": {"profile_id": "fixture", "jobs_enumerated": 5,
+                                "jobs_imported": 3, "matched_jobs": 2,
+                                "raw_payload": "SYNTHETIC_FEED_RAW_SECRET"},
+                },
+                {
+                    "id": "activity-other-feed-result", "entity_id": "activity-company-a",
+                    "action": "COMPANY_FEED_IMPORT_COMPLETE", "timestamp": "2026-10-08T09:41:00+00:00",
+                    "payload": {"profile_id": "other", "jobs_enumerated": 99,
+                                "jobs_imported": 99, "matched_jobs": 99,
+                                "raw_payload": "OTHER_PROFILE_FEED_SECRET"},
+                },
+            ])
+
+        response = self.client.get("/profiles/fixture/company-discovery/activity")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        events = response.json()["events"]
+        feed_events = [event for event in events if event["event_type"] in {
+            "FEED_IMPORT_COMPLETE", "COMPANY_FEED_MATCHES",
+        }]
+        self.assertEqual(
+            [(event["event_type"], event["summary"]) for event in feed_events],
+            [
+                ("FEED_IMPORT_COMPLETE", "Imported 3 active openings"),
+                ("COMPANY_FEED_MATCHES", "2 openings match this profile"),
+            ],
+        )
+        self.assertTrue(all(set(event) == {"timestamp", "event_type", "summary"}
+                            for event in feed_events))
+        self.assertNotIn("SYNTHETIC_FEED_RAW_SECRET", response.text)
+        self.assertNotIn("OTHER_PROFILE_FEED_SECRET", response.text)
+        self.assertNotIn("99 openings", response.text)
+
     def test_discovered_summary_uses_only_linked_bounded_intake_origin(self):
         company_id = "activity-company-a"
         source_id = "activity-origin-source"
@@ -254,6 +300,20 @@ class CompanyDiscoveryActivityApiTests(unittest.TestCase):
         self.assertEqual(event["origin"], "Remote OK")
         self.assertNotIn("first-party.example", response.text)
         self.assertNotIn("SYNTHETIC_ORIGIN_RAW", response.text)
+        # The same linked origin must not render for another profile's operation.
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation_id
+            ).values(params={"profile_id": "other", "discovery_request_id": request_id,
+                             "discovery_request_revision": 2}))
+        cross_profile = self.client.get("/profiles/fixture/company-discovery/activity")
+        self.assertIn("Discovered Acme Systems", cross_profile.text)
+        self.assertIsNone(origin_of(cross_profile))
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation_id
+            ).values(params={"profile_id": "fixture", "discovery_request_id": request_id,
+                             "discovery_request_revision": 2}))
 
         # A same-company, same-window receipt for a different request cannot bind.
         with self.store.engine.begin() as connection:

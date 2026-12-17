@@ -7,7 +7,10 @@ from sqlalchemy import select, text
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
 from services.company_discovery.flywheel import directly_monitored
-from services.company_discovery.domains import resolve_verified_company_domain
+from services.company_discovery.domains import (
+    is_shared_ats_domain, normalize_domain, resolve_verified_company_domain,
+)
+from services.company_discovery.public_client import PublicFetchError
 from services.company_discovery.resolution import candidate_ats_provider, resolve_company
 from services.company_discovery.public_resolution import resolve_public_company
 from workers.dispatch import enqueue_operation
@@ -32,6 +35,8 @@ def queue_company_discovery(store, candidate, reason, profile_id=None, *, public
     if request_id is not None and (not isinstance(request_id, str) or not 1 <= len(request_id) <= 128):
         raise ValueError("COMPANY_DISCOVERY_REQUEST_ID_INVALID")
     candidate = dict(candidate)
+    if public:
+        _refuse_shared_origin(candidate)
     fingerprint = _intent_key(candidate, reason, profile_id, public)
     if public and not (candidate.get("company_website") or candidate.get("website_url")):
         existing = resolve_company(store, candidate)
@@ -52,6 +57,14 @@ def queue_company_discovery(store, candidate, reason, profile_id=None, *, public
     params = _params(candidate, reason, profile_id, public, resolved, request_id)
     operation_id = enqueue_operation(store, "COMPANY_DISCOVER", resolved["company_id"], params)
     return _queued(resolved["company_id"], operation_id, reason)
+
+
+def _refuse_shared_origin(candidate):
+    """Shared ATS hosts never bind a company by name; they stay in review."""
+    for key in ("company_website", "website_url"):
+        website = str(candidate.get(key) or "").strip()
+        if website and is_shared_ats_domain(normalize_domain(website) or ""):
+            raise PublicFetchError("COMPANY_DOMAIN_REVIEW_REQUIRED")
 
 
 def _params(candidate, reason, profile_id, public, resolved, request_id):

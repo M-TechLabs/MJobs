@@ -116,7 +116,9 @@ def test_free_text_ai_claim_is_not_a_specialized_signal_and_legacy_match_stays_u
     legacy = build_explanation(job, {"preferences": {}, "facts": []})
 
     assert scored["score"] is None
-    assert legacy["score"] == 0
+    # PR #1546 (issue #113, MJ-REQ-112): unsupported skill coverage is an unknown
+    # score (None), not a measured zero; the legacy scoring method is unchanged.
+    assert legacy["score"] is None
     assert legacy["components"]["method"] == "description_skill_mentions"
 
 

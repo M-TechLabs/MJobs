@@ -22,7 +22,10 @@ class ManualAuthDeadlineTests(unittest.TestCase):
         manager.__enter__ = Mock(return_value=Mock(chromium=chromium))
         manager.__exit__ = Mock(return_value=False)
         client = Mock()
-        with patch('playwright.sync_api.sync_playwright', return_value=manager):
+        # Synthetic profile is not under an owned root; the attribution session is stubbed.
+        with patch('playwright.sync_api.sync_playwright', return_value=manager), \
+                patch('services.applications.browser_profiles.begin_owned_browser_session',
+                      return_value=Mock()):
             status = manual_auth.run_browser(Path('synthetic-profile'),
                 'http://127.0.0.1:8123/ats/login/A', client, check=check)
         return status, chromium, context, page, client

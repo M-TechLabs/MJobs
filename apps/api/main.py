@@ -765,6 +765,15 @@ class CompanyDiscoveryInput(BaseModel):
 
     request_id: str | None = Field(default=None, min_length=1, max_length=128)
 
+
+class VerifiedDestinationSaveInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile_id: str = Field(min_length=1, max_length=128)
+    expected_profile_version: str = Field(min_length=1, max_length=128, pattern=r"^\S+$")
+    request_id: str = Field(min_length=1, max_length=128, pattern=r"^\S+$")
+
+
 class CompanySourcePinInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     pinned: bool
@@ -1012,7 +1021,9 @@ def _decode_company_sources_cursor(cursor: str, expected_scope: str, *, max_offs
 def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379/0",
                operation_mode="PERSONAL", *,
                source_registry: SourceAdapterRegistry = DEFAULT_SOURCE_ADAPTER_REGISTRY,
-               application_registry: ApplicationAdapterRegistry = DEFAULT_APPLICATION_ADAPTER_REGISTRY):
+               application_registry: ApplicationAdapterRegistry = DEFAULT_APPLICATION_ADAPTER_REGISTRY,
+               company_context_client_factory=None,
+               company_context_router_factory=None):
     from services.applications.configuration import configured_submission_policy
     submission_policy = configured_submission_policy()
     from services.applications.browser_profiles import configured_browser_profile
@@ -1085,6 +1096,14 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_daily_review_inbox_router(store))
     from apps.api.resume_outcomes import create_resume_outcomes_router
     app.include_router(create_resume_outcomes_router(store))
+    from apps.api.resume_impact_analysis import create_resume_impact_analysis_router
+    app.include_router(create_resume_impact_analysis_router(store))
+    from apps.api.company_context_refresh import create_company_context_refresh_router
+    app.include_router(create_company_context_refresh_router(
+        store,
+        client_factory=company_context_client_factory,
+        router_factory=company_context_router_factory,
+    ))
     from apps.api.application_confirmation_recovery import create_application_confirmation_recovery_router
     app.include_router(create_application_confirmation_recovery_router(store, mock_origin, operation_mode))
     from apps.api.application_form_review import create_application_form_review_router
@@ -1125,6 +1144,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_career_story_bank_router(store))
     from apps.api.career_story_selection import create_career_story_selection_router
     app.include_router(create_career_story_selection_router(store))
+    from apps.api.profile_section_recommendations import create_profile_section_recommendations_router
+    app.include_router(create_profile_section_recommendations_router(store))
     from apps.api.cover_letter_preview import create_cover_letter_preview_router
     app.include_router(create_cover_letter_preview_router(store, output_dir))
     from apps.api.interview_preparation import create_interview_preparation_router
@@ -2453,7 +2474,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
 
     @app.post("/jobs/{job_id}/routes/{route_id}/save-verified-destination")
     def save_job_application_route_destination(job_id: str, route_id: str,
-                                               response: Response):
+                                               response: Response,
+                                               body: VerifiedDestinationSaveInput | None = None):
         """Recheck and explicitly persist one verified destination as a selectable route."""
         with store.engine.connect() as connection:
             source = connection.execute(
@@ -2464,6 +2486,18 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             source = dict(source)
             if route_authority(source) != "AGGREGATOR":
                 raise HTTPException(409, "Only an aggregator route can be checked")
+            if body is not None:
+                from services.company_discovery.verified_route_intents import (
+                    validate_verified_route_save_scope,
+                )
+                try:
+                    validate_verified_route_save_scope(
+                        connection, store, profile_id=body.profile_id,
+                        profile_version=body.expected_profile_version,
+                        job_id=job_id, source_route_id=route_id,
+                    )
+                except ValueError as error:
+                    raise HTTPException(409, str(error)) from None
             domains = connection.execute(
                 select(m.company_domains.c.domain).where(
                     m.company_domains.c.company_id == source["company_id"],
@@ -2479,7 +2513,20 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             source["url"], verified_domains=domains, ats_tenants=tenants,
         )
         try:
+            discovery_intent = None
             with store.engine.begin() as connection:
+                if body is not None and connection.dialect.name == "sqlite":
+                    connection.exec_driver_sql("BEGIN IMMEDIATE")
+                discovery_eligible = False
+                if body is not None:
+                    from services.company_discovery.verified_route_intents import (
+                        validate_verified_route_save_scope,
+                    )
+                    discovery_eligible = validate_verified_route_save_scope(
+                        connection, store, profile_id=body.profile_id,
+                        profile_version=body.expected_profile_version,
+                        job_id=job_id, source_route_id=route_id, lock=True,
+                    )
                 current = connection.execute(
                     select(m.routes).where(
                         m.routes.c.job_id == job_id, m.routes.c.id == route_id,
@@ -2490,6 +2537,21 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                         or route_authority(dict(current)) != "AGGREGATOR"):
                     raise HTTPException(409, "APPLICATION_ROUTE_CHANGED")
                 saved = save_verified_redirect_destination(connection, dict(current), result)
+                if (body is not None and discovery_eligible
+                        and result.get("status") == "RESOLVED_ATS_ROUTE"):
+                    from services.company_discovery.verified_route_intents import (
+                        create_verified_route_discovery_intent,
+                    )
+                    discovery_intent = create_verified_route_discovery_intent(
+                        connection, store,
+                        profile_id=body.profile_id,
+                        profile_version=body.expected_profile_version,
+                        job_id=job_id,
+                        source_route_id=route_id,
+                        destination_route_id=saved["route_id"],
+                        resolver_result=result,
+                        request_id=body.request_id,
+                    )
                 if saved["created"]:
                     store._audit(connection, job_id, "APPLICATION_ROUTE_DESTINATION_SAVED", {
                         "source_route_id": route_id,
@@ -2499,7 +2561,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     })
         except ValueError as error:
             code = str(error)
-            raise HTTPException(409 if code == "ROUTE_DESTINATION_NOT_VERIFIED" else 422, code) from None
+            status = (409 if code == "ROUTE_DESTINATION_NOT_VERIFIED"
+                      or code.startswith("VERIFIED_ROUTE_DISCOVERY_") else 422)
+            raise HTTPException(status, code) from None
         saved_route = next(
             route for route in load_job_routes(store, job_id)
             if route["id"] == saved["route_id"]
@@ -2510,6 +2574,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             "status": result["status"],
             "created": saved["created"],
             "route": saved_route,
+            "verified_route_discovery_intent": discovery_intent,
         }
 
     @app.get("/jobs/{job_id}")
@@ -3167,12 +3232,42 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             reject_ashby_mock_submit(store, application, submit=value.submit)
         except AttemptConflict as error:
             raise HTTPException(409, {"code": error.code}) from None
+        from services.applications.rehearsal_store import (
+            RehearsalStoreError, require_application_unpaused,
+        )
         if value.request_id is None:
             # Existing clients retain their original deterministic outbox identity.
-            return queued("APPLY_MOCK", application_id, {"submit": value.submit})
+            try:
+                with store.engine.begin() as connection:
+                    require_application_unpaused(
+                        connection, profile_id, application_id, lock=True,
+                    )
+                    return queued("APPLY_MOCK", application_id,
+                                  {"submit": value.submit}, connection=connection)
+            except RehearsalStoreError as error:
+                raise HTTPException(409, {"code": error.code}) from None
+        operation_id = identity(
+            "application-run-request-v1", profile_id, application_id, value.request_id,
+        )
+        with store.engine.connect() as connection:
+            existing = connection.execute(select(m.operations.c.id).where(
+                m.operations.c.id == operation_id,
+                m.operations.c.kind == "APPLY_MOCK",
+                m.operations.c.entity_id == application_id,
+            )).scalar_one_or_none()
+        if existing is None:
+            try:
+                with store.engine.begin() as connection:
+                    require_application_unpaused(
+                        connection, profile_id, application_id, lock=True,
+                    )
+            except RehearsalStoreError as error:
+                raise HTTPException(409, {"code": error.code}) from None
         try:
             return queue_mock_run(store, profile_id, application_id,
                                   submit=value.submit, request_id=value.request_id)
+        except RehearsalStoreError as error:
+            raise HTTPException(409, {"code": error.code}) from None
         except AttemptConflict as error:
             raise HTTPException(409, {"code": error.code}) from None
 

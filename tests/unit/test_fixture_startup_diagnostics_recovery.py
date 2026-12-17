@@ -179,6 +179,7 @@ def test_startup_failure_keeps_original_error_and_cleanup_even_if_diagnostics_fa
         monkeypatch.setattr(guard, name, replacement)
     cleanup = Mock()
     monkeypatch.setattr(guard, "cleanup", cleanup)
+    monkeypatch.setattr(guard, "running_postgres_count", Mock(return_value=0))
     monkeypatch.setattr(guard.secrets, "token_hex", Mock(side_effect=["012345abcdef", TOKEN]))
     failure = RuntimeError("synthetic startup failure")
     monkeypatch.setattr(guard, "docker", Mock(side_effect=failure))

@@ -65,6 +65,17 @@ def _close_source_adapter(adapter):
             pass
 
 
+def _typed_import_authorization(import_guard, connection, source_id):
+    if not (import_guard and getattr(import_guard, "typed_route_intent", False)):
+        return None
+    authority = import_guard(connection)
+    receipt = authority.get("enrollment_receipt") if isinstance(authority, dict) else None
+    if (not isinstance(receipt, dict)
+            or receipt.get("collector_source_id") != source_id):
+        raise SourceError("DISCOVERY_ENROLLMENT_RECEIPT_CHANGED")
+    return authority
+
+
 _SAFE_LEGACY_SOURCE_CODES = frozenset({
     "COMPANY_ATS_BINDING_REVIEW_REQUIRED",
     "COMPANY_ATS_JOB_TENANT_MISMATCH",
@@ -751,6 +762,10 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
             _collection_parent_lineage(connection, source_id, profile,
                                        parent_operation_id, parent_operation_attempt)
             source = dict(connection.execute(select(m.job_sources).where(m.job_sources.c.id == source_id)).mappings().one())
+            if import_guard and getattr(import_guard, "typed_route_intent", False):
+                # Typed authority locks the company, profile, job and exact
+                # route pair before generic source binding takes domain/source locks.
+                _typed_import_authorization(import_guard, connection, source_id)
             from services.company_discovery.ats_enrollment import bound_company_source
             bound = bound_company_source(store, connection, source, lock=True)
             source = dict(connection.execute(select(m.job_sources).where(m.job_sources.c.id == source_id).with_for_update()).mappings().one())
@@ -905,9 +920,18 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 connection.exec_driver_sql('BEGIN IMMEDIATE')
             # Reauthorize in the shared ingestion/domain/source lock order.
             try:
+                # Typed authorization takes profile/job/route locks before the
+                # domain and source locks acquired by bound_company_source.
+                # Keep the ordinary import order unchanged; the later check
+                # below revalidates after binding locks are held.
+                if import_guard and getattr(import_guard, "typed_route_intent", False):
+                    _typed_import_authorization(import_guard, connection, source_id)
                 fresh_bound = bound_company_source(store, connection, source, lock=True)
                 if import_guard:
-                    import_guard(connection)
+                    if import_guard and getattr(import_guard, "typed_route_intent", False):
+                        _typed_import_authorization(import_guard, connection, source_id)
+                    else:
+                        import_guard(connection)
                 current_source = connection.execute(select(m.job_sources).where(
                     m.job_sources.c.id == source_id).with_for_update()).mappings().one()
                 if (global_snapshot_eligible

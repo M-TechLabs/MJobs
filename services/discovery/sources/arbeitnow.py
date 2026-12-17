@@ -266,7 +266,12 @@ class Arbeitnow:
         # Only the source's location field supplies geography. Incidental "us"
         # or "global" in a description must not become US/worldwide eligibility.
         facts = classify_location(location, "Remote" if remote is True else "")
-        if location.strip().casefold() in _PLACEHOLDER_LOCATIONS:
+        # A placeholder segment ("N/A, United Kingdom", "Hybrid - Not Specified")
+        # may be the first comma part that classify_location reports as the city.
+        # Drop only that city; valid country/remote facts from the same text stay.
+        city = facts.get("city")
+        if location.strip().casefold() in _PLACEHOLDER_LOCATIONS or (
+                isinstance(city, str) and " ".join(city.split()).casefold() in _PLACEHOLDER_LOCATIONS):
             facts = {**facts, "city": None}
         remote_type = "REMOTE" if remote is True else (
             facts["remote_type"] if facts["remote_type"] in {"HYBRID", "ONSITE"} else "UNKNOWN")

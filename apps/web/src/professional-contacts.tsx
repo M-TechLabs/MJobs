@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   createProfessionalContactsClient,
+  ProfessionalContactOutcomeUncertainError,
   type ProfessionalContact,
   type ProfessionalContactDraft,
   type ProfessionalContactsClient,
@@ -89,6 +90,7 @@ function ProfessionalContactsProfile({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [uncertainAction, setUncertainAction] = useState<ProfessionalContactOutcomeUncertainError | null>(null);
   const [draft, setDraft] = useState<ProfessionalContactDraft>(emptyDraft);
   const [editingId, setEditingId] = useState('');
   const [linkDrafts, setLinkDrafts] = useState<Record<string, ProfessionalContactLinkDraft>>({});
@@ -116,7 +118,16 @@ function ProfessionalContactsProfile({
     const sequence = ++requestSequence.current;
     setContacts([]);
     setError('');
+    setUncertainAction(null);
     if (!profileId) { setLoading(false); return () => { requestSequence.current++; }; }
+    const pending = client.pendingAction(profileId);
+    if (pending) {
+      const uncertain = new ProfessionalContactOutcomeUncertainError(
+        pending.operation, pending.scope_id,
+        'A prior contact action is still pending durable confirmation; retry will reconcile the same action ID.');
+      setUncertainAction(uncertain);
+      setError(uncertain.message);
+    }
     setLoading(true);
     void client.list(profileId).then(result => {
       const loaded = validateList(profileId, result);
@@ -150,15 +161,34 @@ function ProfessionalContactsProfile({
       if (response.profile_id !== profileId || !response.id || (existing && response.id !== existing.id)) {
         throw new Error('The saved contact response did not match this profile and contact.');
       }
+      if (!existing && !matchesDraft(response, requestedDraft)) {
+        const recoveredRows = await reload();
+        const recovered = recoveredRows.find(contact => contact.id === response.id);
+        if (!recovered) throw new Error('The recovered contact was not present in the durable profile readback.');
+        await client.confirmCreateReadback(profileId, recovered.id);
+        setUncertainAction(null);
+        setEditingId(recovered.id); setDraft(contactDraft(recovered));
+        setMessage('The earlier create was committed and recovered. Review the saved contact before making another change.');
+        return;
+      }
       const readback = await reload();
       const persisted = readback.find(contact => contact.id === response.id);
       if (!persisted || !matchesDraft(persisted, requestedDraft)
           || (existing && persisted.revision < response.revision)) {
         throw new Error('The saved contact was not confirmed by the durable readback.');
       }
+      if (!existing) {
+        await client.confirmCreateReadback(profileId, persisted.id);
+        setUncertainAction(null);
+      }
       setEditingId(''); setDraft(emptyDraft);
       setMessage(`Contact saved and read back at revision ${persisted.revision}.`);
     } catch (reason) {
+      if (reason instanceof ProfessionalContactOutcomeUncertainError) setUncertainAction(reason);
+      else if (!existing && client.hasPendingCreateAction(profileId)) {
+        setUncertainAction(new ProfessionalContactOutcomeUncertainError(
+          'create', '', 'The create is awaiting exact durable readback; its action ID is retained.'));
+      }
       setError(reason instanceof Error ? reason.message : 'The contact could not be confirmed.');
     } finally { setSaving(false); }
   }
@@ -213,24 +243,36 @@ function ProfessionalContactsProfile({
     const interactionDraft = interactionDrafts[contact.id] || emptyInteraction;
     if (!profileId || !interactionDraft.text.trim()) { setError('Enter a note or interaction summary.'); return; }
     const requested = {...interactionDraft, text: interactionDraft.text.trim()};
-    const previousIds = new Set(contact.interactions.map(entry => entry.id));
     setSaving(true); setError(''); setMessage('');
     try {
       const response = await client.addInteraction(profileId, contact.id, requested);
       if (response.profile_id !== profileId || response.id !== contact.id) throw new Error('The contact history response did not match this profile.');
-      const appended = response.interactions.find(entry => !previousIds.has(entry.id)
-        && entry.text === requested.text && entry.kind === requested.kind);
-      if (!appended) throw new Error('The interaction was not present in the saved contact response.');
+      const receiptInteractionId = await client.pendingNoteInteractionId(profileId, contact.id);
+      const appended = response.interactions.find(entry => entry.id === receiptInteractionId
+        && entry.text === requested.text && entry.kind === requested.kind
+        && new Date(entry.occurred_at).getTime() === new Date(requested.occurred_at).getTime());
       const readback = await reload();
       const persisted = readback.find(row => row.id === contact.id);
-      if (!persisted?.interactions.some(entry => entry.id === appended.id)) {
-        throw new Error('The interaction was not confirmed by the durable readback.');
+      if (!appended || !persisted || persisted.profile_id !== profileId || persisted.id !== contact.id
+          || !persisted.interactions.some(entry => entry.id === appended.id
+            && entry.text === requested.text && entry.kind === requested.kind
+            && new Date(entry.occurred_at).getTime() === new Date(requested.occurred_at).getTime())) {
+        throw new Error('The exact interaction was not confirmed by the durable readback.');
       }
+      await client.confirmNoteReadback(profileId, contact.id, receiptInteractionId);
+      setUncertainAction(null);
       setInteractionDrafts(previous => ({...previous, [contact.id]: {
         ...emptyInteraction, occurred_at: new Date().toISOString(),
       }}));
       setMessage('Interaction saved and read back.');
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'The interaction could not be confirmed.'); }
+    } catch (reason) {
+      if (reason instanceof ProfessionalContactOutcomeUncertainError) setUncertainAction(reason);
+      else if (client.hasPendingNoteAction(profileId, contact.id)) {
+        setUncertainAction(new ProfessionalContactOutcomeUncertainError(
+          'note', contact.id, 'The note is awaiting exact durable readback; its action ID is retained.'));
+      }
+      setError(reason instanceof Error ? reason.message : 'The interaction could not be confirmed.');
+    }
     finally { setSaving(false); }
   }
 
@@ -271,7 +313,18 @@ function ProfessionalContactsProfile({
     </div>
     {!profileId && <p role="alert">Select a profile to view professional contacts.</p>}
     {loading && <p role="status">Loading saved professional contacts…</p>}
-    {error && <p role="alert">{error} {profileId && <button type="button" disabled={saving} onClick={() => { setError(''); void reload().catch(reason => setError(String(reason))); }}>Retry</button>}</p>}
+    {error && <p role="alert">{error} {profileId && !uncertainAction && <button type="button" disabled={saving} onClick={() => { setError(''); void reload().catch(reason => setError(String(reason))); }}>Retry</button>}
+      {uncertainAction && <button type="button" disabled={saving} onClick={() => {
+        const confirmed = window.confirm('The previous action may have committed but cannot be confirmed. Start a separate new action with a fresh request ID?');
+        if (!confirmed) {
+          setMessage('No additional save request was sent. The earlier action remains unconfirmed.');
+          return;
+        }
+        if (uncertainAction.operation === 'create') client.confirmNewCreateAction(profileId);
+        else client.confirmNewNoteAction(profileId, uncertainAction.scope_id);
+        setUncertainAction(null); setError('');
+        setMessage('A new action is authorized. Submit again to create it with a fresh request ID.');
+      }}>Confirm a separate new action</button>}</p>}
     {message && <p role="status">{message}</p>}
     <form onSubmit={event => void saveContact(event)}>
       <h3>{editingId ? 'Edit contact' : 'Add professional contact'}</h3>

@@ -18,6 +18,7 @@ import time
 from alembic import command
 from alembic.script import ScriptDirectory
 from sqlalchemy import Boolean, DateTime, Float, Integer, JSON, LargeBinary, String, Text
+from sqlalchemy.types import TypeDecorator
 from sqlalchemy import create_engine, inspect, text
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,6 +56,8 @@ def code_hash():
 
 
 def type_signature(value):
+    # TypeDecorators such as FiniteFloat persist as their impl type; the schema is unchanged.
+    if isinstance(value, TypeDecorator): return type_signature(value.impl)
     if isinstance(value, Text): return {'family': 'string', 'length': None}
     if isinstance(value, String): return {'family': 'string', 'length': value.length}
     if isinstance(value, Boolean): return {'family': 'boolean'}

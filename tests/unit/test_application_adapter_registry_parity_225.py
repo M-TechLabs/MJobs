@@ -35,7 +35,9 @@ STATIC_FORM_PROVIDERS = frozenset({
     "workday",
 })
 DOM_ONLY_FORM_PROVIDERS = frozenset({"smartrecruiters", "teamtailor", "workable"})
-ROUTE_ONLY_PROVIDERS = frozenset({"bamboohr", "generic_html"})
+ROUTE_ONLY_PROVIDERS = frozenset({"bamboohr"})
+# generic_html is metadata-only for static HTML since PR #1544 (issue #123, MJ-REQ-122.A10).
+GENERIC_METADATA_PROVIDERS = frozenset({"generic_html"})
 MOCK_UPLOAD_PROVIDERS = frozenset({"ashby", "greenhouse", "lever"})
 DOM_VALIDATE_PROVIDERS = frozenset({"ashby", "greenhouse", "lever", "recruitee", "workday"})
 
@@ -80,7 +82,7 @@ def test_detection_only_providers_fail_closed_in_application_registry(provider):
 @pytest.mark.parametrize("provider", providers())
 def test_registry_capability_flags_match_adapter_surfaces_and_form_analysis(provider):
     assert (
-        STATIC_FORM_PROVIDERS | DOM_ONLY_FORM_PROVIDERS | ROUTE_ONLY_PROVIDERS
+        STATIC_FORM_PROVIDERS | DOM_ONLY_FORM_PROVIDERS | ROUTE_ONLY_PROVIDERS | GENERIC_METADATA_PROVIDERS
     ) == set(providers())
 
     adapter = get_provider(provider)
@@ -109,6 +111,14 @@ def test_registry_capability_flags_match_adapter_surfaces_and_form_analysis(prov
             "reason": "DOM_INSPECTION_REQUIRED",
             "fields": [],
         }
+    elif provider in GENERIC_METADATA_PROVIDERS:
+        assert declared["form_metadata_extraction"] is True
+        assert declared["bounded_control_recognition"] is True
+        assert callable(getattr(adapter, "recognize_controls", None))
+        assert report["status"] == "REVIEW_REQUIRED"
+        assert report["reason"] == "FORM_REQUIRES_HUMAN_REVIEW"
+        assert len(report["fields"]) >= 1
+        assert all(field["review_reason"] for field in report["fields"])
     else:
         assert provider in ROUTE_ONLY_PROVIDERS
         assert declared["form_metadata_extraction"] is False
@@ -117,9 +127,6 @@ def test_registry_capability_flags_match_adapter_surfaces_and_form_analysis(prov
             "reason": "FORM_SEMANTICS_UNSUPPORTED",
             "fields": [],
         }
-        if provider == "generic_html":
-            assert declared["bounded_control_recognition"] is True
-            assert callable(getattr(adapter, "recognize_controls", None))
 
     assert declared.get("mock_fixture_upload", False) is (
         provider in MOCK_UPLOAD_PROVIDERS

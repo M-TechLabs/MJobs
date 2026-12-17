@@ -11,6 +11,16 @@ The scheduler performs no external I/O: it only creates idempotent durable
 DISCOVER operations when an enabled source is due. Only the discovery worker
 has the source-egress network.
 
+Saved-search campaign ceilings apply only to persisted campaign configurations,
+using inclusive rolling hourly/daily counters over immutable campaign admission
+receipts. Optional scheduler-wide discovery caps are separate from submission
+caps and configured with `MJOBS_DISCOVERY_HOURLY_LIMIT` and
+`MJOBS_DISCOVERY_DAILY_LIMIT` as decimal integers from 0 through 10000. Unset or
+empty disables each global cap (the prior behavior); zero denies all campaign
+admissions; invalid values fail closed. Ordinary saved searches, manual API
+collection and per-company submission limits remain outside this scheduler
+admission path.
+
 Greenhouse source concurrency bounds its two independent public GETs (board
 metadata and the bounded jobs inventory). At `1`, requests are sequential; at
 `2` or higher, both may run in parallel. The shared per-source request scheduler

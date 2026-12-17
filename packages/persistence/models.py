@@ -1,7 +1,36 @@
 """Relational authority for the initial product spine."""
+import math
+
 from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, MetaData, String, Table, Text, UniqueConstraint, false, true
+from sqlalchemy.types import TypeDecorator
 
 metadata = MetaData()
+
+
+class InvalidMatchScoreError(ValueError):
+    """A match score was NaN, infinite, or not a number; nothing was bound."""
+
+
+class FiniteFloat(TypeDecorator):
+    """Float column that refuses NaN and infinities before they reach the driver.
+
+    The database CHECK constraints on the same columns are the second line for
+    raw SQL. SQLite stores NaN as NULL, so this type is the only ORM/Core guard there.
+    """
+
+    impl = Float
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError) as error:
+            raise InvalidMatchScoreError(f"match score must be a finite number, not {value!r}") from error
+        if not math.isfinite(numeric):
+            raise InvalidMatchScoreError(f"match score must be finite, not {numeric!r}")
+        return numeric
 
 
 def table(name, *columns, constraints=()):
@@ -357,6 +386,58 @@ company_contexts = table(
                  CheckConstraint("user_approved = false OR (user_reviewed = true AND identity_status = 'VERIFIED')",
                                  name="ck_company_context_approval_gate")),
 )
+company_intelligence_revisions = table(
+    "company_intelligence_revisions",
+    Column("company_id", ForeignKey("companies.id"), nullable=False),
+    Column("company_source_id", ForeignKey("company_job_sources.id"), nullable=False),
+    Column("profile_id", ForeignKey("career_profiles.id"), nullable=False),
+    Column("profile_version", String(64), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("request_id", String(64), nullable=False),
+    Column("content", Text, nullable=False),
+    Column("content_origin", String(32), nullable=False, server_default="GENERATED"),
+    Column("content_status", String(16), nullable=False, server_default="SOURCE_GROUNDED"),
+    Column("content_sha256", String(64), nullable=False),
+    Column("source_url", String(2000), nullable=False),
+    Column("source_host", String(253), nullable=False),
+    Column("verified_domain", String(253), nullable=False),
+    Column("source_identity_method", String(64), nullable=False),
+    Column("identity_status", String(16), nullable=False, server_default="VERIFIED"),
+    Column("source_snapshot", JSON, nullable=False),
+    Column("source_snapshot_sha256", String(64), nullable=False),
+    Column("approved_fact_ids", JSON, nullable=False),
+    Column("approved_facts_sha256", String(64), nullable=False),
+    Column("review_state", String(16), nullable=False, server_default="PENDING"),
+    Column("reviewed_at", String(64)),
+    Column("created_at", String(64), nullable=False),
+    constraints=(
+        UniqueConstraint("profile_id", "company_source_id", "revision",
+                         name="uq_company_intelligence_source_revision"),
+        UniqueConstraint("profile_id", "company_source_id", "request_id",
+                         name="uq_company_intelligence_source_request"),
+        CheckConstraint("revision >= 1",
+                        name="ck_company_intelligence_revision_positive"),
+        CheckConstraint("content_origin = 'GENERATED'",
+                        name="ck_company_intelligence_origin"),
+        CheckConstraint("content_status = 'SOURCE_GROUNDED'",
+                        name="ck_company_intelligence_status"),
+        CheckConstraint("identity_status = 'VERIFIED'",
+                        name="ck_company_intelligence_identity_status"),
+        CheckConstraint("length(content_sha256) = 64",
+                        name="ck_company_intelligence_content_sha256"),
+        CheckConstraint("length(source_snapshot_sha256) = 64",
+                        name="ck_company_intelligence_snapshot_sha256"),
+        CheckConstraint("length(approved_facts_sha256) = 64",
+                        name="ck_company_intelligence_facts_sha256"),
+        CheckConstraint("review_state IN ('PENDING','APPROVED','REJECTED')",
+                        name="ck_company_intelligence_review_state"),
+        CheckConstraint(
+            "(review_state = 'PENDING' AND reviewed_at IS NULL) OR "
+            "(review_state IN ('APPROVED','REJECTED') AND reviewed_at IS NOT NULL)",
+            name="ck_company_intelligence_review_timestamp",
+        ),
+    ),
+)
 jobs = table("canonical_jobs", Column("company_id", ForeignKey("companies.id"), nullable=False),
              Column("requisition", String(128), nullable=False), Column("title", String(500), nullable=False),
              Column("description", String(50000), nullable=False), Column("skills", JSON, nullable=False),
@@ -543,7 +624,7 @@ company_discovery_requests = table(
     Column("profile_id", ForeignKey("career_profiles.id")),
     Column("profile_version", String(64)),
     Column("reasons", JSON, nullable=False),
-    Column("highest_match_score", Float),
+    Column("highest_match_score", FiniteFloat),
     Column("created_at", String(64), nullable=False),
     Column("last_seen_at", String(64), nullable=False),
     Column("state", String(32), nullable=False),
@@ -556,9 +637,49 @@ company_discovery_requests = table(
     constraints=(
         UniqueConstraint("company_id", "company_source_id"),
         CheckConstraint("state IN ('NEEDS_ORIGIN_REVIEW', 'QUEUED', 'DISMISSED')", name="discovery_request_state_valid"),
+        CheckConstraint("highest_match_score IS NULL OR (highest_match_score >= 0 AND highest_match_score <= 100 "
+                        "AND highest_match_score = highest_match_score)",
+                        name="ck_company_discovery_requests_score_range"),
     ),
 )
 Index("ix_company_discovery_requests_last_seen", company_discovery_requests.c.last_seen_at)
+verified_route_discovery_intents = table(
+    "verified_route_discovery_intents",
+    Column("request_id", String(128), nullable=False),
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("profile_version", String(64), nullable=False),
+    Column("job_id", ForeignKey("canonical_jobs.id", ondelete="CASCADE"), nullable=False),
+    Column("company_id", ForeignKey("companies.id", ondelete="CASCADE"), nullable=False),
+    Column("source_route_id", ForeignKey("application_routes.id", ondelete="CASCADE"), nullable=False),
+    Column("destination_route_id", ForeignKey("application_routes.id", ondelete="CASCADE"), nullable=False),
+    Column("provider", String(32), nullable=False),
+    Column("tenant", String(128), nullable=False),
+    Column("route_snapshot", JSON, nullable=False),
+    Column("fingerprint", String(64), nullable=False),
+    Column("state", String(32), nullable=False),
+    Column("revision", Integer, nullable=False, server_default="1"),
+    Column("origin_snapshot", JSON),
+    Column("operation_id", ForeignKey("worker_operations.id")),
+    Column("created_at", String(64), nullable=False),
+    Column("updated_at", String(64), nullable=False),
+    constraints=(
+        UniqueConstraint("profile_id", "request_id",
+                         name="uq_verified_route_discovery_profile_request"),
+        UniqueConstraint("profile_id", "profile_version", "job_id",
+                         "source_route_id", "destination_route_id",
+                         name="uq_verified_route_discovery_profile_route_pair"),
+        CheckConstraint(
+            "state IN ('NEEDS_ORIGIN_REVIEW', 'QUEUED', 'DISMISSED', 'COALESCED')",
+            name="ck_verified_route_discovery_state_valid",
+        ),
+        CheckConstraint("revision >= 1", name="ck_verified_route_discovery_revision_positive"),
+        CheckConstraint("source_route_id <> destination_route_id",
+                        name="ck_verified_route_discovery_routes_distinct"),
+    ),
+)
+Index("ix_verified_route_discovery_job_state",
+      verified_route_discovery_intents.c.job_id,
+      verified_route_discovery_intents.c.state)
 # Isolated staging ledger. No worker reads this table until a separate locked
 # authorization transition and read-time revalidation are implemented.
 lever_bootstrap_pending_intents = table(
@@ -731,8 +852,8 @@ APPLICATION_STATE_CHECK = (
 )
 matches = table("job_matches", Column("job_id", ForeignKey("canonical_jobs.id"), nullable=False),
                 Column("profile_id", ForeignKey("career_profiles.id"), nullable=False), Column("profile_version", String(64), nullable=False),
-                Column("score", Float, nullable=True), Column("missing", JSON, nullable=False), Column("components", JSON, nullable=False),
-                constraints=(CheckConstraint("score >= 0 AND score <= 100",
+                Column("score", FiniteFloat, nullable=True), Column("missing", JSON, nullable=False), Column("components", JSON, nullable=False),
+                constraints=(CheckConstraint("score IS NULL OR (score >= 0 AND score <= 100 AND score = score)",
                                              name="ck_job_matches_score_range"),))
 Index("ix_job_matches_job_profile_version", matches.c.job_id, matches.c.profile_id,
       matches.c.profile_version)
@@ -763,12 +884,12 @@ selected_search_match_results = table(
     # Retain the captured identity even if a job is later removed.
     Column("job_id", String(128), nullable=False),
     Column("job_input_sha256", String(64), nullable=False),
-    Column("score", Float, nullable=False),
+    Column("score", FiniteFloat, nullable=False),
     Column("missing", JSON, nullable=False),
     Column("components", JSON, nullable=False),
     constraints=(
         UniqueConstraint("snapshot_id", "job_id", name="uq_search_match_job"),
-        CheckConstraint("score >= 0 AND score <= 100", name="ck_search_match_score"),
+        CheckConstraint("score >= 0 AND score <= 100 AND score = score", name="ck_search_match_score"),
     ),
 )
 Index("ix_search_match_snapshot_score", selected_search_match_results.c.snapshot_id,

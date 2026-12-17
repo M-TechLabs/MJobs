@@ -106,6 +106,7 @@ import { JobPrefilter, type JobPrefilterCriteria, type JobPrefilterResponse } fr
 import {EmployerSearchRules, type EmployerSearchCriteria} from './employer-search-rules';
 import { ResumePageFit, type ResumePageFitGenerated, type ResumePageFitPreview } from './resume-page-fit';
 import { CareerStoryBankConnected } from './career-story-bank-connected';
+import { ProfileSectionRecommendationsConnected } from './profile-section-recommendations';
 import { InterviewPreparationConnected } from './interview-preparation-connected';
 import { NetworkingOutreachConnected } from './networking-outreach-connected';
 import { ProfessionalContacts } from './professional-contacts';
@@ -131,6 +132,7 @@ import { FirstRunWizard, type FirstRunWizardStep } from './first-run-wizard';
 import {AutomationScreen, MainNavigation, firstRunNavigationTarget, navigationSurface, tabTitle, type AutomationQueueDepth, type Tab} from './navigation';
 import {SourceAttributionAnalytics} from './source-attribution-analytics';
 import {ResumeOutcomeAnalytics} from './resume-outcome-analytics';
+import {CampaignAnalytics} from './campaign-analytics';
 import {
   CareerFactRejection, CareerFactReviewReload,
   FACT_REVIEW_VERSION_MISMATCH_MESSAGE, assertProfileDraftUnchanged, factReviewMatchesProfileVersion,
@@ -138,7 +140,8 @@ import {
   profileDraftFingerprint,
   type FactRejections,
 } from './career-fact-rejection';
-import { ApplicationRouteDiscovery, type ApplicationRouteDiscoveryResult, type BlockedAtsDiscoveryReceipt } from './application-route-discovery';
+import { ApplicationRouteDiscovery, type ApplicationRouteDiscoveryResult, type BlockedAtsDiscoveryReceipt, type VerifiedRouteDiscoveryIntentReceipt } from './application-route-discovery';
+import { settleVerifiedDestinationSave, type RouteSaveRawIntent } from './route-save-outcome';
 import { ApplicationMultipageWorkspace, type ApplicationMultipagePage } from './application-multipage-workspace';
 import { DynamicApplicationFormConnected } from './dynamic-application-form-connected';
 import { MatchingExplanationWorkflow } from './matching-explanation-workflow';
@@ -147,6 +150,7 @@ import { ExplainableMatchingBreakdown, type MatchBreakdownState, type MatchFacto
 import { JobComparisonWorkspace } from './job-comparison-workspace';
 import { createJobComparisonClient, JobComparisonClientError, requireJobsMembership, type JobsMembershipContext } from './job-comparison-client';
 import { ResumeWorkspaceConnected } from './resume-workspace-connected';
+import { ResumeImpactAnalysisConnected } from './resume-impact-analysis';
 import { SettingsTransfer } from './settings-transfer';
 import { DataExport } from './data-export';
 import { SourceRelationshipGraph } from './source-relationship-graph';
@@ -2593,6 +2597,7 @@ function App() {
            {profileId&&<RecruiterClassificationCard key={`classification:${profileId}:${detail.id}`} jobId={detail.id} client={recruiterClassificationClient}/>}
            {profileId&&<MatchFeedback key={`feedback:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} client={matchFeedbackClient}/>}
            {profileId&&editor.version&&detail.alignment_fingerprint&&<ResumeWorkspaceConnected key={`${profileId}:${detail.id}:${editor.version}`} profileId={profileId} jobId={detail.id} profileVersion={editor.version} jobFingerprint={detail.alignment_fingerprint} facts={editor.facts}/>}
+           {profileId&&editor.version&&detail.alignment_fingerprint&&<ResumeImpactAnalysisConnected key={`impact:${profileId}:${detail.id}:${editor.version}:${detail.alignment_fingerprint}`} profileId={profileId} jobId={detail.id} profileVersion={editor.version} jobFingerprint={detail.alignment_fingerprint}/>}
            {detail.attributes.certifications?.length?<section className="panel" aria-label="Certification mentions"><h3>Certification mentions</h3><p className="muted">Strength reflects wording in this job description. UNKNOWN means the description does not state whether a certification is required or preferred.</p><ul aria-label="Certification requirement strength">{detail.attributes.certifications.map((item,index)=><li key={item.id+index}><strong>{item.name}</strong> — {item.strength.replaceAll('_',' ')}</li>)}</ul></section>:null}
           <label className="consent"><input type="checkbox" checked={tailorResume} disabled={!!busy||!profileId} onChange={e=>{setTailorResume(e.target.checked);setResumeSelection(null);setResumeAlignmentPreview(null);}}/> Order approved skills for this job</label><p className="muted">A read-only keyword alignment preview runs before preparation. Unmatched job terms stay visibly unmatched and are never inserted into resume content. Job-matched skills and technology facts appear in bold in DOCX and PDF. Approved profile facts stay unchanged. Review the generated document before use.</p>
            <label className="consent"><input type="checkbox" checked={includeResumeContact} disabled={!!busy||!profileId} onChange={e=>setIncludeResumeContact(e.target.checked)}/> Include saved resume contact details</label><p className="muted">Include saved phones, city/region/country and LinkedIn, GitHub and portfolio links in this resume.</p>
@@ -2629,6 +2634,19 @@ function App() {
             profileId={profileId||undefined} jobId={detail.id}
             disabled={!!busy} onCheck={routeId=>api<ApplicationRouteDiscoveryResult>(
               `/jobs/${encodeURIComponent(detail.id)}/routes/${encodeURIComponent(routeId)}/resolve`, {method:'POST'})}
+            onReadVerifiedRouteIntents={profileId&&editor.id===profileId&&editor.version?async routeId=>{
+              const selectedProfile=profileId, selectedVersion=editor.version!, selectedJobId=detail.id, sequence=detailSequence.current;
+              const isCurrent=()=>selectedProfile===profileRef.current&&sequence===detailSequence.current;
+              if(!isCurrent())throw new Error('STALE_SCOPE');
+              const receipts=await api<VerifiedRouteDiscoveryIntentReceipt[]>(
+                `/profiles/${encodeURIComponent(selectedProfile)}/jobs/${encodeURIComponent(selectedJobId)}/routes/${encodeURIComponent(routeId)}/verified-route-discovery-intents?expected_profile_version=${encodeURIComponent(selectedVersion)}`,
+              );
+              if(!isCurrent()||!Array.isArray(receipts)||receipts.some(receipt=>receipt.profile_id!==selectedProfile
+                ||receipt.profile_version!==selectedVersion||receipt.job_id!==selectedJobId||receipt.source_route_id!==routeId)){
+                throw new Error('STALE_OR_FOREIGN_ROUTE_INTENT');
+              }
+              return receipts;
+            }:undefined}
             onDiscoverBlockedAts={profileId&&editor.id===profileId&&editor.version?async routeId=>{
               const selectedProfile=profileId, selectedVersion=editor.version!, selectedJobId=detail.id, sequence=detailSequence.current;
               const isCurrent=()=>selectedProfile===profileRef.current&&sequence===detailSequence.current;
@@ -2642,23 +2660,59 @@ function App() {
               }
               return receipt;
             }:undefined}
-            onSaveDestination={async routeId=>{
+            onSaveDestination={async (routeId,requestId)=>{
               const selectedProfile=profileId, selectedJobId=detail.id, sequence=detailSequence.current;
               const isCurrent=()=>selectedProfile===profileRef.current&&sequence===detailSequence.current;
-              if(!isCurrent())return;
+              if(!isCurrent())throw new Error('STALE_SCOPE');
               try {
-                await api<ApplicationRouteDiscoveryResult>(
+                const saveReceipt=await api<{verified_route_discovery_intent?:unknown}>(
                   `/jobs/${encodeURIComponent(selectedJobId)}/routes/${encodeURIComponent(routeId)}/save-verified-destination`,
-                  {method:'POST'},
+                  {method:'POST',...(selectedProfile&&editor.id===selectedProfile&&editor.version?{body:JSON.stringify({profile_id:selectedProfile,expected_profile_version:editor.version,request_id:requestId})}:{})},
                 );
-                if(!isCurrent())return;
-                const profileQuery=selectedProfile?'?profile_id='+encodeURIComponent(selectedProfile):'';
-                const updated=await api<Job>('/jobs/'+encodeURIComponent(selectedJobId)+profileQuery);
-                if(isCurrent())setDetail(current=>isCurrent()&&current?.id===selectedJobId?updated:current);
+                if(!isCurrent())throw new Error('STALE_SCOPE');
+                const selectedVersion=editor.version;
+                return await settleVerifiedDestinationSave({
+                  rawIntent:saveReceipt.verified_route_discovery_intent as RouteSaveRawIntent,
+                  canReadIntent:Boolean(selectedProfile&&editor.id===selectedProfile&&selectedVersion),
+                  readIntent:requestId=>api<VerifiedRouteDiscoveryIntentReceipt>(
+                    `/profiles/${encodeURIComponent(selectedProfile??'')}/verified-route-discovery-intents/${encodeURIComponent(requestId)}?expected_profile_version=${encodeURIComponent(selectedVersion??'')}`,
+                  ),
+                  matchesScope:intent=>intent.profile_id===selectedProfile&&intent.job_id===selectedJobId&&intent.source_route_id===routeId,
+                  refreshJob:async()=>{
+                    const profileQuery=selectedProfile?'?profile_id='+encodeURIComponent(selectedProfile):'';
+                    const updated=await api<Job>('/jobs/'+encodeURIComponent(selectedJobId)+profileQuery);
+                    if(isCurrent())setDetail(current=>isCurrent()&&current?.id===selectedJobId?updated:current);
+                  },
+                  isCurrent,
+                });
               } catch(error) {
                 if(isCurrent())throw error;
+                throw new Error('STALE_SCOPE');
               }
-            }}/>)}
+            }}
+            onApproveVerifiedRouteIntent={profileId&&editor.id===profileId&&editor.version?async (requestId,revision)=>{
+              const selectedProfile=profileId, selectedVersion=editor.version!, selectedJobId=detail.id, sequence=detailSequence.current;
+              const isCurrent=()=>selectedProfile===profileRef.current&&sequence===detailSequence.current;
+              if(!isCurrent())throw new Error('STALE_SCOPE');
+              await api(`/profiles/${encodeURIComponent(selectedProfile)}/verified-route-discovery-intents/${encodeURIComponent(requestId)}/approve`,
+                {method:'POST',body:JSON.stringify({expected_profile_version:selectedVersion,revision})});
+              if(!isCurrent())throw new Error('STALE_SCOPE');
+              const receipt=await api<VerifiedRouteDiscoveryIntentReceipt>(`/profiles/${encodeURIComponent(selectedProfile)}/verified-route-discovery-intents/${encodeURIComponent(requestId)}?expected_profile_version=${encodeURIComponent(selectedVersion)}`);
+              if(!isCurrent()||receipt.profile_id!==selectedProfile||receipt.job_id!==selectedJobId)throw new Error('STALE_OR_FOREIGN_ROUTE_INTENT');
+              return receipt;
+            }:undefined}
+            onDismissVerifiedRouteIntent={profileId&&editor.id===profileId&&editor.version?async (requestId,revision)=>{
+              const selectedProfile=profileId, selectedVersion=editor.version!, selectedJobId=detail.id, sequence=detailSequence.current;
+              const isCurrent=()=>selectedProfile===profileRef.current&&sequence===detailSequence.current;
+              if(!isCurrent())throw new Error('STALE_SCOPE');
+              await api(`/profiles/${encodeURIComponent(selectedProfile)}/verified-route-discovery-intents/${encodeURIComponent(requestId)}/dismiss`,
+                {method:'POST',body:JSON.stringify({expected_profile_version:selectedVersion,revision})});
+              if(!isCurrent())throw new Error('STALE_SCOPE');
+              const receipt=await api<VerifiedRouteDiscoveryIntentReceipt>(`/profiles/${encodeURIComponent(selectedProfile)}/verified-route-discovery-intents/${encodeURIComponent(requestId)}?expected_profile_version=${encodeURIComponent(selectedVersion)}`);
+              if(!isCurrent()||receipt.profile_id!==selectedProfile||receipt.job_id!==selectedJobId)throw new Error('STALE_OR_FOREIGN_ROUTE_INTENT');
+              return receipt;
+            }:undefined}
+            />)}
           <JobApplicationActions
             disabled={applicationActionsDisabled}
             directRouteAvailable={directRouteAvailable}
@@ -2729,6 +2783,11 @@ function App() {
         key={`${profileId}:${editor.version||'unversioned'}`}
         profileId={profileId}
         facts={editor.facts}
+        api={api}
+      />}
+      {contentTab==='Career Stories'&&profileId&&editor.id===profileId&&<ProfileSectionRecommendationsConnected
+        key={`${profileId}:${editor.version||'unversioned'}:section-recommendations`}
+        profileId={profileId}
         api={api}
       />}
       {contentTab==='Automation'&&<AutomationScreen
@@ -2954,6 +3013,7 @@ function App() {
             })}>Save schedule</button>}
             </>}
           </div>})}
+          <CampaignAnalytics key={`campaigns:${profileId}`} profileId={profileId}/>
         </section>
         {operationMode==='FIXTURE'&&<section className="panel"><h2>Fictional local source</h2><p>Collect fictional jobs for your saved profile to test document preparation, dry-run, mock confirmation and tracking without contacting an employer.</p>{!activeSearchViewOnly&&<button type="button" disabled={!!busy||!profileId} onClick={()=>void action('Collecting local fixture jobs',collectLocalFixtureJobs)}>Collect local fixture jobs</button>}<p>The demo creates a separate fictional profile.</p><button disabled={!!busy} onClick={()=>void action('Loading fictional demo',demo)}>Load fictional demo</button></section>}
       </>}

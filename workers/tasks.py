@@ -74,10 +74,57 @@ from services.applications.provider_registry import (
     DEFAULT_APPLICATION_ADAPTER_REGISTRY,
 )
 from services.applications.controlled_dry_run import ControlledDryRunError, execute as execute_controlled_dry_run
+from services.applications.rehearsal_store import (
+    RehearsalStoreError, require_application_unpaused,
+)
 
 
 class FixtureOperationDisabled(Exception):
     """A queued fixture task must not run after switching to personal mode."""
+
+
+def _profile_id_resolved(profile_id):
+    return isinstance(profile_id, str) and bool(profile_id)
+
+
+def _application_row_exists(connection, application_id):
+    return connection.execute(select(m.applications.c.id).where(
+        m.applications.c.id == application_id,
+    )).first() is not None
+
+
+def _paused_application_operation(store, operation_id):
+    """Leave a queued application operation untouched while its app is paused."""
+    with store.engine.connect() as connection:
+        operation = connection.execute(select(
+            m.operations.c.kind, m.operations.c.entity_id,
+            m.operations.c.params, m.operations.c.state,
+            m.operations.c.cancel_requested,
+        ).where(m.operations.c.id == operation_id)).mappings().one_or_none()
+        if (operation is None or operation["kind"] not in {
+                "APPLY_MOCK", "APPLICATION_FORM_REVIEW"}
+                or operation["state"] != "QUEUED" or operation["cancel_requested"]):
+            return None
+        params = operation["params"] if isinstance(operation["params"], dict) else {}
+        profile_id = params.get("profile_id")
+        if not isinstance(profile_id, str) or not profile_id:
+            profile_id = connection.execute(select(m.applications.c.profile_id).where(
+                m.applications.c.id == operation["entity_id"],
+            )).scalar_one_or_none()
+        if not _profile_id_resolved(profile_id):
+            # No application row means no pause control can exist for it; the
+            # worker's own lookup still decides that run. Other unresolved
+            # states keep failing closed.
+            if not _application_row_exists(connection, operation["entity_id"]):
+                return None
+            return "APPLICATION_AUTOMATION_CONTROL_UNAVAILABLE"
+        try:
+            require_application_unpaused(
+                connection, profile_id, operation["entity_id"],
+            )
+        except RehearsalStoreError as error:
+            return error.code
+    return None
 
 
 def _classify_unexpected_failure(error):
@@ -311,6 +358,12 @@ def execute_operation(operation_id, *, registry_module=None,
                 raise ValueError("FIXTURE_MOCK_SESSION_APPLY_MOCK_ONLY")
             if fixture_browser_session.operation_id != operation_id:
                 raise ValueError("FIXTURE_MOCK_SESSION_OPERATION_MISMATCH")
+        pause_refusal = _paused_application_operation(store, operation_id)
+        if pause_refusal:
+            return {"operation_id": operation_id,
+                    "status": ("PAUSED" if pause_refusal == "APPLICATION_AUTOMATION_PAUSED"
+                               else "BLOCKED"),
+                    "error": pause_refusal}
         operation = claim(store, operation_id, _return_diagnostic_refusal=True)
         if operation is None:
             return {"status": "ALREADY_CLAIMED_OR_CAPACITY"}
@@ -353,6 +406,8 @@ def execute_operation(operation_id, *, registry_module=None,
             before_job_ids = {}
             history_results = None
         retry_failure = None
+        pause_resume_safe = operation["kind"] in {"APPLY_MOCK", "APPLICATION_FORM_REVIEW"}
+        pause_rescheduled = False
         malformed_campaign_history_suppressed = False
         canonical_error_category = None
         collection_budget = None
@@ -381,6 +436,25 @@ def execute_operation(operation_id, *, registry_module=None,
 
             def check():
                 remaining_seconds()
+                if operation["kind"] in {"APPLY_MOCK", "APPLICATION_FORM_REVIEW"}:
+                    profile_id = params.get("profile_id")
+                    if not isinstance(profile_id, str) or not profile_id:
+                        with store.engine.connect() as connection:
+                            profile_id = connection.execute(
+                                select(m.applications.c.profile_id).where(
+                                    m.applications.c.id == operation["entity_id"],
+                                )
+                            ).scalar_one_or_none()
+                    try:
+                        with store.engine.connect() as connection:
+                            if not _profile_id_resolved(profile_id) and not _application_row_exists(
+                                    connection, operation["entity_id"]):
+                                return
+                            require_application_unpaused(
+                                connection, profile_id, operation["entity_id"],
+                            )
+                    except RehearsalStoreError as failure:
+                        raise ControlledDryRunError(failure.code) from None
 
             def source_transport_poll():
                 remaining = deadline - time.monotonic()
@@ -587,6 +661,17 @@ def execute_operation(operation_id, *, registry_module=None,
                 result = refresh_fixture_source(store, origin, operation, check=check)
             elif operation["kind"] == "COMPANY_DISCOVER":
                 params = operation["params"]
+                try:
+                    from services.company_discovery.verified_route_intents import (
+                        validate_typed_route_dispatch,
+                    )
+                    with store.engine.connect() as authority_connection:
+                        validate_typed_route_dispatch(authority_connection, operation)
+                except ValueError as error:
+                    raise PublicFetchError(str(error)) from None
+                typed_route_dispatch = any(key in params for key in (
+                    "verified_route_intent_id", "verified_route_intent_fingerprint",
+                ))
                 fixture_native = "fixture_native_acquisition" in params
                 if fixture_native and (operation_mode != "FIXTURE" or not params.get("discovery_request_id")):
                     raise FixtureOperationDisabled()
@@ -621,8 +706,13 @@ def execute_operation(operation_id, *, registry_module=None,
                             monitoring_revision=params.get("monitoring_revision"),
                         )
                     if params.get("discovery_request_id"):
-                        discovery_kwargs["enrollment_guard"] = lambda connection: authorize_discovery_request(
-                            store, operation, connection=connection)
+                        def enrollment_guard(connection):
+                            return authorize_discovery_request(
+                                store, operation, connection=connection,
+                            )
+                        if typed_route_dispatch:
+                            enrollment_guard.typed_route_intent = True
+                        discovery_kwargs["enrollment_guard"] = enrollment_guard
                     result = discover_company_source(store, params["candidate"], client, **discovery_kwargs)
                 finally:
                     client.close()
@@ -694,6 +784,9 @@ def execute_operation(operation_id, *, registry_module=None,
                 validate_resume_binding(store, operation)
                 fixture_session_options = ({"fixture_browser_session": fixture_browser_session}
                                            if fixture_browser_session is not None else {})
+                # Once the adapter starts, a pause can race physical actions.
+                # Keep the existing manual-review outcome for that uncertain case.
+                pause_resume_safe = False
                 application = apply_mock(store, operation["entity_id"], origin, Path(os.environ["MJOBS_OUTPUT_DIR"]),
                            submit=operation["params"].get("submit", False), check=check,
                            debug_capture=os.environ.get("MJOBS_BROWSER_DEBUG_CAPTURE", "0") == "1",
@@ -726,7 +819,19 @@ def execute_operation(operation_id, *, registry_module=None,
         except AttemptConflict as failure:
             state, error = "BLOCKED", failure.code
         except ControlledDryRunError as failure:
-            state, error = "BLOCKED", failure.code
+            error = failure.code
+            if error == "APPLICATION_AUTOMATION_PAUSED" and pause_resume_safe:
+                state, pause_rescheduled = "QUEUED", True
+            else:
+                state = "BLOCKED"
+        except RehearsalStoreError as failure:
+            error = failure.code
+            if (error == "APPLICATION_AUTOMATION_PAUSED"
+                    and operation["kind"] == "APPLICATION_FORM_REVIEW"
+                    and pause_resume_safe):
+                state, pause_rescheduled = "QUEUED", True
+            else:
+                state = "BLOCKED"
         except OperationTimedOut:
             state, error = "FAILED", "OPERATION_TIMEOUT"
             if collection_budget is not None:
@@ -812,6 +917,7 @@ def execute_operation(operation_id, *, registry_module=None,
                 return {"operation_id": operation_id, "status": "OWNERSHIP_EXPIRED"}
             if current["cancel_requested"] and operation["kind"] != "APPLY_MOCK":
                 state, error, retry_failure = "CANCELLED", "CANCEL_REQUESTED", None
+                pause_rescheduled = False
                 if collection_budget is not None:
                     collection_stop_reason = error
             # A receipt transaction already committed its complete result.
@@ -820,6 +926,7 @@ def execute_operation(operation_id, *, registry_module=None,
             result_saved = company_refresh_saved(connection, current) or dry_run_saved(connection, current)
             if result_saved:
                 state, error, retry_failure = "COMPLETED", None, None
+                pause_rescheduled = False
             resume_result = None
             if operation["kind"] == "APPLY_MOCK" and state == "COMPLETED":
                 try:
@@ -870,10 +977,12 @@ def execute_operation(operation_id, *, registry_module=None,
                 canonical_error_category or operation_error_category(error))
             values = {"state": state, "error": error, "lease_expires_at": None,
                       "updated_at": finished_at,
-                      "current_step": "COMPLETED" if state == "COMPLETED" else "FINALIZING",
-                      "completed_at": None if retry else finished_at,
+                      "current_step": ("COMPLETED" if state == "COMPLETED" else
+                                       "PAUSED" if pause_rescheduled else "FINALIZING"),
+                      "completed_at": None if retry is not None or pause_rescheduled else finished_at,
                       "next_attempt_at": None,
                       "recovery_metadata": ({"action": "NONE"} if state == "COMPLETED" else
+                                            {"action": "RESUME"} if pause_rescheduled else
                                             {"action": "MANUAL_REVIEW"} if state in {"DEAD_LETTERED", "BLOCKED"} else {})}
             if resume_result is not None:
                 values["params"] = {**current["params"], "resume_result": resume_result}
@@ -994,7 +1103,8 @@ def execute_operation(operation_id, *, registry_module=None,
         log_operation_finished(logged_operation, state, error, time.monotonic() - started_at)
         # Preserve the legacy diagnostic field for existing queue consumers;
         # new callers use the explicit structured failure, as the public API does.
-        return {"operation_id": operation_id, "status": state, "error_category": error,
+        return {"operation_id": operation_id,
+                "status": "PAUSED" if pause_rescheduled else state, "error_category": error,
                 "failure": ({"code": error, "category": canonical_error_category}
                             if error is not None else None)}
     finally:

@@ -8,7 +8,8 @@ const core = require('../core.js');
 
 const script = fs.readFileSync(path.join(__dirname, '..', 'sidepanel.js'), 'utf8');
 
-function createHarness({ fetchResponse, description = '<p>Build durable services</p><script>hidden token</script>', pageInputs = [], queryTabs, beforeInjection } = {}) {
+function createHarness({ fetchResponse, description = '<p>Build durable services</p><script>hidden token</script>', pageInputs = [], queryTabs, beforeInjection, localStore, taxonomy, now, beforeLocalSet,
+  indexedDB, incognitoContext = false, stickyLocalKeys = [] } = {}) {
   const elements = new Map();
   for (const id of [
     'backend-origin', 'connect-button', 'profile-select', 'capture-fields', 'match-button',
@@ -21,6 +22,7 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
     'use-name', 'use-given-name', 'use-additional-name', 'use-family-name', 'use-email', 'use-tel',
     'use-address-line1', 'use-address-line2', 'use-address-level2', 'use-address-level1',
     'use-postal-code', 'use-country-name',
+    'offline-opt-in', 'offline-save-button', 'offline-load-button', 'offline-clear-button', 'offline-status',
   ]) {
     elements.set(id, {
       id,
@@ -48,8 +50,10 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
   const pageContext = {
     document: {
       title: 'Example job',
+      // A real NodeList from querySelectorAll is static: inputs revealed
+      // during a pass are only visible to a later scan.
       querySelectorAll: selector => selector === 'input[autocomplete]'
-        ? pageInputs
+        ? [...pageInputs]
         : [{ textContent: pageJson }],
       querySelector: () => null,
       getElementById: () => null,
@@ -58,11 +62,15 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
     Event: class { constructor(type, options) { this.type = type; this.bubbles = options.bubbles; } },
   };
   const context = {
-    window: { MJobsCompanionCore: core },
+    window: { MJobsCompanionCore: core, MJobsSemanticTaxonomy: taxonomy },
+    Date: now === undefined ? Date : { now: typeof now === 'function' ? now : () => now },
+    setTimeout: (callback) => setImmediate(callback),
     document: { getElementById: id => elements.get(id) },
     chrome: {
       permissions: { request: async value => { calls.permission.push(value); return true; } },
-      tabs: { query: queryTabs || (async () => [{ id: 7, url: 'https://jobs.example.test/role?job=42' }]) },
+      // Regular, non-private window unless a test says otherwise.
+      extension: { inIncognitoContext: incognitoContext },
+      tabs: { query: queryTabs || (async () => [{ id: 7, url: 'https://jobs.example.test/role?job=42', incognito: false }]) },
       scripting: { executeScript: async value => {
         calls.injection.push(value);
         if (beforeInjection) await beforeInjection(value, pageContext, calls.injection.length);
@@ -70,7 +78,20 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
         return [{ frameId: 0, documentId: 'fixture-document-1', result: vm.runInNewContext(`(${value.func.toString()})(...${args})`, pageContext) }];
       } },
       storage: {
-        local: { get: async () => ({}), set: async () => {} },
+        local: localStore ? {
+          // Like chrome.storage.local.get: null returns every stored item, and a
+          // key or array of keys returns only those present.
+          get: async key => (key === null ? { ...localStore }
+            : Object.fromEntries([].concat(key).filter(name => Object.hasOwn(localStore, name))
+              .map(name => [name, localStore[name]]))),
+          set: async values => {
+            // Lets a test interleave another panel before this write lands.
+            if (beforeLocalSet) await beforeLocalSet(values);
+            Object.assign(localStore, values);
+          },
+          // stickyLocalKeys simulates a removal that has not taken effect yet.
+          remove: async keys => { for (const key of [].concat(keys)) if (!stickyLocalKeys.includes(key)) delete localStore[key]; },
+        } : { get: async () => ({}), set: async () => {}, remove: async () => {} },
         session: {
           get: async key => ({ [key]: sessionData[key] }),
           set: async values => Object.assign(sessionData, values),
@@ -84,6 +105,7 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
       return { ok: true, status: 200, json: async () => ({ profiles: [] }) };
     },
     crypto: webcrypto,
+    indexedDB,
     URL,
     URLSearchParams,
     AbortSignal,
@@ -388,6 +410,7 @@ test('switching tabs while the document probe is pending cancels the contact wri
   await connectAndSelect(harness);
   await harness.context.loadContactProfile();
   harness.elements.get('use-email').checked = true;
+  queries = 0; // count only the fill's own tab lookups
   await harness.context.fillSelectedContactFields();
   assert.equal(harness.calls.injection.length, 1);
   assert.equal(harness.calls.injection[0].args, undefined);
@@ -489,4 +512,655 @@ test('a profile change while preparing a capture save cannot change its POST des
   await pending;
   assert.equal(harness.calls.fetch.some(([url]) => String(url).endsWith('/jobs/manual')), false);
   assert.equal(harness.elements.get('save-button').disabled, true);
+});
+
+// MJ-REF-019 / #389: opt-in bounded offline name fill and post-fill rescanning.
+const sharedTaxonomy = JSON.parse(fs.readFileSync(
+  path.join(__dirname, '..', '..', '..', 'contracts', 'semantic_field_taxonomy.v1.json'), 'utf8'));
+const OFFLINE_NOW = 1_800_000_000_000;
+
+function pageInput({ autocomplete, type = 'text', label = 'Field', value = '' }) {
+  return {
+    tagName: 'INPUT', type, value, id: '', disabled: false, readOnly: false,
+    labels: label ? [{ textContent: label }] : [],
+    getAttribute(attribute) { return attribute === 'autocomplete' ? autocomplete : null; },
+    getClientRects() { return [{}]; },
+    events: [],
+    dispatchEvent(event) { this.events.push(event.type); },
+  };
+}
+
+function nameProfileResponse() {
+  return contactResponse({
+    id: 'profile-1', name: 'Example Applicant', email: 'applicant@example.test',
+    contact: { first_name: 'Example', last_name: 'Applicant', phones: ['555-0100'], city: 'Example City' },
+  });
+}
+
+// Synthetic IndexedDB for the extension-origin consent store. One database is
+// shared by every panel built with it. Transactions run one at a time in
+// creation order, and writes apply only when a transaction commits. The
+// test-only hooks pause a transaction before commit or make its commit fail;
+// production code has no such switches.
+function createFakeIndexedDB({ beforeCommit, failCommit } = {}) {
+  const data = new Map();
+  const log = [];
+  const counters = { created: 0 };
+  const DELETE = Symbol('delete');
+  const clone = value => (value === undefined ? undefined : structuredClone(value));
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  let tail = Promise.resolve();
+  const db = {
+    objectStoreNames: { contains: () => true },
+    createObjectStore() {},
+    close() {},
+    transaction(_name, mode, options) {
+      counters.created += 1;
+      const tx = { mode, durability: (options && options.durability) || 'default', error: null, oncomplete: null, onabort: null };
+      const queue = [];
+      const writes = new Map();
+      let aborted = false;
+      let finished = false;
+      const view = key => (writes.has(key) ? (writes.get(key) === DELETE ? undefined : writes.get(key)) : data.get(key));
+      const enqueue = run => {
+        if (finished) throw new Error('TransactionInactiveError');
+        const request = { result: undefined, onsuccess: null };
+        queue.push(() => { run(request); if (request.onsuccess) request.onsuccess(); });
+        return request;
+      };
+      const writable = () => { if (mode !== 'readwrite') throw new Error('ReadOnlyError'); };
+      tx.abort = () => { if (finished) throw new Error('InvalidStateError'); aborted = true; };
+      tx.objectStore = () => ({
+        get: key => enqueue(request => { request.result = clone(view(key)); }),
+        put: (value, key) => { writable(); return enqueue(() => writes.set(key, clone(value))); },
+        delete: key => { writable(); return enqueue(() => writes.set(key, DELETE)); },
+      });
+      tail = tail.then(async () => {
+        await tick();
+        while (queue.length && !aborted) { queue.shift()(); await tick(); }
+        if (!aborted && beforeCommit) await beforeCommit(tx, writes);
+        const failed = !aborted && !!failCommit && failCommit(tx, writes);
+        finished = true;
+        const entry = { mode, durability: tx.durability, keys: [...writes.keys()] };
+        if (aborted || failed) {
+          tx.error = new Error('AbortError');
+          log.push({ ...entry, committed: false });
+          if (tx.onabort) tx.onabort();
+          return;
+        }
+        for (const [key, value] of writes) { if (value === DELETE) data.delete(key); else data.set(key, value); }
+        log.push({ ...entry, committed: true });
+        if (tx.oncomplete) tx.oncomplete();
+      });
+      return tx;
+    },
+  };
+  return {
+    data, log, counters,
+    open() {
+      const request = { result: undefined };
+      setImmediate(() => {
+        request.result = db;
+        if (request.onupgradeneeded) request.onupgradeneeded();
+        if (request.onsuccess) request.onsuccess();
+      });
+      return request;
+    },
+  };
+}
+
+async function settle(rounds = 40) {
+  for (let round = 0; round < rounds; round += 1) await new Promise(resolve => setImmediate(resolve));
+}
+
+const DAY_MS = sharedTaxonomy.offline_policy.max_age_seconds * 1000;
+const REGULAR_TAB = { id: 7, url: 'https://jobs.example.test/role?job=42', incognito: false };
+
+function twoProfileResponse() {
+  const profiles = {
+    'profile-1': { id: 'profile-1', name: 'Example Applicant', contact: { first_name: 'Example', last_name: 'Applicant' } },
+    'profile-2': { id: 'profile-2', name: 'Other Person', contact: { first_name: 'Other', last_name: 'Person' } },
+  };
+  return async url => ({ ok: true, status: 200, json: async () => {
+    const text = String(url);
+    if (text.endsWith('/profiles')) return { profiles: Object.values(profiles) };
+    if (text.endsWith('/document-library')) return { uploaded: [], generated: [] };
+    return profiles[text.split('/').pop()];
+  } });
+}
+
+async function selectProfile(harness, profileId) {
+  harness.elements.get('profile-select').value = profileId;
+  harness.elements.get('profile-select').listeners.change();
+  await settle();
+}
+
+function checkOfflineFields(harness) {
+  for (const id of ['use-given-name', 'use-family-name']) harness.elements.get(id).checked = true;
+}
+
+const offlineStatusOf = harness => harness.elements.get('offline-status').textContent;
+const valueWrites = harness => harness.calls.injection.filter(call => call.args);
+
+// A connected panel with profile-1's contact values loaded and names selected.
+async function connectedPanel(fake, localStore, options = {}) {
+  const harness = createHarness({ fetchResponse: twoProfileResponse(), localStore, taxonomy: sharedTaxonomy,
+    now: OFFLINE_NOW, indexedDB: fake, ...options });
+  await settle();
+  await harness.context.connect();
+  await selectProfile(harness, 'profile-1');
+  await harness.context.loadContactProfile();
+  checkOfflineFields(harness);
+  await settle();
+  return harness;
+}
+
+async function optIn(harness) {
+  harness.elements.get('offline-opt-in').checked = true;
+  await harness.context.setOfflineOptIn();
+}
+
+async function optOut(harness) {
+  harness.elements.get('offline-opt-in').checked = false;
+  await harness.context.setOfflineOptIn();
+}
+
+async function optedInAndSaved(fake, localStore, options = {}) {
+  const harness = await connectedPanel(fake, localStore, options);
+  await optIn(harness);
+  await harness.context.saveOfflineFieldCache();
+  assert.match(offlineStatusOf(harness), /^Saved 2 reviewed name fields/);
+  return harness;
+}
+
+// A disconnected panel that uses the remembered profile from shared settings.
+async function readerPanel(fake, localStore, options = {}) {
+  const harness = createHarness({ localStore, taxonomy: sharedTaxonomy, now: OFFLINE_NOW + 60_000, indexedDB: fake,
+    fetchResponse: async () => { throw new Error('disconnected'); }, ...options });
+  await settle();
+  return harness;
+}
+
+test('opted-in reviewed name fields fill a page later from another, disconnected panel; nothing goes to chrome.storage', async () => {
+  const fake = createFakeIndexedDB();
+  const localStore = {};
+  const online = await connectedPanel(fake, localStore, { fetchResponse: nameProfileResponse() });
+  for (const id of ['use-name', 'use-email', 'use-tel', 'use-address-level2']) online.elements.get(id).checked = true;
+  await online.context.saveOfflineFieldCache();
+  assert.equal(fake.data.has('names'), false, 'saving without opt-in stores nothing');
+  assert.match(offlineStatusOf(online), /opt in/i);
+
+  await optIn(online);
+  assert.equal(fake.data.get('consent').opted_in, true);
+  assert.equal(fake.data.has('names'), false, 'a fresh opt-in starts empty');
+  online.elements.get('profile-family-name').value = 'Edited Surname';
+  await online.context.saveOfflineFieldCache();
+  const names = fake.data.get('names');
+  assert.deepEqual(names.cache.entries.map(entry => entry.field_id).sort(), ['first_name', 'full_name']);
+  assert.equal(names.revision, fake.data.get('consent').revision);
+  const stored = JSON.stringify([...fake.data.values()]) + JSON.stringify(localStore);
+  for (const secret of ['applicant@example.test', '555-0100', 'Example City', 'Edited Surname']) {
+    assert.equal(stored.includes(secret), false, secret);
+  }
+  assert.deepEqual(Object.keys(localStore).sort(), ['backendOrigin', 'profileId']);
+
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const email = pageInput({ autocomplete: 'email', type: 'email', label: 'Email address' });
+  const offline = await readerPanel(fake, localStore, { pageInputs: [given, email] });
+  assert.equal(offline.elements.get('offline-opt-in').checked, true);
+  await offline.context.loadOfflineFieldCache();
+  assert.equal(offline.elements.get('profile-given-name').value, 'Example');
+  offline.elements.get('use-given-name').checked = true;
+  offline.elements.get('use-email').checked = true;
+  offline.elements.get('profile-email').value = 'typed@example.test';
+  offline.elements.get('profile-given-name').value = 'Tampered';
+  await offline.context.fillSelectedContactFields();
+  assert.equal(given.value, 'Example');
+  assert.equal(email.value, '');
+  assert.equal(JSON.stringify(offline.calls.injection).includes('typed@example.test'), false);
+  assert.equal(offline.calls.fetch.length, 0);
+});
+
+test('a stale opt-in from a second panel cannot overwrite consent committed elsewhere', async () => {
+  const fake = createFakeIndexedDB();
+  const localStore = {};
+  const second = await connectedPanel(fake, localStore);
+  const first = await connectedPanel(fake, localStore);
+  await optIn(first);
+  const consent = fake.data.get('consent');
+  await optIn(second);
+  assert.match(offlineStatusOf(second), /changed in another panel/i);
+  assert.deepEqual(fake.data.get('consent'), consent);
+});
+
+test('a save whose intent was captured before a durable opt-out stores nothing after it', async () => {
+  const fake = createFakeIndexedDB();
+  const localStore = {};
+  const tab = deferred();
+  let hold = false;
+  const saver = await connectedPanel(fake, localStore, {
+    queryTabs: () => (hold ? (hold = false, tab.promise) : Promise.resolve([REGULAR_TAB])) });
+  await optIn(saver);
+  const revoker = await connectedPanel(fake, localStore);
+  hold = true;
+  const pending = saver.context.saveOfflineFieldCache();
+  await optOut(revoker);
+  assert.equal(fake.data.get('consent').opted_in, false);
+  tab.resolve([REGULAR_TAB]);
+  await pending;
+  assert.equal(fake.data.has('names'), false);
+  assert.equal(fake.data.get('consent').opted_in, false);
+  assert.match(offlineStatusOf(saver), /Nothing was stored/);
+});
+
+test('a save queued before an opt-out commits first and is deleted by the strict revocation', async () => {
+  const fake = createFakeIndexedDB();
+  const localStore = {};
+  const saver = await connectedPanel(fake, localStore);
+  await optIn(saver);
+  const revoker = await connectedPanel(fake, localStore);
+  const before = fake.counters.created;
+  const pending = saver.context.saveOfflineFieldCache();
+  await waitUntil(() => fake.counters.created > before);
+  await optOut(revoker);
+  await pending;
+  assert.equal(fake.data.has('names'), false);
+  assert.equal(fake.data.get('consent').opted_in, false);
+  const revocation = fake.log.find(entry => entry.committed && entry.durability === 'strict' && entry.keys.includes('consent'));
+  assert.ok(revocation, 'the opt-out requested strict durability');
+  assert.deepEqual(revocation.keys.sort(), ['consent', 'names']);
+  assert.match(offlineStatusOf(revoker), /off\. Offline names were deleted/);
+});
+
+test('a stale opt-out retry cannot revoke a newer explicit opt-in, and its own panel stays off', async () => {
+  const fake = createFakeIndexedDB();
+  const localStore = {};
+  const stale = await connectedPanel(fake, localStore);
+  const active = await connectedPanel(fake, localStore);
+  await optIn(active);
+  await stale.context.loadOfflineFieldCache(); // refreshes the stale panel's view to the first generation
+  await optOut(active);
+  await optIn(active);
+  await active.context.saveOfflineFieldCache();
+  const newer = fake.data.get('consent');
+  await optOut(stale);
+  assert.match(offlineStatusOf(stale), /newer offline opt-in was made in another panel/i);
+  assert.deepEqual(fake.data.get('consent'), newer);
+  assert.equal(fake.data.get('names').generation, newer.generation);
+  await stale.context.loadOfflineFieldCache();
+  assert.match(offlineStatusOf(stale), /off in this panel/i);
+  assert.equal(stale.elements.get('autofill-fields').hidden, true);
+});
+
+test('expired names are removed when nothing newer was saved', async () => {
+  const fake = createFakeIndexedDB();
+  const localStore = {};
+  let clock = OFFLINE_NOW;
+  await optedInAndSaved(fake, localStore, { now: () => clock });
+  const revision = fake.data.get('consent').revision;
+  clock = OFFLINE_NOW + DAY_MS + 1;
+  const reader = await readerPanel(fake, localStore, { now: () => clock });
+  await reader.context.loadOfflineFieldCache();
+  assert.match(offlineStatusOf(reader), /expired\. Nothing was filled\. They were removed/);
+  assert.equal(fake.data.has('names'), false);
+  assert.equal(fake.data.get('consent').revision, revision + 1);
+  assert.equal(fake.data.get('consent').opted_in, true);
+});
+
+test('expiry cleanup never removes a fresh save committed meanwhile by another panel', async () => {
+  let clock = OFFLINE_NOW;
+  let armed = false;
+  let saver;
+  let fresh;
+  const fake = createFakeIndexedDB({
+    beforeCommit: async tx => {
+      if (!armed || tx.mode !== 'readonly') return;
+      armed = false;
+      const before = fake.counters.created;
+      fresh = saver.context.saveOfflineFieldCache();
+      await waitUntil(() => fake.counters.created > before);
+    },
+  });
+  const localStore = {};
+  saver = await optedInAndSaved(fake, localStore, { now: () => clock });
+  const oldWrite = fake.data.get('names').write_id;
+  clock = OFFLINE_NOW + DAY_MS + 1;
+  const reader = await readerPanel(fake, localStore, { now: () => clock });
+  armed = true;
+  await reader.context.loadOfflineFieldCache();
+  await fresh;
+  assert.match(offlineStatusOf(reader), /expired.*Newer offline values were saved meanwhile and were kept/);
+  const kept = fake.data.get('names');
+  assert.notEqual(kept.write_id, oldWrite);
+  assert.equal(kept.revision, fake.data.get('consent').revision);
+  await reader.context.loadOfflineFieldCache();
+  assert.equal(reader.elements.get('autofill-fields').hidden, false);
+  assert.equal(reader.elements.get('profile-given-name').value, 'Example');
+});
+
+test('Remove keeps the opt-in and never removes a newer save from another panel', async () => {
+  const fake = createFakeIndexedDB();
+  const localStore = {};
+  const saver = await optedInAndSaved(fake, localStore);
+  const remover = await readerPanel(fake, localStore);
+  await remover.context.loadOfflineFieldCache();
+  assert.equal(remover.elements.get('autofill-fields').hidden, false);
+  await saver.context.saveOfflineFieldCache();
+  const newer = fake.data.get('names');
+  await remover.context.clearOfflineFieldCache();
+  assert.equal(remover.elements.get('autofill-fields').hidden, true);
+  assert.match(offlineStatusOf(remover), /changed in another panel.*Nothing was removed/);
+  assert.deepEqual(fake.data.get('names'), newer);
+
+  await remover.context.loadOfflineFieldCache();
+  const revision = fake.data.get('consent').revision;
+  await remover.context.clearOfflineFieldCache();
+  assert.match(offlineStatusOf(remover), /removed from this device\. Your offline opt-in is unchanged/);
+  assert.equal(fake.data.has('names'), false);
+  assert.equal(fake.data.get('consent').opted_in, true);
+  assert.equal(fake.data.get('consent').revision, revision + 1);
+});
+
+test('a save captured before a committed Remove stores nothing', async () => {
+  const fake = createFakeIndexedDB();
+  const localStore = {};
+  const saver = await optedInAndSaved(fake, localStore);
+  const remover = await readerPanel(fake, localStore);
+  await remover.context.clearOfflineFieldCache();
+  assert.equal(fake.data.has('names'), false);
+  await saver.context.saveOfflineFieldCache();
+  assert.match(offlineStatusOf(saver), /Nothing was stored/);
+  assert.equal(fake.data.has('names'), false);
+});
+
+test('a delayed opt-in completion cannot clear a newer local opt-out', async () => {
+  const gate = deferred();
+  let hold = false;
+  const fake = createFakeIndexedDB({
+    beforeCommit: async (tx, writes) => {
+      const consent = writes.get('consent');
+      if (hold && tx.mode === 'readwrite' && consent && consent.opted_in === true) { hold = false; await gate.promise; }
+    },
+  });
+  const harness = await connectedPanel(fake, {});
+  hold = true;
+  harness.elements.get('offline-opt-in').checked = true;
+  const enabling = harness.context.setOfflineOptIn();
+  await waitUntil(() => !hold);
+  harness.elements.get('offline-opt-in').checked = false;
+  const disabling = harness.context.setOfflineOptIn();
+  gate.resolve();
+  await Promise.all([enabling, disabling]);
+  await settle();
+  assert.equal(fake.data.get('consent').opted_in, false, 'the opt-out revoked the panel’s own pending generation');
+  assert.equal(harness.elements.get('offline-opt-in').checked, false);
+  await harness.context.loadOfflineFieldCache();
+  assert.match(offlineStatusOf(harness), /off in this panel/i);
+});
+
+test('after an unconfirmed opt-out the panel stays fenced, and re-enabling starts a new empty generation', async () => {
+  let failOptOut = false;
+  const fake = createFakeIndexedDB({
+    failCommit: (tx, writes) => failOptOut && tx.durability === 'strict'
+      && !!writes.get('consent') && writes.get('consent').opted_in === false,
+  });
+  const localStore = {};
+  const harness = await optedInAndSaved(fake, localStore);
+  const oldGeneration = fake.data.get('consent').generation;
+  await harness.context.loadOfflineFieldCache();
+  failOptOut = true;
+  await optOut(harness);
+  failOptOut = false;
+  assert.match(offlineStatusOf(harness), /off in this panel, but a durable opt-out and deletion .* could not be confirmed/);
+  assert.equal(harness.elements.get('autofill-fields').hidden, true);
+  assert.equal(fake.data.get('consent').opted_in, true, 'the durable store did not change');
+  await harness.context.loadOfflineFieldCache();
+  assert.match(offlineStatusOf(harness), /off in this panel/i);
+  assert.equal(harness.elements.get('profile-given-name').value, '');
+
+  await optIn(harness);
+  assert.notEqual(fake.data.get('consent').generation, oldGeneration, 'ALREADY_ON was not accepted');
+  assert.equal(fake.data.has('names'), false, 'old names are never reused');
+  await harness.context.loadOfflineFieldCache();
+  assert.match(offlineStatusOf(harness), /No offline values are saved/);
+});
+
+test('a failed save commit stores nothing, and a reloaded panel sees only committed state', async () => {
+  let failSave = false;
+  const fake = createFakeIndexedDB({ failCommit: (tx, writes) => failSave && writes.has('names') });
+  const localStore = {};
+  const harness = await connectedPanel(fake, localStore);
+  await optIn(harness);
+  failSave = true;
+  await harness.context.saveOfflineFieldCache();
+  assert.match(offlineStatusOf(harness), /could not be stored\. Nothing was saved/);
+  assert.equal(fake.data.has('names'), false);
+  const reloaded = await readerPanel(fake, localStore);
+  await reloaded.context.loadOfflineFieldCache();
+  assert.match(offlineStatusOf(reloaded), /No offline values are saved/);
+});
+
+test('legacy chrome.storage offline keys are never imported, are removed and read back, and settings stay', async () => {
+  const legacy = {
+    offlineOptIn: true, offlineFieldCache: { contract: 'x' }, offlineNameFillOptIn: { profile_id: 'profile-1' },
+    'offlineNameFillCache:aaaaaaaa-1111-4111-8111-000000000001': { cache: {} },
+  };
+  const localStore = { backendOrigin: 'http://127.0.0.1:8000', profileId: 'profile-1', unrelated: 'keep', ...legacy };
+  const fake = createFakeIndexedDB();
+  const harness = await readerPanel(fake, localStore);
+  assert.deepEqual(Object.keys(localStore).sort(), ['backendOrigin', 'profileId', 'unrelated']);
+  assert.equal(harness.elements.get('offline-opt-in').checked, false);
+  await harness.context.loadOfflineFieldCache();
+  assert.match(offlineStatusOf(harness), /not turned on/i);
+
+  const stickyStore = { profileId: 'profile-1', ...legacy };
+  const pending = await readerPanel(createFakeIndexedDB(), stickyStore, { stickyLocalKeys: ['offlineFieldCache'] });
+  assert.match(pending.elements.get('status').textContent, /pending deletion/);
+  assert.deepEqual(Object.keys(stickyStore).sort(), ['offlineFieldCache', 'profileId']);
+  await pending.context.loadOfflineFieldCache();
+  assert.match(offlineStatusOf(pending), /not turned on/i, 'the pending legacy value is never used');
+});
+
+for (const [label, options] of [
+  ['an active private tab', { queryTabs: async () => [{ ...REGULAR_TAB, incognito: true }] }],
+  ['a split-mode private panel', { incognitoContext: true }],
+  ['an active tab whose private state is unknown', { queryTabs: async () => [{ id: 7, url: REGULAR_TAB.url }] }],
+]) {
+  test(`offline use is refused for ${label} without reading the offline store`, async () => {
+    const fake = createFakeIndexedDB();
+    const email = blankEmail();
+    const harness = await connectedPanel(fake, {}, { fetchResponse: contactResponse(), pageInputs: [email], ...options });
+    await optIn(harness);
+    assert.match(offlineStatusOf(harness), /not available in a private browser window/);
+    assert.equal(harness.elements.get('offline-opt-in').checked, false);
+    await harness.context.loadOfflineFieldCache();
+    assert.match(offlineStatusOf(harness), /not available in a private browser window/);
+    assert.equal(fake.counters.created, 0, 'no offline transaction was opened');
+    // The ordinary online contact path is unchanged.
+    await harness.context.loadContactProfile();
+    harness.elements.get('use-email').checked = true;
+    await harness.context.fillSelectedContactFields();
+    assert.equal(email.value, 'applicant@example.test');
+  });
+}
+
+test('offline values loaded in a regular tab are never written into a private tab', async () => {
+  const fake = createFakeIndexedDB();
+  let privateTab = false;
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const harness = await optedInAndSaved(fake, {}, { pageInputs: [given],
+    queryTabs: async () => [{ ...REGULAR_TAB, incognito: privateTab }] });
+  await harness.context.loadOfflineFieldCache();
+  checkOfflineFields(harness);
+  privateTab = true;
+  const before = harness.calls.injection.length;
+  await harness.context.fillSelectedContactFields();
+  assert.equal(harness.calls.injection.length, before, 'no page access at all');
+  assert.equal(given.value, '');
+  assert.match(offlineStatusOf(harness), /private browser window/);
+});
+
+test('a profile switch ends active offline fill; switching back still fills the bound profile', async () => {
+  const fake = createFakeIndexedDB();
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const harness = await optedInAndSaved(fake, {}, { pageInputs: [given] });
+  await harness.context.loadOfflineFieldCache();
+  checkOfflineFields(harness);
+  await selectProfile(harness, 'profile-2');
+  assert.equal(harness.elements.get('autofill-fields').hidden, true);
+  assert.equal(harness.elements.get('offline-opt-in').checked, false, 'the opt-in belongs to profile-1 only');
+  await harness.context.fillSelectedContactFields();
+  assert.equal(valueWrites(harness).length, 0);
+  await harness.context.loadOfflineFieldCache();
+  assert.match(offlineStatusOf(harness), /not turned on/i);
+  assert.equal(fake.data.get('names').profile_id, 'profile-1', 'another profile cannot consume or clear it');
+
+  await selectProfile(harness, 'profile-1');
+  assert.equal(harness.elements.get('offline-opt-in').checked, true);
+  await harness.context.loadOfflineFieldCache();
+  checkOfflineFields(harness);
+  await harness.context.fillSelectedContactFields();
+  assert.equal(given.value, 'Example');
+  const filledValues = Object.fromEntries(Object.entries(valueWrites(harness)[0].args[0]));
+  assert.deepEqual(Object.keys(filledValues).sort(), ['family-name', 'given-name']);
+  assert.deepEqual(filledValues, { 'given-name': 'Example', 'family-name': 'Applicant' });
+});
+
+test('a profile switch while offline tab lookup is pending cancels the offline write', async () => {
+  const fake = createFakeIndexedDB();
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const tab = deferred();
+  let hold = false;
+  const harness = await optedInAndSaved(fake, {}, { pageInputs: [given],
+    queryTabs: () => (hold ? (hold = false, tab.promise) : Promise.resolve([REGULAR_TAB])) });
+  await harness.context.loadOfflineFieldCache();
+  checkOfflineFields(harness);
+  hold = true;
+  const pending = harness.context.fillSelectedContactFields();
+  await selectProfile(harness, 'profile-2');
+  tab.resolve([REGULAR_TAB]);
+  await pending;
+  assert.equal(harness.calls.injection.length, 0);
+  assert.equal(given.value, '');
+});
+
+test('opting out in this panel ends loaded values and a pending fill before any await', async () => {
+  const fake = createFakeIndexedDB();
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const tab = deferred();
+  let hold = false;
+  const harness = await optedInAndSaved(fake, {}, { pageInputs: [given],
+    queryTabs: () => (hold ? (hold = false, tab.promise) : Promise.resolve([REGULAR_TAB])) });
+  await harness.context.loadOfflineFieldCache();
+  checkOfflineFields(harness);
+  hold = true;
+  const filling = harness.context.fillSelectedContactFields();
+  harness.elements.get('offline-opt-in').checked = false;
+  const disabling = harness.context.setOfflineOptIn();
+  assert.equal(harness.elements.get('autofill-fields').hidden, true, 'fenced synchronously');
+  tab.resolve([REGULAR_TAB]);
+  await Promise.all([filling, disabling]);
+  assert.equal(harness.calls.injection.length, 0);
+  assert.equal(given.value, '');
+  assert.equal(fake.data.get('consent').opted_in, false);
+  assert.equal(fake.data.has('names'), false);
+});
+
+test('an opt-out in another panel after loading stops the offline write before page access with values', async () => {
+  const fake = createFakeIndexedDB();
+  const localStore = {};
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const owner = await optedInAndSaved(fake, localStore);
+  const filler = await readerPanel(fake, localStore, { pageInputs: [given] });
+  await filler.context.loadOfflineFieldCache();
+  checkOfflineFields(filler);
+  await optOut(owner);
+  await filler.context.fillSelectedContactFields();
+  assert.equal(valueWrites(filler).length, 0);
+  assert.equal(given.value, '');
+  assert.match(offlineStatusOf(filler), /no longer available/i);
+  assert.equal(filler.elements.get('autofill-fields').hidden, true);
+});
+
+test('offline values that expire after loading fill nothing', async () => {
+  const fake = createFakeIndexedDB();
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  let clock = OFFLINE_NOW;
+  const harness = await optedInAndSaved(fake, {}, { pageInputs: [given], now: () => clock });
+  await harness.context.loadOfflineFieldCache();
+  checkOfflineFields(harness);
+  clock = OFFLINE_NOW + DAY_MS + 1;
+  await harness.context.fillSelectedContactFields();
+  assert.equal(valueWrites(harness).length, 0);
+  assert.equal(given.value, '');
+});
+
+test('a durable opt-out committed during a post-fill rescan stops before revealed fields receive offline values', async () => {
+  const fake = createFakeIndexedDB();
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const family = pageInput({ autocomplete: 'family-name', label: 'Last name' });
+  const inputs = [given];
+  given.dispatchEvent = function dispatch(event) {
+    this.events.push(event.type);
+    if (event.type === 'change' && !inputs.includes(family)) {
+      inputs.push(family);
+      // Stands in for another panel's committed opt-out.
+      fake.data.delete('consent');
+      fake.data.delete('names');
+    }
+  };
+  const harness = await optedInAndSaved(fake, {}, { pageInputs: inputs });
+  await harness.context.loadOfflineFieldCache();
+  checkOfflineFields(harness);
+  await harness.context.fillSelectedContactFields();
+  assert.equal(given.value, 'Example');
+  assert.equal(family.value, '');
+  assert.equal(valueWrites(harness).length, 1);
+  assert.match(offlineStatusOf(harness), /Rescanning stopped/);
+});
+
+test('fields revealed after a fill are rescanned within the same document and safety rules', async () => {
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const family = pageInput({ autocomplete: 'family-name', label: 'Last name' });
+  const conditionalSensitive = pageInput({ autocomplete: 'name', label: 'Name as shown on citizenship document' });
+  const inputs = [given];
+  given.dispatchEvent = function dispatch(event) {
+    this.events.push(event.type);
+    if (event.type === 'change' && !inputs.includes(family)) inputs.push(family, conditionalSensitive);
+  };
+  const harness = createHarness({ fetchResponse: nameProfileResponse(), pageInputs: inputs });
+  await connectAndSelect(harness);
+  await harness.context.loadContactProfile();
+  for (const id of ['use-name', 'use-given-name', 'use-family-name']) harness.elements.get(id).checked = true;
+  await harness.context.fillSelectedContactFields();
+  assert.equal(given.value, 'Example');
+  assert.equal(family.value, 'Applicant');
+  assert.equal(conditionalSensitive.value, '');
+  const writes = harness.calls.injection.filter(call => call.args);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(Array.from(writes[1].target.documentIds), ['fixture-document-1']);
+  assert.deepEqual(Object.keys(writes[1].args[0]).sort(), ['family-name', 'name']);
+  assert.match(harness.elements.get('autofill-status').textContent, /Filled 2/);
+  assert.match(harness.elements.get('autofill-status').textContent, /rescan/i);
+});
+
+test('rescanning stops when the active tab changes after the first fill', async () => {
+  const given = pageInput({ autocomplete: 'given-name', label: 'First name' });
+  const family = pageInput({ autocomplete: 'family-name', label: 'Last name' });
+  const inputs = [given];
+  given.dispatchEvent = function dispatch(event) {
+    this.events.push(event.type);
+    if (event.type === 'change' && !inputs.includes(family)) inputs.push(family);
+  };
+  let queries = 0;
+  const harness = createHarness({ fetchResponse: nameProfileResponse(), pageInputs: inputs,
+    queryTabs: async () => [{ id: ++queries <= 2 ? 7 : 8, url: 'https://jobs.example.test/role?job=42' }] });
+  await connectAndSelect(harness);
+  await harness.context.loadContactProfile();
+  for (const id of ['use-given-name', 'use-family-name']) harness.elements.get(id).checked = true;
+  queries = 0; // count only the fill's own tab lookups
+  await harness.context.fillSelectedContactFields();
+  assert.equal(given.value, 'Example');
+  assert.equal(family.value, '');
+  assert.equal(harness.calls.injection.filter(call => call.args).length, 1);
 });
