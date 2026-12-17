@@ -1,6 +1,7 @@
 """YubHub adapter contract tests; all HTTP requests use synthetic fixtures."""
 from copy import deepcopy
 import json
+import socket
 
 import httpx
 import pytest
@@ -12,6 +13,23 @@ from services.discovery.sources.yubhub import (
     MAX_RESPONSE_BYTES, YubHub, company_identity,
     listing_url,
 )
+
+
+@pytest.fixture
+def deny_real_network(monkeypatch):
+    """All adapter tests are synthetic; fail closed on socket use or DNS resolution."""
+    attempts = []
+
+    def denied(*_args, **_kwargs):
+        attempts.append(True)
+        raise AssertionError("real network and DNS are forbidden in YubHub unit tests")
+
+    monkeypatch.setattr(socket.socket, "connect", denied)
+    monkeypatch.setattr(socket.socket, "connect_ex", denied)
+    monkeypatch.setattr(socket, "create_connection", denied)
+    monkeypatch.setattr(socket, "getaddrinfo", denied)
+    yield
+    assert attempts == [], "YubHub unit test attempted real network or DNS"
 
 
 def row(**overrides):
@@ -400,6 +418,49 @@ def test_timeout_and_cancellation_are_reported_without_retry():
         YubHub(transport=httpx.MockTransport(lambda request: httpx.Response(200, json={
             "data": {"jobs": [row()]},
         })), check=lambda: (_ for _ in ()).throw(RuntimeError("cancelled"))).search()
+
+
+def test_cancelled_transport_releases_request_slot_and_does_not_retry(deny_real_network):
+    requests = []
+    cancelled = [False]
+
+    def check():
+        if cancelled[0]:
+            raise RuntimeError("cancelled")
+
+    def respond(request):
+        requests.append(request)
+        cancelled[0] = True
+        raise httpx.ReadTimeout("private transport diagnostic")
+
+    adapter = YubHub(transport=httpx.MockTransport(respond), check=check)
+    with pytest.raises(RuntimeError, match="cancelled"):
+        adapter.search()
+    assert len(requests) == 1
+    assert adapter.health() == "NOT_CHECKED"
+    adapter.check = lambda: None
+    adapter.transport = httpx.MockTransport(lambda _request: httpx.Response(
+        200, json={"data": {"jobs": []}}))
+    assert adapter.search().items == ()
+
+
+def test_expired_operation_budget_dispatches_no_request_and_releases_slot(deny_real_network):
+    class Check:
+        def __call__(self):
+            pass
+
+        def remaining_seconds(self):
+            return 0
+
+    requests = []
+    adapter = YubHub(transport=httpx.MockTransport(
+        lambda request: requests.append(request) or httpx.Response(200, json={"data": {"jobs": []}})),
+        check=Check())
+    with pytest.raises(SourceError, match="^SOURCE_TIME_LIMIT$"):
+        adapter.search()
+    assert requests == []
+    assert adapter._request_slots.acquire(blocking=False)
+    adapter._request_slots.release()
 
 
 def test_raw_row_is_not_mutated_by_normalization():
