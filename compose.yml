@@ -144,6 +144,10 @@ services:
       redis: {condition: service_healthy}
   scheduler:
     <<: *runtime
+    environment:
+      <<: *environment
+      MJOBS_DISCOVERY_HOURLY_LIMIT: ${MJOBS_DISCOVERY_HOURLY_LIMIT:-}
+      MJOBS_DISCOVERY_DAILY_LIMIT: ${MJOBS_DISCOVERY_DAILY_LIMIT:-}
     command: [python, -m, services.discovery.scheduler]
     restart: unless-stopped
     healthcheck:

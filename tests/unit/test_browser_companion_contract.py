@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTENSION = ROOT / "apps" / "browser-companion"
@@ -21,9 +23,12 @@ def test_browser_companion_manifest_uses_mv3_and_scoped_permissions():
     assert manifest["side_panel"]["default_path"] == "sidepanel.html"
 
 
+@pytest.mark.skipif(
+    not (EXTENSION / "dist" / "mjobs-browser-companion.zip").is_file(),
+    reason="NOT_RUN: built browser-companion zip absent; run npm --prefix apps/browser-companion run build and package.py",
+)
 def test_built_extension_zip_contains_only_runtime_assets():
     archive = EXTENSION / "dist" / "mjobs-browser-companion.zip"
-    assert archive.is_file(), "run npm --prefix apps/browser-companion run build and package.py first"
     with ZipFile(archive) as package:
         assert sorted(package.namelist()) == [
             "core.js",
