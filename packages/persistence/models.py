@@ -1,7 +1,36 @@
 """Relational authority for the initial product spine."""
+import math
+
 from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, MetaData, String, Table, Text, UniqueConstraint, false, true
+from sqlalchemy.types import TypeDecorator
 
 metadata = MetaData()
+
+
+class InvalidMatchScoreError(ValueError):
+    """A match score was NaN, infinite, or not a number; nothing was bound."""
+
+
+class FiniteFloat(TypeDecorator):
+    """Float column that refuses NaN and infinities before they reach the driver.
+
+    The database CHECK constraints on the same columns are the second line for
+    raw SQL. SQLite stores NaN as NULL, so this type is the only ORM/Core guard there.
+    """
+
+    impl = Float
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError) as error:
+            raise InvalidMatchScoreError(f"match score must be a finite number, not {value!r}") from error
+        if not math.isfinite(numeric):
+            raise InvalidMatchScoreError(f"match score must be finite, not {numeric!r}")
+        return numeric
 
 
 def table(name, *columns, constraints=()):
@@ -595,7 +624,7 @@ company_discovery_requests = table(
     Column("profile_id", ForeignKey("career_profiles.id")),
     Column("profile_version", String(64)),
     Column("reasons", JSON, nullable=False),
-    Column("highest_match_score", Float),
+    Column("highest_match_score", FiniteFloat),
     Column("created_at", String(64), nullable=False),
     Column("last_seen_at", String(64), nullable=False),
     Column("state", String(32), nullable=False),
@@ -608,6 +637,9 @@ company_discovery_requests = table(
     constraints=(
         UniqueConstraint("company_id", "company_source_id"),
         CheckConstraint("state IN ('NEEDS_ORIGIN_REVIEW', 'QUEUED', 'DISMISSED')", name="discovery_request_state_valid"),
+        CheckConstraint("highest_match_score IS NULL OR (highest_match_score >= 0 AND highest_match_score <= 100 "
+                        "AND highest_match_score = highest_match_score)",
+                        name="ck_company_discovery_requests_score_range"),
     ),
 )
 Index("ix_company_discovery_requests_last_seen", company_discovery_requests.c.last_seen_at)
@@ -820,8 +852,8 @@ APPLICATION_STATE_CHECK = (
 )
 matches = table("job_matches", Column("job_id", ForeignKey("canonical_jobs.id"), nullable=False),
                 Column("profile_id", ForeignKey("career_profiles.id"), nullable=False), Column("profile_version", String(64), nullable=False),
-                Column("score", Float, nullable=True), Column("missing", JSON, nullable=False), Column("components", JSON, nullable=False),
-                constraints=(CheckConstraint("score >= 0 AND score <= 100",
+                Column("score", FiniteFloat, nullable=True), Column("missing", JSON, nullable=False), Column("components", JSON, nullable=False),
+                constraints=(CheckConstraint("score IS NULL OR (score >= 0 AND score <= 100 AND score = score)",
                                              name="ck_job_matches_score_range"),))
 Index("ix_job_matches_job_profile_version", matches.c.job_id, matches.c.profile_id,
       matches.c.profile_version)
@@ -852,12 +884,12 @@ selected_search_match_results = table(
     # Retain the captured identity even if a job is later removed.
     Column("job_id", String(128), nullable=False),
     Column("job_input_sha256", String(64), nullable=False),
-    Column("score", Float, nullable=False),
+    Column("score", FiniteFloat, nullable=False),
     Column("missing", JSON, nullable=False),
     Column("components", JSON, nullable=False),
     constraints=(
         UniqueConstraint("snapshot_id", "job_id", name="uq_search_match_job"),
-        CheckConstraint("score >= 0 AND score <= 100", name="ck_search_match_score"),
+        CheckConstraint("score >= 0 AND score <= 100 AND score = score", name="ck_search_match_score"),
     ),
 )
 Index("ix_search_match_snapshot_score", selected_search_match_results.c.snapshot_id,

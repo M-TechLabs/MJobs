@@ -2,6 +2,7 @@
 
 import ast
 from copy import deepcopy
+import math
 import os
 from pathlib import Path
 import tempfile
@@ -14,10 +15,11 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import CheckConstraint, create_engine, event, inspect, select, text, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import make_url
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, StatementError
 from sqlalchemy.pool import NullPool
 
 from packages.persistence import models as m
+from packages.persistence.models import InvalidMatchScoreError
 from packages.persistence.store import Store
 from tests.integration.test_spine import PROFILE
 
@@ -242,10 +244,12 @@ class DatabaseConstraintsSustainTests(unittest.TestCase):
             reopened.engine.dispose()
 
     def test_match_score_outside_zero_to_one_hundred_rejects_atomically(self):
-        # sqlite3 binds NaN as NULL, so that case proves only local fail-closed
-        # behavior through NOT NULL; it is not evidence for PostgreSQL CHECK semantics.
+        # Non-finite scores are refused by the FiniteFloat column type before the driver
+        # binds them (sqlite3 would bind NaN as NULL). Out-of-range finite scores still
+        # reach the database CHECK and raise IntegrityError.
         for index, score in enumerate((-0.01, 100.01, float("inf"), float("-inf"), float("nan"))):
-            with self.subTest(score=score), self.assertRaises(IntegrityError):
+            expected = StatementError if not math.isfinite(score) else IntegrityError
+            with self.subTest(score=score), self.assertRaises(expected) as context:
                 with self.store.engine.begin() as connection:
                     connection.execute(m.matches.insert().values(
                         id=f"impossible-score-{index}",
@@ -256,6 +260,8 @@ class DatabaseConstraintsSustainTests(unittest.TestCase):
                         missing=[],
                         components={},
                     ))
+            if expected is StatementError:
+                self.assertIsInstance(context.exception.orig, InvalidMatchScoreError)
         self.assertEqual(self.store.count("job_matches"), 0)
 
         with self.store.engine.begin() as connection:
@@ -423,8 +429,12 @@ class DatabaseConstraintMigrationTests(unittest.TestCase):
         }
 
     def _expected_target_checks(self, parent_checks):
+        # job_matches.score was tightened to reject NaN in 20261216fs01; this revision keeps
+        # the original range check, so pin it instead of the current model metadata.
         additions = {
-            "job_matches": self._metadata_check_signature(m.matches),
+            "job_matches": {
+                "ck_job_matches_score_range": self._normalize_check_sql("score >= 0 AND score <= 100"),
+            },
             "applications": self._metadata_check_signature(m.applications),
         }
         expected = {}
