@@ -20,6 +20,7 @@ class GreenhouseCancellationCleanupTests(unittest.TestCase):
         release_watcher_close = threading.Event()
         watcher_close_finished = threading.Event()
         watcher_threads = []
+        cancellation = OperationCancelled("CANCEL_REQUESTED")
 
         class BlockingBody(httpx.SyncByteStream):
             def __iter__(self):
@@ -48,7 +49,7 @@ class GreenhouseCancellationCleanupTests(unittest.TestCase):
 
         def check():
             if body_read_waiting.is_set():
-                raise OperationCancelled("CANCEL_REQUESTED")
+                raise cancellation
 
         check.remaining_seconds = lambda: 2.0
         adapter = Greenhouse(
@@ -75,8 +76,9 @@ class GreenhouseCancellationCleanupTests(unittest.TestCase):
                 greenhouse_module, "CANCELLATION_POLL_INTERVAL", 0.01):
             started = time.monotonic()
             try:
-                with self.assertRaisesRegex(OperationCancelled, "CANCEL_REQUESTED"):
+                with self.assertRaisesRegex(OperationCancelled, "CANCEL_REQUESTED") as raised:
                     adapter._request("/jobs")
+                self.assertIs(raised.exception, cancellation)
                 elapsed = time.monotonic() - started
                 self.assertTrue(watcher_close_started.wait(0.1))
                 self.assertLess(elapsed, 0.35, "watcher cleanup delayed Greenhouse cancellation")

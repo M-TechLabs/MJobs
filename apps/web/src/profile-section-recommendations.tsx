@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
   PROFILE_SECTION_KEYS,
   createProfileSectionRecommendationsClient,
@@ -74,6 +74,14 @@ export function ProfileSectionRecommendationsConnected({profileId,api,client:pro
   api:ProfileSectionApiCall;
   client?:ProfileSectionRecommendationsClient;
 }) {
+  return <ProfileSectionRecommendationsForProfile key={profileId} profileId={profileId} api={api} client={providedClient}/>;
+}
+
+function ProfileSectionRecommendationsForProfile({profileId,api,client:providedClient}: {
+  profileId:string;
+  api:ProfileSectionApiCall;
+  client?:ProfileSectionRecommendationsClient;
+}) {
   const client=useMemo(()=>providedClient||createProfileSectionRecommendationsClient(api),[api,providedClient]);
   const [profile,setProfile]=useState<ProfileSnapshot|null>(null);
   const [goals,setGoals]=useState<string[]>([]);
@@ -85,11 +93,31 @@ export function ProfileSectionRecommendationsConnected({profileId,api,client:pro
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState('');
   const sequence=useRef(0);
+  const actionSequence=useRef(0);
+  const mounted=useRef(false);
+  const profileRef=useRef<ProfileSnapshot|null>(null);
+  const versionsRef=useRef<ProfileSectionRecommendationRevision[]>([]);
   const generateAttempt=useRef<{key:string;requestId:string}|null>(null);
   const decisionAttempts=useRef(new Map<string,string>());
   const profilePath=`/profiles/${encodeURIComponent(profileId)}`;
   const currentRevision=versions.at(-1);
   const revisionIsStale=!!profile&&!!currentRevision&&currentRevision.profile_version!==profile.version;
+
+  useLayoutEffect(()=>{
+    mounted.current=true;
+    return()=>{mounted.current=false;sequence.current+=1;actionSequence.current+=1;};
+  },[]);
+
+  const scopeMatches=useCallback((scope:{profileId:string;profileVersion:string;revisionId:string|null;revisionVersion:number})=>{
+    const latest=versionsRef.current.at(-1);
+    return mounted.current&&profileRef.current?.id===scope.profileId
+      &&profileRef.current.version===scope.profileVersion
+      &&(latest?.id??null)===scope.revisionId&&(latest?.version??0)===scope.revisionVersion;
+  },[]);
+  const actionIsLive=useCallback((action:number,scope:{profileId:string;profileVersion:string})=>
+    mounted.current&&action===actionSequence.current&&profileRef.current?.id===scope.profileId
+      &&profileRef.current.version===scope.profileVersion,[]);
+  const actionIsCurrent=useCallback((action:number)=>mounted.current&&action===actionSequence.current,[]);
 
   const load=useCallback(async()=>{
     const request=++sequence.current;
@@ -98,9 +126,11 @@ export function ProfileSectionRecommendationsConnected({profileId,api,client:pro
       const [savedProfile,history]=await Promise.all([
         api<ProfileSnapshot>(profilePath),client.load(profileId),
       ]);
-      if(request!==sequence.current)return;
+      if(request!==sequence.current||!mounted.current)return;
       if(savedProfile.id!==profileId||typeof savedProfile.version!=='string')throw new Error('scope');
       const loadedVersions=validSnapshot(history,profileId);
+      profileRef.current=savedProfile;
+      versionsRef.current=loadedVersions;
       setProfile(savedProfile);
       setGoals(profileRecommendationGoals(savedProfile));
       setVersions(loadedVersions);
@@ -114,9 +144,9 @@ export function ProfileSectionRecommendationsConnected({profileId,api,client:pro
         ])));
       } else setSelectedGoals(current=>current.filter(goal=>profileRecommendationGoals(savedProfile).includes(goal)));
     } catch {
-      if(request===sequence.current)setError('Profile recommendations could not be loaded. Reload before editing.');
+      if(request===sequence.current&&mounted.current)setError('Profile recommendations could not be loaded. Reload before editing.');
       throw new Error('Profile recommendations could not be loaded.');
-    } finally { if(request===sequence.current)setLoading(false); }
+    } finally { if(request===sequence.current&&mounted.current)setLoading(false); }
   },[api,client,profileId,profilePath]);
 
   useEffect(()=>{
@@ -126,7 +156,12 @@ export function ProfileSectionRecommendationsConnected({profileId,api,client:pro
 
   const generate=useCallback(async()=>{
     if(!profile||selectedGoals.length===0||saving)return;
-    const expectedVersion=versions.at(-1)?.version||0;
+    const latest=versions.at(-1);
+    const scope={profileId,profileVersion:profile.version,revisionId:latest?.id??null,revisionVersion:latest?.version??0};
+    const action=++actionSequence.current;
+    const active=()=>scopeMatches(scope)&&actionIsLive(action,scope);
+    const live=()=>actionIsLive(action,scope);
+    const expectedVersion=scope.revisionVersion;
     const payload={
       expected_version:expectedVersion,
       expected_profile_version:profile.version,
@@ -139,27 +174,38 @@ export function ProfileSectionRecommendationsConnected({profileId,api,client:pro
     setSaving(true);setError('');
     try {
       const created=await client.create(profileId,{...payload,request_id:generateAttempt.current.requestId});
+      if(!active())return;
       if(!validRevision(created,profileId,profile.version,expectedVersion+1))throw new Error('scope');
       await load();
+      if(!live())return;
       // load() updates React state asynchronously; verify against a fresh read directly.
       const history=await client.load(profileId);
+      if(!live())return;
       const rows=validSnapshot(history,profileId);
       const durable=rows.find(row=>row.id===created.id&&row.version===created.version);
       if(!durable||durable.profile_version!==created.profile_version
         ||JSON.stringify(durable.recommendations)!==JSON.stringify(created.recommendations)
         ||history.current?.id!==created.id)throw new Error('readback');
+      if(!live())return;
+      versionsRef.current=rows;
       setVersions(rows);setBefore(Object.fromEntries(durable.recommendations.map(item=>[item.section,item.before_text])) as Record<ProfileSectionKey,string>);
       generateAttempt.current=null;
     } catch {
-      try {await load();} catch { /* The durable state remains unknown until a later reload. */ }
-      setError('The revision was not confirmed. Reload history before retrying; no external profile was changed.');
-    } finally {setSaving(false);}
-  },[before,client,load,profile,profileId,saving,selectedGoals,versions]);
+      if(live()){
+        try {await load();} catch { /* The durable state remains unknown until a later reload. */ }
+        setError('The revision was not confirmed. Reload history before retrying; no external profile was changed.');
+      }
+    } finally {if(actionIsCurrent(action))setSaving(false);}
+  },[actionIsCurrent,actionIsLive,before,client,load,profile,profileId,saving,scopeMatches,selectedGoals,versions]);
 
   const decide=useCallback(async(recommendation:ProfileSectionRecommendation,
     decision:'ACCEPTED'|'REJECTED'|'EDITED',editedText:string|null)=>{
     const latest=versions.at(-1);
     if(!latest||saving)return;
+    const scope={profileId,profileVersion:profile?.version||'',revisionId:latest.id,revisionVersion:latest.version};
+    const action=++actionSequence.current;
+    const active=()=>scopeMatches(scope)&&actionIsLive(action,scope);
+    const live=()=>actionIsLive(action,scope);
     const payload={expected_version:latest.version,changes:[{
       recommendation_id:recommendation.recommendation_id,decision,
       edited_text:decision==='EDITED'?editedText:null,
@@ -170,8 +216,10 @@ export function ProfileSectionRecommendationsConnected({profileId,api,client:pro
     setSaving(true);setError('');
     try {
       const created=await client.saveDecisions(profileId,{...payload,request_id:requestId});
+      if(!active())return;
       if(!validRevision(created,profileId,latest.profile_version,latest.version+1))throw new Error('scope');
       const history=await client.load(profileId);
+      if(!live())return;
       const rows=validSnapshot(history,profileId);
       const durable=rows.find(row=>row.id===created.id&&row.version===created.version);
       const decisionValue=durable?.decisions[recommendation.recommendation_id];
@@ -179,12 +227,16 @@ export function ProfileSectionRecommendationsConnected({profileId,api,client:pro
         ||decisionValue?.decision!==decision
         ||decisionValue.edited_text!==(decision==='EDITED'?editedText?.trim():null)
         ||history.current?.id!==created.id)throw new Error('readback');
+      if(!active())return;
+      versionsRef.current=rows;
       setVersions(rows);decisionAttempts.current.delete(key);
     } catch {
-      try {await load();} catch { /* Keep the durable outcome explicitly unresolved. */ }
-      setError('That decision could not be confirmed. Reload recommendation history before trying again.');
-    } finally {setSaving(false);}
-  },[client,load,profileId,saving,versions]);
+      if(live()){
+        try {await load();} catch { /* Keep the durable outcome explicitly unresolved. */ }
+        setError('That decision could not be confirmed. Reload recommendation history before trying again.');
+      }
+    } finally {if(actionIsCurrent(action))setSaving(false);}
+  },[actionIsCurrent,actionIsLive,client,load,profileId,saving,scopeMatches,versions]);
 
   return <section className="panel" aria-label="Profile section recommendations">
     <h2>Profile section recommendations</h2>
