@@ -37,12 +37,19 @@ The workflow never checks out untrusted PR code in a privileged context.
 Only checked-in default-branch triage source executes. It does not modify
 secrets, repository rules, projects, production data, or local Docker instances.
 
+## Draft and stale PRs
+
+Draft PRs are the default for in-progress work; see
+[PR publication policy](../PR_PUBLICATION_POLICY.md), "Publish as you go". Drafts
+count toward the 64-PR capacity. The owner flags a draft with no push for 7 days
+for close or resume. This runbook's 30-day `stale` label is separate and unchanged.
+
 ## Runtime/cost controls
 
 - One hosted job per trigger, bounded to 8 minutes.
 - Four scheduled runs daily for high-volume MJobs; daily for other active
   repositories, and weekly for lower-activity ones.
-- No third-party paid AI reviewer and no repeating full CI unless an opted-in
+- No paid AI reviewer runs in this workflow, and no repeating full CI unless an opted-in
   stale branch is refreshed.
 - GitHub Actions minutes can still accrue, particularly on private repos.
 - If repository settings disable Actions write tokens, auto-merge or labels,

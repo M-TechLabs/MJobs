@@ -2,18 +2,53 @@
 
 `planning/PR_QUEUE.json` policy is authoritative for publication capacity. Its
 schema remains version 1, `max_active_prs` remains a positive integer, and historical
-`items` retain their original meaning. Default: **32 concurrently OPEN development
+`items` retain their original meaning. Default: **64 concurrently OPEN development
 PRs**, including drafts. Merged/closed PRs do not count. Draft is a separate state,
 not a category or an exemption. Integration stays serialized under one owner;
 publication permission does not authorize merging.
 
+Drafts count toward the limit because `tools.verification.pr_queue` counts every
+open development PR and does not separate drafts. The limit was raised from 32 to
+64 instead of excluding drafts; excluding drafts needs a reviewed change to the
+queue tool.
+
 `capacity_behavior: warn` reports WARNING when current/projected capacity reaches
-32 and allows an otherwise qualified, authorized candidate above it. `block` allows
-a candidate bringing the count to 32, but refuses one bringing it above 32. Change
+64 and allows an otherwise qualified, authorized candidate above it. `block` allows
+a candidate bringing the count to 64, but refuses one bringing it above 64. Change
 the positive integer or behavior only through reviewed policy. Legacy policies
 without `capacity_behavior` retain hard-cap behavior. Neither mode permits empty
 PRs, duplicate work, unowned changes or an unlimited publication loop. A warning
 requires a backlog/CI/conflict report and an explicit bounded publication scope.
+
+## Publish as you go
+
+1. **Draft PR by default.** After its first commit passes the affected local checks,
+   an authorized author worker pushes its feature branch and opens a draft PR against
+   `main`, then keeps pushing to that PR. Pushing a feature branch and opening or
+   updating a draft PR is not integration and needs no separate approval. Merging
+   stays with the integration owner.
+2. **Done means an open PR or a verdict.** A worker is not done until its change has
+   an open PR, or it reports an explicit "nothing to ship" verdict with the reason.
+   The worker owns its PR until it is ready to merge: checks green and review asks
+   answered. It marks the PR ready for review when local checks pass.
+3. **Clean up after merge.** After a merge is verified on `main`, the owning worktree
+   and local branch are removed. Unmerged or dirty work is never removed without a
+   verified recovery copy.
+4. **Stale drafts.** A draft with no push for 7 days is flagged by the owner for close
+   or resume. Drafts count toward capacity (see above).
+5. **Issues.** PR bodies use `Refs #N`, never `Closes #N`, `Fixes #N` or `Resolves #N`.
+   Only the integration owner closes an issue, and only with complete acceptance
+   evidence. Project board meaning: draft PR = In Progress; ready PR = In Review;
+   merged but not yet proven = Verification; closed with evidence = Done.
+6. **GitHub Actions.** Actions is enabled. Workflows run on PRs as non-blocking
+   checks. The owner-operated **MJobs / local change validation** status stays the
+   required check until the integration owner switches required checks after the
+   workflows pass. This policy does not edit workflow files.
+7. **Independent review.** Review is by a reviewer who did not author the change.
+   DeepSeek Flash High is an accepted independent non-author reviewer and may run in
+   parallel with a Codex or Claude reviewer. Security or data-integrity changes get a
+   second independent reviewer. An automated AI review comment is never human review
+   or approval, and neither is a status check.
 
 ## Read-only preflight and classification
 
@@ -77,12 +112,11 @@ headRefOid,statusCheckRollup,mergeable`). Never treat missing, queued, stale or
 skipped checks as PASS. A report without a candidate is inventory only;
 `publication_checked` distinguishes it from publication preflight.
 
-## Local validation gate while GitHub Actions are disabled
+## Local validation gate while hosted checks are non-blocking
 
-Repository GitHub Actions are disabled. Treat retained workflow files and old
-hosted run results as reference only; do not dispatch, enable, rerun, or claim a
-hosted check. The required custom status context is exactly **MJobs / local change
-validation**. It records an authorized operator's evidence; it is not a GitHub
+GitHub Actions workflows run on PRs as non-blocking checks; they do not gate merge
+yet. Do not describe a hosted run as a required check or as the local status. The
+required custom status context is exactly **MJobs / local change validation**. It records an authorized operator's evidence; it is not a GitHub
 Actions check, independent review, integration approval, or production/submission
 authorization. Preserve current base, PR, thread-resolution, deletion and
 force-push protections. Do not bypass required checks or change rulesets.
@@ -157,16 +191,18 @@ incomplete evidence. Verify the resulting commit status context, state, target U
 and exact SHA with a read-only API query. Never describe this commit status as a
 hosted workflow/check run or use it to waive a separately required check.
 
-The only active required status is **MJobs / local change validation**. A PR must
+The only required status is **MJobs / local change validation**. A PR must
 use the strict current base and ordinary PR process, have all review threads
 resolved, and preserve no-bypass rules plus deletion and force-push protections.
-The former hosted checks **CI / required**, **Integration / PostgreSQL and Redis**,
+The hosted checks **CI / required**, **Integration / PostgreSQL and Redis**,
 **Disposable Compose / mock end-to-end**, **Dependencies / introduced
-vulnerabilities**, and **Security / secret scan** are historical only and do not
-represent active required statuses. If the authorized ruleset owner changes
-required rules, reconcile this policy with the live rules before proceeding; preserve existing
-protections and treat any unavailable required status as a blocker until an
-authorized gate is available. Never bypass a required status or treat this local
+vulnerabilities**, and **Security / secret scan** run as non-blocking checks. The
+integration owner may make them required only after they pass and after the live
+rules are reconciled with this policy. Until then, a failing non-blocking check is
+still reported and must be fixed or explained before ready-for-merge. If the
+authorized ruleset owner changes required rules, reconcile this policy with the
+live rules before proceeding; preserve existing protections and treat any
+unavailable required status as a blocker until an authorized gate is available. Never bypass a required status or treat this local
 status as release or integration authorization.
 
 ## Consumers and verification
