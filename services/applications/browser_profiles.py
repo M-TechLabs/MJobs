@@ -13,7 +13,7 @@ import re
 import stat
 
 from services.applications.browser_profile_acl import (
-    BrowserProfileACLError, begin_session, session_blocked,
+    BrowserProfileACLError, begin_session, recover_pending_restore, session_blocked,
 )
 from services.documents.private_storage import (
     PrivateStorageError,
@@ -238,3 +238,14 @@ def begin_owned_browser_session(profile: Path, *, store=None):
             except BrowserProfileACLError:
                 raise BrowserProfileUnsafe() from None
     raise BrowserProfileUnsafe()
+
+
+def recover_browser_profile(application_root: Path) -> bool:
+    """Operator recovery for an unresolved profile. Returns True only when the
+    profile was verified clean against its recorded baseline and cleared.
+
+    Confirm first that no Chromium process is using the profile. Otherwise the
+    result may describe a moving target. Command line:
+    ``python -m services.applications.browser_profile_acl <application-root>``.
+    """
+    return recover_pending_restore(Path(application_root).absolute() / "browser-profile")

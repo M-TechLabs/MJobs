@@ -16,7 +16,7 @@ from unittest.mock import patch
 from services.applications import browser_profile_acl as acl
 from services.applications.browser_profile_acl import (
     AclEntry, BrowserProfileACLError, begin_session, cookie_store_objects,
-    session_blocked, select_removals,
+    pending_restore, recover_pending_restore, session_blocked, select_removals,
 )
 
 CAPABILITY = "S-1-15-3-1024-395641907-2340533657-1796656376-1949871151-3167452726-3934347287-2361051074-3061173417"
@@ -316,6 +316,185 @@ class SessionFailureTests(unittest.TestCase):
         with self.assertRaises(BrowserProfileACLError):
             begin_session(app / "browser-profile", app / "browser-profile",
                           store=FakeDaclStore({}))
+
+
+ROOT = str(Path(__file__).resolve().parents[2])
+_CHILD = (
+    "import os, sys, time\n"
+    "sys.path.insert(0, sys.argv[1])\n"
+    "from pathlib import Path\n"
+    "from services.applications.browser_profile_acl import begin_session\n"
+    "root = Path(sys.argv[2])\n"
+    "begin_session(root, root)\n"
+    "print('READY', flush=True)\n"
+    "if sys.argv[3] == 'die':\n"
+    "    os._exit(0)\n"  # abrupt death: no end(), no cleanup, no marker
+    "time.sleep(120)\n"
+)
+
+
+def _spawn_owner(profile_root, mode):
+    import subprocess
+    import sys
+    child = subprocess.Popen(
+        [sys.executable, "-c", _CHILD, ROOT, str(profile_root), mode],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    line = child.stdout.readline()
+    if line.strip() != "READY":
+        child.kill()
+        raise AssertionError(child.stderr.read())
+    return child
+
+
+def _await_owner_released(profile_root, timeout=10.0):
+    """Windows can finish closing a killed process's handles after wait() returns.
+    Poll until the OS has released the lock, and return how long that took."""
+    import time
+    from services.applications.browser_profile_acl import _OsLock, LOCK_NAME
+    started = time.monotonic()
+    while True:
+        probe = _OsLock(Path(profile_root) / LOCK_NAME)
+        if probe.acquire():
+            probe.release()
+            return time.monotonic() - started
+        if time.monotonic() - started > timeout:
+            raise AssertionError("the OS did not release the dead owner's lock")
+        time.sleep(0.05)
+
+
+class StaleOwnerTests(unittest.TestCase):
+    """Lock release follows the owning process, not a file's existence."""
+
+    def setUp(self):
+        # Windows can delay handle release after a kill; cleanup must not fail the test.
+        self.temporary = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.temporary.cleanup)
+        self.profile_root = Path(self.temporary.name) / "app" / "browser-profile"
+        (self.profile_root / "Default" / "Network").mkdir(parents=True)
+
+    def test_live_owner_keeps_the_profile_exclusive(self):
+        child = _spawn_owner(self.profile_root, "live")
+        try:
+            self.assertTrue(session_blocked(self.profile_root))
+            with self.assertRaises(BrowserProfileACLError):
+                begin_session(self.profile_root, self.profile_root, store=FakeDaclStore({}))
+        finally:
+            child.kill()
+            child.wait()
+        # After the owner is gone the OS releases its lock, and this process holds none.
+        _await_owner_released(self.profile_root)
+
+    def test_dead_owner_is_detected_and_its_session_moved_to_pending_without_guessing(self):
+        child = _spawn_owner(self.profile_root, "die")
+        child.wait()
+        # The OS releases the owner's lock when the process dies.
+        _await_owner_released(self.profile_root)
+        self.assertTrue(session_blocked(self.profile_root))
+        self.assertFalse(pending_restore(self.profile_root))
+        with self.assertRaises(BrowserProfileACLError):
+            begin_session(self.profile_root, self.profile_root, store=FakeDaclStore({}))
+        self.assertTrue(pending_restore(self.profile_root))
+        self.assertFalse(acl._session_record_path(self.profile_root).exists())
+
+
+class RecoveryTests(unittest.TestCase):
+    """Operator recovery verifies against the recorded baseline; it never guesses."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.profile_root = Path(self.temporary.name) / "app" / "browser-profile"
+        self.network = self.profile_root / "Default" / "Network"
+        self.network.mkdir(parents=True)
+        (self.network / "Cookies").write_bytes(b"x")
+
+    def _pending_after_failed_end(self):
+        store = FakeDaclStore({self.network: [allow(OWNER)]}, fail_on=[self.network])
+        session = begin_session(self.profile_root, self.profile_root, store=store)
+        self.assertFalse(session.end())
+        self.assertTrue(pending_restore(self.profile_root))
+        return store
+
+    def test_recovery_clears_marker_only_when_the_profile_is_verified_clean(self):
+        store = self._pending_after_failed_end()
+        store.fail_on = set()
+        self.assertTrue(recover_pending_restore(self.profile_root, store=store))
+        self.assertFalse(pending_restore(self.profile_root))
+        self.assertFalse(session_blocked(self.profile_root))
+        self.assertEqual(store.calls.count(self.network), 1)  # only the failed end wrote
+
+    def test_recovery_keeps_gate_closed_and_never_writes_when_a_foreign_capability_ace_remains(self):
+        store = self._pending_after_failed_end()
+        store.fail_on = set()
+        store.dacls[self.network].append(AclEntry(1, 0, CAPABILITY, (0, CAPABILITY, 0), (0, CAPABILITY)))
+        calls_before = len(store.calls)
+        self.assertFalse(recover_pending_restore(self.profile_root, store=store))
+        self.assertTrue(pending_restore(self.profile_root))
+        self.assertEqual(len(store.calls), calls_before)  # verification only, no rewrite
+
+    def test_recovery_refuses_while_a_session_is_active(self):
+        store = FakeDaclStore({self.network: [allow(OWNER)]})
+        active = begin_session(self.profile_root, self.profile_root, store=store)
+        self.assertFalse(recover_pending_restore(self.profile_root, store=FakeDaclStore({})))
+        self.assertTrue(session_blocked(self.profile_root))
+        self.assertTrue(active.end())
+
+    def test_recovery_with_no_marker_reports_nothing_to_do(self):
+        self.assertTrue(recover_pending_restore(self.profile_root, store=FakeDaclStore({})))
+
+    def test_recovery_after_owner_death_verifies_then_clears_or_keeps_closed(self):
+        child = _spawn_owner(self.profile_root, "die")
+        child.wait()
+        _await_owner_released(self.profile_root)
+        # Verified clean against the recorded (empty) baseline: recovery clears.
+        self.assertTrue(recover_pending_restore(self.profile_root, store=FakeDaclStore({})))
+        self.assertFalse(session_blocked(self.profile_root))
+
+    def test_recovery_after_owner_death_keeps_closed_on_a_foreign_capability_ace(self):
+        child = _spawn_owner(self.profile_root, "die")
+        child.wait()
+        _await_owner_released(self.profile_root)
+        store = FakeDaclStore({self.network: [allow(CAPABILITY, 0x0b)]})
+        self.assertFalse(recover_pending_restore(self.profile_root, store=store))
+        self.assertTrue(session_blocked(self.profile_root))
+        with self.assertRaises(BrowserProfileACLError):
+            begin_session(self.profile_root, self.profile_root, store=FakeDaclStore({}))
+
+class OperatorRecoveryGateTests(unittest.TestCase):
+    """The reuse gate, not just the recovery function, must follow the outcome."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.app = Path(self.temporary.name) / "app"
+        self.app.mkdir()
+
+    def test_gate_stays_closed_until_recovery_verifies_clean(self):
+        from services.applications.browser_profiles import (
+            BrowserProfileUnsafe, browser_profile_path, recover_browser_profile,
+        )
+        profile = browser_profile_path(self.app, initialize=True)
+        network = profile / "Default" / "Network"
+        network.mkdir(parents=True)
+        store = FakeDaclStore({network: [allow(OWNER)]}, fail_on=[network])
+        session = begin_session(profile, profile, store=store)
+        self.assertFalse(session.end())
+        with self.assertRaises(BrowserProfileUnsafe):
+            browser_profile_path(self.app, initialize=True)
+        # A foreign capability ACE remains: recovery refuses and the gate stays closed.
+        store.dacls[network].append(AclEntry(1, 0, CAPABILITY, (0, CAPABILITY, 0), (0, CAPABILITY)))
+        store.fail_on = set()
+        self.assertFalse(recover_pending_restore(profile, store=store))
+        with self.assertRaises(BrowserProfileUnsafe):
+            browser_profile_path(self.app, initialize=True)
+        # Verified clean: recovery clears and the gate reopens.
+        store.dacls[network] = [AclEntry(0, 0, OWNER, (0, OWNER, 0), (0, OWNER))]
+        self.assertTrue(recover_pending_restore(profile, store=store))
+        self.assertEqual(browser_profile_path(self.app, initialize=True), profile)
+
+    def test_operator_entry_point_resolves_the_owned_profile_root(self):
+        from services.applications.browser_profiles import recover_browser_profile
+        self.assertTrue(recover_browser_profile(self.app))  # nothing pending
 
 
 class OwnedRootAdmissionTests(unittest.TestCase):

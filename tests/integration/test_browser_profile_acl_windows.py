@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from services.applications.browser_profile_acl import begin_session, pending_restore
+from services.applications.browser_profile_acl import recover_pending_restore
 from services.applications.browser_profiles import (
     BrowserProfileUnsafe, begin_owned_browser_session, browser_profile_path,
 )
@@ -160,6 +161,27 @@ class CapabilityAttributionWindowsTests(unittest.TestCase):
         self.assertEqual(browser_profile_path(self.root), profile)
         self.assertIn("probe", _owned_launch_cookies(profile, add_cookie=False))
         self.assertEqual(browser_profile_path(self.root), profile)
+
+    def test_operator_recovery_on_real_acls_clears_only_after_verified_clean(self):
+        profile = browser_profile_path(self.root, initialize=True)
+        network = self._network(profile)
+        network.mkdir(parents=True, exist_ok=True)
+        (network / "Cookies").write_bytes(b"x")
+        session = begin_owned_browser_session(profile)
+        _icacls(network, "/grant", f"*{CAPABILITY}:(OI)(CI)M", "/C", "/Q")
+        with patch("services.applications.browser_profile_acl._Win32DaclStore.rewrite",
+                   side_effect=OSError("denied")):
+            self.assertFalse(session.end())
+        self.assertTrue(pending_restore(profile))
+        # Foreign capability ACE still present: recovery refuses, gate stays closed.
+        self.assertFalse(recover_pending_restore(profile))
+        with self.assertRaises(BrowserProfileUnsafe):
+            browser_profile_path(self.root, initialize=True)
+        # An operator removes the ACE by hand, then recovery verifies clean.
+        _icacls(network, "/remove:g", f"*{CAPABILITY}", "/C", "/Q")
+        _icacls(network / "Cookies", "/remove:g", f"*{CAPABILITY}", "/C", "/Q")
+        self.assertTrue(recover_pending_restore(profile))
+        self.assertEqual(browser_profile_path(self.root, initialize=True), profile)
 
 
 def _owned_launch_cookies(profile, *, add_cookie):
