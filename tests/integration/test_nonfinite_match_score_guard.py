@@ -21,7 +21,7 @@ from unittest.mock import patch
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, insert, inspect, literal, select, text, update
+from sqlalchemy import create_engine, event, insert, inspect, literal, select, text, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError, StatementError
 from sqlalchemy.pool import NullPool
@@ -40,6 +40,27 @@ NAN = float("nan")
 INF = float("inf")
 NEG_INF = float("-inf")
 NON_FINITE = (NAN, INF, NEG_INF)
+
+
+def _insert_discovery_parents(connection):
+    """Insert the parent chain company_discovery_requests references (idempotent).
+
+    Mirrors the legacy discovery fixture: company, company source, canonical job,
+    posting, snapshot, quality observation and posting value candidate.
+    """
+    if connection.execute(text("SELECT 1 FROM companies WHERE id = 'company'")).first():
+        return
+    connection.execute(text("INSERT INTO companies (id,name,domain) VALUES ('company','Employer','employer.example')"))
+    connection.execute(text("INSERT INTO company_job_sources (id,company_id,provider,tenant,endpoint,discovered_automatically,last_success) VALUES ('source','company','rss','tenant','https://employer.example/feed',true,'2026-10-03T00:00:00Z')"))
+    connection.execute(text("INSERT INTO canonical_jobs (id,company_id,requisition,title,description,skills,location,remote_type,attributes) VALUES ('job','company','req','Role','Description','[]','Remote','REMOTE','{}')"))
+    connection.execute(text("INSERT INTO job_postings (id,job_id,source,source_job_id,source_url,application_url,raw,fetched_at) VALUES ('posting','job','feed','req','https://employer.example/feed','https://employer.example/jobs/1','{}','2026-10-03T00:00:00Z')"))
+    connection.execute(text("INSERT INTO posting_snapshots (id,posting_id,raw,sha256,retrieved_at) VALUES ('snapshot','posting','{}','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','2026-10-03T00:00:00Z')"))
+    connection.execute(text("INSERT INTO source_quality_observations (id,company_source_id,observed_at,succeeded,available) VALUES ('quality','source','2026-10-03T00:00:00Z',true,true)"))
+    connection.execute(m.posting_value_candidates.insert().values(
+        id="candidate", posting_id="posting", posting_snapshot_id="snapshot",
+        company_source_id="source", quality_observation_id="quality",
+        observed_at="2026-10-03T00:00:00Z", normalized={"legacy": True},
+        application_url="https://employer.example/jobs/1"))
 
 
 def _match_row(match_id, score):
@@ -241,7 +262,16 @@ class NonFiniteMatchScoreMigrationTests(unittest.TestCase):
                 command.upgrade(self.config, revision)
 
     def _engine(self):
-        return create_engine(self.url, poolclass=NullPool)
+        engine = create_engine(self.url, poolclass=NullPool)
+        if engine.dialect.name == "sqlite":
+            # SQLite does not enforce foreign keys unless enabled per connection; enable
+            # them here so fixture rows that reference missing parents fail offline too.
+            @event.listens_for(engine, "connect")
+            def _enable_foreign_keys(dbapi_connection, _record):
+                cursor = dbapi_connection.cursor()
+                cursor.execute("PRAGMA foreign_keys=ON")
+                cursor.close()
+        return engine
 
     def _checks(self, table):
         engine = self._engine()
@@ -254,6 +284,7 @@ class NonFiniteMatchScoreMigrationTests(unittest.TestCase):
         engine = self._engine()
         try:
             with engine.begin() as connection:
+                _insert_discovery_parents(connection)
                 connection.execute(text(
                     "INSERT INTO company_discovery_requests "
                     "(id,company_id,company_source_id,candidate_id,trigger_job_id,reasons,"
@@ -344,6 +375,7 @@ class NonFiniteMatchScoreMigrationPostgresTests(NonFiniteMatchScoreMigrationTest
         engine = self._engine()
         try:
             with engine.begin() as connection:
+                _insert_discovery_parents(connection)
                 connection.execute(text(
                     "INSERT INTO company_discovery_requests "
                     "(id,company_id,company_source_id,candidate_id,trigger_job_id,reasons,"
