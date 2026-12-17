@@ -1,5 +1,7 @@
 """Retry-safe browser review of an extracted optional field."""
 from contextlib import contextmanager
+import hashlib
+import json
 from pathlib import Path
 import re
 import tempfile
@@ -61,6 +63,8 @@ class ManualCaptureReviewReceiptSafetyTests(unittest.TestCase):
                 visits = VisitOracle(self, store, origin, [(profile_id, job["id"])])
                 preview_posts = []
                 resume_preview_guard = []
+                alignment_requests = []
+                alignment_finished = []
                 confirm_posts = []
                 held_recovery_reads = []
                 page_errors = []
@@ -74,6 +78,19 @@ class ManualCaptureReviewReceiptSafetyTests(unittest.TestCase):
                             ).scalar_one()
                             for table in m.metadata.sorted_tables
                         }
+
+                def content_digest():
+                    # Hash every row of every table in primary-key order, so updates and
+                    # delete/insert swaps change the digest even when counts do not.
+                    digest = hashlib.sha256()
+                    with store.engine.connect() as connection:
+                        for table in m.metadata.sorted_tables:
+                            order = list(table.primary_key.columns) or list(table.c)
+                            for row in connection.execute(select(table).order_by(*order)).mappings():
+                                digest.update(table.name.encode())
+                                digest.update(json.dumps(dict(row), sort_keys=True,
+                                                         default=str).encode())
+                    return digest.hexdigest()
 
                 baseline = counts()
                 visible_text = (
@@ -129,9 +146,9 @@ class ManualCaptureReviewReceiptSafetyTests(unittest.TestCase):
                                         parsed.path):
                                     # Read-only alignment preview: admit only this exact path,
                                     # and prove per request that the store is unchanged across it.
-                                    before_resume = counts()
+                                    before_resume = content_digest()
                                     response = route.fetch(max_redirects=0)
-                                    after_resume = counts()
+                                    after_resume = content_digest()
                                     resume_preview_guard.append({
                                         "status": response.status,
                                         "read_only": response.status == 200 and
@@ -171,6 +188,14 @@ class ManualCaptureReviewReceiptSafetyTests(unittest.TestCase):
                         page.on("requestfailed", lambda request: failed_requests.append({
                             "url": request.url, "failure": request.failure, "request": request,
                         }))
+                        page.on("request", lambda request: (
+                            alignment_requests.append(request.url)
+                            if request.method == "POST" and "/resume-alignment-preview" in request.url
+                            else None))
+                        page.on("requestfinished", lambda request: (
+                            alignment_finished.append(request.url)
+                            if request.method == "POST" and "/resume-alignment-preview" in request.url
+                            else None))
                         response = page.goto(origin, wait_until="domcontentloaded")
                         self.assertIsNotNone(response)
                         self.assertEqual(response.status, 200)
@@ -343,6 +368,27 @@ class ManualCaptureReviewReceiptSafetyTests(unittest.TestCase):
                             after_save[m.documents.name], baseline[m.documents.name],
                         )
 
+                        # The page auto-previews resume alignment for the newly opened job.
+                        # Reloading while that read-only POST is in flight aborts it, so wait
+                        # until every alignment POST the page issued has finished first.
+                        created_preview_url = (
+                            f"{origin}/profiles/{profile_id}/jobs/{created_job_id}"
+                            "/resume-alignment-preview"
+                        )
+                        settle_deadline = time.monotonic() + 9
+                        while time.monotonic() < settle_deadline and not (
+                            created_preview_url in alignment_finished
+                            and all(alignment_finished.count(url) >= alignment_requests.count(url)
+                                    for url in set(alignment_requests))
+                        ):
+                            page.wait_for_timeout(10)
+                        self.assertIn(created_preview_url, alignment_finished,
+                                      "alignment preview for the new job never finished")
+                        self.assertEqual(
+                            [url for url in set(alignment_requests)
+                             if alignment_finished.count(url) < alignment_requests.count(url)],
+                            [],
+                        )
                         page.reload(wait_until="domcontentloaded")
                         readback = page.evaluate("""async ({jobId, profileId}) => {
                           const response = await fetch(
@@ -381,12 +427,22 @@ class ManualCaptureReviewReceiptSafetyTests(unittest.TestCase):
                         self.assertEqual(submission_requests, [])
                         visits.finish()
                         self.assertEqual(unexpected_writes, [])
-                        # Only aborted read-only GETs (for example, benign /readiness
-                        # polls cancelled on teardown) may fail; anything else is unexpected.
+                        # Only two aborted GETs may fail: the readiness poll on its exact
+                        # path, and the single priority read the earlier oracle allowed.
+                        # Any other failed request, including a POST, is unexpected.
+                        def aborted_get(item):
+                            return (item["request"].method == "GET" and
+                                    item["failure"] == "net::ERR_ABORTED")
+                        priority_aborts = [
+                            item for item in failed_requests
+                            if aborted_get(item) and item["request"] == priority_read.value.request
+                        ]
+                        self.assertLessEqual(len(priority_aborts), 1)
                         unexpected_failures = [
                             item for item in failed_requests
-                            if not (item["request"].method == "GET" and
-                                    item["failure"] == "net::ERR_ABORTED")
+                            if not (aborted_get(item) and (
+                                item in priority_aborts or
+                                urlsplit(item["url"]).path == "/readiness"))
                         ]
                         self.assertEqual(unexpected_failures, [])
                         self.assertTrue(resume_preview_guard,
