@@ -20,7 +20,7 @@ import stat
 import struct
 import subprocess
 import uuid
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -47,7 +47,7 @@ def _contained(path: Path, sandbox: Path) -> bool:
 
 
 def _isolated_env(sandbox: Path) -> dict[str, str]:
-    dirs = {name: sandbox / "env" / name for name in ("appdata", "localappdata", "userprofile", "temp")}
+    dirs = {name: sandbox / "env" / name for name in ("appdata", "localappdata", "userprofile", "temp", "systemroot")}
     for directory in dirs.values():
         directory.mkdir(parents=True, exist_ok=True)
     env = {
@@ -57,7 +57,8 @@ def _isolated_env(sandbox: Path) -> dict[str, str]:
         "TEMP": str(dirs["temp"]),
         "TMP": str(dirs["temp"]),
         "PATH": os.environ.get("PATH", ""),
-        "SystemRoot": os.environ.get("SystemRoot", r"C:\Windows"),
+        # Windows keeps the real SystemRoot. Elsewhere the script's Join-Path needs a resolvable synthetic root.
+        "SystemRoot": os.environ.get("SystemRoot") or str(dirs["systemroot"]),
     }
     if "PSModulePath" in os.environ:
         env["PSModulePath"] = os.environ["PSModulePath"]
@@ -79,7 +80,9 @@ def _spawn(sandbox: Path, root: Path, state: Path, repo_arg: str, *extra: str, a
     assert "-StartupRoot" in argv and argv[argv.index("-StartupRoot") + 1] == str(root)
     assert "-StateRoot" in argv and argv[argv.index("-StateRoot") + 1] == str(state)
     repo_path = Path(repo_arg)
-    if not (repo_path.is_absolute() and not repo_path.exists()):
+    # Bad-root probes name Windows drive paths; PureWindowsPath keeps them absolute on every host, so the same
+    # nonexistent-probe exemption applies on Linux as on Windows.
+    if not (PureWindowsPath(repo_arg).is_absolute() and not repo_path.exists()):
         # A bad-root probe must not name a real location; every other RepoRoot must be inside the sandbox.
         assert _contained(repo_path, sandbox), f"RepoRoot escapes the sandbox: {repo_arg}"
     for key in ("APPDATA", "LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP"):
