@@ -60,6 +60,7 @@ class ManualCaptureReviewReceiptSafetyTests(unittest.TestCase):
                 unexpected_writes = []
                 visits = VisitOracle(self, store, origin, [(profile_id, job["id"])])
                 preview_posts = []
+                resume_preview_posts = []
                 confirm_posts = []
                 held_recovery_reads = []
                 page_errors = []
@@ -122,6 +123,13 @@ class ManualCaptureReviewReceiptSafetyTests(unittest.TestCase):
                             if request.method not in {"GET", "HEAD"}:
                                 if request.method == "POST" and parsed.path == preview_path:
                                     preview_posts.append(request.post_data_json)
+                                    route.continue_()
+                                elif request.method == "POST" and re.fullmatch(
+                                        r"/profiles/fixture/jobs/[^/]+/resume-alignment-preview",
+                                        parsed.path):
+                                    # Read-only alignment preview (read_only: true); the
+                                    # DB-count checks below still prove that no row is written.
+                                    resume_preview_posts.append(parsed.path)
                                     route.continue_()
                                 elif request.method == "POST" and parsed.path == confirm_path:
                                     confirm_posts.append(request.post_data_json)
@@ -285,15 +293,26 @@ class ManualCaptureReviewReceiptSafetyTests(unittest.TestCase):
                                 ) as recovered:
                                     confirm_button.click()
                             visits.verify(new_visit.value)
-                        # The newly captured job has not been matched yet. The
-                        # bounded priority client rejects this exact 404 at headers
-                        # and may cancel its unused error body.
-                        self.assertEqual(priority_read.value.status, 404)
+                        # Manual capture creates the current profile-scoped match in
+                        # the same transaction, so priority is available immediately.
+                        self.assertEqual(priority_read.value.status, 200)
+                        priority = priority_read.value.json()
+                        self.assertEqual(priority["profile_id"], profile_id)
+                        self.assertEqual(priority["job_id"], visits.urls[1].split("/")[-2])
+                        with store.engine.connect() as connection:
+                            match = connection.execute(select(m.matches).where(
+                                m.matches.c.profile_id == profile_id,
+                                m.matches.c.job_id == priority["job_id"],
+                            )).mappings().one()
+                        self.assertEqual(priority["match_score"], match["score"])
+                        self.assertTrue(priority["advisory"])
+                        self.assertFalse(priority["affects_match_score"])
+                        self.assertTrue(
+                            priority["priority_score"] is None or
+                            0 <= priority["priority_score"] <= 100,
+                        )
                         expect(page.get_by_role("region", name="Application priority explanation")
-                               .get_by_role("alert")).to_be_visible()
-                        priority_check = page.request.get(priority_read.value.url)
-                        self.assertEqual(priority_check.status, 404)
-                        self.assertEqual(priority_check.json()["detail"]["code"], "APPLICATION_PRIORITY_JOB_NOT_FOUND")
+                               .get_by_role("alert")).to_have_count(0)
                         self.assertEqual(recovered.value.status, 201)
                         self.assertEqual(len(confirm_posts), 2)
                         self.assertEqual(confirm_posts[1], confirm_posts[0])
@@ -354,11 +373,7 @@ class ManualCaptureReviewReceiptSafetyTests(unittest.TestCase):
                         self.assertEqual(submission_requests, [])
                         visits.finish()
                         self.assertEqual(unexpected_writes, [])
-                        expected_cancel = [item for item in failed_requests
-                                           if item["request"] == priority_read.value.request
-                                           and item["failure"] == "net::ERR_ABORTED"]
-                        self.assertLessEqual(len(expected_cancel), 1)
-                        self.assertEqual([item for item in failed_requests if item not in expected_cancel], [])
+                        self.assertEqual(failed_requests, [])
                         self.assertEqual(page_errors, [])
                         browser.close()
                 finally:
