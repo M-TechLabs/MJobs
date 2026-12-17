@@ -54,11 +54,11 @@ Use `gh pr checks <number>` and `gh run view <run> --log-failed` for the exact c
 
 `verified-review.yml` is an explicitly identified bot review, not a human/code/security review. It runs only trusted `main` policy, never PR code or downloaded artifacts.
 
-**Actual (current code, not yet changed):** `verified-review.yml` runs `tools/ci/verified_review.cjs`, which submits an APPROVE bot review for owner-authored, same-repository documentation-only PRs after the five listed Actions workflows (CI - fast, Integration, Connected acceptance, Dependency review, Secret scan) succeed for that exact head. It rechecks on `workflow_run` and on manual dispatch with a PR number. Drafts, deleted files, foreign authors/forks, changed head, incomplete listings, workflow/source/requirement/license edits and unresolved requested changes are rejected. It cannot push or merge.
+**Standing policy (approved by Dylan, 17 Dec 2026, in effect now):** verification review automation is comment-only. It posts identified comments and nothing else. It never approves, merges, labels, changes required checks or settings, and never receives secrets or write tokens from PR code. Its output is never human review, approval, or a required status. No workflow merge timing changes this rule.
 
-**Approved policy (Dylan, 17 Dec 2026):** review automation posts comments only. It never approves, merges, labels, changes required checks or settings, and never receives secrets or write tokens from PR code. An automated comment is never human review or approval. Bringing the workflow into line with this is planned under issue #1705 and is not yet in code; until it lands, the APPROVE behavior above is still live and must not be cited as approval.
+**Code state on `main` (discrepancy, not policy):** `verified-review.yml` runs `tools/ci/verified_review.cjs`, which still submits an APPROVE bot review for owner-authored, same-repository documentation-only PRs after the five listed Actions workflows (CI - fast, Integration, Connected acceptance, Dependency review, Secret scan) succeed for that exact head. It rechecks on `workflow_run` and on manual dispatch with a PR number, and rejects drafts, deleted files, foreign authors/forks, changed heads, incomplete listings, workflow/source/requirement/license edits and unresolved requested changes. Until the code is brought into line with the standing policy, that APPROVE is not approval and must not be cited as one. The code correction is tracked in #1705.
 
-The policy has deterministic rejection tests in `tests/ci/verified_review.test.cjs`. An automated pass is never evidence that all application acceptance criteria are satisfied.
+The deterministic rejection tests in `tests/ci/verified_review.test.cjs` cover the current code. An automated pass is never evidence that all application acceptance criteria are satisfied.
 
 ## Python and runtime dependency maintenance
 

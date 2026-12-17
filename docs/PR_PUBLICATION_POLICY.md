@@ -45,13 +45,14 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
    required check until the integration owner switches required checks after the
    workflows pass. This policy does not edit workflow files.
 7. **Independent review.** Review is by a reviewer who did not author the change.
-   DeepSeek Flash High is an accepted independent non-author reviewer and may run in
-   parallel with a Codex or Claude reviewer. Security or data-integrity changes get a
-   second independent reviewer. Dylan approved review automation that posts comments
-   only: it never approves, merges, labels, changes required checks or settings, and
-   never receives secrets or write tokens from PR code. Secret-scan results are
-   reported redacted. An automated AI review comment is never human review or
-   approval, and neither is a status check.
+   DeepSeek Flash High is the only approved hosted AI reviewer (an approved exception)
+   and may run in parallel with an optional Codex or Claude reviewer. No other paid
+   hosted review is used. Security or data-integrity changes get a second independent
+   reviewer. Review automation is comment-only, as Dylan approved: it never approves,
+   merges, labels, changes required checks or settings, and never receives secrets or
+   write tokens from PR code. This standing rule does not depend on any workflow
+   change landing. Secret-scan results are reported redacted. An automated AI review
+   comment is never human review or approval, and neither is a status check.
 
 ## Read-only preflight and classification
 
