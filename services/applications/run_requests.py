@@ -151,6 +151,13 @@ def queue_mock_run(store, profile_id, application_id, *, submit=False, request_i
                     or previous["params"].get("resume_binding") != resume_binding):
                 raise AttemptConflict("APPLICATION_RUN_REQUEST_REUSED")
             return _view(previous, replayed=True)
+        # Fence the pause state in the same application-locked transaction as
+        # the durable queue insert. The API admission check is intentionally
+        # only an early refusal; this is the authoritative race barrier.
+        from services.applications.rehearsal_store import require_application_unpaused
+        require_application_unpaused(
+            connection, profile_id, application_id, lock=True,
+        )
         if application["state"] in {"SUBMITTING", "SUBMISSION_UNCONFIRMED"}:
             raise AttemptConflict("RECONCILIATION_REQUIRED")
         if application["state"] == "CONFIRMED":
