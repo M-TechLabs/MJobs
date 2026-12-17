@@ -1,6 +1,7 @@
 """Connected browser proof for profile-scoped job actions."""
 from copy import deepcopy
 from pathlib import Path
+import hashlib
 import json
 import re
 import tempfile
@@ -41,6 +42,25 @@ def _persisted_application_activity(store):
         }
 
 
+def _content_digest(store):
+    # Hash every row of every table in primary-key order, so updates and
+    # delete/insert swaps change the digest even when row counts do not.
+    digest = hashlib.sha256()
+    with store.engine.connect() as connection:
+        for table in persistence_models.metadata.sorted_tables:
+            order = list(table.primary_key.columns) or list(table.c)
+            for row in connection.execute(select(table).order_by(*order)).mappings():
+                digest.update(table.name.encode())
+                digest.update(json.dumps(dict(row), sort_keys=True, default=str).encode())
+    return digest.hexdigest()
+
+
+def _is_exact_alignment_preview(method, url, expected_path):
+    parts = urlsplit(url)
+    return (method.upper() == "POST" and parts.path == expected_path and
+            not parts.query and not parts.fragment)
+
+
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
                      "Build apps/web before browser acceptance")
 class JobActions193BrowserTests(unittest.TestCase):
@@ -54,6 +74,7 @@ class JobActions193BrowserTests(unittest.TestCase):
             thread_started = False
             external_requests = []
             unexpected_mutations = []
+            alignment_preview_guard = []
             original_navigation_requests = []
             try:
                 store.migrate()
@@ -83,6 +104,12 @@ class JobActions193BrowserTests(unittest.TestCase):
                 company_path_segment = quote(job["company_id"], safe="~!*'()-._")
                 expected_preference_path = (
                     f"/profiles/fixture/company-preferences/{company_path_segment}")
+                # The job page auto-previews alignment for the active profile, both before
+                # and after the profile switch. Admit only these two exact routes, bound to
+                # the one synthetic job, and no other profile, job, or query.
+                expected_alignment_paths = tuple(
+                    f"/profiles/{profile}/jobs/{job['id']}/resume-alignment-preview"
+                    for profile in ("fixture", "other"))
                 app = create_app(store, "http://127.0.0.1:1", root,
                                  "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
                 server = uvicorn.Server(uvicorn.Config(
@@ -123,6 +150,23 @@ class JobActions193BrowserTests(unittest.TestCase):
                                 return
 
                             if request.method.upper() not in {"GET", "HEAD", "OPTIONS"}:
+                                if any(_is_exact_alignment_preview(
+                                        request.method, request.url, path)
+                                       for path in expected_alignment_paths):
+                                    # Read-only resume-alignment preview: admit only the two exact
+                                    # routes for this job, and prove per request that persisted
+                                    # state is unchanged across the fetch.
+                                    before_preview = _content_digest(store)
+                                    response = route.fetch(max_redirects=0)
+                                    after_preview = _content_digest(store)
+                                    alignment_preview_guard.append({
+                                        "status": response.status,
+                                        "read_only": response.status == 200 and
+                                        response.json().get("read_only") is True,
+                                        "unchanged": before_preview == after_preview,
+                                    })
+                                    route.fulfill(response=response)
+                                    return
                                 try:
                                     payload = json.loads(request.post_data or "")
                                 except (TypeError, ValueError):
@@ -258,6 +302,13 @@ class JobActions193BrowserTests(unittest.TestCase):
                             "Company preference action changed applications, attempts, or operations")
                         self.assertEqual(external_requests, [])
                         self.assertEqual(unexpected_mutations, [])
+                        self.assertTrue(alignment_preview_guard,
+                                        "resume-alignment preview was never admitted")
+                        for guard in alignment_preview_guard:
+                            self.assertEqual(guard["status"], 200)
+                            self.assertTrue(guard["read_only"])
+                            self.assertTrue(guard["unchanged"],
+                                            "resume-alignment preview changed persisted state")
                     finally:
                         try:
                             if context is not None:
@@ -279,6 +330,49 @@ class JobActions193BrowserTests(unittest.TestCase):
                             sock.close()
                     finally:
                         store.engine.dispose()
+
+
+class JobActions193AlignmentGuardNegativeControls(unittest.TestCase):
+    """Synthetic negative controls proving the alignment-preview guard is not vacuous."""
+
+    FIXTURE = "/profiles/fixture/jobs/job-a/resume-alignment-preview"
+    OTHER = "/profiles/other/jobs/job-a/resume-alignment-preview"
+
+    def _admitted(self, method, url):
+        return any(_is_exact_alignment_preview(method, url, path)
+                   for path in (self.FIXTURE, self.OTHER))
+
+    def test_only_the_two_exact_post_routes_for_the_job_are_admitted(self):
+        base = "http://127.0.0.1:1"
+        self.assertTrue(self._admitted("POST", base + self.FIXTURE))
+        self.assertTrue(self._admitted("post", base + self.OTHER))
+        for url, method in [
+            (base + "/profiles/fixture/jobs/job-b/resume-alignment-preview", "POST"),
+            (base + "/profiles/third/jobs/job-a/resume-alignment-preview", "POST"),
+            (base + "/profiles/fixture/jobs/job-a/view", "POST"),
+            (base + "/profiles/fixture/company-preferences/c-1", "PUT"),
+            (base + self.FIXTURE + "/extra", "POST"),
+            (base + self.FIXTURE + "?x=1", "POST"),
+            (base + self.OTHER + "#frag", "POST"),
+            (base + self.FIXTURE, "PUT"),
+            (base + self.FIXTURE, "GET"),
+        ]:
+            with self.subTest(url=url, method=method):
+                self.assertFalse(self._admitted(method, url))
+
+    def test_persisted_content_change_alters_the_digest(self):
+        with tempfile.TemporaryDirectory(prefix="mjobs-alignment-digest-") as directory:
+            store = Store(f"sqlite:///{(Path(directory) / 'digest.db').as_posix()}")
+            try:
+                store.migrate()
+                store.bind_workspace_mode("FIXTURE")
+                store.save_profile(deepcopy(PROFILE))
+                before = _content_digest(store)
+                self.assertEqual(before, _content_digest(store))
+                store.save_profile({**deepcopy(PROFILE), "name": "Changed Synthetic Name"})
+                self.assertNotEqual(before, _content_digest(store))
+            finally:
+                store.engine.dispose()
 
 
 if __name__ == "__main__":
