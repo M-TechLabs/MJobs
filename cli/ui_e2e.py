@@ -2266,7 +2266,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 navigation("Jobs")
                 select_data_job()
             first_resume = next(row for row in first_documents if row["kind"] == "resume")
-            assert first_resume['created_at'] and first_resume['generation_model'] == 'deterministic-fact-copy-v2'
+            assert first_resume['created_at'] and first_resume['generation_model'] == 'deterministic-fact-copy-v2', {key: first_resume.get(key) for key in ('id', 'version', 'template', 'created_at', 'generation_model', 'state')}
             assert [fact['text'] for fact in first_resume['facts_used']] == ['Python']
             navigation("Applications")
             page.get_by_role("button", name="Example Systems Inc. Data Engineer", exact=True).click()
