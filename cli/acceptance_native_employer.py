@@ -335,7 +335,7 @@ def validate_receipt(receipt, baseline, public, public_sha, runtime, run_id):
     except (AttributeError, ValueError):
         posting_activity = None
         posting_activity_valid = False
-    source_payload = dict(jobs_seen=1, rejected=0, provider='greenhouse',
+    source_payload = dict(jobs_seen=1, duplicates=0, rejected=0, provider='greenhouse',
                           posting_activity=posting_activity,
                           observation_id=link['quality_observation_id'], native_posting_id=JOB_ID,
                           parent_operation_id=proof['collection_operation_id'], parent_operation_attempt=1)

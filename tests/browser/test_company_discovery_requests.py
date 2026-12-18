@@ -152,7 +152,7 @@ class CompanyDiscoveryRequestsBrowserTests(unittest.TestCase):
                         candidate_pattern = "**/source-candidates?profile_id=fixture"
                         page.route(candidate_pattern, lambda route: held_candidates.append(route))
                         with page.expect_request(lambda request: "/source-candidates?profile_id=fixture" in request.url):
-                            with page.expect_response(lambda response: response.request.method == "GET" and response.url.endswith("/company-discovery/requests")):
+                            with page.expect_response(lambda response: response.request.method == "GET" and urlsplit(response.url).path.endswith("/company-discovery/requests")):
                                 page.get_by_role("button", name="Refresh activity", exact=True).click()
                         page.get_by_role("button", name="Sources", exact=True).click()
                         try:

@@ -105,6 +105,10 @@ def _paused_application_operation(store, operation_id):
                 "APPLY_MOCK", "APPLICATION_FORM_REVIEW"}
                 or operation["state"] != "QUEUED" or operation["cancel_requested"]):
             return None
+        # No application row means no pause control can exist for it, whether or not
+        # the params name a profile; the worker's own lookup still decides that run.
+        if not _application_row_exists(connection, operation["entity_id"]):
+            return None
         params = operation["params"] if isinstance(operation["params"], dict) else {}
         profile_id = params.get("profile_id")
         if not isinstance(profile_id, str) or not profile_id:
@@ -112,11 +116,7 @@ def _paused_application_operation(store, operation_id):
                 m.applications.c.id == operation["entity_id"],
             )).scalar_one_or_none()
         if not _profile_id_resolved(profile_id):
-            # No application row means no pause control can exist for it; the
-            # worker's own lookup still decides that run. Other unresolved
-            # states keep failing closed.
-            if not _application_row_exists(connection, operation["entity_id"]):
-                return None
+            # Other unresolved states keep failing closed.
             return "APPLICATION_AUTOMATION_CONTROL_UNAVAILABLE"
         try:
             require_application_unpaused(
