@@ -83,12 +83,10 @@ current evidence.
 
 ## CI artifacts
 
-Repository GitHub Actions are disabled, so the artifact names below describe
-the retained workflow's historical design and are reference only; they are not
-produced by a current hosted run. Operator-owned local checks, as described in
-[`docs/PR_PUBLICATION_POLICY.md`](PR_PUBLICATION_POLICY.md), are the current
-evidence path. The retained fast CI workflow, when it was enabled, uploaded
-machine-readable receipts even when a gate failed:
+GitHub Actions run the retained fast CI workflow as non-blocking PR checks. The
+artifact names below describe that workflow's design; the owner-operated local
+status is described in [`docs/PR_PUBLICATION_POLICY.md`](PR_PUBLICATION_POLICY.md).
+The workflow uploads machine-readable receipts even when a gate failed:
 
 - `unit-results` contains `backend-coverage.json`,
   `backend-coverage-gate.json`, and `provider-task-matrix.json` alongside the

@@ -257,7 +257,7 @@ Browser readback can select that exact source/profile with
   automatic retention/garbage-collection policy is implemented yet.
 - Public GitHub Actions run reviewed CI and synthetic checks independently. A missing,
   failing, or incomplete hosted check is not a PASS; local validation alone does not
-  establish full release or catalogue acceptance. Paid AI reviewers remain disabled.
+  establish full release or catalogue acceptance. Paid hosted AI review is unavailable; DeepSeek Flash High is the accepted independent AI reviewer.
 
 The full requirement catalogue is preserved. These limits are delivery scope,
 not deleted requirements.

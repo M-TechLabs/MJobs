@@ -647,3 +647,45 @@ fc322c6b3e5d8c694bb5502acb0a8b255e7acec8:docs/evidence/2026-11-07-ref002-bounded
 ff091c350161f72d7bded6078c8cb81635a57969:docs/evidence/2026-12-07-quality-monitor-scan-scope.json:generic-api-key:9
 # Verified Git blob ID of the committed regression test; no credential.
 ff091c350161f72d7bded6078c8cb81635a57969:docs/evidence/2026-12-07-quality-monitor-scan-scope.json:generic-api-key:10
+
+# Verified: value equals the git blob SHA-1 of the keyed repo path at this commit (docs/evidence git_blobs manifest); not a credential.
+e25e351093b6abb7f688f8d88620c5343b95aaf2:docs/evidence/2026-12-16-mj-ref-044-profile-section-recommendations.json:generic-api-key:53
+5d2106867f5aa41b4cdc9318c36da7e0c7dbbad2:docs/evidence/2026-12-16-mj-ref-052-resume-impact.json:generic-api-key:58
+355a4d85e116f22b9731e6e91e536fdbf8b8b5d7:docs/evidence/2026-12-14-guarded-application-and-source-acceptance.json:generic-api-key:147
+410e8b1716ea5d444738f1a8363d102f3010204f:docs/evidence/2026-12-14-mj-req-118-application-priority.json:generic-api-key:76
+410e8b1716ea5d444738f1a8363d102f3010204f:docs/evidence/2026-12-14-mj-req-118-application-priority.json:generic-api-key:77
+a2d8374aaa3ad2ad0ec6d6eff8a5931bd5c4bb2e:docs/evidence/2026-12-13-mj-ref-023-gmail-verification-acceptance.json:generic-api-key:51
+# Verified: value equals the SHA-256 of the keyed repo path at this commit (source_sha256 manifest); not a credential.
+316dca52bceebfab36370b502c4c6b791aeaa62e:docs/evidence/2026-12-14-mj-req-297-protected-autonomy-recheck.json:generic-api-key:23
+# source_sha256/sha256 digest manifest entries keyed by repo path (64-hex SHA-256 digests, not credentials); digest not recomputed for these, classified from structure.
+8d0992d92c748854c06ed3fbe9e20bc4246d30b1:docs/evidence/2026-12-14-mj-req-112-match-score-availability.json:generic-api-key:35
+8d0992d92c748854c06ed3fbe9e20bc4246d30b1:docs/evidence/2026-12-14-mj-req-112-match-score-availability.json:generic-api-key:38
+8d0992d92c748854c06ed3fbe9e20bc4246d30b1:docs/evidence/2026-12-14-mj-req-112-match-score-availability.json:generic-api-key:40
+558c4211c6c3685710f1a3a24dff9bf79c173799:docs/evidence/2026-12-14-mj-req-203-first-party-freshness.json:generic-api-key:42
+a787896c6a00bcc35990a00a9c6a6edafb7c110a:docs/evidence/2026-12-13-mj-req-111-typed-ai-output.json:generic-api-key:63
+a787896c6a00bcc35990a00a9c6a6edafb7c110a:docs/evidence/2026-12-13-mj-req-111-typed-ai-output.json:generic-api-key:70
+56271a0821101c1cc7e4dc375570f265982cd209:docs/evidence/2026-12-13-mj-req-200-dashboard-metrics.json:generic-api-key:48
+a0cce7d047503ae37db3e35b6040e58208fe3bce:docs/evidence/2026-12-13-verified-cookie-acls-and-source-sandbox.json:generic-api-key:30
+a0cce7d047503ae37db3e35b6040e58208fe3bce:docs/evidence/2026-12-13-verified-cookie-acls-and-source-sandbox.json:generic-api-key:31
+f88b88c270f916f609e8f4e3ace214d1b6534648:docs/evidence/2026-12-13-mj-req-297-autonomy-guards.json:generic-api-key:34
+c29f0851d64fd6af1f1abf6eb57abe9445efa591:docs/evidence/2026-12-13-mj-req-183-worker-health.json:generic-api-key:34
+bd28609a224e6cb141ab4156fb9c59a238e59a83:docs/evidence/2026-12-13-verified-partial-browser-privacy-source-progress.json:generic-api-key:91
+cc52bb6ede5af4a1ad124e72d9bcc955d57b31b3:docs/evidence/2026-12-13-mj-req-235-browser-resources.json:generic-api-key:21
+cc52bb6ede5af4a1ad124e72d9bcc955d57b31b3:docs/evidence/2026-12-13-mj-req-235-browser-resources.json:generic-api-key:24
+cc52bb6ede5af4a1ad124e72d9bcc955d57b31b3:docs/evidence/2026-12-13-mj-req-235-browser-resources.json:generic-api-key:32
+cc52bb6ede5af4a1ad124e72d9bcc955d57b31b3:docs/evidence/2026-12-13-mj-req-235-browser-resources.json:generic-api-key:34
+cc52bb6ede5af4a1ad124e72d9bcc955d57b31b3:docs/evidence/2026-12-13-mj-req-235-browser-resources.json:generic-api-key:35
+8e8c524d3388b120912cf2cfc78a699fd96aba8a:docs/evidence/2026-12-13-mj-req-141-mock-intervention-resume.json:generic-api-key:22
+8e8c524d3388b120912cf2cfc78a699fd96aba8a:docs/evidence/2026-12-13-mj-req-141-mock-intervention-resume.json:generic-api-key:24
+8e8c524d3388b120912cf2cfc78a699fd96aba8a:docs/evidence/2026-12-13-mj-req-141-mock-intervention-resume.json:generic-api-key:29
+8e8c524d3388b120912cf2cfc78a699fd96aba8a:docs/evidence/2026-12-13-mj-req-141-mock-intervention-resume.json:generic-api-key:30
+8e8c524d3388b120912cf2cfc78a699fd96aba8a:docs/evidence/2026-12-13-mj-req-141-mock-intervention-resume.json:generic-api-key:31
+8e8c524d3388b120912cf2cfc78a699fd96aba8a:docs/evidence/2026-12-13-mj-req-141-mock-intervention-resume.json:generic-api-key:32
+8e8c524d3388b120912cf2cfc78a699fd96aba8a:docs/evidence/2026-12-13-mj-req-141-mock-intervention-resume.json:generic-api-key:37
+e77221431f6799d12bc63af5a48099dc9678e955:docs/evidence/2026-12-13-mj-req-082-company-discovery-activity.json:generic-api-key:33
+5fcdcba4f6e1c09877ef82243b9cf5c6404fc29c:docs/evidence/2026-12-13-mj-req-160-retries-acceptance.json:generic-api-key:38
+ebfbd7668bc5b268379ade16c4b6eaa8a530917e:docs/evidence/2026-12-13-mj-req-193-bulk-actions-acceptance.json:generic-api-key:16
+# Synthetic idempotency_key literal in a unit test; not a credential.
+2dd7c8c5f9de32108791019a2d6ad7476692f9b1:tests/unit/test_feature_studio_control.py:generic-api-key:125
+# Public taxonomy field alias in the same file and rule as the reviewed entry at the top of this file; not a LinkedIn OAuth client ID.
+7b28e98c9590f413298882e2ffe945f1d234bb75:contracts/semantic_field_taxonomy.v1.json:linkedin-client-id:29
