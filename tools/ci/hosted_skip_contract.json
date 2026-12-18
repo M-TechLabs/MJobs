@@ -6,6 +6,45 @@
   "suites": {
     "unit": [
       {
+        "reason": "runs Set-MJobsUserStartup.ps1, whose handle operations are kernel32 P/Invoke (no kernel32 on non-Windows)",
+        "nodeids": [
+          "tests/unit/test_mjobs_user_startup_397.py::test_copied_marker_without_record_is_neither_adopted_nor_removed",
+          "tests/unit/test_mjobs_user_startup_397.py::test_fixed_stage_with_identity_mismatch_is_refused_and_untouched",
+          "tests/unit/test_mjobs_user_startup_397.py::test_foreign_file_at_owned_name_is_never_overwritten_or_removed",
+          "tests/unit/test_mjobs_user_startup_397.py::test_injected_lookup_fault_is_not_absence_and_mutates_nothing[OptIn]",
+          "tests/unit/test_mjobs_user_startup_397.py::test_injected_lookup_fault_is_not_absence_and_mutates_nothing[OptOut]",
+          "tests/unit/test_mjobs_user_startup_397.py::test_injected_lookup_fault_is_not_absence_and_mutates_nothing[Status]",
+          "tests/unit/test_mjobs_user_startup_397.py::test_interrupted_install_after_rename_before_commit_is_completed_without_rewrite",
+          "tests/unit/test_mjobs_user_startup_397.py::test_interrupted_removal_is_completed_by_opt_out_and_leaves_no_record",
+          "tests/unit/test_mjobs_user_startup_397.py::test_interrupted_removal_with_entry_already_gone_clears_record",
+          "tests/unit/test_mjobs_user_startup_397.py::test_interrupted_update_with_prior_object_retired_is_restored_then_removed",
+          "tests/unit/test_mjobs_user_startup_397.py::test_interrupted_update_with_unknown_identity_is_refused_and_nothing_is_touched",
+          "tests/unit/test_mjobs_user_startup_397.py::test_loose_marker_substring_without_exact_owned_line_is_foreign",
+          "tests/unit/test_mjobs_user_startup_397.py::test_more_unverifiable_generation_files_than_the_limit_fail_closed",
+          "tests/unit/test_mjobs_user_startup_397.py::test_no_tombstone_temp_or_stage_pattern_is_left_in_startup_after_a_normal_run",
+          "tests/unit/test_mjobs_user_startup_397.py::test_opt_in_and_opt_out_preserve_unrelated_caller_entries_and_leave_no_artifacts",
+          "tests/unit/test_mjobs_user_startup_397.py::test_opt_in_creates_owned_entry_bound_by_record_outside_startup",
+          "tests/unit/test_mjobs_user_startup_397.py::test_opt_in_is_idempotent_and_writes_no_new_generation",
+          "tests/unit/test_mjobs_user_startup_397.py::test_opt_out_removes_owned_entry_and_its_record_and_is_safe_when_absent",
+          "tests/unit/test_mjobs_user_startup_397.py::test_owned_opt_out_with_entry_pinned_by_foreign_handle_fails_closed_without_delete",
+          "tests/unit/test_mjobs_user_startup_397.py::test_owned_update_with_entry_pinned_by_foreign_handle_refuses_before_any_mutation",
+          "tests/unit/test_mjobs_user_startup_397.py::test_pending_install_whose_stage_did_not_survive_a_crash_rolls_back_then_creates",
+          "tests/unit/test_mjobs_user_startup_397.py::test_pending_install_with_a_foreign_object_at_the_stage_name_is_refused_and_untouched",
+          "tests/unit/test_mjobs_user_startup_397.py::test_pending_update_with_retired_and_staged_objects_restores_exact_pair_and_preserves_survivor",
+          "tests/unit/test_mjobs_user_startup_397.py::test_record_and_installed_entry_survive_creation_handle_close_with_matching_identities",
+          "tests/unit/test_mjobs_user_startup_397.py::test_record_for_another_checkout_is_refused_and_nothing_is_removed",
+          "tests/unit/test_mjobs_user_startup_397.py::test_redirected_startup_folder_through_a_symlink_is_used_and_contained",
+          "tests/unit/test_mjobs_user_startup_397.py::test_repeated_cycles_never_accumulate_artifacts_or_touch_foreign_files",
+          "tests/unit/test_mjobs_user_startup_397.py::test_repeated_interruptions_do_not_accumulate_records_or_stages",
+          "tests/unit/test_mjobs_user_startup_397.py::test_repeated_pre_pending_interruptions_cannot_accumulate_or_delete_a_foreign_entry",
+          "tests/unit/test_mjobs_user_startup_397.py::test_replaced_entry_with_copied_bytes_fails_identity_check_and_is_preserved",
+          "tests/unit/test_mjobs_user_startup_397.py::test_second_owned_entry_under_another_name_is_refused",
+          "tests/unit/test_mjobs_user_startup_397.py::test_status_reports_pending_state_without_mutating",
+          "tests/unit/test_mjobs_user_startup_397.py::test_truncated_newer_generation_is_ignored_and_superseded_record_still_governs",
+          "tests/unit/test_mjobs_user_startup_397.py::test_unreferenced_stage_and_unverifiable_record_are_left_untouched_and_never_adopted"
+        ]
+      },
+      {
         "reason": "Native NTFS junction fixture",
         "nodeids": [
           "tests/unit/test_protected_config_backup.py::ProtectedConfigFilesystemTests::test_ntfs_junction_ancestor_is_rejected"

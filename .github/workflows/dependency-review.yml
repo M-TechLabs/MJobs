@@ -3,11 +3,12 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
+  merge_group:
 permissions:
   contents: read
 concurrency:
-  group: dependencies-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: dependencies-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   review:
     name: Dependencies / introduced vulnerabilities
@@ -21,3 +22,6 @@ jobs:
         with:
           fail-on-severity: high
           comment-summary-in-pr: never
+          # Merge-queue runs have no pull_request payload; compare the queue commits explicitly.
+          base-ref: ${{ github.event.merge_group.base_sha }}
+          head-ref: ${{ github.event.merge_group.head_sha }}

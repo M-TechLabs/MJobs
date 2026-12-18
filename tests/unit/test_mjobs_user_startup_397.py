@@ -19,8 +19,9 @@ import shutil
 import stat
 import struct
 import subprocess
+import sys
 import uuid
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -31,6 +32,13 @@ MARKER = "MJOBS-USER-STARTUP-397"
 RECORD_RE = re.compile(r"^ownership-\d{10}\.json$")
 TOMB_RE = re.compile(r"^\.[0-9a-fA-F]{32}\.owned-tomb$")
 TEMP_RE = re.compile(r"^\.[0-9a-fA-F]{32}\.tmp$")
+
+# These tests run Set-MJobsUserStartup.ps1, whose handle layer is kernel32 P/Invoke (CreateFileW, ReadFile,
+# SetFileInformationByHandle, ...). Non-Windows PowerShell has no kernel32, so they can only run on Windows.
+_REQUIRES_WIN32 = pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="runs Set-MJobsUserStartup.ps1, whose handle operations are kernel32 P/Invoke (no kernel32 on non-Windows)",
+)
 
 
 def _shell() -> str:
@@ -47,7 +55,7 @@ def _contained(path: Path, sandbox: Path) -> bool:
 
 
 def _isolated_env(sandbox: Path) -> dict[str, str]:
-    dirs = {name: sandbox / "env" / name for name in ("appdata", "localappdata", "userprofile", "temp")}
+    dirs = {name: sandbox / "env" / name for name in ("appdata", "localappdata", "userprofile", "temp", "systemroot")}
     for directory in dirs.values():
         directory.mkdir(parents=True, exist_ok=True)
     env = {
@@ -57,7 +65,8 @@ def _isolated_env(sandbox: Path) -> dict[str, str]:
         "TEMP": str(dirs["temp"]),
         "TMP": str(dirs["temp"]),
         "PATH": os.environ.get("PATH", ""),
-        "SystemRoot": os.environ.get("SystemRoot", r"C:\Windows"),
+        # Windows keeps the real SystemRoot. Elsewhere the script's Join-Path needs a resolvable synthetic root.
+        "SystemRoot": os.environ.get("SystemRoot") or str(dirs["systemroot"]),
     }
     if "PSModulePath" in os.environ:
         env["PSModulePath"] = os.environ["PSModulePath"]
@@ -79,7 +88,9 @@ def _spawn(sandbox: Path, root: Path, state: Path, repo_arg: str, *extra: str, a
     assert "-StartupRoot" in argv and argv[argv.index("-StartupRoot") + 1] == str(root)
     assert "-StateRoot" in argv and argv[argv.index("-StateRoot") + 1] == str(state)
     repo_path = Path(repo_arg)
-    if not (repo_path.is_absolute() and not repo_path.exists()):
+    # Bad-root probes name Windows drive paths; PureWindowsPath keeps them absolute on every host, so the same
+    # nonexistent-probe exemption applies on Linux as on Windows.
+    if not (PureWindowsPath(repo_arg).is_absolute() and not repo_path.exists()):
         # A bad-root probe must not name a real location; every other RepoRoot must be inside the sandbox.
         assert _contained(repo_path, sandbox), f"RepoRoot escapes the sandbox: {repo_arg}"
     for key in ("APPDATA", "LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP"):
@@ -222,6 +233,7 @@ def test_default_absence_status_reports_absent_and_writes_nothing(sandbox, root,
     assert not state.exists() or list(state.iterdir()) == []
 
 
+@_REQUIRES_WIN32
 def test_opt_in_creates_owned_entry_bound_by_record_outside_startup(sandbox, root, state, checkout):
     result = _run("OptIn", sandbox, root, state, checkout)
     assert result.returncode == 0, result.stderr
@@ -239,6 +251,7 @@ def test_opt_in_creates_owned_entry_bound_by_record_outside_startup(sandbox, roo
     assert "PRESENT_OWNED" in _run("Status", sandbox, root, state, checkout).stdout
 
 
+@_REQUIRES_WIN32
 def test_opt_in_is_idempotent_and_writes_no_new_generation(sandbox, root, state, checkout):
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
     first = (root / ENTRY).read_bytes()
@@ -250,6 +263,7 @@ def test_opt_in_is_idempotent_and_writes_no_new_generation(sandbox, root, state,
     assert _records(state) == records_before
 
 
+@_REQUIRES_WIN32
 def test_opt_in_and_opt_out_preserve_unrelated_caller_entries_and_leave_no_artifacts(sandbox, root, state, checkout):
     caller = root / "caller-shortcut.lnk"
     caller.write_bytes(b"caller shortcut bytes")
@@ -265,6 +279,7 @@ def test_opt_in_and_opt_out_preserve_unrelated_caller_entries_and_leave_no_artif
     assert _records(state) == []
 
 
+@_REQUIRES_WIN32
 def test_opt_out_removes_owned_entry_and_its_record_and_is_safe_when_absent(sandbox, root, state, checkout):
     assert _run("OptOut", sandbox, root, state, checkout).returncode == 0  # absent: no-op
     assert list(root.iterdir()) == []
@@ -281,6 +296,7 @@ def test_opt_out_removes_owned_entry_and_its_record_and_is_safe_when_absent(sand
     assert "ABSENT" in again.stdout
 
 
+@_REQUIRES_WIN32
 def test_foreign_file_at_owned_name_is_never_overwritten_or_removed(sandbox, root, state, checkout):
     foreign = root / ENTRY
     foreign.write_bytes(b"@echo off\r\necho caller owns this\r\n")
@@ -297,6 +313,7 @@ def test_foreign_file_at_owned_name_is_never_overwritten_or_removed(sandbox, roo
 
 # --- copied marker, mismatched identity and record-binding cases -----------------------------------
 
+@_REQUIRES_WIN32
 def test_copied_marker_without_record_is_neither_adopted_nor_removed(sandbox, root, state, checkout):
     copied = root / ENTRY
     # Explicit CRLF bytes: text-mode write_text would translate each \r\n into \r\r\n on Windows.
@@ -316,6 +333,7 @@ def test_copied_marker_without_record_is_neither_adopted_nor_removed(sandbox, ro
     assert _records(state) == []
 
 
+@_REQUIRES_WIN32
 def test_replaced_entry_with_copied_bytes_fails_identity_check_and_is_preserved(sandbox, root, state, checkout):
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
     entry = root / ENTRY
@@ -338,6 +356,7 @@ def test_replaced_entry_with_copied_bytes_fails_identity_check_and_is_preserved(
     assert _records(state) == record_before
 
 
+@_REQUIRES_WIN32
 def test_record_for_another_checkout_is_refused_and_nothing_is_removed(sandbox, root, state, checkout, other_checkout):
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
     record = state / _records(state)[-1]
@@ -351,6 +370,7 @@ def test_record_for_another_checkout_is_refused_and_nothing_is_removed(sandbox, 
     assert (root / ENTRY).read_bytes() == before
 
 
+@_REQUIRES_WIN32
 def test_truncated_newer_generation_is_ignored_and_superseded_record_still_governs(sandbox, root, state, checkout):
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
     committed = _records(state)
@@ -384,6 +404,7 @@ def test_interrupted_install_before_rename_is_rolled_back_then_installed_cleanly
     assert _latest_record(state)["state"] == "committed"
 
 
+@_REQUIRES_WIN32
 def test_interrupted_install_after_rename_before_commit_is_completed_without_rewrite(sandbox, root, state, checkout):
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
     entry = root / ENTRY
@@ -399,6 +420,7 @@ def test_interrupted_install_after_rename_before_commit_is_completed_without_rew
     assert _names(root) == {ENTRY}
 
 
+@_REQUIRES_WIN32
 def test_interrupted_removal_is_completed_by_opt_out_and_leaves_no_record(sandbox, root, state, checkout):
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
     entry = root / ENTRY
@@ -413,6 +435,7 @@ def test_interrupted_removal_is_completed_by_opt_out_and_leaves_no_record(sandbo
     assert _records(state) == []
 
 
+@_REQUIRES_WIN32
 def test_interrupted_removal_with_entry_already_gone_clears_record(sandbox, root, state, checkout):
     state.mkdir(parents=True)
     _write_gen(state, 1, {
@@ -425,6 +448,7 @@ def test_interrupted_removal_with_entry_already_gone_clears_record(sandbox, root
     assert _records(state) == []
 
 
+@_REQUIRES_WIN32
 def test_interrupted_update_with_prior_object_retired_is_restored_then_removed(sandbox, root, state, checkout):
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
     entry = root / ENTRY
@@ -445,6 +469,7 @@ def test_interrupted_update_with_prior_object_retired_is_restored_then_removed(s
     assert _records(state) == []
 
 
+@_REQUIRES_WIN32
 def test_pending_update_with_retired_and_staged_objects_restores_exact_pair_and_preserves_survivor(
     sandbox, root, state, checkout,
 ):
@@ -485,6 +510,7 @@ def test_pending_update_with_retired_and_staged_objects_restores_exact_pair_and_
     assert committed["pending"] is None
 
 
+@_REQUIRES_WIN32
 def test_interrupted_update_with_unknown_identity_is_refused_and_nothing_is_touched(sandbox, root, state, checkout):
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
     entry = root / ENTRY
@@ -528,6 +554,7 @@ def _install_prior_version(sandbox, root, state, checkout):
     }, checkout)
 
 
+@_REQUIRES_WIN32
 def test_repeated_cycles_never_accumulate_artifacts_or_touch_foreign_files(sandbox, root, state, checkout, other_checkout):
     caller = root / "caller-shortcut.lnk"
     caller.write_bytes(b"caller shortcut bytes")
@@ -553,6 +580,7 @@ def test_repeated_cycles_never_accumulate_artifacts_or_touch_foreign_files(sandb
     assert caller.read_bytes() == b"caller shortcut bytes"
 
 
+@_REQUIRES_WIN32
 def test_no_tombstone_temp_or_stage_pattern_is_left_in_startup_after_a_normal_run(sandbox, root, state, checkout):
     _install_prior_version(sandbox, root, state, checkout)
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
@@ -561,6 +589,7 @@ def test_no_tombstone_temp_or_stage_pattern_is_left_in_startup_after_a_normal_ru
     assert not [n for n in _names(state) if n.startswith(("stage-", "retired-"))]
 
 
+@_REQUIRES_WIN32
 def test_status_reports_pending_state_without_mutating(sandbox, root, state, checkout):
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
     gen = int(_records(state)[-1][len("ownership-"):-len(".json")])
@@ -593,6 +622,7 @@ def test_linked_worktree_checkout_is_refused_before_writing(sandbox, root, state
     assert list(root.iterdir()) == []
 
 
+@_REQUIRES_WIN32
 def test_second_owned_entry_under_another_name_is_refused(sandbox, root, state, checkout):
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
     other = _run("OptIn", sandbox, root, state, checkout, "-EntryName", "Other-Startup.cmd")
@@ -612,6 +642,7 @@ def test_directory_at_entry_is_foreign_and_never_receives_moved_file(sandbox, ro
     assert (root / ENTRY / "keep.txt").read_bytes() == b"caller data"
 
 
+@_REQUIRES_WIN32
 def test_loose_marker_substring_without_exact_owned_line_is_foreign(sandbox, root, state, checkout):
     foreign = root / ENTRY
     foreign.write_bytes(b"@echo off\r\necho see " + MARKER.encode("ascii") + b" in a comment only\r\n")
@@ -643,6 +674,7 @@ def test_symlink_at_entry_is_foreign_and_target_untouched(sandbox, root, state, 
 
 
 @pytest.mark.parametrize("action", ["Status", "OptIn", "OptOut"])
+@_REQUIRES_WIN32
 def test_injected_lookup_fault_is_not_absence_and_mutates_nothing(sandbox, root, state, checkout, action):
     owned = root / ENTRY
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
@@ -676,6 +708,7 @@ def test_startup_root_that_is_a_file_is_refused_not_reported_absent(sandbox, sta
     assert fake_root.read_bytes() == b"file"
 
 
+@_REQUIRES_WIN32
 def test_owned_opt_out_with_entry_pinned_by_foreign_handle_fails_closed_without_delete(sandbox, root, state, checkout):
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
     before = (root / ENTRY).read_bytes()
@@ -688,6 +721,7 @@ def test_owned_opt_out_with_entry_pinned_by_foreign_handle_fails_closed_without_
     assert _records(state) == records_before
 
 
+@_REQUIRES_WIN32
 def test_owned_update_with_entry_pinned_by_foreign_handle_refuses_before_any_mutation(sandbox, root, state, checkout):
     # Same checkout, so the update path itself is reached. The foreign handle (no FILE_SHARE_DELETE) must
     # make the handle claim with DELETE fail before any record is written or any object is moved.
@@ -704,6 +738,7 @@ def test_owned_update_with_entry_pinned_by_foreign_handle_refuses_before_any_mut
 
 # --- crash residue, foreign stage and bounded repetition -----------------------------------------------
 
+@_REQUIRES_WIN32
 def test_unreferenced_stage_and_unverifiable_record_are_left_untouched_and_never_adopted(sandbox, root, state, checkout):
     state.mkdir(parents=True)
     foreign_stage = state / "stage-ffffffffffffffffffffffffffffffff.tmp"
@@ -724,6 +759,7 @@ def test_unreferenced_stage_and_unverifiable_record_are_left_untouched_and_never
     assert _names(root) == {ENTRY}
 
 
+@_REQUIRES_WIN32
 def test_pending_install_whose_stage_did_not_survive_a_crash_rolls_back_then_creates(sandbox, root, state, checkout):
     state.mkdir(parents=True)
     _write_gen(state, 1, {
@@ -738,6 +774,7 @@ def test_pending_install_whose_stage_did_not_survive_a_crash_rolls_back_then_cre
     assert _latest_record(state)["state"] == "committed"
 
 
+@_REQUIRES_WIN32
 def test_pending_install_with_a_foreign_object_at_the_stage_name_is_refused_and_untouched(sandbox, root, state, checkout):
     state.mkdir(parents=True)
     stage_name = "stage-abcdefabcdefabcdefabcdefabcdefab.tmp"
@@ -755,6 +792,7 @@ def test_pending_install_with_a_foreign_object_at_the_stage_name_is_refused_and_
     assert _names(root) == set()
 
 
+@_REQUIRES_WIN32
 def test_repeated_interruptions_do_not_accumulate_records_or_stages(sandbox, root, state, checkout):
     for _ in range(3):
         gen = 1 + max([int(n[len("ownership-"):-len(".json")]) for n in _records(state)] or [0])
@@ -772,6 +810,7 @@ def test_repeated_interruptions_do_not_accumulate_records_or_stages(sandbox, roo
     assert not [n for n in _names(state) if n.startswith(("stage-", "retired-"))]
 
 
+@_REQUIRES_WIN32
 def test_redirected_startup_folder_through_a_symlink_is_used_and_contained(sandbox, state, checkout):
     real = sandbox / "Startup-real"
     real.mkdir()
@@ -1034,6 +1073,7 @@ def test_entry_directory_junction_is_foreign_and_target_untouched(sandbox, root,
 
 # --- creation-handle close, fixed stage and retired names, and explicit limits ------------------------
 
+@_REQUIRES_WIN32
 def test_record_and_installed_entry_survive_creation_handle_close_with_matching_identities(sandbox, root, state, checkout):
     assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
     entry = root / ENTRY
@@ -1049,6 +1089,7 @@ def test_record_and_installed_entry_survive_creation_handle_close_with_matching_
     assert not [n for n in _names(state) if n.startswith(("stage", "retired"))]
 
 
+@_REQUIRES_WIN32
 def test_repeated_pre_pending_interruptions_cannot_accumulate_or_delete_a_foreign_entry(sandbox, root, state, checkout):
     # The residue of a crash after the fixed stage was created but before its pending record is written.
     state.mkdir(parents=True)
@@ -1098,6 +1139,7 @@ def test_fixed_stage_positively_owned_by_pending_identity_is_rolled_back_by_hand
     assert _names(root) == {ENTRY}
 
 
+@_REQUIRES_WIN32
 def test_fixed_stage_with_identity_mismatch_is_refused_and_untouched(sandbox, root, state, checkout):
     state.mkdir(parents=True)
     stage = state / f"{ENTRY}.stage"
@@ -1113,6 +1155,7 @@ def test_fixed_stage_with_identity_mismatch_is_refused_and_untouched(sandbox, ro
     assert _names(root) == set()
 
 
+@_REQUIRES_WIN32
 def test_more_unverifiable_generation_files_than_the_limit_fail_closed(sandbox, root, state, checkout):
     state.mkdir(parents=True)
     for gen in range(1, 6):  # the limit is four

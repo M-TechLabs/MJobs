@@ -781,16 +781,18 @@ def test_workspace_id_uses_portable_registered_git_metadata(tmp_path):
 
 
 def test_worktree_metadata_count_bound_covers_large_shared_checkout():
+    # Runtime requires an absolute host path; a drive-letter root is absolute only on Windows.
+    fixture_root = "C:/fixtures" if os.name == "nt" else "/fixtures"
     metadata = "".join(
-        f"worktree C:/fixtures/worktree-{index}\nHEAD {'a' * 40}\ndetached\n\n"
+        f"worktree {fixture_root}/worktree-{index}\nHEAD {'a' * 40}\ndetached\n\n"
         for index in range(513)
     )
     paths = _worktree_paths_from_metadata(metadata)
     assert len(paths) == 513
-    assert paths[0] == Path("C:/fixtures/worktree-0")
-    assert paths[-1] == Path("C:/fixtures/worktree-512")
+    assert paths[0] == Path(f"{fixture_root}/worktree-0")
+    assert paths[-1] == Path(f"{fixture_root}/worktree-512")
     oversized = "".join(
-        f"worktree C:/fixtures/worktree-{index}\n"
+        f"worktree {fixture_root}/worktree-{index}\n"
         for index in range(runtime_module.MAX_REGISTERED_WORKTREES + 1)
     )
     with pytest.raises(RuntimeConfigError, match="exceeds the bound"):

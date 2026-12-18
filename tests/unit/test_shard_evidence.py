@@ -213,7 +213,8 @@ def test_ci_matrix_preserves_documented_cap_and_required_gate():
     assert doc["on"]["workflow_dispatch"]["inputs"]["shards"]["default"] == "8"
     assert jobs["required"]["env"]["SHARD_COUNT"] == "${{ inputs.shards || '8' }}"
     assert jobs["required"]["name"] == "Integration / PostgreSQL and Redis"
-    assert jobs["required"]["needs"] == "shard"
+    assert jobs["required"]["needs"] == ["changes", "shard"]
+    assert jobs["shard"]["if"] == "needs.changes.outputs.heavy == 'true'"
     assert "tools.ci.shard_evidence" in jobs["required"]["steps"][-1]["run"]
     browser = yaml.load((ROOT/".github/workflows/browser-regression.yml").read_text(), Loader=yaml.BaseLoader)
     assert browser["jobs"]["reconcile"]["needs"] == "browser"
