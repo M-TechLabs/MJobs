@@ -4,11 +4,12 @@
 
 | Gate | Trigger | Evidence |
 |---|---|---|
-| CI - fast | PR and main | Unit tests, Vitest/TypeScript/build, public workflow policy, documentation build and canonical validators. |
-| Integration | PR and main | All Python integration files across three isolated shards with disposable PostgreSQL/Redis and explicit guarded recovery database. |
-| Connected acceptance | PR/manual/weekly | Existing controlled Compose, mock ATS, browser journey and restart/persistence checks. |
+| CI - fast (`CI / required`) | PR, merge queue and main | Unit tests, Vitest/TypeScript/build, public workflow policy, documentation build and canonical validators. |
+| Integration | PR, merge queue and main | All Python integration files across eight isolated shards (docs-only changes skip them) with disposable PostgreSQL/Redis and explicit guarded recovery database. |
+| Connected acceptance (Disposable Compose) | PR, merge queue, manual, weekly | Existing controlled Compose, mock ATS, browser journey and restart/persistence checks. |
 | Browser regression | Manual/twice weekly | Every browser test file assigned to one of four disjoint shards. Known failures stay failures. |
-| Dependency review | PR | New high/critical dependency vulnerabilities block the check. |
+| Secret scan | PR, merge queue, main, weekly | Checksum-verified scanner over reviewed history with narrow reviewed fingerprints. |
+| Dependency review | PR and merge queue | New high/critical dependency vulnerabilities block the check. |
 | CodeQL | GitHub-managed | Python, JavaScript/TypeScript and Actions analysis. Open findings still need triage. |
 | Documentation site | Main/manual | Curated static docs only; no runtime databases, private logs or applicant data. |
 | Release validation | Manual/version tag | Guarded source revision, tests, image build and provenance-ready publication policy. |
@@ -31,9 +32,15 @@ owner still serializes protected integration after applicable authorization.
 
 Use short-lived PRs. Do not create a workflow that approves its own changes. Automatic successful checks are not a human review, license audit or whole-product PASS. Keep an audit trail of maintainer-authorized integration and exact tested revision.
 
-**Actual (live, read-only check on 17 Dec 2026):** GitHub Actions are enabled for all actions. The active ruleset `MJobs verified pull-request integration` requires exactly one status check, `MJobs / local change validation`, with strict up-to-date checks, resolved review threads and `required_approving_review_count: 0`. The `main history safety` ruleset blocks deletion and non-fast-forward updates. Workflow results are non-blocking under [PR publication policy](../PR_PUBLICATION_POLICY.md).
+**Actual (live, read-only check on 17 Dec 2026, before the target switch below):** GitHub Actions are enabled for all actions. The active ruleset `MJobs verified pull-request integration` requires exactly one status check, `MJobs / local change validation`, with strict up-to-date checks, resolved review threads and `required_approving_review_count: 0`. The `main history safety` ruleset blocks deletion and non-fast-forward updates. Workflow results are non-blocking under [PR publication policy](../PR_PUBLICATION_POLICY.md).
 
 **Historical (superseded):** earlier text required `CI / required` and five exact-head Actions checks. Those statements are not current requirements. Required gates still must run successfully before they are relied on, and a skipped, failed or cancelled sub-job cannot pass a required check. Full browser tests remain separately visible until their known product failures are fixed.
+
+## Target merge gate: CI / required plus merge queue
+
+Approved 2026-12-18 for `MulattoTech/MJobs`. The workflow side lands in this repository: CI, Integration, Disposable Compose, Dependencies and Secret scan run on `merge_group`; **CI / required** aggregates the local jobs and waits for the sibling hosted gates on the exact head (success or a legitimate documentation-only skip passes; failure, cancellation or a missing gate fails); superseded PR runs are cancelled while push-to-main and merge-queue runs never are. The token stays read-only (`checks: read` only on the aggregate job) and `verified-review` stays comment-only on its trusted-main trigger.
+
+The ruleset switch is done by the ruleset owner (MWorker) after merge and is not made by workflow changes: require only `CI / required`, enable merge queue and drop strict up-to-date, keep resolved review threads, the PR requirement, no-bypass, deletion and force-push protections, and retire `MJobs / local change validation` as the required status. PRs become eligible for native auto-merge after an independent non-author review GO (DeepSeek Flash High, comment-only) with no unresolved threads. Interim: since 2026-12-18 the strict up-to-date rule is off until the merge queue is enabled (the other "Native merge gate" settings still apply); PRs update only on a reported merge conflict.
 
 ## Projects and issues
 
