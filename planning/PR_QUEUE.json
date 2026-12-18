@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "policy": {
-    "max_active_prs": 32,
+    "max_active_prs": 64,
     "capacity_behavior": "warn",
     "capacity_scope": "concurrently open development PRs; drafts included; authenticated dependency automation excluded",
     "publication_policy": "docs/PR_PUBLICATION_POLICY.md",
