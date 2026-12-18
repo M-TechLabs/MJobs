@@ -1,4 +1,4 @@
-name: Verification-only documentation review
+name: Verification-only documentation comment
 on:
   workflow_run:
     workflows:

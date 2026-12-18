@@ -136,15 +136,24 @@ test('mock: failed upstream workflow_run returns before any API call', async () 
   assert.equal(calls.createComment.length, 0);
   assert.equal(calls.getCount, 0);
 });
-test('mock: manual dispatch by a non-owner is rejected', async () => {
+// Run fn with PR_NUMBER set, then restore the previous value (or remove it) even on failure.
+async function withPrNumber(value, fn) {
+  const previous = process.env.PR_NUMBER;
+  process.env.PR_NUMBER = value;
+  try {
+    return await fn();
+  } finally {
+    if (previous === undefined) delete process.env.PR_NUMBER;
+    else process.env.PR_NUMBER = previous;
+  }
+}
+test('mock: manual dispatch by a non-owner is rejected', () => withPrNumber('1705', async () => {
   const {github} = eligibleFixtureMock();
-  process.env.PR_NUMBER = '1705';
   await assert.rejects(run({github, context: context({eventName: 'workflow_dispatch', actor: 'someone'}), core: core()}), /repository owner/);
-});
-test('mock: manual dispatch by the owner comments on the requested PR only', async () => {
+}));
+test('mock: manual dispatch by the owner comments on the requested PR only', () => withPrNumber('1705', async () => {
   const {github, calls} = eligibleFixtureMock();
-  process.env.PR_NUMBER = '1705';
   await run({github, context: context({eventName: 'workflow_dispatch'}), core: core()});
   assert.equal(calls.createComment.length, 1);
   assert.equal(calls.createComment[0].issue_number, 1705);
-});
+}));
