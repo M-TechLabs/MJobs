@@ -181,7 +181,8 @@ Example shell preflight and evidence commands (run in the checked-out PR worktre
 ```bash
 git fetch origin main
 git rev-parse HEAD
-git rev-parse origin/main
+git rev-parse origin/main   # record as the base validated against
+# Optional while strict up-to-date is off; not needed once the merge queue validates the merge-group commit:
 git merge-base --is-ancestor origin/main HEAD
 git diff --check origin/main...HEAD
 git diff --name-status origin/main...HEAD
@@ -194,7 +195,8 @@ PowerShell equivalent:
 ```powershell
 git fetch origin main
 $head = git rev-parse HEAD
-$base = git rev-parse origin/main
+$base = git rev-parse origin/main   # record as the base validated against
+# Optional while strict up-to-date is off; not needed once the merge queue validates the merge-group commit:
 git merge-base --is-ancestor origin/main HEAD
 git diff --check origin/main...HEAD
 git diff --name-status origin/main...HEAD
@@ -213,10 +215,14 @@ non-author reviewer must inspect the exact diff, tested SHA, commands/results,
 baseline comparison, limitations, provenance, and rollback before status reporting.
 
 Only the authorized repository owner/operator may report the custom context, and
-only after verifying current PR head/base, exact tested SHA, clean applicable
-results, independent review, resolved review threads, and the evidence URL. Recheck
-these facts immediately before reporting; if the head or base changed, results are
-stale and the gate must be repeated. Never expose a write token to PR code, tests,
+only after verifying the current PR head, exact tested SHA, clean applicable
+results, independent review, resolved review threads, and the evidence URL, and
+recording the base SHA the results were validated against (the PR need not include
+the current base while strict up-to-date is off; after the merge queue starts, its
+merge-group run of **CI / required** covers integration with the latest base). Recheck
+these facts immediately before reporting; if the head changed, results are stale and
+the gate must be repeated. A base that advanced without a reported merge conflict does
+not by itself make results stale. Never expose a write token to PR code, tests,
 actions, or an untrusted contributor. This commit-status call is a manual operator
 action; never run it from PR-controlled code:
 
