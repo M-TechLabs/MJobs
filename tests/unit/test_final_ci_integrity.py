@@ -137,7 +137,7 @@ def test_same_count_unit_substitution_and_unexpected_skip_fail(tmp_path):
 
 
 def test_all_hosted_workflows_enforce_skip_contract():
-    for suite,count in (("unit",56),("browser",5),("integration",54)):
+    for suite,count in (("unit",90),("browser",5),("integration",54)):
         assert len(load_hosted_skips(ROOT,suite))==count
     unit_skips=load_hosted_skips(ROOT,"unit")
     assert unit_skips.get("tests/unit/test_e2e_quality_monitor.py::test_windows_monitor_private_diagnostics_do_not_inherit_run_root_acl") == "Windows ACL integration"
