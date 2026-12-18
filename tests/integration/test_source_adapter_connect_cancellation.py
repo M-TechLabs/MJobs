@@ -739,6 +739,38 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                                 f"{provider} transport connect call completed after the "
                                 f"{connect_window_seconds:.1f}s operation-start window; "
                                 f"{phase_diagnostic()}")
+                            # Sample the owned pending socket from transport entry until the
+                            # operation deadline. A premature close or writable completion is
+                            # a timing violation even when the worker later reports a timeout.
+                            pending_window_end = deadline_started_at[0] + deadline_timeout
+                            pending_connection = state["connecting_socket"]
+                            pending_samples = []
+                            while True:
+                                sampled_at = time.monotonic()
+                                if sampled_at >= pending_window_end:
+                                    break
+                                was_open = pending_connection.fileno() >= 0
+                                writable = None
+                                if was_open:
+                                    try:
+                                        writable = bool(socket_select.select([], [pending_connection], [], 0)[1])
+                                    except (OSError, ValueError):
+                                        pass
+                                is_open = pending_connection.fileno() >= 0
+                                pending_samples.append({"at": sampled_at,
+                                                        "open": was_open and is_open,
+                                                        "writable": writable})
+                                if not is_open:
+                                    break
+                                time.sleep(max(0.0, min(.01, pending_window_end - time.monotonic())))
+                            pending_observation_ended_at = time.monotonic()
+                            self.assertTrue(all(sample["open"] and sample["writable"] is False
+                                                for sample in pending_samples),
+                                f"{provider} socket did not remain open and non-writable until the "
+                                f"operation deadline; samples={len(pending_samples)}; {phase_diagnostic()}")
+                            self.assertGreaterEqual(pending_observation_ended_at, pending_window_end,
+                                f"{provider} pending-socket observation ended before the "
+                                f"{deadline_timeout:.1f}s operation deadline; {phase_diagnostic()}")
                         elif mode == "cancel":
                             # Coordinate cancellation from entry to the real
                             # owned connect call. The older `engaged` event is a
