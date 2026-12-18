@@ -2147,6 +2147,9 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                     assert current_fact == previous_fact
             select_data_job()
             expect(page.locator(".big-score")).to_have_text("50% · Weak")
+            # Preparation tailors the resume by default; this flow's first versions are the
+            # untailored base resumes, and tailoring is opted into explicitly further below.
+            page.get_by_label('Order approved skills for this job',exact=True).uncheck()
             prepare()
             application = request("/applications?profile_id=" + profile_id)["applications"][0]
             identifier = application["id"]
@@ -2266,7 +2269,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 navigation("Jobs")
                 select_data_job()
             first_resume = next(row for row in first_documents if row["kind"] == "resume")
-            assert first_resume['created_at'] and first_resume['generation_model'] == 'deterministic-fact-copy-v2'
+            assert first_resume['created_at'] and first_resume['generation_model'] == 'deterministic-fact-copy-v2', {key: first_resume.get(key) for key in ('id', 'version', 'template', 'created_at', 'generation_model', 'state')}
             assert [fact['text'] for fact in first_resume['facts_used']] == ['Python']
             navigation("Applications")
             page.get_by_role("button", name="Example Systems Inc. Data Engineer", exact=True).click()
@@ -2344,6 +2347,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
             save_profile()
             select_data_job()
             expect(page.locator(".big-score")).to_have_text("100% · Exceptional")
+            page.get_by_label('Order approved skills for this job',exact=True).uncheck()
             prepare()
             revised = request("/profiles/" + profile_id + "/applications/" + identifier)
             assert revised["document_version"] == 2 and set(revised["fact_ids"]) == {python_fact_id, sql_fact_id}

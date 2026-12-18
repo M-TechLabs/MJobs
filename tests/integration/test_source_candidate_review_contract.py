@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import MetaData, Table, create_engine, inspect, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
@@ -576,7 +577,7 @@ class SourceCandidateIntegrationEvidencePostgreSQLMigrationTests(unittest.TestCa
                     with engine.connect() as connection:
                         self.assertEqual(connection.execute(text(
                             "SELECT version_num FROM alembic_version",
-                        )).scalar_one(), "20261212sc01")
+                        )).scalar_one(), ScriptDirectory.from_config(config).get_current_head())
                         candidate = connection.execute(text(
                             "SELECT integration_issue, integration_observation_id, collection_enabled "
                             "FROM source_candidates WHERE id = 'legacy-candidate'",
