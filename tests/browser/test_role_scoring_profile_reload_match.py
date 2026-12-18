@@ -264,6 +264,7 @@ class RoleScoringProfileReloadMatchBrowserTests(unittest.TestCase):
             profile_writes = []
             explanation_reads = []
             blocked_writes = []
+            alignment_previews = []
             external_requests = []
             ai_requests = []
             submission_requests = []
@@ -309,6 +310,11 @@ class RoleScoringProfileReloadMatchBrowserTests(unittest.TestCase):
                                 route.abort()
                         elif path.endswith("/match-explanation") and request.method == "GET":
                             explanation_reads.append(request.url)
+                            route.continue_()
+                        elif path.endswith("/resume-alignment-preview") and request.method == "POST":
+                            # A body-carrying read: the handler only builds a preview from the
+                            # saved profile and job, so it is admitted and recorded, not a write.
+                            alignment_previews.append(request.url)
                             route.continue_()
                         elif visits.admit(request):
                             route.continue_()
