@@ -11,6 +11,7 @@ from services import audit_history  # noqa: F401 - register the durable audit ta
 from services.applications.attempt_history import (
     AttemptConflict,
     finish_attempt,
+    record_execution_context_opened,
     read_attempt_history,
     start_attempt,
 )
@@ -147,6 +148,38 @@ class ApplicationAttemptStateContractTests(unittest.TestCase):
         saved = self.application()
         self.assertEqual(saved["state"], "CONFIRMED")
         self.assertEqual(saved["confirmation"], receipt)
+
+    def test_execution_context_receipt_is_opaque_idempotent_and_profile_scoped(self):
+        first = self.start("context-first")
+        record_execution_context_opened(self.store, first["id"], "application")
+        finish_attempt(self.store, first["id"], self.application())
+        second = self.start("context-second")
+        history_before = read_attempt_history(self.store, "profile", "application")["attempts"]
+        first_ref = next(row["execution_context_ref"] for row in history_before
+                         if row["attempt_id"] == first["id"])
+        self.assertEqual(record_execution_context_opened(
+            self.store, first["id"], "application"), first_ref)
+        second_ref = record_execution_context_opened(self.store, second["id"], "application")
+        self.assertNotEqual(first_ref, second_ref)
+        self.assertRegex(first_ref, r"^[0-9a-f]{32}$")
+        self.assertEqual(self.store.count("audit_events"), 5)
+
+        from packages.persistence.store import Store as ReopenedStore
+        reopened = ReopenedStore(self.store.url)
+        self.addCleanup(reopened.engine.dispose)
+        history = read_attempt_history(reopened, "profile", "application")["attempts"]
+        refs = {row["attempt_id"]: row["execution_context_ref"] for row in history}
+        self.assertEqual(refs[first["id"]], first_ref)
+        self.assertEqual(refs[second["id"]], second_ref)
+        with self.assertRaisesRegex(Exception, "APPLICATION_NOT_FOUND"):
+            read_attempt_history(reopened, "other-profile", "application")
+
+    def test_refused_attempt_has_no_execution_context_receipt(self):
+        attempt = self.start("context-refused")
+        with self.assertRaisesRegex(AttemptConflict, "APPLICATION_ATTEMPT_IN_PROGRESS"):
+            self.start("context-refused-second")
+        history = read_attempt_history(self.store, "profile", "application")["attempts"]
+        self.assertIsNone(history[0]["execution_context_ref"])
 
 
 if __name__ == "__main__":
