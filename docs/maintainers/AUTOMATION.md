@@ -50,13 +50,13 @@ Group minor/patch updates weekly and cap concurrent PRs. Keep major updates sepa
 Use `gh pr checks <number>` and `gh run view <run> --log-failed` for the exact candidate. Record workflow, run, attempt and source SHA; do not combine unrelated failure tails. Inspect test artifacts for counts/skips. Track turnaround time, repeated flaky tests, open high-severity findings, and actual P0/P1 acceptance rather than commit volume.
 
 
-## Verification-only documentation approvals
+## Verification-only documentation comments
 
-`verified-review.yml` is an explicitly identified bot review, not a human/code/security review. It runs only trusted `main` policy, never PR code or downloaded artifacts.
+`verified-review.yml` posts an explicitly identified bot comment. It never approves, is not a review, and is not a human, code or security review. It runs only trusted `main` policy, never PR code or downloaded artifacts.
 
 **Standing policy (approved by Dylan, 17 Dec 2026, in effect now):** verification review automation is comment-only. It posts identified comments and nothing else. It never approves, merges, labels, changes required checks or settings, and never receives secrets or write tokens from PR code. Its output is never human review, approval, or a required status. No workflow merge timing changes this rule.
 
-**Code state on `main` (discrepancy, not policy):** `verified-review.yml` runs `tools/ci/verified_review.cjs`, which still submits an APPROVE bot review for owner-authored, same-repository documentation-only PRs after the five listed Actions workflows (CI - fast, Integration, Connected acceptance, Dependency review, Secret scan) succeed for that exact head. It rechecks on `workflow_run` and on manual dispatch with a PR number, and rejects drafts, deleted files, foreign authors/forks, changed heads, incomplete listings, workflow/source/requirement/license edits and unresolved requested changes. Until the code is brought into line with the standing policy, that APPROVE is not approval and must not be cited as one. The code correction is tracked in #1705.
+**Code state (comment-only, as of PR #1705):** `verified-review.yml` runs `tools/ci/verified_review.cjs`, which posts one identified bot comment for owner-authored, same-repository documentation-only PRs after the five listed Actions workflows (CI - fast, Integration, Connected acceptance, Dependency review, Secret scan) succeed for that exact head. It submits no review and no approval. It rechecks on `workflow_run` and on manual dispatch with a PR number, and rejects drafts, deleted files, foreign authors/forks, changed heads, incomplete listings, workflow/source/requirement/license edits and unresolved requested changes. Refusals write nothing to the PR. Until #1705 merges, `main` still carries the earlier APPROVE behaviour, which is not approval and must not be cited as one.
 
 The deterministic rejection tests in `tests/ci/verified_review.test.cjs` cover the current code. An automated pass is never evidence that all application acceptance criteria are satisfied.
 
