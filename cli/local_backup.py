@@ -210,16 +210,10 @@ def _runtime_configuration_snapshot(container: str, operation_mode: str) -> dict
             name, value = item.split("=", 1)
             if name in RUNTIME_SETTING_NAMES_V4:
                 if name in environment:
-                    # Only the fixed allowlisted setting name is reported, never a value.
-                    raise ValueError("duplicate allowlisted setting " + name)
+                    raise ValueError("duplicate allowlisted setting")
                 environment[name] = value
-    except (UnicodeError, json.JSONDecodeError, ValueError) as error:
-        # The reason is one of this function's fixed strings or an allowlisted name; the
-        # container's environment itself is never echoed.
-        reason = (str(error) if isinstance(error, ValueError) and not isinstance(error, (UnicodeError, json.JSONDecodeError))
-                  and str(error).startswith(("invalid environment shape", "duplicate allowlisted setting"))
-                  else "output is not a JSON string list")
-        raise BackupError("API runtime configuration could not be safely captured (" + reason + ")") from None
+    except (UnicodeError, json.JSONDecodeError, ValueError):
+        raise BackupError("API runtime configuration could not be safely captured") from None
     # Keep the original v1/v2/v3 projections for containers without the score
     # setting. Its presence selects v4 even when invalid; selected versions
     # require every setting, without invented defaults.

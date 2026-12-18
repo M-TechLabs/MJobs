@@ -70,16 +70,10 @@ def _run_bounded(command, *, timeout, action, environment=None):
         except (OSError, ValueError):
             return
 
-    stderr_head = bytearray()
-
     def drain_stderr():
         try:
-            while True:
-                chunk = process.stderr.read(_OUTPUT_CHUNK_BYTES)
-                if not chunk:
-                    return
-                if len(stderr_head) < 4096:
-                    stderr_head.extend(chunk[:4096 - len(stderr_head)])
+            while process.stderr.read(_OUTPUT_CHUNK_BYTES):
+                pass
         except (OSError, ValueError):
             return
 
@@ -121,12 +115,7 @@ def _run_bounded(command, *, timeout, action, environment=None):
         if output_exceeded.is_set():
             raise RuntimeError(f"{action} exceeded the captured-output limit")
         if returncode:
-            # Surface only the public backup CLI's own fixed refusal line (never raw output).
-            refusal = re.search(
-                r"^(?:Backup refused|Restore failed|Credential verification failed): [^\r\n]{0,300}",
-                bytes(captured + stderr_head).decode("utf-8", errors="replace"), re.MULTILINE)
-            raise RuntimeError(f"{action} failed with exit code {returncode}"
-                               + (f" ({refusal.group(0)})" if refusal else ""))
+            raise RuntimeError(f"{action} failed with exit code {returncode}")
         text = bytes(captured).decode("utf-8", errors="replace")
         return text.replace("\r\n", "\n").replace("\r", "\n")
     finally:

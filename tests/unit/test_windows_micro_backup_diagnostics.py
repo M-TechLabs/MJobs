@@ -31,6 +31,7 @@ class BackupDiagnosticTests(unittest.TestCase):
             ('PostgreSQL must be running for a logical backup', 'BACKUP_POSTGRES_NOT_RUNNING'),
             ('Project-local .env is missing; run python -m cli.init_env first', 'BACKUP_ENV_MISSING'),
             ('Backup destination already exists; choose a new path', 'BACKUP_DESTINATION_EXISTS'),
+            ('API runtime configuration could not be safely captured', 'BACKUP_RUNTIME_CONFIGURATION_INVALID'),
             ('Backup runtime configuration contains unsupported settings', 'BACKUP_RUNTIME_CONFIGURATION_INVALID'),
             ('Database backup metadata is missing or ambiguous', 'BACKUP_DATABASE_METADATA_INVALID'),
             ('Backup contains unlisted or missing files', 'BACKUP_ARCHIVE_INVALID'),

@@ -60,16 +60,22 @@ class BackupConfigurationSnapshotTests(unittest.TestCase):
                     local_backup, "_run", return_value=json.dumps(entries + [bad]).encode()):
                 with self.assertRaises(local_backup.BackupError) as failure:
                     local_backup._runtime_configuration_snapshot("synthetic-api-container", "PERSONAL")
-                self.assertIn("invalid environment shape", str(failure.exception))
+                self.assertEqual(
+                    str(failure.exception),
+                    "API runtime configuration could not be safely captured")
         with patch.object(local_backup, "_run",
                           return_value=json.dumps({"MJOBS_OPERATION_MODE": "PERSONAL"}).encode()):
             with self.assertRaises(local_backup.BackupError) as failure:
                 local_backup._runtime_configuration_snapshot("synthetic-api-container", "PERSONAL")
-        self.assertIn("invalid environment shape", str(failure.exception))
+        self.assertEqual(
+            str(failure.exception),
+            "API runtime configuration could not be safely captured")
         with patch.object(local_backup, "_run", return_value=b"not json"):
             with self.assertRaises(local_backup.BackupError) as failure:
                 local_backup._runtime_configuration_snapshot("synthetic-api-container", "PERSONAL")
-        self.assertIn("output is not a JSON string list", str(failure.exception))
+        self.assertEqual(
+            str(failure.exception),
+            "API runtime configuration could not be safely captured")
 
     def test_runtime_v4_captures_exact_score_and_mode_without_private_values(self):
         for mode in ("PERSONAL", "FIXTURE"):
