@@ -244,3 +244,30 @@ def test_cli_requires_explicit_sandbox_verb(monkeypatch):
         main([])
     assert error.value.code == 2
     assert main(["--sandbox-preview"]) == 0
+
+
+def test_sandbox_tolerates_malformed_optional_location_and_salary_fields():
+    # Optional metadata is not interpreted by this sandbox adapter. A provider
+    # value in an unexpected shape must not discard the job identity or the
+    # adjacent good row, and it may remain an unusable/unknown metadata value.
+    payload = documented_sandbox_response()
+    payload["jobOpenings"].append({
+        "id": 123457,
+        "roleTitle": "Staff Engineer",
+        "url": "https://company.example/jobs/124",
+        "company": {"id": 9988, "name": "Acme"},
+        "location": {"city": ["Remote", None]},
+        "salary": "not a salary",
+    })
+    payload["totalCount"] = 2
+
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=payload))
+    adapter = source_adapter({"provider": "remoterocketship", "sandbox_preview": True},
+                             transport=transport)
+    batch = adapter.search()
+
+    assert adapter.health() == "SANDBOX_PREVIEW_ONLY"
+    assert [item.raw["id"] for item in batch.items] == [123456, 123457]
+    assert batch.items[0].company.identity_parts == ("remote_rocketship_sandbox", "9988")
+    assert batch.items[1].company.identity_parts == ("remote_rocketship_sandbox", "9988")
+    assert batch.items[1].raw["roleTitle"] == "Staff Engineer"

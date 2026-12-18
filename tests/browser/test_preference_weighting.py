@@ -45,6 +45,9 @@ def test_preferences_save_reload_and_show_real_persisted_contributions(tmp_path)
                 elif request.method == "PUT" and parsed.path == CONFIG_URL:
                     saved_requests.append(request.post_data_json)
                     route.continue_()
+                elif request.method == "POST" and parsed.path.endswith("/resume-alignment-preview"):
+                    # Read-only preview built from the saved profile and job; not a write.
+                    route.continue_()
                 elif visits.admit(request):
                     route.continue_()
                 elif request.method not in {"GET", "HEAD", "OPTIONS"}:
