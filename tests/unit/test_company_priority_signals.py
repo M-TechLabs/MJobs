@@ -355,3 +355,74 @@ def test_protected_preferences_and_profile_signals_stay_isolated_across_profiles
         assert after[watched_source["id"]]["priority"] == "DORMANT"
     finally:
         store.engine.dispose()
+
+
+def test_profile_scoped_signals_do_not_silently_recompute_global_source_priority(tmp_path):
+    store = _make_store(tmp_path, "profile-signals-boundary.db")
+    try:
+        store.save_profile(deepcopy(PROFILE))
+        profile_version = store.profile("fixture")["version"]
+
+        normal_source = upsert_company_job_source(
+            store,
+            company_id="acme",
+            provider="rss",
+            tenant_identifier="acme",
+            career_url="https://careers.acme.example/normal",
+            feed_url="https://careers.acme.example/normal/jobs.xml",
+            collection_strategy="RSS",
+            discovered_automatically=True,
+            priority="NORMAL",
+        )
+        pinned_source = upsert_company_job_source(
+            store,
+            company_id="acme",
+            provider="rss",
+            tenant_identifier="acme",
+            career_url="https://careers.acme.example/pinned",
+            feed_url="https://careers.acme.example/pinned/jobs.xml",
+            collection_strategy="RSS",
+            discovered_automatically=True,
+            priority="USER_PINNED",
+        )
+        with store.engine.begin() as connection:
+            upsert(connection, m.jobs, {
+                "id": "job-1",
+                "company_id": "acme",
+                "requisition": "job-1",
+                "title": "Engineer",
+                "description": "Python",
+                "skills": ["Python"],
+                "location": "Remote",
+                "remote_type": "REMOTE",
+                "attributes": {},
+            })
+            upsert(connection, m.postings, {
+                "id": "posting-1",
+                "job_id": "job-1",
+                "source": "company-feed:" + normal_source["id"],
+                "source_job_id": "posting-1",
+                "source_url": normal_source["feed_url"],
+                "application_url": "https://careers.acme.example/jobs/1",
+                "raw": {"id": "posting-1"},
+                "fetched_at": "2026-10-02T00:00:00Z",
+            })
+            upsert(connection, m.matches, {
+                "id": "match-1",
+                "job_id": "job-1",
+                "profile_id": "fixture",
+                "profile_version": profile_version,
+                "score": 96.0,
+                "missing": [],
+                "components": {},
+            })
+
+        set_company_preference(store, "fixture", "acme", "BLACKLISTED", "pref-req-1")
+        assert get_company_preference(store, "fixture", "acme")["status"] == "BLACKLISTED"
+
+        rows = {row["id"]: row for row in list_company_source_view(store, "fixture", company_id="acme")}
+        assert rows[normal_source["id"]]["relevant_jobs"] == 1
+        assert rows[normal_source["id"]]["priority"] == "NORMAL"
+        assert rows[pinned_source["id"]]["priority"] == "USER_PINNED"
+    finally:
+        store.engine.dispose()
