@@ -244,6 +244,49 @@
         "nodeids": [
           "tests/unit/test_mission_visible_terminal.py::VisibleTerminalTests::test_windows_cmd_wrapper_preserves_multiline_stdin"
         ]
+      },
+      {
+        "reason": "Windows file-handle confinement",
+        "nodeids": [
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_cookie_file_handle_must_stay_under_the_admitted_profile"
+        ]
+      },
+      {
+        "reason": "Windows ACL admission required",
+        "nodeids": [
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_existing_broad_profile_is_refused_without_mutation_or_selection",
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_new_profile_and_named_leaf_are_private_under_broad_parent"
+        ]
+      },
+      {
+        "reason": "Windows cookie-file ACL admission",
+        "nodeids": [
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_inherited_cookie_file_and_supported_legacy_locations_are_admitted",
+          "tests/unit/test_manual_auth_path_security.py::ManualAuthPathSecurityTests::test_broad_cookie_file_is_refused_before_manual_browser_launch"
+        ]
+      },
+      {
+        "reason": "Windows cookie-path reparse admission",
+        "nodeids": [
+          "tests/unit/test_manual_auth_path_security.py::ManualAuthPathSecurityTests::test_redirected_cookie_parent_is_refused_before_manual_browser_launch"
+        ]
+      },
+      {
+        "reason": "requires native Windows security APIs",
+        "nodeids": [
+          "tests/unit/test_private_document_storage_acl.py::NativePrivateDocumentAclTests::test_disposable_broad_grant_is_refused_before_any_fixture_write",
+          "tests/unit/test_private_document_storage_acl.py::NativePrivateDocumentAclTests::test_disposable_private_temp_directory_and_empty_file_are_read_only_checked"
+        ]
+      },
+      {
+        "reason": "handle-bound identity needs Windows",
+        "nodeids": [
+          "tests/unit/test_mjobs_user_startup_397.py::test_interrupted_install_before_rename_is_rolled_back_then_installed_cleanly",
+          "tests/unit/test_mjobs_user_startup_397.py::test_redirected_startup_junction_is_used_and_contained",
+          "tests/unit/test_mjobs_user_startup_397.py::test_redirected_state_junction_is_refused_before_any_write",
+          "tests/unit/test_mjobs_user_startup_397.py::test_entry_directory_junction_is_foreign_and_target_untouched",
+          "tests/unit/test_mjobs_user_startup_397.py::test_fixed_stage_positively_owned_by_pending_identity_is_rolled_back_by_handle"
+        ]
       }
     ],
     "browser": [
@@ -376,6 +419,87 @@
         "reason": "NOT_RUN: bounded live company discovery requires MJOBS_ENABLE_LIVE_COMPANY_DISCOVERY_230=1",
         "nodeids": [
           "tests/integration/test_live_company_discovery_sustain_230.py::test_live_company_discovery_persists_first_party_ats_and_current_job_after_reopen"
+        ]
+      },
+      {
+        "reason": "Windows native private-storage admission required",
+        "nodeids": [
+          "tests/integration/test_private_document_history_172.py::PrivateDocumentHistoryTests::test_answer_history_keeps_row_and_sets_refusal_after_private_read_denial",
+          "tests/integration/test_private_document_history_172.py::PrivateDocumentHistoryTests::test_answer_history_preserves_avoid_list_block_on_valid_snapshot",
+          "tests/integration/test_private_document_history_172.py::PrivateDocumentHistoryTests::test_answer_history_uses_digest_verified_private_snapshot",
+          "tests/integration/test_private_document_history_172.py::PrivateDocumentHistoryTests::test_reader_rejects_oversized_and_digest_mismatched_snapshots",
+          "tests/integration/test_private_document_history_172.py::PrivateDocumentHistoryTests::test_windows_acl_oracle_refuses_before_file_read"
+        ]
+      },
+      {
+        "reason": "Windows confined orphan read check",
+        "nodeids": [
+          "tests/integration/test_reviewed_cover_letter_prepare_binding.py::ReviewedCoverLetterPrepareBindingTests::test_crash_orphan_reconcile_uses_windows_confined_reader"
+        ]
+      },
+      {
+        "reason": "native create-only Windows behavior",
+        "nodeids": [
+          "tests/integration/test_reviewed_cover_letter_prepare_binding.py::ReviewedCoverLetterPrepareBindingTests::test_review_staging_collision_preserves_marker_before_writers"
+        ]
+      },
+      {
+        "reason": "native private DACL verification requires Windows",
+        "nodeids": [
+          "tests/integration/test_reviewed_cover_letter_prepare_binding.py::ReviewedCoverLetterPrepareBindingTests::test_review_staging_leaf_is_private_and_keeps_dacl_after_publish"
+        ]
+      },
+      {
+        "reason": "Windows descriptor cleanup check",
+        "nodeids": [
+          "tests/integration/test_reviewed_cover_letter_prepare_binding.py::ReviewedCoverLetterPrepareBindingTests::test_windows_reader_closes_descriptor_when_fdopen_fails"
+        ]
+      },
+      {
+        "reason": "Windows handle cleanup check",
+        "nodeids": [
+          "tests/integration/test_reviewed_cover_letter_prepare_binding.py::ReviewedCoverLetterPrepareBindingTests::test_windows_reader_closes_handle_when_metadata_is_indeterminate"
+        ]
+      },
+      {
+        "reason": "Windows configured-root check",
+        "nodeids": [
+          "tests/integration/test_reviewed_cover_letter_prepare_binding.py::ReviewedCoverLetterPrepareBindingTests::test_windows_reader_receives_configured_root_not_resolved_probe"
+        ]
+      },
+      {
+        "reason": "Windows ACL admission required",
+        "nodeids": [
+          "tests/integration/test_answer_export_privacy.py::AnswerExportPrivacyTests::test_prepare_creates_private_app_root_before_reviewed_export_under_broad_parent",
+          "tests/integration/test_answer_export_privacy.py::AnswerExportPrivacyTests::test_windows_answer_download_refuses_before_path_read_and_redacts_details",
+          "tests/integration/test_answer_export_privacy.py::AnswerExportPrivacyTests::test_windows_directory_acl_refusal_precedes_answer_staging",
+          "tests/integration/test_answer_export_privacy.py::AnswerExportPrivacyTests::test_windows_file_acl_refusal_precedes_answer_bytes_and_metadata",
+          "tests/integration/test_resume_upload_privacy.py::ResumeUploadPrivacyTests::test_windows_directory_acl_refusal_precedes_staging",
+          "tests/integration/test_resume_upload_privacy.py::ResumeUploadPrivacyTests::test_windows_file_acl_refusal_precedes_upload_bytes_and_metadata"
+        ]
+      },
+      {
+        "reason": "Windows DACL behaviour",
+        "nodeids": [
+          "tests/integration/test_browser_profile_acl_windows.py::CapabilityAttributionWindowsTests::test_chromium_round_trip_attributes_and_restores_each_session",
+          "tests/integration/test_browser_profile_acl_windows.py::CapabilityAttributionWindowsTests::test_failed_removal_on_real_acl_keeps_the_gate_closed",
+          "tests/integration/test_browser_profile_acl_windows.py::CapabilityAttributionWindowsTests::test_named_review_profile_follows_the_same_round_trip",
+          "tests/integration/test_browser_profile_acl_windows.py::CapabilityAttributionWindowsTests::test_operator_recovery_on_real_acls_clears_only_after_verified_clean",
+          "tests/integration/test_browser_profile_acl_windows.py::CapabilityAttributionWindowsTests::test_preexisting_capability_ace_is_preserved_and_only_new_ones_are_removed",
+          "tests/integration/test_browser_profile_acl_windows.py::CapabilityAttributionWindowsTests::test_session_keeps_non_capability_trustee_lines_identical",
+          "tests/integration/test_browser_profile_acl_windows.py::CapabilityAttributionWindowsTests::test_unexpected_non_capability_trustee_still_fails_the_gate"
+        ]
+      },
+      {
+        "reason": "Windows saved-artifact handle check",
+        "nodeids": [
+          "tests/integration/test_reviewed_cover_letter_prepare_binding.py::ReviewedCoverLetterPrepareBindingTests::test_windows_saved_artifacts_accept_synthetic_handle_bound_files"
+        ]
+      },
+      {
+        "reason": "Windows saved-artifact metadata check",
+        "nodeids": [
+          "tests/integration/test_reviewed_cover_letter_prepare_binding.py::ReviewedCoverLetterPrepareBindingTests::test_windows_saved_artifact_metadata_refusal_is_sanitized"
         ]
       }
     ]

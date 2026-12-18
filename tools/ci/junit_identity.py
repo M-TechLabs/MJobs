@@ -57,7 +57,12 @@ def load_hosted_skips(root: Path, suite: str) -> dict[str, str]:
 
 def verify_hosted_skip(nodeid: str, case: Element, allowed: dict[str, str] | None) -> None:
     skipped = case.find("skipped")
-    if (skipped is not None and allowed is not None
-            and (skipped.get("type") != "pytest.skip" or nodeid not in allowed
-                 or skipped.get("message") != allowed[nodeid])):
+    if skipped is None or allowed is None:
+        return
+    # pytest records strict/expected failures as <skipped type="pytest.xfail">;
+    # these are explicit test-source outcomes, not hosted platform skips.
+    if skipped.get("type") == "pytest.xfail":
+        return
+    if (skipped.get("type") != "pytest.skip" or nodeid not in allowed
+            or skipped.get("message") != allowed[nodeid]):
         raise ValueError(f"Unexpected hosted skip: {nodeid}")
