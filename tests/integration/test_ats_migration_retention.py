@@ -668,6 +668,74 @@ class ATSMigrationRetentionTests(unittest.TestCase):
         finally:
             reopened.engine.dispose()
 
+    def test_greenhouse_to_workday_redirect_repro_pins_missing_transitions_and_retains_history(self):
+        gh_source = self._enroll_prior_greenhouse_source()
+        before = self._snapshot_greenhouse_history(self.store, gh_source)
+
+        # Detector alone recognizes Workday on a redirected myworkdayjobs.com career URL.
+        detected = detect_ats(
+            "https://acme.wd5.myworkdayjobs.com/careers",
+            '<div data-ats-provider="workday"></div>',
+            redirect_chain=[
+                "https://employer.example/careers",
+                "https://acme.wd5.myworkdayjobs.com/careers",
+            ],
+        )
+        self.assertEqual(detected.status, "MATCH")
+        self.assertEqual(detected.provider, "workday")
+
+        # Missing transition 1: PublicCompanyClient/bounded_get reject cross-origin redirects.
+        self.pages["/careers"] = (
+            302,
+            {"location": "https://acme.wd5.myworkdayjobs.com/careers"},
+            "",
+        )
+        redirect_result = self._run_discovery("KNOWN_SOURCE_BROKEN", request_id="workday-redirect-repro")
+        self.assertEqual(redirect_result["status"], "BLOCKED", redirect_result)
+        self.assertEqual(redirect_result["error_category"], "REDIRECT_BLOCKED", redirect_result)
+
+        # Missing transition 2: Even on a same-origin page where Workday is detected
+        # with MATCH confidence, enroll_public_ats/registry have no Workday enumerator.
+        self.pages["/careers"] = (200, {}, '<div data-ats-provider="workday"></div>')
+        workday_result = self._run_discovery("KNOWN_SOURCE_BROKEN", request_id="workday-same-origin-repro")
+        self.assertEqual(workday_result["status"], "BLOCKED", workday_result)
+        self.assertEqual(
+            workday_result["error_category"],
+            "COMPANY_ATS_ENUMERATION_UNSUPPORTED",
+            workday_result,
+        )
+
+        self.store.engine.dispose()
+        reopened = Store(self.url)
+        try:
+            sources = list_company_job_sources(reopened, "canonical-employer")
+            self.assertEqual(sources, [gh_source])
+            after = self._snapshot_greenhouse_history(reopened, gh_source)
+            self.assertEqual(after["job_ids"], before["job_ids"])
+            self.assertEqual(after["posting_ids"], before["posting_ids"])
+            self.assertEqual(after["snapshot_ids"], before["snapshot_ids"])
+            self.assertEqual(after["route_ids"], before["route_ids"])
+            self.assertEqual(after["observation_ids"], before["observation_ids"])
+            self.assertTrue(before["audit_ids"].issubset(after["audit_ids"]))
+            with reopened.engine.connect() as connection:
+                reviews = list(
+                    connection.execute(
+                        select(m.audit).where(
+                            m.audit.c.entity_id == "canonical-employer",
+                            m.audit.c.action == "COMPANY_ATS_DETECTION_REVIEW",
+                        )
+                    ).mappings()
+                )
+            self.assertTrue(
+                any(
+                    row["payload"].get("status") == "MATCH"
+                    and row["payload"].get("provider") == "workday"
+                    for row in reviews
+                )
+            )
+        finally:
+            reopened.engine.dispose()
+
 
 if __name__ == "__main__":
     unittest.main()
