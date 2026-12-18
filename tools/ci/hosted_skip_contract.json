@@ -277,6 +277,16 @@
           "tests/unit/test_private_document_storage_acl.py::NativePrivateDocumentAclTests::test_disposable_broad_grant_is_refused_before_any_fixture_write",
           "tests/unit/test_private_document_storage_acl.py::NativePrivateDocumentAclTests::test_disposable_private_temp_directory_and_empty_file_are_read_only_checked"
         ]
+      },
+      {
+        "reason": "handle-bound identity needs Windows",
+        "nodeids": [
+          "tests/unit/test_mjobs_user_startup_397.py::test_interrupted_install_before_rename_is_rolled_back_then_installed_cleanly",
+          "tests/unit/test_mjobs_user_startup_397.py::test_redirected_startup_junction_is_used_and_contained",
+          "tests/unit/test_mjobs_user_startup_397.py::test_redirected_state_junction_is_refused_before_any_write",
+          "tests/unit/test_mjobs_user_startup_397.py::test_entry_directory_junction_is_foreign_and_target_untouched",
+          "tests/unit/test_mjobs_user_startup_397.py::test_fixed_stage_positively_owned_by_pending_identity_is_rolled_back_by_handle"
+        ]
       }
     ],
     "browser": [
