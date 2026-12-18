@@ -17,11 +17,11 @@ All third-party actions are pinned to commit SHAs. Defaults are `contents: read`
 
 ## Publication capacity and execution capacity
 
-The [PR publication policy](../PR_PUBLICATION_POLICY.md) defaults to 32 concurrently
+The [PR publication policy](../PR_PUBLICATION_POLICY.md) defaults to 64 concurrently
 open development PRs, including drafts, with a configurable soft warning. Only
 authenticated dependency automation is excluded. Use the read-only live queue
 preflight; report unknown authorship/category, backlog, conflicts and exact-head CI.
-The 32 publication slots are independent of expensive CI capacity. Aim for 4–6
+The 64 publication slots are independent of expensive CI capacity. Aim for 4–6
 expensive jobs where supported; existing per-run matrices and workflow/PR concurrency
 groups do not enforce an aggregate repository semaphore. Preserve all required and
 security checks, unrelated runs, billing and runner configuration. One integration
@@ -29,9 +29,11 @@ owner still serializes protected integration after applicable authorization.
 
 ## Native merge gate
 
-Use short-lived PRs and native GitHub required checks/auto-merge. Do not create a workflow that approves its own changes. Automatic successful checks are not a human review, license audit or whole-product PASS. Keep an audit trail of maintainer-authorized integration and exact tested revision.
+Use short-lived PRs. Do not create a workflow that approves its own changes. Automatic successful checks are not a human review, license audit or whole-product PASS. Keep an audit trail of maintainer-authorized integration and exact tested revision.
 
-Required gates are enabled only after they run successfully. Do not require a filtered workflow that never starts on some PRs. A skipped/failed/cancelled sub-job cannot pass `CI / required`. Full browser tests remain separately visible until their known product failures are fixed; the release gate does not conceal them.
+**Actual (live, read-only check on 17 Dec 2026):** GitHub Actions are enabled for all actions. The active ruleset `MJobs verified pull-request integration` requires exactly one status check, `MJobs / local change validation`, with strict up-to-date checks, resolved review threads and `required_approving_review_count: 0`. The `main history safety` ruleset blocks deletion and non-fast-forward updates. Workflow results are non-blocking under [PR publication policy](../PR_PUBLICATION_POLICY.md).
+
+**Historical (superseded):** earlier text required `CI / required` and five exact-head Actions checks. Those statements are not current requirements. Required gates still must run successfully before they are relied on, and a skipped, failed or cancelled sub-job cannot pass a required check. Full browser tests remain separately visible until their known product failures are fixed.
 
 ## Projects and issues
 
@@ -48,11 +50,15 @@ Group minor/patch updates weekly and cap concurrent PRs. Keep major updates sepa
 Use `gh pr checks <number>` and `gh run view <run> --log-failed` for the exact candidate. Record workflow, run, attempt and source SHA; do not combine unrelated failure tails. Inspect test artifacts for counts/skips. Track turnaround time, repeated flaky tests, open high-severity findings, and actual P0/P1 acceptance rather than commit volume.
 
 
-## Verification-only documentation approvals
+## Verification-only documentation comments
 
-`verified-review.yml` is an explicitly identified bot review, not a human/code/security review. It runs only trusted `main` policy, never PR code or downloaded artifacts. It can approve owner-authored, same-repository documentation-only PRs after all five current required GitHub Actions checks succeed for that exact head. Drafts, deleted files, foreign authors/forks, changed head, incomplete listings, workflow/source/requirement/license edits and unresolved requested changes are rejected. Native branch rules remain authoritative; this workflow cannot push or merge code.
+`verified-review.yml` posts an explicitly identified bot comment. It never approves, is not a review, and is not a human, code or security review. It runs only trusted `main` policy, never PR code or downloaded artifacts.
 
-`workflow_run` automatically rechecks eligibility after the required workflows complete. A maintainer may also manually dispatch it with a PR number. The policy has deterministic rejection tests in `tests/ci/verified_review.test.cjs`. Ordinary code PRs still use required checks and native auto-merge; an automated pass is never evidence that all application acceptance criteria are satisfied.
+**Standing policy (approved by Dylan, 17 Dec 2026, in effect now):** verification review automation is comment-only. It posts identified comments and nothing else. It never approves, merges, labels, changes required checks or settings, and never receives secrets or write tokens from PR code. Its output is never human review, approval, or a required status. No workflow merge timing changes this rule.
+
+**Code state (comment-only, as of PR #1705):** `verified-review.yml` runs `tools/ci/verified_review.cjs`, which posts one identified bot comment for owner-authored, same-repository documentation-only PRs after the five listed Actions workflows (CI - fast, Integration, Connected acceptance, Dependency review, Secret scan) succeed for that exact head. It submits no review and no approval. It rechecks on `workflow_run` and on manual dispatch with a PR number, and rejects drafts, deleted files, foreign authors/forks, changed heads, incomplete listings, workflow/source/requirement/license edits and unresolved requested changes. Refusals write nothing to the PR. Until #1705 merges, `main` still carries the earlier APPROVE behaviour, which is not approval and must not be cited as one.
+
+The deterministic rejection tests in `tests/ci/verified_review.test.cjs` cover the current code. An automated pass is never evidence that all application acceptance criteria are satisfied.
 
 ## Python and runtime dependency maintenance
 

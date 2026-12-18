@@ -9,7 +9,7 @@ For code changes, use a short-lived branch, regression tests and a reviewable PR
 Follow [AGENTS.md](AGENTS.md), [development setup](docs/DEVELOPMENT.md) and [automation policy](docs/maintainers/AUTOMATION.md). Do not close a parent requirement after validating only one slice. No automated test submits a real external application.
 
 Follow the [PR publication policy](docs/PR_PUBLICATION_POLICY.md) before publishing:
-default 32 concurrently open development PRs (drafts included), soft warning at
+default 64 concurrently open development PRs (drafts included), soft warning at
 capacity, authenticated dependency automation excluded. Authorship/category use
 reviewed metadata; unknowns count. Publication capacity does not grant CI capacity
 or integration authority. Meaningful commits, ownership, executed local validation,

@@ -422,7 +422,7 @@
         "MJ-REQ-040",
         "MJ-REQ-085"
       ],
-      "sha256": "43cb7523fe8d78a1a4544fbf2b429cd03db86510d0006a025baebabb4d6b7ac0"
+      "sha256": "08cda9627c89e2bda9adaf0861ba9c11417fa5de2fc2175fd17724b99b35052b"
     },
     {
       "path": "services/discovery/sources/AREA.md",
