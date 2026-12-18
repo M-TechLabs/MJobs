@@ -1139,6 +1139,7 @@ def test_fixed_stage_positively_owned_by_pending_identity_is_rolled_back_by_hand
     assert _names(root) == {ENTRY}
 
 
+@_REQUIRES_WIN32
 def test_fixed_stage_with_identity_mismatch_is_refused_and_untouched(sandbox, root, state, checkout):
     state.mkdir(parents=True)
     stage = state / f"{ENTRY}.stage"
