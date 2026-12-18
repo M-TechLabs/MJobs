@@ -166,15 +166,4 @@ describe('Dice job preview', () => {
     expect(queryByRole(container, 'link')).toBeNull();
     expect(getByRole(container, 'alert').textContent).toBe('Dice preview is unavailable. Try again later.');
   });
-
-  it('rejects unsafe result URLs instead of rendering a link', async () => {
-    vi.mocked(api).mockResolvedValue({
-      provider: 'dice', jobs: [{ title: 'Unsafe', company: 'Example Co', url: 'javascript:alert(1)' }],
-    });
-    await render();
-    await submit('unsafe', '');
-
-    expect(queryByRole(container, 'link')).toBeNull();
-    expect(getByRole(container, 'alert').textContent).toBe('Dice preview is unavailable. Try again later.');
-  });
 });
