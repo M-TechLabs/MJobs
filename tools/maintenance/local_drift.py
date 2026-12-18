@@ -1,6 +1,8 @@
 """Report local work that is not on GitHub, and remove worktrees whose work is merged.
 
-report: read-only. Uses the last-fetched origin/main and remote-tracking refs; it never fetches.
+report: read-only apart from one verified-origin refresh. Runs `git fetch --prune origin` first
+(only origin is pruned; other remotes are never fetched or pruned) unless --no-fetch is given.
+Without a successful fetch the result is an UNVERIFIED snapshot.
 cleanup-merged: dry run unless --apply. Removes only clean linked worktrees whose HEAD is
 reachable from origin/main and that hold no ignored content, and deletes their branch only
 when it is merged into origin/main (git branch -d, never -D). Each planned worktree's identity
@@ -87,8 +89,9 @@ def _require_base(repo: Path) -> None:
 def verify_origin(repo: Path, *, skip_fetch: bool) -> dict:
     """Refresh origin with fetch --prune so deleted upstream branches stop hiding unpublished work.
 
-    The only write is to refs/remotes/origin/*. A failed or skipped fetch yields an UNVERIFIED
-    snapshot: results are warned about, and cleanup-merged refuses to apply.
+    Only the origin remote is pruned. The writes are refs/remotes/origin/* and FETCH_HEAD.
+    A failed or skipped fetch yields an UNVERIFIED snapshot: results are warned about, and
+    cleanup-merged refuses to apply.
     """
     if skip_fetch:
         return {'authoritative': False, 'status': 'skipped by --no-fetch'}
@@ -171,6 +174,7 @@ def _worktree_row(repo: Path, wt: Worktree, now: float, threshold: float) -> dic
         'present': wt.present,
         'tracked_changes': None,
         'untracked_files': None,
+        'ignored_entries': None,
         'unpublished_commits': 0,
         'newest_change_age_hours': None,
         'has_local_work': False,
@@ -180,25 +184,28 @@ def _worktree_row(repo: Path, wt: Worktree, now: float, threshold: float) -> dic
     try:
         unpublished = _unpublished_timestamps(repo, wt.head) if wt.head else []
         mtimes: list[float] = []
-        tracked_count = untracked_count = None
+        tracked_count = untracked_count = ignored_count = None
         if wt.present:
-            tracked, untracked, _ = _dirty(wt.path)
-            tracked_count, untracked_count = len(tracked), len(untracked)
+            tracked, untracked, ignored = _dirty(wt.path, include_ignored=True)
+            tracked_count, untracked_count, ignored_count = len(tracked), len(untracked), len(ignored)
             mtimes = _mtimes(wt.path, tracked + untracked)
     except GitError as error:
         # Fail closed: an inventory we cannot read is flagged as stale, never as clean.
         row.update(inventory_error=str(error)[:300], stale=True)
         return row
-    has_work = bool((tracked_count or 0) + (untracked_count or 0) + len(unpublished))
+    # Ignored content is preserved by cleanup, so it makes a worktree non-clean (local), but it
+    # does not by itself make the worktree stale: staleness concerns unpublished tracked work.
+    has_unpublished = bool((tracked_count or 0) + (untracked_count or 0) + len(unpublished))
     newest = max(unpublished + mtimes, default=None)
     age = _age_hours(now, newest)
     row.update(
         tracked_changes=tracked_count,
         untracked_files=untracked_count,
+        ignored_entries=ignored_count,
         unpublished_commits=len(unpublished),
         newest_change_age_hours=age,
-        has_local_work=has_work,
-        stale=bool(has_work and (age is None or age > threshold)),
+        has_local_work=has_unpublished or bool(ignored_count),
+        stale=bool(has_unpublished and (age is None or age > threshold)),
     )
     return row
 
@@ -266,7 +273,8 @@ def render_report_text(report: dict) -> str:
         if not row['present']:
             state = 'directory missing'
         else:
-            state = f"tracked={row['tracked_changes']} untracked={row['untracked_files']}"
+            state = (f"tracked={row['tracked_changes']} untracked={row['untracked_files']} "
+                     f"ignored={row['ignored_entries']}")
         lines.append(f"  [{flag}] {row['path']}{role} branch={row['branch'] or 'detached'} "
                      f"{state} unpublished_commits={row['unpublished_commits']} "
                      f"newest_change={_fmt_age(row['newest_change_age_hours'])}")
