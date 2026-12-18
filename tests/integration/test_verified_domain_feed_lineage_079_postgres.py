@@ -9,7 +9,7 @@ Scenario (synthetic profile, request and claimed attempt; controlled HTTP only):
 1. The claimed operation runs at attempt 1 (claim() moves attempt_count 0 -> 1).
    The controller lock is bound to the exact audited call site in
    services/company_discovery/flywheel.py: the ``current_profile_version``
-   ``SELECT profiles.version ... FOR SHARE SKIP LOCKED`` inside
+   ``SELECT career_profiles.version ... FOR SHARE SKIP LOCKED`` inside
    ``discover_company_source``. Earlier skip-locked profile reads, such as those
    in requests.py during authorization, are recorded and allowed to pass through
    unlocked. When the audited statement is reached, a third connection holds an
@@ -57,7 +57,9 @@ FEED_BODY = (
     '<description>Build Python and SQL services for the Acme platform.</description>'
     f'<link>{POSTING_URL}</link></item></channel></rss>'
 )
-LATE_PROFILE_READ = 'SELECT PROFILES.VERSION FROM PROFILES'
+# The profiles model maps to the ``career_profiles`` table; derive the exact
+# prefix from the model so the SQL gate can never drift from the audited read.
+LATE_PROFILE_READ = f'SELECT {m.profiles.name.upper()}.VERSION FROM {m.profiles.name.upper()}'
 FLYWHEEL = (Path(__file__).resolve().parents[2] / 'services' / 'company_discovery' / 'flywheel.py')
 FLYWHEEL_FUNCTION = 'discover_company_source'
 AUDIT_MARKER = 'current_profile_version = connection.execute(select(m.profiles.c.version)'
@@ -504,3 +506,16 @@ class ControllerDispositionDeterministicTests(unittest.TestCase):
         summary = _controller_summary([_controller_disposition(error)], {k: 0 for k in GATE_COUNT_KEYS}, 'NONE')
         self.assertNotIn('secret', summary)
         self.assertNotIn('55P03', summary)
+
+    def test_late_profile_read_matcher_matches_the_audited_postgres_statement(self):
+        from sqlalchemy.dialects import postgresql
+        statement = select(m.profiles.c.version).where(
+            m.profiles.c.id == 'profile-1').with_for_update(read=True, skip_locked=True)
+        rendered = str(statement.compile(dialect=postgresql.dialect()))
+        self.assertIn('career_profiles', rendered)
+        self.assertTrue(_matches_late_profile_read(rendered), rendered)
+        self.assertTrue(_matches_late_profile_read(rendered.replace(' FOR SHARE', '\n FOR SHARE')))
+        self.assertFalse(_matches_late_profile_read(rendered.replace('SKIP LOCKED', '')))
+        self.assertFalse(_matches_late_profile_read(rendered.replace('FOR SHARE', 'FOR UPDATE')))
+        self.assertFalse(_matches_late_profile_read(
+            'SELECT profiles.version FROM profiles WHERE profiles.id = %(id_1)s FOR SHARE SKIP LOCKED'))
