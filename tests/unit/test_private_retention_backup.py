@@ -119,6 +119,22 @@ class PrivateRetentionBackupTests(unittest.TestCase):
                  self.assertRaises(local_backup.BackupError):
                 local_backup._retention_configuration_snapshot("synthetic-api")
 
+    def test_capture_ignores_compose_unset_passthrough_but_refuses_bare_setting(self):
+        raw = json.dumps(retention_config())
+        entries = ["MJOBS_BROWSER_COLLECTION_QUIET_HOURS",
+                   "MJOBS_TRANSIENT_RETENTION_CONFIG=" + raw]
+        with patch.object(local_backup, "_run", return_value=json.dumps(entries).encode()):
+            self.assertEqual(local_backup._retention_configuration_snapshot("synthetic-api"), retention_config())
+        for invalid in (
+            entries + ["MJOBS_TRANSIENT_RETENTION_CONFIG"],
+            ["MJOBS_TRANSIENT_RETENTION_CONFIG"],
+            ["MJOBS_BROWSER_COLLECTION_QUIET_HOURS", ""],
+        ):
+            with self.subTest(entries=invalid), patch.object(
+                    local_backup, "_run", return_value=json.dumps(invalid).encode()), \
+                 self.assertRaises(local_backup.BackupError):
+                local_backup._retention_configuration_snapshot("synthetic-api")
+
     def test_opt_in_archive_checksums_distinct_categories_and_private_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory) / "archive"; events = []

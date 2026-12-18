@@ -37,6 +37,46 @@ SCORE_KEY = "MJOBS_SUBMISSION_MINIMUM_MATCH_SCORE"
 
 
 class BackupConfigurationSnapshotTests(unittest.TestCase):
+    def test_runtime_v4_ignores_compose_unset_environment_passthrough(self):
+        settings = {**SAFE_SETTINGS, **SUBMISSION_SETTINGS, **PROFILE_NOTIFICATION_LOG_SETTINGS,
+                    SCORE_KEY: "90"}
+        environment = [f"{name}={value}" for name, value in settings.items()]
+        # Docker Compose forwards an unset pass-through as a bare name without "=".
+        environment.append("MJOBS_BROWSER_COLLECTION_QUIET_HOURS")
+        environment.append("MJOBS_CREDENTIAL_ENCRYPTION_KEY=" + PRIVATE_SENTINEL)
+        with patch.object(local_backup, "_run", return_value=json.dumps(environment).encode()):
+            snapshot = local_backup._runtime_configuration_snapshot("synthetic-api-container", "PERSONAL")
+        self.assertEqual(snapshot, {
+            "schema_version": 4, "operation_mode": "PERSONAL", "settings": settings})
+        self.assertNotIn("MJOBS_BROWSER_COLLECTION_QUIET_HOURS", json.dumps(snapshot))
+        self.assertNotIn(PRIVATE_SENTINEL, json.dumps(snapshot))
+
+    def test_runtime_capture_refuses_malformed_or_allowlisted_bare_environment_entries(self):
+        settings = {**SAFE_SETTINGS, **SUBMISSION_SETTINGS, **PROFILE_NOTIFICATION_LOG_SETTINGS,
+                    SCORE_KEY: "90"}
+        entries = [f"{name}={value}" for name, value in settings.items()]
+        for bad in ("", "not a name", "MJOBS_OPERATION_MODE", 123, None):
+            with self.subTest(bad=bad), patch.object(
+                    local_backup, "_run", return_value=json.dumps(entries + [bad]).encode()):
+                with self.assertRaises(local_backup.BackupError) as failure:
+                    local_backup._runtime_configuration_snapshot("synthetic-api-container", "PERSONAL")
+                self.assertEqual(
+                    str(failure.exception),
+                    "API runtime configuration could not be safely captured")
+        with patch.object(local_backup, "_run",
+                          return_value=json.dumps({"MJOBS_OPERATION_MODE": "PERSONAL"}).encode()):
+            with self.assertRaises(local_backup.BackupError) as failure:
+                local_backup._runtime_configuration_snapshot("synthetic-api-container", "PERSONAL")
+        self.assertEqual(
+            str(failure.exception),
+            "API runtime configuration could not be safely captured")
+        with patch.object(local_backup, "_run", return_value=b"not json"):
+            with self.assertRaises(local_backup.BackupError) as failure:
+                local_backup._runtime_configuration_snapshot("synthetic-api-container", "PERSONAL")
+        self.assertEqual(
+            str(failure.exception),
+            "API runtime configuration could not be safely captured")
+
     def test_runtime_v4_captures_exact_score_and_mode_without_private_values(self):
         for mode in ("PERSONAL", "FIXTURE"):
             for score in ("0", "080", "100"):
