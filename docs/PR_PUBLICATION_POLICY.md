@@ -153,15 +153,24 @@ GitHub Actions workflows run on PRs as non-blocking checks; they do not gate mer
 yet. Do not describe a hosted run as a required check or as the local status. The
 required custom status context is exactly **MJobs / local change validation**. It records an authorized operator's evidence; it is not a GitHub
 Actions check, independent review, integration approval, or production/submission
-authorization. Preserve current base, PR, thread-resolution, deletion and
+authorization. Preserve PR, thread-resolution, deletion and
 force-push protections. Do not bypass required checks or change rulesets.
 
-For each PR, capture the full tested HEAD and current protected base SHA. Fetch the
-base using ordinary read access, record `git rev-parse origin/main`, and verify
-the PR's declared base/ref and `git merge-base --is-ancestor origin/main HEAD`.
-If the base advances, the candidate changes, or the branch no longer includes the
-current base, stop and rebase through the authorized workflow, then repeat checks
-on the new exact HEAD. Never reuse a result from an older SHA. Record commit
+For each PR, capture the full tested HEAD and the protected base SHA it was validated
+against. Fetch the base using ordinary read access, record `git rev-parse origin/main`,
+and verify the PR's declared base/ref.
+
+**Interim (strict up-to-date off until the merge queue is enabled):** the PR does not
+need to include the current base. Do not update or rebase it only to catch up; update
+only when GitHub reports a merge conflict or the candidate changes. Validate the current
+head, record the base SHA validated against in the status description, and repeat checks
+on the new exact HEAD whenever the head changes. Never reuse a result from an older head.
+
+**After the merge queue starts:** the queue builds and tests each PR on its merge-group
+commit, so the ancestor check (`git merge-base --is-ancestor origin/main HEAD`) and
+rebase-on-advance steps are no longer required of authors. Resolve conflicts when reported.
+Record the validated base SHA and head SHA as above and rely on the merge-group result of
+**CI / required** for integration with the latest base. Record commit
 provenance (`python -m tools.verification.commit_provenance --commit HEAD`), the
 changed paths, applicable focused tests, affected integration/browser tests, and
 local equivalents of previous checks. Select tests from the actual diff and user

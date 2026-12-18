@@ -4,11 +4,12 @@
 
 | Gate | Trigger | Evidence |
 |---|---|---|
-| CI - fast | PR and main | Unit tests, Vitest/TypeScript/build, public workflow policy, documentation build and canonical validators. |
-| Integration | PR and main | All Python integration files across three isolated shards with disposable PostgreSQL/Redis and explicit guarded recovery database. |
-| Connected acceptance | PR/manual/weekly | Existing controlled Compose, mock ATS, browser journey and restart/persistence checks. |
+| CI - fast (`CI / required`) | PR, merge queue and main | Unit tests, Vitest/TypeScript/build, public workflow policy, documentation build and canonical validators. |
+| Integration | PR, merge queue and main | All Python integration files across eight isolated shards (docs-only changes skip them) with disposable PostgreSQL/Redis and explicit guarded recovery database. |
+| Connected acceptance (Disposable Compose) | PR, merge queue, manual, weekly | Existing controlled Compose, mock ATS, browser journey and restart/persistence checks. |
 | Browser regression | Manual/twice weekly | Every browser test file assigned to one of four disjoint shards. Known failures stay failures. |
-| Dependency review | PR | New high/critical dependency vulnerabilities block the check. |
+| Secret scan | PR, merge queue, main, weekly | Checksum-verified scanner over reviewed history with narrow reviewed fingerprints. |
+| Dependency review | PR and merge queue | New high/critical dependency vulnerabilities block the check. |
 | CodeQL | GitHub-managed | Python, JavaScript/TypeScript and Actions analysis. Open findings still need triage. |
 | Documentation site | Main/manual | Curated static docs only; no runtime databases, private logs or applicant data. |
 | Release validation | Manual/version tag | Guarded source revision, tests, image build and provenance-ready publication policy. |

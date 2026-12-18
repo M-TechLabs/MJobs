@@ -28,7 +28,8 @@ def heavy_required(event: str, paths: list[str] | None) -> bool:
 
 
 def changed_paths() -> list[str] | None:
-    result = subprocess.run(['git', 'diff', '--name-only', 'HEAD^1', 'HEAD'],
+    # --no-renames reports both sides of a rename, so a move into docs/ still lists the old path.
+    result = subprocess.run(['git', 'diff', '--name-only', '--no-renames', 'HEAD^1', 'HEAD'],
                             capture_output=True, text=True, check=False)
     if result.returncode != 0:
         return None

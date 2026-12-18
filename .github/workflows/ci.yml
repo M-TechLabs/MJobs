@@ -173,9 +173,15 @@ jobs:
           print('All required fast gates passed.')
           PY
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Compute changed scope for this exact head
+        id: scope
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: python -m tools.ci.changed_scope
       - name: Require sibling hosted gates (integration, Compose, dependencies, secret scan)
         # Pull-request and merge-queue runs only; post-merge main gates are verified by the deployment gate.
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --timeout-seconds 4200
+        run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --heavy "${{ steps.scope.outputs.heavy }}" --timeout-seconds 4200

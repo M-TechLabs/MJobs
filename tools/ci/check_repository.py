@@ -101,7 +101,10 @@ def _unconditional_failure_gate(item: object) -> bool:
 SCOPE_JOB_CONDITION = "needs.changes.outputs.heavy == 'true'"
 
 
-def _enforced_job(job: dict) -> bool:
+HEAVY_JOB_IDS = frozenset({'shard', 'full-stack'})
+
+
+def _enforced_job(job: dict, job_id: str | None = None) -> bool:
     if job.get('continue-on-error') not in (None, False, 'false'):
         return False
     condition = job.get('if')
@@ -109,7 +112,8 @@ def _enforced_job(job: dict) -> bool:
         return True
     needs = job.get('needs')
     needs = [needs] if isinstance(needs, str) else needs
-    return condition == SCOPE_JOB_CONDITION and isinstance(needs, list) and 'changes' in needs
+    return (condition == SCOPE_JOB_CONDITION and job_id in HEAVY_JOB_IDS
+            and isinstance(needs, list) and 'changes' in needs)
 
 
 def _has_custom_run_shell(item: dict) -> bool:
@@ -170,8 +174,8 @@ def _straight_line_run_commands(script: str) -> tuple[str, ...]:
     return tuple(commands)
 
 
-def _job_commands(job: dict) -> tuple[str, ...]:
-    if not _enforced_job(job) or _has_custom_run_shell(job):
+def _job_commands(job: dict, job_id: str | None = None) -> tuple[str, ...]:
+    if not _enforced_job(job, job_id) or _has_custom_run_shell(job):
         return ()
     commands = []
     for step in job.get('steps', []):
@@ -192,9 +196,9 @@ def _workflow_commands(root: Path, name: str) -> tuple[tuple[str, ...], dict]:
     if _has_custom_run_shell(doc):
         return (), doc
     commands = []
-    for job in doc.get('jobs', {}).values():
+    for job_id, job in doc.get('jobs', {}).items():
         if isinstance(job, dict):
-            commands.extend(_job_commands(job))
+            commands.extend(_job_commands(job, job_id))
     return tuple(commands), doc
 
 
@@ -344,8 +348,8 @@ def check_required_ci(root: Path) -> list[str]:
             errors.append(f'MJ-REQ-278: web package does not define {boundary} script')
 
     mock_jobs = mock.get('jobs', {}) if isinstance(mock, dict) else {}
-    fixture_mock_jobs = [job for job in mock_jobs.values() if isinstance(job, dict)
-                         and _runs_command(_job_commands(job), 'python -m cli.mock_e2e')
+    fixture_mock_jobs = [job for job_id, job in mock_jobs.items() if isinstance(job, dict)
+                         and _runs_command(_job_commands(job, job_id), 'python -m cli.mock_e2e')
                          and job.get('env', {}).get('MJOBS_OPERATION_MODE') == 'FIXTURE'
                          and job.get('env', {}).get('MJOBS_COMPOSE_MOCK') == '1']
     if not fixture_mock_jobs:
