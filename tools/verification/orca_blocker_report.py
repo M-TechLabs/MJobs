@@ -41,6 +41,11 @@ MAX_PAYLOAD_BYTES = 16 * 1024
 MAX_REPORT_BYTES = 64 * 1024
 MAX_LIST_ITEMS = 16
 MAX_SUMMARY_CHARS = 500
+# Maximum JSON object/array nesting, counting the outermost container as 1. Enforced
+# by a non-recursive pre-scan before json.loads so the outcome does not depend on the
+# interpreter's C recursion limit, which differs between platforms and builds. A valid
+# envelope nests at most 4 levels (payload, blockerReport, evidence_refs, one ref).
+MAX_JSON_DEPTH = 32
 
 CLASSES = frozenset({
     "temporary_missing_evidence",
@@ -352,10 +357,38 @@ def _loads_payload(value: object, limit: int) -> dict:
     return _loads_strict(value, limit)
 
 
+def _check_nesting_depth(text: str, limit: int) -> None:
+    """Reject JSON text nested deeper than `limit` containers, without recursion.
+
+    Tracks string literals and escapes so brackets inside strings are ignored. Text
+    that is not valid JSON is left for json.loads to reject with its own error.
+    """
+    depth = 0
+    in_string = False
+    escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > limit:
+                raise BlockerReportError("malformed", f"JSON nesting exceeds {limit} levels")
+        elif char in "]}":
+            depth -= 1
+
+
 def _loads_strict(text: str, limit: int) -> dict:
     _check_text(text, "document")
     if _utf8_len(text, "document") > limit:
         raise BlockerReportError("unbounded_input", "JSON document exceeds the byte bound")
+    _check_nesting_depth(text, MAX_JSON_DEPTH)
 
     def reject_duplicates(pairs: list[tuple[str, object]]) -> dict:
         out: dict[str, object] = {}

@@ -650,6 +650,57 @@ def retained(reader=None, expected=REAL_EXPECTED, **overrides):
     return parse_retained_failure(**args)
 
 
+def nested_payload(depth):
+    """Legacy worker_done payload whose outermost object plus its innermost array total `depth` levels."""
+    inner = "[" * (depth - 1) + "]" * (depth - 1)
+    return f'{{"taskId": "{TASK}", "dispatchId": "{DISPATCH}", "outcome": "succeeded", "x": {inner}}}'
+
+
+class NestingDepthLimitTests(unittest.TestCase):
+    """MAX_JSON_DEPTH is enforced identically on every platform, before json.loads recurses."""
+
+    def test_limit_constant_is_well_below_recursion_limits(self):
+        self.assertGreaterEqual(obr.MAX_JSON_DEPTH, 8)
+        self.assertLessEqual(obr.MAX_JSON_DEPTH, 64)
+
+    def test_depth_at_limit_is_accepted(self):
+        parsed = parse_message(row(nested_payload(obr.MAX_JSON_DEPTH)), EXPECTED)
+        self.assertEqual(parsed.kind, "legacy_completion")
+
+    def test_depth_limit_plus_one_is_malformed(self):
+        with self.assertRaises(BlockerReportError) as ctx:
+            parse_message(row(nested_payload(obr.MAX_JSON_DEPTH + 1)), EXPECTED)
+        self.assertEqual(ctx.exception.code, "malformed")
+
+    def test_loads_strict_boundary_is_exact(self):
+        at_limit = '{"x": ' + "[" * (obr.MAX_JSON_DEPTH - 1) + "]" * (obr.MAX_JSON_DEPTH - 1) + "}"
+        over_limit = '{"x": ' + "[" * obr.MAX_JSON_DEPTH + "]" * obr.MAX_JSON_DEPTH + "}"
+        self.assertEqual(obr._loads_strict(at_limit, obr.MAX_PAYLOAD_BYTES), {"x": _nest(obr.MAX_JSON_DEPTH - 1)})
+        with self.assertRaises(BlockerReportError) as ctx:
+            obr._loads_strict(over_limit, obr.MAX_PAYLOAD_BYTES)
+        self.assertEqual(ctx.exception.code, "malformed")
+
+    def test_brackets_inside_strings_do_not_count_toward_depth(self):
+        text = '{"x": "' + "[" * 200 + '\\"' + "]" * 200 + '"}'
+        self.assertEqual(obr._loads_strict(text, obr.MAX_PAYLOAD_BYTES), {"x": "[" * 200 + '"' + "]" * 200})
+
+    def test_report_file_at_limit_is_accepted_and_limit_plus_one_is_malformed(self):
+        def reader(text):
+            return lambda _path: text.encode("utf-8")
+        payload = {"taskId": TASK, "dispatchId": DISPATCH, "outcome": "succeeded", "reportPath": "r.json"}
+        at_limit = '{"x": ' + "[" * (obr.MAX_JSON_DEPTH - 1) + "]" * (obr.MAX_JSON_DEPTH - 1) + "}"
+        over_limit = '{"x": ' + "[" * obr.MAX_JSON_DEPTH + "]" * obr.MAX_JSON_DEPTH + "}"
+        parsed = parse_message(row(payload), EXPECTED, read_report=reader(at_limit))
+        self.assertEqual(parsed.kind, "legacy_completion")
+        with self.assertRaises(BlockerReportError) as ctx:
+            parse_message(row(payload), EXPECTED, read_report=reader(over_limit))
+        self.assertEqual(ctx.exception.code, "malformed")
+
+
+def _nest(depth):
+    return [] if depth <= 1 else [_nest(depth - 1)]
+
+
 class RetainedFailureTests(unittest.TestCase):
     def assertCode(self, code, **overrides):
         with self.assertRaises(BlockerReportError) as ctx:
