@@ -3175,7 +3175,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 content=snapshot, media_type=media,
                 headers={"Content-Disposition": header_response.headers["content-disposition"]},
             )
-        if hashlib.sha256(path.read_bytes()).hexdigest() != document["sha256"].get(format):
+        file_bytes = path.read_bytes()
+        if hashlib.sha256(file_bytes).hexdigest() != document["sha256"].get(format):
             raise HTTPException(409, "Document integrity check failed; regenerate for review")
         from services.documents.avoid_list import validate_content as validate_avoid_list
         application = store.application(document['application_id'])
@@ -3193,7 +3194,16 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 if getattr(error, 'code', None) == 'AVOID_LIST_BLOCKED':
                     raise HTTPException(409, {"code": error.code, "message": str(error)}) from error
                 raise
-        return FileResponse(path, media_type=media, filename=f"{document['kind']}-v{document['version']}.{format}")
+        filename = f"{document['kind']}-v{document['version']}.{format}"
+        if document["kind"] == "application-answer-export":
+            # Serve the exact bytes whose hash was just verified, as one whole body: a
+            # private answer export is never range-served or re-read after validation.
+            return Response(
+                content=file_bytes, media_type=media,
+                headers={"Content-Disposition": FileResponse(
+                    path, media_type=media, filename=filename).headers["content-disposition"]},
+            )
+        return FileResponse(path, media_type=media, filename=filename)
 
     @app.get("/profiles/{profile_id}/documents/{document_id}/{format}")
     def profile_download(profile_id: str, document_id: str, format: Literal["pdf", "docx", "txt"]):

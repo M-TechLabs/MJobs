@@ -475,7 +475,8 @@ class SourceCandidateIntegrationEvidencePostgreSQLMigrationTests(unittest.TestCa
         url = make_url(os.environ["MJOBS_TEST_POSTGRES_URL"])
         if (not url.drivername.startswith("postgresql")
                 or url.host not in ("localhost", "127.0.0.1", "::1")
-                or url.query or not url.database or not url.database.startswith("mjobs_test_")):
+                or url.query or not url.database
+                or not (url.database == "mjobs_test" or url.database.startswith("mjobs_test_"))):
             raise ValueError("Requires a loopback disposable mjobs_test PostgreSQL URL")
 
         root = Path(__file__).resolve().parents[2]

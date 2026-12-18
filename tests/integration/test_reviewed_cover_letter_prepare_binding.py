@@ -1216,10 +1216,13 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
         self.assertEqual(path_validator.call_count, 1)
         validated_paths = path_validator.call_args.args[0]
         self.assertFalse(any(Path(p).parent == orphan for p in validated_paths.values()))
-        self.assertEqual(read_text_calls, [])
         if reviewed_cover_letter._uses_windows_confined_reader():
+            self.assertEqual(read_text_calls, [])
             self.assertEqual(read_bytes_calls, [])
         else:
+            # The POSIX reader opens the orphan manifest once as text and each of the
+            # three artifacts once as bytes; nothing is read a second time.
+            self.assertEqual(read_text_calls, [orphan / reviewed_cover_letter._ORPHAN_MANIFEST])
             self.assertEqual(len(read_bytes_calls), 3)
 
     def test_orphan_reconcile_refuses_malformed_or_mismatched_format_with_matching_hash(self):
