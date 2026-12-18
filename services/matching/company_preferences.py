@@ -35,7 +35,11 @@ def _append_once(connection, values: dict) -> bool:
             index_elements=[m.audit.c.id])
     else:
         raise ValueError("Unsupported persistence backend")
-    return connection.execute(statement).rowcount == 1
+    # INSERT rowcount can be unavailable (-1) with psycopg.
+    # A returned identity distinguishes creation from a conflict.
+    created = connection.execute(
+        statement.returning(m.audit.c.id)).scalar_one_or_none()
+    return created is not None
 
 
 def _profile_company(connection, profile_id: str, company_id: str) -> None:

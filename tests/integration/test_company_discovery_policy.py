@@ -401,7 +401,7 @@ class CompanyDiscoveryPolicyTests(unittest.TestCase):
             self.store, "http://127.0.0.1:8090", self.root,
             "redis://127.0.0.1:1/0", operation_mode="PERSONAL",
         )
-        database_url = f"sqlite:///{(self.root / 'policy.db').as_posix()}"
+        database_url = self.store.url
 
         def rescore(request_id):
             with TestClient(app) as client:
