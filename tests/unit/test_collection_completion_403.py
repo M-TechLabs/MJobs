@@ -144,3 +144,18 @@ def test_real_collector_reports_exhausted_and_missing_page_budget(collection):
         collect_source(store, source_id, None, registry=registry, check=lambda: None,
                        collection_contract=contract())
     assert missing.value.stop_reason == "PAGE_BUDGET_REQUIRED"
+
+
+@pytest.mark.parametrize(("items", "count", "expected"), [
+    ((), None, "COUNT_UNKNOWN"),
+    ((7,), 2, "COUNT_MISMATCH"),
+])
+def test_real_collector_surfaces_empty_unknown_and_truncated_count(collection, items, count, expected):
+    store, source_id, registry, state = collection
+    state["items"], state["count"] = items, count
+    if not items:
+        state["complete"] = False
+    with pytest.raises(SourceCollectionContractError) as failure:
+        collect_source(store, source_id, None, registry=registry, check=context(),
+                       collection_contract=contract(count=2 if items else 1))
+    assert failure.value.stop_reason == expected

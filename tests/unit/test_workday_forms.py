@@ -116,6 +116,23 @@ class WorkdayFormAnalyzerTests(unittest.TestCase):
         self.assertFalse(unknown_type["fields"][0]["supported"])
         self.assertTrue(requires_workday_human_review(unknown_type))
 
+    def test_blank_required_custom_question_keeps_review_pending(self):
+        metadata = form([field("custom-question-1", label="   ", type="text")])
+
+        result = analyze_workday_form(metadata)
+
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertIn("UNLABELED_REQUIRED_FIELD", result["reason"].split(","))
+        parsed = result["fields"][0]
+        self.assertIsNone(parsed["label"])
+        self.assertTrue(parsed["required"])
+        self.assertTrue(parsed["requires_human_review"])
+        self.assertTrue(requires_workday_human_review(result))
+        self.assertFalse(WORKDAY_FORM_CAPABILITIES["autofill"])
+        self.assertFalse(WORKDAY_FORM_CAPABILITIES["submission"])
+        self.assertNotIn("answer", json.dumps(result).casefold())
+        self.assertEqual(validate_workday_form(metadata, result), result)
+
     def test_answer_value_keys_unknown_keys_and_changed_schema_fail_closed(self):
         forbidden = analyze_workday_form(form([field(value="PRIVATE_ANSWER")]))
         unknown = analyze_workday_form(form([field(mystery="metadata")]))
