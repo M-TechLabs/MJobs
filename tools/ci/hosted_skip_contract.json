@@ -205,6 +205,39 @@
         "nodeids": [
           "tests/unit/test_mission_visible_terminal.py::VisibleTerminalTests::test_windows_cmd_wrapper_preserves_multiline_stdin"
         ]
+      },
+      {
+        "reason": "Windows file-handle confinement",
+        "nodeids": [
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_cookie_file_handle_must_stay_under_the_admitted_profile"
+        ]
+      },
+      {
+        "reason": "Windows ACL admission required",
+        "nodeids": [
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_existing_broad_profile_is_refused_without_mutation_or_selection",
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_new_profile_and_named_leaf_are_private_under_broad_parent"
+        ]
+      },
+      {
+        "reason": "Windows cookie-file ACL admission",
+        "nodeids": [
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_inherited_cookie_file_and_supported_legacy_locations_are_admitted",
+          "tests/unit/test_manual_auth_path_security.py::ManualAuthPathSecurityTests::test_broad_cookie_file_is_refused_before_manual_browser_launch"
+        ]
+      },
+      {
+        "reason": "Windows cookie-path reparse admission",
+        "nodeids": [
+          "tests/unit/test_manual_auth_path_security.py::ManualAuthPathSecurityTests::test_redirected_cookie_parent_is_refused_before_manual_browser_launch"
+        ]
+      },
+      {
+        "reason": "requires native Windows security APIs",
+        "nodeids": [
+          "tests/unit/test_private_document_storage_acl.py::NativePrivateDocumentAclTests::test_disposable_broad_grant_is_refused_before_any_fixture_write",
+          "tests/unit/test_private_document_storage_acl.py::NativePrivateDocumentAclTests::test_disposable_private_temp_directory_and_empty_file_are_read_only_checked"
+        ]
       }
     ],
     "browser": [
