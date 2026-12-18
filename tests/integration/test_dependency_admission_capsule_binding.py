@@ -67,7 +67,7 @@ HANDLE = "mjobs-coordinator"
 VERIFIER = "independent-capsule-verifier"
 CAMPAIGN_FP = "c" * 64
 WORKSPACE = "workspace-approved"
-PR_HEAD = "98510dff48f1c07c03c41859d5abb71165e1d2ca"
+PR_HEAD = "4163f5d0550d21a31d6a88a607e405e5b9106787"
 V42 = "a34f6c7fed0561daf0c6ad695eddecf5db3c9610"
 MAIN = "6017eeaf0227749a87db4889e3eb94f67db6f702"
 DEPENDENT, FREE, V42_TASK = "task_dep801", "task_free81", "task_v42g82"
@@ -415,7 +415,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-PR_HEAD_TREE = "09aabd06bcb9995c97aa8d81bfbd993438f7df72"
+PR_HEAD_TREE = "4359d724e48cc5878f00747850dedf0fbcb369af"
 
 HELPER = "14d140557d8b1097fa87866f8b3485c2d13d4abf"
 
@@ -481,7 +481,8 @@ class DependencyAdmissionCapsuleFixtureTests(unittest.TestCase):
 
     def test_v42_shares_five_blobs_but_not_tree_with_pr_head(self) -> None:
         v42 = self.fixture["v42_source"]
-        self.assertTrue(v42["five_path_blobs_equal_pr_head"])
+        self.assertFalse(v42["five_path_blobs_equal_pr_head"])
+        self.assertTrue(v42["five_path_blobs_equal_pre_refresh_head"])
         self.assertFalse(v42["tree_equal_pr_head"])
 
     def test_helper_is_absent_from_main_and_pr_head(self) -> None:
@@ -1106,9 +1107,12 @@ class HistoricalCapsuleGitReverificationTests(unittest.TestCase):
         self.assertNotEqual(v42_tree, capsule["tree"])
         v42_commit = self.fixture["v42_source"]["commit"]["commit"]
         self.assertEqual(self._git("rev-parse", f"{v42_commit}^{{tree}}").decode().strip(), v42_tree)
-        # The five blobs are shared with V42, but the whole-tree binding is not: the verifier must refuse V42.
+        # V42 shares the five blobs of the pre-refresh head (98510dff), not the refreshed merge head, whose
+        # ats_enrollment.py and flywheel.py blobs differ. The whole-tree binding is not shared: the verifier must refuse V42.
+        pre_refresh = self.fixture["pr_1618"]["pre_refresh_head"]["commit"]
         for entry in capsule["files"]:
-            self.assertEqual(self._git("rev-parse", f"{v42_commit}:{entry['path']}").decode().strip(), entry["blob"])
+            self.assertEqual(self._git("rev-parse", f"{v42_commit}:{entry['path']}").decode().strip(),
+                             self._git("rev-parse", f"{pre_refresh}:{entry['path']}").decode().strip())
         self.assertNotEqual(_canonical_digest({k: capsule[k] for k in ("schema", "commit", "tree", "files")}),
                             _canonical_digest({"schema": capsule["schema"], "commit": v42_commit,
                                                "tree": v42_tree, "files": capsule["files"]}))
@@ -1711,7 +1715,7 @@ class IssueEightyHistoricalGitFirstPartyTests(IssueEightyOrdinaryLocalTests):
     checked-in fixture bytes and needs no Git repository state.
     """
 
-    PR_HEAD_COMMIT = "98510dff48f1c07c03c41859d5abb71165e1d2ca"
+    PR_HEAD_COMMIT = "4163f5d0550d21a31d6a88a607e405e5b9106787"
     V42_COMMIT = "a34f6c7fed0561daf0c6ad695eddecf5db3c9610"
     HELPER_COMMIT = "14d140557d8b1097fa87866f8b3485c2d13d4abf"
 

@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: mjobs-deployment-candidate-main
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   candidate:

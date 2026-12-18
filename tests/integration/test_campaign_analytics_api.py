@@ -175,6 +175,33 @@ class CampaignAnalyticsApiTests(unittest.TestCase):
         self.assertEqual(reversed_window.status_code, 422)
         self.assertEqual(naive_window.status_code, 422)
 
+    def test_campaign_analytics_reports_empty_period_without_inventing_campaigns(self):
+        record_search_history(self.store, self._run(
+            "outside-empty-window", finished_at="2026-10-07T12:00:00Z",
+        ))
+
+        response = self.client.get(
+            "/profiles/fixture/campaign-analytics",
+            params={
+                "start_at": "2026-10-08T00:00:00Z",
+                "end_at": "2026-10-08T23:59:59Z",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {
+            "profile_id": "fixture",
+            "window": {
+                "start_at": "2026-10-08T00:00:00.000000+00:00",
+                "end_at": "2026-10-08T23:59:59.000000+00:00",
+            },
+            "campaigns": [],
+            "limitations": [
+                "These observational summaries do not establish causal effectiveness.",
+                "Match and application outcomes remain unknown until directly attributed to a campaign.",
+            ],
+        })
+
     def test_campaign_runs_are_separated_by_source(self):
         record_search_history(self.store, self._run("source-a-run"))
         record_search_history(self.store, self._run(

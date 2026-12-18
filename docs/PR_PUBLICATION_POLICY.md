@@ -40,10 +40,13 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
    Only the integration owner closes an issue, and only with complete acceptance
    evidence. Project board meaning: draft PR = In Progress; ready PR = In Review;
    merged but not yet proven = Verification; closed with evidence = Done.
-6. **GitHub Actions.** Actions is enabled. Workflows run on PRs as non-blocking
-   checks. The owner-operated **MJobs / local change validation** status stays the
-   required check until the integration owner switches required checks after the
-   workflows pass. This policy does not edit workflow files.
+6. **GitHub Actions and merge queue.** Actions is enabled. The gating workflows
+   (CI, Integration, Disposable Compose, Dependencies, Secret scan) also run on
+   `merge_group`, and **CI / required** aggregates them. Until the ruleset is switched
+   they remain non-blocking and the owner-operated **MJobs / local change validation**
+   status stays the required check. Once hosted CI is green on `main` and the ruleset
+   is switched (see the target flow below), **CI / required** plus merge queue is the
+   merge gate and the local status is retired as the required gate.
 7. **Independent review.** Review is by a reviewer who did not author the change.
    DeepSeek Flash High is the only approved hosted AI reviewer (an approved exception)
    and may run in parallel with an optional Codex or Claude reviewer. No other paid
@@ -116,21 +119,58 @@ headRefOid,statusCheckRollup,mergeable`). Never treat missing, queued, stale or
 skipped checks as PASS. A report without a candidate is inventory only;
 `publication_checked` distinguishes it from publication preflight.
 
-## Local validation gate while hosted checks are non-blocking
+## Target flow: CI / required plus merge queue
+
+Approved 2026-12-18. Effective only after the repository ruleset is switched, which is done
+by the ruleset owner after this change merges (workflow and documentation changes never edit
+rulesets or repository settings).
+
+- **Required check:** exactly **CI / required**. It passes only when the Python, Web and
+  Repository jobs succeed and the sibling hosted gates for the exact head, **Integration /
+  PostgreSQL and Redis**, **Disposable Compose / mock end-to-end**, **Dependencies /
+  introduced vulnerabilities** and **Security / secret scan**, each succeeded or were
+  legitimately skipped. Integration shards and Compose skip only for documentation-only
+  changes through a job-level `if` (never a workflow-level `paths:` filter), and their
+  aggregate jobs still report so a required check never stays pending. A failed, cancelled
+  or missing gate fails the aggregate.
+- **Interim (from 2026-12-18):** the strict up-to-date rule is off until the merge queue is enabled. Do not update a PR with `main` only to catch up; update only when GitHub reports a merge conflict, validate the current head and record the base SHA validated against.
+- **Merge queue** replaces the strict up-to-date rule: the queue validates each PR on its
+  merge-group commit, so authors no longer rebase just to satisfy up-to-date.
+- **Auto-merge eligibility:** a PR is eligible for native auto-merge after an independent
+  non-author review GO on the exact head (DeepSeek Flash High; the reviewer stays
+  comment-only and never itself merges or labels) and no unresolved review threads. The
+  integration owner enables auto-merge (`agent:automerge`) after confirming both.
+- **Local status retired:** at the ruleset switch, **MJobs / local change validation** stops
+  being the required gate. Do not post it for PRs after the switch; the section below applies
+  only until then. Affected local checks are still run before pushing.
+- **Unchanged safeguards:** ordinary PR process, resolved threads, no force-push, deletion
+  protection, no-bypass rules, privacy, no real application submissions, independent
+  review and truthful evidence.
+
+## Local validation gate until the ruleset switch (transition only)
 
 GitHub Actions workflows run on PRs as non-blocking checks; they do not gate merge
 yet. Do not describe a hosted run as a required check or as the local status. The
 required custom status context is exactly **MJobs / local change validation**. It records an authorized operator's evidence; it is not a GitHub
 Actions check, independent review, integration approval, or production/submission
-authorization. Preserve current base, PR, thread-resolution, deletion and
+authorization. Preserve PR, thread-resolution, deletion and
 force-push protections. Do not bypass required checks or change rulesets.
 
-For each PR, capture the full tested HEAD and current protected base SHA. Fetch the
-base using ordinary read access, record `git rev-parse origin/main`, and verify
-the PR's declared base/ref and `git merge-base --is-ancestor origin/main HEAD`.
-If the base advances, the candidate changes, or the branch no longer includes the
-current base, stop and rebase through the authorized workflow, then repeat checks
-on the new exact HEAD. Never reuse a result from an older SHA. Record commit
+For each PR, capture the full tested HEAD and the protected base SHA it was validated
+against. Fetch the base using ordinary read access, record `git rev-parse origin/main`,
+and verify the PR's declared base/ref.
+
+**Interim (strict up-to-date off until the merge queue is enabled):** the PR does not
+need to include the current base. Do not update or rebase it only to catch up; update
+only when GitHub reports a merge conflict or the candidate changes. Validate the current
+head, record the base SHA validated against in the status description, and repeat checks
+on the new exact HEAD whenever the head changes. Never reuse a result from an older head.
+
+**After the merge queue starts:** the queue builds and tests each PR on its merge-group
+commit, so the ancestor check (`git merge-base --is-ancestor origin/main HEAD`) and
+rebase-on-advance steps are no longer required of authors. Resolve conflicts when reported.
+Record the validated base SHA and head SHA as above and rely on the merge-group result of
+**CI / required** for integration with the latest base. Record commit
 provenance (`python -m tools.verification.commit_provenance --commit HEAD`), the
 changed paths, applicable focused tests, affected integration/browser tests, and
 local equivalents of previous checks. Select tests from the actual diff and user
@@ -141,7 +181,8 @@ Example shell preflight and evidence commands (run in the checked-out PR worktre
 ```bash
 git fetch origin main
 git rev-parse HEAD
-git rev-parse origin/main
+git rev-parse origin/main   # record as the base validated against
+# Optional while strict up-to-date is off; not needed once the merge queue validates the merge-group commit:
 git merge-base --is-ancestor origin/main HEAD
 git diff --check origin/main...HEAD
 git diff --name-status origin/main...HEAD
@@ -154,7 +195,8 @@ PowerShell equivalent:
 ```powershell
 git fetch origin main
 $head = git rev-parse HEAD
-$base = git rev-parse origin/main
+$base = git rev-parse origin/main   # record as the base validated against
+# Optional while strict up-to-date is off; not needed once the merge queue validates the merge-group commit:
 git merge-base --is-ancestor origin/main HEAD
 git diff --check origin/main...HEAD
 git diff --name-status origin/main...HEAD
@@ -173,10 +215,14 @@ non-author reviewer must inspect the exact diff, tested SHA, commands/results,
 baseline comparison, limitations, provenance, and rollback before status reporting.
 
 Only the authorized repository owner/operator may report the custom context, and
-only after verifying current PR head/base, exact tested SHA, clean applicable
-results, independent review, resolved review threads, and the evidence URL. Recheck
-these facts immediately before reporting; if the head or base changed, results are
-stale and the gate must be repeated. Never expose a write token to PR code, tests,
+only after verifying the current PR head, exact tested SHA, clean applicable
+results, independent review, resolved review threads, and the evidence URL, and
+recording the base SHA the results were validated against (the PR need not include
+the current base while strict up-to-date is off; after the merge queue starts, its
+merge-group run of **CI / required** covers integration with the latest base). Recheck
+these facts immediately before reporting; if the head changed, results are stale and
+the gate must be repeated. A base that advanced without a reported merge conflict does
+not by itself make results stale. Never expose a write token to PR code, tests,
 actions, or an untrusted contributor. This commit-status call is a manual operator
 action; never run it from PR-controlled code:
 
@@ -195,14 +241,14 @@ incomplete evidence. Verify the resulting commit status context, state, target U
 and exact SHA with a read-only API query. Never describe this commit status as a
 hosted workflow/check run or use it to waive a separately required check.
 
-The only required status is **MJobs / local change validation**. A PR must
-use the strict current base and ordinary PR process, have all review threads
+Until the ruleset switch described above, the only required status is **MJobs / local change validation**. Under the interim state (strict up-to-date is off until the merge queue is enabled) a PR must
+record the base SHA it was validated against, update only on a reported merge conflict, follow the ordinary PR process, have all review threads
 resolved, and preserve no-bypass rules plus deletion and force-push protections.
 The hosted checks **CI / required**, **Integration / PostgreSQL and Redis**,
 **Disposable Compose / mock end-to-end**, **Dependencies / introduced
-vulnerabilities**, and **Security / secret scan** run as non-blocking checks. The
-integration owner may make them required only after they pass and after the live
-rules are reconciled with this policy. Until then, a failing non-blocking check is
+vulnerabilities**, and **Security / secret scan** run as non-blocking checks until the switch; after it, **CI / required**
+is the one required check and aggregates the others. The ruleset owner switches only after
+they pass on `main` and the live rules are reconciled with this policy. Until then, a failing non-blocking check is
 still reported and must be fixed or explained before ready-for-merge. If the
 authorized ruleset owner changes required rules, reconcile this policy with the
 live rules before proceeding; preserve existing protections and treat any

@@ -394,6 +394,43 @@ class ApplicationMultipageStateApiTests(unittest.TestCase):
             for row in self._audit_snapshot()
         ))
 
+    def test_navigation_with_empty_progress_keeps_saved_pages_after_reopen(self):
+        saved = {"identity": {"full_name": "Synthetic Applicant"}}
+        created = self.client.post(self.url, json={
+            "request_id": "preserve-save-1", "action": "SAVE_PROGRESS", "expected_version": 0,
+            "page_id": "identity", "page_order": ["identity", "experience"], "progress": saved,
+        })
+        self.assertEqual(created.status_code, 200, created.text)
+        next_payload = {
+            "request_id": "preserve-next-1", "action": "NEXT", "expected_version": 1,
+            "page_id": "identity", "next_page_id": "experience", "progress": {},
+        }
+        advanced = self.client.post(self.url, json=next_payload)
+        self.assertEqual(advanced.status_code, 200, advanced.text)
+        self.assertEqual(advanced.json()["progress"], saved)
+        self.assertEqual(self.client.post(self.url, json=next_payload).json(), advanced.json())
+
+        stale = self.client.post(self.url, json={
+            "request_id": "preserve-stale-previous", "action": "PREVIOUS", "expected_version": 1,
+            "page_id": "experience", "previous_page_id": "identity", "progress": {},
+        })
+        self.assertEqual(stale.status_code, 409, stale.text)
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(f"sqlite:///{self.database.as_posix()}")
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        self.client = self._client()
+        returned = self.client.post(self.url, json={
+            "request_id": "preserve-previous-1", "action": "PREVIOUS", "expected_version": 2,
+            "page_id": "experience", "previous_page_id": "identity", "progress": {},
+        })
+        self.assertEqual(returned.status_code, 200, returned.text)
+        self.assertEqual(returned.json()["current_page_id"], "identity")
+        self.assertEqual(returned.json()["progress"], saved)
+        self.assertEqual(self.client.get(self.url).json(), returned.json())
+
 
 if __name__ == "__main__":
     unittest.main()
