@@ -160,7 +160,7 @@ def assess(prs, policy, metadata=None, candidate=None, *, update_pr=None):
         if not update_errors:
             validated_update = update_pr
     projected = len(development) + (1 if candidate is not None and validated_update is None else 0)
-    limit = policy.get("max_active_prs", 32) if isinstance(policy, dict) else 32
+    limit = policy.get("max_active_prs", 64) if isinstance(policy, dict) else 64
     valid_limit = positive(limit)
     capacity = "WARNING" if valid_limit and projected >= limit else "OK"
     if candidate is not None:
