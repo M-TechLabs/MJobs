@@ -18,7 +18,7 @@ from fixtures.postgres_ci_template import (
     require_template_inputs,
 )
 from tests.unit.test_shard_evidence import evidence, write_report
-from tools.ci.junit_identity import canonical_junit_identity, load_hosted_skips
+from tools.ci.junit_identity import canonical_junit_identity, load_hosted_skips, verify_hosted_skip
 from tools.ci.shard_evidence import verify_shard
 from tools.ci.unit_shard_evidence import reconcile as reconcile_unit
 
@@ -134,6 +134,20 @@ def test_same_count_unit_substitution_and_unexpected_skip_fail(tmp_path):
     ET.ElementTree(root).write(p,encoding="utf-8")
     with pytest.raises(ValueError,match="Unexpected hosted skip"):
         reconcile_unit(tmp_path,1,tmp_path/"combined.xml",single=True,hosted=True)
+
+
+def test_hosted_skip_ignores_pytest_xfail_but_rejects_unknown_skip_type():
+    xfail = ET.fromstring(
+        '<testcase classname="tests.unit.test_x" name="test_x">'
+        '<skipped type="pytest.xfail" message="known gap"/></testcase>'
+    )
+    verify_hosted_skip("tests/unit/test_x.py::test_x", xfail, {})
+    unknown = ET.fromstring(
+        '<testcase classname="tests.unit.test_x" name="test_x">'
+        '<skipped type="other" message="known gap"/></testcase>'
+    )
+    with pytest.raises(ValueError, match="Unexpected hosted skip"):
+        verify_hosted_skip("tests/unit/test_x.py::test_x", unknown, {})
 
 
 def test_all_hosted_workflows_enforce_skip_contract():
