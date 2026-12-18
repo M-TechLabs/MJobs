@@ -95,6 +95,23 @@ def _unconditional_failure_gate(item: object) -> bool:
             and item.get('continue-on-error') in (None, False, 'false'))
 
 
+# The only job-level condition that still counts as an enforced boundary: documentation-only
+# pull-request/merge-queue scope (tools.ci.changed_scope) skips the heavy job, and a sibling
+# always-run aggregate job reports the stable required check name.
+SCOPE_JOB_CONDITION = "needs.changes.outputs.heavy == 'true'"
+
+
+def _enforced_job(job: dict) -> bool:
+    if job.get('continue-on-error') not in (None, False, 'false'):
+        return False
+    condition = job.get('if')
+    if condition is None:
+        return True
+    needs = job.get('needs')
+    needs = [needs] if isinstance(needs, str) else needs
+    return condition == SCOPE_JOB_CONDITION and isinstance(needs, list) and 'changes' in needs
+
+
 def _has_custom_run_shell(item: dict) -> bool:
     defaults = item.get('defaults')
     run_defaults = defaults.get('run') if isinstance(defaults, dict) else None
@@ -154,7 +171,7 @@ def _straight_line_run_commands(script: str) -> tuple[str, ...]:
 
 
 def _job_commands(job: dict) -> tuple[str, ...]:
-    if not _unconditional_failure_gate(job) or _has_custom_run_shell(job):
+    if not _enforced_job(job) or _has_custom_run_shell(job):
         return ()
     commands = []
     for step in job.get('steps', []):

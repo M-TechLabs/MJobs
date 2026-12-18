@@ -3,6 +3,7 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
+  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
@@ -10,7 +11,7 @@ permissions:
   contents: read
 concurrency:
   group: fast-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   python:
     name: Python / unit and integrity
@@ -144,15 +145,23 @@ jobs:
             exit 1
           fi
   required:
+    # The single check to require in the ruleset. It passes only when the local
+    # gates succeeded and every sibling hosted gate for the exact head succeeded
+    # or was legitimately skipped (documentation-only change).
     name: CI / required
     needs: [python, web, repository]
     if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      checks: read
     env:
       RESULTS: ${{ toJSON(needs) }}
+      GH_TOKEN: ${{ github.token }}
+      GATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
-      - name: Require every gate to have actually succeeded
+      - name: Require every local gate to have actually succeeded
         run: |
           python - <<'PY'
           import json,os
@@ -163,3 +172,10 @@ jobs:
           if failures:raise SystemExit('Required gates failed, skipped or cancelled: '+str(failures))
           print('All required fast gates passed.')
           PY
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Require sibling hosted gates (integration, Compose, dependencies, secret scan)
+        # Pull-request and merge-queue runs only; post-merge main gates are verified by the deployment gate.
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --timeout-seconds 4200
