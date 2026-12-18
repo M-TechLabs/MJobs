@@ -157,4 +157,17 @@ describe('source-linked discovery activity', () => {
     expect(bounded.map(row => row.id)).toEqual(history.slice(0, 20).map(row => row.id));
     expect(bounded[0].timestamp).toBeNull();
   });
+
+  it('keeps ambiguous from-phrases as plain company text without origin inference', () => {
+    const rows = discoveryActivity([
+      {id: 'origin', event_type: 'COMPANY_DISCOVERED', summary: 'Discovered Acme Systems from We Work Remotely'},
+      {id: 'company-name', event_type: 'COMPANY_DISCOVERED', summary: 'Discovered Research from Home'},
+      {id: 'unsupported', event_type: 'COMPANY_DISCOVERED', summary: 'Discovered Acme from Remote Rocketship'},
+    ]);
+    expect(rows.map(row => row.message)).toEqual([
+      'Discovered Acme Systems from We Work Remotely',
+      'Discovered Research from Home',
+      'Discovered Acme from Remote Rocketship',
+    ]);
+  });
 });
