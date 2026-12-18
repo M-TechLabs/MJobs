@@ -311,7 +311,8 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         self.profile = {**PROFILE, "id": self.profile_id}
         self.store.save_profile(self.profile)
         with fixture_server() as origin:
-            from services.discovery.pipeline import discover, recalculate
+            from services.discovery.matching import recalculate
+            from services.discovery.pipeline import discover
             discover(self.store, origin, self.profile_id)
             # Discovery stores the legacy scoring components and a rescore writes the current
             # scoring method version. Settle the rows on the current method first so the
