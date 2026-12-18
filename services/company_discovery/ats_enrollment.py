@@ -37,6 +37,88 @@ def _endpoint(tenant, provider='greenhouse'):
     return 'https://boards-api.greenhouse.io/v1/boards/' + tenant_identifier(tenant) + '/jobs'
 
 
+def _audit_instant(value):
+    if not isinstance(value, str):
+        raise PublicFetchError('DISCOVERY_ATTEMPT_CHANGED')
+    try:
+        instant = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError:
+        raise PublicFetchError('DISCOVERY_ATTEMPT_CHANGED') from None
+    if instant.tzinfo is None or instant.utcoffset() is None:
+        raise PublicFetchError('DISCOVERY_ATTEMPT_CHANGED')
+    return instant.astimezone(timezone.utc)
+
+
+def _attempt_start_receipt(connection, operation_id, attempt):
+    rows = connection.execute(select(m.audit).where(
+        m.audit.c.entity_id == operation_id,
+        m.audit.c.action == 'OPERATION_ATTEMPT_STARTED',
+        m.audit.c.payload['attempt_count'].as_integer() == attempt,
+    ).limit(2)).mappings().all()
+    if len(rows) != 1:
+        raise PublicFetchError('DISCOVERY_ATTEMPT_CHANGED')
+    payload = rows[0]['payload'] if isinstance(rows[0]['payload'], dict) else {}
+    if type(payload.get('attempt_count')) is not int or payload['attempt_count'] != attempt:
+        raise PublicFetchError('DISCOVERY_ATTEMPT_CHANGED')
+    return _audit_instant(rows[0]['timestamp'])
+
+
+def _locked_verified_domain_attempt(connection, authorization, check):
+    """Bind enrollment to the worker's live, audited operation attempt."""
+    operation_id = authorization.get('operation_id') if isinstance(authorization, dict) else None
+    request_id = authorization.get('request_id') if isinstance(authorization, dict) else None
+    company_id = authorization.get('company_id') if isinstance(authorization, dict) else None
+    if (not isinstance(authorization, dict) or authorization.get('authorization') != 'VERIFIED_DOMAIN'
+            or not isinstance(operation_id, str) or not operation_id
+            or not isinstance(request_id, str) or not request_id
+            or not isinstance(company_id, str) or not company_id):
+        raise PublicFetchError('DISCOVERY_AUTHORIZATION_CHANGED')
+    operation = connection.execute(select(m.operations).where(
+        m.operations.c.id == operation_id).with_for_update()).mappings().one_or_none()
+    if operation is None:
+        raise PublicFetchError('DISCOVERY_ATTEMPT_CHANGED')
+    params = operation['params'] if isinstance(operation['params'], dict) else {}
+    lease = operation['lease_expires_at']
+    if (operation['kind'] != 'COMPANY_DISCOVER' or operation['entity_id'] != company_id
+            or operation['state'] != 'RUNNING' or operation['cancel_requested']
+            or not isinstance(lease, str) or lease <= now()
+            or params.get('discovery_request_id') != request_id):
+        raise PublicFetchError('DISCOVERY_ATTEMPT_CHANGED')
+    attempt = operation['attempt_count']
+    if type(attempt) is not int or attempt < 1:
+        raise PublicFetchError('DISCOVERY_ATTEMPT_CHANGED')
+    # The supplied worker check carries the claimed attempt and refuses a stale
+    # caller while this transaction holds the operation row lock.
+    check()
+    _attempt_start_receipt(connection, operation_id, attempt)
+    return attempt
+
+
+def _validate_persisted_attempt_receipt(connection, event, operation_id):
+    payload = event['payload'] if isinstance(event['payload'], dict) else {}
+    if 'operation_attempt' not in payload:
+        return  # Historical source receipts remain readable without inferred proof.
+    attempt = payload.get('operation_attempt')
+    if type(attempt) is not int or attempt < 1:
+        raise PublicFetchError('DISCOVERY_ENROLLMENT_RECEIPT_CHANGED')
+    attempt_started = _attempt_start_receipt(connection, operation_id, attempt)
+    event_at = _audit_instant(event['timestamp'])
+    if event_at < attempt_started:
+        raise PublicFetchError('DISCOVERY_ENROLLMENT_RECEIPT_CHANGED')
+    operation = connection.execute(select(m.operations).where(
+        m.operations.c.id == operation_id).with_for_update()).mappings().one_or_none()
+    if operation is None or operation['attempt_count'] < attempt:
+        raise PublicFetchError('DISCOVERY_ENROLLMENT_RECEIPT_CHANGED')
+    if operation['attempt_count'] > attempt:
+        next_started = _attempt_start_receipt(connection, operation_id, attempt + 1)
+        if event_at >= next_started:
+            raise PublicFetchError('DISCOVERY_ENROLLMENT_RECEIPT_CHANGED')
+    else:
+        upper = operation['completed_at'] or now()
+        if event_at > _audit_instant(upper):
+            raise PublicFetchError('DISCOVERY_ENROLLMENT_RECEIPT_CHANGED')
+
+
 def _validated_web_search_origin(value, career_url):
     if type(value) is not dict or set(value) != {'kind', 'site'} or value.get('kind') != 'WEB_SEARCH':
         return None
@@ -376,6 +458,7 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
         raise PublicFetchError('COMPANY_ATS_ENUMERATION_UNSUPPORTED')
     endpoint = _endpoint(tenant,provider)
     check()
+    verified_domain_attempt = None
     with store.engine.begin() as connection:
         if connection.dialect.name == 'sqlite':
             connection.exec_driver_sql('BEGIN IMMEDIATE')
@@ -418,6 +501,10 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
             raise PublicFetchError('DISCOVERY_DOMAIN_AUTHORIZATION_CHANGED')
         if aggregator_bootstrap_authorization is not None and authorization != aggregator_bootstrap_authorization:
             raise PublicFetchError('DISCOVERY_DOMAIN_AUTHORIZATION_CHANGED')
+        if authorization and authorization.get('authorization') == 'VERIFIED_DOMAIN':
+            if authorization.get('company_id') != fresh['company_id']:
+                raise PublicFetchError('DISCOVERY_AUTHORIZATION_CHANGED')
+            verified_domain_attempt = _locked_verified_domain_attempt(connection, authorization, check)
         # Existing collector policy is immutable during automatic enrollment.
         collector_id = configure_source(store, tenant, provider=provider, connection=connection, preserve_existing=True)
         collector = connection.execute(select(m.job_sources).where(
@@ -483,7 +570,8 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
             source_audit.update(
                 discovery_request_id=request_id,
                 discovery_operation_id=operation_id,
-                discovery_authorization='VERIFIED_DOMAIN')
+                discovery_authorization='VERIFIED_DOMAIN',
+                operation_attempt=verified_domain_attempt)
         if typed_route_authorization:
             receipt = typed_route_authorization.get('enrollment_receipt') or {}
             source_audit.update(
@@ -537,12 +625,22 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
                 m.audit.c.payload['discovery_request_id'].as_string() == source_audit['discovery_request_id'],
                 m.audit.c.payload['discovery_operation_id'].as_string() == source_audit['discovery_operation_id']
             ).limit(2)).mappings().all()
-            if (len(existing_enrollment) > 1 or (existing_enrollment and (
-                    existing_enrollment[0]['entity_id'] != fresh['company_id'] or any(
-                        type(existing_enrollment[0]['payload'].get(key)) is not type(value)
-                        or existing_enrollment[0]['payload'][key] != value for key, value in source_audit.items())))):
-                raise PublicFetchError('DISCOVERY_ENROLLMENT_RECEIPT_CHANGED')
+            if existing_enrollment:
+                existing_payload = (existing_enrollment[0]['payload']
+                    if isinstance(existing_enrollment[0]['payload'], dict) else {})
+                expected_stable = {key: value for key, value in source_audit.items()
+                                   if key != 'operation_attempt'}
+                existing_stable = {key: value for key, value in existing_payload.items()
+                                   if key != 'operation_attempt'}
+                if (len(existing_enrollment) > 1
+                        or existing_enrollment[0]['entity_id'] != fresh['company_id']
+                        or existing_stable != expected_stable):
+                    raise PublicFetchError('DISCOVERY_ENROLLMENT_RECEIPT_CHANGED')
+                _validate_persisted_attempt_receipt(
+                    connection, existing_enrollment[0], source_audit['discovery_operation_id'])
         if not existing_enrollment:
+            if verified_domain_attempt is not None:
+                check()
             store._audit(connection, fresh['company_id'], 'COMPANY_SOURCE_DISCOVERED', source_audit)
     check()
     # Recurrence uses this same persisted binding; no parallel importer or job schema.
