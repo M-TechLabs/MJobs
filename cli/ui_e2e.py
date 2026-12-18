@@ -23,6 +23,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_pla
 from reportlab.pdfgen import canvas
 
 from cli.live_feedback import capture_redacted_screenshot
+from services.documents.templates import TAILORED_MODEL, TAILORED_TEMPLATE
 from cli.acceptance_audit import application_audit_trace
 from cli.compose_recovery import collect_persisted_job_inventory
 from cli import local_persistence_acceptance as persistence
@@ -2266,7 +2267,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 navigation("Jobs")
                 select_data_job()
             first_resume = next(row for row in first_documents if row["kind"] == "resume")
-            assert first_resume['created_at'] and first_resume['generation_model'] == 'deterministic-fact-copy-v2', {key: first_resume.get(key) for key in ('id', 'version', 'template', 'created_at', 'generation_model', 'state')}
+            assert first_resume['created_at'] and first_resume['generation_model'] == TAILORED_MODEL, {key: first_resume.get(key) for key in ('id', 'version', 'template', 'created_at', 'generation_model', 'state')}
             assert [fact['text'] for fact in first_resume['facts_used']] == ['Python']
             navigation("Applications")
             page.get_by_role("button", name="Example Systems Inc. Data Engineer", exact=True).click()
@@ -2275,7 +2276,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
             expect(provenance).to_be_visible()
             expect(provenance.get_by_text('Generation details and facts', exact=True)).to_be_visible()
             provenance.get_by_text('Generation details and facts', exact=True).click()
-            expect(provenance.get_by_text('Generation method: deterministic-fact-copy-v2', exact=True)).to_be_visible()
+            expect(provenance.get_by_text('Generation method: ' + TAILORED_MODEL, exact=True)).to_be_visible()
             with page.expect_download() as text_download:
                 provenance.get_by_role('link', name='Download TXT', exact=True).click()
             text_bytes = Path(text_download.value.path()).read_bytes()
@@ -2283,7 +2284,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
             original = download_document(first_resume["id"], "docx")
             text = "\n".join(row.text for row in Document(io.BytesIO(original)).paragraphs)
             assert "Python" in text and "SQL" not in text
-            assert first_resume['template']=='verified-headings-v1'
+            assert first_resume['template']==TAILORED_TEMPLATE
             assert [p.text for p in Document(io.BytesIO(original)).paragraphs if p.style.name=='Heading 1']==['Skills']
             first_cover = next(row for row in first_documents if row["kind"] == "cover-letter")
             if first_run_initial is not None:
