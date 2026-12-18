@@ -40,10 +40,13 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
    Only the integration owner closes an issue, and only with complete acceptance
    evidence. Project board meaning: draft PR = In Progress; ready PR = In Review;
    merged but not yet proven = Verification; closed with evidence = Done.
-6. **GitHub Actions.** Actions is enabled. Workflows run on PRs as non-blocking
-   checks. The owner-operated **MJobs / local change validation** status stays the
-   required check until the integration owner switches required checks after the
-   workflows pass. This policy does not edit workflow files.
+6. **GitHub Actions and merge queue.** Actions is enabled. The gating workflows
+   (CI, Integration, Disposable Compose, Dependencies, Secret scan) also run on
+   `merge_group`, and **CI / required** aggregates them. Until the ruleset is switched
+   they remain non-blocking and the owner-operated **MJobs / local change validation**
+   status stays the required check. Once hosted CI is green on `main` and the ruleset
+   is switched (see the target flow below), **CI / required** plus merge queue is the
+   merge gate and the local status is retired as the required gate.
 7. **Independent review.** Review is by a reviewer who did not author the change.
    DeepSeek Flash High is the only approved hosted AI reviewer (an approved exception)
    and may run in parallel with an optional Codex or Claude reviewer. No other paid
@@ -116,7 +119,34 @@ headRefOid,statusCheckRollup,mergeable`). Never treat missing, queued, stale or
 skipped checks as PASS. A report without a candidate is inventory only;
 `publication_checked` distinguishes it from publication preflight.
 
-## Local validation gate while hosted checks are non-blocking
+## Target flow: CI / required plus merge queue
+
+Approved 2026-12-18. Effective only after the repository ruleset is switched, which is done
+by the ruleset owner after this change merges (workflow and documentation changes never edit
+rulesets or repository settings).
+
+- **Required check:** exactly **CI / required**. It passes only when the Python, Web and
+  Repository jobs succeed and the sibling hosted gates for the exact head, **Integration /
+  PostgreSQL and Redis**, **Disposable Compose / mock end-to-end**, **Dependencies /
+  introduced vulnerabilities** and **Security / secret scan**, each succeeded or were
+  legitimately skipped. Integration shards and Compose skip only for documentation-only
+  changes through a job-level `if` (never a workflow-level `paths:` filter), and their
+  aggregate jobs still report so a required check never stays pending. A failed, cancelled
+  or missing gate fails the aggregate.
+- **Merge queue** replaces the strict up-to-date rule: the queue validates each PR on its
+  merge-group commit, so authors no longer rebase just to satisfy up-to-date.
+- **Auto-merge eligibility:** a PR is eligible for native auto-merge after an independent
+  non-author review GO on the exact head (DeepSeek Flash High; the reviewer stays
+  comment-only and never itself merges or labels) and no unresolved review threads. The
+  integration owner enables auto-merge (`agent:automerge`) after confirming both.
+- **Local status retired:** at the ruleset switch, **MJobs / local change validation** stops
+  being the required gate. Do not post it for PRs after the switch; the section below applies
+  only until then. Affected local checks are still run before pushing.
+- **Unchanged safeguards:** ordinary PR process, resolved threads, no force-push, deletion
+  protection, no-bypass rules, privacy, no real application submissions, independent
+  review and truthful evidence.
+
+## Local validation gate until the ruleset switch (transition only)
 
 GitHub Actions workflows run on PRs as non-blocking checks; they do not gate merge
 yet. Do not describe a hosted run as a required check or as the local status. The
@@ -195,14 +225,14 @@ incomplete evidence. Verify the resulting commit status context, state, target U
 and exact SHA with a read-only API query. Never describe this commit status as a
 hosted workflow/check run or use it to waive a separately required check.
 
-The only required status is **MJobs / local change validation**. A PR must
+Until the ruleset switch described above, the only required status is **MJobs / local change validation**. A PR must
 use the strict current base and ordinary PR process, have all review threads
 resolved, and preserve no-bypass rules plus deletion and force-push protections.
 The hosted checks **CI / required**, **Integration / PostgreSQL and Redis**,
 **Disposable Compose / mock end-to-end**, **Dependencies / introduced
-vulnerabilities**, and **Security / secret scan** run as non-blocking checks. The
-integration owner may make them required only after they pass and after the live
-rules are reconciled with this policy. Until then, a failing non-blocking check is
+vulnerabilities**, and **Security / secret scan** run as non-blocking checks until the switch; after it, **CI / required**
+is the one required check and aggregates the others. The ruleset owner switches only after
+they pass on `main` and the live rules are reconciled with this policy. Until then, a failing non-blocking check is
 still reported and must be fixed or explained before ready-for-merge. If the
 authorized ruleset owner changes required rules, reconcile this policy with the
 live rules before proceeding; preserve existing protections and treat any
