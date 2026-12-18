@@ -4,8 +4,10 @@ from __future__ import annotations
 from dataclasses import asdict
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import json
+import math
 import sys
 from uuid import uuid4
 
@@ -13,13 +15,15 @@ from sqlalchemy import (
     JSON, DateTime, String, Text, and_, case, cast, create_engine, event, func, literal, literal_column, or_,
     select, text, update,
 )
-from sqlalchemy.exc import NoResultFound
+from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
+from sqlalchemy.sql.dml import Insert, Update
+from sqlalchemy.sql.elements import BindParameter
 
 from packages.domain.safety import Fact
 from packages.domain.profile import ContactDetails, JobPreferences
@@ -32,6 +36,63 @@ from services.discovery.skill_taxonomy import skill_label
 
 class ProfileVersionConflict(Exception):
     """A profile changed after the caller's snapshot was loaded."""
+
+
+class NonFiniteScoreError(IntegrityError):
+    """A persisted score is NaN or infinite and was rejected before execution.
+
+    Subclasses IntegrityError so callers that already handle constraint
+    violations keep working. SQLite would otherwise store NaN as NULL, and
+    PostgreSQL rejects it with a backend-specific error.
+    """
+
+    def __init__(self, table, column, value):
+        message = f"{table}.{column} must be a finite number or NULL, got {value!r}"
+        super().__init__(message, None, ValueError(message))
+
+
+# Score columns that must never receive NaN or infinity. The nullable
+# job_matches.score and search results stay NULL-able for unscored matches.
+_FINITE_SCORE_COLUMNS = {
+    m.matches.name: ("score",),
+    m.selected_search_match_results.name: ("score",),
+    m.company_discovery_requests.name: ("highest_match_score",),
+}
+
+
+def _is_non_finite(value):
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if isinstance(value, Decimal):
+        return not value.is_finite()
+    return False
+
+
+def _reject_non_finite_scores(connection, statement, multiparams, params, execution_options):
+    """Engine-wide guard for every Insert/Update on a score column.
+
+    Checks literal values from `.values()`, any upsert `set_` values (these
+    repeat the insert values), and parameter dicts passed to execute().
+    """
+    if not isinstance(statement, (Insert, Update)):
+        return None
+    columns = _FINITE_SCORE_COLUMNS.get(statement.table.name)
+    if not columns:
+        return None
+    table_name = statement.table.name
+    checked = []
+    for key, value in (statement._values or {}).items():
+        checked.append((getattr(key, "name", key), value.value if isinstance(value, BindParameter) else value))
+    candidates = [*multiparams, params]
+    for candidate in candidates:
+        rows = candidate if isinstance(candidate, (list, tuple)) else [candidate]
+        for row in rows:
+            if isinstance(row, dict):
+                checked.extend(row.items())
+    for column, value in checked:
+        if column in columns and _is_non_finite(value):
+            raise NonFiniteScoreError(table_name, column, value)
+    return None
 
 
 def now():
@@ -78,6 +139,7 @@ class Store:
         if issubclass(pool_class, QueuePool):
             options["pool_timeout"] = 1
         self.engine = create_engine(url, poolclass=pool_class, pool_pre_ping=True, hide_parameters=True, **options)
+        event.listen(self.engine, "before_execute", _reject_non_finite_scores)
         if sqlite:
             @event.listens_for(self.engine, "connect")
             def foreign_keys(dbapi_connection, _):
