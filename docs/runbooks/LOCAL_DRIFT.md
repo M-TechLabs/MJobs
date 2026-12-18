@@ -8,8 +8,9 @@ publishes, merges, pushes, or changes a PR, and it never uses `--force` or `-D`.
 
 Before any result, both commands run `git fetch --prune --no-tags origin`. Pruning matters:
 if an upstream branch was deleted, a stale `refs/remotes/origin/<branch>` would still
-contain its commits and hide work that is in fact unpublished. The fetch is the only write,
-and it touches `refs/remotes/origin/*` only. It never changes local branches, worktrees,
+contain its commits and hide work that is in fact unpublished. The fetch is the only write:
+it writes only `refs/remotes/origin/*` and `FETCH_HEAD`. Only the `origin` remote is pruned;
+other remotes are not fetched or pruned. It never changes local branches, worktrees,
 stashes, or `refs/orca/*`.
 
 - A successful fetch makes the snapshot **authoritative** (`verification.authoritative`
@@ -31,8 +32,12 @@ python -m tools.maintenance.local_drift report [--older-than-hours 12] [--json] 
 - Covers every worktree from `git worktree list --porcelain`, including the main checkout
   (marked `main checkout`).
 - For each worktree it reports the count of tracked changes, the count of untracked
-  (non-ignored) files, and the count of commits reachable from HEAD but on neither
-  `origin/main` nor any remote branch. File names and contents are never printed.
+  (non-ignored) files, the count of ignored entries, and the count of commits reachable from
+  HEAD but on neither `origin/main` nor any remote branch. File names and contents are never
+  printed.
+- A worktree whose only content is ignored (for example a cache directory) is labelled
+  `local`, not `clean`, because cleanup preserves ignored content. It is not counted as
+  stale on that basis alone, since stale refers to unpublished tracked work.
 - It also lists local branches that have commits on no remote.
 - "Age" is the newest of: the commit time of the newest unpublished commit, and the
   modification time of a changed file. An item with local work whose age is unknown

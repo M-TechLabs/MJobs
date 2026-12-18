@@ -323,6 +323,27 @@ def test_report_json_contains_counts_and_no_file_contents(env, capsys):
     assert data['summary']['linked_and_main_worktrees'] == 2
 
 
+def test_report_labels_ignored_only_worktree_local_not_clean(env, capsys):
+    _, main = env
+    path = _worktree(main, 'wt-report-ignored', 'feat-report-ignored')
+    (path / 'cache').mkdir()
+    (path / 'cache' / 'blob.bin').write_bytes(b'\x00\x01')
+    code = local_drift.main(['report', '--json'], cwd=main, now=_now())
+    data = json.loads(capsys.readouterr().out)
+    row = next(r for r in data['worktrees'] if r['branch'] == 'feat-report-ignored')
+    assert row['ignored_entries'] == 1
+    assert row['tracked_changes'] == 0
+    assert row['untracked_files'] == 0
+    assert row['has_local_work'] is True
+    assert row['stale'] is False
+    assert code == 0
+    assert local_drift.main(['report'], cwd=main, now=_now()) == 0
+    text = capsys.readouterr().out
+    assert '[local] ' + str(path) in text
+    assert '[clean] ' + str(path) not in text
+    assert 'blob.bin' not in text
+
+
 def test_report_fails_closed_without_origin_main(tmp_path):
     repo = tmp_path / 'lonely'
     _git(tmp_path, 'init', '-q', '-b', 'main', str(repo))
