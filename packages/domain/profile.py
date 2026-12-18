@@ -52,6 +52,31 @@ class ContactDetails(BaseModel):
         return value
 
 
+class CompanySearchApprovalIntent(BaseModel):
+    """Non-secret user intent for one configured company-search provider.
+
+    This is persisted preference data only. It does not carry a profile version,
+    provider configuration, credentials, endpoint, or authority to execute work.
+    The trusted current profile version must be read from persistence by any
+    future admission path.
+    """
+
+    model_config = ConfigDict(strict=True, extra='forbid')
+    schema_version: Literal[1] = 1
+    status: Literal['APPROVED', 'REVOKED']
+    provider_id: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
+    config_revision: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
+
+    @model_validator(mode='after')
+    def validate_intent_scope(self):
+        if self.status == 'APPROVED':
+            if self.provider_id is None or self.config_revision is None:
+                raise ValueError('Company search approval requires provider and config revision')
+        elif self.provider_id is not None or self.config_revision is not None:
+            raise ValueError('Revoked company search intent cannot retain provider binding')
+        return self
+
+
 class CompanyDiscoveryPreferences(BaseModel):
     """Profile-owned limits for automatically prioritizing new employer discovery."""
 
@@ -60,6 +85,7 @@ class CompanyDiscoveryPreferences(BaseModel):
     minimum_match_for_discovery: int = Field(default=60, ge=0, le=100)
     priority_match_for_discovery: int = Field(default=80, ge=0, le=100)
     max_new_company_discoveries_per_hour: int = Field(default=12, ge=1, le=100)
+    company_search_approval: CompanySearchApprovalIntent | None = None
     employer_verification: EmployerVerificationPreference = Field(default_factory=EmployerVerificationPreference)
     lever_employer_verification: LeverEmployerVerificationPreference = Field(default_factory=LeverEmployerVerificationPreference)
 

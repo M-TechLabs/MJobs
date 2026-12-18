@@ -72,6 +72,7 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
     except Exception:
         raise ProfileRestoreInvalidPlan("Restore profile is invalid") from None
     preferences["company_discovery"]["company_discovery_enabled"] = False
+    preferences["company_discovery"]["company_search_approval"] = None
     preferences["company_discovery"]["employer_verification"] = disabled_preference()
     preferences["application_route_preference"] = "USER_CHOICE"
     sensitive_categories = (
@@ -281,6 +282,7 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
         # All imported snapshots are historical data, never an activation grant.
         # The current restored version is inserted from this same list below.
         restored_discovery = {**discovery, "company_discovery_enabled": False,
+                              "company_search_approval": None,
                               "employer_verification": disabled_preference()}
         restored_contact = {**contact, "preferences": {**preferences,
                             "company_discovery": restored_discovery}}
@@ -491,27 +493,31 @@ def _stage_files(uploads: list[dict], documents: list[dict], output_dir: str | P
 
 
 def _profile_rows(profile: dict, fingerprint: str):
-    version = identity("restored-profile-version", profile, fingerprint)
+    preferences = {**profile["preferences"]}
+    discovery = {**preferences["company_discovery"], "company_search_approval": None}
+    preferences["company_discovery"] = discovery
+    safe_profile = {**profile, "preferences": preferences}
+    version = identity("restored-profile-version", safe_profile, fingerprint)
     snapshot = {
-        "id": identity(profile["id"], version),
-        "profile_id": profile["id"],
+        "id": identity(safe_profile["id"], version),
+        "profile_id": safe_profile["id"],
         "version": version,
         "contact": {
-            "name": profile["name"],
-            "email": profile["email"],
-            "contact": profile["contact"],
-            "preferences": profile["preferences"],
+            "name": safe_profile["name"],
+            "email": safe_profile["email"],
+            "contact": safe_profile["contact"],
+            "preferences": safe_profile["preferences"],
         },
-        "answers": profile["answers"],
+        "answers": safe_profile["answers"],
     }
     facts = []
-    for item in profile["facts"]:
+    for item in safe_profile["facts"]:
         fact = Fact(**{key: item[key] for key in (
             "id", "text", "source", "verified", "user_approved", "confidence",
         )})
         facts.append({
-            "id": identity(profile["id"], version, fact.id),
-            "profile_id": profile["id"],
+            "id": identity(safe_profile["id"], version, fact.id),
+            "profile_id": safe_profile["id"],
             "version": version,
             "fact_id": fact.id,
             "kind": item["kind"],
