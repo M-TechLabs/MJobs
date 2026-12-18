@@ -77,11 +77,16 @@ class TestDiscoverWorkhorseDeadline(unittest.TestCase):
             queued_binding = recovery.workhorse_fixture.rq_job_binding(job)
 
             with case.worker("http://127.0.0.1:1", "discover-hard-deadline") as worker:
+                # Current main claims DISCOVER as RUNNING/PREPARING, then records
+                # FETCHING_POSTINGS (workers/tasks.py, record_running_operation_progress)
+                # before invoking the collector, so a handler blocked in search()
+                # persists FETCHING_POSTINGS, not PREPARING. The archived predicate
+                # required PREPARING and only matched a transient window.
                 def persisted_claim():
                     row = case.read(identifier)
                     if (row["id"] == identifier and row["kind"] == "DISCOVER"
                             and row["entity_id"] == profile_id and row["state"] == "RUNNING"
-                            and row["attempt_count"] == 1 and row["current_step"] == "PREPARING"
+                            and row["attempt_count"] == 1 and row["current_step"] == "FETCHING_POSTINGS"
                             and row["lease_expires_at"]):
                         return row
                     return None
@@ -91,7 +96,7 @@ class TestDiscoverWorkhorseDeadline(unittest.TestCase):
                 )
                 self.assertEqual((claim["id"], claim["kind"], claim["entity_id"],
                                   claim["state"], claim["attempt_count"], claim["current_step"]),
-                                 (identifier, "DISCOVER", profile_id, "RUNNING", 1, "PREPARING"))
+                                 (identifier, "DISCOVER", profile_id, "RUNNING", 1, "FETCHING_POSTINGS"))
                 execution = recovery.until(lambda: worker.capture_horse(job),
                                             "DISCOVER workhorse was not captured")
                 case.capture_execution(identifier, execution)
