@@ -745,6 +745,13 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                             pending_window_end = deadline_started_at[0] + deadline_timeout
                             pending_connection = state["connecting_socket"]
                             pending_samples = []
+                            pending_observation_started_at = time.monotonic()
+                            self.assertLess(pending_observation_started_at, pending_window_end,
+                                f"{provider} pending-socket observation started at or after the "
+                                f"{deadline_timeout:.1f}s operation deadline; "
+                                f"observation_start=+"
+                                f"{pending_observation_started_at - deadline_started_at[0]:.3f}s; "
+                                f"{phase_diagnostic()}")
                             while True:
                                 sampled_at = time.monotonic()
                                 if sampled_at >= pending_window_end:
@@ -764,6 +771,9 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                                     break
                                 time.sleep(max(0.0, min(.01, pending_window_end - time.monotonic())))
                             pending_observation_ended_at = time.monotonic()
+                            self.assertTrue(pending_samples,
+                                f"{provider} pending-socket observation recorded no samples before the "
+                                f"{deadline_timeout:.1f}s operation deadline; {phase_diagnostic()}")
                             self.assertTrue(all(sample["open"] and sample["writable"] is False
                                                 for sample in pending_samples),
                                 f"{provider} socket did not remain open and non-writable until the "
