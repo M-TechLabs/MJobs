@@ -132,7 +132,7 @@
     },
     "v42_owner_native_admission": {
       "independent_of": "helper_capsule_proof",
-      "meaning": "V42 source 98aff317 equals the pre-refresh PR-head blobs (98510dff) for all five paths, but differs from the refreshed pin 4163f5d05 for ats_enrollment.py and flywheel.py; it requires explicit human approval and a fresh operator admission/live gate after R33. A passing capsule does not authorize native dispatch.",
+      "meaning": "V42 source a34f6c7f (published PR #1616 head) equals the pre-refresh PR-head blobs (98510dff) for all five paths, but differs from the refreshed pin 4163f5d05 for ats_enrollment.py and flywheel.py; it requires explicit human approval and a fresh operator admission/live gate after R33. A passing capsule does not authorize native dispatch.",
       "status": "NOT_GRANTED"
     }
   },
@@ -208,8 +208,8 @@
   "retained_helper": {
     "branch": "codex/mj-079-source-capsule-helper",
     "commit": {
-      "commit": "222eed92a5be9c1e1e5a9241a3d19bd34926d46e",
-      "tree": "0a92148188fb5b3629d9c3c366b8fa9a8623ab5d"
+      "commit": "14d140557d8b1097fa87866f8b3485c2d13d4abf",
+      "tree": "56d3edc14b932bbc7504fc3b96e778f775d2f8c1"
     },
     "files": {
       "tests/unit/test_source_capsule.py": {
@@ -225,11 +225,12 @@
         "sha256": "40bcc10ca948104cf3db0ff2f41a2f3ef9ef6db0324b31e936cccfdf9172835a"
       }
     },
-    "parent": {
-      "commit": "14d140557d8b1097fa87866f8b3485c2d13d4abf",
-      "tree": "56d3edc14b932bbc7504fc3b96e778f775d2f8c1"
-    },
+    "published_pin_reason": "The helper commit itself was never published. The pin is its published parent on main, which lacks two of the five capsule paths, so re-derivation still refuses it as an incomplete capsule. The helper blobs in files are retained at the unpublished commit.",
     "present_on_main": false,
+    "unpublished_helper_commit": {
+      "commit": "222eed92a5be9c1e1e5a9241a3d19bd34926d46e",
+      "tree": "0a92148188fb5b3629d9c3c366b8fa9a8623ab5d"
+    },
     "present_on_pr_head": false,
     "verifier_cli": "python -m tools.verification.source_capsule {build|verify}",
     "verifier_schema": "mjobs.source_capsule.v1"
@@ -237,15 +238,16 @@
   "schema_version": 1,
   "v42_source": {
     "commit": {
-      "commit": "98aff317c95db9bda8016735159b03e3ac2a637c",
-      "tree": "312b666ba44a15d3e2930e82f7f302e9faee0153"
+      "commit": "a34f6c7fed0561daf0c6ad695eddecf5db3c9610",
+      "tree": "328fa30710cd268f1688c5a8c79f31f5b0e596f8"
     },
     "five_path_blobs_equal_pr_head": false,
     "five_path_blobs_equal_pre_refresh_head": true,
     "parent": {
-      "commit": "9d74e1d6509950153c05499d04107b48633c841a"
+      "commit": "98c12ad52fdf84f1e924e4239b02b25f5caf745e"
     },
-    "retained_ref_observed": "replay/mj-1618-80-on-1998709",
+    "published_pin_reason": "The original V42 commit 98aff317c95db9bda8016735159b03e3ac2a637c (tree 312b666ba44a15d3e2930e82f7f302e9faee0153) was local-only. The pin is the published PR #1616 head a34f6c7fed0561daf0c6ad695eddecf5db3c9610, which matches the pre-refresh five capsule blobs (98510dff) only and not the refreshed main capsule 4163f5d05 (ats_enrollment.py and flywheel.py differ), and has a different tree.",
+    "retained_ref_observed": "origin/MulattoTech/mjobs-080-haiku-replay-a880992",
     "tree_equal_pr_head": false
   }
 }

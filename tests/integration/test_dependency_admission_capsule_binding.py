@@ -68,7 +68,7 @@ VERIFIER = "independent-capsule-verifier"
 CAMPAIGN_FP = "c" * 64
 WORKSPACE = "workspace-approved"
 PR_HEAD = "4163f5d0550d21a31d6a88a607e405e5b9106787"
-V42 = "98aff317c95db9bda8016735159b03e3ac2a637c"
+V42 = "a34f6c7fed0561daf0c6ad695eddecf5db3c9610"
 MAIN = "6017eeaf0227749a87db4889e3eb94f67db6f702"
 DEPENDENT, FREE, V42_TASK = "task_dep801", "task_free81", "task_v42g82"
 PRODUCER, PRODUCER_ACTOR = "task_helper80", "helper-agent"
@@ -96,8 +96,13 @@ class FakeOrcaBoundary:
         self.log_path = root / "orca-argv.jsonl"
         script = root / "fake_orca.py"
         script.write_text(FIRST_PARTY_STUB, encoding="utf-8")
-        launcher = root / "orca.cmd"
-        launcher.write_text(f'@echo off\r\n"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+        if os.name == "nt":
+            launcher = root / "orca.cmd"
+            launcher.write_text(f'@echo off\r\n"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+        else:
+            launcher = root / "orca"
+            launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+            launcher.chmod(0o700)
         self.launcher = str(launcher)
         self.state_path.write_text(json.dumps({
             "run": RUN, "workspace": f"id:{WORKSPACE}", "tasks": tasks, "dispatches": [], "inbox": [],
@@ -412,7 +417,7 @@ if __name__ == "__main__":
 
 PR_HEAD_TREE = "4359d724e48cc5878f00747850dedf0fbcb369af"
 
-HELPER = "222eed92a5be9c1e1e5a9241a3d19bd34926d46e"
+HELPER = "14d140557d8b1097fa87866f8b3485c2d13d4abf"
 
 FIVE_PATHS = [
     "services/company_discovery/ats_enrollment.py",
@@ -1711,8 +1716,8 @@ class IssueEightyHistoricalGitFirstPartyTests(IssueEightyOrdinaryLocalTests):
     """
 
     PR_HEAD_COMMIT = "4163f5d0550d21a31d6a88a607e405e5b9106787"
-    V42_COMMIT = "98aff317c95db9bda8016735159b03e3ac2a637c"
-    HELPER_COMMIT = "222eed92a5be9c1e1e5a9241a3d19bd34926d46e"
+    V42_COMMIT = "a34f6c7fed0561daf0c6ad695eddecf5db3c9610"
+    HELPER_COMMIT = "14d140557d8b1097fa87866f8b3485c2d13d4abf"
 
     def _capsule(self) -> dict:
         template = json.loads(FIXTURE.read_text(encoding="utf-8"))["capsule"]
