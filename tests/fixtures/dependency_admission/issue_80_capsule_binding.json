@@ -1,20 +1,20 @@
 {
   "capsule": {
-    "commit": "98510dff48f1c07c03c41859d5abb71165e1d2ca",
+    "commit": "4163f5d0550d21a31d6a88a607e405e5b9106787",
     "files": [
       {
-        "blob": "de9c2b0a5abb186b5c672e0d3ae23ee7afac8e96",
-        "bytes": 37392,
+        "blob": "cf8ea0e4d7ba9b013009aedf4c3905363d8a2395",
+        "bytes": 40253,
         "mode": "100644",
         "path": "services/company_discovery/ats_enrollment.py",
-        "sha256": "aead0aeeeabbb4eb0b67c82b482471da61af91ea5c85e1bb1d48c64dec23273b"
+        "sha256": "25d0e22a5b8d1469307e81888eabfd17d07fd33f80791d08c75955aa7c49b50a"
       },
       {
-        "blob": "b573be9b7331c66357ddf631b5479b5a7b5d5525",
-        "bytes": 69700,
+        "blob": "783e15c8c986b5cba01dd43eb6df4cffc9f5822a",
+        "bytes": 70823,
         "mode": "100644",
         "path": "services/company_discovery/flywheel.py",
-        "sha256": "22edc8839ce11fd72b000bd8648ebf4f323fa7cc8d18232e90d97adb049b6550"
+        "sha256": "819a179f2a2062b884949281c69ac668a88b5cf17dd013f6179cf40f29784fd6"
       },
       {
         "blob": "928ea05baa12a16a7f206f81b368a9131aba2271",
@@ -38,14 +38,14 @@
         "sha256": "3668dc56c5d1c06988fe47b8d82dc64e75a3d763c5c9669ce351da2f4796e845"
       }
     ],
-    "manifest_sha256": "284f67b558ae6d47caa6d44ba5d76e4eac11452664e9f765b1876b1257ec9cf1",
+    "manifest_sha256": "ea6ea2ab8b39cae9a894192ccc5dcb18b63be6e7e5815761d6f38024f621a76e",
     "offline_verification": {
-      "method": "helper verify over the exact PR-head objects, and independent re-derivation in the generator; no network, database or service",
+      "method": "helper verify over the exact refreshed-head objects (commit 4163f5d05), no network, database or service",
       "scope": "exactly the five source/test blobs listed in files",
       "status": "CALCULATED_PASS"
     },
     "schema": "mjobs.source_capsule.v1",
-    "tree": "09aabd06bcb9995c97aa8d81bfbd993438f7df72"
+    "tree": "4359d724e48cc5878f00747850dedf0fbcb369af"
   },
   "controls": [
     {
@@ -167,7 +167,8 @@
   "pr_1618": {
     "base_ref": "main",
     "changed_by_head_commit": [
-      "tests/integration/test_verified_domain_feed_lineage_079_postgres.py"
+      "services/company_discovery/ats_enrollment.py",
+      "services/company_discovery/flywheel.py"
     ],
     "changed_paths_vs_main": [
       "services/company_discovery/ats_enrollment.py",
@@ -178,14 +179,23 @@
     ],
     "draft": true,
     "head": {
-      "commit": "98510dff48f1c07c03c41859d5abb71165e1d2ca",
-      "tree": "09aabd06bcb9995c97aa8d81bfbd993438f7df72"
+      "commit": "4163f5d0550d21a31d6a88a607e405e5b9106787",
+      "tree": "4359d724e48cc5878f00747850dedf0fbcb369af"
     },
     "parent": {
       "commit": "c2e2b3a9d40731f0667ff403afdd8431926ccd91",
       "tree": "0d309cb5bb369c33f44b36b0d0d000ab60f20cd3"
     },
-    "replays_eight_commits_onto_main": true,
+    "pre_refresh_head": {
+      "commit": "98510dff48f1c07c03c41859d5abb71165e1d2ca",
+      "tree": "09aabd06bcb9995c97aa8d81bfbd993438f7df72"
+    },
+    "refreshed_on_main": {
+      "commit": "f3fa54cfa8e39f68a136870a3b2752478908b8c8",
+      "merge_commit": "4163f5d0550d21a31d6a88a607e405e5b9106787",
+      "tree": "407c54c91670e3777e9df3172e6c069f0da58e1d"
+    },
+    "replays_eight_commits_onto_main": false,
     "state": "OPEN"
   },
   "purpose": "Portable, deterministic inputs for the issue-80 (MJ-REQ-079) source-capsule binding regression. Values are derived from the retained Git objects and public issue/PR metadata. Normal tests consume this file alone.",
@@ -230,7 +240,8 @@
       "commit": "98aff317c95db9bda8016735159b03e3ac2a637c",
       "tree": "312b666ba44a15d3e2930e82f7f302e9faee0153"
     },
-    "five_path_blobs_equal_pr_head": true,
+    "five_path_blobs_equal_pr_head": false,
+    "five_path_blobs_equal_pre_refresh_head": true,
     "parent": {
       "commit": "9d74e1d6509950153c05499d04107b48633c841a"
     },
