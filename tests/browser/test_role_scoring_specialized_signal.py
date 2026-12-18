@@ -132,6 +132,10 @@ class RoleScoringSpecializedSignalBrowserTests(unittest.TestCase):
                         if urlsplit(request.url).netloc != urlsplit(origin).netloc:
                             outside.append(request.url)
                             route.abort()
+                        elif (request.method == "POST"
+                              and urlsplit(request.url).path.endswith("/resume-alignment-preview")):
+                            # Read-only preview built from the saved profile and job; not a write.
+                            route.continue_()
                         elif visits.admit(request):
                             route.continue_()
                         elif request.method not in {"GET", "HEAD", "OPTIONS"}:
