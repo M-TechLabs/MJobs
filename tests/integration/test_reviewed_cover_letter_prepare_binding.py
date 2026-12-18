@@ -165,6 +165,7 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
             hashes[extension] = hashlib.sha256(data).hexdigest()
         return {"files": files, "sha256": hashes}
 
+    @unittest.skipUnless(os.name == "nt", "Windows saved-artifact handle check")
     def test_windows_saved_artifacts_accept_synthetic_handle_bound_files(self):
         self.assertEqual(os.name, "nt")
         record = self._synthetic_reviewed_files()
@@ -201,6 +202,7 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
         self.assertEqual(read.call_args_list[0].args[0], configured_application_root)
         self.assertNotEqual(read.call_args_list[0].args[0], redirected_application_root)
 
+    @unittest.skipUnless(os.name == "nt", "Windows saved-artifact metadata check")
     def test_windows_saved_artifact_metadata_refusal_is_sanitized(self):
         self.assertEqual(os.name, "nt")
         record = self._synthetic_reviewed_files()
