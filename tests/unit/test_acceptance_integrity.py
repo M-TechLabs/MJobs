@@ -9,6 +9,14 @@ import pytest
 
 from tools.verification import acceptance_integrity as audit
 
+# Hang guard for real child processes. Standalone Windows venv startup of
+# `python -I -c pass` measured 0.09-0.17s, and a 0.2s deadline failed healthy
+# children under pytest. Stalled stub children sleep far beyond this value, so
+# timeout tests still fail closed deterministically and keep their bounds.
+CHILD_DEADLINE_SECONDS = 3.0
+STALL_CHILD_SECONDS = 60
+TIMEOUT_BOUND_SECONDS = CHILD_DEADLINE_SECONDS + 1.5
+
 # Exact public issue175 dated context captured2026-10-18; never acceptance proof.
 ISSUE175_PREFIX = (
     '## Current implementation — 2026-10-12\n\n[PR #586](https://github.com/MulattoTech/MJobs/p'
@@ -426,16 +434,16 @@ def owned_git_child(monkeypatch):
                 script = "import sys,time;sys.stdin.buffer.read();"
                 if behavior['mode'] == 'mid':
                     script += "sys.stdout.buffer.write(" + repr(oid + b' blob 10\npart') + ");sys.stdout.flush();"
-                script += 'time.sleep(1)'
+                script += f'time.sleep({STALL_CHILD_SECONDS})'
             else:
-                script = 'import time;time.sleep(1)'
+                script = f'import time;time.sleep({STALL_CHILD_SECONDS})'
             args = [sys.executable, '-I', '-c', script]
         child = real_popen(args, *positional, **kwargs)
         children.append(child)
         return child
 
     monkeypatch.setattr(audit.subprocess, 'Popen', launch)
-    monkeypatch.setattr(audit, 'COMMAND_TIMEOUT_SECONDS', .2, raising=False)
+    monkeypatch.setattr(audit, 'COMMAND_TIMEOUT_SECONDS', CHILD_DEADLINE_SECONDS, raising=False)
     yield behavior, children
     for child in children:
         if child.poll() is None:
@@ -460,7 +468,7 @@ def test_git_command_deadline_reaps_owned_child_and_allows_follow_on(owned_git_c
     started = time.monotonic()
     with pytest.raises(RuntimeError, match='COMMAND_TIMEOUT'):
         audit._run(['git', 'rev-parse', 'HEAD'], tmp_path)
-    assert time.monotonic() - started < .8
+    assert time.monotonic() - started < TIMEOUT_BOUND_SECONDS
     assert_reaped_and_follow_on(children)
 
 
@@ -472,7 +480,7 @@ def test_git_batch_deadline_before_or_inside_response_fails_closed(owned_git_chi
     started = time.monotonic()
     with pytest.raises(RuntimeError, match='COMMAND_TIMEOUT'):
         audit.git_sources(tmp_path, 'HEAD')
-    assert time.monotonic() - started < .9
+    assert time.monotonic() - started < TIMEOUT_BOUND_SECONDS
     assert_reaped_and_follow_on(children)
 
 
@@ -500,14 +508,15 @@ def test_stalled_child_cannot_block_batch_stdin_writer(owned_git_child):
     import sys
     _, children = owned_git_child
     with pytest.raises(audit.AuditCommandError, match='COMMAND_TIMEOUT'):
-        audit._run([sys.executable, '-I', '-c', 'import time;time.sleep(1)'], input_data=b'x' * 1_000_000)
+        audit._run([sys.executable, '-I', '-c', f'import time;time.sleep({STALL_CHILD_SECONDS})'],
+                   input_data=b'x' * 1_000_000)
     assert_reaped_and_follow_on(children)
 
 
 def test_stdout_stderr_and_input_share_one_bounded_exchange(owned_git_child, monkeypatch):
     import sys
     _, children = owned_git_child
-    monkeypatch.setattr(audit, 'COMMAND_TIMEOUT_SECONDS', 2)
+    monkeypatch.setattr(audit, 'COMMAND_TIMEOUT_SECONDS', CHILD_DEADLINE_SECONDS)
     payload = bytes(range(256)) * 1000
     script = ('import sys;sys.stderr.buffer.write(b"d"*70000);sys.stderr.flush();'
               'data=sys.stdin.buffer.read();sys.stdout.buffer.write(data)')
@@ -578,14 +587,14 @@ def test_exited_child_with_owned_pipe_still_open_has_finite_deadline(monkeypatch
     children = []
 
     def launch(*args, **kwargs):
-        child = real_popen([sys.executable, '-I', '-c', 'pass'], **kwargs)
+        child = real_popen([sys.executable, '-I', '-c', 'pass'], **kwargs)  # healthy: exits before deadline
         child.stdout.close()
         child.stdout = os.fdopen(read_fd, 'rb', buffering=0)
         children.append(child)
         return child
 
     monkeypatch.setattr(audit.subprocess, 'Popen', launch)
-    monkeypatch.setattr(audit, 'COMMAND_TIMEOUT_SECONDS', .3)
+    monkeypatch.setattr(audit, 'COMMAND_TIMEOUT_SECONDS', CHILD_DEADLINE_SECONDS)
     try:
         with pytest.raises(audit.AuditCommandError, match='COMMAND_TIMEOUT'):
             audit._run(['owned-git-like-pipe-fixture'])
@@ -606,7 +615,7 @@ def test_exited_child_with_owned_pipe_still_open_has_finite_deadline(monkeypatch
 def test_combined_output_limit_accepts_exact_boundary_only(owned_git_child, monkeypatch, extra):
     import sys
     _, children = owned_git_child
-    monkeypatch.setattr(audit, 'COMMAND_TIMEOUT_SECONDS', 2)
+    monkeypatch.setattr(audit, 'COMMAND_TIMEOUT_SECONDS', CHILD_DEADLINE_SECONDS)
     monkeypatch.setattr(audit, 'MAX_COMMAND_OUTPUT_BYTES', 8192)
     script = f'import sys;sys.stdout.buffer.write(b"o"*4096);sys.stdout.flush();sys.stderr.buffer.write(b"e"*{4096+extra});sys.stderr.flush()'
     if extra:
