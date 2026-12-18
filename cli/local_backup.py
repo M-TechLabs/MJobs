@@ -29,6 +29,7 @@ from services.credentials.vault import CredentialCipher, CredentialConfiguration
 
 PROJECT = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
+ENVIRONMENT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -194,10 +195,18 @@ def _runtime_configuration_snapshot(container: str, operation_mode: str) -> dict
                action="Inspect API runtime configuration")
     try:
         entries = json.loads(raw.decode("utf-8"))
-        if not isinstance(entries, list) or any(not isinstance(item, str) or "=" not in item for item in entries):
+        if not isinstance(entries, list) or any(not isinstance(item, str) for item in entries):
             raise ValueError("invalid environment shape")
         environment: dict[str, str] = {}
         for item in entries:
+            if "=" not in item:
+                # Compose emits a bare name for an environment pass-through whose
+                # host value is unset. It carries no value and cannot satisfy an
+                # allowlisted setting, so ignore it; a bare allowlisted name is
+                # still an invalid shape and fails closed.
+                if not ENVIRONMENT_NAME.fullmatch(item) or item in RUNTIME_SETTING_NAMES_V4:
+                    raise ValueError("invalid environment shape")
+                continue
             name, value = item.split("=", 1)
             if name in RUNTIME_SETTING_NAMES_V4:
                 if name in environment:
@@ -300,10 +309,19 @@ def _retention_configuration_snapshot(container: str) -> dict:
                action="Inspect opted-in private retention configuration")
     try:
         entries = json.loads(raw.decode("utf-8"))
-        if not isinstance(entries, list) or any(not isinstance(item, str) or "=" not in item for item in entries):
+        if not isinstance(entries, list) or any(not isinstance(item, str) for item in entries):
             raise ValueError()
-        values = [item.split("=", 1)[1] for item in entries
-                  if item.split("=", 1)[0] == "MJOBS_TRANSIENT_RETENTION_CONFIG"]
+        values = []
+        for item in entries:
+            if "=" not in item:
+                if (not ENVIRONMENT_NAME.fullmatch(item)
+                        or item in RUNTIME_SETTING_NAMES_V4
+                        or item == "MJOBS_TRANSIENT_RETENTION_CONFIG"):
+                    raise ValueError()
+                continue
+            name, value = item.split("=", 1)
+            if name == "MJOBS_TRANSIENT_RETENTION_CONFIG":
+                values.append(value)
         if len(values) != 1:
             raise ValueError()
         return _validate_retention_configuration(values[0])
