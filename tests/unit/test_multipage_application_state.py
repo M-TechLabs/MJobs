@@ -407,6 +407,35 @@ class MultipageApplicationStateTests(unittest.TestCase):
         self.assertEqual(error.exception.code, "WORKDAY_CONFIRMATION_REQUIRED")
         self.assertEqual(self.store.count("audit_events"), 0)
 
+    def test_navigation_without_progress_preserves_saved_pages_across_reopen(self):
+        saved = {"contact": {"city": "Synthetic"}}
+        self.transition("SAVE_PROGRESS", 0, "contact", page_order=["contact", "eligibility"],
+                        progress=saved)
+        advanced = self.transition("NEXT", 1, "contact", next_page_id="eligibility", progress={})
+        self.assertEqual((advanced["current_page_id"], advanced["progress"]), ("eligibility", saved))
+
+        both = {**saved, "eligibility": {"authorized": "yes"}}
+        self.transition("SAVE_PROGRESS", 2, "eligibility", progress=both)
+        database_url = self.store.url
+        self.store.engine.dispose()
+        self.store = Store(database_url)
+        back = self.transition("PREVIOUS", 3, "eligibility", previous_page_id="contact",
+                               progress={})
+        self.assertEqual((back["current_page_id"], back["progress"]), ("contact", both))
+        edited = {"contact": {"city": "Edited"}}
+        forward = self.transition("NEXT", 4, "contact", next_page_id="eligibility",
+                                  progress=edited)
+        self.assertEqual(forward["progress"], {**both, **edited})
+        review = self.transition("REVIEW", 5, "eligibility", progress={})
+        self.assertEqual(review["progress"], {**both, **edited})
+        returned = self.transition("PREVIOUS", 6, "review", previous_page_id="eligibility",
+                                   progress={})
+        self.assertEqual(returned["progress"], {**both, **edited})
+
+        self.store.engine.dispose()
+        self.store = Store(database_url)
+        self.assertEqual(load_multipage_state(self.store, "profile", "application"), returned)
+
 
 class NavigationProgressFenceTests(unittest.TestCase):
     """Pure transition checks for navigation answer fences."""
