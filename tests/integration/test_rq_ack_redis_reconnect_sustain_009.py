@@ -311,8 +311,13 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         self.profile = {**PROFILE, "id": self.profile_id}
         self.store.save_profile(self.profile)
         with fixture_server() as origin:
+            from services.discovery.matching import recalculate
             from services.discovery.pipeline import discover
             discover(self.store, origin, self.profile_id)
+            # Discovery stores the legacy scoring components and a rescore writes the current
+            # scoring method version. Settle the rows on the current method first so the
+            # snapshots below prove that attempts and retries add no further change.
+            recalculate(self.store, self.profile_id)
         self.origin = origin
         self.operation_id = enqueue_operation(
             self.store, "DISCOVER", self.profile_id, {"rescore_only": True},

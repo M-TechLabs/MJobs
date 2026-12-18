@@ -779,6 +779,8 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             approved_root = Path(output_dir).resolve()
             application_root = approved_root / application_id
             root = (approved_root / application_id / relative).resolve()
+            if approved_root.exists() and not approved_root.is_dir():
+                raise ValueError('artifact root is not a directory')
             if root == approved_root or not root.is_relative_to(approved_root):
                 raise ValueError('destination escapes artifact root')
         except (OSError, RuntimeError, ValueError):

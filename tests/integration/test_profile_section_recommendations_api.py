@@ -254,7 +254,13 @@ class ProfileSectionRecommendationsApiTests(unittest.TestCase):
                         "email": "old@example.test", "version": "old-profile-version"})
 
                 command.upgrade(config, "head")
-                self.assertEqual(ScriptDirectory.from_config(config).get_heads(), ["20261216sr01"])
+                script = ScriptDirectory.from_config(config)
+                heads = script.get_heads()
+                # Later migrations may extend the chain; this one must stay on it, below a single head.
+                self.assertEqual(len(heads), 1)
+                self.assertIn("20261216sr01", {
+                    revision.revision for revision in script.iterate_revisions(heads[0], "20261216cc01")
+                })
                 self.assertTrue(inspect(engine).has_table("profile_section_recommendation_revisions"))
                 with engine.connect() as connection:
                     old_profile = connection.execute(text(

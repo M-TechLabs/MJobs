@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import MetaData, Table, create_engine, inspect, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
@@ -475,7 +476,8 @@ class SourceCandidateIntegrationEvidencePostgreSQLMigrationTests(unittest.TestCa
         url = make_url(os.environ["MJOBS_TEST_POSTGRES_URL"])
         if (not url.drivername.startswith("postgresql")
                 or url.host not in ("localhost", "127.0.0.1", "::1")
-                or url.query or not url.database or not url.database.startswith("mjobs_test_")):
+                or url.query or not url.database
+                or not (url.database == "mjobs_test" or url.database.startswith("mjobs_test_"))):
             raise ValueError("Requires a loopback disposable mjobs_test PostgreSQL URL")
 
         root = Path(__file__).resolve().parents[2]
@@ -575,7 +577,7 @@ class SourceCandidateIntegrationEvidencePostgreSQLMigrationTests(unittest.TestCa
                     with engine.connect() as connection:
                         self.assertEqual(connection.execute(text(
                             "SELECT version_num FROM alembic_version",
-                        )).scalar_one(), "20261212sc01")
+                        )).scalar_one(), ScriptDirectory.from_config(config).get_current_head())
                         candidate = connection.execute(text(
                             "SELECT integration_issue, integration_observation_id, collection_enabled "
                             "FROM source_candidates WHERE id = 'legacy-candidate'",

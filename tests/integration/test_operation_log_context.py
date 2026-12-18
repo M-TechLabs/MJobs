@@ -291,7 +291,8 @@ class OperationLogContextTests(unittest.TestCase):
             'job_id': self.job_id, 'posting_id': self.posting['id'],
             'route_url': 'https://private.test/?token=CANARY'})
         result, record = self.execute(operation_id)
-        self.assertEqual(result['status'], 'DEAD_LETTERED')
+        self.assertEqual(result['status'], 'BLOCKED')
+        self.assertEqual(result['error_category'], 'APPLICATION_NOT_FOUND')
         for field in ('application_id', 'job_id', 'posting_id', 'source_id', 'ats'):
             self.assertNotIn(field, record)
         self.assert_private_absent(record)
