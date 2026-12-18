@@ -133,6 +133,7 @@ rulesets or repository settings).
   changes through a job-level `if` (never a workflow-level `paths:` filter), and their
   aggregate jobs still report so a required check never stays pending. A failed, cancelled
   or missing gate fails the aggregate.
+- **Interim (from 2026-12-18):** the strict up-to-date rule is off until the merge queue is enabled. Do not update a PR with `main` only to catch up; update only when GitHub reports a merge conflict, validate the current head and record the base SHA validated against.
 - **Merge queue** replaces the strict up-to-date rule: the queue validates each PR on its
   merge-group commit, so authors no longer rebase just to satisfy up-to-date.
 - **Auto-merge eligibility:** a PR is eligible for native auto-merge after an independent
@@ -225,8 +226,8 @@ incomplete evidence. Verify the resulting commit status context, state, target U
 and exact SHA with a read-only API query. Never describe this commit status as a
 hosted workflow/check run or use it to waive a separately required check.
 
-Until the ruleset switch described above, the only required status is **MJobs / local change validation**. A PR must
-use the strict current base and ordinary PR process, have all review threads
+Until the ruleset switch described above, the only required status is **MJobs / local change validation**. Under the interim state (strict up-to-date is off until the merge queue is enabled) a PR must
+record the base SHA it was validated against, update only on a reported merge conflict, follow the ordinary PR process, have all review threads
 resolved, and preserve no-bypass rules plus deletion and force-push protections.
 The hosted checks **CI / required**, **Integration / PostgreSQL and Redis**,
 **Disposable Compose / mock end-to-end**, **Dependencies / introduced
