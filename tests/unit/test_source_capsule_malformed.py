@@ -78,7 +78,7 @@ def test_mixed_none_and_string_paths_fail_closed(manifest) -> None:
 
 
 @pytest.mark.xfail(strict=True, raises=TypeError,
-                   reason="known gap: a non-string path reaches validate_paths and raises TypeError")
+                   reason="known gap: sorted() over a non-string path mixed with str paths raises TypeError at source_capsule.py:142 instead of returning errors")
 def test_non_string_path_fails_closed(manifest) -> None:
     root, bad = _mutated(manifest, lambda m: m["files"].__setitem__(0, {"path": 5}))
     assert sc.verify_manifest(root, bad)

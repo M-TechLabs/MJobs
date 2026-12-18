@@ -74,7 +74,7 @@
     {
       "expected": "reject",
       "id": "wrong_ref_v42_commit_same_blobs",
-      "mutation": "commit replaced by V42 (five blobs equal), tree kept, digest recomputed",
+      "mutation": "commit replaced by V42 (five blobs equal the pre-refresh head 98510dff, not the refreshed pin 4163f5d05), tree kept, digest recomputed",
       "observed_errors": [
         "commit or tree does not match the repository"
       ],
@@ -113,7 +113,7 @@
     "method": "Blob ids and sha256 values were recomputed from raw object bytes; blob ids checked with sha1('blob <n>\\0' + bytes); capsule body digest recomputed as sha256 of the canonical JSON (sort_keys, compact separators, ascii) of schema/commit/tree/files.",
     "public_sources": [
       "GitHub issue #80 ([MJ-REQ-079] Discovery Provenance), OPEN",
-      "GitHub PR #1618 (draft, OPEN), head 98510dff, base main 6017eeaf, supersedes #1616",
+      "GitHub PR #1618 (draft, OPEN), refreshed onto main f3fa54cf as merge 4163f5d05 (pre-refresh head 98510dff, original base main 6017eeaf), supersedes #1616",
       "GitHub PR #1616 (draft, CLOSED), head a34f6c7f",
       "GitHub issue #79 ([MJ-REQ-078] Company Discovery Confidence), CLOSED; not the predecessor PR",
       "Retained branch codex/mj-079-source-capsule-helper (not required at test time)"
@@ -132,7 +132,7 @@
     },
     "v42_owner_native_admission": {
       "independent_of": "helper_capsule_proof",
-      "meaning": "V42 source 98aff317 equals the PR-head blobs but requires explicit human approval and a fresh operator admission/live gate after R33. A passing capsule does not authorize native dispatch.",
+      "meaning": "V42 source 98aff317 equals the pre-refresh PR-head blobs (98510dff) for all five paths, but differs from the refreshed pin 4163f5d05 for ats_enrollment.py and flywheel.py; it requires explicit human approval and a fresh operator admission/live gate after R33. A passing capsule does not authorize native dispatch.",
       "status": "NOT_GRANTED"
     }
   },
