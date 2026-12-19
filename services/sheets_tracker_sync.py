@@ -261,6 +261,22 @@ def _rows_to_append(preview: dict, plan: dict) -> list[list[str]]:
     return rows
 
 
+def _lock_sync_target(connection, profile_id: str):
+    """Serialize confirmed syncs for one target across API workers/processes."""
+    if connection.dialect.name == "sqlite":
+        # SQLite ignores SELECT FOR UPDATE; reserve the writer before reading the
+        # external snapshot so a second sync cannot plan against the same rows.
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+    row = connection.execute(
+        select(m.sheets_tracker_targets).where(
+            m.sheets_tracker_targets.c.profile_id == profile_id,
+        ).with_for_update()
+    ).mappings().one_or_none()
+    if row is None or not row["enabled"]:
+        raise SheetsTrackerSyncError("TARGET_DISABLED")
+    return row
+
+
 def execute_sheets_tracker_sync(
     store,
     profile_id: str,
@@ -283,39 +299,58 @@ def execute_sheets_tracker_sync(
             or any(character not in "0123456789abcdef"
                    for character in expected_plan_sha256)):
         raise SheetsTrackerSyncError("PLAN_REQUIRED")
-    target = _enabled_target(store, profile_id)
+    _enabled_target(store, profile_id)
     _validate_transport(transport)
-
-    try:
-        snapshot = transport.read_snapshot()
-    except Exception:
-        raise SheetsTrackerSyncError("TRANSPORT_READ_FAILED") from None
-    if (not isinstance(snapshot, dict)
-            or not isinstance(snapshot.get("headers"), list)
-            or not isinstance(snapshot.get("rows"), list)):
-        raise SheetsTrackerSyncError("TRANSPORT_SNAPSHOT_INVALID")
-
-    preview = _preview_for_profile(
-        store, profile_id, snapshot["headers"], snapshot["rows"],
-    )
-    plan = _plan_from_preview(preview, profile_id=profile_id, target=target)
-    if plan["plan_sha256"] != expected_plan_sha256:
-        raise SheetsTrackerSyncError("PLAN_STALE")
-
-    rows_to_append = _rows_to_append(preview, plan)
     appended_count = 0
     header_appended = False
-    if rows_to_append:
+    # Hold a database target lock through read/compare/append. This serializes
+    # simultaneous confirmations across threads and API processes sharing the
+    # database; the second caller then re-reads and receives PLAN_STALE.
+    with store.engine.connect() as connection:
+        transaction = None
         try:
-            result = transport.append_rows(rows_to_append)
+            if connection.dialect.name != "sqlite":
+                transaction = connection.begin()
+            locked_target = _lock_sync_target(connection, profile_id)
+            target = _target_dict(profile_id, locked_target)
+            try:
+                snapshot = transport.read_snapshot()
+            except Exception:
+                raise SheetsTrackerSyncError("TRANSPORT_READ_FAILED") from None
+            if (not isinstance(snapshot, dict)
+                    or not isinstance(snapshot.get("headers"), list)
+                    or not isinstance(snapshot.get("rows"), list)):
+                raise SheetsTrackerSyncError("TRANSPORT_SNAPSHOT_INVALID")
+
+            preview = _preview_for_profile(
+                store, profile_id, snapshot["headers"], snapshot["rows"],
+            )
+            plan = _plan_from_preview(preview, profile_id=profile_id, target=target)
+            if plan["plan_sha256"] != expected_plan_sha256:
+                raise SheetsTrackerSyncError("PLAN_STALE")
+
+            rows_to_append = _rows_to_append(preview, plan)
+            if rows_to_append:
+                try:
+                    result = transport.append_rows(rows_to_append)
+                except Exception:
+                    raise SheetsTrackerSyncError("TRANSPORT_APPEND_FAILED") from None
+                if (not isinstance(result, dict)
+                        or type(result.get("appended_row_count")) is not int
+                        or result["appended_row_count"] != len(rows_to_append)):
+                    raise SheetsTrackerSyncError("TRANSPORT_APPEND_UNCONFIRMED")
+                appended_count = result["appended_row_count"]
+                header_appended = bool(plan["will_append_header_row"])
+            if transaction is not None:
+                transaction.commit()
+            else:
+                connection.commit()
         except Exception:
-            raise SheetsTrackerSyncError("TRANSPORT_APPEND_FAILED") from None
-        if (not isinstance(result, dict)
-                or type(result.get("appended_row_count")) is not int
-                or result["appended_row_count"] != len(rows_to_append)):
-            raise SheetsTrackerSyncError("TRANSPORT_APPEND_UNCONFIRMED")
-        appended_count = result["appended_row_count"]
-        header_appended = bool(plan["will_append_header_row"])
+            if transaction is not None:
+                transaction.rollback()
+            else:
+                connection.rollback()
+            raise
 
     return {
         "mode": "APPEND_ONLY",

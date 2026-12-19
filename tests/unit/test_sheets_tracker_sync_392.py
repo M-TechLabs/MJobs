@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import copy
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -502,6 +504,71 @@ def test_execute_appends_only_new_rows_idempotently_and_never_edits_external_row
         "Company", "Title", "Application URL", "Status", "Created At", "Submitted At",
     ]
     assert len(empty_transport.rows) == 4
+
+
+def test_concurrent_confirmed_syncs_serialize_and_reject_the_second_plan(store):
+    insert_application(store)
+    enable_target(store)
+    append_started = threading.Event()
+    second_started = threading.Event()
+    second_read_started = threading.Event()
+    release_append = threading.Event()
+    state_lock = threading.Lock()
+    state = {"headers": [], "rows": [], "append_calls": 0, "read_calls": 0}
+
+    class SharedTransport:
+        append_only = True
+
+        def read_snapshot(self):
+            with state_lock:
+                state["read_calls"] += 1
+                if state["read_calls"] > 1:
+                    second_read_started.set()
+                return {
+                    "headers": copy.deepcopy(state["headers"]),
+                    "rows": copy.deepcopy(state["rows"]),
+                }
+
+        def append_rows(self, rows):
+            append_started.set()
+            assert release_append.wait(timeout=5)
+            with state_lock:
+                state["append_calls"] += 1
+                appended = copy.deepcopy(rows)
+                if not state["headers"] and appended:
+                    state["headers"] = appended.pop(0)
+                state["rows"].extend(appended)
+            return {"appended_row_count": len(rows)}
+
+    transport = SharedTransport()
+    plan = plan_sheets_tracker_sync(store, "fixture", [], [])
+
+    def execute():
+        return execute_sheets_tracker_sync(
+            store, "fixture", transport, confirmed=True,
+            expected_plan_sha256=plan["plan_sha256"],
+        )
+
+    def execute_second():
+        second_started.set()
+        return execute()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(execute)
+        assert append_started.wait(timeout=5)
+        second = pool.submit(execute_second)
+        assert second_started.wait(timeout=5)
+        # Without the database lock, this caller reads the same pre-append
+        # snapshot while the first append is deliberately paused.
+        assert not second_read_started.wait(timeout=0.1)
+        release_append.set()
+        assert first.result(timeout=5)["appended_row_count"] == 2
+        with pytest.raises(SheetsTrackerSyncError) as error:
+            second.result(timeout=5)
+
+    assert error.value.code == "PLAN_STALE"
+    assert state["append_calls"] == 1
+    assert len(state["rows"]) == 1
 
 
 def test_ambiguous_rows_are_held_and_never_appended(store):
