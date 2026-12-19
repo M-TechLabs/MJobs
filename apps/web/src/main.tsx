@@ -151,6 +151,7 @@ import { JobComparisonWorkspace } from './job-comparison-workspace';
 import { createJobComparisonClient, JobComparisonClientError, requireJobsMembership, type JobsMembershipContext } from './job-comparison-client';
 import { ResumeWorkspaceConnected } from './resume-workspace-connected';
 import { ResumeImpactAnalysisConnected } from './resume-impact-analysis';
+import { AtsResumeCompatibility } from './ats-resume-compatibility';
 import { SettingsTransfer } from './settings-transfer';
 import { DataExport } from './data-export';
 import { SourceRelationshipGraph } from './source-relationship-graph';
@@ -1536,10 +1537,10 @@ function App() {
       setBusy('');setActiveOp('');
     }
   }
-  async function discoverCompany(companyName:string, companyWebsite:string) {
+  async function discoverCompany(selectedProfileId:string, companyName:string, companyWebsite:string) {
     const result = await api<{status:string;operation_id:string|null}>('/companies/discovery', {
       method:'POST', body:JSON.stringify({company_name:companyName,company_website:companyWebsite,
-        reason:'USER_ADDED_COMPANY',request_id:crypto.randomUUID(),...(profileId?{profile_id:profileId}:{})})
+        reason:'USER_ADDED_COMPANY',request_id:crypto.randomUUID(),profile_id:selectedProfileId})
     });
     if (result.status === 'ALREADY_MONITORED') {
       setNotice('This company is already being monitored. Its saved source information is unchanged.');
@@ -2775,6 +2776,7 @@ function App() {
             baseResumes={resumes} busy={!!busy} action={action}
             onBaseStored={async()=>{const rows=await api<{resumes:Resume[]}>('/profiles/'+encodeURIComponent(profileId)+'/resumes');if(profileId===profileRef.current)setResumes(rows.resumes);}}
             onEditApplication={editApplicationDocuments}/>
+          <AtsResumeCompatibility key={'ats-compat:'+profileId} profileId={profileId} resumes={resumes} disabled={!!busy}/>
           <LinkedInProfileImport key={'linkedin-import-'+profileId} profileId={profileId}
             saved={profiles.some(profile=>profile.id===profileId)} busy={!!busy}/>
           {documentArchiveLoading&&<p role="status">Loading active and archived document revisions…</p>}
@@ -2798,6 +2800,8 @@ function App() {
         api={api}
       />}
       {contentTab==='Automation'&&<AutomationScreen
+        profileId={profileId}
+        busy={!!busy}
         schedulerReady={ready?.checks.scheduler??null}
         queueDepth={automationCounts?.profileId===profileId?automationCounts.queueDepth:null}
         pendingApplications={automationCounts?.profileId===profileId?automationCounts.pendingApplications:null}
@@ -2903,7 +2907,7 @@ function App() {
             await api('/company-discovery/requests/'+encodeURIComponent(row.id)+'/dismiss',{method:'POST',body:JSON.stringify({revision:row.revision})});
             setNotice('Company discovery request dismissed.');
           })}/>}
-        {operationMode==='PERSONAL'&&<CompanyDiscovery busy={!!busy} onDiscover={(companyName,companyWebsite)=>action('Discovering company jobs',()=>discoverCompany(companyName,companyWebsite))}/>}
+        {operationMode==='PERSONAL'&&<CompanyDiscovery profileId={profileId||null} busy={!!busy} onDiscover={(selectedProfileId,companyName,companyWebsite)=>action('Discovering company jobs',()=>discoverCompany(selectedProfileId,companyName,companyWebsite))}/>}
         <section className="panel">
           <h2>Public job sources</h2>
           <p>Reads supported public job listings. Greenhouse uses an employer board token; Lever uses its company site name and global or Europe region. Remotive, RemoteOK, and We Work Remotely use one global feed each. Arbeitnow reads the latest page of a Europe-focused public feed; coverage is incomplete and remote labels do not confirm country eligibility. USAJOBS reads up to 25 recent federal IT announcements opened in the last seven calendar days; it does not cover every government job. Source policies and provider cooldowns apply to every collection. Aggregator listings are discovery evidence; they do not verify an employer’s application provider. No login or application submission is performed.</p>

@@ -110,8 +110,8 @@ class Store:
         if not self.url.startswith("sqlite:"):
             raise ValueError("Use alembic upgrade head for PostgreSQL")
         # Register tables declared outside models.py before creating the shared metadata.
-        from packages.persistence import (profile_section_recommendations, resume_impact,
-                                         resume_outcomes, resume_workspace)  # noqa: F401
+        from packages.persistence import (ats_compatibility, profile_section_recommendations,
+                                         resume_impact, resume_outcomes, resume_workspace)  # noqa: F401
 
         # Python's legacy SQLite transaction control does not implicitly begin
         # a transaction for DDL. Explicitly batch the fixture schema so each
@@ -237,6 +237,12 @@ class Store:
             incoming_preferences = {
                 **incoming_preferences,
                 'form_preparation_enabled': previous_preferences['form_preparation_enabled'],
+            }
+        if ('automation_switches' not in incoming_preferences
+                and 'automation_switches' in previous_preferences):
+            incoming_preferences = {
+                **incoming_preferences,
+                'automation_switches': previous_preferences['automation_switches'],
             }
         incoming_discovery = incoming_preferences.get('company_discovery', {})
         previous_discovery = previous_preferences.get('company_discovery') or {}
