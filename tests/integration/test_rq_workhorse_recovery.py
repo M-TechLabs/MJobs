@@ -275,6 +275,38 @@ class WorkhorseFixtureAdmissionTests(unittest.TestCase):
                         self.assertLessEqual(clock[0], 90.1)
                         output.assert_called_once()
 
+    def test_recovery_refreshes_grace_deadline_after_abandoned_execution_maintenance(self):
+        case = RqWorkhorseRecoveryTests("test_abandoned_execution_maintenance_redelivers_to_fresh_production_workhorse")
+        case.redis = Mock()
+        case.redis.pttl.side_effect = (1000, 59000, 59000)
+        clock = [0.0]
+        deadline_seen = []
+
+        def status(**_kwargs):
+            return "finished" if clock[0] >= 60 else "failed"
+
+        job = SimpleNamespace(execution_registry=SimpleNamespace(key="rq:executions:owned"),
+                              get_status=status, refresh=lambda: None,
+                              exc_info="AbandonedJobError")
+
+        def observe_replacement(deadline):
+            deadline_seen.append(deadline)
+            self.assertGreaterEqual(deadline - clock[0], 80,
+                                    "Replacement execution must receive its refreshed natural grace")
+
+        with patch("time.monotonic", side_effect=lambda: clock[0]), patch(
+                "time.sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)), patch.object(
+                case, "read", return_value={"state": "COMPLETED"}), patch.object(
+                case, "recovery_snapshot", return_value={"owned_status": "synthetic"}), patch(
+                "builtins.print") as output:
+            case.await_recovery("owned", job, "COMPLETED", on_abandoned=observe_replacement)
+
+        self.assertEqual(len(deadline_seen), 1)
+        self.assertGreaterEqual(clock[0], 60)
+        self.assertLess(clock[0], 90)
+        self.assertEqual(case.redis.pttl.call_count, 3)
+        output.assert_not_called()
+
     @contextmanager
     def signals(self):
         with patch("os.pidfd_open", create=True, return_value=987), patch(
@@ -605,8 +637,16 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
 
             until(abandoned, "Replacement never exposed actual abandoned-job maintenance", seconds=10)
             snapshots.append(self.recovery_snapshot(identifier, job))
+            # RQ maintenance can add a replacement execution reference and
+            # refresh the registry TTL. The pre-maintenance TTL is no longer
+            # the natural grace deadline for the job we are now observing.
+            deadline = time.monotonic() + workhorse_fixture.redelivery_seconds(self.redis, job)
             if on_abandoned is not None:
                 on_abandoned(deadline)
+
+            # The callback may observe the replacement workhorse registering
+            # its execution, which can refresh the natural reference TTL again.
+            deadline = time.monotonic() + workhorse_fixture.redelivery_seconds(self.redis, job)
 
             def finished():
                 if self.read(identifier)["state"] != state:
@@ -1380,12 +1420,24 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
                           "Submission execution did not naturally expire", seconds=100)
                     with self.worker(origin, "submit-replacement", queue="mjobs-application") as replacement:
                         until(replacement.registered, "Submission replacement worker did not register")
-                        self.await_recovery(identifier, job, "BLOCKED")
+
+                        def capture_replacement_execution(deadline):
+                            replacement_execution = until(
+                                lambda: replacement.capture_horse(job),
+                                "Submission replacement execution identity was not established",
+                                seconds=max(0, deadline - time.monotonic()),
+                            )
+                            self.assertNotEqual(replacement_execution.id, execution.id)
+                            self.capture_execution(identifier, replacement_execution)
+
+                        self.await_recovery(identifier, job, "BLOCKED",
+                                            on_abandoned=capture_replacement_execution)
                         job.refresh()
                         self.assertEqual(job.worker_name, replacement.worker.name)
                         self.assertNotEqual(first.worker.name, replacement.worker.name)
                         self.assertEqual(self.read(identifier)["attempt_count"], 2)
                         self.assertEqual(dispatch_pending(self.store, self.redis_url)["count"], 0)
+                        self.assertEqual(len(self.captured_executions[identifier]), 2)
                     self.assertTrue(any(identifier in line and "AbandonedJobError" in line
                                         for line in replacement.log_path.read_text().splitlines()))
 
