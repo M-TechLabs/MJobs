@@ -67,22 +67,41 @@ def evaluate_workday_gate(observation, signals=None) -> dict:
     question. ``signals`` is an optional mapping of explicit caller
     attestations: ``authentication_required``, ``authentication_was_required``,
     ``user_completed_authentication``, ``answer_known`` and ``sensitive``.
-    Missing, non-bool or non-mapping signals are never assumed safe: absent
-    authentication state means authentication is required, an answer is
-    unknown unless ``answer_known is True``, and it is sensitive unless
-    ``sensitive is False``. ``cleared`` only means no gate blocks further
-    analysis; it never enables live interaction or submission.
+    Present values must be exact bools: any malformed value fails closed as
+    ``INVALID_GATE_STATE``. Absent or ``None`` signals keep their conservative
+    defaults: absent authentication state means authentication is required, an
+    answer is unknown unless ``answer_known is True``, and it is sensitive
+    unless ``sensitive is False``. Non-mapping signals are treated as empty.
+    ``cleared`` only means no gate blocks further analysis; it never enables
+    live interaction or submission.
     """
     from services.applications.adapters.workday_navigation import classify_step
 
     signals = signals if isinstance(signals, dict) else {}
+    attestation_keys = (
+        "authentication_required",
+        "authentication_was_required",
+        "user_completed_authentication",
+        "answer_known",
+        "sensitive",
+    )
+    for key in attestation_keys:
+        value = signals.get(key)
+        if value is not None and type(value) is not bool:
+            return {"status": "HUMAN_REVIEW_REQUIRED", "reason": "INVALID_GATE_STATE",
+                    "cleared": False}
+
+    def signal(key, default):
+        value = signals.get(key)
+        return default if value is None else value
+
     classified = classify_step(observation)
     flags = {
-        "authentication_required": signals.get("authentication_required") is not False,
-        "authentication_was_required": signals.get("authentication_was_required") is True,
-        "user_completed_authentication": signals.get("user_completed_authentication") is True,
-        "answer_known": signals.get("answer_known") is True,
-        "sensitive": signals.get("sensitive") is not False,
+        "authentication_required": signal("authentication_required", True),
+        "authentication_was_required": signal("authentication_was_required", False),
+        "user_completed_authentication": signal("user_completed_authentication", False),
+        "answer_known": signal("answer_known", False),
+        "sensitive": signal("sensitive", True),
         "question_changed": classified["stale"] is True,
         "question_supported": classified["status"] == "KNOWN",
     }

@@ -1,7 +1,10 @@
 """Pure Workday authentication and answer gate classification tests."""
 import unittest
 
-from services.applications.adapters.workday_gates import classify_workday_gate
+from services.applications.adapters.workday_gates import (
+    classify_workday_gate,
+    evaluate_workday_gate,
+)
 
 
 class WorkdayGateTests(unittest.TestCase):
@@ -78,6 +81,84 @@ class WorkdayGateTests(unittest.TestCase):
             answer_known=False,
         )
         self.assertEqual(result, {"status": "HUMAN_REVIEW_REQUIRED", "reason": "UNKNOWN_ANSWER"})
+
+
+class WorkdayGateSignalTests(unittest.TestCase):
+    URL = "https://acme.wd5.myworkdayjobs.com/en-US/AcmeCareers/job/X_R1/apply"
+    CLEAR = {"authentication_required": False, "answer_known": True, "sensitive": False}
+
+    def setUp(self):
+        self.obs = {"url": self.URL, "headings": ["Review"], "field_labels": [],
+                    "actions": []}
+
+    def test_clear_signals_are_ready_for_review(self):
+        self.assertEqual(
+            evaluate_workday_gate(self.obs, self.CLEAR),
+            {"status": "READY_FOR_REVIEW", "reason": "SUPPORTED_KNOWN_ANSWER",
+             "cleared": True},
+        )
+
+    def test_malformed_authentication_was_required_fails_closed(self):
+        for malformed in (1, 0, "yes", "true", "false", [], {}):
+            with self.subTest(malformed=malformed):
+                result = evaluate_workday_gate(
+                    self.obs, dict(self.CLEAR, authentication_was_required=malformed),
+                )
+                self.assertEqual(result, {
+                    "status": "HUMAN_REVIEW_REQUIRED",
+                    "reason": "INVALID_GATE_STATE",
+                    "cleared": False,
+                })
+                self.assertNotEqual(result["status"], "READY_FOR_REVIEW")
+                self.assertNotEqual(result["status"], "SESSION_RESUMED")
+
+    def test_malformed_user_completed_authentication_fails_closed(self):
+        for malformed in (1, 0, "yes", "true", "false", [], {}):
+            with self.subTest(malformed=malformed):
+                result = evaluate_workday_gate(
+                    self.obs,
+                    dict(self.CLEAR, authentication_was_required=True,
+                         user_completed_authentication=malformed),
+                )
+                self.assertEqual(result, {
+                    "status": "HUMAN_REVIEW_REQUIRED",
+                    "reason": "INVALID_GATE_STATE",
+                    "cleared": False,
+                })
+                self.assertNotEqual(result["status"], "READY_FOR_REVIEW")
+                self.assertNotEqual(result["status"], "SESSION_RESUMED")
+
+    def test_other_present_malformed_signals_fail_closed(self):
+        for key in ("authentication_required", "answer_known", "sensitive"):
+            for malformed in (1, "yes", "true"):
+                with self.subTest(key=key, malformed=malformed):
+                    result = evaluate_workday_gate(
+                        self.obs, dict(self.CLEAR, **{key: malformed}),
+                    )
+                    self.assertEqual(result, {
+                        "status": "HUMAN_REVIEW_REQUIRED",
+                        "reason": "INVALID_GATE_STATE",
+                        "cleared": False,
+                    })
+
+    def test_absent_or_none_signals_keep_conservative_defaults(self):
+        for signals in (self.CLEAR, dict(self.CLEAR, authentication_was_required=None,
+                                         user_completed_authentication=None)):
+            with self.subTest(signals=signals):
+                self.assertEqual(
+                    evaluate_workday_gate(self.obs, signals),
+                    {"status": "READY_FOR_REVIEW", "reason": "SUPPORTED_KNOWN_ANSWER",
+                     "cleared": True},
+                )
+        result = evaluate_workday_gate(
+            self.obs, dict(self.CLEAR, authentication_was_required=True,
+                           user_completed_authentication=None),
+        )
+        self.assertEqual((result["reason"], result["cleared"]),
+                         ("USER_RESUME_UNCONFIRMED", False))
+        result = evaluate_workday_gate(self.obs, {"answer_known": True, "sensitive": False})
+        self.assertEqual((result["status"], result["cleared"]),
+                         ("AUTHENTICATION_REQUIRED", False))
 
 
 if __name__ == "__main__":

@@ -214,12 +214,14 @@ class WorkdayAdapterGateCheckTests(unittest.TestCase):
 
     def test_missing_or_malformed_auth_signal_requires_authentication(self):
         self._known()
-        for signals in ({"answer_known": True, "sensitive": False}, None, "x",
-                        dict(self.CLEAR, authentication_required="no")):
+        for signals in ({"answer_known": True, "sensitive": False}, None, "x"):
             with self.subTest(signals=signals):
                 gate = self.adapter.check_gate(self.obs, signals)
                 self.assertEqual((gate["status"], gate["cleared"]),
                                  ("AUTHENTICATION_REQUIRED", False))
+        gate = self.adapter.check_gate(self.obs, dict(self.CLEAR, authentication_required="no"))
+        self.assertEqual((gate["status"], gate["reason"], gate["cleared"]),
+                         ("HUMAN_REVIEW_REQUIRED", "INVALID_GATE_STATE", False))
 
     def test_unknown_or_unsupported_page_blocks(self):
         for obs in ({}, None, {"url": self.URL, "headings": ["Mystery"]}):
@@ -239,8 +241,7 @@ class WorkdayAdapterGateCheckTests(unittest.TestCase):
             "SENSITIVE_ANSWER": [dict(self.CLEAR, sensitive=True), {
                 "authentication_required": False, "answer_known": True}],
             "UNKNOWN_ANSWER": [dict(self.CLEAR, answer_known=False), {
-                "authentication_required": False, "sensitive": False},
-                dict(self.CLEAR, answer_known="yes")],
+                "authentication_required": False, "sensitive": False}],
         }
         for reason, variants in cases.items():
             for signals in variants:
@@ -255,3 +256,27 @@ class WorkdayAdapterGateCheckTests(unittest.TestCase):
         self.assertEqual((gate["reason"], gate["cleared"]), ("USER_RESUME_UNCONFIRMED", False))
         gate = self.adapter.check_gate(self.obs, dict(resumed, user_completed_authentication=True))
         self.assertEqual((gate["status"], gate["cleared"]), ("SESSION_RESUMED", True))
+
+    def test_malformed_resume_attestations_fail_closed(self):
+        self._known()
+        for signals in (
+            dict(self.CLEAR, authentication_was_required=1),
+            dict(self.CLEAR, authentication_was_required="yes"),
+            dict(self.CLEAR, authentication_was_required="true"),
+            dict(self.CLEAR, authentication_was_required=True,
+                 user_completed_authentication=1),
+            dict(self.CLEAR, authentication_was_required=True,
+                 user_completed_authentication="yes"),
+            dict(self.CLEAR, authentication_was_required=True,
+                 user_completed_authentication="true"),
+            dict(self.CLEAR, answer_known="yes"),
+            dict(self.CLEAR, sensitive=1),
+        ):
+            with self.subTest(signals=signals):
+                gate = self.adapter.check_gate(self.obs, signals)
+                self.assertEqual(
+                    gate,
+                    {"status": "HUMAN_REVIEW_REQUIRED",
+                     "reason": "INVALID_GATE_STATE", "cleared": False},
+                )
+                self.assertNotEqual(gate["status"], "READY_FOR_REVIEW")
