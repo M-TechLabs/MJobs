@@ -1173,6 +1173,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_scoring_profiles_router(store))
     from apps.api.matching_explanations import create_matching_explanations_router
     app.include_router(create_matching_explanations_router(store))
+    from apps.api.job_decision_brief import create_job_decision_brief_router
+    app.include_router(create_job_decision_brief_router(store))
     from apps.api.job_comparison import create_job_comparison_router
     app.include_router(create_job_comparison_router(store))
     from apps.api.match_feedback import create_match_feedback_router
