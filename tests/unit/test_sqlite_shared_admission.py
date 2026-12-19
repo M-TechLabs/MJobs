@@ -140,7 +140,11 @@ class SQLiteSharedAdmissionTests(unittest.TestCase):
                   AdmissionLimitScope("provider", 10, 2))
         now = [120.0]
         leases = []
-        with patch.object(admission_store, "_database_time", side_effect=lambda _c: now[0]):
+        # This contention test asserts the rollover/refund outcome, not the
+        # 0.25s production deadline. Give starved SQLite writers extra bounded
+        # retry headroom on loaded runners without weakening the ledger checks.
+        with patch.object(admission_store, "_database_time", side_effect=lambda _c: now[0]), \
+                patch.object(admission_store, "_FINALIZATION_LOCK_TIMEOUT_SECONDS", 5.0):
             for index, provider in enumerate(("openai", "ollama", "local")):
                 leases.append(self.authority.acquire(
                     workspace_id="rollover-workspace", provider=provider,
@@ -178,7 +182,7 @@ class SQLiteSharedAdmissionTests(unittest.TestCase):
                 worker.start()
             barrier.wait(timeout=3)
             for worker in workers:
-                worker.join(timeout=5)
+                worker.join(timeout=10)
             self.assertTrue(all(not worker.is_alive() for worker in workers))
             self.assertEqual(sorted(outcomes), ["dispatched", "refused", "refused"])
 
@@ -239,6 +243,78 @@ class SQLiteSharedAdmissionTests(unittest.TestCase):
         self.assertEqual(current_workspace["dispatched"], 2)
         with self.assertRaises(SharedAdmissionUnavailableError):
             stale.release()  # A committed refusal cannot be finalized twice.
+
+    def test_rollover_refusal_retries_transient_lock_wait_and_refunds_reservation(self):
+        limits = (AdmissionLimitScope("workspace", 10, 2),
+                  AdmissionLimitScope("provider", 10, 2))
+        now = [120.0]
+        with patch.object(admission_store, "_database_time", side_effect=lambda _c: now[0]):
+            stale = self.authority.acquire(workspace_id="retry-workspace", provider="openai",
+                owner_token="retry-old-owner", timeout_seconds=0, lease_seconds=30,
+                limits=limits, rate_window_seconds=5, cancellation_event=None)
+            now[0] = 126.0
+            for index, provider in enumerate(("ollama", "local")):
+                current = self.authority.acquire(workspace_id="retry-workspace", provider=provider,
+                    owner_token=f"retry-current-{index}", timeout_seconds=0, lease_seconds=30,
+                    limits=limits, rate_window_seconds=5, cancellation_event=None)
+                current.mark_dispatched()
+
+            other_engine = create_engine(
+                "sqlite:///" + str(Path(self.directory.name) / "admission.sqlite3"),
+                connect_args={"timeout": 5},
+            )
+            lock_ready = threading.Event()
+            release_lock = threading.Event()
+            attempts = []
+
+            def hold_lock():
+                connection = other_engine.connect()
+                try:
+                    connection.exec_driver_sql("BEGIN IMMEDIATE")
+                    lock_ready.set()
+                    release_lock.wait(timeout=2)
+                finally:
+                    connection.rollback()
+                    connection.close()
+
+            def observe_begin(_connection, _cursor, statement, _parameters, _context, _many):
+                if statement.strip().upper() == "BEGIN IMMEDIATE":
+                    attempts.append(statement)
+                    if len(attempts) >= 2:
+                        # The first attempt timed out on the real write lock;
+                        # release it so the retried attempt can commit the refund.
+                        release_lock.set()
+
+            blocker = threading.Thread(target=hold_lock)
+            blocker.start()
+            try:
+                self.assertTrue(lock_ready.wait(timeout=2))
+                event.listen(self.engine, "before_cursor_execute", observe_begin)
+                try:
+                    with self.assertRaises(SharedAdmissionUnavailableError):
+                        stale.mark_dispatched()
+                finally:
+                    event.remove(self.engine, "before_cursor_execute", observe_begin)
+                    release_lock.set()
+            finally:
+                blocker.join(timeout=5)
+                other_engine.dispose()
+            self.assertFalse(blocker.is_alive())
+            self.assertGreaterEqual(len(attempts), 2)
+
+        with self.engine.connect() as connection:
+            stale_state = connection.execute(select(_leases.c.state).where(
+                _leases.c.owner_token == "retry-old-owner")).scalar_one()
+            stale_scopes = connection.execute(select(_lease_scopes.c.scope_key).where(
+                _lease_scopes.c.owner_token == "retry-old-owner")).scalars().all()
+            old_rows = connection.execute(select(_rates).where(
+                _rates.c.scope_key.in_(stale_scopes), _rates.c.window_id == 24
+            )).mappings().all()
+        self.assertEqual(stale_state, "released")
+        self.assertEqual(len(old_rows), 2)
+        self.assertTrue(all(row["reserved"] == 0 and row["dispatched"] == 0 for row in old_rows))
+        with self.assertRaises(SharedAdmissionUnavailableError):
+            stale.release()
 
     def test_authority_clock_is_sampled_after_scope_fence(self):
         statements = []

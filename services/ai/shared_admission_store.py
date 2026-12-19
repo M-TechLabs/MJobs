@@ -390,6 +390,10 @@ class _ConcurrencyFull(Exception):
         self.current, self.limit = current, limit
 
 
+class _FinalizationLockWait(Exception):
+    """A finalization attempt lost a lock wait and may be retried."""
+
+
 @dataclass
 class SQLAlchemyAdmissionLease:
     engine: Any
@@ -417,8 +421,26 @@ class SQLAlchemyAdmissionLease:
         self._finish(dispatch=False, settled_micros=cost_micros)
 
     def _finish(self, *, dispatch: bool, settled_micros: int | None = None) -> None:
-        rollover_rejected = False
         deadline = time.monotonic() + _FINALIZATION_LOCK_TIMEOUT_SECONDS
+        while True:
+            try:
+                self._finish_once(
+                    dispatch=dispatch, settled_micros=settled_micros, deadline=deadline)
+                return
+            except _FinalizationLockWait:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    # No state transition committed. Active reservations can
+                    # expire normally; dispatched leases remain fenced until
+                    # the owner retries release, preserving fail-closed crash
+                    # semantics.
+                    raise SharedAdmissionUnavailableError() from None
+                time.sleep(min(0.01, max(0.001, remaining)))
+
+    def _finish_once(
+        self, *, dispatch: bool, settled_micros: int | None, deadline: float,
+    ) -> None:
+        rollover_rejected = False
         try:
             transaction = SQLAlchemySharedAdmissionAuthority._acquire_transaction(self.engine, deadline)
             with transaction as connection:
@@ -554,10 +576,7 @@ class SQLAlchemyAdmissionLease:
                     ).values(state="dispatched" if dispatch else "released"))
         except Exception as error:
             if _is_lock_wait_error(error):
-                # No state transition committed. Active reservations can expire
-                # normally; dispatched leases remain fenced until the owner
-                # retries release, preserving fail-closed crash semantics.
-                raise SharedAdmissionUnavailableError() from None
+                raise _FinalizationLockWait() from None
             raise
         if rollover_rejected:
             raise SharedAdmissionUnavailableError()
