@@ -7,6 +7,11 @@ or through the allow-list proxy, while the proxy still allows the reviewed
 GitHub/PyPI/npm CONNECT entries. This starts a probe container only; it never
 registers or starts a GitHub Actions runner.
 
+Host alias entries (host.docker.internal / gateway.docker.internal -> 127.0.0.1)
+are cosmetic defence-in-depth only; the tested controls are the internal
+network with no external route, detected raw Docker host gateway IP ports,
+explicit LAN/Portainer-neighbour targets and proxy negative probes.
+
 Run only after the operator has started the proxy/network per README. Save
 evidence with --evidence H:\\MJobs-Local\\runner\\reports\\egress-negative.json.
 """

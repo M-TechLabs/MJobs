@@ -40,6 +40,63 @@ def metadata_age(metadata_path: Path, now: dt.datetime) -> tuple[float, dict]:
     return image_age_days(raw['built_at'], now), raw
 
 
+def inspect_local_image(
+    image: str,
+    *,
+    docker: str = 'docker',
+    runner=None,
+) -> dict | None:
+    """Return local image id/created/repo digests, or None when not present."""
+    if runner is None:
+        runner = subprocess.run
+    result = runner(
+        [
+            docker, 'image', 'inspect', image, '--format',
+            '{{.Id}}|{{.Created}}|{{json .RepoDigests}}',
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    line = next((item for item in result.stdout.splitlines() if item.strip()), '')
+    fields = line.split('|', 2)
+    if len(fields) != 3:
+        return None
+    image_id, created, digests_text = (field.strip() for field in fields)
+    if not image_id.startswith('sha256:') or len(image_id) != 71:
+        return None
+    try:
+        digests = json.loads(digests_text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(digests, list):
+        digests = []
+    return {
+        'id': image_id,
+        'created': created,
+        'repo_digests': [value for value in digests if isinstance(value, str)],
+    }
+
+
+def _image_matches_digest(info: dict, digest: object) -> bool:
+    if not isinstance(digest, str) or not digest.startswith('sha256:'):
+        return False
+    valid = {info['id']}
+    for value in info.get('repo_digests', []):
+        if isinstance(value, str) and '@' in value:
+            valid.add(value.split('@', 1)[1])
+    return digest in valid
+
+
+def _emit_status(status: dict, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(status))
+    else:
+        print(status['text'])
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', default='mjobs-ci-runner:local')
@@ -53,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     age: float | None = None
     metadata: dict = {}
     source = 'none'
+    info: dict | None = None
     if Path(args.metadata).is_file():
         try:
             age, metadata = metadata_age(args.metadata, now)
@@ -60,16 +118,38 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             print(f'ERROR: could not read image metadata: {type(exc).__name__}', file=sys.stderr)
             return 2
+        metadata_image = str(metadata.get('image') or args.image)
+        if metadata_image != args.image:
+            _emit_status({
+                'schema_version': 1,
+                'image': args.image,
+                'state': 'metadata_mismatch',
+                'text': 'runner image age: metadata mismatch (image name differs)',
+            }, args.json)
+            return 2
+        info = inspect_local_image(args.image)
+        if info is None:
+            _emit_status({
+                'schema_version': 1,
+                'image': args.image,
+                'state': 'not_built',
+                'text': 'runner image age: not built yet (metadata present but local image missing)',
+            }, args.json)
+            return 2
+        if not _image_matches_digest(info, metadata.get('digest')):
+            _emit_status({
+                'schema_version': 1,
+                'image': args.image,
+                'state': 'metadata_mismatch',
+                'text': 'runner image age: metadata mismatch (digest does not match local image)',
+            }, args.json)
+            return 2
     else:
-        result = subprocess.run(
-            ['docker', 'image', 'inspect', args.image, '--format', '{{.Created}}'],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode == 0 and result.stdout.strip():
+        info = inspect_local_image(args.image)
+        if info is not None:
             try:
-                age = image_age_days(result.stdout, now)
+                age = image_age_days(info['created'], now)
+                metadata = {'digest': info['id'], 'built_at': info['created']}
                 source = 'docker'
             except ValueError:
                 age = None
@@ -80,10 +160,7 @@ def main(argv: list[str] | None = None) -> int:
             'state': 'not_built',
             'text': 'runner image age: not built yet',
         }
-        if args.json:
-            print(json.dumps(status))
-        else:
-            print(status['text'])
+        _emit_status(status, args.json)
         return 2
     state = 'stale' if age >= args.max_age_days else 'current'
     text = f'runner image age: {age:.1f} days'

@@ -98,6 +98,14 @@ class LocalRunnerPolicyTests(unittest.TestCase):
         self.write('ci-local-advisory.yml', minimal_workflow())
         self.assertEqual(check_workflows(self.root), [])
 
+    def test_yaml_extension_workflows_are_scanned(self):
+        self.write('evil.yaml', minimal_workflow(job_id='evil'))
+        errors = check_workflows(self.root)
+        self.assertTrue(any('personal runner' in error for error in errors), errors)
+        self.write('evil.yaml', minimal_workflow())
+        errors = check_workflows(self.root)
+        self.assertTrue(any('evil.yaml' in error for error in errors), errors)
+
     def test_runs_on_bypasses_are_denied(self):
         variants = {
             'custom_label': 'mjobs-local',
@@ -179,11 +187,18 @@ class LocalRunnerPolicyTests(unittest.TestCase):
     def test_secrets_environment_and_write_permissions_are_denied(self):
         variants = {
             'job_env_secret': '    env:\n      TOKEN: "${{ secrets.ANY_TOKEN }}"\n',
+            'job_env_tojson': '    env:\n      JSON: "${{ toJSON(secrets) }}"\n',
+            'job_env_secrets_index': "    env:\n      TOKEN: \"${{ secrets['ANY_TOKEN'] }}\"\n",
             'step_env_secret': (
                 '    steps:\n'
                 f'      - uses: {CHECKOUT}\n'
                 '        with:\n          persist-credentials: false\n'
                 '      - run: echo "${{ secrets.ANY_TOKEN }}"\n'
+            ),
+            'step_if_tojson': (
+                '    steps:\n'
+                '      - if: toJSON(secrets) != \'\'\n'
+                '        run: echo ok\n'
             ),
             'environment': '    environment: production\n',
             'contents_write': '    permissions:\n      contents: write\n',
@@ -193,7 +208,7 @@ class LocalRunnerPolicyTests(unittest.TestCase):
         for kind, replacement in variants.items():
             with self.subTest(kind=kind):
                 base = minimal_workflow()
-                if kind == 'step_env_secret':
+                if kind in {'step_env_secret', 'step_if_tojson'}:
                     text = base.replace(
                         '    steps:\n'
                         f'      - uses: {CHECKOUT}\n'

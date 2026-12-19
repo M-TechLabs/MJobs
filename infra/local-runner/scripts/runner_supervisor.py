@@ -125,6 +125,7 @@ class ActiveRunner:
     name: str
     volume: str
     runner_id: int
+    runner_name: str
     process: object
     started_at: float
     idle_since: Optional[float] = None
@@ -927,14 +928,25 @@ class Supervisor:
 
     def _free_check(self) -> bool:
         vm_free = self.runtime.measure_vm_free_bytes_prelaunch(self.config.image)
-        if vm_free is not None and vm_free < self.config.watchdog.vm_free_floor_bytes:
+        if vm_free is None:
+            self.logger.alert(
+                'Docker VM free-space measurement unavailable; refusing launch (fail closed)'
+            )
+            return False
+        if vm_free < self.config.watchdog.vm_free_floor_bytes:
             self.logger.alert(
                 f'Docker VM free space {vm_free} bytes is below floor '
                 f'{self.config.watchdog.vm_free_floor_bytes}; refusing launch'
             )
             return False
         host_free = self.runtime.host_free_bytes(self.config.host_free_path)
-        if host_free is not None and host_free < self.config.watchdog.host_free_floor_bytes:
+        if host_free is None:
+            self.logger.alert(
+                f'host free-space measurement unavailable on {self.config.host_free_path}; '
+                'refusing launch (fail closed)'
+            )
+            return False
+        if host_free < self.config.watchdog.host_free_floor_bytes:
             self.logger.alert(
                 f'host free space {host_free} bytes on {self.config.host_free_path} is below floor '
                 f'{self.config.watchdog.host_free_floor_bytes}; refusing launch'
@@ -1000,6 +1012,7 @@ class Supervisor:
                 name=name,
                 volume=volume,
                 runner_id=jit_runner.runner_id,
+                runner_name=jit_runner.name,
                 process=process,
                 started_at=now,
                 last_api_check=now - self.config.watchdog.api_reconcile_interval_seconds,
@@ -1068,13 +1081,38 @@ class Supervisor:
                 vm_free = self.runtime.measure_vm_free_bytes(active.name)
             except Exception:
                 vm_free = None
-            if vm_free is not None and vm_free < self.config.watchdog.vm_free_floor_bytes:
+            try:
+                host_free = self.runtime.host_free_bytes(self.config.host_free_path)
+            except Exception:
+                host_free = None
+            low_or_unknown = (
+                vm_free is None
+                or vm_free < self.config.watchdog.vm_free_floor_bytes
+                or host_free is None
+                or host_free < self.config.watchdog.host_free_floor_bytes
+            )
+            if low_or_unknown:
                 last = active.last_disk_alert
                 if last is None or now - last >= self.config.watchdog.poll_interval_seconds:
-                    self.logger.alert(
-                        f'Docker VM free space low during run name={active.name} '
-                        f'free={vm_free} floor={self.config.watchdog.vm_free_floor_bytes}'
-                    )
+                    if vm_free is None:
+                        self.logger.alert(
+                            f'Docker VM free-space measurement unavailable during run name={active.name}'
+                        )
+                    elif vm_free < self.config.watchdog.vm_free_floor_bytes:
+                        self.logger.alert(
+                            f'Docker VM free space low during run name={active.name} '
+                            f'free={vm_free} floor={self.config.watchdog.vm_free_floor_bytes}'
+                        )
+                    if host_free is None:
+                        self.logger.alert(
+                            f'host free-space measurement unavailable during run name={active.name} '
+                            f'path={self.config.host_free_path}'
+                        )
+                    elif host_free < self.config.watchdog.host_free_floor_bytes:
+                        self.logger.alert(
+                            f'host free space low during run name={active.name} '
+                            f'free={host_free} floor={self.config.watchdog.host_free_floor_bytes}'
+                        )
                     active.last_disk_alert = now
 
         if not self.active:
@@ -1136,7 +1174,7 @@ class Supervisor:
         reconcile_offline_runners(
             self.api,
             runner_prefix=self.config.runner_prefix,
-            active_names=self.active.keys(),
+            active_names={active.runner_name for active in self.active.values()},
             logger=self.logger,
         )
 

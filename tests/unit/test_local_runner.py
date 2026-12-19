@@ -89,9 +89,9 @@ class FakeRuntime:
         self.killed = []
         self.removed_volumes = []
         self.workspace_used = None
-        self.vm_free = None
-        self.prelaunch_free = None
-        self.host_free = None
+        self.vm_free = 50 * 1024**3
+        self.prelaunch_free = 50 * 1024**3
+        self.host_free = 200 * 1024**3
         self.processes = []
         self.poll_result = None
 
@@ -316,9 +316,10 @@ class ComposeImageProxyTests(unittest.TestCase):
             versions['node']['keyring_kbx_sha256'],
         )
         self.assertIn(
-            bytes.fromhex(versions['node']['signing_key_fingerprint']),
+            bytes.fromhex(versions['node']['node_release_signer_public_id']),
             keyring,
         )
+        self.assertNotIn('signing_key_fingerprint', versions['node'])
         lock_text = (ROOT / 'infra/local-runner/image/requirements.lock.txt').read_text(encoding='utf-8')
         self.assertEqual(
             hashlib.sha256(lock_text.encode('utf-8')).hexdigest(),
@@ -518,6 +519,82 @@ class SupervisorTests(unittest.TestCase):
         self.assertIn('ALERT:', stream.getvalue())
         self.assertIn('refusing launch', stream.getvalue())
 
+    def test_unknown_vm_or_host_free_space_refuses_launch(self):
+        for field in ('prelaunch_free', 'host_free'):
+            with self.subTest(field=field):
+                runtime = FakeRuntime()
+                setattr(runtime, field, None)
+                api = FakeAPI()
+                stream = io.StringIO()
+                supervisor = supervisor_mod.Supervisor(
+                    make_config(),
+                    FAKE_PAT,
+                    api=api,
+                    runtime=runtime,
+                    log_stream=stream,
+                    clock=lambda: 0.0,
+                    sleep=lambda _seconds: None,
+                )
+                self.assertFalse(supervisor.launch_slot(1))
+                self.assertEqual(api.generated, [])
+                self.assertEqual(runtime.started, [])
+                self.assertIn('measurement unavailable', stream.getvalue())
+                self.assertIn('ALERT:', stream.getvalue())
+
+    def test_host_free_floor_is_checked_during_run(self):
+        runtime = FakeRuntime()
+        stream = io.StringIO()
+        supervisor = supervisor_mod.Supervisor(
+            make_config(),
+            FAKE_PAT,
+            api=FakeAPI(),
+            runtime=runtime,
+            log_stream=stream,
+            clock=lambda: 100.0,
+            sleep=lambda _seconds: None,
+            nonce_factory=lambda: 'abc123',
+        )
+        self.assertTrue(supervisor.launch_slot(1))
+        runtime.host_free = 100
+        supervisor._reap_and_watch()
+        self.assertIn('host free space low during run', stream.getvalue())
+        self.assertIn('mjobs-local-1-abc123', supervisor.active)
+
+    def test_reconcile_uses_jit_returned_runner_name(self):
+        class RenamedAPI(FakeAPI):
+            def generate_jitconfig(self, name):
+                self.generated.append(name)
+                self.next_id += 1
+                return supervisor_mod.JitRunner(
+                    runner_id=self.next_id,
+                    name='mjobs-local-api-returned',
+                    encoded_jit_config=self.jit_config,
+                )
+
+        config = make_config()
+        config = dataclasses.replace(
+            config,
+            watchdog=dataclasses.replace(config.watchdog, api_reconcile_interval_seconds=0),
+        )
+        api = RenamedAPI(runners=[
+            {'id': 101, 'name': 'mjobs-local-api-returned', 'status': 'offline'},
+        ])
+        supervisor = supervisor_mod.Supervisor(
+            config,
+            FAKE_PAT,
+            api=api,
+            runtime=FakeRuntime(),
+            log_stream=io.StringIO(),
+            clock=lambda: 100.0,
+            sleep=lambda _seconds: None,
+            nonce_factory=lambda: 'abc123',
+        )
+        self.assertTrue(supervisor.launch_slot(1))
+        self.assertEqual(supervisor.active['mjobs-local-1-abc123'].runner_name, 'mjobs-local-api-returned')
+        supervisor._maybe_reconcile()
+        self.assertEqual(api.deleted, [])
+        self.assertIn('mjobs-local-1-abc123', supervisor.active)
+
     def test_workspace_hard_limit_kills_and_removes(self):
         runtime = FakeRuntime()
         runtime.workspace_used = 9 * 1024**3
@@ -694,6 +771,36 @@ class DriftAndHygieneTests(unittest.TestCase):
         )
         self.assertEqual(errors, [])
 
+    def test_lf_and_crlf_fresh_checkouts_pass_drift_check_and_cli(self):
+        lock = ROOT / 'infra/local-runner/versions.lock'
+        for style in ('lf', 'crlf'):
+            with self.subTest(style=style):
+                root = self.make_temp_repo()
+                for relative in self.SOURCE_FILES:
+                    path = root / relative
+                    data = path.read_bytes().replace(b'\r\n', b'\n').replace(b'\r', b'\n')
+                    if style == 'crlf':
+                        data = data.replace(b'\n', b'\r\n')
+                    path.write_bytes(data)
+                self.assertEqual(drift_mod.check_dependency_drift(root, lock), [])
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = drift_mod.main(['--root', str(root), '--lock', str(lock)])
+                self.assertEqual(code, 0, out.getvalue())
+                self.assertIn('Dependency drift check: PASS', out.getvalue())
+
+    def test_dependency_files_have_explicit_lf_attributes(self):
+        attrs = (ROOT / '.gitattributes').read_text(encoding='utf-8')
+        for relative in (
+            'requirements.txt',
+            'requirements.lock',
+            '.github/test-requirements.txt',
+            '.github/docs-requirements.txt',
+            'pyproject.toml',
+            'infra/local-runner/image/requirements.lock.txt',
+        ):
+            self.assertIn(f'{relative} text eol=lf', attrs)
+
     def test_changed_added_or_removed_dependency_file_fails_closed(self):
         root = self.make_temp_repo()
         lock = ROOT / 'infra/local-runner/versions.lock'
@@ -804,6 +911,9 @@ class MaintenanceAndEgressTests(unittest.TestCase):
         self.assertEqual(metadata['runner_version'], '2.339.1')
         self.assertEqual(metadata['manifest'], '/opt/mjobs/manifest.txt')
         self.assertEqual(metadata['manifest_details']['apt_manifest_path'], '/opt/mjobs/apt-manifest.txt')
+        defaulted = build_mod.build_metadata('mjobs-ci-runner:local', runner=fake_runner)
+        self.assertEqual(defaulted['built_at'], defaulted['created_at'])
+        self.assertEqual(defaulted['built_at'], '2026-12-19T05:00:00.123000Z')
         self.assertIn('image', calls[0])
         self.assertNotIn('run', calls[0])
         with tempfile.TemporaryDirectory() as directory:
@@ -851,30 +961,38 @@ class MaintenanceAndEgressTests(unittest.TestCase):
     def test_staleness_reads_metadata_and_reports_not_built_yet(self):
         with tempfile.TemporaryDirectory() as directory:
             metadata_path = Path(directory) / 'image-build.json'
+            digest = 'sha256:' + 'd' * 64
             metadata_path.write_text(
                 json.dumps({
                     'built_at': '2026-12-01T00:00:00Z',
-                    'digest': 'sha256:' + 'd' * 64,
+                    'digest': digest,
+                    'image': 'mjobs-ci-runner:local',
                 }),
                 encoding='utf-8',
             )
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                code = staleness_mod.main([
-                    '--metadata', str(metadata_path),
-                    '--now', '2026-12-10T00:00:00Z',
-                ])
-            self.assertEqual(code, 0)
-            self.assertIn('runner image age: 9.0 days', out.getvalue())
-            self.assertIn('sha256:' + 'd' * 64, out.getvalue())
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                code = staleness_mod.main([
-                    '--metadata', str(metadata_path),
-                    '--now', '2026-12-27T00:00:00Z',
-                ])
-            self.assertEqual(code, 1)
-            self.assertIn('25-day staleness alarm', out.getvalue())
+            inspect_line = f'{digest}|2026-12-01T00:00:00Z|{json.dumps(["mjobs-ci-runner@" + digest])}\n'
+            with mock.patch.object(
+                staleness_mod.subprocess,
+                'run',
+                return_value=subprocess.CompletedProcess([], 0, stdout=inspect_line, stderr=''),
+            ):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = staleness_mod.main([
+                        '--metadata', str(metadata_path),
+                        '--now', '2026-12-10T00:00:00Z',
+                    ])
+                self.assertEqual(code, 0)
+                self.assertIn('runner image age: 9.0 days', out.getvalue())
+                self.assertIn(digest, out.getvalue())
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = staleness_mod.main([
+                        '--metadata', str(metadata_path),
+                        '--now', '2026-12-27T00:00:00Z',
+                    ])
+                self.assertEqual(code, 1)
+                self.assertIn('25-day staleness alarm', out.getvalue())
             missing = Path(directory) / 'absent.json'
             with mock.patch.object(
                 staleness_mod.subprocess,
@@ -886,6 +1004,29 @@ class MaintenanceAndEgressTests(unittest.TestCase):
                     code = staleness_mod.main(['--metadata', str(missing)])
             self.assertEqual(code, 2)
             self.assertIn('runner image age: not built yet', out.getvalue())
+            with mock.patch.object(
+                staleness_mod.subprocess,
+                'run',
+                return_value=subprocess.CompletedProcess([], 1, stdout='', stderr='not found'),
+            ):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = staleness_mod.main(['--metadata', str(metadata_path)])
+            self.assertEqual(code, 2)
+            self.assertIn('runner image age: not built yet', out.getvalue())
+            self.assertIn('local image missing', out.getvalue())
+            wrong_digest = 'sha256:' + 'e' * 64
+            mismatch_line = f'{wrong_digest}|2026-12-01T00:00:00Z|[]\n'
+            with mock.patch.object(
+                staleness_mod.subprocess,
+                'run',
+                return_value=subprocess.CompletedProcess([], 0, stdout=mismatch_line, stderr=''),
+            ):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = staleness_mod.main(['--metadata', str(metadata_path)])
+            self.assertEqual(code, 2)
+            self.assertIn('metadata mismatch', out.getvalue())
 
     def test_negative_egress_probe_command_and_evaluation(self):
         args = egress_mod.build_probe_args(
@@ -1015,6 +1156,11 @@ class MaintenanceAndEgressTests(unittest.TestCase):
             'all_external_contributors',
             'agents (MWorker/agents)',
             'Dylan approves changes',
+            'node_release_signer_public_id',
+            'ACTIONS_RUNNER_INPUT_JITCONFIG',
+            'metadata mismatch',
+            'cosmetic',
+            'CRLF',
         ):
             self.assertIn(phrase, readme)
         raw = json.loads(

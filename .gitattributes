@@ -6,4 +6,10 @@
 *.sh text eol=lf
 Dockerfile text eol=lf
 *.lock text eol=lf
+requirements.txt text eol=lf
+requirements.lock text eol=lf
+.github/test-requirements.txt text eol=lf
+.github/docs-requirements.txt text eol=lf
+pyproject.toml text eol=lf
+infra/local-runner/image/requirements.lock.txt text eol=lf
 docs/spec/source/MJobs_Startup_Prompt.original.md -text

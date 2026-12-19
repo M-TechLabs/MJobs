@@ -17,11 +17,11 @@
     "requirements_lock": "infra/local-runner/image/requirements.lock.txt",
     "requirements_lock_sha256": "ff086847e8c39caee27c114b12f13c55202f4a7c1e0dd83da76659d9e0e31d15",
     "repo_files": {
-      "requirements.txt": "6e062cf24ed3dd96e1aec559837f1e5ebd60bd6325536f34d1bd021a80678a8a",
+      "requirements.txt": "e0ced93d82d962dd24ab2261b8e7565ed61459f6c178bda135660775b892c0eb",
       "requirements.lock": "0d2b46f83633cea05c38e2c09f7ca1be4c675423e3b93e30edd722d0b373ef1e",
-      ".github/test-requirements.txt": "a90084adad2c8081e9e734a05330c044d962b3338af0edef65d17e01a47eb9ba",
-      ".github/docs-requirements.txt": "02c33cba4a2d052b37dc891119ee315e355073ed35e73cc78b81ed17b1fb5deb",
-      "pyproject.toml": "9793ff6ce40200e303b21db32247c3cf5735e8f2e4247ec34e957808d248126e"
+      ".github/test-requirements.txt": "ad2cacc636d387bc4c9094eb949a33c0d28b4ebdca12039a46a25bf47436a1e8",
+      ".github/docs-requirements.txt": "2ceb0a8f577f5b5818dd4ca1afc19e7eeb8cc9c58d624f87e73b2a38888e1b94",
+      "pyproject.toml": "8cc302001eb454fa558e382968a009bf5688d792ae2139a59305136f5c3a8aba"
     }
   },
   "node": {
@@ -34,7 +34,7 @@
     "keyring_url": "https://raw.githubusercontent.com/nodejs/release-keys/aa9c60e03ede6da1e133786ee621a6083b3a5e71/gpg-only-active-keys/pubring.kbx",
     "keyring_file": "infra/local-runner/keys/node-release-keyring.kbx.b64",
     "keyring_kbx_sha256": "1a27df3b391ebb75841536d27cc649c2baca2b8ad6588eb035b42e492c7bfab7",
-    "signing_key_fingerprint": "5be8a3f6c8a5c01d106c0ad820b1a390b168d356"
+    "node_release_signer_public_id": "5be8a3f6c8a5c01d106c0ad820b1a390b168d356"
   },
   "actions_runner": {
     "version": "2.339.1",

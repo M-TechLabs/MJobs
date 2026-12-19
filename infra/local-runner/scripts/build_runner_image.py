@@ -23,8 +23,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_TAG = 'mjobs-ci-runner:local'
 DEFAULT_METADATA_PATH = Path('H:/MJobs-Local/runner/image-build.json')
-DOCKERFILE = ROOT / 'infra/local-runner/image/Dockerfile'
-VERSIONS_LOCK = ROOT / 'infra/local-runner/versions.lock'
 
 
 def _sha256(path: Path) -> str:
@@ -118,7 +116,9 @@ def build_metadata(
     built_at: str | None = None,
 ) -> dict:
     info = inspect_image(tag, docker=docker, runner=runner)
-    stamp = built_at or dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+    # Use the image's own creation timestamp by default. Metadata refreshes
+    # (including --no-build) must never reset the image age clock.
+    stamp = built_at or info['created_at']
     dockerfile = root / 'infra/local-runner/image/Dockerfile'
     versions = root / 'infra/local-runner/versions.lock'
     version_data = json.loads(versions.read_text(encoding='utf-8'))

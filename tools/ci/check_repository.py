@@ -76,7 +76,7 @@ HOSTED_RUNS_ON = frozenset({
     'ubuntu-24.04', 'ubuntu-22.04', 'windows-latest', 'windows-2022',
     'macos-latest', 'macos-14',
 })
-SECRETS_EXPRESSION = re.compile(r'\bsecrets\s*[.\[]')
+SECRETS_EXPRESSION = re.compile(r'(?i)(?<![A-Za-z0-9_])secrets(?![A-Za-z0-9_])')
 
 
 def _iter_strings(value: object) -> Iterable[str]:
@@ -220,7 +220,11 @@ def _comment_only_review_errors(file_name: str, job_name: str, job: dict, writes
 def check_workflows(root: Path) -> list[str]:
     errors = []
     parsed: list[tuple[Path, dict]] = []
-    for path in sorted((root / '.github/workflows').glob('*.yml')):
+    workflow_paths = sorted(
+        set((root / '.github/workflows').glob('*.yml'))
+        | set((root / '.github/workflows').glob('*.yaml'))
+    )
+    for path in workflow_paths:
         doc = yaml.load(path.read_text('utf-8'), Loader=yaml.BaseLoader)
         if not isinstance(doc, dict):
             errors.append(f'{path.name}: invalid YAML')
