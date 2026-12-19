@@ -27,6 +27,10 @@ from workers.operations import OperationCancelled, timeout
 from services.ats_detection.detector import (
     KNOWN_ATS_PROVIDERS, detect_ats, fetched_url_advisory,
 )
+from services.ats_detection.observations import (
+    ROLE_CAREER_PAGE, ROLE_JOB_FEED_ENDPOINT, produce_verify_observation,
+    validate_verify_observation,
+)
 
 
 FIELDS = ('company_id', 'provider', 'tenant', 'endpoint', 'career_url', 'collection_strategy', 'collector_source_id')
@@ -962,13 +966,6 @@ def _verify_result_id(source_id, profile_id, request_id):
     return identity('company-source-verify-result-v1', source_id, profile_id, request_id)
 
 
-_VERIFY_ATS_OBSERVATION_KEYS = {
-    'version', 'role', 'company_source_id', 'company_id', 'profile_id',
-    'operation_id', 'source_version', 'monitoring_revision', 'provider',
-    'signal', 'advisory',
-}
-
-
 def _verify_career_ats_observation(page_detection, response, source, operation, spec):
     """Project only ATS identity visible in the URL of the fetched response."""
     # Resource hints and embeds in HTML describe possible requests, not requests
@@ -983,7 +980,7 @@ def _verify_career_ats_observation(page_detection, response, source, operation, 
         return None
     return {
         'version': 1,
-        'role': 'VERIFY_CAREER_PAGE',
+        'role': ROLE_CAREER_PAGE,
         'company_source_id': source['id'],
         'company_id': source['company_id'],
         'profile_id': spec['profile_id'],
@@ -996,23 +993,34 @@ def _verify_career_ats_observation(page_detection, response, source, operation, 
     }
 
 
-def _valid_verify_ats_observation(value, operation, spec, source):
-    if (not isinstance(value, dict) or set(value) != _VERIFY_ATS_OBSERVATION_KEYS
-            or type(value.get('version')) is not int or value['version'] != 1
-            or value.get('role') != 'VERIFY_CAREER_PAGE'
-            or value.get('company_source_id') != operation['entity_id']
-            or value.get('company_id') != source['company_id']
-            or value.get('profile_id') != spec['profile_id']
-            or value.get('operation_id') != operation['id']
-            or value.get('source_version') != spec['source_version']
-            or type(value.get('monitoring_revision')) is not int
-            or value['monitoring_revision'] != spec['monitoring_revision']
-            or not isinstance(value.get('provider'), str)
-            or value['provider'] not in KNOWN_ATS_PROVIDERS
-            or value.get('signal') != 'FETCHED_URL'
-            or value.get('advisory') is not True):
-        return False
-    return True
+def _verify_endpoint_ats_observation(page_detection, response, source, operation, spec):
+    """Project advice only from the dynamically requested public source endpoint."""
+    return produce_verify_observation(
+        role=ROLE_JOB_FEED_ENDPOINT,
+        page_detection=page_detection,
+        response=response,
+        authorized_url=source['endpoint'],
+        source_id=operation['entity_id'],
+        company_id=source['company_id'],
+        profile_id=spec['profile_id'],
+        operation_id=operation['id'],
+        source_version=spec['source_version'],
+        monitoring_revision=spec['monitoring_revision'],
+    )
+
+
+def _valid_verify_ats_observation(value, operation, spec, source, *,
+                                  role=ROLE_CAREER_PAGE):
+    return validate_verify_observation(
+        value,
+        expected_role=role,
+        source_id=operation['entity_id'],
+        company_id=source['company_id'],
+        profile_id=spec['profile_id'],
+        operation_id=operation['id'],
+        source_version=spec['source_version'],
+        monitoring_revision=spec['monitoring_revision'],
+    )
 
 
 def _read_verify_receipt(connection, operation, spec):
@@ -1027,7 +1035,6 @@ def _read_verify_receipt(connection, operation, spec):
             'source_version', 'monitoring_revision', 'fingerprint', 'prior_operation_id',
             'prior_status', 'prior_operation_state', 'prior_operation_attempt_count',
             'result', 'error_code'}
-    observed_keys = keys | {'ats_observation'}
     expected = {'version': 1, 'company_source_id': operation['entity_id'],
         'operation_id': operation['id'], 'profile_id': spec['profile_id'],
         'request_id': spec['request_id'], 'source_version': spec['source_version'],
@@ -1037,8 +1044,8 @@ def _read_verify_receipt(connection, operation, spec):
         'prior_operation_attempt_count': spec['prior_operation_attempt_count']}
     source = connection.execute(select(m.company_sources).where(
         m.company_sources.c.id == operation['entity_id'])).mappings().one_or_none()
-    has_observation = isinstance(payload, dict) and 'ats_observation' in payload
-    if (not isinstance(payload, dict) or set(payload) not in (keys, observed_keys)
+    if (not isinstance(payload, dict) or not keys.issubset(set(payload))
+            or not set(payload) - keys <= {'ats_observation', 'ats_endpoint_observation'}
             or type(payload.get('version')) is not int
             or type(payload.get('monitoring_revision')) is not int
             or (payload.get('prior_operation_attempt_count') is not None
@@ -1049,9 +1056,19 @@ def _read_verify_receipt(connection, operation, spec):
             or (payload['result'] == 'ENDPOINT_AVAILABLE' and payload.get('error_code') is not None)
             or (payload['result'] != 'ENDPOINT_AVAILABLE'
                 and payload.get('error_code') not in _VERIFY_ERRORS)
-            or (has_observation and (payload['result'] != 'ENDPOINT_AVAILABLE' or source is None
-                or not _valid_verify_ats_observation(payload.get('ats_observation'),
-                                                     operation, spec, source)))):
+            or any(
+                field in payload and (
+                    payload['result'] != 'ENDPOINT_AVAILABLE' or source is None
+                    or not _valid_verify_ats_observation(
+                        payload.get(field), operation, spec, source, role=role))
+                for field, role in (
+                    ('ats_observation', ROLE_CAREER_PAGE),
+                    ('ats_endpoint_observation', ROLE_JOB_FEED_ENDPOINT),
+                ))):
+        return None
+    if ('ats_observation' in payload and 'ats_endpoint_observation' in payload
+            and payload['ats_observation'].get('provider')
+            != payload['ats_endpoint_observation'].get('provider')):
         return None
     return dict(source_id=operation['entity_id'], operation_id=operation['id'],
         profile_id=spec['profile_id'], request_id=spec['request_id'],
@@ -1134,6 +1151,7 @@ def _verify_company_source(store, operation, check):
         available = False
         outcome, code = 'ENDPOINT_UNAVAILABLE', None
         ats_observation = None
+        ats_endpoint_observation = None
         try:
             with closing(PublicCompanyClient(source['career_url'], check=authorized,
                     total_timeout=min(90, timeout()-5), policy=policy,
@@ -1172,6 +1190,8 @@ def _verify_company_source(store, operation, check):
                         else:
                             parse_public_job_feed(response.text, source['collection_strategy'])
                             available, outcome = True, 'ENDPOINT_AVAILABLE'
+                            ats_endpoint_observation = _verify_endpoint_ats_observation(
+                                detected, response, source, operation, spec)
         except (OperationCancelled,):
             raise
         except Exception as failure:
@@ -1186,6 +1206,7 @@ def _verify_company_source(store, operation, check):
             code = None
         else:
             ats_observation = None
+            ats_endpoint_observation = None
         check()
         payload = dict(version=1, company_source_id=source_id, operation_id=operation['id'],
             profile_id=spec['profile_id'], request_id=spec['request_id'],
@@ -1206,6 +1227,10 @@ def _verify_company_source(store, operation, check):
             if ats_observation is not None and _valid_verify_ats_observation(
                     ats_observation, operation, spec, source):
                 payload['ats_observation'] = ats_observation
+            if ats_endpoint_observation is not None and _valid_verify_ats_observation(
+                    ats_endpoint_observation, operation, spec, source,
+                    role=ROLE_JOB_FEED_ENDPOINT):
+                payload['ats_endpoint_observation'] = ats_endpoint_observation
             existing = _read_verify_receipt(c, operation, spec)
             if existing is not None:
                 return existing

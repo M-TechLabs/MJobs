@@ -125,9 +125,9 @@ LITERAL_SIGNAL_CASES = (
         "FORM_ACTION",
     ),
     (
-        # Captured-HTML endpoint declarations only. True network-observed
-        # endpoints have no trusted already-captured producer yet, so this
-        # literal dimension is intentionally held and issue #65 stays open.
+        # Captured-HTML endpoint declarations only. Completed authorized fetch
+        # responses can produce separately typed verified-fetch observations
+        # through the observation consumer, never through static markup here.
         "network-visible public endpoints",
         dict(visible_careers_url=GENERIC,
              html='<link rel="preconnect" href="https://boards.greenhouse.io">'),
@@ -230,11 +230,10 @@ class AtsDetectionSignals064Tests(unittest.TestCase):
                 self.assertEqual(result.provider, provider)
                 self.assertIn("NETWORK_ENDPOINT", result.evidence)
 
-    def test_network_observed_endpoint_dimension_is_held_without_trusted_producer(self):
-        # There is no production caller that can supply already-captured request
-        # observations under a proven same-company consented scope. The detector
-        # therefore exposes no arbitrary-observation parameter; captured page
-        # markup remains the only endpoint projection and it stays advisory.
+    def test_raw_observed_endpoint_input_stays_refused_without_typed_producer(self):
+        # Callers cannot inject arbitrary endpoint strings or mappings into the
+        # detector. Typed verified-fetch observations are consumed separately
+        # through the verified-fetch advisory contract, never as raw hints.
         self.assertNotIn("observed_endpoints", inspect.signature(detect_ats).parameters)
         result = detect_ats(
             GENERIC,

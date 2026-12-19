@@ -93,6 +93,30 @@ def fetched_url_advisory(detection: ATSDetectionResult) -> ATSDetectionAdvisory 
     return ATSDetectionAdvisory(provider=detection.provider)
 
 
+def project_verified_fetch_advisory(
+        detection: ATSDetectionResult,
+        observed: ATSDetectionAdvisory | None) -> ATSDetectionAdvisory | None:
+    """Consume typed verified-fetch advice only when it agrees with detection.
+
+    The observed advisory must be a typed ``ATSDetectionAdvisory``, never a raw
+    string, mapping or static markup hint. The detector's own URL-only evidence
+    contract must independently support the same provider; mismatched,
+    ambiguous, NO_MATCH and markup-only detections yield no advice. The input
+    detection is never mutated and its confidence, evidence, authority,
+    enrollment and application support are unchanged.
+    """
+    if (not isinstance(detection, ATSDetectionResult)
+            or not isinstance(observed, ATSDetectionAdvisory)):
+        return None
+    if (observed.signal != "FETCHED_URL" or observed.advisory is not True
+            or observed.provider not in KNOWN_ATS_PROVIDERS):
+        return None
+    base = fetched_url_advisory(detection)
+    if base is None or base.provider != observed.provider:
+        return None
+    return ATSDetectionAdvisory(provider=base.provider)
+
+
 _SIGNATURES = (
     _Signature(GREENHOUSE_ADAPTER.provider_id, GREENHOUSE_ADAPTER.host_suffixes,
                GREENHOUSE_ADAPTER.url_patterns),
@@ -274,9 +298,10 @@ def _network_endpoint_providers(soup: BeautifulSoup, visible_host: str,
     it will contact through resource hints and embedded frames. Endpoints are
     never fetched here, and an endpoint must resolve to a declared provider
     host that differs from the visible page host, so a same-origin path cannot
-    impersonate a vendor. Callers cannot inject arbitrary observations: there
-    is no trusted already-captured request producer yet, so this stays an
-    advisory projection of captured markup.
+    impersonate a vendor. Callers cannot inject arbitrary observations here:
+    this remains an advisory projection of captured markup, while typed
+    verified-fetch endpoint observations are produced only from completed
+    authorized responses and consumed through ``project_verified_fetch_advisory``.
     """
     providers: set[str] = set()
 
