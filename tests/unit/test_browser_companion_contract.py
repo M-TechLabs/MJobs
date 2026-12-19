@@ -32,6 +32,7 @@ def test_built_extension_zip_contains_only_runtime_assets():
     with ZipFile(archive) as package:
         assert sorted(package.namelist()) == [
             "core.js",
+            "draft-review.js",
             "manifest.json",
             "service-worker.js",
             "sidepanel.css",

@@ -8,6 +8,7 @@ from unittest.mock import patch
 import httpx
 
 from services.discovery.sources import greenhouse as greenhouse_module
+from services.discovery.sources import http_client
 from services.discovery.sources.greenhouse import Greenhouse
 from workers.operations import OperationCancelled
 
@@ -69,10 +70,12 @@ class GreenhouseCancellationCleanupTests(unittest.TestCase):
         threading_proxy = SimpleNamespace(
             Event=threading.Event,
             Lock=threading.Lock,
+            BoundedSemaphore=threading.BoundedSemaphore,
+            local=threading.local,
             Thread=capture_thread,
         )
 
-        with patch.object(greenhouse_module, "threading", threading_proxy), patch.object(
+        with patch.object(http_client, "threading", threading_proxy), patch.object(
                 greenhouse_module, "CANCELLATION_POLL_INTERVAL", 0.01):
             started = time.monotonic()
             try:

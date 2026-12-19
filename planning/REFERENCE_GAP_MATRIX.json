@@ -251,8 +251,11 @@
       ]
     },
     "MJ-REF-030": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-18-ref030-hosted-a8531c17.json",
+        "docs/evidence/2026-12-12-ref030-local-e9f5fe12.json"
+      ]
     },
     "MJ-REF-031": {
       "result": "PASS",
