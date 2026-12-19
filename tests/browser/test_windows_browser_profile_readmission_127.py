@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from services.applications import browser_profiles
 from services.applications.browser_profiles import (
     BrowserProfileUnsafe,
+    begin_owned_browser_session,
     browser_profile_path,
 )
 from services.documents import private_storage
@@ -391,18 +392,26 @@ class WindowsBrowserProfileReadmissionTests(unittest.TestCase):
                             route.abort()
 
                     args = _chromium_launch_args(origin_port=port, proxy_port=proxy_port)
-                    with _chromium_persistent_context(label, profile, args) as context:
-                        context.route("**/*", allow_owned_loopback)
-                        page = context.new_page()
-                        page.goto(
-                            f"http://127.0.0.1:{port}/",
-                            wait_until="domcontentloaded",
-                        )
-                        cookies = context.cookies()
-                        self.assertTrue(
-                            any(c.get("name") == "synthetic_session" for c in cookies),
-                            "SYNTHETIC_COOKIE_NOT_RECORDED",
-                        )
+                    # Launch under the owned-session contract: the session attributes
+                    # and removes only the capability ACEs this launch added.
+                    owned_session = begin_owned_browser_session(profile)
+                    try:
+                        with _chromium_persistent_context(label, profile, args) as context:
+                            context.route("**/*", allow_owned_loopback)
+                            page = context.new_page()
+                            page.goto(
+                                f"http://127.0.0.1:{port}/",
+                                wait_until="domcontentloaded",
+                            )
+                            cookies = context.cookies()
+                            self.assertTrue(
+                                any(c.get("name") == "synthetic_session" for c in cookies),
+                                "SYNTHETIC_COOKIE_NOT_RECORDED",
+                            )
+                    except BaseException:
+                        owned_session.abandon()
+                        raise
+                    self.assertTrue(owned_session.end(), "OWNED_SESSION_END_FAILED")
 
                     self.assertEqual(
                         proxy.rejections.count, 0,
