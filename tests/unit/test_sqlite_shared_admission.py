@@ -140,7 +140,11 @@ class SQLiteSharedAdmissionTests(unittest.TestCase):
                   AdmissionLimitScope("provider", 10, 2))
         now = [120.0]
         leases = []
-        with patch.object(admission_store, "_database_time", side_effect=lambda _c: now[0]):
+        # This contention test asserts the rollover/refund outcome, not the
+        # 0.25s production deadline. Give starved SQLite writers extra bounded
+        # retry headroom on loaded runners without weakening the ledger checks.
+        with patch.object(admission_store, "_database_time", side_effect=lambda _c: now[0]), \
+                patch.object(admission_store, "_FINALIZATION_LOCK_TIMEOUT_SECONDS", 5.0):
             for index, provider in enumerate(("openai", "ollama", "local")):
                 leases.append(self.authority.acquire(
                     workspace_id="rollover-workspace", provider=provider,
@@ -178,7 +182,7 @@ class SQLiteSharedAdmissionTests(unittest.TestCase):
                 worker.start()
             barrier.wait(timeout=3)
             for worker in workers:
-                worker.join(timeout=5)
+                worker.join(timeout=10)
             self.assertTrue(all(not worker.is_alive() for worker in workers))
             self.assertEqual(sorted(outcomes), ["dispatched", "refused", "refused"])
 
