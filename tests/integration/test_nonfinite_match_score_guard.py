@@ -348,6 +348,9 @@ class NonFiniteMatchScoreMigrationTests(unittest.TestCase):
         scripts = ScriptDirectory.from_config(self.config)
         heads = scripts.get_heads()
         self.assertEqual(len(heads), 1, f"expected one Alembic head, found {heads}")
+        # Later migrations may extend the chain; this revision must stay on it.
+        lineage = {revision.revision for revision in scripts.walk_revisions(base="base", head=heads[0])}
+        self.assertIn(TARGET_REVISION, lineage)
         module = scripts.get_revision(TARGET_REVISION).module
         self.assertEqual(module.down_revision, PARENT_REVISION)
         # Later migrations may extend the chain; fs01 must remain an ancestor of
