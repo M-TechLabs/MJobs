@@ -535,7 +535,10 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
                 return 5
 
         check = _Check()
-        context = _FixtureContext(self.fixture_pages)
+        single_page_fixture = {
+            f"{ORIGIN}/": {**self.fixture_pages[f"{ORIGIN}/"], "next": None},
+        }
+        context = _FixtureContext(single_page_fixture)
         context.after_json_ld_read = lambda: setattr(check, "expired", True)
         source = BrowserCollection("fixture", check=check, trusted_origin=ORIGIN)
 
