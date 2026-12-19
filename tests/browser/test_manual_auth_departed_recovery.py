@@ -100,15 +100,41 @@ class ManualAuthDepartedRecoveryTests(unittest.TestCase):
     def test_api_departure_closed_tree_recovery_reload_then_explicit_retry(self):
         before = self.store.application(self.application_id)
         attempts = self.store.count('application_attempts')
+        readiness_labels = (
+            'before_child_start', 'child_started', 'waiting_for_host_ready',
+            'host_ready_wait_failed', 'host_ready_observed', 'after_readiness',
+            'cleanup_started', 'cleanup_complete',
+        )
+        readiness_trace = self.root / 'readiness-state.json'
+        readiness_states = []
+
+        def record_readiness(state):
+            if state in readiness_labels and state not in readiness_states:
+                readiness_states.append(state)
+            readiness_trace.write_text(json.dumps({'states': readiness_states}) + '\n',
+                                       encoding='utf-8')
+
+        record_readiness('before_child_start')
         creator = subprocess.Popen([sys.executable, 'tests/fixtures/manual_auth_isolated_owner.py'],
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             text=True, encoding='utf-8', close_fds=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        record_readiness('child_started')
         creator.stdin.write(json.dumps({'directory': str(self.root), 'origin': self.origin,
             'url': str(self.store.engine.url), 'path': self.url}) + '\n')
         creator.stdin.close()
+        record_readiness('waiting_for_host_ready')
         operation = None
         try:
-            eventually(lambda: (self.root / 'host-ready').exists(), 25)
+            try:
+                eventually(lambda: (self.root / 'host-ready').exists(), 25)
+            except AssertionError:
+                record_readiness('host_ready_wait_failed')
+                stages = '>'.join(readiness_states[:len(readiness_labels)])
+                raise AssertionError(
+                    'Bounded contained-child observation timed out; '
+                    f'readiness_stages={stages}') from None
+            record_readiness('host_ready_observed')
+            record_readiness('after_readiness')
             with self.store.engine.connect() as c:
                 row = c.execute(select(m.operations).where(m.operations.c.kind == 'MANUAL_AUTH')).mappings().one()
             operation = row['id']
@@ -172,6 +198,8 @@ class ManualAuthDepartedRecoveryTests(unittest.TestCase):
             import httpx
             self.assertEqual(httpx.get(self.origin + '/_test/request-counts').json(), {'review': 0, 'submit': 0})
         finally:
+            record_readiness('cleanup_started')
             (self.root / 'close-browser').touch()
             (self.root / 'exit-api').touch()
             creator.wait(timeout=15)
+            record_readiness('cleanup_complete')

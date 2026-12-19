@@ -334,7 +334,9 @@ def delete_professional_contact(store, profile_id: str, contact_id: str) -> None
             raise LookupError("Professional contact is not available in this profile")
 
 
-def _target_associated(connection, profile_id: str, entity_type: str, entity_id: str) -> bool:
+def contact_link_target_is_profile_associated(
+    connection, profile_id: str, entity_type: str, entity_id: str,
+) -> bool:
     if entity_type == "application":
         return connection.execute(select(m.applications.c.id).where(
             m.applications.c.id == entity_id, m.applications.c.profile_id == profile_id,
@@ -380,7 +382,8 @@ def add_professional_contact_link(store, profile_id: str, contact_id: str,
         _ensure_profile(connection, profile_id)
         if _contact_row(connection, profile_id, contact_id) is None:
             raise LookupError("Professional contact is not available in this profile")
-        if not _target_associated(connection, profile_id, link["entity_type"], link["entity_id"]):
+        if not contact_link_target_is_profile_associated(
+                connection, profile_id, link["entity_type"], link["entity_id"]):
             raise LookupError("Linked company, job, or application is not available in this profile")
         existing_request = connection.execute(select(m.professional_contact_links).where(
             m.professional_contact_links.c.profile_id == profile_id,

@@ -22,6 +22,7 @@ from services.discovery.requirement_parsers import parse_job_requirements
 from services.discovery.negative_filters import parse_negative_conditions
 from services.company_discovery.sources import register_ats_tenant, upsert_company_job_source
 from services.company_discovery.capabilities import fixture_source_capabilities
+from services.company_discovery.search_intent import provider_for_profile
 from services.company_discovery.flywheel import directly_monitored, discover_company_source
 from services.company_discovery.resolution import resolve_company
 from services.company_discovery.domains import record_company_domain
@@ -232,6 +233,7 @@ def discover(store, mock_origin, profile_id, check=None, profile_version=None, *
                         client,
                         check=check,
                         profile_id=profile_id,
+                        search_provider=provider_for_profile(store, profile_id),
                         profile_version=profile["version"] if profile else None,
                     )
                     endpoint = discovery_result["endpoint"]

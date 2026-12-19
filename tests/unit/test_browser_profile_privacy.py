@@ -87,9 +87,42 @@ class BrowserProfilePrivacyTests(unittest.TestCase):
                     self.assertEqual(profile, expected)
                     require_private_directory(profile_root)
                     require_private_directory(profile)
+                    require_private_directory(profile / "Default")
+                    require_private_directory(profile / "Default" / "Network")
                     self.assertEqual(browser_profile_path(root), expected)
                 finally:
                     temporary.cleanup()
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACL admission required")
+    def test_windows_initializer_refuses_existing_broad_chromium_child_without_repair(self):
+        from services.documents.private_storage import (
+            PrivateStorageError, create_private_directory, require_private_directory,
+        )
+        from tests.integration.private_storage_fixture import (
+            PrivateTemporaryDirectory, _create_windows_directory,
+        )
+
+        temporary = PrivateTemporaryDirectory(
+            prefix="mjobs-browser-profile-broad-child-parent-")
+        try:
+            root = Path(temporary.name)
+            profile = root / "browser-profile"
+            create_private_directory(profile)
+            broad_default = profile / "Default"
+            _create_windows_directory(str(broad_default), broad_users_read=True)
+            marker = broad_default / "synthetic-marker"
+            marker.write_bytes(b"fixture-only")
+
+            with self.assertRaisesRegex(ValueError, "^BROWSER_PROFILE_UNSAFE$"):
+                browser_profile_path(root, initialize=True)
+
+            with self.assertRaisesRegex(PrivateStorageError,
+                                        "^DOCUMENT_STORAGE_NOT_PRIVATE$"):
+                require_private_directory(broad_default)
+            self.assertEqual(marker.read_bytes(), b"fixture-only")
+            self.assertFalse((broad_default / "Network").exists())
+        finally:
+            temporary.cleanup()
 
     @unittest.skipUnless(os.name == "nt", "Windows ACL admission required")
     def test_windows_existing_broad_profile_is_refused_without_mutation_or_selection(self):

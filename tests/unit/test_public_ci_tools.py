@@ -287,6 +287,40 @@ class PublicCITests(unittest.TestCase):
         self.assertTrue(any('ready_for_review' in error and 'cancel' in error
                             for error in errors), errors)
 
+    def test_shared_serialized_pr_concurrency_is_accepted(self):
+        folder = self.root / '.github/workflows'
+        folder.mkdir(parents=True)
+        (folder / 'shared-review.yml').write_text(
+            'on:\n  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n'
+            'permissions: {contents: read}\n'
+            'concurrency: {group: shared-review-global, cancel-in-progress: false}\n'
+            'jobs:\n  review:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n'
+            '    steps:\n      - run: echo review\n', encoding='utf-8')
+
+        self.assertEqual(check_workflows(self.root), [])
+
+    def test_comment_only_review_permission_exception_stays_narrow(self):
+        folder = self.root / '.github/workflows'
+        folder.mkdir(parents=True)
+        guard = ('github.event.pull_request.head.repo.full_name == github.repository && '
+                 'github.event.pull_request.head.repo.fork == false && '
+                 "github.event.pull_request.user.type != 'Bot'")
+        template = (
+            'on: pull_request\npermissions: {{contents: read}}\n'
+            'jobs:\n  review:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n'
+            '    if: >-\n      {guard}\n'
+            '    permissions: {{contents: read, pull-requests: write}}\n'
+            '    steps:\n      - run: echo review\n')
+        (folder / 'deepseek-pr-review.yml').write_text(template.format(guard=guard), encoding='utf-8')
+        self.assertEqual(check_workflows(self.root), [])
+        (folder / 'deepseek-pr-review.yml').write_text(
+            template.format(guard=guard).replace('  review:\n', '  other:\n'), encoding='utf-8')
+
+        errors = check_workflows(self.root)
+
+        self.assertTrue(any('PR job must not have write permissions' in error for error in errors),
+                        errors)
+
     def write_required_ci_contract(self):
         workflows = self.root / '.github/workflows'
         workflows.mkdir(parents=True, exist_ok=True)
