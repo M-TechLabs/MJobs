@@ -4,9 +4,11 @@ Runs in the user session only when the user starts it. Each cycle probes the loo
 ``/health`` (liveness) and ``/ready`` (readiness, including worker and scheduler heartbeats), not
 merely process existence. When a check fails it may restart ONLY allow-listed MJobs application
 services of the one named Compose project (``docker compose -p <project> restart <service>``),
-with exponential backoff and a hard retry cap. Stateful services (postgres, redis, migrate),
-configuration/schema faults and anything outside the project are never restarted: the watchdog
-reports them and leaves the state for the user. No process is ever killed by PID or name, no
+with exponential backoff and a hard retry cap. Stateful services (postgres, redis, migrate) and
+anything outside the project are never restarted. A PostgreSQL or Redis outage (including the HTTP 500
+from ``/health``'s database check, and the all-workers-missing readings Redis loss causes) is reported
+as ``dependency_outage`` and triggers no restart; configuration/schema faults are reported alongside any
+genuinely missing worker. Probes bypass system proxies and never follow redirects. No process is ever killed by PID or name, no
 elevation is requested, nothing is submitted, and Compose restart policies are left untouched.
 
 A single supervisor per state directory is enforced with an OS file lock (released by the OS if
@@ -49,6 +51,8 @@ QUEUE_SERVICE = {
 }
 # Readiness faults a service restart cannot fix or must not touch: reported only.
 REPORT_ONLY_CHECKS = ("configuration", "database", "schema", "queue", "mock")
+# Outages that make worker/scheduler readings meaningless (heartbeats are read through Redis/PostgreSQL).
+OUTAGE_CHECKS = ("database", "queue")
 
 BASE_BACKOFF_SECONDS = 30.0
 MAX_BACKOFF_SECONDS = 600.0
@@ -96,10 +100,19 @@ def validate_loopback_base(base_url: str) -> str:
     return base_url.rstrip("/")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # 3xx surfaces as an HTTPError and is a non-success probe; never followed
+
+
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+
 def http_prober(url: str) -> Probe:
+    """Loopback-only probe: system proxies are disabled and redirects are never followed."""
     request = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=PROBE_TIMEOUT_SECONDS) as response:  # noqa: S310 loopback only
+        with _OPENER.open(request, timeout=PROBE_TIMEOUT_SECONDS) as response:  # noqa: S310 loopback only
             status, raw = response.status, response.read(65536)
     except urllib.error.HTTPError as error:
         status, raw = error.code, error.read(65536)
@@ -126,19 +139,30 @@ def compose_runner(project: str, service: str) -> bool:
 
 
 def evaluate(base_url: str, prober: Prober) -> Verdict:
+    """Classify the stack. Dependency outages are reported, never "fixed" by restarting app services.
+
+    ``/health`` runs a database SELECT, so a PostgreSQL outage surfaces there as HTTP 500; any answer from
+    ``/health`` that is not 200 is therefore re-classified through ``/ready`` before anything is restarted.
+    When Redis (queue) is down, ``/ready`` reports every worker and the scheduler as missing because their
+    heartbeats live in Redis; those readings are untrustworthy, so nothing is restarted for them.
+    """
     health = prober(base_url + "/health")
-    if health.status != 200:
-        return Verdict(False, "health_unreachable" if health.status is None else "health_failed", ("api",))
+    if health.status is None:
+        return Verdict(False, "health_unreachable", ("api",))
     ready = prober(base_url + "/ready")
-    if ready.status == 200 and (ready.body or {}).get("status") == "ready":
+    if health.status == 200 and ready.status == 200 and (ready.body or {}).get("status") == "ready":
         return Verdict(True, "ok")
     if ready.status is None:
         return Verdict(False, "ready_unreachable", ("api",))
     checks = (ready.body or {}).get("checks")
     if ready.status != 503 or not isinstance(checks, dict):
-        return Verdict(False, "ready_unexpected", ("api",))
+        reason = "health_failed" if health.status != 200 else "ready_unexpected"
+        return Verdict(False, reason, ("api",))
+    report = tuple(name for name in REPORT_ONLY_CHECKS if name in checks and checks[name] is not True)
+    if any(name in report for name in OUTAGE_CHECKS):
+        # PostgreSQL or Redis is down: worker/scheduler readings are consequences, not independent faults.
+        return Verdict(False, "dependency_outage", (), report)
     targets: list[str] = []
-    report: list[str] = []
     workers = checks.get("workers")
     if isinstance(workers, dict):
         for queue, ok in sorted(workers.items()):
@@ -147,13 +171,10 @@ def evaluate(base_url: str, prober: Prober) -> Verdict:
                 targets.append(service)
     if checks.get("scheduler") is False:
         targets.append("scheduler")
-    for name in REPORT_ONLY_CHECKS:
-        if name in checks and checks[name] is not True:
-            report.append(name)
     targets = [t for t in dict.fromkeys(targets) if t in OWNED_SERVICES]
     if targets:
-        return Verdict(False, "worker_or_scheduler_not_ready", tuple(targets), tuple(report))
-    return Verdict(False, "dependency_not_ready" if report else "ready_degraded", (), tuple(report))
+        return Verdict(False, "worker_or_scheduler_not_ready", tuple(targets), report)
+    return Verdict(False, "dependency_not_ready" if report else "ready_degraded", (), report)
 
 
 def backoff_seconds(consecutive_restarts: int) -> float:
@@ -237,6 +258,18 @@ def write_state(directory: Path, state: dict) -> None:
     os.replace(temporary, directory / STATE_FILE)
 
 
+def _num(value, kind):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or value < 0:
+        return kind(0)
+    return kind(value)
+
+
+def _names(value) -> list:
+    if not isinstance(value, list):
+        return []
+    return [v for v in value if isinstance(v, str) and v in OWNED_SERVICES]
+
+
 @dataclass
 class Watchdog:
     project: str
@@ -254,13 +287,15 @@ class Watchdog:
         self.base_url = validate_loopback_base(self.base_url)
         previous = read_state(self.state_dir)
         # Restart counters survive a supervisor crash/restart so the cap cannot be reset by relaunching.
+        # Hand-edited or corrupt state must never crash startup: bad field types fall back to safe defaults.
         self._memory = {
-            "consecutive_restarts": int(previous.get("consecutive_restarts") or 0),
-            "next_restart_not_before": float(previous.get("next_restart_not_before") or 0.0),
-            "last_restart_reason": previous.get("last_restart_reason"),
-            "last_restart_services": previous.get("last_restart_services") or [],
-            "last_restart_at": previous.get("last_restart_at"),
-            "total_restarts": int(previous.get("total_restarts") or 0),
+            "consecutive_restarts": _num(previous.get("consecutive_restarts"), int),
+            "next_restart_not_before": _num(previous.get("next_restart_not_before"), float),
+            "last_restart_reason": previous.get("last_restart_reason") if isinstance(previous.get("last_restart_reason"), str) else None,
+            "last_restart_services": _names(previous.get("last_restart_services")),
+            "last_restart_failed_services": _names(previous.get("last_restart_failed_services")),
+            "last_restart_at": _num(previous.get("last_restart_at"), float) or None,
+            "total_restarts": _num(previous.get("total_restarts"), int),
         }
 
     def check_once(self) -> dict:
@@ -279,14 +314,17 @@ class Watchdog:
         elif now < memory["next_restart_not_before"]:
             status, action = "backing_off", "waiting"
         else:
-            succeeded = [s for s in verdict.targets if self.runner(self.project, s)]
+            succeeded, failed = [], []
+            for service in verdict.targets:
+                (succeeded if self.runner(self.project, service) else failed).append(service)
             memory["consecutive_restarts"] += 1
             memory["total_restarts"] += 1
             memory["next_restart_not_before"] = now + backoff_seconds(memory["consecutive_restarts"])
             memory["last_restart_reason"] = verdict.reason
-            memory["last_restart_services"] = list(verdict.targets)
+            memory["last_restart_services"] = succeeded
+            memory["last_restart_failed_services"] = failed
             memory["last_restart_at"] = now
-            status = "restarted" if succeeded else "restart_failed"
+            status = "restart_failed" if not succeeded else "partially_restarted" if failed else "restarted"
             action = "restart"
         snapshot = {
             "status": status,

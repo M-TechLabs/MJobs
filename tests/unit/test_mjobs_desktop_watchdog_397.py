@@ -194,3 +194,126 @@ def test_unexpected_ready_response_does_not_restart_workers(tmp_path):
 def test_cli_status_with_no_state_and_no_action(tmp_path, capsys):
     assert dw.main(["status", "--state-dir", str(tmp_path)]) == 0
     assert "not_running_or_no_state" in capsys.readouterr().out
+
+
+# --- review fixes: real /health and /ready contracts -------------------------------------------------
+def redis_down():
+    # runtime_routes leaves every worker and the scheduler False when Redis is unreachable.
+    return degraded(queue=False, worker=False, scheduler=False, workers={q: False for q in ALL_WORKERS})
+
+
+def test_redis_outage_restarts_nothing_and_is_reported(tmp_path):
+    fake = Fake(ready=redis_down())
+    state = fake.dog(tmp_path).check_once()
+    assert fake.restarts == []
+    assert state["status"] == "attention_needed" and state["reason"] == "dependency_outage"
+    assert "queue" in state["report_only_checks"]
+
+
+def test_postgres_outage_health_500_consults_ready_and_does_not_restart_api(tmp_path):
+    fake = Fake(health=dw.Probe(500, None), ready=degraded(database=False, schema=False))
+    state = fake.dog(tmp_path).check_once()
+    assert fake.restarts == [] and state["reason"] == "dependency_outage"
+    assert fake.urls == [BASE + "/health", BASE + "/ready"]
+
+
+def test_health_500_with_unreachable_ready_restarts_api(tmp_path):
+    fake = Fake(health=dw.Probe(500), ready=dw.Probe(None))
+    fake.dog(tmp_path).check_once()
+    assert fake.restarts == [("mjobs", "api")]
+
+
+def test_health_500_with_ready_200_is_treated_as_api_fault(tmp_path):
+    fake = Fake(health=dw.Probe(500), ready=READY)
+    assert fake.dog(tmp_path).check_once()["reason"] == "health_failed"
+    assert fake.restarts == [("mjobs", "api")]
+
+
+def test_mixed_schema_fault_and_one_dead_worker_restarts_only_that_worker(tmp_path):
+    workers = dict(ALL_WORKERS, **{"mjobs-document": False})
+    fake = Fake(ready=degraded(schema=False, worker=False, workers=workers))
+    state = fake.dog(tmp_path).check_once()
+    assert fake.restarts == [("mjobs", "document-worker")]
+    assert state["report_only_checks"] == ["schema"]
+
+
+def test_partial_restart_failure_is_not_reported_as_restarted(tmp_path):
+    workers = dict(ALL_WORKERS, **{"mjobs-ai": False, "mjobs-document": False})
+    fake = Fake(ready=degraded(worker=False, workers=workers))
+    fake.runner = lambda project, service: service == "ai-worker"
+    state = fake.dog(tmp_path).check_once()
+    assert state["status"] == "partially_restarted"
+    assert state["last_restart_services"] == ["ai-worker"]
+    assert state["last_restart_failed_services"] == ["document-worker"]
+    none = Fake(ready=degraded(scheduler=False))
+    none.runner = lambda project, service: False
+    result = none.dog(tmp_path / "n").check_once()
+    assert result["status"] == "restart_failed" and result["last_restart_services"] == []
+
+
+@pytest.mark.parametrize("junk", [
+    {"version": 1, "consecutive_restarts": "x", "next_restart_not_before": [], "total_restarts": None,
+     "last_restart_services": "api", "last_restart_at": {}, "last_restart_reason": 5},
+    {"version": 1, "consecutive_restarts": -3, "next_restart_not_before": float("nan"),
+     "last_restart_services": ["postgres", 7]},
+])
+def test_malformed_state_fields_do_not_crash_startup(tmp_path, junk):
+    (tmp_path / dw.STATE_FILE).write_text(json.dumps(junk), encoding="utf-8")
+    fake = Fake(health=dw.Probe(None))
+    state = fake.dog(tmp_path).check_once()
+    assert state["status"] == "restarted" and state["total_restarts"] == 1
+    assert state["last_restart_services"] == ["api"]
+
+
+def test_corrupt_state_file_is_ignored(tmp_path):
+    (tmp_path / dw.STATE_FILE).write_text("{not json", encoding="utf-8")
+    assert fake_ok(tmp_path)["status"] == "healthy"
+
+
+def fake_ok(tmp_path):
+    return Fake().dog(tmp_path).check_once()
+
+
+def test_http_prober_never_follows_redirects_or_uses_proxies(monkeypatch):
+    import http.server
+    import threading
+
+    hits = []
+
+    class Target(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"status":"ok"}')
+
+        def log_message(self, *a):
+            pass
+
+    target = http.server.HTTPServer(("127.0.0.1", 0), Target)
+
+    class Redirector(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_port}/health")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    redirector = http.server.HTTPServer(("127.0.0.1", 0), Redirector)
+    for server in (target, redirector):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    # A hostile system proxy must be ignored: pointing it at a dead port must not break the probe.
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+    try:
+        probe = dw.http_prober(f"http://127.0.0.1:{redirector.server_port}/health")
+        direct = dw.http_prober(f"http://127.0.0.1:{target.server_port}/health")
+    finally:
+        for server in (target, redirector):
+            server.shutdown()
+            server.server_close()
+    assert probe.status == 302 and probe.body is None
+    assert direct.status == 200 and direct.body == {"status": "ok"}
+    assert hits == ["/health"], "only the direct request may reach the target; the 302 must not be followed"
