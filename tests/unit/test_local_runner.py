@@ -2,16 +2,19 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import dataclasses
 import hashlib
 import importlib.util
 import io
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -34,6 +37,8 @@ drift_mod = load_module('mjobs_dependency_drift', 'infra/local-runner/scripts/ch
 staleness_mod = load_module('mjobs_image_staleness', 'infra/local-runner/scripts/check_image_staleness.py')
 normalize_mod = load_module('mjobs_normalize_jit', 'infra/local-runner/image/normalize_jit.py')
 allowlist_mod = load_module('mjobs_proxy_allowlist', 'infra/local-runner/proxy/allowlist.py')
+build_mod = load_module('mjobs_build_runner_image', 'infra/local-runner/scripts/build_runner_image.py')
+egress_mod = load_module('mjobs_egress_negative', 'infra/local-runner/scripts/test_egress_negative.py')
 
 
 class FakeProcess:
@@ -771,6 +776,218 @@ class DriftAndHygieneTests(unittest.TestCase):
             'check_dependency_drift.py' in str(step.get('run', ''))
             for step in repo_steps
         ))
+
+
+class MaintenanceAndEgressTests(unittest.TestCase):
+    def test_build_metadata_records_built_at_and_digest_without_starting_container(self):
+        image_id = 'sha256:' + 'a' * 64
+        repo_digest = 'sha256:' + 'b' * 64
+        inspect_line = (
+            f'{image_id}|2026-12-19T05:00:00.123Z|12345|'
+            f'["mjobs-ci-runner@{repo_digest}"]\n'
+        )
+        calls = []
+
+        def fake_runner(args, **kwargs):
+            calls.append(list(args))
+            return subprocess.CompletedProcess(args, 0, stdout=inspect_line, stderr='')
+
+        metadata = build_mod.build_metadata(
+            'mjobs-ci-runner:local',
+            runner=fake_runner,
+            built_at='2026-12-19T05:01:02Z',
+        )
+        self.assertEqual(metadata['built_at'], '2026-12-19T05:01:02Z')
+        self.assertEqual(metadata['digest'], repo_digest)
+        self.assertEqual(metadata['image_id'], image_id)
+        self.assertEqual(metadata['image'], 'mjobs-ci-runner:local')
+        self.assertIn('image', calls[0])
+        self.assertNotIn('run', calls[0])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'nested' / 'image-build.json'
+            build_mod.write_metadata(path, metadata)
+            written = json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual(written['digest'], repo_digest)
+            self.assertEqual(written['built_at'], '2026-12-19T05:01:02Z')
+        self.assertTrue(
+            str(build_mod.DEFAULT_METADATA_PATH).replace('\\', '/').endswith(
+                'MJobs-Local/runner/image-build.json'
+            )
+        )
+
+    def test_build_metadata_falls_back_to_image_id_and_rejects_bad_image(self):
+        image_id = 'sha256:' + 'c' * 64
+        inspect_line = f'{image_id}|2026-12-19T05:00:00Z|99|[]\n'
+
+        def fake_runner(args, **kwargs):
+            return subprocess.CompletedProcess(args, 0, stdout=inspect_line, stderr='')
+
+        metadata = build_mod.build_metadata(
+            'mjobs-ci-runner:local', runner=fake_runner, built_at='2026-12-19T05:00:00Z'
+        )
+        self.assertEqual(metadata['digest'], image_id)
+
+        def failing_runner(args, **kwargs):
+            return subprocess.CompletedProcess(args, 1, stdout='', stderr='not found')
+
+        with self.assertRaises(RuntimeError):
+            build_mod.build_metadata('missing:tag', runner=failing_runner)
+        template = json.loads(
+            (ROOT / 'infra/local-runner/image-build.example.json').read_text(encoding='utf-8')
+        )
+        for field in ('built_at', 'digest', 'image', 'image_id', 'schema_version'):
+            self.assertIn(field, template)
+
+    def test_staleness_reads_metadata_and_reports_not_built_yet(self):
+        with tempfile.TemporaryDirectory() as directory:
+            metadata_path = Path(directory) / 'image-build.json'
+            metadata_path.write_text(
+                json.dumps({
+                    'built_at': '2026-12-01T00:00:00Z',
+                    'digest': 'sha256:' + 'd' * 64,
+                }),
+                encoding='utf-8',
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = staleness_mod.main([
+                    '--metadata', str(metadata_path),
+                    '--now', '2026-12-10T00:00:00Z',
+                ])
+            self.assertEqual(code, 0)
+            self.assertIn('runner image age: 9.0 days', out.getvalue())
+            self.assertIn('sha256:' + 'd' * 64, out.getvalue())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = staleness_mod.main([
+                    '--metadata', str(metadata_path),
+                    '--now', '2026-12-27T00:00:00Z',
+                ])
+            self.assertEqual(code, 1)
+            self.assertIn('25-day staleness alarm', out.getvalue())
+            missing = Path(directory) / 'absent.json'
+            with mock.patch.object(
+                staleness_mod.subprocess,
+                'run',
+                return_value=subprocess.CompletedProcess([], 1, stdout='', stderr=''),
+            ):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = staleness_mod.main(['--metadata', str(missing)])
+            self.assertEqual(code, 2)
+            self.assertIn('runner image age: not built yet', out.getvalue())
+
+    def test_negative_egress_probe_command_and_evaluation(self):
+        args = egress_mod.build_probe_args(
+            'mjobs-ci-runner:local',
+            lan_targets=[('192.168.1.50', 445)],
+            nonce='abc123',
+        )
+        joined = ' '.join(args)
+        self.assertEqual(args[0], 'run')
+        for required in (
+            '--rm', '--pull=never', '--init', '--read-only', '--cap-drop=ALL',
+            'no-new-privileges:true', '--network mjobs-runners-internal',
+            '--entrypoint /usr/bin/python3.12', 'mjobs-ci-runner:local',
+            '192.168.1.50', 'host.docker.internal', 'gateway.docker.internal',
+            '169.254.169.254', 'example.com', 'api.github.com', 'pypi.org',
+            'registry.npmjs.org', 'HTTPS_PROXY=http://mjobs-egress-proxy:3128',
+        ):
+            self.assertIn(required, joined)
+        self.assertNotIn('--privileged', joined)
+        self.assertNotIn('--network host', joined)
+        self.assertNotIn('docker.sock', joined)
+        self.assertNotIn(' -d ', ' ' + joined + ' ')
+        self.assertNotIn('JIT', joined)
+
+        raw = {
+            'direct': [
+                {'label': 'host.docker.internal:2375', 'reached': False, 'error': 'ConnectionRefusedError'},
+                {'label': 'lan:192.168.1.50:445', 'reached': False, 'error': 'NetworkUnreachable'},
+            ],
+            'proxy': [
+                {'group': 'negative_proxy', 'label': 'proxy-host-2375', 'status': 403},
+                {'group': 'negative_proxy', 'label': 'proxy-example', 'status': 403},
+                {'group': 'positive_proxy', 'label': 'proxy-github-api', 'status': 200},
+            ],
+        }
+        evaluation = egress_mod.evaluate_probe_results(raw)
+        self.assertTrue(evaluation['passed'])
+        self.assertTrue(all(evaluation['checks'].values()))
+        raw['direct'][0]['reached'] = True
+        self.assertFalse(egress_mod.evaluate_probe_results(raw)['passed'])
+        raw['direct'][0]['reached'] = False
+        raw['proxy'][0]['status'] = 200
+        self.assertFalse(egress_mod.evaluate_probe_results(raw)['passed'])
+        raw['proxy'][0]['status'] = 403
+        raw['proxy'][2]['status'] = 503
+        self.assertFalse(egress_mod.evaluate_probe_results(raw)['passed'])
+        self.assertEqual(
+            egress_mod.parse_target('192.168.1.50:445'),
+            ('192.168.1.50', 445),
+        )
+        self.assertEqual(egress_mod.parse_target('192.168.1.50'), ('192.168.1.50', 445))
+        self.assertEqual(
+            egress_mod.parse_probe_output('log line\n' + json.dumps(raw) + '\n')['proxy'],
+            raw['proxy'],
+        )
+        with self.assertRaises(ValueError):
+            egress_mod.parse_probe_output('no json')
+
+    def test_negative_egress_run_probe_mock_and_failure(self):
+        raw = {
+            'direct': [{'label': 'lan', 'reached': False}],
+            'proxy': [
+                {'group': 'negative_proxy', 'label': 'example', 'status': 403},
+                {'group': 'positive_proxy', 'label': 'api', 'status': 200},
+            ],
+        }
+        with mock.patch.object(
+            egress_mod.subprocess,
+            'run',
+            return_value=subprocess.CompletedProcess([], 0, stdout=json.dumps(raw) + '\n', stderr=''),
+        ):
+            code, evidence = egress_mod.run_probe(
+                'mjobs-ci-runner:local',
+                lan_targets=[('192.168.1.50', 445)],
+                nonce='abc123',
+            )
+        self.assertEqual(code, 0)
+        self.assertTrue(evidence['passed'])
+        self.assertEqual(evidence['probe_name'], 'mjobs-egress-probe-abc123')
+        with mock.patch.object(
+            egress_mod.subprocess,
+            'run',
+            return_value=subprocess.CompletedProcess([], 1, stdout='', stderr='denied'),
+        ):
+            code, evidence = egress_mod.run_probe(
+                'mjobs-ci-runner:local',
+                lan_targets=[('192.168.1.50', 445)],
+                nonce='abc123',
+            )
+        self.assertEqual(code, 2)
+        self.assertFalse(evidence['passed'])
+
+    def test_addition_docs_cover_rollout_metadata_and_egress_test(self):
+        readme = (ROOT / 'infra/local-runner/README.md').read_text(encoding='utf-8')
+        for phrase in (
+            'H:\\MJobs-Local\\runner\\image-build.json',
+            'runner image age: N days',
+            'runner image age: not built yet',
+            'test_egress_negative.py',
+            '~24h',
+            'R1-R9',
+            'all_external_contributors',
+            'agents (MWorker/agents)',
+            'Dylan approves changes',
+        ):
+            self.assertIn(phrase, readme)
+        raw = json.loads(
+            (ROOT / 'infra/local-runner/config/runner.json').read_text(encoding='utf-8')
+        )
+        self.assertEqual(raw['rollout']['stage1a_default'], 'stage1_single')
+        self.assertEqual(raw['rollout']['desktop_usability_measurement_hours'], 24)
+        self.assertEqual(raw['rollout']['stage1b_scale_after_approval'], 'stage1_dual')
 
 
 if __name__ == '__main__':

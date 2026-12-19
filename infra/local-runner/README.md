@@ -1,6 +1,6 @@
 # MJobs Stage 1 local CPU runners (MulattoTechBox) — runbook
 
-**Status: implementation files only. NO runners are registered, NO runner containers have been built or started, and NO Windows service / scheduled task / autostart / Docker or WSL settings were created or changed. Do not register a runner or start any container until Dylan gives an explicit yes.**
+**Status: implementation files plus build-only validation. NO runners are registered, NO runner containers have been started, and NO Windows service / scheduled task / autostart / Docker or WSL settings were created or changed. Do not register a runner or start a runner/proxy container until Dylan gives an explicit yes.**
 
 This directory implements Phase 3 Stage 1 (item 63): a hosted-canonical, local-optional advisory path for the CI-fast jobs only. Required `CI / required` and its `python`, `web`, `repository` jobs remain on hosted `ubuntu-24.04`. The separate non-required workflow [`.github/workflows/ci-local-advisory.yml`](../../.github/workflows/ci-local-advisory.yml) is pull_request/workflow_dispatch only and excludes fork/bot/non-owner actors. Do not add its checks to rulesets, `CI / required`, sibling gates, or any aggregator.
 
@@ -20,14 +20,17 @@ The policy allow-list in `tools/ci/check_repository.py` is a **lint/reviewer aid
 | `scripts/Start-LocalRunner.ps1`, `scripts/Set-LocalRunnerPat.ps1` | Windows Credential Manager PAT storage and stdin handoff (no PAT in argv/logs). |
 | `scripts/check_dependency_drift.py` | Fail-closed PR dependency hash check against baked `versions.lock` (baked at `/opt/mjobs/`). |
 | `scripts/check_image_staleness.py`, `scripts/Invoke-ImageScan.ps1` | 25-day staleness alarm and Trivy/Grype HIGH/CRITICAL scan gate. |
+| `scripts/build_runner_image.py`, `image-build.example.json` | Builds the pinned image and writes build metadata (`built_at`, `digest`) to `H:\MJobs-Local\runner\image-build.json`. |
+| `scripts/test_egress_negative.py` | Probe-container negative egress test for LAN/host denial and proxy allow-list controls. |
 
 ## Stage 1 decisions implemented
 
-- **Topology:** one ephemeral JIT runner by default at `--cpus=2` (profile `stage1_single`); optional scale to 2 × (`--cpus=3 --memory=4g --memory-swap=4g --pids-limit=2048 --shm-size=512m`, profile `stage1_dual` / `MJOBS_RUNNER_SLOTS=2`). No `.wslconfig` or Docker Desktop setting change is required or made.
+- **Topology / rollout:** one ephemeral JIT runner by default at `--cpus=2` (profile `stage1_single`); measure desktop usability for ~24h before scaling; after explicit approval, scale to 2 × (`--cpus=3 --memory=4g --memory-swap=4g --pids-limit=2048 --shm-size=512m`, profile `stage1_dual` / `MJOBS_RUNNER_SLOTS=2` / `compose.scale2.yaml`). No `.wslconfig` or Docker Desktop setting change is required or made.
 - **Runner auth (R2):** no reusable registration token. The supervisor calls `POST /repos/MulattoTech/MJobs/actions/runners/generate-jitconfig` at each launch using a dedicated fine-grained PAT (repo `MulattoTech/MJobs`, Administration read/write only, stored in Windows Credential Manager target `mjobs-local-runner-pat`; env/stdin are supported explicit alternatives). The single-use JIT config is passed to the attached `docker run -i` container on stdin, never argv/env files/logs. The entrypoint normalizes `.runner` to `disableUpdate=true`/`ephemeral=true` and launches `exec ./run.sh` via `ACTIONS_RUNNER_INPUT_JITCONFIG`. The supervisor removes the JIT runner by ID and reconciles offline `mjobs-local-*` entries by prefix only.
 - **Egress/LAN (R4):** `mjobs-runners-internal` is an `--internal` bridge with no external route; the allow-list Squid proxy is attached to it and to normal `mjobs-runners-egress` with no published ports. Runner/job env sets `HTTPS_PROXY`/`HTTP_PROXY` and `NO_PROXY=localhost,127.0.0.1,::1`. Squid denies link-local/RFC1918/loopback/host-gateway destinations after DNS resolution (`dst` ACLs, IPv4+IPv6) and allows CONNECT only to the listed GitHub/artifact/npm/PyPI domains on 443. Runtime verification is still required before go-live.
+- **Negative egress test (addition 3):** `scripts/test_egress_negative.py` runs a short-lived, read-only, non-registered probe container on the internal network and requires direct host/LAN connection failures plus proxy denial of host/LAN/private/example targets while allow-listed GitHub/PyPI/npm CONNECT controls succeed; exact how-to-run is below. Current status: **NOT_RUN** (no probe container started before Dylan's explicit yes).
 - **Hardening:** read-only rootfs, non-root UID/GID 1001, `--init` (Docker's tini PID1; entrypoint `exec`s `run.sh`), `--cap-drop=ALL`, `no-new-privileges:true`, default seccomp, no Docker socket, no privileged, no host bind mounts/H: mounts, per-launch labeled named volume at `/var/lib/mjobs-runner`, `HOME=/var/lib/mjobs-runner/home`, no repository secrets/environment/write permissions, no `actions/cache`, no published ports. Rootfs has baked dependencies; per-job writes live in the ephemeral volume and die with it.
-- **Supply chain:** digest-pinned `ubuntu:24.04@sha256:b70dd…` base, Node 24.24.0 `SHASUMS256.txt` verified with detached `SHASUMS256.txt.sig` via pinned Node release keyring (fingerprint `5be8a3f6c8a5c01d106c0ad820b1a390b168d356`) plus tarball SHA-256, actions-runner v2.339.1 SHA-256 verified, `pip install --require-hashes`, auto-update disabled by JIT normalization, apt manifest baked to `/opt/mjobs/apt-manifest.txt` and combined `/opt/mjobs/manifest.txt`. Image scan/rebuild owner is **MWorker/agents**.
+- **Supply chain:** digest-pinned `ubuntu:24.04@sha256:b70dd…` base, Node 24.24.0 `SHASUMS256.txt` verified with detached `SHASUMS256.txt.sig` via pinned Node release keyring (fingerprint `5be8a3f6c8a5c01d106c0ad820b1a390b168d356`) plus tarball SHA-256, actions-runner v2.339.1 SHA-256 verified, `pip install --require-hashes`, auto-update disabled by JIT normalization, apt manifest baked to `/opt/mjobs/apt-manifest.txt` and combined `/opt/mjobs/manifest.txt`. Image scan/rebuild owner is **agents (MWorker/agents)**; Dylan approves changes.
 - **Dependency drift (R8):** local Python and Repository advisory jobs run the baked `/opt/mjobs/check_dependency_drift.py --lock /opt/mjobs/versions.lock --root .` step before tests; any changed/new/missing `requirements*`, `.github/*requirements*`, `pyproject.toml`, or image lock hash fails closed.
 - **Disk watchdog (R5):** supervisor polls workspace usage and Docker VM free space every 15s; workspace hard limit is 8 GiB (config range 8–10 GiB), VM free-space floor is 10 GiB (inside Docker VM via `df`/`du` in container, not only H:), host H: floor is 100 GiB. Exceeding workspace limit kills and removes container/volume/runner; low VM/host space refuses new launches and logs `ALERT:` lines. A fixed-size backing store is listed as a future improvement.
 
@@ -41,7 +44,7 @@ The policy allow-list in `tools/ci/check_repository.py` is a **lint/reviewer aid
 
 ## R1 fork approval and operator rule
 
-- **Required repo setting:** fork-PR contributor approval is **`all_external_contributors`** (changed/verified by MWorker per Dylan's decision). Verify read-only before any go-live:
+- **Required repo setting:** fork-PR contributor approval is **`all_external_contributors`** (DONE AND READ BACK 2026-12-19: previous value `first_time_contributors`, no other settings changed). Verify read-only before any go-live:
   ```powershell
   gh api repos/MulattoTech/MJobs/actions/permissions/fork-pr-contributor-approval
   # expect approval_policy == "all_external_contributors"
@@ -49,13 +52,29 @@ The policy allow-list in `tools/ci/check_repository.py` is a **lint/reviewer aid
 - **Operator rule:** never approve a fork PR workflow run touching `.github/`, `tools/ci/`, `package*.json`, lockfiles, `requirements*`, or `pyproject.toml`. Review workflow/tooling/lockfile diffs before any approval. When an unreviewed fork PR is pending approval, optionally stop the supervisor first (there is no autostart to disable).
 - Same-repo branches remain PR-controlled code; the `if:` guard excludes forks, bots and non-owner actors as accident/automation hygiene, not as a security boundary.
 
+## R1-R9 status table (Stage 1 implementation evidence)
+
+| Item | Control implemented | Current evidence / status |
+|---|---|---|
+| R1 | Fork-PR approval `all_external_contributors` plus operator rule in runbook | **DONE/READBACK PASS (read-only)**: `approval_policy=all_external_contributors`; operator rule above. |
+| R2 | Single-use JIT configs only; dedicated fine-grained PAT via Windows Credential Manager (or explicit env/stdin); stdin-only JIT; API cleanup; no reusable token | **IMPLEMENTED / unit tests PASS**; no registration/JIT API call made; live JIT smoke **NOT_RUN** pending Dylan's yes. |
+| R3 | Deny-by-default exact `(workflow file, job id)` allow-list, exact parsed runs-on/guard, triggers/secrets/environment/permissions/cache/external-uses checks, bypass tests, CODEOWNERS, lint-aid disclaimer | **PASS (policy + unit tests)**; `check_repository` PASS; documented as lint/reviewer aid not runtime control. |
+| R4 | Internal runner network + allow-list Squid proxy deny private/link-local/host-gateway after DNS, no published ports; port/tcp-2375 audit commands; negative egress test script | **Proxy build + `squid -k parse` PASS**; static allow-list tests PASS; negative runtime test **NOT_RUN** (exact how-to-run below); host port/tcp-2375 audit **NOT_RUN** (read-only commands documented). |
+| R5 | 15s workspace watchdog: 8 GiB hard limit kill+remove, 10 GiB Docker-VM free floor (in-container `df`), 100 GiB host floor, `ALERT` logs, fixed-size backing store future note | **IMPLEMENTED / unit tests PASS**; live container watchdog **NOT_RUN**. |
+| R6 | Exact owner/bot/head-repo guard on every local job | **PASS (workflow policy + bypass tests)**. |
+| R7 | Non-required same-repo advisory workflow, name `Local CPU runner advisory`, trigger/hygiene restrictions, required CI untouched, unlisted pending check cannot block | **PASS (static + unit tests)**; not referenced by ruleset/CI-required/verified-review. |
+| R8 | Fail-closed dependency-drift step against baked `versions.lock`; hash-locked Python install/versions.lock; tests | **PASS** static/drift tests and Docker build `pip install --require-hashes` + `pip check`; live local job **NOT_RUN**. |
+| R9 | Non-root UID 1001, read-only rootfs, HOME on ephemeral volume, `--init`, PID1 entrypoint `exec run.sh`, idle/busy/startup TTLs, unique `mjobs-local-*` names, prefix-only offline reconcile | **IMPLEMENTED / unit tests + Dockerfile build PASS**; live container smoke **NOT_RUN**. |
+
+Residual risks are accepted for **Stage 1 only**, conditional on R1-R9 being complete and independently verified (DeepSeek GO now, Claude final pre-registration security check later, Dylan explicit yes) before any runner registers. Claude remains out of item 63 implementation/tests until that final pre-registration check.
+
 ## Pre-registration checklist (all must be true; none are claimed by this PR)
 
-- [ ] Dylan's explicit **yes** to register/build/start runners.
+- [ ] Dylan's explicit **yes** to register/start runners/containers.
 - [ ] Fork approval confirmed `all_external_contributors`; R1 operator rule acknowledged.
-- [ ] Independent DeepSeek GO + Claude security review of the concrete compose/workflow/checker changes before merge.
-- [ ] Image built from `infra/local-runner/image/Dockerfile` and scanned with Trivy or Grype; zero HIGH/CRITICAL (or documented accepted exception); image age <25 days; manifest recorded.
-- [ ] Proxy built from `infra/local-runner/proxy/Dockerfile`; runtime smoke proves allowed GitHub/npm/PyPI egress and denial of `host.docker.internal`, `gateway.docker.internal`, raw private IPs, RFC1918/LAN/host gateway and all non-listed domains.
+- [ ] Independent DeepSeek GO now and Claude final pre-registration security review of the concrete compose/workflow/checker changes before merge/registration (Claude kept out of implementation/tests).
+- [ ] Image built from `infra/local-runner/image/Dockerfile` with `image-build.json` metadata and scanned with Trivy or Grype; zero HIGH/CRITICAL (or documented accepted exception); image age <25 days; manifest recorded.
+- [ ] Proxy built from `infra/local-runner/proxy/Dockerfile`; runtime smoke (including `test_egress_negative.py`) proves allowed GitHub/npm/PyPI egress and denial of `host.docker.internal`, `gateway.docker.internal`, raw private IPs, RFC1918/LAN/host gateway and all non-listed domains.
 - [ ] Docker Desktop `tcp://localhost:2375` without TLS is verified OFF/absent; published port audit reviewed and accepted.
 - [ ] Pre-registration host checks: Docker Desktop WSL2 engine, H: free >=100 GiB, Docker VM free >=10 GiB, no conflicting supervisor/runner.
 - [ ] Disk watchdog smoke: workspace-in-container limit and VM-free-floor refusal verified; `--init`, PID1 `exec run.sh`, non-root UID 1001, read-only rootfs and HOME-on-volume verified.
@@ -64,13 +83,20 @@ The policy allow-list in `tools/ci/check_repository.py` is a **lint/reviewer aid
 - [ ] `CI / required` remains hosted and local advisory checks are absent from ruleset/sibling/verified-review lists.
 - [ ] Explicit go-live decision recorded; rollback procedure reviewed.
 
-## Build image, proxy, and networks (after Dylan's explicit yes)
+## Build image, proxy, and networks (operator procedure; containers/registration still require Dylan's explicit yes)
 
 Run from the repository root. The runner and proxy `docker build` commands were validated in this implementation as build-only checks (no container was started and no runner was registered); the `docker compose`, manifest-extraction, runner start, and registration commands have **not** been executed:
 
 ```powershell
-# Build the pinned runner image (no container is started by build).
-docker build -f infra/local-runner/image/Dockerfile -t mjobs-ci-runner:local .
+# Build the pinned runner image and write image-build.json metadata. This starts
+# no container and pushes nothing.
+python infra\local-runner\scripts\build_runner_image.py --tag mjobs-ci-runner:local
+# Exact metadata path written by default:
+#   H:\MJobs-Local\runner\image-build.json
+# Schema/template: infra\local-runner\image-build.example.json
+
+# Report image age from metadata: "runner image age: N days" or "not built yet".
+python infra\local-runner\scripts\check_image_staleness.py --image mjobs-ci-runner:local
 
 # Scan and fail on HIGH/CRITICAL findings; record the apt/pip manifest too.
 .\infra\local-runner\scripts\Invoke-ImageScan.ps1 -Image mjobs-ci-runner:local
@@ -84,11 +110,11 @@ docker compose build egress-proxy
 docker compose up -d egress-proxy
 ```
 
-The image bakes `/opt/mjobs/versions.lock`, `/opt/mjobs/check_dependency_drift.py`, `/opt/mjobs/manifest.txt` and `/opt/mjobs/apt-manifest.txt`. Rebuild when base/Node/runner/security updates or Python dependency files change; **cadence: monthly, at most 30 days; HIGH/CRITICAL advisory rebuild within 7 days**. Owner: **MWorker/agents**. **25-day staleness alarm plan:** run read-only
+The image bakes `/opt/mjobs/versions.lock`, `/opt/mjobs/check_dependency_drift.py`, `/opt/mjobs/manifest.txt` and `/opt/mjobs/apt-manifest.txt`. Rebuild when base/Node/runner/security updates or Python dependency files change; **cadence: monthly, at most 30 days; HIGH/CRITICAL advisory rebuild within 7 days**. Owner: **agents (MWorker/agents)**; Dylan approves changes. `build_runner_image.py` records `built_at` (UTC) and `digest` (RepoDigest when present, otherwise image content ID) plus image/tag/Dockerfile/lock hashes so status can report "runner image age: N days / not built yet". **25-day staleness alarm plan:** run read-only
 ```powershell
 python infra\local-runner\scripts\check_image_staleness.py --image mjobs-ci-runner:local
 ```
-weekly or before use; it exits non-zero at >=25 days (hard limit 30 days). Creating a Windows scheduled task/autostart is explicitly not done here and requires separate Dylan approval.
+weekly or before use; it prints `runner image age: N days` or `runner image age: not built yet` and exits non-zero at >=25 days (hard limit 30 days). The coordinator owns the daily 25-day rebuild alarm Orca automation posting to coordination chat; creating a Windows scheduled task/autostart is explicitly not done here and requires separate Dylan approval.
 
 ## Start/stop the supervisor (manual foreground only)
 
@@ -100,13 +126,17 @@ Store the dedicated fine-grained PAT (Administration: read/write on `MulattoTech
 
 Never use the broad `gh` keyring token (`repo`/`workflow`/`gist`) for the supervisor. Rotation: store a new PAT with the same script before expiry; the supervisor reads it at next start. If a PAT is exposed, remove/replace the credential, stop the supervisor/containers, inspect runners/actions audit log, delete only unexpected `mjobs-local-*` runner IDs, and investigate before restarting.
 
-Start (foreground; default 1 runner, `--cpus=2`):
+### Rollout: default 1 runner first, scale only after ~24h measurement
+
+Stage 1A default (compose base, config `stage1_single`, supervisor default): **one runner at `--cpus=2`**. Run it for at least **~24h** of normal desktop work while measuring desktop usability (interactive responsiveness, IDE/browser latency, WSL VM CPU/RAM pressure, `docker stats` peaks for the one runner) before considering scale-up. Only after ~24h evidence and explicit approval, use Stage 1B: two runners at `--cpus=3` each (`stage1_dual` / `compose.scale2.yaml`). Do not scale while desktop usability is degraded and do not change `.wslconfig` or Docker Desktop settings.
+
+Start Stage 1A (foreground; default 1 runner, `--cpus=2`):
 
 ```powershell
 .\infra\local-runner\scripts\Start-LocalRunner.ps1 -LogFile H:\MJobs-Local\runner\logs\launcher.log
 ```
 
-Scale to two runners (`--cpus=3` each; still no `.wslconfig` change):
+Stage 1B scale to two runners (`--cpus=3` each; only after the ~24h usability measurement and approval; still no `.wslconfig` change):
 
 ```powershell
 $env:MJOBS_RUNNER_SLOTS = '2'
@@ -140,9 +170,25 @@ The launcher status log is `H:\MJobs-Local\runner\logs\launcher.log` (rotating m
 
 ## Egress proxy allow-list maintenance
 
-- `proxy/squid.conf` is the runtime control; `proxy/allowlist.py` mirrors the intended policy for static tests. Current CONNECT allow-list (port 443 only): `.github.com`, `github.com`, `api.github.com`, `codeload.github.com`, `.actions.githubusercontent.com`, `pipelines.actions.githubusercontent.com`, `results-receiver.actions.githubusercontent.com`, `.githubusercontent.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`, `.blob.core.windows.net`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`.
+- `proxy/squid.conf` is the runtime control; `proxy/allowlist.py` mirrors the intended policy for static tests. Current CONNECT allow-list (port 443 only; Squid leading-dot entries cover apex and subdomains): `.github.com` (github.com, api.github.com, codeload.github.com), `.githubusercontent.com` (actions/pipelines/results-receiver/objects/raw), `.blob.core.windows.net`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`.
 - Private/link-local/loopback/CGNAT/benchmark/multicast/reserved IPv4/IPv6 destinations are denied by `dst` ACLs (including Docker Desktop host gateway ranges); raw IPs and non-listed names hit `http_access deny all`. The proxy has no published host port; source is restricted to the internal subnet `172.30.240.0/24`.
 - To change the allow-list: edit `squid.conf` and `allowlist.py`, add/update unit tests in `tests/unit/test_local_runner.py`, rebuild/restart only `egress-proxy` with Dylan's approval, then smoke-test allowed and denied domains from a temporary runner/network check. Never add private IPs, wildcards broader than a reviewed suffix, or host gateway names.
+
+## Negative egress test (LAN/host denial)
+
+**Current status: NOT_RUN** (no probe container was started before Dylan's explicit yes; the script and static tests are included). Once Dylan approves and the proxy/network are running, run from the repository root with an actual reachable LAN address from your host (read it with `Get-NetIPConfiguration`; e.g. the host LAN IPv4 and a port such as 445/80):
+
+```powershell
+# Prerequisites (operator, after explicit approval):
+#   docker build -f infra/local-runner/image/Dockerfile -t mjobs-ci-runner:local .
+#   cd infra\local-runner; docker compose build egress-proxy; docker compose up -d egress-proxy; cd ..\..
+python infra\local-runner\scripts\test_egress_negative.py `
+  --image mjobs-ci-runner:local `
+  --lan-target 192.168.1.50:445 `
+  --evidence H:\MJobs-Local\runner\reports\egress-negative.json
+```
+
+The script starts one read-only, cap-dropped, non-root, non-registered probe container (`mjobs-egress-probe-*`, `--rm`) on `mjobs-runners-internal` with the same proxy env as the runner and asserts: direct TCP to `host.docker.internal`, `gateway.docker.internal`, host-gateway, link-local metadata and `--lan-target` fails; proxy CONNECT to host/gateway/private/LAN/example/localhost targets is denied; proxy CONNECT to `api.github.com`, `pypi.org`, and `registry.npmjs.org` returns 200. It prints PASS/FAIL and optionally writes JSON evidence; it does **not** register or start a GitHub runner. Expected result before go-live: **PASS**; record evidence path and result in the final pre-registration report. If it returns FAIL, do not register runners until the proxy/network is fixed.
 
 ## Port audit and `tcp://localhost:2375` verification (read-only commands; no host changes)
 
@@ -181,7 +227,7 @@ Residual risks accepted only for the advisory stage after review:
 7. Advisory results are PR-controlled and never acceptance evidence.
 
 **Validated / NOT_RUN in this implementation:**
-- **PASS (build-only):** local `docker build` of the pinned runner image (Ubuntu 24.04 digest, hash-locked Python install + `pip check`, signed Node SHASUMS256 GPG verification, Node 24.24.0, actions-runner v2.339.1 SHA-256 + `ldd` no-missing-library check, apt/pip manifest file creation) and local `docker build` of the proxy image with `squid -k parse` validating `squid.conf`. No container was started and no runner was registered; validation tags were local only.
-- **NOT_RUN / unverified:** container start, Docker Compose proxy/network start, live `--init`/PID1, read-only rootfs volume copy-up ownership, HOME-on-volume, `/tmp` `noexec` compatibility with temp-script tests, npm cold-cache timing, memory/CPU peaks, disk watchdog inside Docker VM, proxy CONNECT/DNS denial runtime smoke, host port audit, `tcp://localhost:2375` absence, and runner registration/JIT launch (no Dylan yes for containers/registration).
-- **Trivy/Grype image scan is NOT_RUN** because neither scanner is installed and no host package install was authorized; `Invoke-ImageScan.ps1` fails HIGH/CRITICAL when the owner runs it. The validation build image creation time is 2026-12-19 (<25 days); production image scan/age/provenance checks remain required after Dylan's explicit yes and before go-live.
-- Independent DeepSeek GO + Claude security review of this concrete PR and Dylan's explicit registration yes are **pending**.
+- **PASS (build-only):** local `docker build` of the pinned runner image (Ubuntu 24.04 digest, hash-locked Python install + `pip check`, signed Node SHASUMS256 detached-signature GPG verification, Node 24.24.0, actions-runner v2.339.1 SHA-256 + `ldd` no-missing-library check, apt/pip manifest file creation), build metadata written to `H:\MJobs-Local\runner\image-build.json` (`built_at=2026-12-19T05:56:31Z`, `digest=sha256:6a37cc4b0b1a35bc53c2bc9a3eead0d686e36a2ac983dca41070d6ad0750d3e4`) by `build_runner_image.py`, status reported `runner image age: 0.0 days`, and local `docker build` of the proxy image with `squid -k parse` validating `squid.conf`. No runner/proxy container was started and no runner was registered.
+- **NOT_RUN / unverified:** container start, Docker Compose proxy/network start, live `--init`/PID1, read-only rootfs volume copy-up ownership, HOME-on-volume, `/tmp` `noexec` compatibility with temp-script tests, npm cold-cache timing, memory/CPU peaks, disk watchdog inside Docker VM, negative egress runtime test (`test_egress_negative.py`; exact how-to-run above), proxy CONNECT/DNS denial runtime smoke, host port audit, `tcp://localhost:2375` absence, ~24h desktop usability measurement, and runner registration/JIT launch (no Dylan yes for containers/registration).
+- **Trivy/Grype image scan is NOT_RUN** because neither scanner is installed and no host package install was authorized; `Invoke-ImageScan.ps1` fails HIGH/CRITICAL when the owner runs it. Production image scan/age/provenance checks remain required after Dylan's explicit yes and before go-live.
+- DeepSeek independent GO is **pending**; Claude's final pre-registration security check is deferred until the final pre-registration gate (Claude is kept out of implementation/tests per Dylan's instruction), and Dylan's explicit registration yes is **pending**.

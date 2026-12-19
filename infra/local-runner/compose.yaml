@@ -1,6 +1,8 @@
 name: mjobs-local-runner
 
-# Stage 1 default: one runner (supervisor config stage1_single, --cpus=2).
+# Stage 1 default/rollout: one runner (supervisor config stage1_single, --cpus=2);
+# measure desktop usability for ~24h before using compose.scale2.yaml
+# (2 x --cpus=3) after explicit approval.
 # The supervisor launches ephemeral runners via attached `docker run -i`;
 # this compose file defines the networks and the allow-list forward proxy.
 # `runner` is a reference/manual service only (profile manual-runner) and

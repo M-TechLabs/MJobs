@@ -8,7 +8,7 @@
     "node_version": "24.24.0",
     "actions_runner_version": "2.339.1",
     "apt_manifest_command": "dpkg-query -W -f='${Package}=${Version}\\n'",
-    "rebuild_owner": "MWorker/agents",
+    "rebuild_owner": "agents (MWorker/agents); Dylan approves changes",
     "rebuild_max_age_days": 30,
     "staleness_alarm_days": 25
   },
