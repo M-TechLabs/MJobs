@@ -16,6 +16,9 @@ from services.company_discovery.domains import (
 )
 from services.company_discovery.public_client import PublicFetchError, _parse_url
 from services.company_discovery.public_resolution import resolve_public_company
+from services.company_discovery.repeated_aggregator import (
+    is_aggregator_provider, repeated_aggregator_evidence,
+)
 from services.company_discovery.source_host_locks import lock_company_source_hosts
 from services.company_discovery.sources import _url
 from services.dedupe.ingestion_identity import lock_company_ingestion
@@ -1019,6 +1022,12 @@ def record_discovery_request(connection, job_id, profile=None, *, is_new_company
         reasons.append('MATCH_ELIGIBLE_JOB')
     if score is not None and score >= priority_match:
         reasons.append('HIGH_MATCH_JOB')
+    if (profile and explicit_reason is None and _blocked_ats_hint is None
+            and is_aggregator_provider(source['provider'])
+            and repeated_aggregator_evidence(connection, job['company_id'], now())):
+        # Profile-scoped, derived from persisted lineage only; the shared
+        # request id, hourly cap and review/queue path below still apply.
+        reasons.append('REPEATED_AGGREGATOR_APPEARANCE')
     if not reasons:
         return None
     if profile and connection.execute(select(m.profiles.c.version).where(

@@ -58,8 +58,18 @@ class DurableAIEvaluationTests(unittest.TestCase):
         self.addCleanup(self.store.engine.dispose)
         self.store.migrate()
         self.store.bind_workspace_mode('PERSONAL')
-        self.store.save_profile(copy.deepcopy(PROFILE))
-        self.store.save_profile(dict(PROFILE, id='other', email='other@example.test'))
+        # AI Processing defaults OFF (MJ-REQ-152); these tests exercise the enabled path.
+        ai_enabled = copy.deepcopy(PROFILE)
+        ai_enabled['preferences'] = {
+            **(ai_enabled.get('preferences') or {}),
+            'automation_switches': {
+                'discovery_enabled': True, 'company_discovery_enabled': True,
+                'ai_processing_enabled': True, 'document_generation_enabled': True,
+                'application_prep_enabled': True, 'auto_submit_enabled': False,
+            },
+        }
+        self.store.save_profile(ai_enabled)
+        self.store.save_profile(dict(ai_enabled, id='other', email='other@example.test'))
         self.client = self.new_client()
         response = self.client.post('/jobs/manual', json={
             'request_id': 'durable-ai-synthetic-job', 'title': 'Infrastructure engineer',
