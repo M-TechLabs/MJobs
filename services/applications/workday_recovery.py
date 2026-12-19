@@ -43,11 +43,32 @@ def _assert_recoverable_application(store, profile_id, application_id):
         raise MultipageStateError("WORKDAY_ROUTE_REQUIRED", "Application requires its own Workday route")
 
 
+def _gate_fields(result, current_observation, gate_signals):
+    """Fail-closed authentication/answer gate for any follow-on automation.
+
+    ``gate_signals`` are caller attestations that this slice neither persists
+    nor defaults; absent or malformed attestations always report that manual
+    authentication is required. A cleared gate never sets ``execute`` and
+    never changes adapter capabilities.
+    """
+    from services.applications.adapters.workday import WorkdayApplicationAdapter
+
+    gate = WorkdayApplicationAdapter().check_gate(current_observation, gate_signals)
+    confirmed = isinstance(result, dict) and result.get("state") is not None
+    return {
+        "gate": {"status": gate["status"], "reason": gate["reason"],
+                 "cleared": gate["cleared"]},
+        "automation_cleared": bool(gate["cleared"] and confirmed),
+        "manual_authentication_required": gate["status"] == "AUTHENTICATION_REQUIRED",
+    }
+
+
 def reconcile_workday_checkpoint(store, profile_id: str, application_id: str, *,
                                  action: str, request_id: str, expected_version: int,
                                  current_observation: dict,
                                  previous_observation: dict | None = None,
-                                 operation_mode: str) -> dict:
+                                 operation_mode: str,
+                                 gate_signals: dict | None = None) -> dict:
     """Use current durable state, never a caller-provided snapshot, for recovery.
 
     A lost response is reconciled by reading state and resuming at its version.
@@ -81,4 +102,5 @@ def reconcile_workday_checkpoint(store, profile_id: str, application_id: str, *,
             store, profile_id, application_id, prior, previous_observation,
             current_observation, action, request_id=request_id,
         )
-    return {**result, "execute": False, "manual_intervention_required": True}
+    return {**result, **_gate_fields(result, current_observation, gate_signals),
+            "execute": False, "manual_intervention_required": True}
