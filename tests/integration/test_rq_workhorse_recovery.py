@@ -307,6 +307,35 @@ class WorkhorseFixtureAdmissionTests(unittest.TestCase):
         with patch.object(Path, "read_text", side_effect=ProcessLookupError(3, "No such process")):
             self.assertFalse(workhorse_fixture.running(owned))
 
+    def test_bounded_workhorse_exit_wait_tolerates_result_commit_and_times_out(self):
+        owned = ProcessIdentity(123, 100, 100, 100, 87654)
+        message = "DISCOVER workhorse did not exit within 5s after result"
+        clock = [0.0]
+        outcomes = iter([True, False])
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with patch("tests.integration.rq_workhorse_fixture.time.monotonic",
+                   side_effect=lambda: clock[0]), patch(
+                "tests.integration.rq_workhorse_fixture.time.sleep", side_effect=sleep), patch(
+                "tests.integration.rq_workhorse_fixture.running",
+                side_effect=lambda _owned: next(outcomes)):
+            self.assertTrue(workhorse_fixture.until(
+                lambda: not workhorse_fixture.running(owned), message, seconds=5))
+        self.assertEqual(clock[0], 0.05)
+
+        clock[0] = 0.0
+        with patch("tests.integration.rq_workhorse_fixture.time.monotonic",
+                   side_effect=lambda: clock[0]), patch(
+                "tests.integration.rq_workhorse_fixture.time.sleep", side_effect=sleep), patch(
+                "tests.integration.rq_workhorse_fixture.running", return_value=True):
+            with self.assertRaisesRegex(AssertionError, "did not exit within 5s"):
+                workhorse_fixture.until(
+                    lambda: not workhorse_fixture.running(owned), message, seconds=5)
+        self.assertGreaterEqual(clock[0], 5)
+        self.assertLess(clock[0], 5.1)
+
     def test_reused_pid_or_changed_session_is_never_signalled(self):
         owned = ProcessIdentity(123, 100, 100, 100, 87654)
         for changed in (replace(owned, started=87655), replace(owned, session=999),
@@ -558,7 +587,7 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
                     "started_score": self.redis.zscore(job.started_job_registry.key, f"{identifier}:{member}")}
                     for member in references]}
 
-    def await_recovery(self, identifier, job, state):
+    def await_recovery(self, identifier, job, state, *, on_abandoned=None):
         # Replacement startup performs actual RQ maintenance. Its FAILED state
         # must be observed before the outbox can delete/recreate this stable ID.
         # The execution hash expires at <=90s, but RQ's reference survives <=150s;
@@ -576,6 +605,9 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
 
             until(abandoned, "Replacement never exposed actual abandoned-job maintenance", seconds=10)
             snapshots.append(self.recovery_snapshot(identifier, job))
+            if on_abandoned is not None:
+                on_abandoned(deadline)
+
             def finished():
                 if self.read(identifier)["state"] != state:
                     return False
@@ -626,9 +658,12 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
 
     def test_abandoned_execution_maintenance_redelivers_to_fresh_production_workhorse(self):
         entered, release = threading.Event(), threading.Event()
+        replacement_entered, replacement_release = threading.Event(), threading.Event()
         self.addCleanup(release.set)
+        self.addCleanup(replacement_release.set)
         app = create_mock_app()
         board_requests = []
+        execution_receipt = []
 
         @app.middleware("http")
         async def hold_first_source_response(request, call_next):
@@ -636,7 +671,21 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
             if request.url.path != "/board/jobs":
                 return response
             board_requests.append(request.url.path)
-            if len(board_requests) > 1:
+            if len(board_requests) == 2:
+
+                async def replacement_body():
+                    replacement_entered.set()
+                    deadline = time.monotonic() + 25
+                    while not replacement_release.is_set() and time.monotonic() < deadline:
+                        yield b" "
+                        await asyncio.sleep(.1)
+                    async for chunk in response.body_iterator:
+                        yield chunk
+
+                return StreamingResponse(replacement_body(), media_type="application/json")
+            if len(board_requests) > 2:
+                raise AssertionError("Recovery issued an unexpected additional source request")
+            if len(board_requests) != 1:
                 return response
 
             async def interrupted_body():
@@ -662,9 +711,37 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
                 with self.worker(origin, "first") as first:
                     until(entered.is_set, "Production workhorse never reached the loopback source")
                     execution = until(lambda: first.capture_horse(job), "Workhorse identity was not established")
-                    self.capture_execution(identifier, execution)
                     original = self.read(identifier)
                     self.assertEqual((original["state"], original["attempt_count"]), ("RUNNING", 1))
+                    first_binding = workhorse_fixture.rq_job_binding(job, [execution])
+                    self.assertEqual(first_binding["job_id"], identifier)
+                    self.assertIsNotNone(first_binding["created_at"])
+                    self.assertIsNotNone(first_binding["enqueued_at"])
+                    self.assertEqual(first_binding["worker_name"], first.worker.name)
+                    self.assertEqual(first_binding["executions"][0]["id"], execution.id)
+                    self.assertEqual(first_binding["executions"][0]["job_id"], identifier)
+                    self.assertEqual(first_binding["executions"][0]["worker_name"], first.worker.name)
+                    self.assertEqual(first_binding["status"], "started")
+                    first_lease_expires_at = datetime.fromisoformat(original["lease_expires_at"])
+                    self.assertGreater(first_lease_expires_at.timestamp(), time.time())
+                    self.assertEqual(job.args, (identifier,))
+                    self.assertEqual(job.func_name, "workers.tasks.execute_operation")
+                    self.assertEqual(job.origin, "mjobs-discovery")
+                    execution_receipt.append({
+                        "operation_id": identifier,
+                        "attempt": 1,
+                        "lease_expires_at": original["lease_expires_at"],
+                        "queue": first.queue,
+                        "worker": {
+                            "name": first.worker.name,
+                            "pid": first.identity.pid,
+                            "started": first.identity.started,
+                            "group": first.identity.group,
+                            "session": first.identity.session,
+                        },
+                        "rq": first_binding,
+                    })
+                    self.capture_execution(identifier, execution)
                     registry_score = self.redis.zscore(self.queue.started_job_registry.key, execution.composite_key)
                     self.assertIsNotNone(registry_score)
                     self.assertLessEqual(registry_score, time.time() + 95, "RQ expiry exceeds the bounded fixture window")
@@ -695,12 +772,97 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
 
                     with self.worker(origin, "replacement") as replacement:
                         until(replacement.registered, "Replacement worker never registered")
-                        self.await_recovery(identifier, job, "COMPLETED")
+
+                        def capture_replacement_execution(deadline):
+                            try:
+                                while time.monotonic() < deadline:
+                                    if replacement_entered.is_set():
+                                        replacement_execution = replacement.capture_horse(job)
+                                        if replacement_execution is not None:
+                                            break
+                                    time.sleep(min(.05, max(0, deadline - time.monotonic())))
+                                else:
+                                    raise AssertionError(
+                                        "Replacement execution identity was not established before the natural deadline"
+                                    )
+
+                                replacement_operation = self.read(identifier)
+                                self.assertEqual(replacement_execution.job_id, identifier)
+                                self.assertEqual(job.id, identifier)
+                                self.assertEqual(job.func_name, "workers.tasks.execute_operation")
+                                self.assertEqual(job.args, (identifier,))
+                                self.assertEqual(job.origin, "mjobs-discovery")
+                                self.assertEqual(replacement_operation["id"], identifier)
+                                self.assertEqual(
+                                    (replacement_operation["state"], replacement_operation["attempt_count"]),
+                                    ("RUNNING", 2),
+                                )
+                                replacement_lease_expires_at = datetime.fromisoformat(
+                                    replacement_operation["lease_expires_at"]
+                                )
+                                self.assertGreater(replacement_lease_expires_at.timestamp(), time.time())
+                                replacement_binding = workhorse_fixture.rq_job_binding(
+                                    job, [replacement_execution]
+                                )
+                                self.assertEqual(replacement_binding["job_id"], identifier)
+                                self.assertEqual(replacement_binding["worker_name"], replacement.worker.name)
+                                self.assertEqual(
+                                    replacement_binding["executions"][0]["id"], replacement_execution.id
+                                )
+                                self.assertEqual(
+                                    replacement_binding["executions"][0]["job_id"], identifier
+                                )
+                                self.assertEqual(
+                                    replacement_binding["executions"][0]["worker_name"],
+                                    replacement.worker.name,
+                                )
+                                self.assertEqual(replacement_binding["status"], "started")
+                                self.assertIsNotNone(replacement_binding["created_at"])
+                                self.assertIsNotNone(replacement_binding["enqueued_at"])
+                                self.assertNotEqual(replacement_execution.id, execution.id)
+                                self.assertNotEqual(replacement.worker.name, first.worker.name)
+                                execution_receipt.append({
+                                    "operation_id": identifier,
+                                    "attempt": 2,
+                                    "lease_expires_at": replacement_operation["lease_expires_at"],
+                                    "queue": replacement.queue,
+                                    "worker": {
+                                        "name": replacement.worker.name,
+                                        "pid": replacement.identity.pid,
+                                        "started": replacement.identity.started,
+                                        "group": replacement.identity.group,
+                                        "session": replacement.identity.session,
+                                    },
+                                    "rq": replacement_binding,
+                                })
+                                self.capture_execution(identifier, replacement_execution)
+                            finally:
+                                replacement_release.set()
+
+                        try:
+                            self.await_recovery(
+                                identifier, job, "COMPLETED",
+                                on_abandoned=capture_replacement_execution,
+                            )
+                        finally:
+                            replacement_release.set()
                         job.refresh()
                         self.assertNotEqual(first.worker.name, replacement.worker.name)
                         self.assertEqual(job.worker_name, replacement.worker.name)
                         self.assertEqual(self.read(identifier)["attempt_count"], 2)
                         self.assertEqual(dispatch_pending(self.store, self.redis_url)["count"], 0)
+                    self.assertEqual(len(execution_receipt), 2)
+                    self.assertEqual([item["attempt"] for item in execution_receipt], [1, 2])
+                    self.assertEqual({item["operation_id"] for item in execution_receipt}, {identifier})
+                    self.assertEqual({item["queue"] for item in execution_receipt}, {"mjobs-discovery"})
+                    self.assertEqual(
+                        {item["rq"]["executions"][0]["id"] for item in execution_receipt},
+                        self.captured_executions[identifier],
+                    )
+                    self.assertEqual(
+                        {item["worker"]["name"] for item in execution_receipt},
+                        {first.worker.name, replacement.worker.name},
+                    )
                     # This persisted child log distinguishes registry
                     # maintenance from ordinary queue delivery/parent handling.
                     lines = replacement.log_path.read_text().splitlines()
@@ -717,6 +879,7 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
                         self.assertEqual(replay.json()["state"], "COMPLETED")
                     self.assertEqual(reopened.count("worker_operations"), 1)
                     self.assertEqual(len(reopened.jobs(payload["profile_id"])), 2)
+                    self.assertEqual(len(board_requests), 2)
                     with reopened.engine.connect() as connection:
                         effects = connection.execute(select(m.audit.c.id).where(
                             m.audit.c.action == "JOB_DISCOVERED")).all()

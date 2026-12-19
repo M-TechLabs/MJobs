@@ -35,6 +35,7 @@ class CompanyDiscoveryPolicyTests(unittest.TestCase):
             "minimum_match_for_discovery": 60,
             "priority_match_for_discovery": 80,
             "max_new_company_discoveries_per_hour": 12,
+            "company_search_approval": None,
             "employer_verification": {"version": 1, "mode": "DISABLED", "activation_id": None},
             "lever_employer_verification": {"version": 1, "mode": "DISABLED", "activation_id": None},
         })

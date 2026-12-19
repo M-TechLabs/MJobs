@@ -5,4 +5,4 @@ Read AGENTS.md, then CODEX_START.md.
 Use GitHub MulattoTech/MJobs main as the publication branch.
 Use planning/REQUIREMENT_INDEX.json for the compact issue/priority/acceptance view.
 Check planning/SESSION_HANDOFF.md for the latest verified stopping point.
-GitHub Actions run as non-blocking PR checks; the required status is MJobs / local change validation. Real external job submission remains OFF.
+The required merge status is CI / required (ruleset switched 2026-12-18); GitHub merge queue is not enabled (user-owned repo). MJobs / local change validation is retired as a gate. Real external job submission remains OFF.

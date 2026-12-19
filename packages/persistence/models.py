@@ -165,6 +165,21 @@ answer_confidence_policies = table(
                      "minimum_question_match_confidence >= 0.75 AND minimum_question_match_confidence <= 1.0",
                      name="ck_profile_answer_confidence_policy_bounds")),
 )
+sheets_tracker_targets = table(
+    "sheets_tracker_targets",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("enabled", Boolean, nullable=False),
+    Column("spreadsheet_id", String(128), nullable=False),
+    Column("sheet_name", String(128), nullable=False),
+    Column("updated_at", String(64), nullable=False),
+    constraints=(
+        UniqueConstraint("profile_id", name="uq_sheets_tracker_target_profile"),
+        CheckConstraint("length(spreadsheet_id) BETWEEN 1 AND 128",
+                        name="ck_sheets_tracker_target_spreadsheet_id"),
+        CheckConstraint("length(sheet_name) BETWEEN 1 AND 128",
+                        name="ck_sheets_tracker_target_sheet_name"),
+    ),
+)
 ai_evaluation_runs = table(
     "ai_evaluation_runs",
     Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
@@ -935,6 +950,36 @@ Index("ix_app_automation_mode_scope_revision",
       application_automation_mode_changes.c.profile_id,
       application_automation_mode_changes.c.application_id,
       application_automation_mode_changes.c.revision)
+contact_proposals = table(
+    "contact_proposals",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE",
+                                    name="fk_contact_proposals_profile"), nullable=False),
+    Column("company_id", String(128), nullable=False),
+    Column("company_purpose", String(2000), nullable=False),
+    Column("job_id", String(128), nullable=False),
+    Column("job_role", String(2000), nullable=False),
+    Column("request_id", String(128), nullable=False),
+    Column("evidence_json", Text, nullable=False),
+    Column("proposal_json", Text, nullable=False),
+    Column("disposition", String(32), nullable=False),
+    Column("expires_at", String(64), nullable=False),
+    Column("reviewed_at", String(64)),
+    Column("crm_contact_id", String(128)),
+    Column("created_at", String(64), nullable=False),
+    Column("updated_at", String(64), nullable=False),
+    constraints=(
+        UniqueConstraint("profile_id", "request_id", "id",
+                         name="uq_contact_proposals_profile_request_id"),
+        CheckConstraint("length(trim(profile_id)) BETWEEN 1 AND 128",
+                        name="ck_contact_proposals_profile"),
+        CheckConstraint("disposition IN ('AWAITING_USER_REVIEW', 'REVIEW_REQUIRED', 'USER_REVIEWED')",
+                        name="ck_contact_proposals_disposition"),
+        CheckConstraint("length(trim(request_id)) BETWEEN 1 AND 128",
+                        name="ck_contact_proposals_request"),
+        Index("ix_contact_proposals_profile_scope",
+              "profile_id", "company_id", "job_id", "expires_at"),
+    ),
+)
 professional_contacts = table(
     "professional_contacts",
     Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE",

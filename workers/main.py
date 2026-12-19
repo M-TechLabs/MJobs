@@ -1,4 +1,5 @@
 """Single application worker; outbox dispatcher restores queue connectivity."""
+import importlib
 import os
 import logging
 import threading
@@ -21,6 +22,33 @@ from services.discovery.sources.registry import (
 
 
 _WORKER_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+
+# Modules the outbox dispatcher thread lazily imports on its sweeps after Redis
+# becomes reachable, including recovery of expired operations. RQ forks its work
+# horse from the main thread, so a module import lock held by the dispatcher
+# thread at fork time stays locked in the child (the owning thread does not
+# exist there). Preload every one of them on the main thread before the
+# dispatcher thread or RQ worker starts: workers.browser_quiet_hours and
+# services.matching.preparation_priority (dispatch._pending_operations/claim),
+# services.company_discovery.monitoring and fixture_monitoring
+# (operations.recover_expired and company_refresh_saved),
+# services.applications.run_requests plus its supporting_documents/archive_store
+# helpers and state_machine (APPLY_MOCK recovery), services.ai.durable_evaluation
+# and workers.retries (AI_EVALUATE_QUEUED recovery), and
+# workers.application_form_review (APPLICATION_FORM_REVIEW recovery).
+_DISPATCHER_LAZY_IMPORTS = (
+    "workers.browser_quiet_hours",
+    "services.matching.preparation_priority",
+    "services.company_discovery.monitoring",
+    "services.company_discovery.fixture_monitoring",
+    "services.applications.run_requests",
+    "services.applications.supporting_documents",
+    "services.applications.state_machine",
+    "services.documents.archive_store",
+    "services.ai.durable_evaluation",
+    "workers.retries",
+    "workers.application_form_review",
+)
 
 
 def _worker_log_level():
@@ -59,10 +87,14 @@ def _run_with_store(store, operation_mode, log_level):
     configured_source_registry(registry_module)
     configured_application_registry(registry_module)
     # RQ forks its work horse while the outbox thread can import scoring code.
-    # Load the task graph on this thread first: a forked child cannot release a
-    # module lock inherited from the now-absent dispatcher thread (for example
-    # httpx during a cold restart). Importing here performs no task/provider work.
+    # Load the task graph and every dispatcher-lazy module on this thread first:
+    # a forked child cannot release a module lock inherited from the now-absent
+    # dispatcher thread (for example httpx during a cold restart, or
+    # workers.browser_quiet_hours when a freshly restarted Redis lets a pending
+    # operation be enqueued while the RQ worker is forking). Importing here
+    # performs no task/provider work.
     from workers.tasks import execute_operation  # noqa: F401
+    _preload_dispatcher_imports()
 
     stopped = threading.Event()
 
@@ -97,6 +129,12 @@ def _run_with_store(store, operation_mode, log_level):
             except RedisError:
                 # A disconnected cleanup must not replace the worker's outcome.
                 logging.warning("Worker Redis connection cleanup failed")
+
+
+def _preload_dispatcher_imports():
+    """Load modules the outbox thread could lazily import before any fork."""
+    for module_name in _DISPATCHER_LAZY_IMPORTS:
+        importlib.import_module(module_name)
 
 
 if __name__ == "__main__":

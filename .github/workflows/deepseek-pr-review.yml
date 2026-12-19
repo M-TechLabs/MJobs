@@ -1,0 +1,54 @@
+name: DeepSeek first-pass review
+# Automatic, comment-only, non-author first-pass review (approved 2026-12-18, change 9).
+# pull_request only (never pull_request_target). Same-repository PRs only: fork PRs never
+# receive the secret. Not part of CI / required and never approves, labels, merges or sets a status.
+# Concurrency is one workflow-level group shared by all PR runs so a PR burst cannot hammer
+# the DeepSeek API: GitHub keeps at most one running and one pending run per group, and
+# replaces an older pending run with a newer one while the running review continues
+# (cancel-in-progress: false). Reviews are therefore serialized one at a time rather than run
+# in parallel per PR; a burst beyond one pending run supersedes older queued runs.
+# DEEPSEEK_REVIEW_MODEL is a required repository variable set by the owner to a verified
+# model id (currently deepseek-flash); when it is unset or empty the script fails the check
+# clearly instead of using an unverified fallback.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: deepseek-first-pass-review-global
+  cancel-in-progress: false
+jobs:
+  review:
+    name: DeepSeek first-pass review (comment-only)
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.fork == false &&
+      github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # Trusted reviewer code comes from the default branch; PR code is never checked out or run.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: tools/ci/deepseek_pr_review.py
+          sparse-checkout-cone-mode: false
+      - name: Post or update the first-pass review comment
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DEEPSEEK_REVIEW_MODEL: ${{ vars.DEEPSEEK_REVIEW_MODEL }}
+          DEEPSEEK_REVIEW_REASONING_EFFORT: high
+          DEEPSEEK_REVIEW_MAX_TOKENS: "16384"
+          DEEPSEEK_REVIEW_MAX_TOKENS_CEILING: "32768"
+        run: |
+          if [ ! -f tools/ci/deepseek_pr_review.py ]; then
+            echo "SKIP: reviewer script is not on the default branch yet"
+            exit 0
+          fi
+          python3 tools/ci/deepseek_pr_review.py
