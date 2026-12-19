@@ -4,12 +4,12 @@
 
 | Gate | Trigger | Evidence |
 |---|---|---|
-| CI - fast (`CI / required`) | PR and main | Unit tests, Vitest/TypeScript/build, public workflow policy, documentation build and canonical validators. |
-| Integration | PR and main | All Python integration files across eight isolated shards (docs-only changes skip them) with disposable PostgreSQL/Redis and explicit guarded recovery database. |
-| Connected acceptance (Disposable Compose) | PR, manual, weekly | Existing controlled Compose, mock ATS, browser journey and restart/persistence checks. |
+| CI - fast (`CI / required`) | PR, `merge_group` (inert without a merge queue) and main | Unit tests, Vitest/TypeScript/build, public workflow policy, documentation build and canonical validators. |
+| Integration | PR, `merge_group` (inert without a merge queue) and main | All Python integration files across eight isolated shards (docs-only changes skip them) with disposable PostgreSQL/Redis and explicit guarded recovery database. |
+| Connected acceptance (Disposable Compose) | PR, `merge_group` (inert), manual, weekly | Existing controlled Compose, mock ATS, browser journey and restart/persistence checks. |
 | Browser regression | Manual/twice weekly | Every browser test file assigned to one of four disjoint shards. Known failures stay failures. |
-| Secret scan | PR, main, weekly | Checksum-verified scanner over reviewed history with narrow reviewed fingerprints. |
-| Dependency review | PR | New high/critical dependency vulnerabilities block the check. |
+| Secret scan | PR, `merge_group` (inert), main, weekly | Checksum-verified scanner over reviewed history with narrow reviewed fingerprints. |
+| Dependency review | PR and `merge_group` (inert) | New high/critical dependency vulnerabilities block the check. |
 | DeepSeek first-pass review | PR (same-repository only) | Comment-only automatic first pass; not part of CI / required and never an approval. |
 | CodeQL | GitHub-managed | Python, JavaScript/TypeScript and Actions analysis. Open findings still need triage. |
 | Documentation site | Main/manual | Curated static docs only; no runtime databases, private logs or applicant data. |

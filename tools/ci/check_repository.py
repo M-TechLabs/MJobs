@@ -43,7 +43,10 @@ def check_markdown(root: Path, paths: list[str]) -> list[str]:
 # The one reviewed exception to "PR jobs have no write permission": the automatic DeepSeek
 # first-pass review may only write PR comments, and only for same-repository PRs.
 COMMENT_ONLY_PR_JOB = ('deepseek-pr-review.yml', 'review')
-FORK_GUARD = 'github.event.pull_request.head.repo.full_name == github.repository'
+FORK_GUARD = (
+    'github.event.pull_request.head.repo.full_name == github.repository && '
+    'github.event.pull_request.head.repo.fork == false && '
+    "github.event.pull_request.user.type != 'Bot'")
 
 
 def _comment_only_review_errors(file_name: str, job_name: str, job: dict, writes: set) -> list[str]:
@@ -51,8 +54,8 @@ def _comment_only_review_errors(file_name: str, job_name: str, job: dict, writes
     errors = []
     if writes != {'pull-requests'}:
         errors.append(f'{where}: comment-only review may write only pull-requests')
-    if FORK_GUARD not in str(job.get('if', '')):
-        errors.append(f'{where}: comment-only review requires the same-repository fork guard')
+    if ' '.join(str(job.get('if', '')).split()) != FORK_GUARD:
+        errors.append(f'{where}: comment-only review requires exactly the same-repository fork guard')
     return errors
 
 

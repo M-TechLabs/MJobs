@@ -63,7 +63,7 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
    and does not replace independent non-author review, owner approval or required
    checks. Its model defaults to `deepseek-v4-flash` with reasoning effort `high`
    (an assumption: no approved API model name is recorded elsewhere in this repository);
-   override with the `DEEPSEEK_REVIEW_MODEL` repository variable. A missing
+   the owner sets the exact API model ID in the `DEEPSEEK_REVIEW_MODEL` repository variable (unset at review time), and the default is only an unverified fallback that is logged as such. A missing
    `DEEPSEEK_API_KEY` is a clean skip.
 
 ## Read-only preflight and classification
