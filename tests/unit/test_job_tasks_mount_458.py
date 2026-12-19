@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from apps.api.main import create_app
 from packages.persistence.store import Store
+from tests.integration.test_spine import PROFILE
 
 
 class JobTasksMount458Tests(unittest.TestCase):
@@ -14,12 +15,16 @@ class JobTasksMount458Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="mjobs-task-mount-458-") as directory:
             store = Store(f"sqlite:///{(Path(directory) / 'mount.db').as_posix()}")
             store.migrate()
+            store.save_profile(dict(PROFILE))
             try:
                 client = TestClient(create_app(store, "http://127.0.0.1:1", directory))
                 paths = client.get("/openapi.json").json()["paths"]
                 self.assertIn("/profiles/{profile_id}/jobs/{job_id}/tasks", paths)
                 self.assertIn("/profiles/{profile_id}/task-reminders/scan", paths)
                 self.assertEqual(set(paths["/profiles/{profile_id}/task-reminders"]), {"get"})
+                # A real profile may list reminders, but an unmatched job stays hidden.
+                self.assertEqual(client.get("/profiles/fixture/task-reminders").json(), [])
+                self.assertEqual(client.get("/profiles/fixture/jobs/unmatched/tasks").status_code, 404)
                 self.assertEqual(client.get("/profiles/ghost/task-reminders").status_code, 404)
                 self.assertEqual(client.get("/profiles/ghost/jobs/j/tasks").status_code, 404)
                 self.assertEqual(client.post("/profiles/ghost/task-reminders/scan").status_code, 404)
