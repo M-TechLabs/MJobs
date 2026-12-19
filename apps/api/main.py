@@ -1150,6 +1150,11 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_cover_letter_preview_router(store, output_dir))
     from apps.api.interview_preparation import create_interview_preparation_router
     app.include_router(create_interview_preparation_router(store))
+    from apps.api.job_tasks import create_job_tasks_router, profile_job_authority
+    from services.notifications.configuration import load_config as load_notification_config
+    app.include_router(create_job_tasks_router(
+        store, lambda _profile_id: load_notification_config().quiet_hours,
+        profile_job_authority))
     from functools import partial
     from apps.api.networking_outreach import create_networking_outreach_router
     from packages.persistence.job_selection_authority import selected_job_authority

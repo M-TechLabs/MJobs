@@ -1,0 +1,167 @@
+"""Local-only, profile-scoped read and reminder routes for job tasks."""
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import select
+from sqlalchemy.exc import NoResultFound
+
+from packages.persistence import models as m
+
+from services.notifications.quiet_hours import QuietHoursPolicy
+from services.tracking.job_tasks import (
+    acknowledge_job_task_reminder,
+    list_job_tasks,
+    pending_job_task_reminders,
+    queue_due_job_task_reminders,
+)
+
+
+class ReminderAcknowledgeInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    request_id: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def bounded_request_id(self):
+        if self.request_id != self.request_id.strip():
+            raise ValueError("Reminder request identifier cannot have surrounding whitespace")
+        return self
+
+
+def _not_found():
+    raise HTTPException(status_code=404, detail="Job task resource not found") from None
+
+
+def _resolve_quiet_hours(resolver: Callable[[str], QuietHoursPolicy] | None,
+                         profile_id: str) -> QuietHoursPolicy:
+    if not callable(resolver):
+        raise HTTPException(status_code=503,
+                            detail="Task reminder scan is unavailable") from None
+    try:
+        configured = resolver(profile_id)
+        if not isinstance(configured, QuietHoursPolicy):
+            raise ValueError("Quiet-hours policy is unavailable")
+        policy = QuietHoursPolicy.from_mapping({
+            "enabled": configured.enabled,
+            "time_zone": configured.time_zone,
+            "start_local": configured.start_local,
+            "end_local": configured.end_local,
+        })
+    except Exception:
+        raise HTTPException(status_code=503,
+                            detail="Task reminder scan is unavailable") from None
+    return policy
+
+
+def profile_job_authority(connection, profile_id: str, job_id: str | None) -> bool:
+    """Allow a profile, and optionally a job that is a current match or owned application.
+
+    Reads the profile row with a lock (a no-op on SQLite) so a concurrent profile
+    change cannot make a stale match authorize a task write or reminder.
+    """
+    version = connection.execute(select(m.profiles.c.version).where(
+        m.profiles.c.id == profile_id).with_for_update()).scalar_one_or_none()
+    if version is None:
+        return False
+    if job_id is None:
+        return True
+    current_match = connection.execute(select(m.matches.c.id).where(
+        m.matches.c.profile_id == profile_id, m.matches.c.job_id == job_id,
+        m.matches.c.profile_version == version).limit(1)).first()
+    if current_match is not None:
+        return True
+    return connection.execute(select(m.applications.c.id).where(
+        m.applications.c.profile_id == profile_id,
+        m.applications.c.job_id == job_id).limit(1)).first() is not None
+
+
+def create_job_tasks_router(
+        store,
+        quiet_hours_resolver: Callable[[str], QuietHoursPolicy] | None = None,
+        job_authority: Callable[[object, str, str | None], bool] | None = None,
+) -> APIRouter:
+    """Build local-only routes.
+
+    The authority callback receives the active connection, profile ID and optional job
+    ID. It must lock/read current profile state and allow a job only for a current
+    match or an application owned by that profile.
+    """
+    router = APIRouter()
+
+    def authorize(connection, profile_id: str, job_id: str | None) -> None:
+        if not callable(job_authority):
+            raise HTTPException(status_code=503,
+                                detail="Job task authority is unavailable") from None
+        if job_authority(connection, profile_id, job_id) is not True:
+            _not_found()
+
+    def begin_immediate(connection) -> None:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+    @router.get("/profiles/{profile_id}/jobs/{job_id}/tasks")
+    def job_tasks_read(profile_id: str, job_id: str):
+        try:
+            with store.engine.begin() as connection:
+                begin_immediate(connection)
+                authorize(connection, profile_id, job_id)
+                return list_job_tasks(store, profile_id, job_id,
+                                      connection=connection, authorize=job_authority)
+        except (NoResultFound, PermissionError, ValueError):
+            _not_found()
+
+    @router.get("/profiles/{profile_id}/task-reminders")
+    def task_reminders_read(profile_id: str):
+        try:
+            with store.engine.begin() as connection:
+                begin_immediate(connection)
+                authorize(connection, profile_id, None)
+                return pending_job_task_reminders(
+                    store, profile_id, connection=connection, authorize=job_authority)
+        except (NoResultFound, PermissionError, ValueError):
+            _not_found()
+
+    @router.post("/profiles/{profile_id}/task-reminders/scan")
+    def task_reminders_scan(profile_id: str):
+        policy = _resolve_quiet_hours(quiet_hours_resolver, profile_id)
+        try:
+            with store.engine.begin() as connection:
+                begin_immediate(connection)
+                authorize(connection, profile_id, None)
+                return queue_due_job_task_reminders(
+                    store, profile_id, quiet_hours=policy, connection=connection,
+                    authorize=job_authority)
+        except (NoResultFound, PermissionError):
+            _not_found()
+        except ValueError:
+            raise HTTPException(status_code=503,
+                                detail="Task reminder scan is unavailable") from None
+
+    @router.post("/profiles/{profile_id}/task-reminders/{reminder_id}/ack")
+    def task_reminder_acknowledge(profile_id: str, reminder_id: str,
+                                  value: ReminderAcknowledgeInput):
+        try:
+            with store.engine.begin() as connection:
+                begin_immediate(connection)
+                authorize(connection, profile_id, None)
+                pending = pending_job_task_reminders(
+                    store, profile_id, connection=connection,
+                    authorize=job_authority)
+                reminder = next((item for item in pending
+                                 if item["reminder_id"] == reminder_id), None)
+                if reminder is None:
+                    _not_found()
+                acknowledge_job_task_reminder(
+                    store, profile_id, reminder_id, value.request_id,
+                    connection=connection, job_id=reminder["job_id"],
+                    authorize=job_authority)
+        except (NoResultFound, PermissionError):
+            _not_found()
+        except ValueError:
+            raise HTTPException(status_code=409,
+                                detail="Reminder could not be acknowledged") from None
+        return {"acknowledged": True, "reminder_id": reminder_id}
+
+    return router
