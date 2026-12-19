@@ -535,11 +535,13 @@ class BrowserCollection:
                             script_values = page.locator(
                                 'script[type="application/ld+json"]'
                             ).all_text_contents()
+                            self.check()
                             refuse_crashed_page()
                             page_postings = []
                             malformed_json_ld = False
                             total_json_chars = 0
                             for script in script_values[:64]:
+                                self.check()
                                 if not isinstance(script, str):
                                     continue
                                 total_json_chars += len(script)
@@ -558,6 +560,11 @@ class BrowserCollection:
                             if len(page_postings) > _MAX_ITEMS_PER_PAGE:
                                 raise SourceError("BROWSER_ITEM_LIMIT")
                             for posting in page_postings:
+                                # Parsing a bounded JSON-LD payload can still
+                                # take measurable time. Recheck the operation
+                                # control while shaping results so an expired
+                                # run cannot continue importing the remainder.
+                                self.check()
                                 company = _plain(_field_text(
                                     posting.get("hiringOrganization"), "name"), 200)
                                 title = _plain(posting.get("title"), 500)
