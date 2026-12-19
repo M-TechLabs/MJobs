@@ -52,7 +52,17 @@ class AIFailureBehaviorTests(unittest.TestCase):
         self.addCleanup(self.store.engine.dispose)
         self.store.migrate()
         self.store.bind_workspace_mode("PERSONAL")
-        self.store.save_profile(copy.deepcopy(PROFILE))
+        # AI Processing defaults OFF (MJ-REQ-152); these tests exercise the provider path.
+        ai_enabled = copy.deepcopy(PROFILE)
+        ai_enabled["preferences"] = {
+            **(ai_enabled.get("preferences") or {}),
+            "automation_switches": {
+                "discovery_enabled": True, "company_discovery_enabled": True,
+                "ai_processing_enabled": True, "document_generation_enabled": True,
+                "application_prep_enabled": True, "auto_submit_enabled": False,
+            },
+        }
+        self.store.save_profile(ai_enabled)
         self.client = TestClient(
             create_app(self.store, "http://127.0.0.1:1", self.root, operation_mode="PERSONAL")
         )

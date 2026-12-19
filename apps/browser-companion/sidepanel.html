@@ -76,6 +76,20 @@
         </div>
       </section>
 
+      <section aria-labelledby="draft-review-title">
+        <h2 id="draft-review-title">Review saved resume draft</h2>
+        <p class="hint">Available only after the page matches one saved MJobs job. Reads the latest saved resume workspace revision and the one before it, checks every cited fact against your approved profile facts, and shows the text for your review. It edits, saves and submits nothing.</p>
+        <button id="draft-review-button" type="button" disabled>Review saved resume draft</button>
+        <p id="draft-review-status" class="hint" role="status" aria-live="polite">Match this page to a saved job to enable review.</p>
+        <div id="draft-review-result" hidden>
+          <h3>Previously saved</h3>
+          <pre id="draft-review-before"></pre>
+          <h3>Latest saved revision</h3>
+          <pre id="draft-review-after"></pre>
+          <p id="draft-review-facts" class="hint"></p>
+        </div>
+      </section>
+
       <section aria-labelledby="offline-title">
         <h2 id="offline-title">Offline name fill</h2>
         <p class="hint">Optional. Keep reviewed, unedited name fields on this device for up to 24 hours so you can fill them when MJobs is not running. Email, phone, address and sensitive answers are never kept offline.</p>
@@ -97,6 +111,7 @@
       <p id="status" class="status" role="status" aria-live="polite">Not connected.</p>
     </main>
     <script src="core.js"></script>
+    <script src="draft-review.js"></script>
     <script src="sidepanel.js"></script>
   </body>
 </html>

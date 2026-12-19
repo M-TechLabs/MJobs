@@ -19,6 +19,7 @@ from packages.persistence.store import Store
 from services.ai.consumer import AIJobEvaluation
 from services.discovery.manual_capture import capture_manual_job
 from services.discovery.matching import recalculate
+from tests.ai_processing_fixture import with_ai_processing
 from tests.integration.test_spine import PROFILE
 from cli.ui_navigation import navigate_to_tab
 
@@ -39,8 +40,8 @@ class AITaskSettingsBrowserTests(unittest.TestCase):
             store = Store(f"sqlite:///{(root / 'settings.db').as_posix()}")
             store.migrate()
             store.bind_workspace_mode("PERSONAL")
-            first = copy.deepcopy(PROFILE)
-            second = copy.deepcopy(PROFILE)
+            first = with_ai_processing(PROFILE)
+            second = with_ai_processing(PROFILE)
             second.update(id="other-profile", name="Other Profile", email="other@example.test")
             store.save_profile(first)
             store.save_profile(second)
@@ -251,7 +252,7 @@ class AITaskSettingsBrowserTests(unittest.TestCase):
             store = Store(f"sqlite:///{(root / 'cancel.db').as_posix()}")
             store.migrate()
             store.bind_workspace_mode("PERSONAL")
-            store.save_profile(copy.deepcopy(PROFILE))
+            store.save_profile(with_ai_processing(PROFILE))
             for index, title in enumerate(("Infrastructure Administrator", "Systems Administrator")):
                 capture_manual_job(store, {
                     "request_id": f"browser-ai-cancel-{index}",

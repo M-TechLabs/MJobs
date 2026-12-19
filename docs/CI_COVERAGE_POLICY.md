@@ -83,9 +83,9 @@ current evidence.
 
 ## CI artifacts
 
-GitHub Actions run the retained fast CI workflow as non-blocking PR checks. The
-artifact names below describe that workflow's design; the owner-operated local
-status is described in [`docs/PR_PUBLICATION_POLICY.md`](PR_PUBLICATION_POLICY.md).
+The retained fast CI workflow is aggregated by the required **CI / required** check
+(live since 2026-12-18). The artifact names below describe that workflow's design; the
+merge gate is described in [`docs/PR_PUBLICATION_POLICY.md`](PR_PUBLICATION_POLICY.md).
 The workflow uploads machine-readable receipts even when a gate failed:
 
 - `unit-results` contains `backend-coverage.json`,
