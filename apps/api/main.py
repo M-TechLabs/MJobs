@@ -1124,6 +1124,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_recently_viewed_router(store))
     from apps.api.resume_workspace_editor import create_resume_workspace_editor_router
     app.include_router(create_resume_workspace_editor_router(store))
+    from apps.api.resume_workspace_preview import (
+        REVISION_PREVIEW_PATH, create_resume_workspace_preview_router)
+    app.include_router(create_resume_workspace_preview_router(store, path=REVISION_PREVIEW_PATH))
     from apps.api.job_risk_signals import create_job_risk_signals_router
     app.include_router(create_job_risk_signals_router(store))
     from apps.api.recruiter_classification import create_recruiter_classification_router
@@ -1177,6 +1180,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_company_discovery_activity_router(store))
     from apps.api.company_discovery_queue import create_company_discovery_queue_router
     app.include_router(create_company_discovery_queue_router(store))
+    from apps.api.company_search_intent import create_company_search_intent_router
+    app.include_router(create_company_search_intent_router(store))
     from apps.api.company_route_discovery import create_company_route_discovery_router
     app.include_router(create_company_route_discovery_router(store))
     from apps.api.skill_gap_heatmap import create_skill_gap_heatmap_router
@@ -1210,6 +1215,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     ))
     from apps.api.professional_contacts import create_professional_contacts_router
     app.include_router(create_professional_contacts_router(store))
+    from apps.api.contact_proposals import create_contact_proposals_router
+    app.include_router(create_contact_proposals_router(store))
     from apps.api.role_lenses import create_role_lenses_router
     app.include_router(create_role_lenses_router(store))
     from apps.api.browser_job_extraction import create_browser_job_extraction_router

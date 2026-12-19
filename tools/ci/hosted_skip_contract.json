@@ -260,6 +260,7 @@
       {
         "reason": "Windows ACL admission required",
         "nodeids": [
+          "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_initializer_refuses_existing_broad_chromium_child_without_repair",
           "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_existing_broad_profile_is_refused_without_mutation_or_selection",
           "tests/unit/test_browser_profile_privacy.py::BrowserProfilePrivacyTests::test_windows_new_profile_and_named_leaf_are_private_under_broad_parent"
         ]

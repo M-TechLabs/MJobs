@@ -110,6 +110,7 @@ import { ProfileSectionRecommendationsConnected } from './profile-section-recomm
 import { InterviewPreparationConnected } from './interview-preparation-connected';
 import { NetworkingOutreachConnected } from './networking-outreach-connected';
 import { ProfessionalContacts } from './professional-contacts';
+import { ContactProposals } from './contact-proposals';
 import { CoverLetterStorySelection } from './cover-letter-story-selection';
 import { CoverLetterReviewPreview } from './cover-letter-review-preview';
 import { ApplicationCoverLetterReview } from './application-cover-letter-review';
@@ -2789,7 +2790,10 @@ function App() {
       {contentTab==='Profile'&&profileId&&editor.id===profileId&&<DataExport profileId={profileId} busy={!!busy}/>}
       {contentTab==='Profile'&&profileId&&editor.id===profileId&&<SheetsTrackerPreview profileId={profileId} busy={!!busy}/>}
       {contentTab==='Profile'&&<ProfileRestore profileId={profileId} onRestored={id=>{setProfileId(id);void refresh(id).catch(e=>setError(String(e)));setNotice('Profile recovered. Review the imported facts before using them.');}}/>}
-      {contentTab==='Contacts'&&<ProfessionalContacts profileId={profileId}/>}
+      {contentTab==='Contacts'&&<>
+        <ProfessionalContacts profileId={profileId}/>
+        {profileId&&<ContactProposals profileId={profileId}/>}
+      </>}
       {contentTab==='Career Stories'&&profileId&&editor.id===profileId&&<CareerStoryBankConnected
         key={`${profileId}:${editor.version||'unversioned'}`}
         profileId={profileId}

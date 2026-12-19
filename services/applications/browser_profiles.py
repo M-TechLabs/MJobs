@@ -210,6 +210,16 @@ def browser_profile_path(application_root: Path, *, initialize: bool = False) ->
             # Read-only lookups are not refused here: they run while a browser is
             # live (browser_profile_metadata records use after launch).
             raise BrowserProfileUnsafe()
+        if os.name == "nt" and initialize:
+            # Chromium creates these known cookie directories before writing its
+            # database. Provision them inside the proven-owned selected profile
+            # with the app's private DACL so Chromium-created grants cannot make
+            # a newly launched session fail readmission. _profile_directory
+            # refuses existing unsafe/reparse state without repairing it, and
+            # read-only lookup remains strictly no-create.
+            default_profile = profile / "Default"
+            _profile_directory(default_profile, initialize=True)
+            _profile_directory(default_profile / "Network", initialize=True)
         _check_cookie_database_acls(profile)
         return profile
     except OSError:
