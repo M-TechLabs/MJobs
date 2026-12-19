@@ -278,11 +278,96 @@ class SecretScanSustain176Tests(unittest.TestCase):
             for excluded in (old, fake_secret_commit, floor, unrelated):
                 self.assertNotIn(excluded, commits)
 
+    def test_workflow_dispatch_uses_configured_floor_range(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, _archive())
+            self._init_repo(root)
+            floor = self._commit_file(root, "base.txt", "base\n", "Synthetic floor")
+            head = self._commit_file(root, "main.txt", "main\n", "Synthetic head")
+            env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_SHA": head}
+            self.assertEqual(
+                secret_scan.resolve_log_opts(root, env, {"main_history_floor": floor}),
+                f"{floor}..{head}",
+            )
+
+    def test_schedule_floor_missing_empty_invalid_or_unavailable_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, _archive())
+            self._init_repo(root)
+            floor = self._commit_file(root, "base.txt", "base\n", "Synthetic floor")
+            head = self._commit_file(root, "main.txt", "main\n", "Synthetic head")
+            env = {"GITHUB_EVENT_NAME": "schedule", "GITHUB_SHA": head}
+            for config in (
+                {},
+                {"main_history_floor": ""},
+                {"main_history_floor": "   "},
+                {"main_history_floor": "not-a-sha"},
+                {"main_history_floor": floor[:12]},
+                {"main_history_floor": "f" * 40},
+            ):
+                with self.subTest(config=config):
+                    with self.assertRaisesRegex(RuntimeError, "floor"):
+                        secret_scan.resolve_log_opts(root, env, config)
+            with self.subTest(config="environment fallback must not apply"):
+                with self.assertRaisesRegex(RuntimeError, "floor"):
+                    secret_scan.resolve_log_opts(
+                        root, {**env, "SECRET_SCAN_MAIN_FLOOR": floor}, {})
+
+    def test_schedule_floor_not_ancestor_of_head_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, _archive())
+            self._init_repo(root)
+            self._commit_file(root, "base.txt", "base\n", "Synthetic base")
+            self._git(root, "switch", "-c", "unrelated")
+            unrelated = self._commit_file(root, "other.txt", "other\n", "Synthetic unrelated")
+            self._git(root, "switch", "main")
+            head = self._commit_file(root, "main.txt", "main\n", "Synthetic main")
+            env = {"GITHUB_EVENT_NAME": "schedule", "GITHUB_SHA": head}
+            with self.assertRaisesRegex(RuntimeError, "ancestor"):
+                secret_scan.resolve_log_opts(root, env, {"main_history_floor": unrelated})
+
+    def test_main_fails_closed_without_configured_floor_and_runs_no_scanner(self):
+        archive = _archive()
+        real_run = subprocess.run
+        scanner_calls: list[list[str]] = []
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, archive)
+            self._init_repo(root)
+            head = self._commit_file(root, "main.txt", "main\n", "Synthetic main")
+            env = {"GITHUB_EVENT_NAME": "schedule", "GITHUB_SHA": head}
+
+            def fake_run(command, **kwargs):
+                if command[0] == "git":
+                    return real_run(command, **kwargs)
+                scanner_calls.append(command)
+                return subprocess.CompletedProcess(command, 0)
+
+            with patch.object(secret_scan, "ROOT", root), patch.object(
+                    secret_scan.platform, "system", return_value="Linux"), patch.object(
+                    secret_scan.platform, "machine", return_value="x86_64"), patch.object(
+                    secret_scan, "urlopen", return_value=_Response(archive)), patch.object(
+                    secret_scan.subprocess, "run", side_effect=fake_run):
+                with self.assertRaisesRegex(RuntimeError, "floor"):
+                    secret_scan.main(env)
+            self.assertEqual(scanner_calls, [])
+
     def test_scanner_source_and_workflow_never_request_all_refs(self):
         source = (ROOT / "tools/ci/secret_scan.py").read_text(encoding="utf-8")
         workflow = (ROOT / ".github/workflows/secret-scan.yml").read_text(encoding="utf-8")
         self.assertNotIn("--all", source)
         self.assertNotIn("--all", workflow)
+        self.assertNotIn("DEFAULT_MAIN_HISTORY_FLOOR", source)
+        self.assertNotIn("SECRET_SCAN_MAIN_FLOOR", source)
+
+    def test_repository_scanner_config_pins_reviewed_floor_with_reason(self):
+        config = json.loads((ROOT / ".github/secret-scanner.json").read_text("utf-8"))
+        self.assertEqual(
+            config["main_history_floor"],
+            "4bc80a7600faf60d9aab90f812771c865cce4144",
+        )
+        self.assertIn("PR #1775", config["main_history_floor_reason"])
+        self.assertTrue(config["main_history_floor_reason"].strip())
 
     def test_checksum_mismatch_stops_before_archive_or_execution(self):
         archive = _archive()

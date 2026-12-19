@@ -5,18 +5,13 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import tarfile
 import tempfile
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
-# Main-only history scanning starts at the merge commit that landed PR #1775
-# (the commit that cleared the synthetic fixtures from the current tree).
-# Older reviewed main history is already covered by the exact historical
-# fingerprints in .gitleaksignore; scanning it again would require re-adding
-# fingerprints for transient PR branch commits that never reached main's tree.
-DEFAULT_MAIN_HISTORY_FLOOR = '4bc80a7600faf60d9aab90f812771c865cce4144'
 
 
 def _run_git(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -104,7 +99,11 @@ def resolve_log_opts(root: Path, env: dict[str, str], config: dict) -> str:
         return _tip_range(root, head)
     if head is None:
         raise RuntimeError('Unable to resolve the main commit for a scoped secret scan')
-    floor = config.get('main_history_floor') or env.get('SECRET_SCAN_MAIN_FLOOR') or DEFAULT_MAIN_HISTORY_FLOOR
+    # The main scan floor is strictly reviewed configuration; never infer or
+    # fall back to another revision when it is missing, invalid or unavailable.
+    floor = config.get('main_history_floor') if isinstance(config, dict) else None
+    if not isinstance(floor, str) or not re.fullmatch(r'[0-9a-f]{40}', floor):
+        raise RuntimeError('Configured main history floor must be a reviewed full commit SHA; refusing an unscoped secret scan')
     floor_commit = _commit(root, floor)
     if floor_commit is None:
         raise RuntimeError('Configured main history floor commit is unavailable; refusing an unscoped secret scan')
