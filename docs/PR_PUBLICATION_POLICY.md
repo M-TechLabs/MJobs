@@ -65,6 +65,22 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
    (an assumption: no approved API model name is recorded elsewhere in this repository);
    the owner sets the exact API model ID in the `DEEPSEEK_REVIEW_MODEL` repository variable (unset at review time), and the default is only an unverified fallback that is logged as such. A missing
    `DEEPSEEK_API_KEY` is a clean skip.
+   Until the owner sets `DEEPSEEK_REVIEW_MODEL` to a verified model id, every log and
+   comment carries an explicit fallback-model warning; changing repository variables is
+   owner-only and is never done by the workflow or a worker. The workflow uses one
+   workflow-level concurrency group (`deepseek-first-pass-review-global`,
+   `cancel-in-progress: false`) shared by all PR runs, so GitHub keeps at most one
+   running and one pending review and a PR burst is serialized rather than running in
+   parallel (an older pending run is replaced by a newer one). Each run makes one
+   review call with bounded retries: default 3 attempts, exponential backoff with jitter
+   from a 2-second base capped at 30 seconds, `Retry-After` honored when present, and a
+   420-second total DeepSeek time cap (configurable by environment for tests). Only HTTP
+   429, 5xx, timeouts/network errors, and empty or unreadable HTTP 200 responses are
+   retried (plus one compatibility request without `reasoning_effort` after HTTP 400);
+   other 4xx responses fail immediately. After retries are exhausted the script still
+   posts one sanitized failure comment stating the sanitized cause (status code or
+   empty/unreadable content), then exits non-zero so the job fails instead of reporting
+   a misleading green check. It keeps the same comment-only permissions and triggers.
 
 ## Read-only preflight and classification
 

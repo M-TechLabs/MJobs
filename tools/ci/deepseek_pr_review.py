@@ -16,17 +16,34 @@ Safety contract (enforced by tests/unit/test_deepseek_pr_review.py):
 * the output is a first-pass comment. It is never a recorded independent GO.
 
 Environment: DEEPSEEK_API_KEY, GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_EVENT_PATH,
-optional GITHUB_API_URL, DEEPSEEK_API_URL, DEEPSEEK_REVIEW_MODEL (default
-``deepseek-v4-flash``; assumption, see docs/PR_PUBLICATION_POLICY.md),
-DEEPSEEK_REVIEW_REASONING_EFFORT (default ``high``), DEEPSEEK_REVIEW_MAX_DIFF_CHARS.
+optional GITHUB_API_URL, DEEPSEEK_API_URL, DEEPSEEK_REVIEW_MODEL (when unset or
+empty, an unverified fallback ``deepseek-v4-flash`` is used and the owner is
+warned; see docs/PR_PUBLICATION_POLICY.md), DEEPSEEK_REVIEW_REASONING_EFFORT
+(default ``high``), DEEPSEEK_REVIEW_MAX_DIFF_CHARS, DEEPSEEK_REVIEW_MAX_ATTEMPTS
+(default 3), DEEPSEEK_REVIEW_BACKOFF_BASE_SECONDS (default 2),
+DEEPSEEK_REVIEW_BACKOFF_MAX_SECONDS (default 30), DEEPSEEK_REVIEW_TOTAL_SECONDS
+(default 420, caps all DeepSeek attempts and waits), and
+DEEPSEEK_REVIEW_REQUEST_TIMEOUT_SECONDS (default 180).
+
+Retries are bounded and apply only to HTTP 429, 5xx, timeouts/network errors and
+empty or unreadable 200 responses. Non-retryable 4xx responses fail immediately
+(except the one compatibility attempt without ``reasoning_effort`` after HTTP 400).
+When no review can be produced after retries, the sanitized failure comment is
+still posted but the process exits non-zero so an empty review never reports green.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
+import math
 import os
+import random
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Callable
@@ -43,6 +60,12 @@ MAX_BODY_CHARS = 6_000
 MAX_TITLE_CHARS = 300
 MAX_FILES = 300
 MAX_COMMENT_CHARS = 60_000
+DEFAULT_MAX_ATTEMPTS = 3
+DEFAULT_BACKOFF_BASE_SECONDS = 2.0
+DEFAULT_BACKOFF_MAX_SECONDS = 30.0
+DEFAULT_TOTAL_SECONDS = 420.0
+DEFAULT_REQUEST_TIMEOUT_SECONDS = 180.0
+JITTER_LOW = 0.5
 SENSITIVE_PATH = re.compile(r"(^|/)(\.env[^/]*|[^/]*\.(pem|key|p12|pfx|jks)|id_rsa[^/]*|credentials[^/]*\.json)$", re.I)
 SECRET_PATTERNS = [
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", re.S),
@@ -53,11 +76,97 @@ SECRET_PATTERNS = [
     re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b"),
     re.compile(r"(?i)\b(api[_-]?key|secret|token|password)\b(\s*[:=]\s*)(['\"]?)[^\s'\"]{12,}"),
 ]
-Transport = Callable[[urllib.request.Request, int], tuple[int, bytes]]
+Transport = Callable[[urllib.request.Request, int], Any]
 
 
 class ReviewError(Exception):
     """Sanitized failure; ``str()`` is safe to print and post."""
+
+
+class _AttemptFailure(Exception):
+    """A retryable transport-level failure (timeout or network error)."""
+
+
+@dataclass(frozen=True)
+class RetryConfig:
+    """Bounded retry settings for the single DeepSeek review call."""
+
+    max_attempts: int = DEFAULT_MAX_ATTEMPTS
+    backoff_base: float = DEFAULT_BACKOFF_BASE_SECONDS
+    backoff_max: float = DEFAULT_BACKOFF_MAX_SECONDS
+    total_seconds: float = DEFAULT_TOTAL_SECONDS
+    request_timeout: float = DEFAULT_REQUEST_TIMEOUT_SECONDS
+
+
+def _env_int(env: dict[str, str], name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        value = int(str(env.get(name, "")).strip())
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, value))
+
+
+def _env_float(env: dict[str, str], name: str, default: float,
+               minimum: float = 0.0, maximum: float = 100_000.0) -> float:
+    try:
+        value = float(str(env.get(name, "")).strip())
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(value):
+        return default
+    return max(minimum, min(maximum, value))
+
+
+def retry_config_from_env(env: dict[str, str]) -> RetryConfig:
+    """Read the retry overrides, falling back to small safe defaults."""
+    return RetryConfig(
+        max_attempts=_env_int(env, "DEEPSEEK_REVIEW_MAX_ATTEMPTS", DEFAULT_MAX_ATTEMPTS, 1, 10),
+        backoff_base=_env_float(env, "DEEPSEEK_REVIEW_BACKOFF_BASE_SECONDS",
+                                DEFAULT_BACKOFF_BASE_SECONDS, maximum=300.0),
+        backoff_max=_env_float(env, "DEEPSEEK_REVIEW_BACKOFF_MAX_SECONDS",
+                               DEFAULT_BACKOFF_MAX_SECONDS, maximum=300.0),
+        total_seconds=_env_float(env, "DEEPSEEK_REVIEW_TOTAL_SECONDS",
+                                 DEFAULT_TOTAL_SECONDS, maximum=540.0),
+        request_timeout=_env_float(env, "DEEPSEEK_REVIEW_REQUEST_TIMEOUT_SECONDS",
+                                   DEFAULT_REQUEST_TIMEOUT_SECONDS, minimum=1.0, maximum=540.0),
+    )
+
+
+def _response_parts(result: Any) -> tuple[int, bytes, dict[str, str]]:
+    """Accept the legacy ``(status, body)`` transport tuple or ``(status, body, headers)``."""
+    if isinstance(result, tuple) and len(result) == 3:
+        status, body, headers = result
+        header_map = {str(key).lower(): str(value) for key, value in (headers or {}).items()}
+        return int(status), bytes(body or b""), header_map
+    status, body = result
+    return int(status), bytes(body or b""), {}
+
+
+def parse_retry_after(value: str | None, now: float | None = None) -> float | None:
+    """Parse a Retry-After header (delta-seconds or HTTP-date) into a bounded delay."""
+    if value is None:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        seconds = float(text)
+    except ValueError:
+        pass
+    else:
+        if math.isfinite(seconds):
+            return max(0.0, seconds)
+        return None
+    try:
+        when = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    current = time.time() if now is None else now
+    return max(0.0, when.timestamp() - current)
 
 
 def redact(text: str, extra_secrets: tuple[str, ...] = ()) -> str:
@@ -101,12 +210,18 @@ def skip_reason(event: dict, repository: str, api_key: str | None) -> str | None
     return None
 
 
-def _urlopen(request: urllib.request.Request, timeout: int) -> tuple[int, bytes]:
+def _urlopen(request: urllib.request.Request, timeout: int) -> tuple[int, bytes, dict[str, str]]:
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed https endpoints
-            return response.status, response.read()
+            headers = {str(key).lower(): str(value) for key, value in response.headers.items()}
+            return response.status, response.read(), headers
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read()[:2000]
+        try:
+            raw = exc.read()[:2000]
+        except OSError:
+            raw = b""
+        headers = {str(key).lower(): str(value) for key, value in (exc.headers or {}).items()}
+        return exc.code, raw, headers
 
 
 def _gh(transport: Transport, token: str, base: str, method: str, path: str, payload: dict | None = None) -> Any:
@@ -115,7 +230,7 @@ def _gh(transport: Transport, token: str, base: str, method: str, path: str, pay
         "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "mjobs-deepseek-first-pass",
         "Content-Type": "application/json"})
-    status, body = transport(request, 30)
+    status, body, _headers = _response_parts(transport(request, 30))
     if status >= 300:
         raise ReviewError(f"GitHub API {method} failed with HTTP {status}")
     return json.loads(body or b"null")
@@ -199,9 +314,45 @@ def build_messages(title: str, body: str, diff: str, notes: list[str], head_sha:
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
 
 
+def _status_cause(status: int) -> str:
+    if status == 429:
+        return f"DeepSeek API returned HTTP {status} (rate limited; retryable)"
+    if 500 <= status <= 599:
+        return f"DeepSeek API returned HTTP {status} (server error; retryable)"
+    hint = " (check the DEEPSEEK_REVIEW_MODEL setting)" if status in (400, 404, 422) else ""
+    return f"DeepSeek API returned HTTP {status} (non-retryable){hint}"
+
+
+def _review_from_response(body: bytes) -> tuple[str | None, str | None]:
+    try:
+        payload = json.loads(body)
+        text = payload["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None, "DeepSeek API returned unreadable content (HTTP 200; retryable)"
+    if text is None or (isinstance(text, str) and not text.strip()):
+        return None, "DeepSeek API returned empty content (HTTP 200; retryable)"
+    if not isinstance(text, str):
+        return None, "DeepSeek API returned unreadable content (HTTP 200; retryable)"
+    return text, None
+
+
 def call_deepseek(transport: Transport, api_key: str, url: str, model: str, effort: str,
-                  messages: list[dict]) -> str:
-    def attempt(with_effort: bool) -> tuple[int, bytes]:
+                  messages: list[dict], *, config: RetryConfig | None = None,
+                  sleep: Callable[[float], None] = time.sleep,
+                  monotonic: Callable[[], float] = time.monotonic,
+                  wall_time: Callable[[], float] = time.time,
+                  log: Callable[[str], None] | None = None,
+                  jitter: Callable[[], float] | None = None) -> str:
+    """Make one bounded review call, retrying only transient or empty/unreadable results."""
+    cfg = config or RetryConfig()
+    emit = log or (lambda _message: None)
+    started = monotonic()
+    deadline = started + cfg.total_seconds
+    send_effort = bool(effort)
+    compatibility_retry_used = False
+    last_cause = "DeepSeek API returned no usable review (retryable)"
+
+    def attempt(with_effort: bool, timeout: float) -> tuple[int, bytes, dict[str, str]]:
         payload: dict[str, Any] = {"model": model, "messages": messages, "stream": False,
                                    "temperature": 0.2, "max_tokens": 4096}
         if with_effort and effort:
@@ -210,25 +361,83 @@ def call_deepseek(transport: Transport, api_key: str, url: str, model: str, effo
             "Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
             "User-Agent": "mjobs-deepseek-first-pass"})
         try:
-            return transport(request, 180)
+            return _response_parts(transport(request, timeout))
         except TimeoutError as exc:
-            raise ReviewError("DeepSeek request timed out") from exc
+            raise _AttemptFailure("DeepSeek request timed out (retryable; timeout)") from exc
         except OSError as exc:
-            raise ReviewError(f"DeepSeek request failed ({type(exc).__name__})") from exc
+            raise _AttemptFailure(f"DeepSeek request failed ({type(exc).__name__}; retryable)") from exc
 
-    status, body = attempt(True)
-    if status == 400 and effort:  # the endpoint may not accept reasoning_effort for this model
-        status, body = attempt(False)
-    if status != 200:
-        hint = " (check the DEEPSEEK_REVIEW_MODEL setting)" if status in (400, 404, 422) else ""
-        raise ReviewError(f"DeepSeek API returned HTTP {status}{hint}")
-    try:
-        text = json.loads(body)["choices"][0]["message"]["content"]
-    except (ValueError, KeyError, IndexError, TypeError) as exc:
-        raise ReviewError("DeepSeek API returned an unreadable response") from exc
-    if not isinstance(text, str) or not text.strip():
-        raise ReviewError("DeepSeek API returned an empty review")
-    return text
+    for review_attempt in range(1, cfg.max_attempts + 1):
+        remaining_before = deadline - monotonic()
+        if review_attempt > 1 and remaining_before <= 0:
+            raise ReviewError(
+                f"{last_cause}; retry time budget of {cfg.total_seconds:g}s exhausted "
+                f"after {review_attempt - 1} attempt(s)")
+        timeout = cfg.request_timeout
+        if remaining_before > 0:
+            timeout = max(0.1, min(cfg.request_timeout, remaining_before))
+        try:
+            status, body, headers = attempt(send_effort, timeout)
+            if status == 400 and send_effort and not compatibility_retry_used:
+                # The endpoint may not accept reasoning_effort for this model. This one
+                # compatibility request does not consume a backoff retry.
+                remaining_after = deadline - monotonic()
+                if remaining_after > 0:
+                    emit("WARN: DeepSeek rejected reasoning_effort with HTTP 400; "
+                         "retrying once without reasoning_effort")
+                    send_effort = False
+                    compatibility_retry_used = True
+                    compat_timeout = max(0.1, min(cfg.request_timeout, remaining_after))
+                    status, body, headers = attempt(False, compat_timeout)
+        except _AttemptFailure as exc:
+            cause = str(exc)
+            retryable = True
+            retry_after = None
+        else:
+            if status == 200:
+                text, cause = _review_from_response(body)
+                if text is not None:
+                    return text
+                retryable = True
+                retry_after = None
+            else:
+                cause = _status_cause(status)
+                retryable = status == 429 or 500 <= status <= 599
+                retry_after = None
+                if retryable:
+                    retry_after = parse_retry_after(headers.get("retry-after"), wall_time())
+        last_cause = cause
+        if not retryable:
+            raise ReviewError(f"{cause} after {review_attempt} attempt(s)")
+        if review_attempt >= cfg.max_attempts:
+            raise ReviewError(f"{cause}; retries exhausted after {review_attempt} attempt(s)")
+
+        if retry_after is not None:
+            delay = retry_after
+            delay_note = "Retry-After"
+        else:
+            backoff = min(cfg.backoff_base * (2 ** (review_attempt - 1)), cfg.backoff_max)
+            factor = JITTER_LOW + (1.0 - JITTER_LOW) * (jitter() if jitter is not None else random.random())
+            delay = max(0.0, backoff * factor)
+            delay_note = "exponential backoff with jitter"
+        remaining = deadline - monotonic()
+        if delay > remaining:
+            if retry_after is not None:
+                raise ReviewError(
+                    f"{cause}; retry time budget of {cfg.total_seconds:g}s cannot satisfy "
+                    f"Retry-After {delay:g}s after {review_attempt} attempt(s)")
+            raise ReviewError(
+                f"{cause}; retry time budget of {cfg.total_seconds:g}s exhausted "
+                f"after {review_attempt} attempt(s)")
+        if delay > 0:
+            emit(f"WARN: DeepSeek attempt {review_attempt}/{cfg.max_attempts} failed: {cause}; "
+                 f"retrying in {delay:.2f}s ({delay_note})")
+            sleep(delay)
+        else:
+            emit(f"WARN: DeepSeek attempt {review_attempt}/{cfg.max_attempts} failed: {cause}; "
+                 "retrying immediately")
+
+    raise ReviewError(f"{last_cause}; retries exhausted after {cfg.max_attempts} attempt(s)")
 
 
 def sanitize_review(text: str, secrets: tuple[str, ...] = ()) -> str:
@@ -259,18 +468,35 @@ HEADER = (
     "superseded when the head changes.\n\n"
 )
 
+MODEL_FALLBACK_NOTE = (
+    "> **Model configuration warning:** `DEEPSEEK_REVIEW_MODEL` is unset or empty, so the unverified "
+    "fallback default `{model}` was used. The repository owner must set the `DEEPSEEK_REVIEW_MODEL` "
+    "repository variable to a verified model id.\n\n"
+)
 
-def render_comment(sha: str, model: str, review: str, notes: list[str], secrets: tuple[str, ...] = ()) -> str:
-    out = HEADER.format(sha=sha, model=redact(model)) + sanitize_review(review, secrets)
+
+def render_comment(sha: str, model: str, review: str, notes: list[str],
+                   secrets: tuple[str, ...] = (), *, model_fallback: bool = False) -> str:
+    safe_model = safe_text(redact(model, secrets), 80)
+    out = HEADER.format(sha=sha, model=safe_model)
+    if model_fallback:
+        out += MODEL_FALLBACK_NOTE.format(model=safe_model)
+    out += sanitize_review(review, secrets)
     if notes:
         out += "\n\n<sub>Input limits: " + "; ".join(safe_text(n, 300, secrets) for n in notes) + ".</sub>"
     return out
 
 
-def render_unavailable(sha: str, model: str, reason: str) -> str:
-    return (HEADER.format(sha=sha, model=redact(model)) +
-            f"**No review was produced for this head.** {redact(reason)}. This is not a pass or a GO; "
-            "rely on independent human or tool review.")
+def render_unavailable(sha: str, model: str, reason: str, *,
+                       secrets: tuple[str, ...] = (), model_fallback: bool = False) -> str:
+    safe_model = safe_text(redact(model, secrets), 80)
+    out = HEADER.format(sha=sha, model=safe_model)
+    if model_fallback:
+        out += MODEL_FALLBACK_NOTE.format(model=safe_model)
+    return (out +
+            f"**No review was produced for this head.** {redact(reason, secrets)}. This is not a pass or a GO; "
+            "the review check fails so an empty or failed review is never reported as success. "
+            "Rely on independent human or tool review.")
 
 
 def upsert_comment(transport: Transport, token: str, base: str, repository: str, number: int, body: str) -> str:
@@ -292,7 +518,10 @@ def upsert_comment(transport: Transport, token: str, base: str, repository: str,
     return "created"
 
 
-def run(env: dict[str, str], transport: Transport = _urlopen, log: Callable[[str], None] = print) -> int:
+def run(env: dict[str, str], transport: Transport = _urlopen, log: Callable[[str], None] = print,
+        *, sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
+        wall_time: Callable[[], float] = time.time) -> int:
     repository = env.get("GITHUB_REPOSITORY", "")
     api_key = env.get("DEEPSEEK_API_KEY", "")
     token = env.get("GITHUB_TOKEN", "")
@@ -312,16 +541,23 @@ def run(env: dict[str, str], transport: Transport = _urlopen, log: Callable[[str
     pr = event["pull_request"]
     number, sha = pr["number"], pr["head"]["sha"]
     secrets = (api_key, token)
-    model = env.get("DEEPSEEK_REVIEW_MODEL") or DEFAULT_MODEL
-    log(f"model: {safe_text(model, 80)} "
-        + ("(from DEEPSEEK_REVIEW_MODEL)" if env.get("DEEPSEEK_REVIEW_MODEL")
-           else "(unverified fallback default; the owner should set DEEPSEEK_REVIEW_MODEL)"))
+    configured_model = (env.get("DEEPSEEK_REVIEW_MODEL") or "").strip()
+    model = configured_model or DEFAULT_MODEL
+    model_fallback = not configured_model
+    if model_fallback:
+        log(f"WARN: model: {safe_text(model, 80)} (unverified fallback default; "
+            "DEEPSEEK_REVIEW_MODEL is unset or empty; the repository owner must set the "
+            "DEEPSEEK_REVIEW_MODEL repository variable to a verified model id)")
+    else:
+        log(f"model: {safe_text(model, 80)} (from DEEPSEEK_REVIEW_MODEL)")
     effort = env.get("DEEPSEEK_REVIEW_REASONING_EFFORT", DEFAULT_EFFORT)
     gh_base = env.get("GITHUB_API_URL") or DEFAULT_GITHUB_API
+    retry_config = retry_config_from_env(env)
     try:
         max_chars = max(1000, int(env.get("DEEPSEEK_REVIEW_MAX_DIFF_CHARS", DEFAULT_MAX_DIFF_CHARS)))
     except ValueError:
         max_chars = DEFAULT_MAX_DIFF_CHARS
+    failure: ReviewError | None = None
     try:
         files = collect_files(transport, token, gh_base, repository, number)
         diff, notes = build_diff(files, max_chars, secrets)
@@ -329,14 +565,18 @@ def run(env: dict[str, str], transport: Transport = _urlopen, log: Callable[[str
                                   diff, notes, sha)
         try:
             review = call_deepseek(transport, api_key, env.get("DEEPSEEK_API_URL") or DEFAULT_API_URL,
-                                   model, effort, messages)
-            body = render_comment(sha, model, review, notes, secrets)
+                                   model, effort, messages, config=retry_config, sleep=sleep,
+                                   monotonic=monotonic, wall_time=wall_time, log=log)
+            body = render_comment(sha, model, review, notes, secrets, model_fallback=model_fallback)
         except ReviewError as exc:
-            log(f"WARN: {exc}")
-            body = render_unavailable(sha, model, str(exc))
+            failure = exc
+            log(f"ERROR: DeepSeek first-pass review failed: {redact(str(exc), secrets)}")
+            body = render_unavailable(sha, model, str(exc), secrets=secrets, model_fallback=model_fallback)
         log(f"comment {upsert_comment(transport, token, gh_base, repository, number, body)} on PR #{number}")
     except ReviewError as exc:
-        log(f"ERROR: {exc}")
+        log(f"ERROR: {redact(str(exc), secrets)}")
+        return 1
+    if failure is not None:
         return 1
     return 0
 
