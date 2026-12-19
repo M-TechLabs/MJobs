@@ -1380,6 +1380,11 @@ def refresh_company_source(store, operation, check=None):
             import_guard=import_guard, import_receipt=imported_receipt, extra_profile_ids=profiles[1:],
             batch_counts=batch_counts)
         imported = True
+        try:  # Advisory ranking must never fail a completed collection.
+            from services.company_discovery.source_priority import recompute_source_priorities
+            recompute_source_priorities(store, profiles[0], source_ids=[source_id])
+        except Exception:
+            pass
     except Exception as failure:
         code = failure.code if isinstance(failure, PublicFetchError) else str(failure) if isinstance(failure, ValueError) and str(failure).isidentifier() else type(failure).__name__
         structural = (code in {'MONITOR_FEED_CHANGED', 'MONITOR_CAREER_URL_CHANGED', 'COMPANY_JOB_FEED_INVALID', 'COMPANY_JOB_FEED_STRATEGY_INVALID', 'REDIRECT_BLOCKED'}
