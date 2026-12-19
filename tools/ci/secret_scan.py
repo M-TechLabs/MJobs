@@ -24,8 +24,10 @@ def _run_git(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
 def _commit(root: Path, revision: object) -> str | None:
     if not isinstance(revision, str):
         return None
-    value = revision.strip()
-    if not value or value.startswith('-') or any(character.isspace() for character in value):
+    if not revision or revision.startswith('-') or any(character.isspace() for character in revision):
+        return None
+    value = revision
+    if re.fullmatch(r'[0-9a-fA-F]{40}', value) and value != value.lower():
         return None
     if set(value) <= {'0'}:
         return None
@@ -46,23 +48,35 @@ def _event_payload(env: dict[str, str]) -> dict:
 
 
 def _resolve_pull_request_base(root: Path, env: dict[str, str], payload: dict) -> str | None:
-    candidates: list[str] = []
+    explicit_candidates: list[str] = []
     for value in (env.get('PR_BASE_SHA'), env.get('MERGE_GROUP_BASE_SHA')):
         if value:
-            candidates.append(value)
+            explicit_candidates.append(value)
     pull_request = payload.get('pull_request')
     if isinstance(pull_request, dict):
         base = pull_request.get('base')
         if isinstance(base, dict) and isinstance(base.get('sha'), str):
-            candidates.append(base['sha'])
+            explicit_candidates.append(base['sha'])
     merge_group = payload.get('merge_group')
     if isinstance(merge_group, dict) and isinstance(merge_group.get('base_sha'), str):
-        candidates.append(merge_group['base_sha'])
+        explicit_candidates.append(merge_group['base_sha'])
+    for candidate in explicit_candidates:
+        commit = _commit(root, candidate)
+        if commit:
+            return commit
+    base_refs: list[str] = []
     for name in (env.get('GITHUB_BASE_REF'), env.get('PR_BASE_REF')):
-        if name:
-            candidates.extend((f'origin/{name}', name))
-    candidates.extend(('origin/main', 'main'))
-    for candidate in candidates:
+        if isinstance(name, str) and name.strip():
+            base_refs.append(name.strip())
+    if base_refs:
+        for name in base_refs:
+            for candidate in (f'origin/{name}', name):
+                commit = _commit(root, candidate)
+                if commit:
+                    return commit
+        raise RuntimeError(
+            'Provided pull request base ref could not be resolved; refusing an unscoped secret scan')
+    for candidate in ('origin/main', 'main'):
         commit = _commit(root, candidate)
         if commit:
             return commit
@@ -71,32 +85,72 @@ def _resolve_pull_request_base(root: Path, env: dict[str, str], payload: dict) -
 
 def _tip_range(root: Path, head: str) -> str:
     parent = _commit(root, f'{head}^1')
-    return f'{parent}..{head}' if parent else head
+    if parent is not None:
+        return f'{parent}..{head}'
+    shallow = _run_git(root, 'rev-parse', '--is-shallow-repository')
+    if shallow.returncode == 0 and shallow.stdout.strip() == 'true':
+        raise RuntimeError(
+            'Shallow clone lacks the pushed commit first parent; refusing a partial secret scan')
+    # A true root commit has no parent; scanning it alone is the complete tip range.
+    return head
+
+
+def _resolve_head(root: Path, env: dict[str, str]) -> str | None:
+    if 'GITHUB_SHA' in env and env.get('GITHUB_SHA') is not None:
+        head = _commit(root, env.get('GITHUB_SHA'))
+        if head is None:
+            raise RuntimeError(
+                'Provided GITHUB_SHA commit is unavailable; refusing an unscoped secret scan')
+        return head
+    return _commit(root, 'HEAD')
+
+
+def _require_nonempty_range(root: Path, base: str, head: str, label: str) -> None:
+    if base == head:
+        raise RuntimeError(f'{label} base equals head; refusing an empty secret scan')
+    count = _run_git(root, 'rev-list', '--count', f'{base}..{head}')
+    if count.returncode != 0:
+        raise RuntimeError(f'Unable to count {label.lower()} commits; refusing an unscoped secret scan')
+    if count.stdout.strip() in {'', '0'}:
+        raise RuntimeError(f'{label} range contains no commits; refusing an empty secret scan')
 
 
 def resolve_log_opts(root: Path, env: dict[str, str], config: dict) -> str:
     """Return a git revision range limited to the commits relevant to this run."""
     payload = _event_payload(env)
     event = str(env.get('GITHUB_EVENT_NAME', '')).strip()
-    head = _commit(root, env.get('GITHUB_SHA')) or _commit(root, 'HEAD')
+    head = _resolve_head(root, env)
     if event in {'pull_request', 'merge_group'}:
         base = _resolve_pull_request_base(root, env, payload)
         if base is None:
             raise RuntimeError('Unable to resolve the pull request base commit for a scoped secret scan')
         if head is None:
             raise RuntimeError('Unable to resolve the pull request head commit for a scoped secret scan')
+        _require_nonempty_range(root, base, head, 'Pull request')
         if _run_git(root, 'merge-base', base, head).returncode != 0:
             raise RuntimeError('Pull request base and head do not share history; refusing an unscoped secret scan')
         return f'{base}..{head}'
     if event == 'push':
-        before = env.get('PUSH_BEFORE_SHA') or payload.get('before')
-        before_commit = _commit(root, before)
+        before = env.get('PUSH_BEFORE_SHA')
+        if before is None or before == '':
+            before = payload.get('before')
         if head is None:
             raise RuntimeError('Unable to resolve the pushed commit for a scoped secret scan')
-        if (before_commit and before_commit != head
-                and _run_git(root, 'merge-base', '--is-ancestor', before_commit, head).returncode == 0):
-            return f'{before_commit}..{head}'
-        return _tip_range(root, head)
+        if before is None or before == '':
+            return _tip_range(root, head)
+        if not isinstance(before, str):
+            raise RuntimeError('Pushed before value is invalid; refusing an unscoped secret scan')
+        if set(before) <= {'0'}:
+            return _tip_range(root, head)
+        before_commit = _commit(root, before)
+        if before_commit is None:
+            raise RuntimeError('Unable to resolve the pushed before commit; refusing an unscoped secret scan')
+        if before_commit == head:
+            raise RuntimeError('Pushed before and head are identical; refusing an empty secret scan')
+        if _run_git(root, 'merge-base', '--is-ancestor', before_commit, head).returncode != 0:
+            raise RuntimeError(
+                'Pushed before commit is not an ancestor of the pushed head; refusing an unscoped secret scan after a history rewrite')
+        return f'{before_commit}..{head}'
     if head is None:
         raise RuntimeError('Unable to resolve the main commit for a scoped secret scan')
     # The main scan floor is strictly reviewed configuration; never infer or

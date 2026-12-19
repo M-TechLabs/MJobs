@@ -216,6 +216,134 @@ class SecretScanSustain176Tests(unittest.TestCase):
                 secret_scan.resolve_log_opts(
                     root, {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_SHA": feature_head}, {})
 
+    def test_pull_request_base_ref_present_but_unresolvable_does_not_fall_back_to_origin_main(self):
+        archive = _archive()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, archive)
+            self._init_repo(root)
+            base = self._commit_file(root, "README.md", "base\n", "Synthetic base")
+            self._git(root, "update-ref", "refs/remotes/origin/main", base)
+            self._git(root, "switch", "-c", "feature")
+            feature_head = self._commit_file(root, "feature.txt", "feature\n", "Synthetic PR change")
+            env = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "missing-base",
+                   "GITHUB_SHA": feature_head}
+            with self.assertRaisesRegex(RuntimeError, "base ref"):
+                secret_scan.resolve_log_opts(root, env, {})
+
+    def test_pull_request_without_any_base_input_falls_back_to_origin_main(self):
+        archive = _archive()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, archive)
+            self._init_repo(root)
+            base = self._commit_file(root, "README.md", "base\n", "Synthetic base")
+            self._git(root, "update-ref", "refs/remotes/origin/main", base)
+            self._git(root, "switch", "-c", "feature")
+            feature_head = self._commit_file(root, "feature.txt", "feature\n", "Synthetic PR change")
+            env = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_SHA": feature_head}
+            self.assertEqual(
+                secret_scan.resolve_log_opts(root, env, {}),
+                f"{base}..{feature_head}",
+            )
+
+    def test_pull_request_base_equals_head_or_empty_range_refuses_scan(self):
+        archive = _archive()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, archive)
+            self._init_repo(root)
+            older = self._commit_file(root, "README.md", "base\n", "Synthetic older base")
+            newer = self._commit_file(root, "main.txt", "main\n", "Synthetic newer base")
+            with self.subTest(case="base equals head"):
+                env = {"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": newer,
+                       "GITHUB_SHA": newer}
+                with self.assertRaisesRegex(RuntimeError, "empty secret scan"):
+                    secret_scan.resolve_log_opts(root, env, {})
+            with self.subTest(case="zero commit range"):
+                env = {"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": newer,
+                       "GITHUB_SHA": older}
+                with self.assertRaisesRegex(RuntimeError, "no commits"):
+                    secret_scan.resolve_log_opts(root, env, {})
+
+    def test_pull_request_base_from_event_payload(self):
+        archive = _archive()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, archive)
+            self._init_repo(root)
+            base = self._commit_file(root, "README.md", "base\n", "Synthetic base")
+            self._git(root, "switch", "-c", "feature")
+            feature_head = self._commit_file(root, "feature.txt", "feature\n", "Synthetic PR change")
+            event = root / "event.json"
+            event.write_text(json.dumps({"pull_request": {"base": {"sha": base}}}), encoding="utf-8")
+            env = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event),
+                   "GITHUB_SHA": feature_head}
+            self.assertEqual(
+                secret_scan.resolve_log_opts(root, env, {}),
+                f"{base}..{feature_head}",
+            )
+
+    def test_merge_group_scope_and_payload_base(self):
+        archive = _archive()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, archive)
+            self._init_repo(root)
+            base = self._commit_file(root, "README.md", "base\n", "Synthetic base")
+            self._git(root, "switch", "-c", "queue")
+            queue_head = self._commit_file(root, "queue.txt", "queue\n", "Synthetic queue commit")
+            event = root / "merge-group.json"
+            event.write_text(json.dumps({"merge_group": {"base_sha": base}}), encoding="utf-8")
+            env = {"GITHUB_EVENT_NAME": "merge_group", "GITHUB_EVENT_PATH": str(event),
+                   "GITHUB_SHA": queue_head}
+            self.assertEqual(
+                secret_scan.resolve_log_opts(root, env, {}),
+                f"{base}..{queue_head}",
+            )
+            command = self._scanner_command(root, archive, env)
+            log_opts = self._log_opts(command)
+            self.assertEqual(log_opts, f"{base}..{queue_head}")
+            commits = self._git(root, "log", "--format=%H", log_opts).splitlines()
+            self.assertEqual(commits, [queue_head])
+
+    def test_merge_group_environment_base_sha_is_supported(self):
+        archive = _archive()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, archive)
+            self._init_repo(root)
+            base = self._commit_file(root, "README.md", "base\n", "Synthetic base")
+            self._git(root, "switch", "-c", "queue")
+            queue_head = self._commit_file(root, "queue.txt", "queue\n", "Synthetic queue commit")
+            env = {"GITHUB_EVENT_NAME": "merge_group", "MERGE_GROUP_BASE_SHA": base,
+                   "GITHUB_SHA": queue_head}
+            self.assertEqual(
+                secret_scan.resolve_log_opts(root, env, {}),
+                f"{base}..{queue_head}",
+            )
+
+    def test_provided_unresolvable_github_sha_fails_closed_instead_of_using_head(self):
+        archive = _archive()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, archive)
+            self._init_repo(root)
+            base = self._commit_file(root, "README.md", "base\n", "Synthetic base")
+            self._git(root, "switch", "-c", "feature")
+            self._commit_file(root, "feature.txt", "feature\n", "Synthetic PR change")
+            env = {"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": base,
+                   "GITHUB_SHA": "f" * 40}
+            with self.assertRaisesRegex(RuntimeError, "GITHUB_SHA"):
+                secret_scan.resolve_log_opts(root, env, {})
+
+    def test_absent_github_sha_uses_local_head_for_local_invocation(self):
+        archive = _archive()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, archive)
+            self._init_repo(root)
+            base = self._commit_file(root, "README.md", "base\n", "Synthetic base")
+            self._git(root, "switch", "-c", "feature")
+            feature_head = self._commit_file(root, "feature.txt", "feature\n", "Synthetic PR change")
+            env = {"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": base}
+            self.assertEqual(
+                secret_scan.resolve_log_opts(root, env, {}),
+                f"{base}..{feature_head}",
+            )
+
     def test_push_mode_scans_only_new_commits_on_main(self):
         archive = _archive()
         with tempfile.TemporaryDirectory() as directory:
@@ -244,6 +372,80 @@ class SecretScanSustain176Tests(unittest.TestCase):
             head = self._commit_file(root, "main.txt", "main\n", "Synthetic main push")
             env = {"GITHUB_EVENT_NAME": "push", "PUSH_BEFORE_SHA": "0" * 40, "GITHUB_SHA": head}
             self.assertEqual(secret_scan.resolve_log_opts(root, env, {}), f"{base}..{head}")
+
+    def test_zero_before_initial_root_commit_push_uses_tip_range(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, _archive())
+            self._init_repo(root)
+            root_head = self._commit_file(root, "README.md", "base\n", "Synthetic initial commit")
+            env = {"GITHUB_EVENT_NAME": "push", "PUSH_BEFORE_SHA": "0" * 40,
+                   "GITHUB_SHA": root_head}
+            self.assertEqual(secret_scan.resolve_log_opts(root, env, {}), root_head)
+            commits = self._git(root, "log", "--format=%H", root_head).splitlines()
+            self.assertEqual(commits, [root_head])
+
+    def test_push_force_rewrite_non_ancestor_before_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, _archive())
+            self._init_repo(root)
+            self._commit_file(root, "README.md", "base\n", "Synthetic base")
+            self._git(root, "switch", "-c", "rewritten")
+            rewritten_before = self._commit_file(root, "other.txt", "other\n", "Synthetic old tip")
+            self._git(root, "switch", "main")
+            head = self._commit_file(root, "main.txt", "main\n", "Synthetic pushed main head")
+            env = {"GITHUB_EVENT_NAME": "push", "PUSH_BEFORE_SHA": rewritten_before,
+                   "GITHUB_SHA": head}
+            with self.assertRaisesRegex(RuntimeError, "not an ancestor"):
+                secret_scan.resolve_log_opts(root, env, {})
+
+    def test_push_before_and_head_equal_refuses_empty_scan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, _archive())
+            self._init_repo(root)
+            head = self._commit_file(root, "main.txt", "main\n", "Synthetic main")
+            env = {"GITHUB_EVENT_NAME": "push", "PUSH_BEFORE_SHA": head, "GITHUB_SHA": head}
+            with self.assertRaisesRegex(RuntimeError, "empty secret scan"):
+                secret_scan.resolve_log_opts(root, env, {})
+
+    def test_push_before_from_event_payload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, _archive())
+            self._init_repo(root)
+            before = self._commit_file(root, "README.md", "base\n", "Synthetic base")
+            head = self._commit_file(root, "main.txt", "main\n", "Synthetic main push")
+            event = root / "push-event.json"
+            event.write_text(json.dumps({"before": before}), encoding="utf-8")
+            env = {"GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_PATH": str(event),
+                   "GITHUB_SHA": head}
+            self.assertEqual(
+                secret_scan.resolve_log_opts(root, env, {}),
+                f"{before}..{head}",
+            )
+
+    def test_commit_rejects_invalid_revisions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, _archive())
+            self._init_repo(root)
+            head = self._commit_file(root, "README.md", "base\n", "Synthetic base")
+            self.assertEqual(secret_scan._commit(root, head), head)
+            for bad in ("-main", "--help", "HEAD HEAD", " main", "main ", "main\n",
+                        "0" * 40, "0" * 7, "", head.upper()):
+                with self.subTest(revision=bad):
+                    self.assertIsNone(secret_scan._commit(root, bad))
+
+    def test_tip_range_fails_clearly_for_shallow_clone_without_parent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, _archive())
+            self._init_repo(root)
+            self._commit_file(root, "a.txt", "a\n", "Synthetic first commit")
+            head = self._commit_file(root, "b.txt", "b\n", "Synthetic shallow tip")
+            git_dir = Path(self._git(root, "rev-parse", "--absolute-git-dir"))
+            (git_dir / "shallow").write_text(f"{head}\n", encoding="ascii")
+            self.assertEqual(self._git(root, "rev-parse", "--is-shallow-repository"), "true")
+            with self.assertRaisesRegex(RuntimeError, "Shallow clone"):
+                secret_scan.resolve_log_opts(
+                    root, {"GITHUB_EVENT_NAME": "push", "PUSH_BEFORE_SHA": "0" * 40,
+                           "GITHUB_SHA": head}, {})
 
     def test_schedule_mode_scans_main_history_from_reviewed_floor_only(self):
         archive = _archive()
@@ -355,8 +557,19 @@ class SecretScanSustain176Tests(unittest.TestCase):
     def test_scanner_source_and_workflow_never_request_all_refs(self):
         source = (ROOT / "tools/ci/secret_scan.py").read_text(encoding="utf-8")
         workflow = (ROOT / ".github/workflows/secret-scan.yml").read_text(encoding="utf-8")
-        self.assertNotIn("--all", source)
-        self.assertNotIn("--all", workflow)
+        self.assertNotIn("--log-opts=--all", source)
+        self.assertNotRegex(source, r"--log-opts\s*=\s*--all\b")
+        workflow_doc = yaml.load(workflow, Loader=yaml.BaseLoader)
+        for job in workflow_doc.get("jobs", {}).values():
+            for step in job.get("steps", []):
+                script = str(step.get("run", ""))
+                self.assertNotIn("--log-opts=--all", script)
+                self.assertNotRegex(script, r"(?<![\w-])--all(?![\w-])")
+        checkout = next(
+            step for step in workflow_doc["jobs"]["scan"]["steps"]
+            if str(step.get("uses", "")).startswith("actions/checkout@"))
+        self.assertEqual(checkout["with"]["fetch-depth"], "0")
+        self.assertEqual(checkout["with"]["persist-credentials"], "false")
         self.assertNotIn("DEFAULT_MAIN_HISTORY_FLOOR", source)
         self.assertNotIn("SECRET_SCAN_MAIN_FLOOR", source)
 
