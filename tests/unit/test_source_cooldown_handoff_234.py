@@ -43,7 +43,7 @@ def test_429_cooldown_persists_before_worker_retry_and_prevents_early_claim(tmp_
         return httpx.Response(429, headers={"Retry-After": "120"}, request=request)
 
     transport = httpx.MockTransport(response)
-    monkeypatch.setattr(greenhouse, "SourceTransport", lambda _check: transport)
+    monkeypatch.setattr("services.discovery.sources.http_client.SourceTransport", lambda _check: transport)
     monkeypatch.setattr("workers.tasks.Store", lambda _url: Store(url))
     monkeypatch.setattr("services.discovery.sources.collect.datetime", FrozenDateTime)
     monkeypatch.setattr("workers.retries.datetime", FrozenDateTime)

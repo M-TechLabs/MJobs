@@ -185,3 +185,22 @@ covers saved JD skill labels with exact whole-term matching; it does not score
 semantic alignment or infer qualifications. It uses no external provider and
 does not change application-submission policy. Tests: unit.test_jd_quality and
 integration.test_jd_quality_audit.
+
+MJ-REF-051 adds durable, immutable, versioned ATS compatibility profile storage
+(`ats_compatibility_profiles` and `ats_compatibility_profile_evidence`) and
+read-only profile-scoped GET routes under
+`/profiles/{profile_id}/ats-resume-compatibility/` for registered profile
+readback and selected-document evaluation, plus a Documents-screen panel. Profiles
+are application-owned configuration registered through
+`services.documents.ats_compatibility_registry.register_ats_compatibility_profile`;
+the pure evaluator remains fail-closed UNKNOWN for stale, not-yet-effective,
+malformed, mismatched-evidence or unsupported-provider selections. Responses show
+local format/parser signals with evidence references, applicability, confidence,
+limitations and the unchanged original document SHA-256; they never produce a
+numeric employer hiring score and never mutate resume bytes or career facts. The
+prerequisite MJ-REQ-112 remains PARTIAL, no vendor-specific rules are asserted,
+and canonical profile registration/seeding remains an explicit application step.
+Tests: unit.test_ats_resume_compatibility_462,
+integration.test_ats_resume_compatibility_462_api,
+integration.test_ats_compatibility_app_mount, and
+apps/web/src/ats-resume-compatibility.test.tsx.

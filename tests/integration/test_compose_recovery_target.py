@@ -433,13 +433,17 @@ class ComposeRecoveryTargetTests(unittest.TestCase):
 
         inspect_calls = [command for command, _ in compose_calls
                          if command[:2] == ["docker", "inspect"] and ".Config.Labels" in command[3]]
-        self.assertEqual(len(inspect_calls), 2 * len(compose_recovery.RECOVERY_MUTATION_SERVICES))
+        # Initial preflight (10), post-restart identity checks for redis/worker/source-worker
+        # before health waits (3), then recovered preflight (10).
+        self.assertEqual(len(inspect_calls), 2 * len(compose_recovery.RECOVERY_MUTATION_SERVICES) + 3)
         replacement_inspections = [command for command, _ in compose_calls
                                    if command[:2] == ["docker", "inspect"]
                                    and command[-1] == "replacement-fixture-worker"]
-        self.assertEqual(len(replacement_inspections), 2)
+        self.assertEqual(len(replacement_inspections), 4)
         self.assertIn(".Config.Labels", replacement_inspections[0][3])
         self.assertIn(".State.Health", replacement_inspections[1][3])
+        self.assertIn(".Config.Labels", replacement_inspections[2][3])
+        self.assertIn(".State.Health", replacement_inspections[3][3])
         self.assertTrue(any(command[-4:] == ["ps", "--all", "-q", "worker"] for command, _ in compose_calls
                             if command[:2] == ["docker", "compose"]))
         self.assertTrue(any("stop" in command and "company-discovery-worker" in command

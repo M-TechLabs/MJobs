@@ -1,0 +1,661 @@
+"""Durable registry and read-only evaluation integration for MJ-REF-051.
+
+The pure evaluator in :mod:`services.documents.ats_resume_compatibility` owns
+the fail-closed observation contract.  This module adds the application-owned,
+versioned profile store and the profile-scoped document evaluation boundary.
+It never writes resume bytes, never emits a hiring score, and never turns an
+unknown provider or unsupported rule into an observed compatibility claim.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from datetime import date, datetime, timezone
+import hashlib
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError, NoResultFound, SQLAlchemyError
+
+from packages.persistence.ats_compatibility import (
+    ats_compatibility_profile_evidence,
+    ats_compatibility_profiles,
+)
+from packages.persistence.store import identity
+from services.documents.ats_resume_compatibility import (
+    MAX_EVIDENCE_BYTES,
+    MAX_EVIDENCE_TOTAL_BYTES,
+    MAX_PROFILE_EVIDENCE,
+    MAX_PROFILE_ID_CHARS,
+    _PROVIDERS,
+    _profile_valid,
+    evaluate_ats_resume_compatibility,
+)
+from services.documents.library import read_library_document
+from services.documents.uploads import UploadIntegrityError, read_resume
+
+
+PROFILE_APPLICABILITY_GENERIC = "GENERIC_LOCAL_ONLY"
+PROFILE_APPLICABILITY_PROVIDER = "PROVIDER_SCOPED_UNVERIFIED"
+
+LIMITATIONS = (
+    "These are local format and text-parser observations for the selected bytes, "
+    "not an employer hiring score, ranking, or prediction of hiring outcomes.",
+    "Provider-specific applicability and rules remain UNKNOWN unless verified "
+    "provider applicability and source evidence exist.",
+    "The original document was read only; no resume bytes, facts, or profile "
+    "versions were modified.",
+)
+
+
+class AtsCompatibilityRegistryError(ValueError):
+    """Sanitized service error for registry and evaluation operations."""
+
+    def __init__(self, code: str, message: str, status_code: int = 422):
+        super().__init__(message)
+        self.code = code
+        self.status_code = status_code
+
+
+def _fail(code: str, message: str, status_code: int = 422):
+    raise AtsCompatibilityRegistryError(code, message, status_code)
+
+
+def _valid_text(value: object, *, max_chars: int) -> bool:
+    return (
+        type(value) is str
+        and 0 < len(value) <= max_chars
+        and value.strip() == value
+        and not any(ord(character) < 32 or ord(character) == 127 for character in value)
+    )
+
+
+def _validate_profile_id(value: object, *, code: str = "ATS_PROFILE_ID_INVALID",
+                         status_code: int = 422) -> str:
+    if not _valid_text(value, max_chars=MAX_PROFILE_ID_CHARS):
+        _fail(code, "A valid compatibility profile ID is required", status_code)
+    return value
+
+
+def _validate_as_of(value: object, *, required: bool) -> str | None:
+    if value is None and not required:
+        return None
+    if type(value) is not str or len(value) != 10:
+        _fail("ATS_COMPATIBILITY_DATE_INVALID", "Evaluation date must be YYYY-MM-DD")
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        _fail("ATS_COMPATIBILITY_DATE_INVALID", "Evaluation date must be YYYY-MM-DD")
+    return value
+
+
+def _validate_evidence_content(value: object, *, profile: dict) -> dict[str, bytes]:
+    raw_evidence = profile.get("evidence")
+    if type(raw_evidence) is not list:
+        _fail(
+            "ATS_COMPATIBILITY_PROFILE_INVALID",
+            "Compatibility profile evidence metadata must be a bounded list",
+        )
+    if (type(value) is not dict
+            or len(value) > MAX_PROFILE_EVIDENCE
+            or not all(
+                type(key) is str
+                and 0 < len(key) <= 128
+                and type(content) is bytes
+                and len(content) <= MAX_EVIDENCE_BYTES
+                for key, content in value.items()
+            )
+            or sum(len(content) for content in value.values()) > MAX_EVIDENCE_TOTAL_BYTES):
+        _fail(
+            "ATS_COMPATIBILITY_PROFILE_INVALID",
+            "Profile evidence content is missing, unbounded, or not canonical bytes",
+        )
+    evidence_ids = {
+        item.get("id") for item in raw_evidence
+        if type(item) is dict and type(item.get("id")) is str
+    }
+    if set(value) != evidence_ids:
+        _fail(
+            "ATS_COMPATIBILITY_PROFILE_INVALID",
+            "Profile evidence metadata must exactly match its canonical bytes",
+        )
+    return {key: bytes(content) for key, content in value.items()}
+
+
+def _validate_profile(profile: object, evidence_content: object) -> tuple[dict, dict[str, bytes]]:
+    if type(profile) is not dict:
+        _fail("ATS_COMPATIBILITY_PROFILE_INVALID", "Compatibility profile must be an object")
+    copied_profile = deepcopy(profile)
+    copied_content = _validate_evidence_content(evidence_content, profile=copied_profile)
+    if not _profile_valid(copied_profile, copied_content):
+        _fail(
+            "ATS_COMPATIBILITY_PROFILE_INVALID",
+            "Compatibility profile is malformed, out of bounds, or has mismatched evidence",
+        )
+    if date.fromisoformat(copied_profile["effective_from"]) > date.fromisoformat(
+        copied_profile["expires_on"]
+    ):
+        _fail(
+            "ATS_COMPATIBILITY_PROFILE_INVALID",
+            "Compatibility profile effective date must not follow its expiry date",
+        )
+    return copied_profile, copied_content
+
+
+def _scope_key(profile: dict) -> str:
+    return profile["provider"] or "GENERIC"
+
+
+def _evidence_metadata(rows: list) -> list[dict]:
+    return [
+        {
+            "id": row["evidence_id"],
+            "source": row["source"],
+            "sha256": row["sha256"],
+        }
+        for row in sorted(rows, key=lambda item: item["evidence_id"])
+    ]
+
+
+def _validity(row, as_of: str | None) -> str:
+    if as_of is None:
+        return "UNSPECIFIED"
+    if as_of < row["effective_from"]:
+        return "NOT_YET_EFFECTIVE"
+    if as_of > row["expires_on"]:
+        return "STALE"
+    return "EFFECTIVE"
+
+
+def _summary(row, evidence_rows: list, *, as_of: str | None) -> dict:
+    provider = row["provider"]
+    rules = deepcopy(row["rules"]) if type(row["rules"]) is list else []
+    limitations = [
+        "Profile applicability is limited to the recorded rule scope and source "
+        "evidence; provider-specific applicability is unverified.",
+    ]
+    if any(rule.get("evaluator") == "PROVIDER_RULE_UNAVAILABLE" for rule in rules):
+        limitations.append(
+            "Provider-scoped rules without verified evidence remain UNKNOWN and "
+            "are not converted into compatibility claims."
+        )
+    return {
+        "ats_profile_id": row["id"],
+        "provider": provider,
+        "applicability": (
+            PROFILE_APPLICABILITY_GENERIC if provider is None
+            else PROFILE_APPLICABILITY_PROVIDER
+        ),
+        "version": row["version"],
+        "effective_from": row["effective_from"],
+        "expires_on": row["expires_on"],
+        "validity": _validity(row, as_of),
+        "rules": rules,
+        "evidence": _evidence_metadata(evidence_rows),
+        "limitations": limitations,
+    }
+
+
+def _evidence_rows_for(connection, profile_ids: list[str]) -> dict[str, list]:
+    if not profile_ids:
+        return {}
+    rows = connection.execute(
+        select(ats_compatibility_profile_evidence)
+        .where(ats_compatibility_profile_evidence.c.profile_id.in_(profile_ids))
+        .order_by(
+            ats_compatibility_profile_evidence.c.profile_id,
+            ats_compatibility_profile_evidence.c.evidence_id,
+        )
+    ).mappings().all()
+    grouped: dict[str, list] = {}
+    for row in rows:
+        grouped.setdefault(row["profile_id"], []).append(row)
+    return grouped
+
+
+def _require_owner_profile(store, profile_id: object) -> None:
+    if not _valid_text(profile_id, max_chars=MAX_PROFILE_ID_CHARS):
+        _fail(
+            "ATS_COMPATIBILITY_PROFILE_NOT_FOUND",
+            "Applicant profile was not found",
+            404,
+        )
+    try:
+        store.profile(profile_id)
+    except NoResultFound:
+        _fail(
+            "ATS_COMPATIBILITY_PROFILE_NOT_FOUND",
+            "Applicant profile was not found",
+            404,
+        )
+
+
+def register_ats_compatibility_profile(
+    store,
+    *,
+    profile_id: object,
+    profile: object,
+    evidence_content: object,
+) -> dict:
+    """Persist one immutable versioned compatibility profile atomically.
+
+    Registration validates the complete profile, evidence hashes, bounds, dates,
+    and rule scopes before writing.  Replaying the exact same registration is
+    idempotent; reusing an ID or version for different content is a conflict.
+    """
+
+    profile_id = _validate_profile_id(profile_id)
+    clean_profile, clean_content = _validate_profile(profile, evidence_content)
+    now = datetime.now(timezone.utc)
+    evidence_rows = [
+        {
+            "id": identity("ats-compat-evidence", profile_id, item["id"]),
+            "profile_id": profile_id,
+            "evidence_id": item["id"],
+            "source": item["source"],
+            "sha256": item["sha256"],
+            "content": clean_content[item["id"]],
+            "created_at": now,
+        }
+        for item in sorted(clean_profile["evidence"], key=lambda entry: entry["id"])
+    ]
+    row = {
+        "id": profile_id,
+        "scope_key": _scope_key(clean_profile),
+        "provider": clean_profile["provider"],
+        "version": clean_profile["version"],
+        "effective_from": clean_profile["effective_from"],
+        "expires_on": clean_profile["expires_on"],
+        "rules": deepcopy(clean_profile["rules"]),
+        "created_at": now,
+    }
+    try:
+        with store.engine.begin() as connection:
+            if connection.dialect.name == "sqlite":
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                select(ats_compatibility_profiles).where(
+                    ats_compatibility_profiles.c.id == profile_id
+                )
+            ).mappings().one_or_none()
+            if existing is not None:
+                existing_evidence = list(connection.execute(
+                    select(ats_compatibility_profile_evidence).where(
+                        ats_compatibility_profile_evidence.c.profile_id == profile_id
+                    )
+                ).mappings())
+                matches = (
+                    existing["scope_key"] == row["scope_key"]
+                    and existing["provider"] == row["provider"]
+                    and existing["version"] == row["version"]
+                    and existing["effective_from"] == row["effective_from"]
+                    and existing["expires_on"] == row["expires_on"]
+                    and existing["rules"] == row["rules"]
+                    and sorted(
+                        (item["id"], item["profile_id"], item["evidence_id"],
+                         item["source"], item["sha256"], bytes(item["content"]))
+                        for item in existing_evidence
+                    )
+                    == sorted(
+                        (item["id"], item["profile_id"], item["evidence_id"],
+                         item["source"], item["sha256"], bytes(item["content"]))
+                        for item in evidence_rows
+                    )
+                )
+                if not matches:
+                    _fail(
+                        "ATS_COMPATIBILITY_PROFILE_CONFLICT",
+                        "An immutable compatibility profile with this ID already exists",
+                        409,
+                    )
+                return _summary(
+                    existing,
+                    existing_evidence,
+                    as_of=None,
+                )
+            conflict = connection.execute(
+                select(ats_compatibility_profiles.c.id).where(
+                    ats_compatibility_profiles.c.scope_key == row["scope_key"],
+                    ats_compatibility_profiles.c.version == row["version"],
+                )
+            ).scalar_one_or_none()
+            if conflict is not None:
+                _fail(
+                    "ATS_COMPATIBILITY_PROFILE_VERSION_EXISTS",
+                    "This compatibility profile version is already registered",
+                    409,
+                )
+            connection.execute(ats_compatibility_profiles.insert().values(**row))
+            for evidence_row in evidence_rows:
+                connection.execute(
+                    ats_compatibility_profile_evidence.insert().values(**evidence_row)
+                )
+            return _summary(row, evidence_rows, as_of=None)
+    except AtsCompatibilityRegistryError:
+        raise
+    except IntegrityError:
+        _fail(
+            "ATS_COMPATIBILITY_PROFILE_CONFLICT",
+            "A compatibility profile with this ID or version already exists",
+            409,
+        )
+    except SQLAlchemyError:
+        _fail(
+            "ATS_COMPATIBILITY_STORAGE_UNAVAILABLE",
+            "Compatibility profile storage is unavailable",
+            503,
+        )
+
+
+def list_ats_compatibility_profiles(store, profile_id: object, *, as_of: object = None) -> dict:
+    """Read registered profile metadata and evidence references without bytes."""
+
+    _require_owner_profile(store, profile_id)
+    owner_profile_id = profile_id
+    checked_as_of = _validate_as_of(as_of, required=False)
+    try:
+        with store.engine.connect() as connection:
+            rows = connection.execute(
+                select(ats_compatibility_profiles)
+                .order_by(
+                    ats_compatibility_profiles.c.scope_key,
+                    ats_compatibility_profiles.c.effective_from,
+                    ats_compatibility_profiles.c.version,
+                    ats_compatibility_profiles.c.id,
+                )
+                .limit(500)
+            ).mappings().all()
+            grouped_evidence = _evidence_rows_for(connection, [row["id"] for row in rows])
+    except SQLAlchemyError:
+        _fail(
+            "ATS_COMPATIBILITY_STORAGE_UNAVAILABLE",
+            "Compatibility profile storage is unavailable",
+            503,
+        )
+    return {
+        "owner_profile_id": owner_profile_id,
+        "as_of": checked_as_of,
+        "profiles": [
+            _summary(row, grouped_evidence.get(row["id"], []), as_of=checked_as_of)
+            for row in rows
+        ],
+    }
+
+
+class AtsCompatibilityRegistry:
+    """Application-owned registry authority consumed by the pure evaluator."""
+
+    def __init__(self, store):
+        self.store = store
+
+    def resolve_profile(self, profile_id: str) -> dict:
+        if not _valid_text(profile_id, max_chars=MAX_PROFILE_ID_CHARS):
+            raise LookupError("PROFILE_NOT_FOUND")
+        with self.store.engine.connect() as connection:
+            row = connection.execute(
+                select(ats_compatibility_profiles).where(
+                    ats_compatibility_profiles.c.id == profile_id
+                )
+            ).mappings().one_or_none()
+            if row is None:
+                raise LookupError("PROFILE_NOT_FOUND")
+            evidence_rows = list(connection.execute(
+                select(ats_compatibility_profile_evidence)
+                .where(ats_compatibility_profile_evidence.c.profile_id == profile_id)
+                .order_by(ats_compatibility_profile_evidence.c.evidence_id)
+            ).mappings())
+        return {
+            "profile_id": profile_id,
+            "profile": {
+                "schema_version": 1,
+                "provider": row["provider"],
+                "version": row["version"],
+                "effective_from": row["effective_from"],
+                "expires_on": row["expires_on"],
+                "evidence": _evidence_metadata(evidence_rows),
+                "rules": deepcopy(row["rules"]),
+            },
+            "evidence_content": {
+                item["evidence_id"]: bytes(item["content"])
+                for item in evidence_rows
+            },
+        }
+
+
+def _choose_profile(rows: list, as_of: str) -> str | None:
+    if not rows:
+        return None
+    effective = [
+        row for row in rows
+        if row["effective_from"] <= as_of <= row["expires_on"]
+    ]
+    pool = effective or rows
+    selected = max(
+        pool,
+        key=lambda row: (row["effective_from"], row["version"], row["id"]),
+    )
+    return selected["id"]
+
+
+def _unknown_result(
+    reason: str,
+    *,
+    document_sha256: str,
+    owner_profile_id: str,
+    ats_profile_id: str | None,
+    requested_ats_provider: str | None,
+    profile_scope: str | None,
+    extra_limitations: tuple[str, ...] = (),
+) -> dict:
+    return {
+        "schema_version": 1,
+        "status": "UNKNOWN",
+        "reason": reason,
+        "provider": None,
+        "profile": None,
+        "owner_profile_id": owner_profile_id,
+        "ats_profile_id": ats_profile_id,
+        "requested_ats_provider": requested_ats_provider,
+        "profile_scope": profile_scope,
+        "document_sha256": document_sha256,
+        "input_sha256_after": document_sha256,
+        "document_unchanged": True,
+        "read_only": True,
+        "signals": [],
+        "score": None,
+        "score_kind": None,
+        "limitations": list(LIMITATIONS) + list(extra_limitations),
+    }
+
+
+def _read_selected_document(store, output_dir, profile_id: str,
+                            revision_id: object, resume_id: object) -> tuple[dict, bytes]:
+    has_revision = revision_id is not None
+    has_resume = resume_id is not None
+    if has_revision == has_resume:
+        _fail(
+            "ATS_COMPATIBILITY_DOCUMENT_SELECTION_INVALID",
+            "Select exactly one resume revision or base resume",
+        )
+    selector = revision_id if has_revision else resume_id
+    if not _valid_text(selector, max_chars=128):
+        _fail(
+            "ATS_COMPATIBILITY_DOCUMENT_SELECTION_INVALID",
+            "Select a valid resume document",
+        )
+    try:
+        if has_revision:
+            return read_library_document(store, output_dir, profile_id, selector)
+        return read_resume(
+            store,
+            output_dir,
+            profile_id,
+            selector,
+            document_kind="BASE_RESUME",
+        )
+    except NoResultFound:
+        _fail(
+            "ATS_COMPATIBILITY_DOCUMENT_NOT_FOUND",
+            "Resume document was not found for this profile",
+            404,
+        )
+    except UploadIntegrityError:
+        _fail(
+            "ATS_COMPATIBILITY_DOCUMENT_INTEGRITY_FAILED",
+            "Stored resume bytes failed integrity verification",
+            409,
+        )
+
+
+def evaluate_document_compatibility(
+    store,
+    output_dir,
+    *,
+    profile_id: object,
+    revision_id: object = None,
+    resume_id: object = None,
+    ats_provider: object = None,
+    ats_profile_id: object = None,
+    as_of: object = None,
+) -> dict:
+    """Read one profile-owned resume and evaluate it without mutating state."""
+
+    _require_owner_profile(store, profile_id)
+    owner_profile_id = profile_id
+    record, document_bytes = _read_selected_document(
+        store,
+        output_dir,
+        owner_profile_id,
+        revision_id,
+        resume_id,
+    )
+    document_sha256 = hashlib.sha256(document_bytes).hexdigest()
+    if record.get("sha256") != document_sha256:
+        _fail(
+            "ATS_COMPATIBILITY_DOCUMENT_INTEGRITY_FAILED",
+            "Stored resume metadata does not match its verified bytes",
+            409,
+        )
+    if ats_provider is not None and ats_profile_id is not None:
+        _fail(
+            "ATS_COMPATIBILITY_ATS_SELECTION_INVALID",
+            "Choose either an ATS provider or an explicit compatibility profile",
+        )
+    if ats_provider is None and ats_profile_id is None:
+        _fail(
+            "ATS_COMPATIBILITY_ATS_SELECTION_REQUIRED",
+            "Select an ATS provider or compatibility profile",
+        )
+    if as_of is None:
+        as_of = datetime.now(timezone.utc).date().isoformat()
+    requested_provider = None
+    selected_profile_id: str | None = None
+    profile_scope: str | None = None
+    extra_limitations: tuple[str, ...] = ()
+    if type(as_of) is not str or len(as_of) != 10:
+        return _unknown_result(
+            "EVALUATION_DATE_INVALID",
+            document_sha256=document_sha256,
+            owner_profile_id=owner_profile_id,
+            ats_profile_id=None,
+            requested_ats_provider=ats_provider if type(ats_provider) is str else None,
+            profile_scope=None,
+        )
+    try:
+        date.fromisoformat(as_of)
+    except ValueError:
+        return _unknown_result(
+            "EVALUATION_DATE_INVALID",
+            document_sha256=document_sha256,
+            owner_profile_id=owner_profile_id,
+            ats_profile_id=None,
+            requested_ats_provider=ats_provider if type(ats_provider) is str else None,
+            profile_scope=None,
+        )
+    checked_as_of = as_of
+
+    if ats_profile_id is not None:
+        selected_profile_id = _validate_profile_id(
+            ats_profile_id,
+            code="ATS_COMPATIBILITY_ATS_SELECTION_INVALID",
+        )
+        profile_scope = "EXPLICIT_PROFILE"
+    else:
+        if (type(ats_provider) is not str or not ats_provider
+                or len(ats_provider) > 64 or ats_provider.strip() != ats_provider
+                or any(ord(character) < 32 or ord(character) == 127
+                       for character in ats_provider)):
+            _fail(
+                "ATS_COMPATIBILITY_ATS_SELECTION_INVALID",
+                "Select a valid ATS provider",
+            )
+        requested_provider = ats_provider
+        if ats_provider not in _PROVIDERS:
+            return _unknown_result(
+                "UNSUPPORTED_OR_UNKNOWN_ATS_PROVIDER",
+                document_sha256=document_sha256,
+                owner_profile_id=owner_profile_id,
+                ats_profile_id=None,
+                requested_ats_provider=requested_provider,
+                profile_scope="UNKNOWN_PROVIDER",
+                extra_limitations=(
+                    "The selected ATS provider is not in the supported provider "
+                    "catalog; no compatibility signals are reported.",
+                ),
+            )
+        with store.engine.connect() as connection:
+            provider_rows = list(connection.execute(
+                select(ats_compatibility_profiles).where(
+                    ats_compatibility_profiles.c.scope_key == requested_provider
+                )
+            ).mappings())
+            if provider_rows:
+                profile_scope = "PROVIDER_PROFILE"
+                selected_profile_id = _choose_profile(provider_rows, checked_as_of)
+            else:
+                generic_rows = list(connection.execute(
+                    select(ats_compatibility_profiles).where(
+                        ats_compatibility_profiles.c.scope_key == "GENERIC",
+                        ats_compatibility_profiles.c.provider.is_(None),
+                    )
+                ).mappings())
+                if generic_rows:
+                    profile_scope = "GENERIC_FALLBACK"
+                    selected_profile_id = _choose_profile(generic_rows, checked_as_of)
+                    extra_limitations = (
+                        "No provider-scoped compatibility profile is registered for "
+                        "this ATS provider; only generic local observations are shown.",
+                    )
+        if selected_profile_id is None:
+            return _unknown_result(
+                "NO_REGISTERED_COMPATIBILITY_PROFILE",
+                document_sha256=document_sha256,
+                owner_profile_id=owner_profile_id,
+                ats_profile_id=None,
+                requested_ats_provider=requested_provider,
+                profile_scope=None,
+            )
+
+    evaluation = evaluate_ats_resume_compatibility(
+        document_bytes,
+        record.get("format"),
+        profile_id=selected_profile_id,
+        registry_authority=AtsCompatibilityRegistry(store),
+        selected_document_sha256=record.get("sha256"),
+        as_of=checked_as_of,
+    )
+    result = dict(evaluation)
+    input_sha256_after = result.get("input_sha256_after")
+    document_unchanged = (
+        result.get("document_sha256") == document_sha256
+        and (input_sha256_after is None or input_sha256_after == document_sha256)
+    )
+    result["input_sha256_after"] = (
+        input_sha256_after if input_sha256_after is not None else document_sha256
+    )
+    result["owner_profile_id"] = owner_profile_id
+    result["ats_profile_id"] = selected_profile_id
+    result["requested_ats_provider"] = requested_provider
+    result["profile_scope"] = profile_scope
+    result["document_unchanged"] = document_unchanged
+    result["read_only"] = True
+    result["limitations"] = list(LIMITATIONS) + list(extra_limitations)
+    return result

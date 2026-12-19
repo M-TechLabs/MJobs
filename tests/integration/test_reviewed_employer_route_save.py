@@ -191,9 +191,8 @@ class ReviewedEmployerRouteSaveTests(unittest.TestCase):
              patch("services.company_discovery.flywheel.internal_career_links",
                    return_value=["https://routesave.example/careers"]), \
              patch("services.company_discovery.flywheel.bounded_get", side_effect=bounded_page), \
-             patch.object(Greenhouse, "_new_request_client", autospec=True,
-                          side_effect=lambda _self, _timeout: httpx.Client(
-                              transport=httpx.MockTransport(fake_ats_transport))), \
+             patch("services.discovery.sources.http_client.SourceTransport",
+                   side_effect=lambda _check: httpx.MockTransport(fake_ats_transport)), \
              patch("socket.socket.connect", side_effect=AssertionError("network trap")) as network_connect, \
              patch("socket.create_connection", side_effect=AssertionError("network trap")) as create_connection, \
              patch("subprocess.Popen", side_effect=AssertionError("subprocess trap")), \
