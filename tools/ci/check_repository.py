@@ -60,15 +60,16 @@ LOCAL_RUNNER_GUARD = (
     "github.event.pull_request.user.type != 'Bot' && "
     "github.actor == github.repository_owner)"
 )
-# Kept ready (dormant) for post-registration activation. While deferred there is
-# no active .github/workflows/ci-local-advisory.yml; check_local_runner_template
-# requires the template below to exist and any activated copy to match it.
+# Kept ready (dormant) for activation in a separate small PR after explicit
+# Dylan registration yes and runners online. While deferred there is no active
+# .github/workflows/ci-local-advisory.yml; check_local_runner_template requires
+# the .template below to exist and any restored active workflow to match it.
 LOCAL_RUNNER_ALLOWLIST = frozenset({
     ('ci-local-advisory.yml', 'local-python'),
     ('ci-local-advisory.yml', 'local-web'),
     ('ci-local-advisory.yml', 'local-repository'),
 })
-LOCAL_RUNNER_TEMPLATE = 'infra/local-runner/workflows/ci-local-advisory.yml'
+LOCAL_RUNNER_TEMPLATE = 'infra/local-runner/workflows/ci-local-advisory.yml.template'
 LOCAL_RUNNER_ACTIVE_WORKFLOW = '.github/workflows/ci-local-advisory.yml'
 LOCAL_RUNNER_ALLOWED_TRIGGERS = frozenset({'pull_request', 'workflow_dispatch'})
 LOCAL_RUNNER_BANNED_TRIGGERS = frozenset({
@@ -225,11 +226,12 @@ def _comment_only_review_errors(file_name: str, job_name: str, job: dict, writes
 def check_local_runner_template(root: Path) -> list[str]:
     """Keep the local advisory workflow deferred until explicit activation.
 
-    The template must exist outside .github/workflows. If an active copy exists
-    after registration, it must match the template byte-for-byte (copy/symlink),
-    so activation is deliberate and cannot drift from the reviewed template.
-    STRICT deny-by-default workflow validation for active files remains in
-    check_workflows(); the dormant allow-list entries above stay ready.
+    The .template file must exist outside .github/workflows. After registration
+    restores the workflow in a separate small PR, the active copy must match the
+    template byte-for-byte (copy/restore), so activation is deliberate and cannot
+    drift from the reviewed template. STRICT deny-by-default workflow validation
+    for active files remains in check_workflows(); the dormant allow-list entries
+    above stay ready.
     """
     template = root / LOCAL_RUNNER_TEMPLATE
     active = root / LOCAL_RUNNER_ACTIVE_WORKFLOW
@@ -245,7 +247,7 @@ def check_local_runner_template(root: Path) -> list[str]:
         if active.read_text('utf-8') != template_text:
             errors.append(
                 f'{LOCAL_RUNNER_ACTIVE_WORKFLOW}: active local-runner workflow must match '
-                f'{LOCAL_RUNNER_TEMPLATE} (copy/symlink the template after registration)'
+                f'{LOCAL_RUNNER_TEMPLATE} (copy/restore the template after registration)'
             )
     return errors
 

@@ -12,4 +12,5 @@ requirements.lock text eol=lf
 .github/docs-requirements.txt text eol=lf
 pyproject.toml text eol=lf
 infra/local-runner/image/requirements.lock.txt text eol=lf
+infra/local-runner/workflows/ci-local-advisory.yml.template text eol=lf
 docs/spec/source/MJobs_Startup_Prompt.original.md -text

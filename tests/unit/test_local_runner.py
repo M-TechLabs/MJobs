@@ -854,7 +854,9 @@ class DriftAndHygieneTests(unittest.TestCase):
             'advisory workflow must stay deferred outside .github/workflows until activation',
         )
         workflow = yaml.load(
-            (ROOT / 'infra/local-runner/workflows/ci-local-advisory.yml').read_text(encoding='utf-8'),
+            (ROOT / 'infra/local-runner/workflows/ci-local-advisory.yml.template').read_text(
+                encoding='utf-8'
+            ),
             Loader=yaml.BaseLoader,
         )
         self.assertEqual(workflow['name'], 'Local CPU runner advisory')

@@ -91,6 +91,7 @@ class LocalRunnerPolicyTests(unittest.TestCase):
         self.assertIn('github.event.pull_request.user.type != \'Bot\'', LOCAL_RUNNER_GUARD)
         self.assertIn('github.actor == github.repository_owner', LOCAL_RUNNER_GUARD)
         self.assertTrue((ROOT / LOCAL_RUNNER_TEMPLATE).is_file())
+        self.assertTrue(LOCAL_RUNNER_TEMPLATE.endswith('.template'))
         self.assertFalse((ROOT / LOCAL_RUNNER_ACTIVE_WORKFLOW).exists())
         codeowners = (ROOT / '.github/CODEOWNERS').read_text(encoding='utf-8')
         self.assertRegex(codeowners, r'(?m)^\.github/workflows/\*\*\s+@MulattoTech$')
@@ -125,6 +126,10 @@ class LocalRunnerPolicyTests(unittest.TestCase):
         template = (ROOT / LOCAL_RUNNER_TEMPLATE).read_text(encoding='utf-8')
         self.assertIn('[self-hosted, mjobs-local]', template)
         self.assertIn('TEMPLATE', template.splitlines()[0])
+        attrs = (ROOT / '.gitattributes').read_text(encoding='utf-8')
+        self.assertIn(f'{LOCAL_RUNNER_TEMPLATE} text eol=lf', attrs)
+        runbook = (ROOT / 'infra/local-runner/README.md').read_text(encoding='utf-8')
+        self.assertIn('after registration, restore the workflow in a separate small PR.', runbook)
 
     def test_current_repository_check_repository_passes(self):
         from tools.ci import check_repository
@@ -149,7 +154,7 @@ class LocalRunnerPolicyTests(unittest.TestCase):
         active.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(template, active)
         self.assertEqual(check_local_runner_template(self.root), [])
-        # Activation after registration needs no checker/allow-list change.
+        # Restoration after registration needs no checker/allow-list change.
         self.assertEqual(check_workflows(self.root), [])
         active.write_text(active.read_text(encoding='utf-8') + '\n# drift\n', encoding='utf-8')
         errors = check_local_runner_template(self.root)
