@@ -167,6 +167,7 @@ describe('automation navigation and overview', () => {
     const html = renderToStaticMarkup(React.createElement(
       screen as React.ComponentType<Record<string, unknown>>,
       {
+        profileId: 'profile-1',
         schedulerReady: true,
         queueDepth: {queued: 2, running: 1, total: 3},
         pendingApplications: 4,

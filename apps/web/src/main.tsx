@@ -110,6 +110,7 @@ import { ProfileSectionRecommendationsConnected } from './profile-section-recomm
 import { InterviewPreparationConnected } from './interview-preparation-connected';
 import { NetworkingOutreachConnected } from './networking-outreach-connected';
 import { ProfessionalContacts } from './professional-contacts';
+import { ContactProposals } from './contact-proposals';
 import { CoverLetterStorySelection } from './cover-letter-story-selection';
 import { CoverLetterReviewPreview } from './cover-letter-review-preview';
 import { ApplicationCoverLetterReview } from './application-cover-letter-review';
@@ -1537,10 +1538,10 @@ function App() {
       setBusy('');setActiveOp('');
     }
   }
-  async function discoverCompany(companyName:string, companyWebsite:string) {
+  async function discoverCompany(selectedProfileId:string, companyName:string, companyWebsite:string) {
     const result = await api<{status:string;operation_id:string|null}>('/companies/discovery', {
       method:'POST', body:JSON.stringify({company_name:companyName,company_website:companyWebsite,
-        reason:'USER_ADDED_COMPANY',request_id:crypto.randomUUID(),...(profileId?{profile_id:profileId}:{})})
+        reason:'USER_ADDED_COMPANY',request_id:crypto.randomUUID(),profile_id:selectedProfileId})
     });
     if (result.status === 'ALREADY_MONITORED') {
       setNotice('This company is already being monitored. Its saved source information is unchanged.');
@@ -2787,7 +2788,10 @@ function App() {
       </section>}
       {contentTab==='Profile'&&profileId&&editor.id===profileId&&<DataExport profileId={profileId} busy={!!busy}/>}
       {contentTab==='Profile'&&<ProfileRestore profileId={profileId} onRestored={id=>{setProfileId(id);void refresh(id).catch(e=>setError(String(e)));setNotice('Profile recovered. Review the imported facts before using them.');}}/>}
-      {contentTab==='Contacts'&&<ProfessionalContacts profileId={profileId}/>}
+      {contentTab==='Contacts'&&<>
+        <ProfessionalContacts profileId={profileId}/>
+        {profileId&&<ContactProposals profileId={profileId}/>}
+      </>}
       {contentTab==='Career Stories'&&profileId&&editor.id===profileId&&<CareerStoryBankConnected
         key={`${profileId}:${editor.version||'unversioned'}`}
         profileId={profileId}
@@ -2800,6 +2804,8 @@ function App() {
         api={api}
       />}
       {contentTab==='Automation'&&<AutomationScreen
+        profileId={profileId}
+        busy={!!busy}
         schedulerReady={ready?.checks.scheduler??null}
         queueDepth={automationCounts?.profileId===profileId?automationCounts.queueDepth:null}
         pendingApplications={automationCounts?.profileId===profileId?automationCounts.pendingApplications:null}
@@ -2905,7 +2911,7 @@ function App() {
             await api('/company-discovery/requests/'+encodeURIComponent(row.id)+'/dismiss',{method:'POST',body:JSON.stringify({revision:row.revision})});
             setNotice('Company discovery request dismissed.');
           })}/>}
-        {operationMode==='PERSONAL'&&<CompanyDiscovery busy={!!busy} onDiscover={(companyName,companyWebsite)=>action('Discovering company jobs',()=>discoverCompany(companyName,companyWebsite))}/>}
+        {operationMode==='PERSONAL'&&<CompanyDiscovery profileId={profileId||null} busy={!!busy} onDiscover={(selectedProfileId,companyName,companyWebsite)=>action('Discovering company jobs',()=>discoverCompany(selectedProfileId,companyName,companyWebsite))}/>}
         <section className="panel">
           <h2>Public job sources</h2>
           <p>Reads supported public job listings. Greenhouse uses an employer board token; Lever uses its company site name and global or Europe region. Remotive, RemoteOK, and We Work Remotely use one global feed each. Arbeitnow reads the latest page of a Europe-focused public feed; coverage is incomplete and remote labels do not confirm country eligibility. USAJOBS reads up to 25 recent federal IT announcements opened in the last seven calendar days; it does not cover every government job. Source policies and provider cooldowns apply to every collection. Aggregator listings are discovery evidence; they do not verify an employer’s application provider. No login or application submission is performed.</p>

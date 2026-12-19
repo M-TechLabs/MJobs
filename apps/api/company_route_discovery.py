@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import NoResultFound
 
+from apps.api.automation_global_switches import require_profile_automation_switch
 from packages.persistence import models as m
 from services.company_discovery.requests import (
     _fixture,
@@ -57,10 +58,7 @@ def _load_bound_context(
         raise HTTPException(404, "Profile not found") from None
     if profile["version"] != expected_profile_version:
         raise HTTPException(409, "PROFILE_VERSION_STALE")
-    preferences = profile.get("preferences") or {}
-    policy = preferences.get("company_discovery") or {}
-    if policy.get("company_discovery_enabled", True) is not True:
-        raise HTTPException(409, "COMPANY_DISCOVERY_DISABLED")
+    require_profile_automation_switch(profile, "company_discovery_enabled")
 
     job_query = select(m.jobs).where(m.jobs.c.id == job_id)
     if lock and connection.dialect.name == "postgresql":

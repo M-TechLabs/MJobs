@@ -238,6 +238,12 @@ class Store:
                 **incoming_preferences,
                 'form_preparation_enabled': previous_preferences['form_preparation_enabled'],
             }
+        if ('automation_switches' not in incoming_preferences
+                and 'automation_switches' in previous_preferences):
+            incoming_preferences = {
+                **incoming_preferences,
+                'automation_switches': previous_preferences['automation_switches'],
+            }
         incoming_discovery = incoming_preferences.get('company_discovery', {})
         previous_discovery = previous_preferences.get('company_discovery') or {}
         if ('lever_employer_verification' not in incoming_discovery

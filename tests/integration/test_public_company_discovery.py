@@ -1229,8 +1229,10 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
             app=create_app(self.store,'http://127.0.0.1:18799',self.root/'outputs',redis_url='redis://127.0.0.1:1/0',operation_mode='PERSONAL')
             with TestClient(app) as client, patch('socket.getaddrinfo',side_effect=AssertionError('API must not perform DNS')):
                 for target in ('http://employer.example/','https://localhost/','https://employer.example:8443/','https://user:secret@employer.example/'):
-                    response=client.post('/companies/discovery',json={**self.candidate,'company_website':target,'reason':'USER_ADDED_COMPANY'})
+                    response=client.post('/companies/discovery',json={**self.candidate,'company_website':target,'reason':'USER_ADDED_COMPANY','profile_id':'fixture'})
                     self.assertEqual(response.status_code,422,response.text)
+                    self.assertIn('URL_NOT_ALLOWED',response.text)
+                    self.assertNotIn('missing',response.text)
         self.assertEqual(self.store.count(m.operations.name),0)
 
     def test_robots_denial_and_cancellation_are_distinct_durable_states(self):

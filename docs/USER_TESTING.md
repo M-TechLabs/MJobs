@@ -38,6 +38,27 @@ The API and workers bind each fresh database to one operation mode and refuse a
 mode flip. An older database with data but no binding is preserved and pauses
 startup for explicit review; see the [workspace mode runbook](runbooks/WORKSPACE_MODE.md).
 
+## Optional desktop watchdog (MJ-REF-027, opt-in)
+
+For a local always-on setup you may explicitly run, in your own (non-admin) session:
+
+```powershell
+python -m tools.maintenance.desktop_watchdog run --project mjobs --port 18700
+python -m tools.maintenance.desktop_watchdog status
+```
+
+It checks `/health` and `/ready` on loopback each interval and, on failure, restarts only
+the allow-listed MJobs application services (api, worker, scheduler and the source,
+company-discovery, ai and document workers) of that one Compose project, with exponential
+backoff (30 s doubling to 10 min) and a cap of 5 consecutive restarts before it stops and
+reports `gave_up`. A PostgreSQL or Redis outage (including the HTTP 500 `/health` returns when the database is down,
+and the all-workers-missing readings Redis loss causes) triggers no restart and is reported as
+`dependency_outage`; configuration/schema faults are reported while only genuinely missing workers are
+restarted. Probes ignore system proxies and never follow redirects. One supervisor per user state directory is enforced by an OS file lock. State and the
+last restart reason (fixed codes, no secrets) live in `%LOCALAPPDATA%\MJobs\watchdog`. Press
+Ctrl+C to stop; the stack, Compose restart policies and `Set-MJobsUserStartup.ps1` are
+unchanged. To start it at sign-in, add `-IncludeWatchdog` (default off, current user only, no elevation) to `Set-MJobsUserStartup.ps1 -Action OptIn`; it appends one hidden, detached line to the same owned Startup entry (optionally `-WatchdogPython`, `-WatchdogProject`, `-WatchdogPort`) and `-Action OptOut` removes the whole entry. A real Windows sign-in run of this path has not been performed (NOT_RUN).
+
 ## Try the full safe journey
 
 1. Choose **Load fictional demo**. This creates a separate labeled profile and
