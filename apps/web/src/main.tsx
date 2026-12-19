@@ -151,6 +151,7 @@ import { JobComparisonWorkspace } from './job-comparison-workspace';
 import { createJobComparisonClient, JobComparisonClientError, requireJobsMembership, type JobsMembershipContext } from './job-comparison-client';
 import { ResumeWorkspaceConnected } from './resume-workspace-connected';
 import { ResumeImpactAnalysisConnected } from './resume-impact-analysis';
+import { AtsResumeCompatibility } from './ats-resume-compatibility';
 import { SettingsTransfer } from './settings-transfer';
 import { DataExport } from './data-export';
 import { SourceRelationshipGraph } from './source-relationship-graph';
@@ -2775,6 +2776,7 @@ function App() {
             baseResumes={resumes} busy={!!busy} action={action}
             onBaseStored={async()=>{const rows=await api<{resumes:Resume[]}>('/profiles/'+encodeURIComponent(profileId)+'/resumes');if(profileId===profileRef.current)setResumes(rows.resumes);}}
             onEditApplication={editApplicationDocuments}/>
+          <AtsResumeCompatibility key={'ats-compat:'+profileId} profileId={profileId} resumes={resumes} disabled={!!busy}/>
           <LinkedInProfileImport key={'linkedin-import-'+profileId} profileId={profileId}
             saved={profiles.some(profile=>profile.id===profileId)} busy={!!busy}/>
           {documentArchiveLoading&&<p role="status">Loading active and archived document revisions…</p>}
