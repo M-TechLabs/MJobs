@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REF-030",
+  "issue": 400,
+  "evidence_scope": "hosted CI on exact main head plus local offline re-checks of the provider/task matrix and REF-030 unit tests; live provider calls are out of scope",
+  "source": {
+    "main_head": "a8531c173ead0e06b025b5cc72a9ce239e3b792f",
+    "coverage_policy_path": "tools/ci/coverage_policy.json",
+    "coverage_policy_doc": "docs/CI_COVERAGE_POLICY.md"
+  },
+  "implementation_paths": [
+    "docs/CI_COVERAGE_POLICY.md",
+    "docs/evidence/2026-11-04-web-9907da-ref030-coverage.md",
+    "docs/evidence/2026-11-04-web-6c492d-ref030-provider-matrix.md",
+    "tools/ci/coverage_policy.json",
+    "tools/ci/coverage_gate.py",
+    "tools/ci/provider_task_matrix.py",
+    "tools/ci/provider_task_matrix.json",
+    "tools/verification/catalogue.py",
+    "tests/unit/test_ci_coverage_gate.py",
+    "tests/unit/test_ci_provider_task_matrix.py",
+    "tests/unit/test_catalogue.py"
+  ],
+  "hosted": {
+    "run_id": 50408803106,
+    "run_name": "CI - fast",
+    "run_url": "https://github.com/MulattoTech/MJobs/actions/runs/50408803106",
+    "head_sha": "a8531c173ead0e06b025b5cc72a9ce239e3b792f",
+    "conclusion": "success",
+    "steps": {
+      "Enforce scoped Python coverage (synthetic AI fixtures only)": "success",
+      "Enforce provider-task prompt/schema fixture matrix (offline)": "success",
+      "Test frontend with scoped V8 coverage": "success",
+      "Enforce frontend coverage floor": "success"
+    },
+    "jobs": {
+      "Python / unit and integrity": "success",
+      "Web / Vitest and production build": "success",
+      "Repository / policy and docs": "success",
+      "CI / required": "success"
+    },
+    "artifacts": {
+      "unit-results": {"expired": false},
+      "frontend-coverage": {"expired": false}
+    }
+  },
+  "merged_prs": [
+    {"number": 1587, "merge_commit": "261ccbde49b987cc72b41db2f692320c2942581a", "note": "corrected policy and provider-task counts and local repro"},
+    {"number": 1625, "merge_commit": "d63e5ca11be5b21388e0adefeffa5ea0935ac427", "note": "validated company-summary key_signals"}
+  ],
+  "acceptance_criteria": {
+    "scope_and_floor_documented": {
+      "result": "PASS",
+      "evidence": ["docs/CI_COVERAGE_POLICY.md", "tools/ci/coverage_policy.json"]
+    },
+    "ci_computes_and_enforces_floors": {
+      "result": "PASS",
+      "evidence": ["hosted run 50408803106 steps: coverage gates success"],
+      "floors": {"backend_min_percent": 85, "frontend_min_percent": 60}
+    },
+    "provider_task_matrix_check": {
+      "result": "PASS",
+      "evidence": ["tools/ci/provider_task_matrix.py", "tools/ci/provider_task_matrix.json", "hosted step success"],
+      "local_recheck": {
+        "command": "python -B -m tools.ci.provider_task_matrix --output outputs/ci/provider-task-matrix.json",
+        "result": "PASS",
+        "provider_count": 6,
+        "task_count": 8,
+        "combination_count": 48,
+        "live_model_calls": 0
+      }
+    },
+    "no_live_provider_calls_in_ci": {
+      "result": "PASS",
+      "evidence": ["live_model_calls: 0 in provider-task matrix output"]
+    },
+    "machine_readable_artifacts": {
+      "result": "PASS",
+      "evidence": ["hosted artifacts unit-results and frontend-coverage not expired", "docs/evidence/2026-12-12-ref030-local-e9f5fe12.json"]
+    }
+  },
+  "local_checks_on_branch_base": [
+    {
+      "command": "python -B -m pytest -q -p no:cacheprovider tests/unit/test_ci_coverage_gate.py tests/unit/test_ci_provider_task_matrix.py",
+      "result": "PASS",
+      "detail": "22 passed, 45 subtests passed"
+    },
+    {
+      "command": "python -B -m coverage run --branch --source=services/ai -m pytest ... ; python -m tools.ci.coverage_gate --kind backend",
+      "result": "NOT_RUN",
+      "reason": "coverage.py is not installed in the system Python and no project .venv exists in this worktree; packages were not installed. The hosted run above is the executed evidence for the coverage gates."
+    }
+  ],
+  "limits": [
+    "Hosted evidence is for main head a8531c17; the local scoped coverage measurement in docs/evidence/2026-12-12-ref030-local-e9f5fe12.json was taken at candidate e9f5fe12 and is not re-measured here.",
+    "The 2026-11-04 backend 89.88% figure in the policy text is an unverified documented claim (see docs/evidence/2026-12-12-ref030-local-e9f5fe12.json); it is not used as evidence here.",
+    "Coverage floors cover only the explicitly listed AI files; this is not a repository-wide coverage claim.",
+    "Independent non-author review of this bookkeeping evidence is pending on the draft PR."
+  ]
+}
