@@ -60,7 +60,7 @@ for close or resume. This runbook's 30-day `stale` label is separate and unchang
 The MJobs `.github/dependabot.yml` had all five routine update limits at
 zero, and was removed at the user's request. Deleting this config does not
 by itself switch off separately enabled Dependabot security alerts or
-security-update PRs. Dependency review and secret scans run as non-blocking checks until the integration owner makes them required (see docs/PR_PUBLICATION_POLICY.md).
+security-update PRs. Dependency review and secret scans are aggregated into the required **CI / required** check (see docs/PR_PUBLICATION_POLICY.md).
 
 Other repositories retain their own dependency configuration unless
 explicitly changed or reviewed.

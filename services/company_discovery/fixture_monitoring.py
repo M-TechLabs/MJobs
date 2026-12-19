@@ -15,7 +15,9 @@ from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import now, upsert
-from services.company_discovery.monitoring import source_version, FIELDS
+from services.company_discovery.monitoring import (
+    FIELDS, company_discovery_profile_on, source_version,
+)
 from workers.dispatch import enqueue_operation
 
 
@@ -188,6 +190,10 @@ def schedule_fixture_sources(store, origin, at=None):
                 skipped.append(dict(source_id=initial['source_id'], reason=str(error)))
                 continue
             if monitor['status'] == 'BLOCKED':
+                continue
+            fixture_profile = monitor['source_snapshot'].get('fixture', {}).get('profile_id')
+            if not company_discovery_profile_on(store, connection, fixture_profile):
+                skipped.append(dict(source_id=initial['source_id'], reason='AUTOMATION_COMPANY_DISCOVERY_DISABLED'))
                 continue
             previous = _row(connection, m.operations, monitor['operation_id']) if monitor['operation_id'] else None
             if previous and previous['state'] in ACTIVE:

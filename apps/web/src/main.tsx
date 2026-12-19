@@ -151,6 +151,7 @@ import { JobComparisonWorkspace } from './job-comparison-workspace';
 import { createJobComparisonClient, JobComparisonClientError, requireJobsMembership, type JobsMembershipContext } from './job-comparison-client';
 import { ResumeWorkspaceConnected } from './resume-workspace-connected';
 import { ResumeImpactAnalysisConnected } from './resume-impact-analysis';
+import { AtsResumeCompatibility } from './ats-resume-compatibility';
 import { SettingsTransfer } from './settings-transfer';
 import { DataExport } from './data-export';
 import { SheetsTrackerPreview } from './sheets-tracker-preview';
@@ -163,6 +164,7 @@ import { ApplicationRehearsal } from './application-rehearsal';
 import { ControlledApplicationDryRun } from './controlled-application-dry-run';
 import { ProfileRestore } from './profile-restore';
 import { PipelineWorkbench } from './pipeline-workbench';
+import { ApplicationHistory, applicationHistoryClient, loadApplicationHistorySummary, type ApplicationHistoryRow } from './application-history';
 import { EmailStatusReview } from './email-status-review';
 import { ErrorManagementDiagnostics } from './error-management';
 
@@ -821,6 +823,12 @@ function App() {
         if(restoreClaim&&pendingApplicationRestore.current===restoreClaim&&navigation===navigationSequence.current&&applicationRestoreProfile.current!==id){
           const summary=a.applications.find(row=>row.id===restoreApplication);
           if(summary){setTabState('Applications');await showApp(restoreApplication!,summary,false);}
+          else {
+            const olderSummary=await loadApplicationHistorySummary(applicationHistoryClient,id,restoreApplication!);
+            if(id===profileRef.current&&navigation===navigationSequence.current){
+              setTabState('Applications');await showApp(restoreApplication!,olderSummary,false);
+            }
+          }
           if(pendingApplicationRestore.current===restoreClaim&&id===profileRef.current&&navigation===navigationSequence.current)applicationRestoreProfile.current=id;
         }
       }
@@ -1530,10 +1538,10 @@ function App() {
       setBusy('');setActiveOp('');
     }
   }
-  async function discoverCompany(companyName:string, companyWebsite:string) {
+  async function discoverCompany(selectedProfileId:string, companyName:string, companyWebsite:string) {
     const result = await api<{status:string;operation_id:string|null}>('/companies/discovery', {
       method:'POST', body:JSON.stringify({company_name:companyName,company_website:companyWebsite,
-        reason:'USER_ADDED_COMPANY',request_id:crypto.randomUUID(),...(profileId?{profile_id:profileId}:{})})
+        reason:'USER_ADDED_COMPANY',request_id:crypto.randomUUID(),profile_id:selectedProfileId})
     });
     if (result.status === 'ALREADY_MONITORED') {
       setNotice('This company is already being monitored. Its saved source information is unchanged.');
@@ -1797,7 +1805,7 @@ function App() {
       setDetail(current=>current?.id===detail.id?{...current,tracking:result}:current);setJobNoteDraft('');setJobNoteRequestId(crypto.randomUUID());
     });
   }
-  async function showApp(id:string,summary?:Application,navigate=true) {
+  async function showApp(id:string,summary?:Pick<Application,'id'|'profile_id'|'title'|'company'>,navigate=true) {
     const sequence=++appSequence.current;const trackingSequence=++applicationTrackingSequence.current;const selected=profileRef.current;
     if(!selected)return;
     // A new readback invalidates advisory matches, even when the same application returns.
@@ -2480,7 +2488,7 @@ function App() {
         <ApplicationReviewQueue applications={reviewQueueApplications} profileId={profileId} operationMode={operationMode} loading={reviewQueueLoading} loadError={reviewQueueLoadError} onReview={applicationId=>void showApp(applicationId).catch(e=>setError(String(e)))}/>
         {profileId&&<DailyReviewInboxConnected profileId={profileId}/>}
       </>}
-      {contentTab==='Pipeline'&&<PipelineWorkbench profileId={profileId} onOpenApplication={id=>void showApp(id).catch(e=>setError(String(e)))}/>}
+      {contentTab==='Pipeline'&&<><PipelineWorkbench profileId={profileId} onOpenApplication={id=>void showApp(id).catch(e=>setError(String(e)))}/><ApplicationHistory profileId={profileId} onOpenApplication={(id,row:ApplicationHistoryRow)=>void showApp(id,row).catch(e=>setError(String(e)))}/></>}
       {contentTab==='Learning'&&<>
         {!profileId?<section className="panel"><h2>Learning and match insights</h2><p>Select a profile to view profile-scoped match evidence.</p></section>:<SkillGapHeatmap status={skillGapStatus} data={skillGapData} error={skillGapError} onRetry={()=>void loadSkillGapHeatmap(profileId)} learningPlanStatus={skillGapLearningPlan.status==='idle'?undefined:skillGapLearningPlan.status} learningPlan={skillGapLearningPlan.plan} onGenerateLearningPlan={learningPlanProfileVersion?()=>void skillGapLearningPlan.requestLearningPlan():undefined}/>}
       </>}
@@ -2769,6 +2777,7 @@ function App() {
             baseResumes={resumes} busy={!!busy} action={action}
             onBaseStored={async()=>{const rows=await api<{resumes:Resume[]}>('/profiles/'+encodeURIComponent(profileId)+'/resumes');if(profileId===profileRef.current)setResumes(rows.resumes);}}
             onEditApplication={editApplicationDocuments}/>
+          <AtsResumeCompatibility key={'ats-compat:'+profileId} profileId={profileId} resumes={resumes} disabled={!!busy}/>
           <LinkedInProfileImport key={'linkedin-import-'+profileId} profileId={profileId}
             saved={profiles.some(profile=>profile.id===profileId)} busy={!!busy}/>
           {documentArchiveLoading&&<p role="status">Loading active and archived document revisions…</p>}
@@ -2793,6 +2802,8 @@ function App() {
         api={api}
       />}
       {contentTab==='Automation'&&<AutomationScreen
+        profileId={profileId}
+        busy={!!busy}
         schedulerReady={ready?.checks.scheduler??null}
         queueDepth={automationCounts?.profileId===profileId?automationCounts.queueDepth:null}
         pendingApplications={automationCounts?.profileId===profileId?automationCounts.pendingApplications:null}
@@ -2898,7 +2909,7 @@ function App() {
             await api('/company-discovery/requests/'+encodeURIComponent(row.id)+'/dismiss',{method:'POST',body:JSON.stringify({revision:row.revision})});
             setNotice('Company discovery request dismissed.');
           })}/>}
-        {operationMode==='PERSONAL'&&<CompanyDiscovery busy={!!busy} onDiscover={(companyName,companyWebsite)=>action('Discovering company jobs',()=>discoverCompany(companyName,companyWebsite))}/>}
+        {operationMode==='PERSONAL'&&<CompanyDiscovery profileId={profileId||null} busy={!!busy} onDiscover={(selectedProfileId,companyName,companyWebsite)=>action('Discovering company jobs',()=>discoverCompany(selectedProfileId,companyName,companyWebsite))}/>}
         <section className="panel">
           <h2>Public job sources</h2>
           <p>Reads supported public job listings. Greenhouse uses an employer board token; Lever uses its company site name and global or Europe region. Remotive, RemoteOK, and We Work Remotely use one global feed each. Arbeitnow reads the latest page of a Europe-focused public feed; coverage is incomplete and remote labels do not confirm country eligibility. USAJOBS reads up to 25 recent federal IT announcements opened in the last seven calendar days; it does not cover every government job. Source policies and provider cooldowns apply to every collection. Aggregator listings are discovery evidence; they do not verify an employer’s application provider. No login or application submission is performed.</p>

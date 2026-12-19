@@ -110,8 +110,8 @@ class Store:
         if not self.url.startswith("sqlite:"):
             raise ValueError("Use alembic upgrade head for PostgreSQL")
         # Register tables declared outside models.py before creating the shared metadata.
-        from packages.persistence import (profile_section_recommendations, resume_impact,
-                                         resume_outcomes, resume_workspace)  # noqa: F401
+        from packages.persistence import (ats_compatibility, profile_section_recommendations,
+                                         resume_impact, resume_outcomes, resume_workspace)  # noqa: F401
 
         # Python's legacy SQLite transaction control does not implicitly begin
         # a transaction for DDL. Explicitly batch the fixture schema so each
@@ -237,6 +237,12 @@ class Store:
             incoming_preferences = {
                 **incoming_preferences,
                 'form_preparation_enabled': previous_preferences['form_preparation_enabled'],
+            }
+        if ('automation_switches' not in incoming_preferences
+                and 'automation_switches' in previous_preferences):
+            incoming_preferences = {
+                **incoming_preferences,
+                'automation_switches': previous_preferences['automation_switches'],
             }
         incoming_discovery = incoming_preferences.get('company_discovery', {})
         previous_discovery = previous_preferences.get('company_discovery') or {}
@@ -1519,6 +1525,69 @@ class Store:
             if profile_id:
                 statement = statement.where(m.applications.c.profile_id == profile_id)
             return [dict(row) for row in connection.execute(statement.order_by(m.applications.c.created_at.desc()).limit(200)).mappings()]
+
+    def application_history_page(self, profile_id, *, limit=40, after_created_at=None, after_id=None,
+                                 application_id=None):
+        """Read one bounded, profile-scoped page of application history.
+
+        The legacy ``applications`` feed remains capped at 200 for its existing
+        refresh consumers. This separate read supports the dedicated history UI.
+        Page order is stable across timestamp ties, matching the profile history
+        index: newest ``created_at`` first, then descending application ID.
+        """
+        if not isinstance(profile_id, str) or not profile_id.strip():
+            raise ValueError("APPLICATION_HISTORY_PROFILE_REQUIRED")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("APPLICATION_HISTORY_LIMIT_INVALID")
+        if (after_created_at is None) != (after_id is None):
+            raise ValueError("APPLICATION_HISTORY_CURSOR_INVALID")
+        if after_created_at is not None and (
+                not isinstance(after_created_at, str) or not after_created_at
+                or not isinstance(after_id, str) or not after_id):
+            raise ValueError("APPLICATION_HISTORY_CURSOR_INVALID")
+        if application_id is not None and (
+                not isinstance(application_id, str) or not application_id.strip()):
+            raise ValueError("APPLICATION_HISTORY_ID_INVALID")
+
+        statement = select(
+            m.applications, m.jobs.c.title, m.companies.c.name.label("company"),
+            m.routes.c.url.label("application_url"),
+        ).join(m.jobs, m.jobs.c.id == m.applications.c.job_id).join(
+            m.companies, m.companies.c.id == m.jobs.c.company_id,
+        ).join(m.routes, m.routes.c.id == m.applications.c.route_id).where(
+            m.applications.c.profile_id == profile_id,
+        )
+        if application_id is not None:
+            statement = statement.where(m.applications.c.id == application_id)
+
+        summary_source = m.applications.join(m.jobs, m.jobs.c.id == m.applications.c.job_id).join(
+            m.companies, m.companies.c.id == m.jobs.c.company_id,
+        ).join(m.routes, m.routes.c.id == m.applications.c.route_id)
+        total_statement = select(func.count()).select_from(summary_source).where(
+            m.applications.c.profile_id == profile_id,
+        )
+        if application_id is not None:
+            total_statement = total_statement.where(m.applications.c.id == application_id)
+
+        with self.engine.connect() as connection:
+            total_count = int(connection.execute(total_statement).scalar_one())
+            if application_id is not None:
+                rows = [dict(row) for row in connection.execute(
+                    statement.order_by(m.applications.c.created_at.desc(), m.applications.c.id.desc())
+                ).mappings()]
+                return {"applications": rows[:1], "total_count": total_count, "has_more": False}
+            if after_created_at is not None:
+                statement = statement.where(or_(
+                    m.applications.c.created_at < after_created_at,
+                    and_(m.applications.c.created_at == after_created_at,
+                         m.applications.c.id < after_id),
+                ))
+            rows = [dict(row) for row in connection.execute(
+                statement.order_by(m.applications.c.created_at.desc(), m.applications.c.id.desc())
+                .limit(limit + 1)
+            ).mappings()]
+        has_more = len(rows) > limit
+        return {"applications": rows[:limit], "total_count": total_count, "has_more": has_more}
 
     def count(self, name):
         table = m.metadata.tables[name]
