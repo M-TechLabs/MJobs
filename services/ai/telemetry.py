@@ -251,6 +251,24 @@ class LLMTelemetryEngine:
         return "other"
 
     @staticmethod
+    def _safe_attempt_code(value: str | None) -> str | None:
+        """Keep bounded machine codes while excluding arbitrary provider text."""
+        if not isinstance(value, str):
+            return None
+        normalized = value.strip().upper()
+        return normalized if re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", normalized) else None
+
+    @staticmethod
+    def _safe_model(value: str) -> str:
+        """Retain ordinary model identifiers, never arbitrary prose or prompts."""
+        if not isinstance(value, str):
+            return "unknown"
+        normalized = value.strip()
+        if len(normalized) <= 128 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/+-]*", normalized):
+            return normalized
+        return "unknown"
+
+    @staticmethod
     def _validated_budgets(values: Mapping[str, float]) -> dict[str, float]:
         result = {}
         for name, ceiling in values.items():
@@ -516,7 +534,7 @@ class LLMTelemetryEngine:
             "attempt_id": "",
             "task": self._safe_dimension(str(task)),
             "provider": self._safe_dimension(str(provider)),
-            "model": str(model),
+            "model": self._safe_model(model),
             "latency_ms": round(max(0.0, float(latency_ms)), 2),
             "status": status,
             "prompt_tokens": p_tokens,
@@ -526,8 +544,8 @@ class LLMTelemetryEngine:
             "usage_provenance": usage_provenance,
             "cost_provenance": cost_provenance,
             "request_sent": request_sent,
-            "fallback_reason": fallback_reason,
-            "error_code": error_code,
+            "fallback_reason": self._safe_attempt_code(fallback_reason),
+            "error_code": self._safe_attempt_code(error_code),
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         }
 
