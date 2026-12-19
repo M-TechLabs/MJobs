@@ -1,12 +1,16 @@
 """Issue #458 job-task persistence, lifecycle and reminder boundaries."""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import event, select
+
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from services.notifications.quiet_hours import QuietHoursPolicy
 from services.tracking.job_tasks import (
     acknowledge_job_task_reminder, complete_job_task, create_job_task,
@@ -153,6 +157,51 @@ class JobTasks458Tests(unittest.TestCase):
                           title="x" * 201)
         with self.assertRaises(LookupError):
             complete_job_task(self.store, "fixture", "task-job", "missing", "missing-complete")
+
+    def test_concurrent_completion_is_atomic_and_records_one_completed_event(self):
+        task = create_job_task(self.store, "fixture", "task-job", "Concurrent completion",
+                               self.future_local(), "America/Chicago", "concurrent-create")
+        barrier = threading.Barrier(2)
+        workers = [Store(self.url), Store(self.url)]
+
+        def pause_before_write_lock(_connection, _cursor, statement, *_args):
+            if statement.strip().upper() == "BEGIN IMMEDIATE":
+                barrier.wait(timeout=10)
+
+        for worker in workers:
+            event.listen(worker.engine, "before_cursor_execute", pause_before_write_lock)
+
+        def complete(worker, request_id):
+            try:
+                return "completed", complete_job_task(
+                    worker, "fixture", "task-job", task["id"], request_id)
+            except ValueError as error:
+                return "conflict", str(error)
+
+        try:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = [executor.submit(complete, workers[0], "complete-worker-one"),
+                           executor.submit(complete, workers[1], "complete-worker-two")]
+                outcomes = [future.result(timeout=30) for future in futures]
+            self.assertEqual(sorted(kind for kind, _ in outcomes), ["completed", "conflict"])
+            completed = next(value for kind, value in outcomes if kind == "completed")
+            self.assertEqual(completed["status"], "COMPLETED")
+            self.assertEqual(len(completed["completion_history"]), 1)
+            self.assertIn("Completed tasks cannot be changed",
+                          next(value for kind, value in outcomes if kind == "conflict"))
+            persisted = list_job_tasks(self.store, "fixture", "task-job")
+            self.assertEqual(len(persisted), 1)
+            self.assertEqual(persisted[0]["status"], "COMPLETED")
+            self.assertEqual(len(persisted[0]["completion_history"]), 1)
+            with self.store.engine.connect() as connection:
+                events = connection.execute(select(m.audit.c.id).where(
+                    m.audit.c.entity_id == identity("job-task-list", "fixture", "task-job"),
+                    m.audit.c.action == "JOB_TASK_COMPLETED",
+                )).all()
+            self.assertEqual(len(events), 1)
+        finally:
+            for worker in workers:
+                worker.engine.dispose()
 
 
 if __name__ == "__main__":

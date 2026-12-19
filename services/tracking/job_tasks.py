@@ -146,7 +146,8 @@ def list_job_tasks(store, profile_id: str, job_id: str, *, connection=None,
 
 
 def _append(store, profile_id: str, job_id: str, task_id: str,
-            request_id: str, action: str, values: dict, authorize=None) -> None:
+            request_id: str, action: str, values: dict, authorize=None,
+            validate=None) -> None:
     if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 200:
         raise ValueError("Request identifier is required")
     store.profile(profile_id)
@@ -169,6 +170,8 @@ def _append(store, profile_id: str, job_id: str, task_id: str,
                     or any(payload.get(key) != value for key, value in expected.items())):
                 raise ValueError("Task request identifier was already used for different content")
             return
+        if validate is not None:
+            validate(connection)
         prior = list(connection.execute(select(m.audit.c.payload).where(
             m.audit.c.entity_id == entity,
             m.audit.c.action.in_(TASK_ACTIONS),
@@ -192,8 +195,10 @@ def create_job_task(store, profile_id: str, job_id: str, title: str,
                 if item["id"] == task_id)
 
 
-def _require_open_task(store, profile_id: str, job_id: str, task_id: str) -> dict:
-    task = next((item for item in list_job_tasks(store, profile_id, job_id)
+def _require_open_task(store, profile_id: str, job_id: str, task_id: str, *,
+                       connection=None) -> dict:
+    task = next((item for item in list_job_tasks(store, profile_id, job_id,
+                                                 connection=connection)
                  if item["id"] == task_id), None)
     if task is None:
         raise LookupError("Task not found")
@@ -218,7 +223,9 @@ def edit_job_task(store, profile_id: str, job_id: str, task_id: str,
         fold if fold is not None else (None if schedule_changed else current["fold"]),
     )
     _append(store, profile_id, job_id, task_id, request_id, "JOB_TASK_EDITED",
-            {"task": updated}, authorize)
+            {"task": updated}, authorize,
+            validate=lambda connection: _require_open_task(
+                store, profile_id, job_id, task_id, connection=connection))
     return next(item for item in list_job_tasks(store, profile_id, job_id)
                 if item["id"] == task_id)
 
@@ -234,27 +241,19 @@ def snooze_job_task(store, profile_id: str, job_id: str, task_id: str,
         raise ValueError("Snooze time must be after the task due time")
     _append(store, profile_id, job_id, task_id, request_id, "JOB_TASK_SNOOZED",
             {"snoozed_until": until, "snoozed_local": until_local,
-             "snoozed_timezone": timezone_name, "snooze_fold": resolved_fold}, authorize)
+             "snoozed_timezone": timezone_name, "snooze_fold": resolved_fold}, authorize,
+            validate=lambda connection: _require_open_task(
+                store, profile_id, job_id, task_id, connection=connection))
     return next(item for item in list_job_tasks(store, profile_id, job_id)
                 if item["id"] == task_id)
 
 
 def complete_job_task(store, profile_id: str, job_id: str, task_id: str,
                       request_id: str, authorize=None) -> dict:
-    entity = _task_entity(profile_id, job_id)
-    event_id = identity("job-task-event", profile_id, job_id, request_id)
-    with store.engine.connect() as connection:
-        existing = connection.execute(select(m.audit).where(
-            m.audit.c.id == event_id)).mappings().one_or_none()
-    if existing is not None:
-        if (existing["entity_id"] != entity or existing["action"] != "JOB_TASK_COMPLETED"
-                or existing["payload"].get("task_id") != task_id):
-            raise ValueError("Task request identifier was already used for different content")
-        return next(item for item in list_job_tasks(store, profile_id, job_id)
-                    if item["id"] == task_id)
-    _require_open_task(store, profile_id, job_id, task_id)
     _append(store, profile_id, job_id, task_id, request_id,
-            "JOB_TASK_COMPLETED", {}, authorize)
+            "JOB_TASK_COMPLETED", {}, authorize,
+            validate=lambda connection: _require_open_task(
+                store, profile_id, job_id, task_id, connection=connection))
     return next(item for item in list_job_tasks(store, profile_id, job_id)
                 if item["id"] == task_id)
 
