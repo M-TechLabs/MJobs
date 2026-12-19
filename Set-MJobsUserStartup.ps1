@@ -1,6 +1,7 @@
 # Per-user, explicit opt-in / owned opt-out for starting the MJobs manual launcher at sign-in.
 # Writes or removes exactly one owned entry in the Windows Startup folder. Never edits the
-# launcher, the registry, scheduled tasks, or services, and never starts a process.
+# launcher, the registry, scheduled tasks, or services, and never starts a process (the optional -IncludeWatchdog
+# only adds a second line to the owned entry that runs at sign-in; nothing runs during OptIn).
 #
 # Ownership is proven by a persisted record, not by the marker text alone. The record lives in a
 # private per-user state folder outside Startup (-StateRoot). It binds the canonical checkout, the
@@ -40,7 +41,14 @@ param(
   [string]$RepoRoot,
   [string]$EntryName='MJobs-Mission-Control-Startup.cmd',
   # Test seam only: forces the entry lookup to fail with an access-class error.
-  [switch]$InjectLookupFault
+  [switch]$InjectLookupFault,
+  # Optional, default OFF. OptIn only: also starts the per-user desktop watchdog (tools.maintenance.desktop_watchdog)
+  # after the launcher. User session only, no elevation. Toggling it re-registers the entry like any payload change.
+  [switch]$IncludeWatchdog,
+  # Python for the watchdog. Omitted: the first python on PATH, resolved once at OptIn and written as an absolute path.
+  [string]$WatchdogPython,
+  [ValidatePattern('^[a-z][a-z0-9-]{0,39}$')][string]$WatchdogProject='mjobs',
+  [ValidateRange(1024,65535)][int]$WatchdogPort=18700
 )
 $ErrorActionPreference='Stop'
 $Marker='MJOBS-USER-STARTUP-397'
@@ -321,7 +329,13 @@ function New-EntryText{
   return (
     "@echo off`r`n" +
     "$OwnedLine`r`n" +
-    '"' + $psExe + '" -NoProfile -WindowStyle Hidden -File "' + $launcher + '" -NoOpen' + "`r`n"
+    '"' + $psExe + '" -NoProfile -WindowStyle Hidden -File "' + $launcher + '" -NoOpen' + "`r`n" +
+    $(if($IncludeWatchdog){
+      # Hidden, non-elevated, detached; the watchdog enforces a single instance itself. Python path and
+      # project/port are whitelisted/validated, so no quote or metacharacter can reach this line.
+      'start "" /D "' + $RepoRoot + '" /B "' + $psExe + '" -NoProfile -WindowStyle Hidden -Command "& ''' + $WatchdogPython +
+        ''' -m tools.maintenance.desktop_watchdog run --project ' + $WatchdogProject + ' --port ' + $WatchdogPort + '"' + "`r`n"
+    } else {''})
   )
 }
 
@@ -646,6 +660,16 @@ switch($Action){
   'OptIn' {
     if(-not(Test-SafeCmdPath $launcher) -or -not(Test-SafeCmdPath $psExe)){
       throw 'Path contains characters that are refused in a startup command line'
+    }
+    if($IncludeWatchdog){
+      if(-not $WatchdogPython){
+        $cmd=Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if($cmd){$WatchdogPython=$cmd.Source}
+      }
+      if(-not $WatchdogPython -or -not [IO.Path]::IsPathRooted($WatchdogPython) -or
+         -not(Test-SafeCmdPath $WatchdogPython) -or -not(Test-Path -LiteralPath $WatchdogPython -PathType Leaf)){
+        throw 'IncludeWatchdog needs an existing absolute python path with only safe characters (-WatchdogPython)'
+      }
     }
     if(-not(Test-CanonicalCheckout)){
       throw "Refusing to register from a linked worktree or non-checkout folder; run from the canonical checkout: $RepoRoot"

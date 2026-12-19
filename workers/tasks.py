@@ -695,7 +695,9 @@ def execute_operation(operation_id, *, registry_module=None,
                         raise FixtureOperationDisabled()
                     client = MockClient(origin, check=check)
                 try:
+                    from services.company_discovery.search_intent import provider_for_profile
                     discovery_kwargs = dict(check=check, profile_id=params.get("profile_id"),
+                                            search_provider=provider_for_profile(store, params.get("profile_id")),
                                             profile_version=params.get("profile_version"))
                     if params.get("monitoring_source_id"):
                         from services.company_discovery.flywheel import MonitoredOperationContext

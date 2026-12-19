@@ -1,4 +1,5 @@
 import React from 'react';
+import { AutomationGlobalSwitches } from './automation-global-switches';
 
 export type Tab = 'Dashboard'|'Jobs'|'Saved Searches'|'Companies'|'Applications'|'Review Queue'|'Documents'|'Automation'|'Sources'|'Analytics'|'Settings'|'Diagnostics'|'Pipeline'|'Profile'|'Career Stories'|'Contacts'|'Learning'|'AI Settings'|'Activity';
 
@@ -76,6 +77,8 @@ export function tabTitle(tab: Tab): string {
 
 export type AutomationQueueDepth = {queued:number;running:number;total:number};
 export type AutomationScreenProps = {
+  profileId: string;
+  busy?: boolean;
   schedulerReady: boolean | null;
   queueDepth: AutomationQueueDepth | null;
   pendingApplications: number | null;
@@ -125,7 +128,7 @@ function nextDueLabel(value:string | null):string {
 }
 
 export function AutomationScreen({
-  schedulerReady, queueDepth, pendingApplications, dailySubmissionCount, countScope, externalSubmissionEnabled,
+  profileId, busy = false, schedulerReady, queueDepth, pendingApplications, dailySubmissionCount, countScope, externalSubmissionEnabled,
   limits, sourceSchedules, savedSearchSchedules, companySchedules, companySchedulesPagination, onRefresh,
 }:AutomationScreenProps) {
   const schedulerLabel=schedulerReady===null?'Scheduler state unavailable':schedulerReady?'Scheduler ready':'Scheduler not ready';
@@ -137,6 +140,7 @@ export function AutomationScreen({
       <div><h2>Automation overview</h2><p className="muted">Read-only status for schedules, queued work, and submission controls.</p></div>
       {onRefresh&&<button type="button" className="quiet" onClick={onRefresh}>Refresh automation status</button>}
     </div>
+    <AutomationGlobalSwitches profileId={profileId} disabled={busy}/>
     <dl aria-label="Automation status and counts">
       <div><dt>Global automation state</dt><dd>{schedulerLabel}</dd></div>
       <div><dt>External application submission</dt><dd>{submissionLabel}</dd></div>

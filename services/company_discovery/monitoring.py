@@ -8,9 +8,11 @@ from time import monotonic as _monotonic_clock
 from urllib.parse import urlsplit
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
+from services.automation.global_switches import company_discovery_profile_enabled
 from services.company_discovery.monitoring_policy import MonitoringPolicy, next_due
 from services.company_discovery.source_learning import source_schedule_learning
 from services.company_discovery.domains import VERIFIED_METHODS
@@ -119,6 +121,17 @@ def _profiles(connection):
     # A board-specific search is not permission to query unrelated employer sources.
     return sorted({row['profile_id'] for row in connection.execute(select(m.search_profiles).where(
         m.search_profiles.c.enabled.is_(True))).mappings() if not row['source_ids']})
+
+
+def company_discovery_profile_on(store, connection, profile_id):
+    """Fail closed: a missing profile or an OFF Company Discovery switch skips scheduling."""
+    if not isinstance(profile_id, str) or not profile_id:
+        return False
+    try:
+        profile = store.profile(profile_id, connection=connection)
+    except NoResultFound:
+        return False
+    return company_discovery_profile_enabled(profile)
 
 
 def _active(connection, operation_id):
@@ -846,6 +859,10 @@ def schedule_company_sources(store, at=None):
             profiles = _profiles(c)
             if not profiles:
                 skipped.append(dict(source_id=source_id, reason='NO_UNRESTRICTED_SEARCH_PROFILE'))
+                continue
+            profiles = [pid for pid in profiles if company_discovery_profile_on(store, c, pid)]
+            if not profiles:
+                skipped.append(dict(source_id=source_id, reason='AUTOMATION_COMPANY_DISCOVERY_DISABLED'))
                 continue
             if monitor['next_due'] and _instant(monitor['next_due']) > at:
                 continue
