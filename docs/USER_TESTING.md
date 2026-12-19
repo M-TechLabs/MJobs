@@ -55,7 +55,7 @@ reports `gave_up`. PostgreSQL, Redis, migrations, configuration or schema faults
 only. One supervisor per user state directory is enforced by an OS file lock. State and the
 last restart reason (fixed codes, no secrets) live in `%LOCALAPPDATA%\MJobs\watchdog`. Press
 Ctrl+C to stop; the stack, Compose restart policies and `Set-MJobsUserStartup.ps1` are
-unchanged. Wiring it into the Startup-folder opt-in and a Windows runtime run are not yet done.
+unchanged. To start it at sign-in, add `-IncludeWatchdog` (default off, current user only, no elevation) to `Set-MJobsUserStartup.ps1 -Action OptIn`; it appends one hidden, detached line to the same owned Startup entry (optionally `-WatchdogPython`, `-WatchdogProject`, `-WatchdogPort`) and `-Action OptOut` removes the whole entry. A real Windows sign-in run of this path has not been performed (NOT_RUN).
 
 ## Try the full safe journey
 
