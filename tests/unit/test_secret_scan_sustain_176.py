@@ -230,6 +230,73 @@ class SecretScanSustain176Tests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "base ref"):
                 secret_scan.resolve_log_opts(root, env, {})
 
+    def test_unresolvable_explicit_base_shas_fail_closed_even_with_origin_main(self):
+        archive = _archive()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, archive)
+            self._init_repo(root)
+            base = self._commit_file(root, "README.md", "base\n", "Synthetic base")
+            self._git(root, "update-ref", "refs/remotes/origin/main", base)
+            self._git(root, "switch", "-c", "feature")
+            feature_head = self._commit_file(root, "feature.txt", "feature\n", "Synthetic PR change")
+            missing = "f" * 40
+            cases = (
+                ("PR_BASE_SHA", {"PR_BASE_SHA": missing}),
+                ("MERGE_GROUP_BASE_SHA", {"MERGE_GROUP_BASE_SHA": missing}),
+                ("payload pull_request.base.sha",
+                 {"GITHUB_EVENT_NAME": "pull_request",
+                  "EVENT_PAYLOAD": {"pull_request": {"base": {"sha": missing}}}}),
+                ("payload merge_group.base_sha",
+                 {"GITHUB_EVENT_NAME": "merge_group",
+                  "EVENT_PAYLOAD": {"merge_group": {"base_sha": missing}}}),
+                ("PR_BASE_SHA invalid shape", {"PR_BASE_SHA": "not-a-sha"}),
+            )
+            for label, case in cases:
+                event_name = case.get("GITHUB_EVENT_NAME", "pull_request")
+                payload = case.get("EVENT_PAYLOAD")
+                env = {"GITHUB_EVENT_NAME": event_name, "GITHUB_SHA": feature_head}
+                for key in ("PR_BASE_SHA", "MERGE_GROUP_BASE_SHA"):
+                    if key in case:
+                        env[key] = case[key]
+                if payload is not None:
+                    event = root / "event.json"
+                    event.write_text(json.dumps(payload), encoding="utf-8")
+                    env["GITHUB_EVENT_PATH"] = str(event)
+                with self.subTest(case=label):
+                    with self.assertRaisesRegex(RuntimeError, "explicit pull request base"):
+                        secret_scan.resolve_log_opts(root, env, {})
+
+    def test_conflicting_explicit_base_shas_fail_closed_and_agreeing_ones_resolve(self):
+        archive = _archive()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, archive)
+            self._init_repo(root)
+            first = self._commit_file(root, "a.txt", "a\n", "Synthetic first base")
+            second = self._commit_file(root, "b.txt", "b\n", "Synthetic second base")
+            self._git(root, "switch", "-c", "feature")
+            feature_head = self._commit_file(root, "feature.txt", "feature\n", "Synthetic PR change")
+            event = root / "event.json"
+            event.write_text(
+                json.dumps({"pull_request": {"base": {"sha": second}}}),
+                encoding="utf-8",
+            )
+            env = {"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": first,
+                   "GITHUB_EVENT_PATH": str(event), "GITHUB_SHA": feature_head}
+            with self.subTest(case="conflicting"):
+                with self.assertRaisesRegex(RuntimeError, "Conflicting explicit"):
+                    secret_scan.resolve_log_opts(root, env, {})
+            agreeing = {"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": first,
+                        "GITHUB_EVENT_PATH": str(event), "GITHUB_SHA": feature_head}
+            event.write_text(
+                json.dumps({"pull_request": {"base": {"sha": first}}}),
+                encoding="utf-8",
+            )
+            with self.subTest(case="agreeing"):
+                self.assertEqual(
+                    secret_scan.resolve_log_opts(root, agreeing, {}),
+                    f"{first}..{feature_head}",
+                )
+
     def test_pull_request_without_any_base_input_falls_back_to_origin_main(self):
         archive = _archive()
         with tempfile.TemporaryDirectory() as directory:
@@ -325,10 +392,12 @@ class SecretScanSustain176Tests(unittest.TestCase):
             base = self._commit_file(root, "README.md", "base\n", "Synthetic base")
             self._git(root, "switch", "-c", "feature")
             self._commit_file(root, "feature.txt", "feature\n", "Synthetic PR change")
-            env = {"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": base,
-                   "GITHUB_SHA": "f" * 40}
-            with self.assertRaisesRegex(RuntimeError, "GITHUB_SHA"):
-                secret_scan.resolve_log_opts(root, env, {})
+            for bad in ("f" * 40, "None", "not-a-sha", "  "):
+                with self.subTest(github_sha=bad):
+                    env = {"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": base,
+                           "GITHUB_SHA": bad}
+                    with self.assertRaisesRegex(RuntimeError, "GITHUB_SHA"):
+                        secret_scan.resolve_log_opts(root, env, {})
 
     def test_absent_github_sha_uses_local_head_for_local_invocation(self):
         archive = _archive()
@@ -343,6 +412,13 @@ class SecretScanSustain176Tests(unittest.TestCase):
                 secret_scan.resolve_log_opts(root, env, {}),
                 f"{base}..{feature_head}",
             )
+            for normalized_absent in (None, ""):
+                with self.subTest(github_sha=normalized_absent):
+                    self.assertEqual(
+                        secret_scan.resolve_log_opts(
+                            root, {**env, "GITHUB_SHA": normalized_absent}, {}),
+                        f"{base}..{feature_head}",
+                    )
 
     def test_push_mode_scans_only_new_commits_on_main(self):
         archive = _archive()
@@ -527,6 +603,21 @@ class SecretScanSustain176Tests(unittest.TestCase):
             env = {"GITHUB_EVENT_NAME": "schedule", "GITHUB_SHA": head}
             with self.assertRaisesRegex(RuntimeError, "ancestor"):
                 secret_scan.resolve_log_opts(root, env, {"main_history_floor": unrelated})
+
+    def test_schedule_floor_equal_head_or_empty_range_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory, _archive())
+            self._init_repo(root)
+            older = self._commit_file(root, "base.txt", "base\n", "Synthetic floor")
+            newer = self._commit_file(root, "main.txt", "main\n", "Synthetic later main")
+            with self.subTest(case="floor equals head"):
+                env = {"GITHUB_EVENT_NAME": "schedule", "GITHUB_SHA": newer}
+                with self.assertRaisesRegex(RuntimeError, "empty secret scan"):
+                    secret_scan.resolve_log_opts(root, env, {"main_history_floor": newer})
+            with self.subTest(case="floor has zero commits reachable to older head"):
+                env = {"GITHUB_EVENT_NAME": "schedule", "GITHUB_SHA": older}
+                with self.assertRaisesRegex(RuntimeError, "no commits"):
+                    secret_scan.resolve_log_opts(root, env, {"main_history_floor": newer})
 
     def test_main_fails_closed_without_configured_floor_and_runs_no_scanner(self):
         archive = _archive()

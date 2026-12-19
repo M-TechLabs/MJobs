@@ -49,21 +49,39 @@ def _event_payload(env: dict[str, str]) -> dict:
 
 def _resolve_pull_request_base(root: Path, env: dict[str, str], payload: dict) -> str | None:
     explicit_candidates: list[str] = []
-    for value in (env.get('PR_BASE_SHA'), env.get('MERGE_GROUP_BASE_SHA')):
-        if value:
-            explicit_candidates.append(value)
+
+    def add_explicit(value: object) -> None:
+        if value is None:
+            return
+        if not isinstance(value, str):
+            raise RuntimeError(
+                'Provided explicit pull request base SHA is invalid; refusing an unscoped secret scan')
+        if value == '':
+            return
+        explicit_candidates.append(value)
+
+    add_explicit(env.get('PR_BASE_SHA'))
+    add_explicit(env.get('MERGE_GROUP_BASE_SHA'))
     pull_request = payload.get('pull_request')
     if isinstance(pull_request, dict):
         base = pull_request.get('base')
-        if isinstance(base, dict) and isinstance(base.get('sha'), str):
-            explicit_candidates.append(base['sha'])
+        if isinstance(base, dict) and 'sha' in base:
+            add_explicit(base.get('sha'))
     merge_group = payload.get('merge_group')
-    if isinstance(merge_group, dict) and isinstance(merge_group.get('base_sha'), str):
-        explicit_candidates.append(merge_group['base_sha'])
+    if isinstance(merge_group, dict) and 'base_sha' in merge_group:
+        add_explicit(merge_group.get('base_sha'))
+    resolved_explicit: list[str] = []
     for candidate in explicit_candidates:
         commit = _commit(root, candidate)
-        if commit:
-            return commit
+        if commit is None:
+            raise RuntimeError(
+                'Provided explicit pull request base SHA could not be resolved; refusing an unscoped secret scan')
+        resolved_explicit.append(commit)
+    if resolved_explicit:
+        if len(set(resolved_explicit)) > 1:
+            raise RuntimeError(
+                'Conflicting explicit pull request base SHAs were supplied; refusing an unscoped secret scan')
+        return resolved_explicit[0]
     base_refs: list[str] = []
     for name in (env.get('GITHUB_BASE_REF'), env.get('PR_BASE_REF')):
         if isinstance(name, str) and name.strip():
@@ -96,13 +114,14 @@ def _tip_range(root: Path, head: str) -> str:
 
 
 def _resolve_head(root: Path, env: dict[str, str]) -> str | None:
-    if 'GITHUB_SHA' in env and env.get('GITHUB_SHA') is not None:
-        head = _commit(root, env.get('GITHUB_SHA'))
-        if head is None:
-            raise RuntimeError(
-                'Provided GITHUB_SHA commit is unavailable; refusing an unscoped secret scan')
-        return head
-    return _commit(root, 'HEAD')
+    github_sha = env.get('GITHUB_SHA')
+    if github_sha is None or github_sha == '':
+        return _commit(root, 'HEAD')
+    head = _commit(root, github_sha)
+    if head is None:
+        raise RuntimeError(
+            'Provided GITHUB_SHA commit is unavailable; refusing an unscoped secret scan')
+    return head
 
 
 def _require_nonempty_range(root: Path, base: str, head: str, label: str) -> None:
@@ -161,6 +180,7 @@ def resolve_log_opts(root: Path, env: dict[str, str], config: dict) -> str:
     floor_commit = _commit(root, floor)
     if floor_commit is None:
         raise RuntimeError('Configured main history floor commit is unavailable; refusing an unscoped secret scan')
+    _require_nonempty_range(root, floor_commit, head, 'Main history floor')
     if _run_git(root, 'merge-base', '--is-ancestor', floor_commit, head).returncode != 0:
         raise RuntimeError('Main history floor commit is not an ancestor of the target commit; refusing an unscoped secret scan')
     return f'{floor_commit}..{head}'
