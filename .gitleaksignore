@@ -689,3 +689,7 @@ ebfbd7668bc5b268379ade16c4b6eaa8a530917e:docs/evidence/2026-12-13-mj-req-193-bul
 2dd7c8c5f9de32108791019a2d6ad7476692f9b1:tests/unit/test_feature_studio_control.py:generic-api-key:125
 # Public taxonomy field alias in the same file and rule as the reviewed entry at the top of this file; not a LinkedIn OAuth client ID.
 7b28e98c9590f413298882e2ffe945f1d234bb75:contracts/semantic_field_taxonomy.v1.json:linkedin-client-id:29
+# Synthetic fake test fixtures (not credentials) in the first commit of PR #1775; the file now builds them at runtime.
+c7fc777978b190bf6034636605a6333087575805:tests/unit/test_deepseek_pr_review.py:generic-api-key:17
+c7fc777978b190bf6034636605a6333087575805:tests/unit/test_deepseek_pr_review.py:generic-api-key:18
+c7fc777978b190bf6034636605a6333087575805:tests/unit/test_deepseek_pr_review.py:generic-api-key:132
