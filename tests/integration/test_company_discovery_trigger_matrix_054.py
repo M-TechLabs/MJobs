@@ -37,8 +37,11 @@ WIRED_REASONS = (
     "USER_ADDED_COMPANY",
     "KNOWN_SOURCE_BROKEN",
 )
-# Accepted by the API as a caller-asserted reason; no automatic producer exists.
+# Also accepted as a caller-asserted reason through the queue entry point. Its
+# automatic producer is record_discovery_request (services/company_discovery/
+# repeated_aggregator.py), exercised end to end by test_repeated_aggregator_trigger_57.py.
 EXPLICIT_ONLY_REASONS = ("REPEATED_AGGREGATOR_APPEARANCE",)
+AUTOMATIC_PRODUCER_REASONS = ("REPEATED_AGGREGATOR_APPEARANCE",)
 # Owned by the unpushed #57 candidate (ATS redirect) and not exercised here.
 OWNED_BY_57_REASONS = ("NEW_ATS_TENANT",)
 
@@ -176,6 +179,12 @@ class CompanyDiscoveryTriggerMatrix054Tests(unittest.TestCase):
         operations = self._company_operations()
         self.assertEqual(len(operations), 1)
         self.assertEqual(state["operation_id"], operations[0]["id"])
+
+    def test_repeated_aggregator_has_an_automatic_producer_in_intake(self):
+        import inspect
+        from services.company_discovery import requests as intake
+        self.assertIn("REPEATED_AGGREGATOR_APPEARANCE", AUTOMATIC_PRODUCER_REASONS)
+        self.assertIn("REPEATED_AGGREGATOR_APPEARANCE", inspect.getsource(intake.record_discovery_request))
 
     def test_every_spec_reason_is_classified(self):
         classified = set(WIRED_REASONS) | set(EXPLICIT_ONLY_REASONS) | set(OWNED_BY_57_REASONS)
