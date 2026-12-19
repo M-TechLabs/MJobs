@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-19T22:35:31Z",
+  "generated_at": "2026-12-19T23:23:43Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -186,12 +186,16 @@
       ]
     },
     "MJ-REF-018": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-19-mj-ref-018-browser-companion.json"
+      ]
     },
     "MJ-REF-019": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-19-mj-ref-019-offline-mapper.json"
+      ]
     },
     "MJ-REF-020": {
       "result": "PASS",
