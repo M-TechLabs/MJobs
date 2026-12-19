@@ -22,8 +22,10 @@ from tests.integration.test_spine import PROFILE
 MAX_CAPTURED_OUTPUT_BYTES = 2 * 1024 * 1024
 _OUTPUT_CHUNK_BYTES = 64 * 1024
 DEFAULT_RECOVERY_WAIT_SECONDS = 120
-# The post-outage operation wait keeps the prior 120-second bound by default;
-# raise it only with stuck-vs-slow evidence via MJOBS_RECOVERY_OPERATION_TIMEOUT_SECONDS.
+# The post-outage operation wait keeps the prior 120-second bound by default,
+# but its clock now starts after Redis and worker/source-worker health waits,
+# so the effective recovery budget is larger than 120 seconds. Raise only the
+# operation bound, and only with stuck-vs-slow evidence, via this override.
 DEFAULT_OPERATION_TIMEOUT_SECONDS = 120
 RECOVERY_OPERATION_TIMEOUT_ENV = "MJOBS_RECOVERY_OPERATION_TIMEOUT_SECONDS"
 MAX_OPERATION_STATE_HISTORY = 25
@@ -34,6 +36,12 @@ RECOVERY_KNOWN_OPERATION_STATES = frozenset({
 RECOVERY_PENDING_OPERATION_STATES = frozenset({"QUEUED", "RUNNING"})
 RECOVERY_DIAGNOSTIC_LOG_SERVICES = ("redis", "worker", "source-worker", "api")
 RECOVERY_DIAGNOSTIC_LOG_TAIL = 200
+RECOVERY_DIAGNOSTIC_QUEUES = (
+    "mjobs-ai", "mjobs-application", "mjobs-company-discovery",
+    "mjobs-discovery", "mjobs-document",
+)
+RECOVERY_DIAGNOSTIC_MAX_CONTAINERS = 30
+RECOVERY_DIAGNOSTIC_MAX_OUTPUT_BYTES = 256 * 1024
 MAX_DIAGNOSTIC_TEXT_CHARS = 400
 MAX_DIAGNOSTIC_LOG_CHARS = 64 * 1024
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -74,6 +82,22 @@ _DIAGNOSTIC_SENSITIVE_LABEL_RE = re.compile(
 )
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _CONTROL_CHARACTER_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_RECOVERY_REDIS_SNAPSHOT_PROGRAM = (
+    "import json,os,sys;"
+    "from redis import Redis;"
+    "r=Redis.from_url(os.environ['MJOBS_REDIS_URL'],socket_connect_timeout=1,socket_timeout=1);"
+    "required=('mjobs-ai','mjobs-application','mjobs-company-discovery','mjobs-discovery','mjobs-document');"
+    "registry=sorted((x.decode() if isinstance(x,bytes) else str(x)) for x in r.smembers('rq:queues'));"
+    "queues=sorted(set(required)|{x[9:] if x.startswith('rq:queue:') else x for x in registry})[:20];"
+    "out={'queue_registry':registry[:20],"
+    "'queues':{q:{'queued':int(r.llen('rq:queue:'+q)),'wip':int(r.zcard('rq:wip:'+q)),"
+    "'scheduled':int(r.zcard('rq:scheduled:'+q)),'deferred':int(r.zcard('rq:deferred:'+q))} for q in queues},"
+    "'workers':sorted((w.decode() if isinstance(w,bytes) else str(w)) for w in r.smembers('rq:workers'))[:50]};"
+    "op=sys.argv[1] if len(sys.argv)>1 else '';"
+    "out['operation_job']=({'status':(r.hget('rq:job:'+op,'status') or b'').decode('utf-8','replace')} "
+    "if op and r.exists('rq:job:'+op) else None);"
+    "print(json.dumps(out))"
+)
 
 
 def _run_bounded(command, *, timeout, action, environment=None):
@@ -395,7 +419,10 @@ def _sanitize_diagnostic_value(value):
     if isinstance(value, str):
         return redact_diagnostic_text(value)
     if isinstance(value, dict):
-        return {str(key)[:64]: _sanitize_diagnostic_value(item) for key, item in list(value.items())[:32]}
+        return {
+            redact_diagnostic_text(str(key), limit=64): _sanitize_diagnostic_value(item)
+            for key, item in list(value.items())[:32]
+        }
     if isinstance(value, (list, tuple)):
         return [_sanitize_diagnostic_value(item) for item in list(value)[:64]]
     return redact_diagnostic_text(str(value))
@@ -429,7 +456,9 @@ def _operation_diagnostic_summary(record, operation_id=None):
             operation_id if operation_id is not None else record.get("id")),
         "state": state,
     }
-    for key in ("error", "error_category", "current_step"):
+    for key in ("error", "error_category", "current_step", "next_attempt_at",
+                "lease_expires_at", "started_at", "updated_at", "completed_at",
+                "last_attempt_at", "kind"):
         value = record.get(key)
         summary[key] = (redact_diagnostic_text(value, limit=200)
                         if isinstance(value, str) else None)
@@ -442,7 +471,8 @@ def _operation_diagnostic_summary(record, operation_id=None):
 def _format_operation_summary(summary):
     parts = []
     for key in ("error", "error_category", "current_step", "progress",
-                "attempt_count", "retry_count"):
+                "attempt_count", "retry_count", "next_attempt_at",
+                "lease_expires_at"):
         value = summary.get(key)
         if value is not None:
             parts.append(f"{key}={value}")
@@ -511,7 +541,8 @@ def wait_for_operation_completion(read_operation, operation_id, *,
                 last_observed_elapsed = round(clock() - started, 3)
                 history_key = tuple(summary[key] for key in (
                     "state", "error", "error_category", "current_step",
-                    "progress", "attempt_count", "retry_count"))
+                    "progress", "attempt_count", "retry_count",
+                    "next_attempt_at", "lease_expires_at"))
                 if history_key != last_history_key:
                     if len(state_history) >= MAX_OPERATION_STATE_HISTORY:
                         state_history = (
@@ -560,11 +591,13 @@ def wait_for_operation_completion(read_operation, operation_id, *,
 
 
 def wait_for_healthy_services(project_name, port, services, *, config_files=None,
-                              timeout_seconds=DEFAULT_RECOVERY_WAIT_SECONDS,
+                              timeout_seconds=None,
                               clock=time.monotonic, sleep=time.sleep):
     """Verify named fixture containers are running and healthy before proceeding."""
     project_name = validate_project_name(project_name)
     port = validate_port(port)
+    if timeout_seconds is None:
+        timeout_seconds = DEFAULT_RECOVERY_WAIT_SECONDS
     services = tuple(services)
     if (not services or len(set(services)) != len(services)
             or any(service not in RECOVERY_RESTART_SERVICES for service in services)):
@@ -609,11 +642,101 @@ def wait_for_healthy_services(project_name, port, services, *, config_files=None
         sleep(min(0.5, remaining))
 
 
-def capture_recovery_diagnostics(project_name, port, *, config_files=None,
-                                 failure=None, operation_state=None):
-    """Build a bounded, redacted failure document with compose logs and operation state."""
+def capture_redis_snapshot(project_name, port, operation_id=None, *, config_files=None):
+    """Capture bounded Redis queue lengths, workers, and RQ job status."""
     project_name = validate_project_name(project_name)
     port = validate_port(port)
+    safe_operation_id = (_safe_operation_identifier(operation_id)
+                         if operation_id is not None else "")
+    if safe_operation_id == "UNKNOWN":
+        safe_operation_id = ""
+    try:
+        raw = compose(
+            project_name, port, "exec", "-T", "api", "python", "-c",
+            _RECOVERY_REDIS_SNAPSHOT_PROGRAM, safe_operation_id,
+            config_files=config_files)
+    except Exception as exc:
+        return {"error": redact_diagnostic_text(
+            f"{type(exc).__name__}: {exc}", limit=200)}
+    if len(raw) > RECOVERY_DIAGNOSTIC_MAX_OUTPUT_BYTES:
+        return {"error": "Redis snapshot output exceeded the bounded limit"}
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return {"error": "Redis snapshot output was malformed"}
+    if not isinstance(parsed, dict):
+        return {"error": "Redis snapshot output was malformed"}
+    return _sanitize_diagnostic_value(parsed)
+
+
+def _snapshot_field(row, *keys):
+    for key in keys:
+        if key in row:
+            return row[key]
+    return None
+
+
+def capture_container_snapshot(project_name, port, *, config_files=None):
+    """Capture bounded Compose ps service/state/health rows without command output."""
+    project_name = validate_project_name(project_name)
+    port = validate_port(port)
+    try:
+        raw = compose(project_name, port, "ps", "--all", "--format", "json",
+                      config_files=config_files)
+    except Exception as exc:
+        return {"error": redact_diagnostic_text(
+            f"{type(exc).__name__}: {exc}", limit=200)}
+    if len(raw) > RECOVERY_DIAGNOSTIC_MAX_OUTPUT_BYTES:
+        return {"error": "Container snapshot output exceeded the bounded limit"}
+    stripped = _ANSI_ESCAPE_RE.sub("", raw).strip()
+    rows = []
+    if stripped:
+        try:
+            if stripped.startswith("["):
+                parsed = json.loads(stripped)
+                if not isinstance(parsed, list):
+                    return {"error": "Container snapshot output was malformed"}
+                rows = parsed
+            else:
+                rows = [json.loads(line) for line in stripped.splitlines() if line.strip()]
+        except (TypeError, ValueError):
+            return {"error": "Container snapshot output was malformed"}
+    containers = []
+    for row in rows[:RECOVERY_DIAGNOSTIC_MAX_CONTAINERS]:
+        if not isinstance(row, dict):
+            continue
+        def text_field(*keys, limit):
+            value = _snapshot_field(row, *keys)
+            return (redact_diagnostic_text(value, limit=limit)
+                    if isinstance(value, str) else None)
+        exit_code = _snapshot_field(row, "ExitCode", "exit_code")
+        restart_count = _snapshot_field(row, "RestartCount", "restart_count")
+        containers.append({
+            "service": text_field("Service", "service", limit=80),
+            "name": text_field("Name", "name", limit=120),
+            "state": text_field("State", "state", limit=40),
+            "health": text_field("Health", "health", limit=40),
+            "exit_code": exit_code if type(exit_code) is int else None,
+            "restart_count": restart_count if type(restart_count) is int else None,
+        })
+    return {
+        "containers": containers,
+        "truncated": len(rows) > RECOVERY_DIAGNOSTIC_MAX_CONTAINERS,
+    }
+
+
+def capture_recovery_diagnostics(project_name, port, *, config_files=None,
+                                 failure=None, operation_state=None,
+                                 operation_id=None):
+    """Build a bounded, redacted failure document with logs, snapshots, and state."""
+    project_name = validate_project_name(project_name)
+    port = validate_port(port)
+    if operation_id is None and isinstance(operation_state, dict):
+        operation_id = operation_state.get("operation_id")
+    safe_operation_id = (_safe_operation_identifier(operation_id)
+                         if operation_id is not None else "")
+    if safe_operation_id == "UNKNOWN":
+        safe_operation_id = ""
     logs_error = None
     raw_logs = ""
     try:
@@ -641,6 +764,10 @@ def capture_recovery_diagnostics(project_name, port, *, config_files=None,
         "failure": (redact_diagnostic_text(failure, limit=600)
                     if failure is not None else None),
         "operation": _sanitize_diagnostic_value(operation_state or {}),
+        "redis_snapshot": capture_redis_snapshot(
+            project_name, port, safe_operation_id or None, config_files=config_files),
+        "containers": capture_container_snapshot(
+            project_name, port, config_files=config_files),
         "compose_logs": logs,
     }
 
@@ -1034,14 +1161,17 @@ def run(baseline_path, evidence_path, project_name, port, *, operation_timeout_s
         def until(predicate):
             deadline = time.monotonic() + DEFAULT_RECOVERY_WAIT_SECONDS
             last_error = None
-            while time.monotonic() < deadline:
+            while True:
                 try:
                     result = predicate()
                     if result:
                         return result
                 except (httpx.HTTPError, ValueError) as exc:
                     last_error = type(exc).__name__
-                time.sleep(0.5)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.5, remaining))
             suffix = f" (last error: {last_error})" if last_error is not None else ""
             raise TimeoutError(
                 f"Project recovery did not complete within "
@@ -1059,13 +1189,19 @@ def run(baseline_path, evidence_path, project_name, port, *, operation_timeout_s
             service for service in RECOVERY_RESTART_SERVICES
             if initial_targets[service]["status"] == "running"
         )
+        operation_id = None
+        stopped = False
         try:
             compose(project_name, port, "stop", "worker", "source-worker", "company-discovery-worker",
                     "document-worker", "ai-worker", "redis", config_files=config_files)
+            stopped = True
             profile = dict(PROFILE, id="recovery-fictional-" + uuid4().hex[:12])
             request("PUT", "/profiles", json=profile)
             queued = request("POST", "/discovery", json={"profile_id": profile["id"]})
             assert queued["state"] == "QUEUED"
+            operation_id = _safe_operation_identifier(queued.get("operation_id"))
+            if operation_id == "UNKNOWN":
+                raise RuntimeError("Queued recovery operation identifier was invalid")
             degraded = client.get("/readiness")
             assert degraded.status_code == 503 and degraded.json()["checks"]["queue"] is False
             def api_is_unhealthy():
@@ -1085,30 +1221,17 @@ def run(baseline_path, evidence_path, project_name, port, *, operation_timeout_s
                     "document-worker", "ai-worker", config_files=config_files)
             wait_for_healthy_services(
                 project_name, port, ("worker", "source-worker"), config_files=config_files)
-            operation_id = _safe_operation_identifier(queued.get("operation_id"))
-            if operation_id == "UNKNOWN":
-                raise RuntimeError("Queued recovery operation identifier was invalid")
-            try:
-                wait_for_operation_completion(
-                    lambda: request("GET", "/operations/" + quote(operation_id, safe="")),
-                    operation_id,
-                    timeout_seconds=operation_timeout_seconds,
-                )
-            except (OperationRecoveryError, OperationRecoveryTimeout) as error:
-                document = capture_recovery_diagnostics(
-                    project_name, port, config_files=config_files,
-                    failure=str(error), operation_state=error.operation_state,
-                )
-                diagnostics_path, write_error = write_recovery_diagnostics(
-                    evidence_path, document)
-                diagnostics_note = (
-                    f"diagnostics saved to {diagnostics_path}"
-                    if diagnostics_path is not None
-                    else f"diagnostics could not be saved: {write_error}")
-                raise type(error)(
-                    f"{error}; {diagnostics_note}",
-                    operation_state=error.operation_state,
-                ) from error
+            # Honest budget note: this operation clock starts AFTER the Redis and
+            # worker/source-worker health waits above, whereas the old 120-second
+            # waiter also contained worker cold start. The effective recovery
+            # budget is therefore larger than 120 seconds; the operation default
+            # stays 120 (configurable via MJOBS_RECOVERY_OPERATION_TIMEOUT_SECONDS)
+            # until state/progress diagnostics show whether failures are stuck or slow.
+            wait_for_operation_completion(
+                lambda: request("GET", "/operations/" + quote(operation_id, safe="")),
+                operation_id,
+                timeout_seconds=operation_timeout_seconds,
+            )
             until(lambda: client.get("/readiness").status_code == 200)
             actions.append({"action": "Worker supervision and durable outbox recovered after Redis returned", "result": "PASS"})
             restart_recovery_services(project_name, port, config_files=config_files)
@@ -1159,6 +1282,68 @@ def run(baseline_path, evidence_path, project_name, port, *, operation_timeout_s
                     "checkpoint": progress_result.get("last_safe_checkpoint"),
                 })
             actions.append({"action": "All services restarted; original application, operation and independent receipt survived without another submission", "result": "PASS"})
+        except Exception as error:
+            if not stopped:
+                raise
+            operation_state = dict(getattr(error, "operation_state", {}) or {})
+            diagnostics_note = "diagnostics could not be captured"
+            try:
+                if (operation_id is not None and operation_id != "UNKNOWN"
+                        and not operation_state.get("state")):
+                    try:
+                        record = request(
+                            "GET", "/operations/" + quote(operation_id, safe=""))
+                    except (httpx.HTTPError, ValueError) as exc:
+                        operation_state.setdefault(
+                            "last_http_error",
+                            redact_diagnostic_text(
+                                f"{type(exc).__name__}: {exc}", limit=200))
+                    else:
+                        fresh = _operation_diagnostic_summary(record, operation_id)
+                        wait_meta = {
+                            key: operation_state[key]
+                            for key in ("elapsed_seconds", "timeout_seconds",
+                                        "last_http_error", "poll_errors",
+                                        "observed_samples",
+                                        "last_observed_elapsed_seconds",
+                                        "state_history")
+                            if key in operation_state
+                        }
+                        operation_state = {**fresh, **wait_meta}
+                if operation_id is not None and operation_id != "UNKNOWN":
+                    operation_state.setdefault("operation_id", operation_id)
+                document = capture_recovery_diagnostics(
+                    project_name, port, config_files=config_files,
+                    failure=f"{type(error).__name__}: {error}",
+                    operation_state=operation_state,
+                    operation_id=operation_id,
+                )
+                diagnostics_path, write_error = write_recovery_diagnostics(
+                    evidence_path, document)
+                diagnostics_note = (
+                    f"diagnostics saved to {diagnostics_path}"
+                    if diagnostics_path is not None
+                    else f"diagnostics could not be saved: {write_error}")
+            except Exception as diagnostics_error:
+                diagnostics_note = (
+                    "diagnostics capture failed: "
+                    + redact_diagnostic_text(
+                        f"{type(diagnostics_error).__name__}: {diagnostics_error}",
+                        limit=200))
+            if isinstance(error, (OperationRecoveryError, OperationRecoveryTimeout)):
+                raise type(error)(
+                    f"{error}; {diagnostics_note}",
+                    operation_state=operation_state,
+                ) from error
+            if len(error.args) == 1 and isinstance(error.args[0], str):
+                error.args = (f"{error.args[0]}; {diagnostics_note}",)
+            elif not error.args:
+                error.args = (diagnostics_note,)
+            else:
+                add_note = getattr(error, "add_note", None)
+                if callable(add_note):
+                    add_note(diagnostics_note)
+            raise
         finally:
             compose(project_name, port, "start", *services_to_restore, config_files=config_files)
     evidence = {"result": "PASS", "timestamp": datetime.now(timezone.utc).isoformat(),

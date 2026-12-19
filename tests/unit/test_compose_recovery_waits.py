@@ -163,13 +163,14 @@ class OperationWaiterTests(unittest.TestCase):
     def test_timeout_records_state_progress_history_for_stuck_vs_slow_evidence(self):
         clock = _FakeClock()
         responses = iter((
-            {"state": "QUEUED", "progress": 0, "attempt_count": 0},
+            {"state": "QUEUED", "progress": 0, "attempt_count": 0,
+             "next_attempt_at": "2026-12-19T04:05:00Z"},
             {"state": "RUNNING", "progress": 10, "current_step": "COLLECT",
-             "attempt_count": 1},
+             "attempt_count": 1, "lease_expires_at": "2026-12-19T04:06:00Z"},
             {"state": "RUNNING", "progress": 10, "current_step": "COLLECT",
-             "attempt_count": 1},
+             "attempt_count": 1, "lease_expires_at": "2026-12-19T04:06:00Z"},
             {"state": "RUNNING", "progress": 80, "current_step": "PERSIST",
-             "attempt_count": 1},
+             "attempt_count": 1, "next_attempt_at": "2026-12-19T04:07:00Z"},
         ))
         last = [None]
 
@@ -185,6 +186,7 @@ class OperationWaiterTests(unittest.TestCase):
         self.assertIn("last state RUNNING", message)
         self.assertIn("progress=80", message)
         self.assertIn("current_step=PERSIST", message)
+        self.assertIn("next_attempt_at=2026-12-19T04:07:00Z", message)
         state = caught.exception.operation_state
         history = state["state_history"]
         self.assertEqual([entry["state"] for entry in history],
@@ -192,6 +194,9 @@ class OperationWaiterTests(unittest.TestCase):
         self.assertEqual([entry["progress"] for entry in history], [0, 10, 80])
         self.assertEqual([entry["elapsed_seconds"] for entry in history],
                          [0.0, 0.5, 1.5])
+        self.assertEqual(history[0]["next_attempt_at"], "2026-12-19T04:05:00Z")
+        self.assertEqual(history[1]["lease_expires_at"], "2026-12-19T04:06:00Z")
+        self.assertEqual(history[2]["next_attempt_at"], "2026-12-19T04:07:00Z")
         self.assertGreaterEqual(state["observed_samples"], 4)
         self.assertGreater(state["last_observed_elapsed_seconds"], 1.0)
 
@@ -251,15 +256,42 @@ class DiagnosticsSanitizationTests(unittest.TestCase):
             "worker | token=PRIVATE_TOKEN_VALUE",
             "worker | contact user@example.com",
         ))
+        container_snapshot = json.dumps([
+            {"Service": "worker", "Name": "mjobs-fixture-worker-1",
+             "State": "running", "Health": "healthy", "ExitCode": 0,
+             "Command": "private --token=SECRET_COMMAND"},
+            {"Service": "source-worker", "Name": "mjobs-fixture-source-worker-1",
+             "State": "restarting", "Health": "starting", "ExitCode": 137},
+        ])
+        redis_snapshot = json.dumps({
+            "queue_registry": ["rq:queue:mjobs-discovery"],
+            "queues": {"mjobs-discovery": {"queued": 1, "wip": 0,
+                                           "scheduled": 0, "deferred": 0}},
+            "workers": ["rq:worker:fixture.1"],
+            "operation_job": {"status": "queued"},
+        })
+        commands = []
+
+        def compose(project, port, *arguments, **kwargs):
+            commands.append((arguments, kwargs))
+            if "logs" in arguments:
+                return logs
+            if "ps" in arguments:
+                return container_snapshot
+            return redis_snapshot
+
         with tempfile.TemporaryDirectory() as temporary:
             evidence = Path(temporary) / "ci-recovery.json"
-            with patch.object(recovery, "compose", return_value=logs) as compose:
+            with patch.object(recovery, "compose", side_effect=compose):
                 document = recovery.capture_recovery_diagnostics(
                     PROJECT, 18703,
                     failure="timeout api_key=PRIVATE_FAILURE_TOKEN",
                     operation_state={"state": "QUEUED",
                                      "error": "password=hunter2",
-                                     "attempt_count": 1})
+                                     "attempt_count": 1,
+                                     "next_attempt_at": "2026-12-19T04:05:00Z",
+                                     "lease_expires_at": "2026-12-19T04:06:00Z"},
+                    operation_id="operation-recovery-1")
             path, error = recovery.write_recovery_diagnostics(evidence, document)
             self.assertIsNone(error)
             self.assertEqual(path.name, "ci-recovery-failure.json")
@@ -268,19 +300,68 @@ class DiagnosticsSanitizationTests(unittest.TestCase):
         self.assertEqual(payload["project_name"], PROJECT)
         self.assertEqual(payload["operation"]["state"], "QUEUED")
         self.assertEqual(payload["operation"]["error"], "[REDACTED]")
+        self.assertEqual(payload["operation"]["next_attempt_at"], "2026-12-19T04:05:00Z")
+        self.assertEqual(payload["operation"]["lease_expires_at"], "2026-12-19T04:06:00Z")
+        self.assertEqual(payload["redis_snapshot"]["queues"]["mjobs-discovery"]["queued"], 1)
+        self.assertEqual(payload["redis_snapshot"]["workers"], ["rq:worker:fixture.1"])
+        self.assertEqual(payload["redis_snapshot"]["operation_job"], {"status": "queued"})
+        containers = payload["containers"]["containers"]
+        self.assertEqual(containers[0], {
+            "service": "worker", "name": "mjobs-fixture-worker-1",
+            "state": "running", "health": "healthy", "exit_code": 0,
+            "restart_count": None,
+        })
+        self.assertEqual(containers[1]["service"], "source-worker")
+        self.assertNotIn("Command", containers[0])
         self.assertIn("redis | ready", payload["compose_logs"]["text"])
         self.assertNotIn("PRIVATE_TOKEN_VALUE", payload["compose_logs"]["text"])
         self.assertNotIn("user@example.com", payload["compose_logs"]["text"])
         self.assertNotIn("PRIVATE_FAILURE_TOKEN", json.dumps(payload))
         self.assertNotIn("hunter2", json.dumps(payload))
+        self.assertNotIn("SECRET_COMMAND", json.dumps(payload))
         self.assertTrue(payload["compose_logs"]["sanitized"])
-        logs_command = compose.call_args.args
+        logs_command = next(arguments for arguments, _ in commands if "logs" in arguments)
         self.assertIn("logs", logs_command)
         self.assertIn("--no-color", logs_command)
         self.assertIn(str(recovery.RECOVERY_DIAGNOSTIC_LOG_TAIL), logs_command)
         self.assertEqual(
             logs_command[logs_command.index("--tail") + 1],
             str(recovery.RECOVERY_DIAGNOSTIC_LOG_TAIL))
+        ps_command = next(arguments for arguments, _ in commands if "ps" in arguments)
+        self.assertIn("--format", ps_command)
+        self.assertIn("json", ps_command)
+        redis_command = next(arguments for arguments, _ in commands if "exec" in arguments)
+        self.assertEqual(redis_command[-1], "operation-recovery-1")
+        self.assertIn("MJOBS_REDIS_URL", " ".join(redis_command))
+
+    def test_snapshot_capture_handles_malformed_and_failed_commands(self):
+        with patch.object(recovery, "compose", return_value="not json\n") as compose:
+            self.assertEqual(recovery.capture_redis_snapshot(PROJECT, 18703),
+                             {"error": "Redis snapshot output was malformed"})
+            self.assertEqual(recovery.capture_container_snapshot(PROJECT, 18703),
+                             {"error": "Container snapshot output was malformed"})
+        with patch.object(recovery, "compose",
+                          side_effect=RuntimeError("Project Compose action failed with exit code 1")):
+            self.assertIn("failed with exit code 1",
+                          recovery.capture_redis_snapshot(PROJECT, 18703)["error"])
+            self.assertIn("failed with exit code 1",
+                          recovery.capture_container_snapshot(PROJECT, 18703)["error"])
+        ndjson = "\n".join((
+            json.dumps({"Service": "redis", "State": "running", "Health": "healthy"}),
+            json.dumps({"Service": "api", "State": "running", "Health": "unhealthy"}),
+        ))
+        with patch.object(recovery, "compose", return_value=ndjson):
+            snapshot = recovery.capture_container_snapshot(PROJECT, 18703)
+        self.assertEqual([row["service"] for row in snapshot["containers"]],
+                         ["redis", "api"])
+        secret_snapshot = json.dumps({
+            "queues": {"mjobs-discovery": {"queued": 0}},
+            "workers": ["worker token=PRIVATE_WORKER_TOKEN"],
+            "operation_job": None,
+        })
+        with patch.object(recovery, "compose", return_value=secret_snapshot):
+            sanitized = recovery.capture_redis_snapshot(PROJECT, 18703)
+        self.assertNotIn("PRIVATE_WORKER_TOKEN", json.dumps(sanitized))
 
     def test_log_tail_is_bounded(self):
         text, truncated = recovery.sanitize_compose_logs("a\nb\nc\nd", max_chars=5)
@@ -290,7 +371,9 @@ class DiagnosticsSanitizationTests(unittest.TestCase):
 
 
 class _FakeRecoveryRuntime:
-    def __init__(self, operation_states, *, logs_text="", redis_health_sequence=None):
+    def __init__(self, operation_states, *, logs_text="", redis_health_sequence=None,
+                 unhealthy_services=(), worker_restart_count=2,
+                 readiness_statuses=None, discovery_state="QUEUED"):
         self.events = []
         self.http_calls = []
         self.compose_commands = []
@@ -302,6 +385,25 @@ class _FakeRecoveryRuntime:
         self.logs_text = logs_text
         self.redis_health_sequence = list(redis_health_sequence or ())
         self.redis_health_index = 0
+        self.unhealthy_services = set(unhealthy_services)
+        self.worker_restart_count = worker_restart_count
+        self.readiness_statuses = (list(readiness_statuses)
+                                   if readiness_statuses is not None else None)
+        self.ready_index = 0
+        self.discovery_state = discovery_state
+        self.container_snapshot = json.dumps([
+            {"Service": "worker", "Name": "mjobs-fixture-worker-1",
+             "State": "running", "Health": "healthy", "ExitCode": 0},
+            {"Service": "source-worker", "Name": "mjobs-fixture-source-worker-1",
+             "State": "running", "Health": "starting", "ExitCode": 0},
+        ])
+        self.redis_snapshot = json.dumps({
+            "queue_registry": ["rq:queue:mjobs-discovery"],
+            "queues": {"mjobs-discovery": {"queued": 1, "wip": 0,
+                                           "scheduled": 0, "deferred": 0}},
+            "workers": ["rq:worker:fixture.1"],
+            "operation_job": {"status": "queued"},
+        })
         self.ready_responses = iter((
             _Response({"checks": {"queue": False}}, status_code=503),
             _Response({"checks": {"queue": True}}),
@@ -327,7 +429,7 @@ class _FakeRecoveryRuntime:
                               "state": "COMPLETED",
                               "external_submission_enabled": False})
         if method == "POST" and path == "/discovery":
-            return _Response({"state": "QUEUED",
+            return _Response({"state": self.discovery_state,
                               "operation_id": "operation-recovery-1"})
         if method == "PUT" and path == "/profiles":
             return _Response({})
@@ -339,6 +441,12 @@ class _FakeRecoveryRuntime:
 
     def get(self, path, **kwargs):
         self.http_calls.append(("GET", path, kwargs))
+        if self.readiness_statuses is not None:
+            status = self.readiness_statuses[
+                min(self.ready_index, len(self.readiness_statuses) - 1)]
+            self.ready_index += 1
+            return _Response({"checks": {"queue": status != 503}},
+                             status_code=status)
         return next(self.ready_responses)
 
     def run_bounded(self, command, *, timeout, action, environment=None):
@@ -354,12 +462,16 @@ class _FakeRecoveryRuntime:
                 self.worker_recreated = True
             if "logs" in command:
                 return self.logs_text
+            if "ps" in command and "--format" in command:
+                return self.container_snapshot
             if "ps" in command:
                 service = command[-1]
                 if service == "worker" and self.worker_recreated:
                     return "replacement-fixture-worker\n"
                 return "container-fixture-" + service + "\n"
             if "exec" in command:
+                if "MJOBS_REDIS_URL" in " ".join(command):
+                    return self.redis_snapshot
                 return json.dumps(BASELINE["confirmation"])
             return ""
         if command[:2] == ["docker", "inspect"]:
@@ -377,6 +489,8 @@ class _FakeRecoveryRuntime:
                         health = self.redis_health_sequence[self.redis_health_index]
                         self.redis_health_index += 1
                         return f"running|{health}\n"
+                if service in self.unhealthy_services and self.after_redis_start:
+                    return "running|starting\n"
                 return "running|healthy\n"
             labels = {
                 "com.docker.compose.project": PROJECT,
@@ -387,7 +501,8 @@ class _FakeRecoveryRuntime:
                 "com.docker.compose.project.working_dir":
                     str(recovery.REPOSITORY_ROOT.resolve()),
             }
-            restart_count = 2 if container == "replacement-fixture-worker" else 1
+            restart_count = (self.worker_restart_count
+                             if container == "replacement-fixture-worker" else 1)
             return json.dumps(labels) + f"|{restart_count}|running\n"
         raise AssertionError(f"unexpected subprocess target: {command!r}")
 
@@ -503,7 +618,9 @@ class FakeRecoveryFlowTests(unittest.TestCase):
     def test_run_terminal_state_fails_fast_and_writes_diagnostics(self):
         runtime = _FakeRecoveryRuntime(
             [{"state": "DEAD_LETTERED", "error": "RETRY_LIMIT",
-              "attempt_count": 3, "current_step": "DISCOVER", "progress": 40}],
+              "attempt_count": 3, "current_step": "DISCOVER", "progress": 40,
+              "next_attempt_at": "2026-12-19T04:07:00Z",
+              "lease_expires_at": "2026-12-19T04:06:00Z"}],
             logs_text="worker | fatal token=PRIVATE_TERMINAL_TOKEN\n")
         started = time.monotonic()
         with tempfile.TemporaryDirectory() as temporary:
@@ -524,10 +641,121 @@ class FakeRecoveryFlowTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_TERMINAL_TOKEN", message)
         self.assertEqual(payload["operation"]["state"], "DEAD_LETTERED")
         self.assertEqual(payload["operation"]["error"], "RETRY_LIMIT")
+        self.assertEqual(payload["operation"]["next_attempt_at"], "2026-12-19T04:07:00Z")
+        self.assertEqual(payload["operation"]["lease_expires_at"], "2026-12-19T04:06:00Z")
+        self.assertEqual(payload["redis_snapshot"]["queues"]["mjobs-discovery"]["queued"], 1)
+        self.assertTrue(payload["containers"]["containers"])
         self.assertNotIn("PRIVATE_TERMINAL_TOKEN", json.dumps(payload))
         operation_polls = [call for call in runtime.http_calls
                            if call[1] == "/operations/operation-recovery-1"]
         self.assertEqual(len(operation_polls), 1)
+
+    def execute_failure(self, runtime, expected_exception, *,
+                        evidence_name="evidence.json", wait_seconds=0.05, **kwargs):
+        with tempfile.TemporaryDirectory() as temporary:
+            baseline_path = Path(temporary) / "baseline.json"
+            evidence_path = Path(temporary) / evidence_name
+            baseline_path.write_text(json.dumps(BASELINE), encoding="utf-8")
+            with patch.object(recovery, "DEFAULT_RECOVERY_WAIT_SECONDS", wait_seconds):
+                with self.assertRaises(expected_exception) as caught:
+                    runtime.execute(baseline_path, evidence_path, **kwargs)
+            diagnostics_path = recovery.recovery_failure_evidence_path(evidence_path)
+            payload = (json.loads(diagnostics_path.read_text(encoding="utf-8"))
+                       if diagnostics_path.is_file() else None)
+            return caught.exception, payload, evidence_path.exists(), runtime
+
+    def test_run_redis_health_timeout_writes_diagnostics(self):
+        runtime = _FakeRecoveryRuntime(
+            [{"state": "QUEUED", "current_step": "WAIT", "progress": 0,
+              "next_attempt_at": "2026-12-19T04:05:00Z",
+              "lease_expires_at": "2026-12-19T04:06:00Z"}],
+            logs_text="redis | LOADING\nworker | token=PRIVATE_REDIS_TIMEOUT\n",
+            redis_health_sequence=["starting"] * 1000)
+        error, payload, evidence_exists, runtime = self.execute_failure(
+            runtime, TimeoutError)
+        self.assertFalse(evidence_exists)
+        self.assertIsNotNone(payload)
+        self.assertEqual(payload["result"], "FAILED")
+        self.assertIn("redis health was not ready", str(error))
+        self.assertIn("diagnostics saved to", str(error))
+        self.assertEqual(payload["operation"]["state"], "QUEUED")
+        self.assertEqual(payload["operation"]["next_attempt_at"], "2026-12-19T04:05:00Z")
+        self.assertEqual(payload["operation"]["lease_expires_at"],
+                         "2026-12-19T04:06:00Z")
+        self.assertEqual(payload["redis_snapshot"]["operation_job"], {"status": "queued"})
+        self.assertTrue(payload["containers"]["containers"])
+        self.assertIn("redis | LOADING", payload["compose_logs"]["text"])
+        self.assertNotIn("PRIVATE_REDIS_TIMEOUT", json.dumps(payload))
+        self.assertIn("start", runtime.compose_commands[-1])
+
+    def test_run_worker_and_source_worker_health_timeouts_write_diagnostics(self):
+        for service in ("worker", "source-worker"):
+            with self.subTest(service=service):
+                runtime = _FakeRecoveryRuntime(
+                    [{"state": "QUEUED", "current_step": "WAIT",
+                      "next_attempt_at": "2026-12-19T04:05:00Z",
+                      "lease_expires_at": None}],
+                    logs_text="worker | waiting\n",
+                    unhealthy_services=(service,))
+                error, payload, evidence_exists, _ = self.execute_failure(
+                    runtime, TimeoutError)
+                self.assertFalse(evidence_exists)
+                self.assertIsNotNone(payload)
+                self.assertIn(service, str(error))
+                self.assertIn("health was not ready", str(error))
+                self.assertIn("diagnostics saved to", str(error))
+                self.assertEqual(payload["operation"]["state"], "QUEUED")
+                self.assertEqual(payload["operation"]["next_attempt_at"],
+                                 "2026-12-19T04:05:00Z")
+                self.assertIn("worker | waiting", payload["compose_logs"]["text"])
+                self.assertEqual(payload["redis_snapshot"]["queues"]["mjobs-discovery"]["queued"], 1)
+
+    def test_run_worker_restart_wait_timeout_writes_diagnostics(self):
+        runtime = _FakeRecoveryRuntime(
+            [{"state": "QUEUED", "current_step": "WAIT", "progress": 0,
+              "next_attempt_at": "2026-12-19T04:05:00Z", "lease_expires_at": None}],
+            logs_text="worker | restart-test\n",
+            worker_restart_count=1)
+        error, payload, evidence_exists, _ = self.execute_failure(
+            runtime, TimeoutError)
+        self.assertFalse(evidence_exists)
+        self.assertIsNotNone(payload)
+        self.assertIn("Project recovery did not complete within", str(error))
+        self.assertIn("diagnostics saved to", str(error))
+        self.assertEqual(payload["operation"]["state"], "QUEUED")
+        self.assertEqual(payload["operation"]["next_attempt_at"], "2026-12-19T04:05:00Z")
+        self.assertIn("worker | restart-test", payload["compose_logs"]["text"])
+        self.assertTrue(payload["containers"]["containers"])
+
+    def test_run_readiness_timeout_writes_diagnostics(self):
+        runtime = _FakeRecoveryRuntime(
+            [{"state": "QUEUED"}, {"state": "COMPLETED"}],
+            logs_text="api | not ready\n",
+            readiness_statuses=[503])
+        error, payload, evidence_exists, _ = self.execute_failure(
+            runtime, TimeoutError)
+        self.assertFalse(evidence_exists)
+        self.assertIsNotNone(payload)
+        self.assertIn("Project recovery did not complete within", str(error))
+        self.assertIn("diagnostics saved to", str(error))
+        self.assertEqual(payload["operation"]["state"], "COMPLETED")
+        self.assertIn("api | not ready", payload["compose_logs"]["text"])
+        self.assertIn("redis_snapshot", payload)
+
+    def test_run_post_stop_failure_before_operation_writes_diagnostics(self):
+        runtime = _FakeRecoveryRuntime(
+            [{"state": "QUEUED"}],
+            logs_text="api | profile failure\n",
+            discovery_state="FAILED")
+        error, payload, evidence_exists, _ = self.execute_failure(
+            runtime, AssertionError)
+        self.assertFalse(evidence_exists)
+        self.assertIsNotNone(payload)
+        self.assertIn("diagnostics saved to", str(error))
+        self.assertEqual(payload["operation"], {})
+        self.assertIn("api | profile failure", payload["compose_logs"]["text"])
+        self.assertTrue(payload["containers"]["containers"])
+        self.assertIn("queues", payload["redis_snapshot"])
 
 
 if __name__ == "__main__":
