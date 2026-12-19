@@ -4,7 +4,7 @@ You are facilitating a hands-on MJobs user review in VS Code. This is an observa
 
 ## Hard boundary
 
-Do not edit application source, tests, planning state, GitHub issues, branches, commits, or pull requests during this walkthrough. Do not launch another agent or reviewer in this session. Do not change GitHub Actions settings, required checks, rulesets or billing; Actions are already enabled as non-blocking checks.
+Do not edit application source, tests, planning state, GitHub issues, branches, commits, or pull requests during this walkthrough. Do not launch another agent or reviewer in this session. Do not change GitHub Actions settings, required checks, rulesets or billing; Actions are already enabled and CI / required is the live required check.
 
 You may use read-only repository inspection and ordinary local runtime/status commands needed to help the user understand and exercise the current build. Do not silently fix a problem while it is being evaluated.
 

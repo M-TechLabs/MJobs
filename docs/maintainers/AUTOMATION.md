@@ -4,12 +4,13 @@
 
 | Gate | Trigger | Evidence |
 |---|---|---|
-| CI - fast (`CI / required`) | PR, merge queue and main | Unit tests, Vitest/TypeScript/build, public workflow policy, documentation build and canonical validators. |
-| Integration | PR, merge queue and main | All Python integration files across eight isolated shards (docs-only changes skip them) with disposable PostgreSQL/Redis and explicit guarded recovery database. |
-| Connected acceptance (Disposable Compose) | PR, merge queue, manual, weekly | Existing controlled Compose, mock ATS, browser journey and restart/persistence checks. |
+| CI - fast (`CI / required`) | PR, `merge_group` (inert without a merge queue) and main | Unit tests, Vitest/TypeScript/build, public workflow policy, documentation build and canonical validators. |
+| Integration | PR, `merge_group` (inert without a merge queue) and main | All Python integration files across eight isolated shards (docs-only changes skip them) with disposable PostgreSQL/Redis and explicit guarded recovery database. |
+| Connected acceptance (Disposable Compose) | PR, `merge_group` (inert), manual, weekly | Existing controlled Compose, mock ATS, browser journey and restart/persistence checks. |
 | Browser regression | Manual/twice weekly | Every browser test file assigned to one of four disjoint shards. Known failures stay failures. |
-| Secret scan | PR, merge queue, main, weekly | Checksum-verified scanner over reviewed history with narrow reviewed fingerprints. |
-| Dependency review | PR and merge queue | New high/critical dependency vulnerabilities block the check. |
+| Secret scan | PR, `merge_group` (inert), main, weekly | Checksum-verified scanner over reviewed history with narrow reviewed fingerprints. |
+| Dependency review | PR and `merge_group` (inert) | New high/critical dependency vulnerabilities block the check. |
+| DeepSeek first-pass review | PR (same-repository only) | Comment-only automatic first pass; not part of CI / required and never an approval. |
 | CodeQL | GitHub-managed | Python, JavaScript/TypeScript and Actions analysis. Open findings still need triage. |
 | Documentation site | Main/manual | Curated static docs only; no runtime databases, private logs or applicant data. |
 | Release validation | Manual/version tag | Guarded source revision, tests, image build and provenance-ready publication policy. |
@@ -32,15 +33,17 @@ owner still serializes protected integration after applicable authorization.
 
 Use short-lived PRs. Do not create a workflow that approves its own changes. Automatic successful checks are not a human review, license audit or whole-product PASS. Keep an audit trail of maintainer-authorized integration and exact tested revision.
 
-**Actual (live, read-only check on 17 Dec 2026, before the target switch below):** GitHub Actions are enabled for all actions. The active ruleset `MJobs verified pull-request integration` requires exactly one status check, `MJobs / local change validation`, with strict up-to-date checks, resolved review threads and `required_approving_review_count: 0`. The `main history safety` ruleset blocks deletion and non-fast-forward updates. Workflow results are non-blocking under [PR publication policy](../PR_PUBLICATION_POLICY.md).
+**Actual (live since the 2026-12-18 ruleset switch):** GitHub Actions are enabled. The active ruleset `MJobs verified pull-request integration` requires exactly one status check, **CI / required**, with resolved review threads, the PR requirement and no bypass; strict up-to-date is off and GitHub merge queue is not enabled (GitHub offers it only for organization-owned repositories; this repository is user-owned and the rule is rejected with HTTP 422; Dylan decided to keep required CI / required without merge queue). The `main history safety` ruleset blocks deletion and non-fast-forward updates. `MJobs / local change validation` is retired as the required status. Verify live rules read-only before relying on this text.
 
 **Historical (superseded):** earlier text required `CI / required` and five exact-head Actions checks. Those statements are not current requirements. Required gates still must run successfully before they are relied on, and a skipped, failed or cancelled sub-job cannot pass a required check. Full browser tests remain separately visible until their known product failures are fixed.
 
-## Target merge gate: CI / required plus merge queue
+## Merge gate: CI / required (no merge queue)
 
-Approved 2026-12-18 for `MulattoTech/MJobs`. The workflow side lands in this repository: CI, Integration, Disposable Compose, Dependencies and Secret scan run on `merge_group`; **CI / required** aggregates the local jobs and waits for the sibling hosted gates on the exact head (success or a legitimate documentation-only skip passes; failure, cancellation or a missing gate fails); superseded PR runs are cancelled while push-to-main and merge-queue runs never are. The token stays read-only (`checks: read` only on the aggregate job) and `verified-review` stays comment-only on its trusted-main trigger.
+Workflow side: CI, Integration, Disposable Compose, Dependencies and Secret scan keep `merge_group` triggers (inert without a merge queue); **CI / required** aggregates the local jobs and waits for the sibling hosted gates on the exact head (success or a legitimate documentation-only skip passes; failure, cancellation or a missing gate fails); superseded PR runs are cancelled while push-to-main runs never are. The token stays read-only (`checks: read` only on the aggregate job) and `verified-review` stays comment-only on its trusted-main trigger.
 
-The ruleset switch is done by the ruleset owner (MWorker) after merge and is not made by workflow changes: require only `CI / required`, enable merge queue and drop strict up-to-date, keep resolved review threads, the PR requirement, no-bypass, deletion and force-push protections, and retire `MJobs / local change validation` as the required status. PRs become eligible for native auto-merge after an independent non-author review GO (DeepSeek Flash High, comment-only) with no unresolved threads. Interim: since 2026-12-18 the strict up-to-date rule is off until the merge queue is enabled (the other "Native merge gate" settings still apply); PRs update only on a reported merge conflict.
+PRs become eligible for native auto-merge after an independent non-author review GO on the exact head (DeepSeek Flash High, comment-only) with no unresolved threads. PRs update with `main` only on a reported merge conflict. Workflow changes never edit rulesets, settings or secrets.
+
+**Automatic DeepSeek first-pass review (change 9, approved 2026-12-18):** `.github/workflows/deepseek-pr-review.yml` runs on `pull_request` only (never `pull_request_target`), for same-repository PRs only, with `contents: read` and `pull-requests: write`. It runs trusted reviewer code from the default branch (`tools/ci/deepseek_pr_review.py`, stdlib only), reads the PR through the API, and creates or updates one marked PR comment using the `DEEPSEEK_API_KEY` repository secret. It never approves, labels, merges or sets a status, is not part of CI / required, and skips cleanly for forks, bots or a missing key. The model defaults to `deepseek-v4-flash` with reasoning effort `high`; set the `DEEPSEEK_REVIEW_MODEL` repository variable to change it. The comment is a non-author first pass and never replaces independent review or owner approval. `tools/ci/check_repository.py` allows `pull-requests: write` for this one job only.
 
 ## Projects and issues
 
