@@ -39,6 +39,17 @@ _DISCOVERED_FROM_LABELS = {
     "wwr": "We Work Remotely",
     "yubhub": "YubHub",
 }
+# Reviewed (user-confirmed) enrollments may additionally credit other
+# default-tenant aggregators whose collector stamps source_id/source_endpoint
+# and a native job ID. This is user-reported attribution bound to the exact
+# request/operation/revision; it is never accepted on the verified-receipt path,
+# which stays limited to the aggregators the bootstrap verifier understands.
+# TestedRecruits is excluded: it is not a default-tenant source.
+_REVIEWED_ORIGIN_LABELS = {
+    **_DISCOVERED_FROM_LABELS,
+    "remoteok": "Remote OK",
+    "arbeitnow": "Arbeitnow",
+}
 _PUBLIC_JOB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 _SHA256_HEX = re.compile(r"[a-f0-9]{64}\Z")
 
@@ -765,7 +776,7 @@ def _project_discovered_origins_batch(connection, event_contexts, profile_id):
         provider, tenant = attributes.get("provider"), attributes.get("tenant")
         if not isinstance(provider, str) or not isinstance(tenant, str):
             continue
-        label = _DISCOVERED_FROM_LABELS.get(provider)
+        label = _REVIEWED_ORIGIN_LABELS.get(provider)
         requisition, native_id = normalized.get("requisition"), attributes.get("native_job_id")
         source_id, source_endpoint = attributes.get("source_id"), attributes.get("source_endpoint")
         if (label is None or source["provider"] != provider or source["tenant"] != tenant

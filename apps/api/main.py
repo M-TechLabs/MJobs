@@ -1018,6 +1018,47 @@ def _decode_company_sources_cursor(cursor: str, expected_scope: str, *, max_offs
         raise HTTPException(422, "Invalid company sources pagination cursor") from None
 
 
+def _application_history_scope(profile_id: str, limit: int) -> str:
+    payload = {"profile_id": profile_id, "sort": "created_at_desc,id_desc", "limit": limit}
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _encode_application_history_cursor(scope: str, created_at: str, application_id: str) -> str:
+    import base64
+
+    raw = json.dumps({
+        "v": 1, "scope": scope, "created_at": created_at, "id": application_id,
+    }, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii")
+
+
+def _decode_application_history_cursor(cursor: str, expected_scope: str) -> tuple[str, str]:
+    import base64
+    import binascii
+
+    try:
+        raw_bytes = cursor.encode("ascii")
+        decoded = base64.b64decode(raw_bytes, altchars=b"-_", validate=True)
+        if base64.urlsafe_b64encode(decoded).decode("ascii") != cursor:
+            raise ValueError()
+        payload = json.loads(decoded.decode("utf-8"))
+        if (
+                not isinstance(payload, dict)
+                or set(payload) != {"v", "scope", "created_at", "id"}
+                or type(payload["v"]) is not int or payload["v"] != 1
+                or payload["scope"] != expected_scope
+                or not isinstance(payload["created_at"], str) or not payload["created_at"]
+                or len(payload["created_at"]) > 64
+                or not isinstance(payload["id"], str) or not payload["id"]
+                or len(payload["id"]) > 128
+        ):
+            raise ValueError()
+        return payload["created_at"], payload["id"]
+    except (ValueError, TypeError, UnicodeDecodeError, binascii.Error):
+        raise HTTPException(422, "Invalid application history pagination cursor") from None
+
+
 def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379/0",
                operation_mode="PERSONAL", *,
                source_registry: SourceAdapterRegistry = DEFAULT_SOURCE_ADAPTER_REGISTRY,
@@ -1088,6 +1129,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_application_multipage_state_router(store))
     from apps.api.application_supporting_documents import create_application_supporting_documents_router
     app.include_router(create_application_supporting_documents_router(store))
+    from apps.api.application_kit_manifest_routes import create_application_kit_manifest_router
+    app.include_router(create_application_kit_manifest_router(store))
     from apps.api.application_attempt_history import create_application_attempt_history_router
     app.include_router(create_application_attempt_history_router(store))
     from apps.api.application_automation_modes import create_application_automation_modes_router
@@ -1171,6 +1214,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_scoring_profiles_router(store))
     from apps.api.matching_explanations import create_matching_explanations_router
     app.include_router(create_matching_explanations_router(store))
+    from apps.api.job_decision_brief import create_job_decision_brief_router
+    app.include_router(create_job_decision_brief_router(store))
     from apps.api.job_comparison import create_job_comparison_router
     app.include_router(create_job_comparison_router(store))
     from apps.api.match_feedback import create_match_feedback_router
@@ -2703,8 +2748,56 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
 
     @app.get("/applications")
     def applications(profile_id: str | None = None,
-                     include_daily_submission_count: bool = Query(default=False)):
-        rows = store.applications(profile_id)
+                     include_daily_submission_count: bool = Query(default=False),
+                     view: Literal["history"] | None = None,
+                     limit: int = 40,
+                     cursor: str | None = Query(default=None, min_length=1, max_length=1024),
+                     history_application_id: str | None = Query(default=None, min_length=1, max_length=128)):
+        history_metadata = None
+        targeted_history_summary = False
+        if view == "history":
+            if not profile_id:
+                raise HTTPException(422, "Application history requires a profile_id")
+            if not 1 <= limit <= 100:
+                raise HTTPException(422, "Application history limit must be between 1 and 100")
+            if history_application_id and cursor:
+                raise HTTPException(422, "Application history summary cannot include a cursor")
+            try:
+                store.profile(profile_id)
+            except NoResultFound:
+                raise HTTPException(404, "Profile not found") from None
+            scope = _application_history_scope(profile_id, limit)
+            after_created_at, after_id = (
+                _decode_application_history_cursor(cursor, scope) if cursor else (None, None)
+            )
+            page = store.application_history_page(
+                profile_id,
+                limit=limit,
+                after_created_at=after_created_at,
+                after_id=after_id,
+                application_id=history_application_id,
+            )
+            rows = page["applications"]
+            if history_application_id:
+                if not rows:
+                    raise HTTPException(404, "Application not found")
+                targeted_history_summary = True
+            else:
+                next_cursor = None
+                if page["has_more"] and rows:
+                    last = rows[-1]
+                    next_cursor = _encode_application_history_cursor(scope, last["created_at"], last["id"])
+                history_metadata = {
+                    "profile_id": profile_id,
+                    "total_count": page["total_count"],
+                    "limit": limit,
+                    "has_more": page["has_more"],
+                    "next_cursor": next_cursor,
+                }
+        else:
+            # Keep the established capped summary feed and its response shape for
+            # refresh, review-queue, job-card, and duplicate checks.
+            rows = store.applications(profile_id)
         terminal_application_states = {
             "CONFIRMED", "EXTERNALLY_APPLIED", "FAILED", "CANCELLED",
             "REJECTED", "DISCARDED",
@@ -2739,11 +2832,16 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 row["pipeline_status"] = value["status"]
                 row["pipeline_attribution"] = value["attribution"]
                 row["external_reports"] = value.get("external_reports", [])
-        return {
+        if targeted_history_summary:
+            return {"profile_id": profile_id, "application": rows[0]}
+        response = {
             "applications": rows,
             "pending_count": pending_count,
             **daily_submission_metadata,
         }
+        if history_metadata is not None:
+            response.update(history_metadata)
+        return response
 
     @app.get("/profiles/{profile_id}/application-follow-up-drafts")
     def application_follow_up_drafts(
