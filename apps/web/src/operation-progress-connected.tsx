@@ -103,7 +103,7 @@ function ProfileProgress({profileId,request,streamFactory,diagnosticRequest,requ
     }
     return()=>{active=false;clearTimer();if(stream)stream.close();};
   },[profileId,generation,request,streamFactory,requestsInFlight]);
-  return <section className="panel" aria-label="Saved operation progress">
+  return <section className="panel" aria-label="Saved operation progress" aria-busy={state.loading}>
     <div className="toolbar"><h2>Saved operation progress</h2><button type="button" className="quiet" onClick={refresh} disabled={!profileId}>Refresh progress</button></div>
     {!profileId?<p>Select a profile to view saved operations.</p>:<><OperationProgress profileId={profileId} diagnosticRequest={diagnosticRequest} operations={state.operations} loading={state.loading} error={state.error&&state.operations.length===0} recovered/>{state.error&&state.operations.length>0&&<p role="alert">The latest progress could not be refreshed. Showing saved progress and retrying automatically.</p>}</>}
   </section>;
