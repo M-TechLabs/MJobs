@@ -37,6 +37,7 @@ from packages.persistence.store import Store
 from apps.api.main import create_app
 from services.ai.consumer import AIJobEvaluation
 from services.ai.providers.local_endpoint import LocalEndpointProvider
+from tests.ai_processing_fixture import with_ai_processing
 from tests.integration.test_spine import PROFILE
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -231,7 +232,7 @@ class PrimaryProductAIRealRQTests(unittest.TestCase):
         return result
 
     def _seed_public_inputs(self):
-        self.profile = deepcopy(PROFILE)
+        self.profile = with_ai_processing(PROFILE)
         self.profile['id'] = 'ai-rq-' + uuid4().hex
         self.profile['facts'].append({'id': 'unapproved', 'text': 'Kubernetes', 'kind': 'skill',
             'source': 'fictional-unapproved', 'verified': False, 'user_approved': False, 'confidence': 0})

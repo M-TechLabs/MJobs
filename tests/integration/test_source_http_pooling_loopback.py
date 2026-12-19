@@ -122,6 +122,10 @@ def loopback_http_server(loopback_socket_guard):
             with self.accept_lock, records_lock:
                 self.accepted_connections += 1
                 state["accepted_connections"] = self.accepted_connections
+                # A prior connection can close before this one is accepted;
+                # re-arm the event so it only reports the current connections.
+                if state["closed_connections"] < state["accepted_connections"]:
+                    state["connection_closed"].clear()
             return request, address
 
     server = Server(("127.0.0.1", 0), Handler)
@@ -223,6 +227,10 @@ def yubhub_loopback_server(loopback_socket_guard):
             with records_lock:
                 self.accepted_connections += 1
                 state["accepted_connections"] += 1
+                # A prior connection can close before this one is accepted;
+                # re-arm the event so it only reports the current connections.
+                if state["closed_connections"] < state["accepted_connections"]:
+                    state["all_connections_closed"].clear()
             return request, address
 
     server = Server(("127.0.0.1", 0), Handler)

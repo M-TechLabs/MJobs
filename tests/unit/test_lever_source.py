@@ -146,7 +146,7 @@ class LeverSourceTests(unittest.TestCase):
         with self.assertRaises(SourceError):
             adapter.search()
         self.assertEqual(transport.close_count, 1)
-        self.assertIsNone(adapter._scoped_request_client)
+        self.assertIsNone(adapter._scoped_http_client)
 
     def test_paginated_inventory_reuses_and_releases_one_loopback_connection(self):
         accepted_sockets = []
@@ -200,7 +200,7 @@ class LeverSourceTests(unittest.TestCase):
             self.assertEqual(len(requests), 2)
             self.assertEqual(len(accepted_sockets), 1)
             self.assertTrue(connection_closed.wait(2))
-            self.assertIsNone(adapter._scoped_request_client)
+            self.assertIsNone(adapter._scoped_http_client)
         finally:
             server.shutdown()
             server_thread.join(timeout=2)
