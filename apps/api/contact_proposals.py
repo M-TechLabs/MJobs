@@ -18,9 +18,9 @@ class _Input(BaseModel):
 class EvidenceItem(_Input):
     profile_id: str = Field(min_length=1, max_length=128)
     company_id: str = Field(min_length=1, max_length=128)
-    company_purpose: str = Field(min_length=1, max_length=2000)
+    company_purpose: str = Field(min_length=1, max_length=200)
     job_id: str = Field(min_length=1, max_length=128)
-    job_role: str = Field(min_length=1, max_length=2000)
+    job_role: str = Field(min_length=1, max_length=200)
     source_reference: str | None = None
     observed_at: str | None = None
     attributed_name: str | None = Field(default=None, max_length=200)
@@ -29,9 +29,9 @@ class EvidenceItem(_Input):
 
 class ContactProposalCreate(_Input):
     company_id: str = Field(min_length=1, max_length=128)
-    company_purpose: str = Field(min_length=1, max_length=2000)
+    company_purpose: str = Field(min_length=1, max_length=200)
     job_id: str = Field(min_length=1, max_length=128)
-    job_role: str = Field(min_length=1, max_length=2000)
+    job_role: str = Field(min_length=1, max_length=200)
     evidence: list[EvidenceItem] = Field(max_length=20)
     request_id: str = Field(min_length=1, max_length=128)
 

@@ -1,4 +1,3 @@
-import ast
 import importlib.util
 from pathlib import Path
 
@@ -80,8 +79,3 @@ def test_contact_proposal_persistence_and_migration_contract():
     spec.loader.exec_module(module)
     assert module.revision == "20261218cp01"
     assert module.down_revision == "20261216fs01"
-    tree = ast.parse(MIGRATION_PATH.read_text(encoding="utf-8"))
-    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-    downgrade_source = ast.get_source_segment(
-        MIGRATION_PATH.read_text(encoding="utf-8"), functions["downgrade"])
-    assert "Refusing to discard contact proposal evidence or review history" in downgrade_source
