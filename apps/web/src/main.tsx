@@ -65,6 +65,8 @@ import {
   type ReviewedAnswer,
 } from './application-review-answers';
 import { ApplicationStoryReferenceWorkspace, type ApplicationStoryCitation } from './application-story-reference-workspace';
+import { JobTasks } from './job-tasks';
+import { jobTasksClient } from './job-tasks-client';
 import { JobRiskSignalsPanel, type JobRiskSignalsResponse } from './job-risk-signals';
 import { RecruiterClassificationCard, type RecruiterClassification } from './recruiter-classification';
 import {
@@ -2609,6 +2611,7 @@ function App() {
               <RoleLensSelectionLoader key={`role-lens:${profileId}:${detail.id}`} api={api} profileId={profileId} jobId={detail.id} onSelectionChange={choice=>setRoleLensSelection(choice?{...choice,profileId,jobId:detail.id}:null)}/>
             </div>}
            {profileId&&<ApplicationPriorityPanel key={`priority:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} getApplicationPriority={getApplicationPriority}/>}
+           {profileId&&<JobTasks key={`tasks:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} client={jobTasksClient}/>}
            {profileId&&<JobRiskSignalsPanel key={`risk:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} client={jobRiskSignalsClient}/>}
            {profileId&&<RecruiterClassificationCard key={`classification:${profileId}:${detail.id}`} jobId={detail.id} client={recruiterClassificationClient}/>}
            {profileId&&<MatchFeedback key={`feedback:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} client={matchFeedbackClient}/>}
