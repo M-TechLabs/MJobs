@@ -709,6 +709,11 @@ class CompanyContextInput(BaseModel):
         return self
 
 
+class CompanySourcePriorityRecomputeInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    profile_id: str = Field(min_length=1, max_length=128)
+
+
 class CompanyContextReviewInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     approved: bool
@@ -1998,6 +2003,14 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             if str(exc) == "COMPANY_SOURCE_NOT_FOUND":
                 raise HTTPException(404, "Company source not found") from exc
             raise
+
+    @app.post("/company-sources/priority/recompute")
+    def company_source_priority_recompute(value: CompanySourcePriorityRecomputeInput):
+        from services.company_discovery.source_priority import recompute_source_priorities
+        try:
+            return {"results": recompute_source_priorities(store, value.profile_id)}
+        except (NoResultFound, LookupError, KeyError) as exc:
+            raise HTTPException(404, "Profile not found") from exc
 
     @app.put("/company-sources/{source_id}/pin")
     def company_source_pin(source_id: str, value: CompanySourcePinInput):
