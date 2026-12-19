@@ -13,6 +13,7 @@ from sqlalchemy import select
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 from services.audit_history import record_job_discovered, record_match_scored
+from services.discovery.lifecycle import capture_revision
 from services.discovery.matching import build_explanation
 from services.discovery.sources.collect import persist_posting
 from services.discovery.skill_taxonomy import extract_skills
@@ -476,6 +477,9 @@ def capture_manual_job(store, submitted: dict) -> dict:
                 "attributes": attributes,
             }
             upsert(connection, m.jobs, job_row)
+            capture_revision(
+                connection, job_row, recorded_at=timestamp, observed_at=timestamp,
+            )
             upsert(connection, m.routes, {
                 "id": route_id,
                 "job_id": job_id,
