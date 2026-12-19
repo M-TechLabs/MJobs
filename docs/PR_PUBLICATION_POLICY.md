@@ -80,8 +80,10 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
    other 4xx responses fail immediately. Every DeepSeek response logs `finish_reason`
    and whether `reasoning_content` is present plus content/reasoning lengths only,
    never content; when `finish_reason` is `length` the script raises `max_tokens`
-   (default 4096, doubling up to a 16384 ceiling, configurable) and retries instead
-   of repeating the same request. After retries are exhausted the script still posts
+   (default 16384, doubling up to a 32768 ceiling, configurable; the workflow passes
+   16384/32768, and invalid or over-32768 overrides fail the check clearly without
+   an API request) and retries instead of repeating the same request. After retries
+   are exhausted the script still posts
    one sanitized failure comment stating the sanitized cause (status code,
    empty/unreadable content or truncation), then exits non-zero so the job fails
    instead of reporting a misleading green check. It keeps the same comment-only
