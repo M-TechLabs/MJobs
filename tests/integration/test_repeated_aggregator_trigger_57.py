@@ -1,0 +1,276 @@
+"""MJ-REQ-056 REPEATED_AGGREGATOR_APPEARANCE: deterministic, bounded, no-network trigger.
+
+Synthetic payloads only. Socket egress is patched to fail so any fetch is an error.
+"""
+import copy
+import socket
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from sqlalchemy import select, update
+
+from packages.persistence import models as m
+from packages.persistence.store import Store
+from services.company_discovery import repeated_aggregator as rule
+from services.company_discovery.aliases import record_company_alias
+from services.company_discovery.domains import record_company_domain
+from services.company_discovery.requests import record_discovery_request
+from services.discovery.sources.collect import collect_source, configure_source
+from tests.integration.test_remoteok import RAW_REMOTEOK_PAYLOAD
+from tests.integration.test_remotive import RAW_REMOTIVE_PAYLOAD
+from tests.integration.test_spine import PROFILE
+
+REASON = "REPEATED_AGGREGATOR_APPEARANCE"
+COMPANY = "Acme Cloud"  # Remotive's first company in the shared fixture
+
+
+def _remoteok(company=COMPANY, count=1):
+    payload = [copy.deepcopy(RAW_REMOTEOK_PAYLOAD[0])]
+    for index in range(count):
+        row = copy.deepcopy(RAW_REMOTEOK_PAYLOAD[1])
+        row.update(company=company, id=str(2100 + index),
+                   position=f"Senior Backend Engineer {index}",
+                   slug=f"acme-backend-{index}",
+                   url=f"https://remoteok.com/remote-jobs/acme-backend-{index}",
+                   apply_url=f"https://remoteok.com/remote-jobs/acme-backend-{index}")
+        payload.append(row)
+    return payload
+
+
+def _remotive(count=1):
+    payload = copy.deepcopy(RAW_REMOTIVE_PAYLOAD)
+    template = payload["jobs"][0]
+    payload["jobs"] = []
+    for index in range(count):
+        row = copy.deepcopy(template)
+        row.update(id=1100 + index, title=f"Python Engineer {index}",
+                   url=f"https://remotive.com/remote-jobs/software-dev/acme-{index}")
+        payload["jobs"].append(row)
+    return payload
+
+
+class RepeatedAggregatorTrigger57Tests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="mjobs-repeated-agg-57-")
+        self.addCleanup(self.temp.cleanup)
+        self.store = Store(f"sqlite:///{(Path(self.temp.name) / 'agg.db').as_posix()}")
+        self.addCleanup(self.store.engine.dispose)
+        self.store.migrate()
+        self.store.bind_workspace_mode("PERSONAL")
+        self.store.save_profile(copy.deepcopy(PROFILE))
+        for target, message in ((socket.create_connection, "socket"), (socket.getaddrinfo, "DNS")):
+            guard = patch.object(socket, target.__name__,
+                                 side_effect=AssertionError(f"trigger attempted {message}"))
+            guard.start()
+            self.addCleanup(guard.stop)
+
+    def _collect(self, provider, payload, profile_id="fixture"):
+        source_id = configure_source(self.store, "default", provider=provider)
+        with self.store.engine.begin() as connection:  # clear the polite re-collect cooldown
+            connection.execute(update(m.job_sources).where(m.job_sources.c.id == source_id).values(
+                last_attempt="2000-01-01T00:00:00+00:00", backoff_until=None))
+        collect_source(self.store, source_id, profile_id, transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json=payload)))
+        return source_id
+
+    def _requests(self):
+        with self.store.engine.connect() as connection:
+            return [dict(row) for row in connection.execute(
+                select(m.company_discovery_requests)).mappings()]
+
+    def _company_ids(self, name=COMPANY):
+        with self.store.engine.connect() as connection:
+            return sorted(connection.execute(select(m.companies.c.id).where(
+                m.companies.c.name == name)).scalars())
+
+    def _company_id(self, provider="remoteok"):
+        with self.store.engine.connect() as connection:
+            return connection.execute(select(m.company_sources.c.company_id).where(
+                m.company_sources.c.provider == provider)).scalars().first()
+
+    def _link_verified(self):
+        """Verified alias evidence that the per-aggregator company ids are one employer."""
+        for provider in ("remotive", "remoteok"):
+            record_company_alias(self.store, self._company_id(provider), COMPANY,
+                                 "BRAND", "synthetic reviewed evidence", ["synthetic"], verified=True)
+
+    def _reintake(self, provider="remoteok", profile_id="fixture"):
+        profile = self.store.profile(profile_id)
+        company_id = self._company_id(provider)
+        with self.store.engine.begin() as connection:
+            job_id = connection.execute(select(m.jobs.c.id).where(
+                m.jobs.c.company_id == company_id)).scalars().first()
+            return record_discovery_request(connection, job_id, profile)
+
+    def _evidence(self, provider="remoteok"):
+        with self.store.engine.connect() as connection:
+            return rule.repeated_aggregator_evidence(
+                connection, self._company_id(provider), datetime.now(timezone.utc).isoformat())
+
+    def _with_reason(self):
+        return [row for row in self._requests() if REASON in row["reasons"]]
+
+    # --- threshold boundary -------------------------------------------------
+    def test_single_aggregator_single_posting_does_not_fire(self):
+        self._collect("remotive", _remotive(1))
+        self.assertIsNone(self._evidence("remotive"))
+        self.assertEqual(self._with_reason(), [])
+
+    def test_two_verified_same_employer_aggregators_fire_through_ordinary_intake(self):
+        self._collect("remotive", _remotive(1))
+        self._collect("remoteok", _remoteok())
+        self.assertEqual(self._with_reason(), [])  # unverified look-alikes do not count
+        self._link_verified()
+        self.assertEqual(self._evidence()["distinct_aggregators"], 2)
+        self._reintake()  # the ordinary intake entry point, no explicit reason
+        fired = self._with_reason()
+        self.assertEqual(len(fired), 1)
+        self.assertEqual(fired[0]["profile_id"], "fixture")
+        self.assertIsNone(fired[0]["operation_id"])  # review-only: no fetch authority
+        self.assertEqual(fired[0]["state"], "NEEDS_ORIGIN_REVIEW")
+
+    def test_three_distinct_postings_fire_but_two_do_not(self):
+        self._collect("remoteok", _remoteok(count=2))
+        self.assertIsNone(self._evidence())
+        self.assertEqual(self._with_reason(), [])
+        self._collect("remoteok", _remoteok(count=3))
+        self.assertEqual(self._evidence()["distinct_postings"], 3)
+        self.assertTrue(self._with_reason())
+
+    def test_same_posting_recollected_by_one_aggregator_never_counts_twice(self):
+        self._collect("remoteok", _remoteok(count=1))
+        self._collect("remoteok", _remoteok(count=1))
+        self._collect("remoteok", _remoteok(count=1))
+        self.assertIsNone(self._evidence())
+        self.assertEqual(self._with_reason(), [])
+
+    # --- bounded window -----------------------------------------------------
+    def test_observations_outside_the_window_do_not_count(self):
+        self._collect("remotive", _remotive(1))
+        self._collect("remoteok", _remoteok())
+        self._link_verified()
+        self.assertIsNotNone(self._evidence())
+        stale = (datetime.now(timezone.utc) - timedelta(days=rule.WINDOW_DAYS + 1)).isoformat()
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.posting_value_candidates).values(observed_at=stale))
+        self.assertIsNone(self._evidence())
+
+    # --- durability / idempotence ------------------------------------------
+    def test_repeat_events_are_idempotent_and_survive_restart(self):
+        self._collect("remotive", _remotive(1))
+        self._collect("remoteok", _remoteok())
+        self._link_verified()
+        first = self._reintake()
+        second = self._reintake()
+        self.assertEqual(first, second)
+        before = [row["id"] for row in self._with_reason()]
+        reopened = Store(self.store.engine.url.render_as_string(hide_password=False))
+        self.addCleanup(reopened.engine.dispose)
+        with reopened.engine.connect() as connection:
+            after = [row["id"] for row in connection.execute(
+                select(m.company_discovery_requests)).mappings() if REASON in row["reasons"]]
+        self.assertEqual(before, after)
+        self.assertEqual(len(after), 1)
+        self.assertEqual(self._operations(), [])
+
+    def _operations(self):
+        with self.store.engine.connect() as connection:
+            return list(connection.execute(select(m.operations).where(
+                m.operations.c.kind == "COMPANY_DISCOVER")).mappings())
+
+    # --- negative controls ---------------------------------------------------
+    def test_same_name_without_verified_link_never_counts(self):
+        self._collect("remotive", _remotive(1))
+        self._collect("remoteok", _remoteok())
+        self.assertNotEqual(self._company_id("remotive"), self._company_id("remoteok"))
+        self.assertIsNone(self._evidence("remoteok"))
+        self.assertIsNone(self._evidence("remotive"))
+        self.assertEqual(self._reintake(), self._reintake())
+        self.assertEqual(self._with_reason(), [])
+
+    def test_unverified_alias_does_not_link(self):
+        self._collect("remotive", _remotive(1))
+        self._collect("remoteok", _remoteok())
+        for provider in ("remotive", "remoteok"):
+            record_company_alias(self.store, self._company_id(provider), COMPANY,
+                                 "BRAND", "synthetic", [], verified=False)
+        self.assertIsNone(self._evidence())
+
+    def test_unrelated_company_and_non_aggregator_provider_never_count(self):
+        self._collect("remotive", _remotive(1))
+        self._collect("remoteok", _remoteok(company="Unrelated Harbor"))
+        record_company_alias(self.store, self._company_id("remotive"), COMPANY,
+                             "BRAND", "synthetic", ["synthetic"], verified=True)
+        self.assertIsNone(self._evidence())
+        self.assertFalse(rule.is_aggregator_provider("greenhouse"))
+        self.assertFalse(rule.is_aggregator_provider("lever"))
+
+    def test_missing_company_identity_yields_no_evidence(self):
+        with self.store.engine.connect() as connection:
+            for missing in (None, "", "no-such-company"):
+                self.assertIsNone(rule.repeated_aggregator_evidence(
+                    connection, missing, datetime.now(timezone.utc).isoformat()))
+
+    def test_profile_opt_out_suppresses_the_trigger(self):
+        profile = copy.deepcopy(PROFILE)
+        profile.setdefault("preferences", {})["company_discovery"] = {
+            "company_discovery_enabled": False}
+        self.store.save_profile(profile)
+        self._collect("remotive", _remotive(1))
+        self._collect("remoteok", _remoteok())
+        self._link_verified()
+        self.assertIsNotNone(self._evidence())
+        self._reintake()
+        self.assertEqual(self._requests(), [])
+
+    def test_no_profile_scope_no_trigger(self):
+        self._collect("remotive", _remotive(1))
+        self._collect("remoteok", _remoteok())
+        self._link_verified()
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_discovery_requests.delete())
+            job_id = connection.execute(select(m.jobs.c.id).where(
+                m.jobs.c.company_id == self._company_id())).scalars().first()
+            record_discovery_request(connection, job_id, None)
+        self.assertEqual(self._with_reason(), [])
+
+    def test_explicit_reason_path_is_unchanged_and_other_profile_stays_isolated(self):
+        other = copy.deepcopy(PROFILE)
+        other["id"] = "second-profile"
+        self.store.save_profile(other)
+        self._collect("remotive", _remotive(1))
+        self._collect("remoteok", _remoteok())
+        self._link_verified()
+        self._reintake()
+        self.assertEqual({row["profile_id"] for row in self._with_reason()}, {"fixture"})
+
+    def test_trigger_never_creates_operations_or_network(self):
+        self._collect("remotive", _remotive(1))
+        self._collect("remoteok", _remoteok())
+        self._link_verified()
+        self._reintake()
+        self.assertTrue(self._with_reason())
+        self.assertEqual(self._operations(), [])  # socket guard is active in setUp
+
+    def test_exact_employer_origin_already_read_directly_is_not_queued(self):
+        self._collect("remoteok", _remoteok(count=3))
+        company_id = self._company_id()
+        self.assertIsNotNone(self._evidence())  # threshold is met, yet the guard still wins
+        record_company_domain(self.store, company_id, "acme-employer.example",
+                              "VERIFIED_EXISTING_DOMAIN", ["Synthetic reviewed evidence"])
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_discovery_requests.delete())
+            connection.execute(update(m.company_sources).where(
+                m.company_sources.c.company_id == company_id).values(
+                    endpoint="https://acme-employer.example/jobs", enabled=True,
+                    last_success=datetime.now(timezone.utc).isoformat()))
+        self.assertIsNone(self._reintake())
+        self.assertEqual(self._requests(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
