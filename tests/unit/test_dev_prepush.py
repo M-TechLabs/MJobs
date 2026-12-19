@@ -272,6 +272,25 @@ class PrepushTests(unittest.TestCase):
         self.assertNotIn("--log-opts", source)
         self.assertNotIn("--all", source)
 
+    def test_secret_scan_branch_diff_does_not_treat_added_content_as_file_header(self):
+        git(self.root, "checkout", "-q", "-b", "feature")
+        branch_secret = "AKIA" + "QRSTUVWXYZ234567"
+        write(self.root, "committed-leak.txt", "++ decoded marker\naws=" + branch_secret + "\n")
+        git(self.root, "add", "committed-leak.txt")
+        git(self.root, "commit", "-q", "-m", "add marker and leak")
+        findings, added_lines = prepush._scan_branch_diff(self.root, "origin/main")
+        self.assertEqual(added_lines, 2)
+        self.assertTrue(
+            any(
+                f["path"] == "committed-leak.txt"
+                and f["line"] == 2
+                and f["rule"] == "aws-access-key-id"
+                and f["source"] == "branch-diff"
+                for f in findings
+            ),
+            findings,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

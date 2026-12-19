@@ -376,6 +376,8 @@ def _file_path_from_section(section: str, fallback: str) -> str:
     new_line = None
     old_line = None
     for line in section.splitlines():
+        if line.startswith("@@"):
+            break
         if line.startswith("+++ "):
             new_line = line[4:].strip()
         elif line.startswith("--- "):
@@ -1196,7 +1198,16 @@ def run_review(
                 input_notes=["No diff between base and head; nothing was sent to DeepSeek."],
                 secrets=secrets,
             )
-            report_path = write_report(report_dir, report, head_sha=diff.head_sha, secrets=secrets, now=now)
+            try:
+                report_path = write_report(
+                    report_dir, report, head_sha=diff.head_sha, secrets=secrets, now=now
+                )
+            except OSError as write_exc:
+                emit(
+                    "ERROR (fail-closed): could not write report "
+                    f"({type(write_exc).__name__})"
+                )
+                return EXIT_FAIL_CLOSED
             emit(format_summary(report, report_path, secrets))
             return EXIT_PASS
 
@@ -1267,7 +1278,16 @@ def run_review(
         input_notes=notes,
         secrets=secrets,
     )
-    report_path = write_report(report_dir, report, head_sha=diff.head_sha, secrets=secrets, now=now)
+    try:
+        report_path = write_report(
+            report_dir, report, head_sha=diff.head_sha, secrets=secrets, now=now
+        )
+    except OSError as write_exc:
+        emit(
+            "ERROR (fail-closed): could not write report "
+            f"({type(write_exc).__name__})"
+        )
+        return EXIT_FAIL_CLOSED
     emit(format_summary(report, report_path, secrets))
     if report["verdict"] == "pass":
         return EXIT_PASS

@@ -77,20 +77,26 @@ working-tree changes and untracked files are not included. Commit first, then re
 * A response is accepted only when `finish_reason == "stop"` and the content parses and validates as
   the schema above. A `pass` verdict with a `blocker` finding is normalized to `fail`.
 * On `finish_reason == "length"` the `max_tokens` budget escalates `4096 -> 8192 -> 16384` (or the
-  equivalent doubling ladder configured by the env vars) and retries. A response still truncated at
-  the ceiling fails closed; partial/truncated content is never returned as a review.
-* HTTP 429, 5xx, timeouts/network errors and empty, unreadable, invalid or truncated-after-escalation
-  responses are retried with bounded exponential backoff, jitter, `Retry-After` support and a total
-  time budget. Other 4xx responses fail immediately (except one compatibility retry without
-  `reasoning_effort` after HTTP 400).
+  equivalent doubling ladder configured by the env vars) and retries immediately without backoff.
+  A response still truncated at the ceiling, or truncated when the attempt limit prevents another
+  escalation, fails closed immediately; partial/truncated content is never returned as a review.
+* HTTP 429, 5xx, timeouts/network errors and empty, unreadable or invalid responses are retried
+  with bounded exponential backoff, jitter, `Retry-After` support and a total time budget. Other 4xx
+  responses fail immediately (except one compatibility retry without `reasoning_effort` after HTTP
+  400).
 * Every response logs `status`, `finish_reason`, content length and reasoning presence/length only —
   never response content or reasoning text.
 
 ## Report and console summary
 
 Reports are JSON files named `deepseek-review-<UTC timestamp>-<head sha prefix>.json` (with a numeric
-suffix if needed to avoid overwriting). A failed run writes a `status: "failed"` report with
-`verdict: null` and the sanitized error, and exits non-zero.
+suffix if needed to avoid overwriting). A failed run after the diff has been collected (for example
+API/retry exhaustion, an invalid or truncated response, a cap exceeded, or a report-write failure)
+writes a `status: "failed"` report with `verdict: null` and the sanitized error when the report
+directory is writable, and exits non-zero. If writing a success or failure report raises an `OSError`,
+the tool prints a fail-closed report-write error and exits `2` without a traceback. Failures before
+the diff is collected (such as a missing/unreadable API key or an unresolvable base/head ref) print a
+fail-closed error and exit `2` without writing a report.
 
 Key fields:
 
@@ -151,7 +157,7 @@ notes, any fail-closed error, and the report path.
 | --- | --- |
 | `0` | Review completed with aggregated verdict `pass` (or dry-run succeeded) |
 | `1` | Review completed with verdict `fail` or `inconclusive` |
-| `2` | Fail-closed error: missing/unreadable key, git/ref error, API/retry exhaustion, empty/truncated/invalid response, cap exceeded, bad configuration |
+| `2` | Fail-closed error: missing/unreadable key, git/ref error, API/retry exhaustion, empty/truncated/invalid response, cap exceeded, bad configuration, report-write failure |
 
 ## Offline fixture format
 

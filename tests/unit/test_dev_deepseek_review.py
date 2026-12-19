@@ -325,6 +325,40 @@ def test_sensitive_files_are_withheld_and_secret_patterns_are_redacted():
     assert "[REDACTED]" in combined
 
 
+def test_sensitive_path_parser_ignores_hunk_content_lines_that_look_like_headers():
+    new_env_diff = (
+        "diff --git a/.env b/.env\n"
+        "new file mode 100644\n"
+        "index 0000000..1111111\n"
+        "--- /dev/null\n"
+        "+++ b/.env\n"
+        "@@ -0,0 +1,3 @@\n"
+        "+++ harmless comment\n"
+        "+SECRET=VALUE-9876543210987654321\n"
+        "+SECOND=hidden-marker\n"
+    )
+    deleted_env_diff = (
+        "diff --git a/.env b/.env\n"
+        "deleted file mode 100644\n"
+        "index 1111111..0000000\n"
+        "--- a/.env\n"
+        "+++ /dev/null\n"
+        "@@ -1,2 +0,0 @@\n"
+        "--- harmless removed line\n"
+        "-SECRET=VALUE-9876543210987654321\n"
+    )
+    for diff_text in (new_env_diff, deleted_env_diff):
+        files = rv.split_diff_by_file(diff_text)
+        assert [f.path for f in files] == [".env"]
+        chunks, _notes = rv.build_chunks(files, max_chunk_chars=10_000)
+        combined = "\n".join(chunk.text for chunk in chunks)
+        assert "### .env" in combined
+        assert "[content withheld: sensitive file type]" in combined
+        assert "VALUE-9876543210987654321" not in combined
+        assert "harmless" not in combined
+        assert "hidden-marker" not in combined
+
+
 # ---- prompt safety -----------------------------------------------------------------------
 
 
@@ -477,6 +511,47 @@ def test_no_diff_between_base_and_head_skips_api_and_passes(tmp_path):
     (_path, report) = read_reports(report_dir)[0]
     assert report["status"] == "ok" and report["verdict"] == "pass"
     assert report["findings"] == [] and "No diff" in report["input_notes"][0]
+
+
+def test_report_write_oserror_fails_closed_on_success_and_no_diff(tmp_path):
+    report_dir = tmp_path / "reports-is-a-file"
+    report_dir.write_text("not a directory\n", encoding="utf-8")
+
+    code, logs, transport, _dir = run_cli(
+        tmp_path,
+        [review_response(valid_review())],
+        report_dir=report_dir,
+    )
+    assert code == rv.EXIT_FAIL_CLOSED
+    assert len(transport.calls) == 1
+    joined = "\n".join(logs)
+    assert "fail-closed" in joined.lower() and "could not write report" in joined
+
+    code, logs, transport, _dir = run_cli(
+        tmp_path,
+        [RuntimeError("must not be called")],
+        diff_text="",
+        report_dir=report_dir,
+    )
+    assert code == rv.EXIT_FAIL_CLOSED
+    assert transport.calls == []
+    joined = "\n".join(logs)
+    assert "fail-closed" in joined.lower() and "could not write report" in joined
+
+
+def test_report_write_oserror_while_writing_failure_report_still_exits_fail_closed(tmp_path):
+    report_dir = tmp_path / "reports-is-a-file"
+    report_dir.write_text("not a directory\n", encoding="utf-8")
+    code, logs, _transport, _dir = run_cli(
+        tmp_path,
+        [(401, {"error": "unauthorized"})],
+        report_dir=report_dir,
+        env={"DEEPSEEK_REVIEW_MAX_ATTEMPTS": "1"},
+    )
+    assert code == rv.EXIT_FAIL_CLOSED
+    joined = "\n".join(logs)
+    assert "fail-closed" in joined.lower()
+    assert "could not write failure report" in joined
 
 
 # ---- token budget escalation and fail-closed behavior ------------------------------------

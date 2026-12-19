@@ -60,10 +60,14 @@ Options:
    global `docker prune`, never removes unrelated volumes, and never targets
    the live project.
 6. Starts the existing guard watchdog for the TTL so an abandoned or
-   hard-killed shell can be reaped later. Per-run `POSTGRES_PASSWORD`,
-   `MJOBS_CREDENTIAL_ENCRYPTION_KEY`, and guard token are generated in process
-   environment only; they are never written to `.env`, passed in command
-   arguments, or printed, and captured subprocess output is redacted.
+   hard-killed shell can be reaped later. Per-run `POSTGRES_PASSWORD` and
+   `MJOBS_CREDENTIAL_ENCRYPTION_KEY` are generated in process environment only
+   and are never written to `.env`, passed in command arguments, or printed;
+   captured subprocess output is redacted. The per-run guard token is also
+   generated in process environment, but the existing
+   `tools.dev_fixture_guard watchdog` CLI requires it as a positional command
+   argument, so it is passed in the local watchdog's argv as well as its
+   environment (never written to `.env` or printed).
 
 Exit codes: `0` pass; `1` run failure or Docker unavailable; `2` refused/usage
 (including missing `--yes`, invalid project name, or reserved/invalid port);

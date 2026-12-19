@@ -137,21 +137,38 @@ def _scan_branch_diff(root: Path, base: str) -> tuple[list[dict[str, object]], i
     current_path: str | None = None
     current_line = 0
     added_lines = 0
+    in_hunk = False
     hunk = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
     for raw in result.stdout.splitlines():
-        if raw.startswith("+++ b/"):
-            current_path = raw[6:]
+        if raw.startswith("diff --git "):
+            in_hunk = False
+            header = raw[len("diff --git "):]
+            marker = " b/"
+            current_path = header.rsplit(marker, 1)[1].strip('"') if marker in header else None
             continue
-        if raw.startswith("+++ "):
-            current_path = None
-            continue
-        if raw.startswith("--- "):
+        if not in_hunk:
+            if raw.startswith("+++ "):
+                candidate = raw[4:].strip()
+                if candidate == "/dev/null":
+                    current_path = None
+                elif candidate.startswith("b/"):
+                    current_path = candidate[2:]
+                else:
+                    current_path = candidate
+                continue
+            if raw.startswith("--- "):
+                continue
+            match = hunk.match(raw)
+            if match:
+                in_hunk = True
+                current_line = int(match.group(1))
+                continue
             continue
         match = hunk.match(raw)
         if match:
             current_line = int(match.group(1))
             continue
-        if raw.startswith("+") and not raw.startswith("+++"):
+        if raw.startswith("+"):
             added_lines += 1
             if current_path:
                 line = raw[1:]
