@@ -40,6 +40,25 @@ def check_markdown(root: Path, paths: list[str]) -> list[str]:
     return errors
 
 
+# The one reviewed exception to "PR jobs have no write permission": the automatic DeepSeek
+# first-pass review may only write PR comments, and only for same-repository PRs.
+COMMENT_ONLY_PR_JOB = ('deepseek-pr-review.yml', 'review')
+FORK_GUARD = (
+    'github.event.pull_request.head.repo.full_name == github.repository && '
+    'github.event.pull_request.head.repo.fork == false && '
+    "github.event.pull_request.user.type != 'Bot'")
+
+
+def _comment_only_review_errors(file_name: str, job_name: str, job: dict, writes: set) -> list[str]:
+    where = f'{file_name}/{job_name}'
+    errors = []
+    if writes != {'pull-requests'}:
+        errors.append(f'{where}: comment-only review may write only pull-requests')
+    if ' '.join(str(job.get('if', '')).split()) != FORK_GUARD:
+        errors.append(f'{where}: comment-only review requires exactly the same-repository fork guard')
+    return errors
+
+
 def check_workflows(root: Path) -> list[str]:
     errors = []
     for path in sorted((root / '.github/workflows').glob('*.yml')):
@@ -70,8 +89,12 @@ def check_workflows(root: Path) -> list[str]:
                 errors.append(f'{path.name}/{name}: public CI must not use a personal runner')
             if not str(job.get('timeout-minutes', '')).isdigit():
                 errors.append(f'{path.name}/{name}: explicit timeout required')
-            if 'pull_request' in names and any(v == 'write' for v in job.get('permissions', {}).values()):
-                errors.append(f'{path.name}/{name}: PR job must not have write permissions')
+            writes = {k for k, v in job.get('permissions', {}).items() if v == 'write'}
+            if 'pull_request' in names and writes:
+                if (path.name, name) == COMMENT_ONLY_PR_JOB:
+                    errors.extend(_comment_only_review_errors(path.name, name, job, writes))
+                else:
+                    errors.append(f'{path.name}/{name}: PR job must not have write permissions')
             for service in job.get('services', {}).values():
                 if "--health-cmd '" in service.get('options', ''):
                     errors.append(f'{path.name}/{name}: service health commands require runner-compatible double quotes')
