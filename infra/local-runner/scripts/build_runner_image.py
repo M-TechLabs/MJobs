@@ -121,6 +121,12 @@ def build_metadata(
     stamp = built_at or dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
     dockerfile = root / 'infra/local-runner/image/Dockerfile'
     versions = root / 'infra/local-runner/versions.lock'
+    version_data = json.loads(versions.read_text(encoding='utf-8'))
+    runner_version = str((version_data.get('actions_runner') or {}).get('version') or '')
+    if not runner_version:
+        raise RuntimeError('versions.lock is missing actions_runner.version')
+    node_version = str((version_data.get('node') or {}).get('version') or '')
+    python_version = str((version_data.get('python') or {}).get('version') or '')
     return {
         'schema_version': 1,
         'image': tag,
@@ -129,6 +135,15 @@ def build_metadata(
         'image_id': info['image_id'],
         'digest': info['digest'],
         'size_bytes': info['size_bytes'],
+        'runner_version': runner_version,
+        'manifest': '/opt/mjobs/manifest.txt',
+        'manifest_details': {
+            'image_manifest_path': '/opt/mjobs/manifest.txt',
+            'apt_manifest_path': '/opt/mjobs/apt-manifest.txt',
+            'versions_lock_path': '/opt/mjobs/versions.lock',
+            'node_version': node_version,
+            'python_version': python_version,
+        },
         'dockerfile_sha256': _sha256(dockerfile),
         'versions_lock_sha256': _sha256(versions),
         'maintained_by': 'agents (MWorker/agents); Dylan approves changes',

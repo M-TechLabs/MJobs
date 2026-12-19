@@ -6,6 +6,15 @@
   "image_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
   "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
   "size_bytes": 0,
+  "runner_version": "2.339.1",
+  "manifest": "/opt/mjobs/manifest.txt",
+  "manifest_details": {
+    "image_manifest_path": "/opt/mjobs/manifest.txt",
+    "apt_manifest_path": "/opt/mjobs/apt-manifest.txt",
+    "versions_lock_path": "/opt/mjobs/versions.lock",
+    "node_version": "24.24.0",
+    "python_version": "3.12"
+  },
   "dockerfile_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "versions_lock_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "maintained_by": "agents (MWorker/agents); Dylan approves changes"

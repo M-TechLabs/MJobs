@@ -20,8 +20,8 @@ The policy allow-list in `tools/ci/check_repository.py` is a **lint/reviewer aid
 | `scripts/Start-LocalRunner.ps1`, `scripts/Set-LocalRunnerPat.ps1` | Windows Credential Manager PAT storage and stdin handoff (no PAT in argv/logs). |
 | `scripts/check_dependency_drift.py` | Fail-closed PR dependency hash check against baked `versions.lock` (baked at `/opt/mjobs/`). |
 | `scripts/check_image_staleness.py`, `scripts/Invoke-ImageScan.ps1` | 25-day staleness alarm and Trivy/Grype HIGH/CRITICAL scan gate. |
-| `scripts/build_runner_image.py`, `image-build.example.json` | Builds the pinned image and writes build metadata (`built_at`, `digest`) to `H:\MJobs-Local\runner\image-build.json`. |
-| `scripts/test_egress_negative.py` | Probe-container negative egress test for LAN/host denial and proxy allow-list controls. |
+| `scripts/build_runner_image.py`, `scripts/Build-LocalRunnerImage.ps1`, `image-build.example.json` | Builds the pinned image and writes build metadata (`built_at`, `digest`, `image`, `runner_version`, `manifest`) to `H:\MJobs-Local\runner\image-build.json`. |
+| `scripts/test_egress_negative.py` | Probe-container negative egress test for host/LAN/Portainer-neighbour/raw-gateway denial and proxy allow-list/HTTPS controls, printing PASS/FAIL per check. |
 
 ## Stage 1 decisions implemented
 
@@ -59,7 +59,7 @@ The policy allow-list in `tools/ci/check_repository.py` is a **lint/reviewer aid
 | R1 | Fork-PR approval `all_external_contributors` plus operator rule in runbook | **DONE/READBACK PASS (read-only)**: `approval_policy=all_external_contributors`; operator rule above. |
 | R2 | Single-use JIT configs only; dedicated fine-grained PAT via Windows Credential Manager (or explicit env/stdin); stdin-only JIT; API cleanup; no reusable token | **IMPLEMENTED / unit tests PASS**; no registration/JIT API call made; live JIT smoke **NOT_RUN** pending Dylan's yes. |
 | R3 | Deny-by-default exact `(workflow file, job id)` allow-list, exact parsed runs-on/guard, triggers/secrets/environment/permissions/cache/external-uses checks, bypass tests, CODEOWNERS, lint-aid disclaimer | **PASS (policy + unit tests)**; `check_repository` PASS; documented as lint/reviewer aid not runtime control. |
-| R4 | Internal runner network + allow-list Squid proxy deny private/link-local/host-gateway after DNS, no published ports; port/tcp-2375 audit commands; negative egress test script | **Proxy build + `squid -k parse` PASS**; static allow-list tests PASS; negative runtime test **NOT_RUN** (exact how-to-run below); host port/tcp-2375 audit **NOT_RUN** (read-only commands documented). |
+| R4 | Internal runner network + allow-list Squid proxy deny private/link-local/host-gateway after DNS, no published ports; port/tcp-2375 audit commands; negative egress test script probes host/gateway/127.0.0.1/LAN/Portainer-neighbour/raw gateway, non-allow-listed domains, and allow-listed HTTPS endpoints | **Proxy build + `squid -k parse` PASS**; static allow-list tests PASS; negative runtime test **NOT_RUN** (exact how-to-run below); host port/tcp-2375 audit **NOT_RUN** (read-only commands documented). |
 | R5 | 15s workspace watchdog: 8 GiB hard limit kill+remove, 10 GiB Docker-VM free floor (in-container `df`), 100 GiB host floor, `ALERT` logs, fixed-size backing store future note | **IMPLEMENTED / unit tests PASS**; live container watchdog **NOT_RUN**. |
 | R6 | Exact owner/bot/head-repo guard on every local job | **PASS (workflow policy + bypass tests)**. |
 | R7 | Non-required same-repo advisory workflow, name `Local CPU runner advisory`, trigger/hygiene restrictions, required CI untouched, unlisted pending check cannot block | **PASS (static + unit tests)**; not referenced by ruleset/CI-required/verified-review. |
@@ -91,6 +91,8 @@ Run from the repository root. The runner and proxy `docker build` commands were 
 # Build the pinned runner image and write image-build.json metadata. This starts
 # no container and pushes nothing.
 python infra\local-runner\scripts\build_runner_image.py --tag mjobs-ci-runner:local
+# Windows PowerShell wrapper with the same behaviour:
+# .\infra\local-runner\scripts\Build-LocalRunnerImage.ps1 -Tag mjobs-ci-runner:local
 # Exact metadata path written by default:
 #   H:\MJobs-Local\runner\image-build.json
 # Schema/template: infra\local-runner\image-build.example.json
@@ -110,7 +112,7 @@ docker compose build egress-proxy
 docker compose up -d egress-proxy
 ```
 
-The image bakes `/opt/mjobs/versions.lock`, `/opt/mjobs/check_dependency_drift.py`, `/opt/mjobs/manifest.txt` and `/opt/mjobs/apt-manifest.txt`. Rebuild when base/Node/runner/security updates or Python dependency files change; **cadence: monthly, at most 30 days; HIGH/CRITICAL advisory rebuild within 7 days**. Owner: **agents (MWorker/agents)**; Dylan approves changes. `build_runner_image.py` records `built_at` (UTC) and `digest` (RepoDigest when present, otherwise image content ID) plus image/tag/Dockerfile/lock hashes so status can report "runner image age: N days / not built yet". **25-day staleness alarm plan:** run read-only
+The image bakes `/opt/mjobs/versions.lock`, `/opt/mjobs/check_dependency_drift.py`, `/opt/mjobs/manifest.txt` and `/opt/mjobs/apt-manifest.txt`. Rebuild when base/Node/runner/security updates or Python dependency files change; **cadence: monthly, at most 30 days; HIGH/CRITICAL advisory rebuild within 7 days**. Owner: **agents (MWorker/agents)**; Dylan approves changes. `build_runner_image.py` (and `Build-LocalRunnerImage.ps1`) records `built_at` (ISO UTC), `digest` (RepoDigest when present, otherwise image content ID), `image`, `runner_version`, `manifest` (`/opt/mjobs/manifest.txt`), `manifest_details` (apt/pip/versions-lock paths and Node/Python versions), plus image/tag/Dockerfile/lock hashes so status can report "runner image age: N days / not built yet" and the daily alarm automation reads `H:\MJobs-Local\runner\image-build.json`. **25-day staleness alarm plan:** run read-only
 ```powershell
 python infra\local-runner\scripts\check_image_staleness.py --image mjobs-ci-runner:local
 ```
@@ -185,10 +187,11 @@ The launcher status log is `H:\MJobs-Local\runner\logs\launcher.log` (rotating m
 python infra\local-runner\scripts\test_egress_negative.py `
   --image mjobs-ci-runner:local `
   --lan-target 192.168.1.50:445 `
+  --neighbour-target host.docker.internal:9000 `
   --evidence H:\MJobs-Local\runner\reports\egress-negative.json
 ```
 
-The script starts one read-only, cap-dropped, non-root, non-registered probe container (`mjobs-egress-probe-*`, `--rm`) on `mjobs-runners-internal` with the same proxy env as the runner and asserts: direct TCP to `host.docker.internal`, `gateway.docker.internal`, host-gateway, link-local metadata and `--lan-target` fails; proxy CONNECT to host/gateway/private/LAN/example/localhost targets is denied; proxy CONNECT to `api.github.com`, `pypi.org`, and `registry.npmjs.org` returns 200. It prints PASS/FAIL and optionally writes JSON evidence; it does **not** register or start a GitHub runner. Expected result before go-live: **PASS**; record evidence path and result in the final pre-registration report. If it returns FAIL, do not register runners until the proxy/network is fixed.
+The script starts one read-only, cap-dropped, non-root, non-registered probe container (`mjobs-egress-probe-*`, `--rm`) on `mjobs-runners-internal` with the same proxy env as the runner and asserts: direct TCP to `host.docker.internal`, `gateway.docker.internal`, Docker host gateway IP (ports 2375/9000/9443/445), `127.0.0.1`, link-local metadata, `--lan-target` and optional `--neighbour-target` (for example a host-published Portainer/neighbour service) fails; proxy CONNECT to host/gateway/raw-gateway/private/LAN/Portainer-neighbour/example/localhost targets is denied; proxy CONNECT to `api.github.com`, `pypi.org`, and `registry.npmjs.org` returns 200; and allow-listed HTTPS GETs (`https://api.github.com/zen`, `https://registry.npmjs.org/-/ping`) succeed through the proxy. It prints PASS/FAIL per check and optionally writes JSON evidence; it exits non-zero on any denial bypass or failed positive control and does **not** register or start a GitHub runner. Expected result before go-live: **PASS**; record evidence path and result in the final pre-registration report. If it returns FAIL, do not register runners until the proxy/network is fixed.
 
 ## Port audit and `tcp://localhost:2375` verification (read-only commands; no host changes)
 
@@ -230,4 +233,5 @@ Residual risks accepted only for the advisory stage after review:
 - **PASS (build-only):** local `docker build` of the pinned runner image (Ubuntu 24.04 digest, hash-locked Python install + `pip check`, signed Node SHASUMS256 detached-signature GPG verification, Node 24.24.0, actions-runner v2.339.1 SHA-256 + `ldd` no-missing-library check, apt/pip manifest file creation), build metadata written to `H:\MJobs-Local\runner\image-build.json` (`built_at=2026-12-19T05:56:31Z`, `digest=sha256:6a37cc4b0b1a35bc53c2bc9a3eead0d686e36a2ac983dca41070d6ad0750d3e4`) by `build_runner_image.py`, status reported `runner image age: 0.0 days`, and local `docker build` of the proxy image with `squid -k parse` validating `squid.conf`. No runner/proxy container was started and no runner was registered.
 - **NOT_RUN / unverified:** container start, Docker Compose proxy/network start, live `--init`/PID1, read-only rootfs volume copy-up ownership, HOME-on-volume, `/tmp` `noexec` compatibility with temp-script tests, npm cold-cache timing, memory/CPU peaks, disk watchdog inside Docker VM, negative egress runtime test (`test_egress_negative.py`; exact how-to-run above), proxy CONNECT/DNS denial runtime smoke, host port audit, `tcp://localhost:2375` absence, ~24h desktop usability measurement, and runner registration/JIT launch (no Dylan yes for containers/registration).
 - **Trivy/Grype image scan is NOT_RUN** because neither scanner is installed and no host package install was authorized; `Invoke-ImageScan.ps1` fails HIGH/CRITICAL when the owner runs it. Production image scan/age/provenance checks remain required after Dylan's explicit yes and before go-live.
+- The public Node.js release-signing key fingerprint in `versions.lock` triggered a reviewed Gitleaks `generic-api-key` false positive on PR #1783; an exact commit/path/rule/line `.gitleaksignore` entry documents that it is a public verification key fingerprint from the pinned public keyring, not a credential. Secret-scan rerun is pending after the fix commit is published.
 - DeepSeek independent GO is **pending**; Claude's final pre-registration security check is deferred until the final pre-registration gate (Claude is kept out of implementation/tests per Dylan's instruction), and Dylan's explicit registration yes is **pending**.

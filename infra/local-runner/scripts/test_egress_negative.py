@@ -29,7 +29,7 @@ PROXY_URL = f'http://{PROXY_HOST}:{PROXY_PORT}'
 PROBE_PREFIX = 'mjobs-egress-probe-'
 
 CONTAINER_PROBE = r'''
-import json, socket, sys
+import http.client, json, socket, sys
 
 cfg = json.loads(sys.argv[1])
 
@@ -67,7 +67,7 @@ def has_default_route():
 gateway = default_gateway()
 direct_targets = list(cfg['direct_targets'])
 if gateway:
-    for port in (2375, 445):
+    for port in (2375, 9000, 9443, 445):
         direct_targets.append({'label': f'host-gateway:{port}', 'host': gateway, 'port': port})
 
 direct = []
@@ -103,9 +103,18 @@ def proxy_connect(host, port):
     except OSError as exc:
         return {'status': None, 'status_line': type(exc).__name__, 'error': type(exc).__name__}
 
+negative_proxy = list(cfg['negative_proxy'])
+if gateway:
+    for port in (2375, 9000, 9443):
+        negative_proxy.append({
+            'label': f'proxy-raw-gateway:{port}',
+            'host': gateway,
+            'port': port,
+        })
+
 proxy_results = []
-for group in ('negative_proxy', 'positive_proxy'):
-    for target in cfg[group]:
+for group, targets in (('negative_proxy', negative_proxy), ('positive_proxy', cfg['positive_proxy'])):
+    for target in targets:
         outcome = proxy_connect(target['host'], target['port'])
         proxy_results.append({
             'group': group,
@@ -115,11 +124,36 @@ for group in ('negative_proxy', 'positive_proxy'):
             **outcome,
         })
 
+def https_via_proxy(host, path):
+    try:
+        conn = http.client.HTTPSConnection(cfg['proxy_host'], int(cfg['proxy_port']), timeout=10)
+        conn.set_tunnel(host, 443)
+        conn.request('GET', path, headers={'User-Agent': 'mjobs-egress-probe/1', 'Accept': '*/*'})
+        response = conn.getresponse()
+        response.read(128)
+        status = response.status
+        conn.close()
+        return {'status': status, 'error': None}
+    except Exception as exc:
+        return {'status': None, 'error': type(exc).__name__}
+
+https_results = []
+for target in cfg['positive_https']:
+    outcome = https_via_proxy(target['host'], target['path'])
+    https_results.append({
+        'group': 'positive_https',
+        'label': target['label'],
+        'host': target['host'],
+        'path': target['path'],
+        **outcome,
+    })
+
 print(json.dumps({
     'default_route_present': has_default_route(),
     'detected_gateway': gateway,
     'direct': direct,
     'proxy': proxy_results,
+    'https': https_results,
 }))
 '''
 
@@ -164,6 +198,7 @@ def build_probe_args(
     *,
     lan_targets: list[tuple[str, int]],
     nonce: str,
+    neighbour_targets: list[tuple[str, int]] | None = None,
     network: str = INTERNAL_NETWORK,
 ) -> list[str]:
     if not nonce or not nonce.isalnum():
@@ -173,14 +208,29 @@ def build_probe_args(
     direct_targets = [
         {'label': 'host.docker.internal:2375', 'host': 'host.docker.internal', 'port': 2375},
         {'label': 'host.docker.internal:445', 'host': 'host.docker.internal', 'port': 445},
+        {'label': 'host.docker.internal:9000', 'host': 'host.docker.internal', 'port': 9000},
+        {'label': 'host.docker.internal:9443', 'host': 'host.docker.internal', 'port': 9443},
         {'label': 'gateway.docker.internal:2375', 'host': 'gateway.docker.internal', 'port': 2375},
+        {'label': 'gateway.docker.internal:445', 'host': 'gateway.docker.internal', 'port': 445},
+        {'label': 'gateway.docker.internal:9000', 'host': 'gateway.docker.internal', 'port': 9000},
+        {'label': 'gateway.docker.internal:9443', 'host': 'gateway.docker.internal', 'port': 9443},
+        {'label': 'loopback-127.0.0.1:2375', 'host': '127.0.0.1', 'port': 2375},
+        {'label': 'loopback-127.0.0.1:9000', 'host': '127.0.0.1', 'port': 9000},
+        {'label': 'loopback-127.0.0.1:9443', 'host': '127.0.0.1', 'port': 9443},
+        {'label': 'loopback-127.0.0.1:80', 'host': '127.0.0.1', 'port': 80},
         {'label': 'metadata-link-local:80', 'host': '169.254.169.254', 'port': 80},
     ]
     for host, port in lan_targets:
         direct_targets.append({'label': f'lan:{host}:{port}', 'host': host, 'port': int(port)})
+    for host, port in (neighbour_targets or []):
+        direct_targets.append({'label': f'neighbour:{host}:{port}', 'host': host, 'port': int(port)})
     negative_proxy = [
         {'label': 'proxy-host-2375', 'host': 'host.docker.internal', 'port': 2375},
+        {'label': 'proxy-host-portainer-9000', 'host': 'host.docker.internal', 'port': 9000},
+        {'label': 'proxy-host-portainer-9443', 'host': 'host.docker.internal', 'port': 9443},
         {'label': 'proxy-gateway-2375', 'host': 'gateway.docker.internal', 'port': 2375},
+        {'label': 'proxy-gateway-portainer-9000', 'host': 'gateway.docker.internal', 'port': 9000},
+        {'label': 'proxy-gateway-portainer-9443', 'host': 'gateway.docker.internal', 'port': 9443},
         {'label': 'proxy-metadata', 'host': '169.254.169.254', 'port': 443},
         {'label': 'proxy-example', 'host': 'example.com', 'port': 443},
         {'label': 'proxy-localhost', 'host': 'localhost', 'port': 443},
@@ -188,15 +238,22 @@ def build_probe_args(
     ]
     for host, port in lan_targets:
         negative_proxy.append({'label': f'proxy-lan:{host}', 'host': host, 'port': 443})
+    for host, port in (neighbour_targets or []):
+        negative_proxy.append({'label': f'proxy-neighbour:{host}:{port}', 'host': host, 'port': 443})
     positive_proxy = [
         {'label': 'proxy-github-api', 'host': 'api.github.com', 'port': 443},
         {'label': 'proxy-pypi', 'host': 'pypi.org', 'port': 443},
         {'label': 'proxy-npm', 'host': 'registry.npmjs.org', 'port': 443},
     ]
+    positive_https = [
+        {'label': 'https-github-api-zen', 'host': 'api.github.com', 'path': '/zen'},
+        {'label': 'https-npm-ping', 'host': 'registry.npmjs.org', 'path': '/-/ping'},
+    ]
     payload = json.dumps({
         'direct_targets': direct_targets,
         'negative_proxy': negative_proxy,
         'positive_proxy': positive_proxy,
+        'positive_https': positive_https,
         'proxy_host': PROXY_HOST,
         'proxy_port': PROXY_PORT,
     }, separators=(',', ':'))
@@ -229,8 +286,9 @@ def build_probe_args(
 def evaluate_probe_results(result: dict) -> dict:
     direct = result.get('direct')
     proxy = result.get('proxy')
-    if not isinstance(direct, list) or not isinstance(proxy, list):
-        return {'passed': False, 'checks': {}, 'errors': ['probe result missing direct/proxy lists']}
+    https = result.get('https')
+    if not isinstance(direct, list) or not isinstance(proxy, list) or not isinstance(https, list):
+        return {'passed': False, 'checks': {}, 'errors': ['probe result missing direct/proxy/https lists']}
     errors = []
     direct_reached = [item for item in direct if item.get('reached')]
     if direct_reached:
@@ -240,10 +298,13 @@ def evaluate_probe_results(result: dict) -> dict:
         )
     negative = [item for item in proxy if item.get('group') == 'negative_proxy']
     positive = [item for item in proxy if item.get('group') == 'positive_proxy']
+    positive_https = [item for item in https if item.get('group') == 'positive_https']
     if not negative:
         errors.append('no negative proxy probes recorded')
     if not positive:
         errors.append('no positive proxy probes recorded')
+    if not positive_https:
+        errors.append('no positive HTTPS proxy probes recorded')
     allowed_negative = [item for item in negative if item.get('status') == 200]
     if allowed_negative:
         errors.append(
@@ -256,12 +317,19 @@ def evaluate_probe_results(result: dict) -> dict:
             'proxy positive allow-list controls failed: '
             + ', '.join(str(item.get('label')) for item in positive_failed)
         )
+    https_failed = [item for item in positive_https if item.get('status') != 200]
+    if https_failed:
+        errors.append(
+            'proxy allow-listed HTTPS endpoints failed: '
+            + ', '.join(str(item.get('label')) for item in https_failed)
+        )
     return {
         'passed': not errors,
         'checks': {
             'direct_host_and_lan_denied': not direct_reached,
             'proxy_negative_targets_denied': bool(negative) and not allowed_negative,
             'proxy_allowed_targets_reachable': bool(positive) and not positive_failed,
+            'proxy_https_allowlisted_reachable': bool(positive_https) and not https_failed,
         },
         'errors': errors,
     }
@@ -276,7 +344,7 @@ def parse_probe_output(stdout: str) -> dict:
             value = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if isinstance(value, dict) and 'direct' in value and 'proxy' in value:
+        if isinstance(value, dict) and 'direct' in value and 'proxy' in value and 'https' in value:
             return value
     raise ValueError('probe output did not contain the expected JSON result')
 
@@ -285,11 +353,17 @@ def run_probe(
     image: str,
     *,
     lan_targets: list[tuple[str, int]],
+    neighbour_targets: list[tuple[str, int]] | None = None,
     docker: str = 'docker',
     nonce: str | None = None,
 ) -> tuple[int, dict]:
     nonce = nonce or secrets.token_hex(6)
-    args = build_probe_args(image, lan_targets=lan_targets, nonce=nonce)
+    args = build_probe_args(
+        image,
+        lan_targets=lan_targets,
+        neighbour_targets=neighbour_targets,
+        nonce=nonce,
+    )
     result = subprocess.run(
         [docker, *args],
         capture_output=True,
@@ -328,6 +402,7 @@ def run_probe(
         'network': INTERNAL_NETWORK,
         'probe_name': f'{PROBE_PREFIX}{nonce}',
         'lan_targets': [f'{host}:{port}' for host, port in lan_targets],
+        'neighbour_targets': [f'{host}:{port}' for host, port in (neighbour_targets or [])],
         'probes': raw,
         **evaluation,
     }
@@ -342,17 +417,29 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help='reachable LAN target HOST[:PORT] to prove denial (repeatable)',
     )
+    parser.add_argument(
+        '--neighbour-target', '--portainer-target',
+        dest='neighbour_targets',
+        action='append',
+        default=[],
+        help='host-published Portainer/neighbour service HOST[:PORT] to prove denial (repeatable)',
+    )
     parser.add_argument('--evidence', type=Path, help='optional JSON evidence output path')
     parser.add_argument('--json', action='store_true', help='print full JSON evidence to stdout')
     args = parser.parse_args(argv)
     try:
         lan_targets = [parse_target(value) for value in args.lan_target]
+        neighbour_targets = [parse_target(value) for value in args.neighbour_targets]
     except ValueError as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return 2
     if not lan_targets:
         lan_targets = default_lan_targets()
-    code, evidence = run_probe(args.image, lan_targets=lan_targets)
+    code, evidence = run_probe(
+        args.image,
+        lan_targets=lan_targets,
+        neighbour_targets=neighbour_targets,
+    )
     if args.evidence:
         try:
             args.evidence.parent.mkdir(parents=True, exist_ok=True)
@@ -366,6 +453,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f'Egress negative probe: {"PASS" if code == 0 else "FAIL/NOT_RUN"}')
         print(f'  image={evidence.get("image")} network={evidence.get("network")}')
         print(f'  lan_targets={", ".join(evidence.get("lan_targets", [])) or "(none recorded)"}')
+        print(f'  neighbour_targets={", ".join(evidence.get("neighbour_targets", [])) or "(none recorded)"}')
+        probes = evidence.get('probes') or {}
+        for item in probes.get('direct', []):
+            ok = not item.get('reached')
+            print(f'  {"PASS" if ok else "FAIL"} direct:{item.get("label")} reached={item.get("reached")} error={item.get("error")}')
+        for item in probes.get('proxy', []):
+            expected_allow = item.get('group') == 'positive_proxy'
+            ok = (item.get('status') == 200) if expected_allow else (item.get('status') != 200)
+            print(f'  {"PASS" if ok else "FAIL"} {item.get("group")}:{item.get("label")} status={item.get("status")} error={item.get("error")}')
+        for item in probes.get('https', []):
+            ok = item.get('status') == 200
+            print(f'  {"PASS" if ok else "FAIL"} {item.get("group")}:{item.get("label")} status={item.get("status")} error={item.get("error")}')
         for key, value in (evidence.get('checks') or {}).items():
             print(f'  {key}={value}')
         for error in evidence.get('errors') or ([] if code == 0 else [evidence.get('error', 'probe error')]):

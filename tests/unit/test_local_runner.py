@@ -801,6 +801,9 @@ class MaintenanceAndEgressTests(unittest.TestCase):
         self.assertEqual(metadata['digest'], repo_digest)
         self.assertEqual(metadata['image_id'], image_id)
         self.assertEqual(metadata['image'], 'mjobs-ci-runner:local')
+        self.assertEqual(metadata['runner_version'], '2.339.1')
+        self.assertEqual(metadata['manifest'], '/opt/mjobs/manifest.txt')
+        self.assertEqual(metadata['manifest_details']['apt_manifest_path'], '/opt/mjobs/apt-manifest.txt')
         self.assertIn('image', calls[0])
         self.assertNotIn('run', calls[0])
         with tempfile.TemporaryDirectory() as directory:
@@ -835,8 +838,15 @@ class MaintenanceAndEgressTests(unittest.TestCase):
         template = json.loads(
             (ROOT / 'infra/local-runner/image-build.example.json').read_text(encoding='utf-8')
         )
-        for field in ('built_at', 'digest', 'image', 'image_id', 'schema_version'):
+        for field in (
+            'built_at', 'digest', 'image', 'image_id', 'runner_version',
+            'manifest', 'manifest_details', 'schema_version',
+        ):
             self.assertIn(field, template)
+        wrapper = (ROOT / 'infra/local-runner/scripts/Build-LocalRunnerImage.ps1').read_text(encoding='utf-8')
+        self.assertIn('H:\\MJobs-Local\\runner\\image-build.json', wrapper)
+        self.assertIn('build_runner_image.py', wrapper)
+        self.assertNotIn('docker run', wrapper)
 
     def test_staleness_reads_metadata_and_reports_not_built_yet(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -881,6 +891,7 @@ class MaintenanceAndEgressTests(unittest.TestCase):
         args = egress_mod.build_probe_args(
             'mjobs-ci-runner:local',
             lan_targets=[('192.168.1.50', 445)],
+            neighbour_targets=[('host.docker.internal', 9000)],
             nonce='abc123',
         )
         joined = ' '.join(args)
@@ -890,10 +901,21 @@ class MaintenanceAndEgressTests(unittest.TestCase):
             'no-new-privileges:true', '--network mjobs-runners-internal',
             '--entrypoint /usr/bin/python3.12', 'mjobs-ci-runner:local',
             '192.168.1.50', 'host.docker.internal', 'gateway.docker.internal',
-            '169.254.169.254', 'example.com', 'api.github.com', 'pypi.org',
-            'registry.npmjs.org', 'HTTPS_PROXY=http://mjobs-egress-proxy:3128',
+            '127.0.0.1', '169.254.169.254', 'example.com', 'api.github.com',
+            'pypi.org', 'registry.npmjs.org', 'neighbour:host.docker.internal:9000',
+            'https-github-api-zen', 'https-npm-ping', '/-/ping',
+            'HTTPS_PROXY=http://mjobs-egress-proxy:3128',
         ):
             self.assertIn(required, joined)
+        payload_text = args[-1]
+        payload = json.loads(payload_text)
+        direct_labels = {item['label'] for item in payload['direct_targets']}
+        self.assertIn('loopback-127.0.0.1:2375', direct_labels)
+        self.assertIn('host.docker.internal:9000', direct_labels)
+        self.assertIn('host.docker.internal:9443', direct_labels)
+        self.assertIn('gateway.docker.internal:9000', direct_labels)
+        self.assertIn('neighbour:host.docker.internal:9000', direct_labels)
+        self.assertEqual(payload['positive_https'][0]['host'], 'api.github.com')
         self.assertNotIn('--privileged', joined)
         self.assertNotIn('--network host', joined)
         self.assertNotIn('docker.sock', joined)
@@ -910,6 +932,9 @@ class MaintenanceAndEgressTests(unittest.TestCase):
                 {'group': 'negative_proxy', 'label': 'proxy-example', 'status': 403},
                 {'group': 'positive_proxy', 'label': 'proxy-github-api', 'status': 200},
             ],
+            'https': [
+                {'group': 'positive_https', 'label': 'https-github-api-zen', 'status': 200},
+            ],
         }
         evaluation = egress_mod.evaluate_probe_results(raw)
         self.assertTrue(evaluation['passed'])
@@ -921,6 +946,9 @@ class MaintenanceAndEgressTests(unittest.TestCase):
         self.assertFalse(egress_mod.evaluate_probe_results(raw)['passed'])
         raw['proxy'][0]['status'] = 403
         raw['proxy'][2]['status'] = 503
+        self.assertFalse(egress_mod.evaluate_probe_results(raw)['passed'])
+        raw['proxy'][2]['status'] = 200
+        raw['https'][0]['status'] = 503
         self.assertFalse(egress_mod.evaluate_probe_results(raw)['passed'])
         self.assertEqual(
             egress_mod.parse_target('192.168.1.50:445'),
@@ -940,6 +968,9 @@ class MaintenanceAndEgressTests(unittest.TestCase):
             'proxy': [
                 {'group': 'negative_proxy', 'label': 'example', 'status': 403},
                 {'group': 'positive_proxy', 'label': 'api', 'status': 200},
+            ],
+            'https': [
+                {'group': 'positive_https', 'label': 'github', 'status': 200},
             ],
         }
         with mock.patch.object(
@@ -975,6 +1006,10 @@ class MaintenanceAndEgressTests(unittest.TestCase):
             'runner image age: N days',
             'runner image age: not built yet',
             'test_egress_negative.py',
+            '--neighbour-target',
+            'Build-LocalRunnerImage.ps1',
+            'runner_version',
+            'manifest',
             '~24h',
             'R1-R9',
             'all_external_contributors',
@@ -988,6 +1023,14 @@ class MaintenanceAndEgressTests(unittest.TestCase):
         self.assertEqual(raw['rollout']['stage1a_default'], 'stage1_single')
         self.assertEqual(raw['rollout']['desktop_usability_measurement_hours'], 24)
         self.assertEqual(raw['rollout']['stage1b_scale_after_approval'], 'stage1_dual')
+
+    def test_public_key_fingerprint_false_positive_is_explicitly_reviewed(self):
+        ignore = (ROOT / '.gitleaksignore').read_text(encoding='utf-8')
+        self.assertIn(
+            '4c8378329972f0d043ba27eef971fc345027c52d:infra/local-runner/versions.lock:generic-api-key:37',
+            ignore,
+        )
+        self.assertIn('Node.js release signing', ignore)
 
 
 if __name__ == '__main__':

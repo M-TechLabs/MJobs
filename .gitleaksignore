@@ -689,3 +689,7 @@ ebfbd7668bc5b268379ade16c4b6eaa8a530917e:docs/evidence/2026-12-13-mj-req-193-bul
 2dd7c8c5f9de32108791019a2d6ad7476692f9b1:tests/unit/test_feature_studio_control.py:generic-api-key:125
 # Public taxonomy field alias in the same file and rule as the reviewed entry at the top of this file; not a LinkedIn OAuth client ID.
 7b28e98c9590f413298882e2ffe945f1d234bb75:contracts/semantic_field_taxonomy.v1.json:linkedin-client-id:29
+# Verified public Node.js release signing primary-key fingerprint from the pinned
+# public nodejs/release-keys keyring; used only for gpgv verification in
+# infra/local-runner/versions.lock and the runner image build. Not a credential.
+4c8378329972f0d043ba27eef971fc345027c52d:infra/local-runner/versions.lock:generic-api-key:37
