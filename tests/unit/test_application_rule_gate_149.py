@@ -29,8 +29,13 @@ def env(rules=RULES, **extra):
 
 
 JOB = {"id": "j1", "company_id": "c1", "remote_type": "REMOTE_US", "attributes": {
-    "salary_min": 120000, "salary_period": "YEAR", "experience_level": "MID",
-    "clearance": "NONE_STATED"}}
+    "salary_min": 120000, "salary_period": "YEAR", "salary_source": "EMPLOYER_PROVIDED",
+    "salary_currency": "USD", "experience_level": "MID",
+    "clearance": {"level": "NONE_STATED", "raw": None, "clause": None}}}
+
+
+def clr(level):
+    return {"level": level, "raw": "x", "clause": "x"}
 APP = {"profile_id": "p1"}
 MATCH = {"score": 90}
 
@@ -72,7 +77,7 @@ class RuleGateTests(unittest.TestCase):
         self.assertEqual(self.facts(), {
             "match_score": 90, "remote": True, "salary": 120000,
             "experience_level": "MID", "blacklisted_company": False,
-            "clearance_required": None})
+            "clearance_required": False})
         self.blacklist()
         self.assertTrue(self.facts()["blacklisted_company"])
         self.blacklist("NEUTRAL", stamp="2026-02-01T00:00:00Z", ident="a2")
@@ -81,7 +86,7 @@ class RuleGateTests(unittest.TestCase):
     def test_ambiguous_facts_are_unknown_not_inferred(self):
         job = {**JOB, "remote_type": "REMOTE_SPECIFIC_STATES", "attributes": {
             "salary_min": 50, "salary_period": "HOUR", "experience_level": "UNKNOWN",
-            "clearance": "TOP_SECRET"}}
+            "clearance": clr("TOP_SECRET")}}
         facts = self.facts(job, {"score": True})
         self.assertEqual((facts["remote"], facts["salary"], facts["experience_level"],
                           facts["match_score"]), (None, None, None, None))
@@ -99,7 +104,7 @@ class RuleGateTests(unittest.TestCase):
             "remote": ({"remote_type": "ONSITE"}, {}),
             "salary": ({"attributes": {**JOB["attributes"], "salary_min": 99999}}, {}),
             "level": ({"attributes": {**JOB["attributes"], "experience_level": "SENIOR"}}, {}),
-            "clearance": ({"attributes": {**JOB["attributes"], "clearance": "SECRET"}}, {}),
+            "clearance": ({"attributes": {**JOB["attributes"], "clearance": clr("SECRET")}}, {}),
         }
         for rid, (jp, mp) in cases.items():
             with self.subTest(rid):
@@ -116,8 +121,53 @@ class RuleGateTests(unittest.TestCase):
         strict = [{**RULES[0]}]
         d = self.run_gate(env(strict), match={})
         self.assertEqual(d.reasons, (rg.RULES_DENIED, "APPLICATION_RULE_score_RULE_FACT_UNKNOWN"))
-        strict_clearance = [{"id": "c", "field": "clearance_required", "op": "is_false"}]
-        self.assertFalse(self.run_gate(env(strict_clearance)).allowed)  # NONE_STATED unknown
+        strict = [{"id": "c", "field": "clearance_required", "op": "is_false"}]
+        self.assertTrue(self.run_gate(env(strict)).allowed)  # real NONE_STATED dict
+        for bad in (None, {}, {"level": None}, {"level": "BOGUS"}, {"raw": "x"}, "SECRET", 5):
+            job = {**JOB, "attributes": {**JOB["attributes"], "clearance": bad}}
+            d = self.run_gate(env(strict), job=job)
+            self.assertEqual(d.reasons[-1], "APPLICATION_RULE_c_RULE_FACT_UNKNOWN", bad)
+
+    def test_real_persisted_clearance_dicts(self):
+        strict = [{"id": "c", "field": "clearance_required", "op": "is_false"}]
+        lenient = [{**strict[0], "allow_unknown": True}]
+        expected = {"NONE_STATED": False, "SECRET": True, "TOP_SECRET": True,
+                    "TS_SCI": True, "PUBLIC_TRUST": True, "OTHER": True}
+        for level, required in expected.items():
+            job = {**JOB, "attributes": {**JOB["attributes"], "clearance": clr(level)}}
+            with self.subTest(level):
+                self.assertIs(self.facts(job)["clearance_required"], required)
+                self.assertEqual(self.run_gate(env(strict), job=job).allowed, not required)
+                self.assertEqual(self.run_gate(env(lenient), job=job).allowed, not required)
+        # Unknown stays unknown, so allow_unknown (operator choice) is the only way through.
+        job = {**JOB, "attributes": {**JOB["attributes"], "clearance": {"level": "BOGUS"}}}
+        self.assertIsNone(self.facts(job)["clearance_required"])
+        self.assertFalse(self.run_gate(env(strict), job=job).allowed)
+
+    def test_salary_requires_disclosed_usd_annual(self):
+        a = JOB["attributes"]
+        cases = [
+            ({}, 120000),
+            ({"salary_source": "SOURCE_PROVIDED"}, 120000),
+            ({"salary_source": "ESTIMATED"}, None),
+            ({"salary_source": "UNKNOWN"}, None),
+            ({"salary_source": None}, None),
+            ({"salary_currency": "EUR"}, None),
+            ({"salary_currency": None}, None),
+            ({"salary_period": "HOUR"}, None),
+            ({"salary_min": -1}, None),
+            ({"salary_min": True}, None),
+        ]
+        for patch, expected in cases:
+            job = {**JOB, "attributes": {**a, **patch}}
+            with self.subTest(patch):
+                self.assertEqual(self.facts(job)["salary"], expected)
+        missing = {k: v for k, v in a.items() if k != "salary_source"}
+        self.assertIsNone(self.facts({**JOB, "attributes": missing})["salary"])
+        strict = [{"id": "s", "field": "salary", "op": "salary_minimum", "value": 1}]
+        est = {**JOB, "attributes": {**a, "salary_source": "ESTIMATED"}}
+        self.assertEqual(self.run_gate(env(strict), job=est).reasons[-1],
+                         "APPLICATION_RULE_s_RULE_FACT_UNKNOWN")
 
     # --- configuration fail closed -------------------------------------------
     def test_bad_configuration_fails_closed(self):

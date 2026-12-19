@@ -31,6 +31,9 @@ MAX_RULES_JSON_BYTES = 16384
 RULES_DENIED = "APPLICATION_RULES_DENIED"
 RULES_UNAVAILABLE = "APPLICATION_RULES_UNAVAILABLE"
 
+_DISCLOSED_SALARY_SOURCES = frozenset({"EMPLOYER_PROVIDED", "SOURCE_PROVIDED"})
+_CLEARANCE_REQUIRED_LEVELS = frozenset({
+    "PUBLIC_TRUST", "SECRET", "TOP_SECRET", "TS_SCI", "OTHER"})
 _REMOTE_TYPES = {"REMOTE_WORLDWIDE": True, "REMOTE_US": True, "REMOTE_COUNTRY": True,
                  "ONSITE": False, "HYBRID": False}
 
@@ -53,6 +56,18 @@ def load_rules(environ=None):
     return validate_rules(parsed)
 
 
+def _clearance_required(value):
+    """Read the persisted ``{"level", "raw", "clause"}`` dict from discovery.
+
+    ``NONE_STATED`` is the parser's explicit "no clearance text found" result and
+    means not required. A missing, non-dict or unrecognised level is unknown.
+    """
+    level = value.get("level") if isinstance(value, dict) else None
+    if level == "NONE_STATED":
+        return False
+    return True if level in _CLEARANCE_REQUIRED_LEVELS else None
+
+
 def _number(value):
     return value if (isinstance(value, (int, float)) and not isinstance(value, bool)) else None
 
@@ -61,12 +76,16 @@ def build_rule_facts(connection, application: dict, job: dict, match: dict) -> d
     """Derive facts from persisted rows only; unknown/ambiguous values are ``None``."""
     attributes = job.get("attributes")
     attributes = attributes if isinstance(attributes, dict) else {}
-    # Only an annual, employer/source-stated minimum is comparable; a conservative
-    # lower bound is used. Hourly, estimated-only or unstated pay stays unknown.
+    # Only a disclosed annual USD minimum is comparable (same contract as the
+    # Jobs salary filter): estimated, unsourced, foreign-currency, hourly or
+    # malformed pay stays unknown.
     salary = (_number(attributes.get("salary_min"))
-              if attributes.get("salary_period") == "YEAR" else None)
+              if attributes.get("salary_period") == "YEAR"
+              and attributes.get("salary_source") in _DISCLOSED_SALARY_SOURCES
+              and attributes.get("salary_currency") == "USD" else None)
+    if salary is not None and salary < 0:
+        salary = None
     level = attributes.get("experience_level")
-    clearance = attributes.get("clearance")
     rows = connection.execute(select(
         m.audit.c.id, m.audit.c.entity_id, m.audit.c.payload, m.audit.c.timestamp,
     ).where(m.audit.c.entity_id == application["profile_id"],
@@ -77,10 +96,8 @@ def build_rule_facts(connection, application: dict, job: dict, match: dict) -> d
         "remote": _REMOTE_TYPES.get(job.get("remote_type")),
         "salary": salary,
         "experience_level": level if level in EXPERIENCE_LEVELS else None,
-        # NONE_STATED is "not stated", not "not required": it stays unknown.
         "blacklisted_company": (preference["status"] == "BLACKLISTED") if preference else False,
-        "clearance_required": (True if isinstance(clearance, str)
-                               and clearance not in ("NONE_STATED", "") else None),
+        "clearance_required": _clearance_required(attributes.get("clearance")),
     }
 
 
