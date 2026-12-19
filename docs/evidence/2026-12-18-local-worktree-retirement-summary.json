@@ -242,7 +242,7 @@
       "evidence_receipt_log_generated_or_private_path": 56,
       "generated_dependabot_tag_bump": 4
     },
-    "ledger_update": "23 rows (115 refs + 1 worktree for PR #1618; 1 ref + 1 worktree for PR #1706) reclassified OPEN_PR -> ON_MAIN after those PRs merged; totals unchanged at 1443/4221/234 and no OPEN_PR rows remain."
+    "ledger_update": "23 rows total moved OPEN_PR -> ON_MAIN after those PRs merged: PR #1618 moved 21 rows / 115 refs / 0 worktrees, and PR #1706 moved 2 rows / 1 ref / 1 worktree (totals: 23 rows / 116 refs / 1 worktree); totals unchanged at 1443/4221/234 and no OPEN_PR rows remain."
   },
   "recovery_procedure": {
     "documented_in": "docs/runbooks/LOCAL_DRIFT.md#recovery-and-restore-from-the-private-archive",
