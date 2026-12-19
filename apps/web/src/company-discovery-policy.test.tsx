@@ -109,4 +109,25 @@ describe('employer verification opt-in', () => {
     const html = renderToStaticMarkup(<CompanyDiscoveryPolicy value={{ employer_verification:active }} onValueChange={vi.fn()}/>);
     expect(html).not.toContain(active.activation_id);
   });
+
+  it('reports search as off by default and can withdraw a recorded approval without granting one', () => {
+    const none = renderToStaticMarkup(<CompanyDiscoveryPolicy value={{}} onValueChange={vi.fn()} />);
+    expect(none).toContain('not enabled');
+    expect(none).not.toContain('Withdraw web search approval');
+    const onValueChange = vi.fn();
+    const approved = { schema_version:1 as const, status:'APPROVED' as const, provider_id:'a'.repeat(32), config_revision:'b'.repeat(64) };
+    const html = renderToStaticMarkup(<CompanyDiscoveryPolicy value={{ company_search_approval:approved }} onValueChange={onValueChange} />);
+    expect(html).toContain('search stays off until the server has a matching provider');
+    expect(html).toContain('Withdraw web search approval');
+    const tree = CompanyDiscoveryPolicy({ value:{ company_search_approval:approved }, onValueChange });
+    const buttons: React.ReactElement[] = [];
+    const visit = (node: unknown) => {
+      if (!React.isValidElement(node)) return;
+      if (node.type === 'button') buttons.push(node);
+      React.Children.forEach((node.props as { children?: React.ReactNode }).children, visit);
+    };
+    visit(tree);
+    (buttons[0].props as React.ButtonHTMLAttributes<HTMLButtonElement>).onClick?.({} as React.MouseEvent<HTMLButtonElement>);
+    expect(onValueChange).toHaveBeenCalledWith({ company_search_approval:{ schema_version:1, status:'REVOKED', provider_id:null, config_revision:null } });
+  });
 });

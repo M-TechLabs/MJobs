@@ -6,8 +6,20 @@ caller; names and role excerpts are copied exactly as supplied.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+import json
 from urllib.parse import urlsplit
+
+from sqlalchemy import select
+
+from packages.persistence import models as m
+from packages.persistence.store import identity, now
+from services.tracking.professional_contacts import (
+    contact_identity_key,
+    contact_link_target_is_profile_associated,
+    validate_contact_draft,
+    validate_link_draft,
+)
 
 
 MAX_EVIDENCE_ITEMS = 20
@@ -56,9 +68,9 @@ def build_contact_proposals(*, profile_id, company_id, company_purpose, job_id, 
     scope = {
         "profile_id": _text(profile_id, "CONTACT_SCOPE_PROFILE_REQUIRED", maximum=128),
         "company_id": _text(company_id, "CONTACT_SCOPE_COMPANY_REQUIRED", maximum=128),
-        "company_purpose": _text(company_purpose, "CONTACT_SCOPE_PURPOSE_REQUIRED"),
+        "company_purpose": _text(company_purpose, "CONTACT_SCOPE_PURPOSE_REQUIRED", maximum=200),
         "job_id": _text(job_id, "CONTACT_SCOPE_JOB_REQUIRED", maximum=128),
-        "job_role": _text(job_role, "CONTACT_SCOPE_ROLE_REQUIRED"),
+        "job_role": _text(job_role, "CONTACT_SCOPE_ROLE_REQUIRED", maximum=200),
     }
     if not isinstance(evidence, (list, tuple)) or len(evidence) > MAX_EVIDENCE_ITEMS:
         raise ValueError("CONTACT_EVIDENCE_LIMIT")
@@ -180,3 +192,237 @@ def mark_contact_proposal_reviewed(proposal, *, user_reviewed, reviewed_at):
         "crm_write_performed": False,
         "outbound_action": "NONE",
     }
+
+
+class ContactProposalConflict(ValueError):
+    """A proposal replay conflicts with the original request."""
+
+
+def _request_id(value):
+    if (not isinstance(value, str) or not value or len(value) > 128
+            or value != value.strip()):
+        raise ValueError("CONTACT_REQUEST_ID_REQUIRED")
+    return value
+
+
+def _proposal_row(connection, profile_id, proposal_id):
+    return connection.execute(select(m.contact_proposals).where(
+        m.contact_proposals.c.profile_id == profile_id,
+        m.contact_proposals.c.id == proposal_id,
+    )).mappings().one_or_none()
+
+
+def _proposal_dict(row):
+    proposal = json.loads(row["proposal_json"])
+    proposal["id"] = row["id"]
+    proposal["profile_id"] = row["profile_id"]
+    proposal["request_id"] = row["request_id"]
+    proposal["expires_at"] = row["expires_at"]
+    proposal["reviewed_at"] = row["reviewed_at"]
+    proposal["crm_contact_id"] = row["crm_contact_id"]
+    return proposal
+
+
+def create_contact_proposals(store, profile_id, value):
+    """Persist evidence-bound proposals and return exact profile-scoped readback."""
+    if not isinstance(value, dict):
+        raise ValueError("CONTACT_PROPOSAL_REQUEST_INVALID")
+    allowed = {"company_id", "company_purpose", "job_id", "job_role", "evidence", "request_id"}
+    if set(value) - allowed:
+        raise ValueError("CONTACT_PROPOSAL_REQUEST_INVALID")
+    request_id = _request_id(value.get("request_id"))
+    store.profile(profile_id)
+    scope = {
+        "profile_id": profile_id,
+        "company_id": value.get("company_id"),
+        "company_purpose": value.get("company_purpose"),
+        "job_id": value.get("job_id"),
+        "job_role": value.get("job_role"),
+    }
+    evidence = value.get("evidence")
+    built = build_contact_proposals(**scope, evidence=evidence)
+    timestamp = now()
+    expires = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+    evidence_json = json.dumps(evidence, sort_keys=True, ensure_ascii=False,
+                               separators=(",", ":"))
+
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        existing = list(connection.execute(select(m.contact_proposals).where(
+            m.contact_proposals.c.profile_id == profile_id,
+            m.contact_proposals.c.request_id == request_id,
+        ).order_by(m.contact_proposals.c.created_at, m.contact_proposals.c.id)).mappings())
+        if existing:
+            if any(row["evidence_json"] != evidence_json
+                   or row["company_id"] != scope["company_id"]
+                   or row["company_purpose"] != scope["company_purpose"]
+                   or row["job_id"] != scope["job_id"]
+                   or row["job_role"] != scope["job_role"]
+                   for row in existing):
+                raise ContactProposalConflict(
+                    "Contact proposal request ID was reused for different evidence")
+        else:
+            for index, proposal in enumerate(built["proposals"]):
+                proposal_id = identity("contact-proposal", profile_id, request_id, index)
+                connection.execute(m.contact_proposals.insert().values(
+                    id=proposal_id,
+                    profile_id=profile_id,
+                    company_id=scope["company_id"],
+                    company_purpose=scope["company_purpose"],
+                    job_id=scope["job_id"],
+                    job_role=scope["job_role"],
+                    request_id=request_id,
+                    evidence_json=evidence_json,
+                    proposal_json=json.dumps(proposal, sort_keys=True, ensure_ascii=False,
+                                             separators=(",", ":")),
+                    disposition=proposal["disposition"],
+                    expires_at=expires,
+                    reviewed_at=None,
+                    crm_contact_id=None,
+                    created_at=timestamp,
+                    updated_at=timestamp,
+                ))
+    return list_contact_proposals(store, profile_id,
+                                  company_id=scope["company_id"],
+                                  job_id=scope["job_id"],
+                                  request_id=request_id)
+
+
+def list_contact_proposals(store, profile_id, *, company_id=None, job_id=None,
+                           request_id=None):
+    store.profile(profile_id)
+    with store.engine.connect() as connection:
+        statement = select(m.contact_proposals).where(
+            m.contact_proposals.c.profile_id == profile_id,
+        )
+        if company_id is not None:
+            statement = statement.where(m.contact_proposals.c.company_id == company_id)
+        if job_id is not None:
+            statement = statement.where(m.contact_proposals.c.job_id == job_id)
+        if request_id is not None:
+            statement = statement.where(m.contact_proposals.c.request_id == request_id)
+        rows = list(connection.execute(statement.order_by(
+            m.contact_proposals.c.created_at, m.contact_proposals.c.id)).mappings())
+    return {"profile_id": profile_id,
+            "proposals": [_proposal_dict(row) for row in rows]}
+
+
+def read_contact_proposal(store, profile_id, proposal_id):
+    store.profile(profile_id)
+    with store.engine.connect() as connection:
+        row = _proposal_row(connection, profile_id, proposal_id)
+    if row is None:
+        raise LookupError("Contact proposal is not available in this profile")
+    return _proposal_dict(row)
+
+
+def review_contact_proposal(store, profile_id, proposal_id, *, user_reviewed,
+                            reviewed_at, request_id):
+    request_id = _request_id(request_id)
+    if user_reviewed is not True:
+        raise ValueError("CONTACT_PROPOSAL_REVIEW_REQUIRED")
+    reviewed_at = _timestamp(reviewed_at)
+    store.profile(profile_id)
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        connection.execute(select(m.profiles.c.id).where(
+            m.profiles.c.id == profile_id).with_for_update()).one()
+        row = _proposal_row(connection, profile_id, proposal_id)
+        if row is None:
+            raise LookupError("Contact proposal is not available in this profile")
+        if row["disposition"] == "USER_REVIEWED":
+            result = _proposal_dict(row)
+            result["outbound_action"] = "NONE"
+            return result
+        if datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00")) <= datetime.now(timezone.utc):
+            raise ValueError("CONTACT_PROPOSAL_EXPIRED")
+        proposal = json.loads(row["proposal_json"])
+        handoff = mark_contact_proposal_reviewed(
+            proposal, user_reviewed=user_reviewed, reviewed_at=reviewed_at)
+        candidate = handoff["crm_contact_draft"]
+        contact_draft = validate_contact_draft(profile_id, candidate)
+        links = [validate_link_draft(link) for link in handoff["crm_links"]]
+        for link in links:
+            if not contact_link_target_is_profile_associated(
+                    connection, profile_id, link["entity_type"], link["entity_id"]):
+                raise LookupError(
+                    "Linked company, job, or application is not available in this profile")
+
+        key = contact_identity_key(
+            profile_id, contact_draft["name"], contact_draft["organization"],
+            contact_draft["email"])
+        existing_contact = connection.execute(select(m.professional_contacts).where(
+            m.professional_contacts.c.profile_id == profile_id,
+            m.professional_contacts.c.normalized_identity_key == key,
+        ).order_by(m.professional_contacts.c.created_at,
+                   m.professional_contacts.c.id).limit(1)).mappings().one_or_none()
+        timestamp = now()
+        contact_request_id = f"proposal-{proposal_id}-contact"
+        if existing_contact is None:
+            contact_id = identity(
+                "professional-contact", profile_id, contact_request_id)
+            connection.execute(m.professional_contacts.insert().values(
+                id=contact_id,
+                profile_id=profile_id,
+                **contact_draft,
+                revision=1,
+                last_write_request_id=contact_request_id,
+                created_at=timestamp,
+                updated_at=timestamp,
+            ))
+        else:
+            contact_id = existing_contact["id"]
+
+        for index, link in enumerate(links):
+            exists = connection.execute(select(m.professional_contact_links.c.id).where(
+                m.professional_contact_links.c.profile_id == profile_id,
+                m.professional_contact_links.c.contact_id == contact_id,
+                m.professional_contact_links.c.entity_type == link["entity_type"],
+                m.professional_contact_links.c.entity_id == link["entity_id"],
+            ).limit(1)).first()
+            if exists:
+                continue
+            link_request_id = f"proposal-{proposal_id}-link-{index}"
+            link_id = identity(
+                "professional-contact-link", profile_id, contact_id,
+                link["entity_type"], link["entity_id"])
+            connection.execute(m.professional_contact_links.insert().values(
+                id=link_id,
+                profile_id=profile_id,
+                contact_id=contact_id,
+                entity_type=link["entity_type"],
+                entity_id=link["entity_id"],
+                label=link["label"],
+                request_id=link_request_id,
+                created_at=timestamp,
+            ))
+
+        proposal["disposition"] = "USER_REVIEWED"
+        proposal["crm_handoff"]["status"] = handoff["status"]
+        proposal["crm_handoff"]["candidate"] = handoff["candidate"]
+        proposal["crm_handoff"]["crm_contact_id"] = contact_id
+        proposal["crm_handoff"]["crm_links"] = handoff["crm_links"]
+        proposal["crm_handoff"]["crm_write_performed"] = True
+        connection.execute(m.contact_proposals.update().where(
+            m.contact_proposals.c.profile_id == profile_id,
+            m.contact_proposals.c.id == proposal_id,
+        ).values(
+            disposition="USER_REVIEWED",
+            proposal_json=json.dumps(proposal, sort_keys=True, ensure_ascii=False,
+                                     separators=(",", ":")),
+            reviewed_at=handoff["candidate"]["reviewed_at"],
+            crm_contact_id=contact_id,
+            updated_at=timestamp,
+        ))
+        result = _proposal_dict({
+            **dict(row),
+            "disposition": "USER_REVIEWED",
+            "proposal_json": json.dumps(proposal, sort_keys=True, ensure_ascii=False,
+                                        separators=(",", ":")),
+            "reviewed_at": handoff["candidate"]["reviewed_at"],
+            "crm_contact_id": contact_id,
+        })
+        result["outbound_action"] = "NONE"
+        return result

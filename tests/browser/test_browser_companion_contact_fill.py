@@ -66,7 +66,7 @@ async def _exercise_contact_fill():
                 await route.fulfill(content_type="text/html", body=form)
             elif url.path.startswith("/companion/"):
                 name = url.path.removeprefix("/companion/")
-                assert name in {"sidepanel.html", "sidepanel.css", "sidepanel.js", "core.js"}
+                assert name in {"sidepanel.html", "sidepanel.css", "sidepanel.js", "core.js", "draft-review.js"}
                 content_type = {".html": "text/html", ".css": "text/css", ".js": "application/javascript"}[Path(name).suffix]
                 await route.fulfill(content_type=content_type, body=(EXTENSION / name).read_text(encoding="utf-8"))
             elif url.path.startswith("/profiles"):
