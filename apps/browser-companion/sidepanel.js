@@ -1051,21 +1051,8 @@ async function findExistingJob() {
 // Review contract (MJ-REF-057): the latest saved resume workspace revision N is the
 // reviewed text and revision N-1 (or N itself for a first revision) is the previously
 // saved baseline. Both come from the saved-revision preview route, never from page
-// content. Approved-fact authority is recomputed here from GET /profiles/{id} and the
-// same canonical-JSON SHA-256 the API uses, so the adapter checks facts independently.
-async function sha256Hex(text) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
-async function factFingerprint(row) {
-  // Keys in sorted order with compact separators match services.documents.tailor.source_fact_fingerprint.
-  return sha256Hex(JSON.stringify({
-    confidence: row.confidence, fact_id: row.fact_id, kind: row.kind, source: row.source,
-    text: row.text, user_approved: row.user_approved, verified: row.verified,
-  }));
-}
-
+// content. Approved-fact authority is recomputed here from GET /profiles/{id} with the
+// API's canonical-JSON SHA-256 (see draft-review.js), so the adapter checks facts independently.
 async function reviewSavedDraft() {
   const adapter = window.MJobsCompanionDraftReview;
   // Guard: an explicit click on an exact canonical MATCH only; nothing is requested otherwise.
@@ -1113,17 +1100,8 @@ async function reviewSavedDraft() {
     if (!captureScopeIsCurrent(scope)) return;
     const profile = await apiRequest(`/profiles/${encodeURIComponent(scope.profileId)}`);
     if (!captureScopeIsCurrent(scope)) return;
-    const approvedFacts = [];
-    for (const row of Array.isArray(profile.facts) ? profile.facts : []) {
-      // Same eligibility as the API: verified, user-approved, confidence >= 80, with a source.
-      if (!row || row.verified !== true || row.user_approved !== true
-          || !(row.confidence >= 80) || typeof row.source !== 'string' || !row.source.trim()) continue;
-      approvedFacts.push({
-        fact_id: row.fact_id || row.id, source: row.source, kind: row.kind,
-        profile_version: profile.version, fact_fingerprint: await factFingerprint({ ...row, fact_id: row.fact_id || row.id }),
-        verified: true, user_approved: true, confidence: row.confidence,
-      });
-    }
+    const approvedFacts = await adapter.buildApprovedFacts(
+      profile, adapter.issuedFingerprints(response, beforePreview));
     if (!captureScopeIsCurrent(scope)) return;
     const identity = {
       canonicalJobId: job.id, profileId: scope.profileId, workspaceVersion: current.version,

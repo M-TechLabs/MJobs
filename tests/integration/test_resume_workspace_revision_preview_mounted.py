@@ -1,4 +1,7 @@
 """The saved-revision preview is mounted on the real app at a non-colliding path (MJ-REF-057)."""
+import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -69,6 +72,64 @@ class MountedRevisionPreviewTests(ResumeWorkspacePreviewApiTests):
                   "expected_template_version": self.template["version"]})
         self.assertEqual(draft_ok.status_code, 200, draft_ok.text)
         self.assertNotIn("preview_text", draft_ok.json())
+
+    # --- Real API serialization into the companion adapter (JS) ---------------------
+    NODE_PROBE = '''
+const { adaptResumeDraftReview, buildApprovedFacts, issuedFingerprints } = require(process.argv[2]);
+const data = JSON.parse(require('node:fs').readFileSync(process.argv[3], 'utf8'));
+(async () => {
+  const { current, template, profile, before, after, tamper } = data;
+  if (tamper) profile.facts[0].text += ' tampered';
+  const approvedFacts = await buildApprovedFacts(profile, issuedFingerprints(after, before));
+  const identity = { canonicalJobId: after.job_id, profileId: after.profile_id,
+    workspaceVersion: current.version, profileVersion: profile.version,
+    jobFingerprint: current.job_fingerprint, templateVersion: template.version,
+    captureRequestId: 'capture-1', captureRevision: 1, connectionRevision: 1,
+    backendOrigin: 'http://127.0.0.1:8000' };
+  const result = adaptResumeDraftReview({ action: 'REVIEW_DRAFT', response: after,
+    context: { capture: { status: 'MATCH', canonicalJobId: identity.canonicalJobId,
+      requestId: 'capture-1', revision: 1 }, profileId: identity.profileId,
+      workspaceVersion: identity.workspaceVersion, profileVersion: identity.profileVersion,
+      jobFingerprint: identity.jobFingerprint, templateVersion: identity.templateVersion,
+      connectionRevision: 1, backendOrigin: identity.backendOrigin },
+    authority: { status: 'CHECKED_LOCAL_API', identity, beforePreview: before, approvedFacts } });
+  process.stdout.write(JSON.stringify({ status: result.status, confidence: profile.facts[0].confidence }));
+})();
+'''
+
+    def _review_in_node(self, tamper=False):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is not available")
+        job = self.job["id"]
+        base = f"/profiles/fixture/jobs/{job}/resume-workspace"
+        current = self.client.get(base).json()["current"]
+        template = next(row for row in self.client.get("/resume-workspace/templates").json()["templates"]
+                        if row["template_id"] == current["template_id"])
+        body = {**self.payload, "workspace_version": current["version"],
+                "expected_template_version": template["version"]}
+        preview = self.client.post(f"{base}/revision-preview", json=body)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        profile = self.client.get("/profiles/fixture").json()
+        payload = {"current": current, "template": template, "profile": profile,
+                   "before": preview.json(), "after": preview.json(), "tamper": tamper}
+        module = Path(__file__).resolve().parents[2] / "apps" / "browser-companion" / "draft-review.js"
+        with tempfile.TemporaryDirectory(prefix="mjobs-review-probe-") as directory:
+            data = Path(directory) / "api.json"
+            data.write_text(json.dumps(payload), encoding="utf-8")
+            done = subprocess.run([node, "-e", self.NODE_PROBE, "-", str(module), str(data)],
+                                  capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_sqlalchemy_float_confidence_survives_api_json_into_companion_adapter(self):
+        result = self._review_in_node()
+        # The persisted Float is serialized by the API as 100.0, which JSON.parse turns into 100.
+        self.assertEqual(result["confidence"], 100)
+        self.assertEqual(result["status"], "READY_FOR_USER_REVIEW")
+
+    def test_tampered_fact_text_still_fails_closed_in_companion_adapter(self):
+        self.assertEqual(self._review_in_node(tamper=True)["status"], "BLOCKED")
 
 
 if __name__ == "__main__":

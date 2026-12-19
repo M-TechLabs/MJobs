@@ -171,7 +171,64 @@
     };
   }
 
-  const api = { adaptResumeDraftReview };
+  // Fact fingerprints are SHA-256 over the compact, key-sorted JSON of seven fields
+  // (services.documents.tailor.source_fact_fingerprint). Persisted confidence is a SQL
+  // Float, so Python hashes 100.0 while JSON.parse yields 100. Changing the Python
+  // encoding would invalidate fingerprints already stored with documents, so the
+  // panel accepts exactly two encodings of an integer-valued confidence ("100" and
+  // "100.0"), and only when the API-issued fingerprint equals one of them. Any other
+  // difference in any field still produces a mismatch, which the adapter blocks.
+  async function sha256Hex(text) {
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function factFingerprints(row) {
+    const marker = '__CONFIDENCE__';
+    const body = JSON.stringify({
+      confidence: marker, fact_id: row.fact_id, kind: row.kind, source: row.source,
+      text: row.text, user_approved: row.user_approved, verified: row.verified,
+    });
+    const confidence = row.confidence;
+    const encodings = typeof confidence === 'number' && Number.isFinite(confidence)
+      ? (Number.isInteger(confidence) && Math.abs(confidence) < 1e15
+        ? [String(confidence), `${confidence}.0`] : [JSON.stringify(confidence)])
+      : [];
+    return Promise.all(encodings.map(value => sha256Hex(body.replace(`"${marker}"`, value))));
+  }
+
+  // Builds the trusted approvedFacts list from GET /profiles/{id}. `issued` maps
+  // fact_id -> fingerprints the API put in the previews; the matching encoding is kept.
+  async function buildApprovedFacts(profile, issued) {
+    const approved = [];
+    for (const row of Array.isArray(profile && profile.facts) ? profile.facts : []) {
+      if (!row || row.verified !== true || row.user_approved !== true
+          || !(row.confidence >= 80) || typeof row.source !== 'string' || !row.source.trim()) continue;
+      const fact = { ...row, fact_id: row.fact_id || row.id };
+      const candidates = await factFingerprints(fact);
+      const wanted = issued.get(fact.fact_id) || new Set();
+      approved.push({
+        fact_id: fact.fact_id, source: fact.source, kind: fact.kind, profile_version: profile.version,
+        fact_fingerprint: candidates.find(value => wanted.has(value)) || candidates[0] || '',
+        verified: true, user_approved: true, confidence: fact.confidence,
+      });
+    }
+    return approved;
+  }
+
+  function issuedFingerprints(...previews) {
+    const issued = new Map();
+    for (const preview of previews) {
+      for (const ref of (preview && preview.source_refs && preview.source_refs.facts) || []) {
+        if (!ref || typeof ref.fact_id !== 'string') continue;
+        if (!issued.has(ref.fact_id)) issued.set(ref.fact_id, new Set());
+        issued.get(ref.fact_id).add(ref.fact_fingerprint);
+      }
+    }
+    return issued;
+  }
+
+  const api = { adaptResumeDraftReview, buildApprovedFacts, issuedFingerprints, factFingerprints };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.MJobsCompanionDraftReview = api;
 })(globalThis);

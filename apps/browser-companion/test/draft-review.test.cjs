@@ -152,3 +152,23 @@ test('before preview must be the immediately preceding saved revision; first rev
   first.response.workspace_version = 1;
   assert.equal(adaptResumeDraftReview({ ...first, action: 'REVIEW_DRAFT' }).status, 'READY_FOR_USER_REVIEW');
 });
+
+test('integer-valued confidence is accepted in either Python encoding but tampering is not', async () => {
+  const { createHash } = require('node:crypto');
+  const { buildApprovedFacts, issuedFingerprints } = require('../draft-review.js');
+  const row = { fact_id: 'f1', kind: 'skill', source: 'upload', text: 'Python', confidence: 100, verified: true, user_approved: true };
+  const hash = confidence => createHash('sha256').update(
+    `{"confidence":${confidence},"fact_id":"f1","kind":"skill","source":"upload","text":"Python","user_approved":true,"verified":true}`).digest('hex');
+  const profile = { version: 'pv', facts: [row] };
+  const preview = fp => ({ source_refs: { facts: [{ fact_id: 'f1', fact_fingerprint: fp }] } });
+  for (const encoded of ['100', '100.0']) {
+    const [fact] = await buildApprovedFacts(profile, issuedFingerprints(preview(hash(encoded))));
+    assert.equal(fact.fact_fingerprint, hash(encoded));
+  }
+  const [tampered] = await buildApprovedFacts({ ...profile, facts: [{ ...row, text: 'Other' }] },
+    issuedFingerprints(preview(hash('100.0'))));
+  assert.notEqual(tampered.fact_fingerprint, hash('100.0'));
+  assert.notEqual(tampered.fact_fingerprint, hash('100'));
+  const [fractional] = await buildApprovedFacts({ ...profile, facts: [{ ...row, confidence: 90.5 }] }, new Map());
+  assert.equal(fractional.fact_fingerprint.length, 64);
+});
