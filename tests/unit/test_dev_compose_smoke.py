@@ -7,10 +7,13 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
+from tools import dev_fixture_guard as guard
 from tools.dev import compose_smoke as smoke
 
 
@@ -29,7 +32,8 @@ class FakeSubprocess:
     """Offline Docker Compose subprocess double keyed by command shape."""
 
     def __init__(self, *, docker_fail=False, existing=False, e2e_returncode=0,
-                 cleanup_token=None, up_returncode=0, inject_secret=False):
+                 cleanup_token=None, up_returncode=0, inject_secret=False,
+                 interrupt_on_e2e=False):
         self.calls = []
         self.docker_fail = docker_fail
         self.existing = existing
@@ -37,6 +41,7 @@ class FakeSubprocess:
         self.cleanup_token = cleanup_token
         self.up_returncode = up_returncode
         self.inject_secret = inject_secret
+        self.interrupt_on_e2e = interrupt_on_e2e
         self.up_done = False
         self.up_succeeded = False
         self.up_env = None
@@ -88,6 +93,8 @@ class FakeSubprocess:
             raise AssertionError(f"unexpected Docker command: {command}")
         stdout = "fictional mock evidence\n"
         stderr = ""
+        if self.interrupt_on_e2e:
+            raise KeyboardInterrupt
         if self.inject_secret:
             stdout += "leak? " + kwargs["env"]["POSTGRES_PASSWORD"] + "\n"
             stderr = "leak? " + kwargs["env"]["MJOBS_CREDENTIAL_ENCRYPTION_KEY"] + "\n"
@@ -335,6 +342,66 @@ class ComposeSmokeSafetyTests(unittest.TestCase):
         up = next(command for command, _ in fake.calls if "up" in command)
         self.assertIn("--no-build", up)
         self.assertNotIn("--build", up)
+
+    def test_keyboard_interrupt_returns_130_after_cleanup_attempt(self):
+        fake = FakeSubprocess(interrupt_on_e2e=True)
+        watchdog = FakeWatchdog()
+        argv = [
+            "--yes", "--project-name", self.PROJECT, "--port",
+            str(smoke.choose_free_port()),
+        ]
+        code, stdout, stderr, _spawn, _ = self.invoke(argv, fake, watchdog)
+        self.assertEqual(code, 130)
+        commands = [command for command, _ in fake.calls]
+        self.assertTrue(any(command[0] == "docker" and "down" in command for command in commands))
+        self.assertIn("Interrupted", stderr)
+        self.assertTrue(watchdog.terminated)
+
+    def test_watchdog_token_is_passed_only_in_argv_not_environment(self):
+        project = self.PROJECT
+        token = "0123456789abcdef0123456789abcdef"
+        expiry = 1234567890
+        seen = {}
+
+        class FakeProcess:
+            def poll(self):
+                return None
+
+        def fake_popen(command, **kwargs):
+            seen["command"] = list(command)
+            seen["kwargs"] = dict(kwargs)
+            return FakeProcess()
+
+        temp_root = smoke.ROOT / "outputs" / "test-tmp" / (
+            f"watchdog-{secrets.token_hex(4)}"
+        )
+        try:
+            with patch.object(guard, "ROOT", temp_root), \
+                    patch("subprocess.Popen", side_effect=fake_popen):
+                smoke._spawn_watchdog(project, token, expiry)
+        finally:
+            shutil.rmtree(temp_root, ignore_errors=True)
+        self.assertEqual(
+            seen["command"],
+            [
+                sys.executable,
+                "-m",
+                "tools.dev_fixture_guard",
+                "watchdog",
+                project,
+                token,
+                str(expiry),
+            ],
+        )
+        self.assertNotIn("env", seen["kwargs"])
+        self.assertNotIn(token, seen["kwargs"].get("env", {}).values())
+
+    def test_docs_match_exit_130_and_watchdog_token_argv_behavior(self):
+        doc = (smoke.ROOT / "docs" / "dev" / "COMPOSE_SMOKE.md").read_text("utf-8")
+        self.assertIn("`130` interrupted", doc)
+        self.assertIn("KeyboardInterrupt", doc)
+        self.assertIn("argv only, not in its environment", doc)
+        self.assertNotIn("as well as its", doc)
 
 
 if __name__ == "__main__":

@@ -81,18 +81,18 @@ def collect_changed_paths(root: Path, base: str = DEFAULT_BASE) -> list[str]:
     resolve_commit(root, base)
     paths: set[str] = set()
     commands = (
-        ("diff", "--name-only", f"{base}...HEAD"),
-        ("diff", "--name-only"),
-        ("diff", "--name-only", "--cached"),
-        ("ls-files", "--others", "--exclude-standard"),
+        ("diff", "--name-only", "-z", f"{base}...HEAD"),
+        ("diff", "--name-only", "-z"),
+        ("diff", "--name-only", "--cached", "-z"),
+        ("ls-files", "--others", "--exclude-standard", "-z"),
     )
     for args in commands:
         result = _run_git(root, *args)
         if result.returncode != 0:
             detail = result.stderr.strip()[:200] or "unknown git error"
             raise PrepushError(f"git {' '.join(args)} failed: {detail}")
-        for line in result.stdout.splitlines():
-            path = line.strip().replace("\\", "/")
+        for raw in result.stdout.split("\0"):
+            path = raw.replace("\\", "/")
             if path:
                 paths.add(path)
     return sorted(paths)
@@ -116,6 +116,135 @@ def _scan_text(
                     "source": source,
                 })
     return findings
+
+
+_GIT_ESCAPES = {
+    "a": b"\a",
+    "b": b"\b",
+    "f": b"\f",
+    "n": b"\n",
+    "r": b"\r",
+    "t": b"\t",
+    "v": b"\v",
+    "\\": b"\\",
+    '"': b'"',
+    "e": b"\x1b",
+}
+
+
+def _read_git_quoted(text: str) -> tuple[str | None, str]:
+    if not text.startswith('"'):
+        return None, text
+    index = 1
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == '"':
+            return text[: index + 1], text[index + 1 :]
+        index += 1
+    return None, text
+
+
+def _unquote_git_path(token: str) -> str:
+    """Decode git C-style quoted paths (octal escapes encode UTF-8 bytes)."""
+    if len(token) < 2 or not (token.startswith('"') and token.endswith('"')):
+        return token
+    inner = token[1:-1]
+    decoded = bytearray()
+    index = 0
+    while index < len(inner):
+        char = inner[index]
+        if char != "\\":
+            decoded.extend(char.encode("utf-8"))
+            index += 1
+            continue
+        index += 1
+        if index >= len(inner):
+            return token
+        escape = inner[index]
+        index += 1
+        if escape in "01234567":
+            digits = escape
+            while len(digits) < 3 and index < len(inner) and inner[index] in "01234567":
+                digits += inner[index]
+                index += 1
+            decoded.append(int(digits, 8) & 0xFF)
+            continue
+        replacement = _GIT_ESCAPES.get(escape)
+        if replacement is None:
+            return token
+        decoded.extend(replacement)
+    return decoded.decode("utf-8", errors="replace")
+
+
+def _strip_diff_prefix(path: str) -> str:
+    if path.startswith(("a/", "b/")):
+        return path[2:]
+    return path
+
+
+def _parse_diff_header_paths(rest: str) -> tuple[str | None, str | None]:
+    """Parse old/new paths after ``diff --git `` into unquoted repo-relative paths."""
+    rest = rest.rstrip("\r")
+    if not rest:
+        return None, None
+    old_token: str | None = None
+    new_token: str | None = None
+    if rest.startswith('"'):
+        old_token, remainder = _read_git_quoted(rest)
+        if old_token is None or not remainder.startswith(" "):
+            return None, None
+        remainder = remainder[1:]
+        if remainder.startswith('"'):
+            new_token, _tail = _read_git_quoted(remainder)
+            if new_token is None:
+                return None, None
+        else:
+            new_token = remainder
+    else:
+        candidates: list[int] = []
+        position = rest.find(" b/")
+        while position != -1:
+            candidates.append(position)
+            position = rest.find(" b/", position + 1)
+        if not candidates:
+            return None, None
+        chosen = candidates[0]
+        if rest.startswith("a/"):
+            for position in candidates:
+                if rest[2:position] == rest[position + 3 :]:
+                    chosen = position
+                    break
+        old_token = rest[:chosen]
+        new_token = rest[chosen + 1 :]
+    old_path = _strip_diff_prefix(_unquote_git_path(old_token)) if old_token else None
+    new_path = _strip_diff_prefix(_unquote_git_path(new_token)) if new_token else None
+    return (old_path or None, new_path or None)
+
+
+def _parse_diff_path(value: str) -> str | None:
+    value = value.rstrip("\r")
+    if value.startswith('"'):
+        token, _tail = _read_git_quoted(value)
+        value = _unquote_git_path(token if token is not None else value)
+    elif value.endswith("\t"):
+        value = value[:-1]
+    if not value or value == "/dev/null":
+        return None
+    return _strip_diff_prefix(value)
+
+
+def _parse_metadata_path(value: str) -> str:
+    value = value.rstrip("\r")
+    if value.startswith('"'):
+        token, _tail = _read_git_quoted(value)
+        if token is not None:
+            return _unquote_git_path(token)
+    elif value.endswith("\t"):
+        value = value[:-1]
+    return value
 
 
 def _scan_branch_diff(root: Path, base: str) -> tuple[list[dict[str, object]], int]:
@@ -142,21 +271,26 @@ def _scan_branch_diff(root: Path, base: str) -> tuple[list[dict[str, object]], i
     for raw in result.stdout.splitlines():
         if raw.startswith("diff --git "):
             in_hunk = False
-            header = raw[len("diff --git "):]
-            marker = " b/"
-            current_path = header.rsplit(marker, 1)[1].strip('"') if marker in header else None
+            header = raw[len("diff --git ") :]
+            old_path, new_path = _parse_diff_header_paths(header)
+            current_path = new_path or old_path
             continue
         if not in_hunk:
+            if raw.startswith("rename to ") or raw.startswith("copy to "):
+                current_path = _parse_metadata_path(raw.split(" ", 2)[2])
+                continue
+            if raw.startswith("rename from ") or raw.startswith("copy from "):
+                parsed = _parse_metadata_path(raw.split(" ", 2)[2])
+                if current_path is None:
+                    current_path = parsed
+                continue
             if raw.startswith("+++ "):
-                candidate = raw[4:].strip()
-                if candidate == "/dev/null":
-                    current_path = None
-                elif candidate.startswith("b/"):
-                    current_path = candidate[2:]
-                else:
-                    current_path = candidate
+                current_path = _parse_diff_path(raw[4:])
                 continue
             if raw.startswith("--- "):
+                parsed = _parse_diff_path(raw[4:])
+                if parsed is not None:
+                    current_path = parsed
                 continue
             match = hunk.match(raw)
             if match:
@@ -188,14 +322,16 @@ def _scan_branch_diff(root: Path, base: str) -> tuple[list[dict[str, object]], i
 
 def _scan_working_tree(root: Path) -> tuple[list[dict[str, object]], int]:
     """Scan tracked and untracked non-ignored working-tree files."""
-    listing = _run_git(root, "ls-files", "--cached", "--others", "--exclude-standard", timeout=60)
+    listing = _run_git(
+        root, "ls-files", "--cached", "--others", "--exclude-standard", "-z", timeout=60
+    )
     if listing.returncode != 0:
         raise PrepushError("git ls-files failed while collecting working-tree files")
     findings: list[dict[str, object]] = []
     scanned = 0
     seen: set[str] = set()
-    for raw in listing.stdout.splitlines():
-        relative = raw.strip()
+    for raw in listing.stdout.split("\0"):
+        relative = raw
         if not relative or relative in seen:
             continue
         seen.add(relative)

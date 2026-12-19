@@ -291,6 +291,64 @@ class PrepushTests(unittest.TestCase):
             findings,
         )
 
+    def test_secret_scan_unquotes_non_ascii_paths_in_branch_diff_and_working_tree(self):
+        git(self.root, "checkout", "-q", "-b", "feature")
+        branch_secret = "AKIA" + "QRSTUVWXYZ234567"
+        tree_secret = "ghp_" + "C" * 36
+        write(self.root, ".env-é", f"aws={branch_secret}\n")
+        git(self.root, "add", ".env-é")
+        git(self.root, "commit", "-q", "-m", "add quoted sensitive path leak")
+        findings, added_lines = prepush._scan_branch_diff(self.root, "origin/main")
+        self.assertEqual(added_lines, 1)
+        self.assertTrue(
+            any(
+                f["path"] == ".env-é"
+                and f["line"] == 1
+                and f["source"] == "branch-diff"
+                for f in findings
+            ),
+            findings,
+        )
+        write(self.root, "café-untracked.txt", f"github={tree_secret}\n")
+        collected = prepush.collect_changed_paths(self.root, "origin/main")
+        self.assertIn(".env-é", collected)
+        self.assertIn("café-untracked.txt", collected)
+        scan = prepush.scan_secrets(self.root, "origin/main")
+        self.assertTrue(
+            any(
+                f["path"] == "café-untracked.txt"
+                and f["line"] == 1
+                and f["source"] == "working-tree"
+                for f in scan["findings"]
+            ),
+            scan["findings"],
+        )
+
+    def test_secret_scan_branch_diff_unquotes_renamed_non_ascii_path(self):
+        git(self.root, "checkout", "-q", "-b", "feature")
+        write(self.root, "config.txt", "safe = 1\n")
+        git(self.root, "add", "config.txt")
+        git(self.root, "commit", "-q", "-m", "add safe config")
+        base = git(self.root, "rev-parse", "HEAD").strip()
+        git(self.root, "update-ref", "refs/remotes/origin/main", base)
+        git(self.root, "mv", "config.txt", "café-renamed.txt")
+        renamed_secret = "AKIA" + "MNOPQRSTUVWXYZ23"
+        write(self.root, "café-renamed.txt", f"aws={renamed_secret}\n")
+        git(self.root, "add", "café-renamed.txt")
+        git(self.root, "commit", "-q", "-m", "rename to quoted path and add leak")
+        findings, added_lines = prepush._scan_branch_diff(self.root, "origin/main")
+        self.assertGreaterEqual(added_lines, 1)
+        self.assertTrue(
+            any(
+                f["path"] == "café-renamed.txt"
+                and f["rule"] == "aws-access-key-id"
+                and f["source"] == "branch-diff"
+                for f in findings
+            ),
+            findings,
+        )
+        self.assertFalse(any("\\303" in str(f["path"]) for f in findings))
+
 
 if __name__ == "__main__":
     unittest.main()

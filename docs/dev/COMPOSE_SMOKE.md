@@ -61,17 +61,22 @@ Options:
    the live project.
 6. Starts the existing guard watchdog for the TTL so an abandoned or
    hard-killed shell can be reaped later. Per-run `POSTGRES_PASSWORD` and
-   `MJOBS_CREDENTIAL_ENCRYPTION_KEY` are generated in process environment only
-   and are never written to `.env`, passed in command arguments, or printed;
-   captured subprocess output is redacted. The per-run guard token is also
-   generated in process environment, but the existing
-   `tools.dev_fixture_guard watchdog` CLI requires it as a positional command
-   argument, so it is passed in the local watchdog's argv as well as its
-   environment (never written to `.env` or printed).
+   `MJOBS_CREDENTIAL_ENCRYPTION_KEY` are generated into the subprocess
+   environment only and are never written to `.env`, passed in command
+   arguments, or printed; captured subprocess output is redacted. The per-run
+   guard token is likewise generated for the disposable stack's environment,
+   but the existing `tools.dev_fixture_guard watchdog` CLI requires it as a
+   positional command argument
+   (`python -m tools.dev_fixture_guard watchdog <project> <token> <expiry>`),
+   so the local watchdog receives it in its argv only, not in its environment
+   (the non-recovery watchdog inherits the ambient environment); the token is
+   never written to `.env` or printed.
 
 Exit codes: `0` pass; `1` run failure or Docker unavailable; `2` refused/usage
 (including missing `--yes`, invalid project name, or reserved/invalid port);
-`3` cleanup could not be proven (`MANUAL_REVIEW_REQUIRED`).
+`3` cleanup could not be proven (`MANUAL_REVIEW_REQUIRED`); `130` interrupted
+(`KeyboardInterrupt` during the guarded run; cleanup is still attempted and a
+cleanup failure reports `3`).
 
 ## Limitations
 

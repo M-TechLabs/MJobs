@@ -134,6 +134,8 @@ class DiffFile:
 
     path: str
     text: str
+    old_path: str | None = None
+    new_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -351,43 +353,203 @@ def collect_branch_diff(
     )
 
 
-_DIFF_HEADER = re.compile(r"^diff --git a/(.+?) b/(.+)$", re.M)
+_DIFF_START = re.compile(r"^diff --git ", re.M)
 _DEV_NULL = "/dev/null"
+_GIT_ESCAPES = {
+    "a": b"\a",
+    "b": b"\b",
+    "f": b"\f",
+    "n": b"\n",
+    "r": b"\r",
+    "t": b"\t",
+    "v": b"\v",
+    "\\": b"\\",
+    '"': b'"',
+    "e": b"\x1b",
+}
+
+
+def _read_git_quoted(text: str) -> tuple[str | None, str]:
+    """Read one git C-quoted token (including quotes) and return (token, rest)."""
+    if not text.startswith('"'):
+        return None, text
+    index = 1
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == '"':
+            return text[: index + 1], text[index + 1 :]
+        index += 1
+    return None, text
+
+
+def _unquote_git_path(token: str) -> str:
+    """Decode a git C-style quoted path string; unquoted tokens pass through."""
+    if len(token) < 2 or not (token.startswith('"') and token.endswith('"')):
+        return token
+    inner = token[1:-1]
+    decoded = bytearray()
+    index = 0
+    while index < len(inner):
+        char = inner[index]
+        if char != "\\":
+            decoded.extend(char.encode("utf-8"))
+            index += 1
+            continue
+        index += 1
+        if index >= len(inner):
+            return token
+        escape = inner[index]
+        index += 1
+        if escape in "01234567":
+            digits = escape
+            while len(digits) < 3 and index < len(inner) and inner[index] in "01234567":
+                digits += inner[index]
+                index += 1
+            decoded.append(int(digits, 8) & 0xFF)
+            continue
+        replacement = _GIT_ESCAPES.get(escape)
+        if replacement is None:
+            return token
+        decoded.extend(replacement)
+    return decoded.decode("utf-8", errors="replace")
+
+
+def _strip_diff_prefix(path: str) -> str:
+    if path.startswith(("a/", "b/")):
+        return path[2:]
+    return path
+
+
+def _parse_diff_header_paths(rest: str) -> tuple[str | None, str | None]:
+    """Parse old/new paths from text after ``diff --git `` (unquoted, no prefix)."""
+    rest = rest.rstrip("\r")
+    if not rest:
+        return None, None
+    old_token: str | None = None
+    new_token: str | None = None
+    if rest.startswith('"'):
+        old_token, remainder = _read_git_quoted(rest)
+        if old_token is None or not remainder.startswith(" "):
+            return None, None
+        remainder = remainder[1:]
+        if remainder.startswith('"'):
+            new_token, _tail = _read_git_quoted(remainder)
+            if new_token is None:
+                return None, None
+        else:
+            new_token = remainder
+    else:
+        candidates: list[int] = []
+        position = rest.find(" b/")
+        while position != -1:
+            candidates.append(position)
+            position = rest.find(" b/", position + 1)
+        if not candidates:
+            return None, None
+        chosen = candidates[0]
+        if rest.startswith("a/"):
+            for position in candidates:
+                if rest[2:position] == rest[position + 3 :]:
+                    chosen = position
+                    break
+        old_token = rest[:chosen]
+        new_token = rest[chosen + 1 :]
+    old_path = _strip_diff_prefix(_unquote_git_path(old_token)) if old_token else None
+    new_path = _strip_diff_prefix(_unquote_git_path(new_token)) if new_token else None
+    return (old_path or None, new_path or None)
+
+
+def _parse_labeled_path(value: str) -> str | None:
+    """Parse a ``---``/``+++`` path value (quoted or unquoted, optional trailing tab)."""
+    value = value.rstrip("\r")
+    if value.startswith('"'):
+        token, _tail = _read_git_quoted(value)
+        value = _unquote_git_path(token if token is not None else value)
+    elif value.endswith("\t"):
+        # git appends a tab separator after unquoted paths containing whitespace.
+        value = value[:-1]
+    if not value or value == _DEV_NULL:
+        return None
+    return _strip_diff_prefix(value)
+
+
+def _parse_metadata_path(value: str) -> str:
+    value = value.rstrip("\r")
+    if value.startswith('"'):
+        token, _tail = _read_git_quoted(value)
+        if token is not None:
+            return _unquote_git_path(token)
+    elif value.endswith("\t"):
+        value = value[:-1]
+    return value
+
+
+def _section_paths(
+    section: str,
+    initial_old: str | None = None,
+    initial_new: str | None = None,
+) -> tuple[str | None, str | None]:
+    old_path = initial_old
+    new_path = initial_new
+    for line in section.splitlines():
+        if line.startswith("@@"):
+            break
+        if line.startswith("--- "):
+            old_path = _parse_labeled_path(line[4:])
+        elif line.startswith("+++ "):
+            new_path = _parse_labeled_path(line[4:])
+        elif line.startswith(("rename from ", "copy from ")):
+            old_path = _parse_metadata_path(line.split(" ", 2)[2])
+        elif line.startswith(("rename to ", "copy to ")):
+            new_path = _parse_metadata_path(line.split(" ", 2)[2])
+    return old_path, new_path
+
+
+def _diff_file_from_section(
+    section: str,
+    fallback: str,
+    header_rest: str | None = None,
+) -> DiffFile:
+    header_old = header_new = None
+    if header_rest is not None:
+        header_old, header_new = _parse_diff_header_paths(header_rest)
+    old_path, new_path = _section_paths(section, header_old, header_new)
+    path = new_path or old_path or fallback
+    return DiffFile(path=path, text=section, old_path=old_path, new_path=new_path)
 
 
 def split_diff_by_file(diff_text: str) -> list[DiffFile]:
     """Split unified git diff text into per-file sections."""
     if not diff_text.strip():
         return []
-    matches = list(_DIFF_HEADER.finditer(diff_text))
+    matches = list(_DIFF_START.finditer(diff_text))
     if not matches:
-        return [DiffFile(path="(diff)", text=diff_text)]
+        return [_diff_file_from_section(diff_text, "(diff)")]
     files: list[DiffFile] = []
     for index, match in enumerate(matches):
         start = match.start()
         end = matches[index + 1].start() if index + 1 < len(matches) else len(diff_text)
         section = diff_text[start:end]
-        path = _file_path_from_section(section, match.group(2))
-        files.append(DiffFile(path=path, text=section))
+        header_line = section.splitlines()[0]
+        header_rest = header_line[len("diff --git ") :]
+        files.append(_diff_file_from_section(section, "(unknown)", header_rest))
     return files
 
 
 def _file_path_from_section(section: str, fallback: str) -> str:
-    new_line = None
-    old_line = None
-    for line in section.splitlines():
-        if line.startswith("@@"):
-            break
-        if line.startswith("+++ "):
-            new_line = line[4:].strip()
-        elif line.startswith("--- "):
-            old_line = line[4:].strip()
-    candidate = new_line if new_line and new_line != _DEV_NULL else old_line
-    if candidate and candidate.startswith(("a/", "b/")):
-        candidate = candidate[2:]
-    if candidate and candidate != _DEV_NULL:
-        return candidate
-    return fallback
+    old_path, new_path = _section_paths(section)
+    return new_path or old_path or fallback
+
+
+def _diff_file_paths(diff_file: DiffFile) -> tuple[str, ...]:
+    paths: list[str] = []
+    for value in (diff_file.path, diff_file.old_path, diff_file.new_path):
+        if value and value not in paths:
+            paths.append(value)
+    return tuple(paths)
 
 
 def render_file_diff(
@@ -401,7 +563,7 @@ def render_file_diff(
     notes: list[str] = []
     name = _single_line(diff_file.path, 300, secrets) or "(unknown)"
     header = f"### {name}\n"
-    if SENSITIVE_PATH.search(diff_file.path):
+    if any(SENSITIVE_PATH.search(path) for path in _diff_file_paths(diff_file)):
         body = "[content withheld: sensitive file type]\n"
     else:
         text = scrub(diff_file.text, secrets)

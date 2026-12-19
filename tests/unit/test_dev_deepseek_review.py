@@ -359,6 +359,114 @@ def test_sensitive_path_parser_ignores_hunk_content_lines_that_look_like_headers
         assert "hidden-marker" not in combined
 
 
+def test_quoted_non_ascii_sensitive_and_unicode_paths_are_unquoted_and_withheld():
+    diff_text = (
+        'diff --git "a/.env-\\303\\251" "b/.env-\\303\\251"\n'
+        "new file mode 100644\n"
+        "index 0000000..1111111\n"
+        "--- /dev/null\n"
+        '+++ "b/.env-\\303\\251"\n'
+        "@@ -0,0 +1 @@\n"
+        "+PLAIN_ENV_SECRET=do-not-send-this-value\n"
+        'diff --git "a/caf\\303\\251.py" "b/caf\\303\\251.py"\n'
+        "new file mode 100644\n"
+        "index 0000000..2222222\n"
+        "--- /dev/null\n"
+        '+++ "b/caf\\303\\251.py"\n'
+        "@@ -0,0 +1 @@\n"
+        "+normal = 1\n"
+    )
+    files = rv.split_diff_by_file(diff_text)
+    assert [f.path for f in files] == [".env-é", "café.py"]
+    assert files[0].old_path is None and files[0].new_path == ".env-é"
+    assert files[1].old_path is None and files[1].new_path == "café.py"
+    chunks, _notes = rv.build_chunks(files, max_chunk_chars=10_000)
+    combined = "\n".join(chunk.text for chunk in chunks)
+    assert combined.count("### ") == 2
+    assert combined.index("### .env-é") < combined.index("### café.py")
+    assert "### .env-é" in combined
+    assert "[content withheld: sensitive file type]" in combined
+    assert "do-not-send-this-value" not in combined
+    assert "### café.py" in combined
+    assert "+normal = 1" in combined
+
+
+def test_renames_with_sensitive_old_or_new_path_are_withheld_and_not_merged():
+    sensitive_to_harmless = (
+        'diff --git "a/.env-\\303\\251" b/harmless.txt\n'
+        "similarity index 80%\n"
+        'rename from ".env-\\303\\251"\n'
+        "rename to harmless.txt\n"
+        "index 1111111..2222222 100644\n"
+        '--- "a/.env-\\303\\251"\n'
+        "+++ b/harmless.txt\n"
+        "@@ -1 +1 @@\n"
+        "-OLD_ENV_SECRET=leak-old-value\n"
+        "+harmless = 1\n"
+    )
+    harmless_to_sensitive = (
+        'diff --git a/config.txt "b/.env-\\303\\251"\n'
+        "similarity index 80%\n"
+        "rename from config.txt\n"
+        'rename to ".env-\\303\\251"\n'
+        "index 3333333..4444444 100644\n"
+        "--- a/config.txt\n"
+        '+++ "b/.env-\\303\\251"\n'
+        "@@ -1 +1 @@\n"
+        "-safe = 1\n"
+        "+NEW_ENV_SECRET=leak-new-value\n"
+    )
+    pure_rename_from_sensitive = (
+        'diff --git "a/.env-\\303\\251" b/harmless-only.txt\n'
+        "similarity index 100%\n"
+        'rename from ".env-\\303\\251"\n'
+        "rename to harmless-only.txt\n"
+    )
+    normal_section = (
+        "diff --git a/config.py b/config.py\n"
+        "--- a/config.py\n"
+        "+++ b/config.py\n"
+        "@@ -1 +1 @@\n"
+        "-old = 1\n"
+        "+new = 2\n"
+    )
+    diff_text = (
+        sensitive_to_harmless + harmless_to_sensitive + pure_rename_from_sensitive + normal_section
+    )
+    files = rv.split_diff_by_file(diff_text)
+    assert [f.path for f in files] == [
+        "harmless.txt",
+        ".env-é",
+        "harmless-only.txt",
+        "config.py",
+    ]
+    assert files[0].old_path == ".env-é" and files[0].new_path == "harmless.txt"
+    assert files[1].old_path == "config.txt" and files[1].new_path == ".env-é"
+    assert files[2].old_path == ".env-é" and files[2].new_path == "harmless-only.txt"
+    chunks, _notes = rv.build_chunks(files, max_chunk_chars=10_000)
+    combined = "\n".join(chunk.text for chunk in chunks)
+    assert combined.count("### ") == 4
+    assert combined.index("### harmless.txt") < combined.index("### .env-é")
+    assert combined.index("### .env-é") < combined.index("### harmless-only.txt")
+    assert combined.index("### harmless-only.txt") < combined.index("### config.py")
+    assert combined.count("[content withheld: sensitive file type]") == 3
+    assert "leak-old-value" not in combined
+    assert "leak-new-value" not in combined
+    assert "### config.py" in combined and "+new = 2" in combined
+
+
+def test_render_file_diff_checks_constructed_old_and_new_paths():
+    rename_file = rv.DiffFile(
+        path="harmless.txt",
+        text="diff --git a/.env b/harmless.txt\n--- a/.env\n+++ b/harmless.txt\n@@ -1 +1 @@\n+LEAK=1\n",
+        old_path=".env",
+        new_path="harmless.txt",
+    )
+    _name, rendered, _notes = rv.render_file_diff(rename_file)
+    assert "[content withheld: sensitive file type]" in rendered
+    assert "LEAK=1" not in rendered
+
+
 # ---- prompt safety -----------------------------------------------------------------------
 
 
