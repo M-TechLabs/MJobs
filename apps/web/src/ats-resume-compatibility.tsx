@@ -1,0 +1,380 @@
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {api} from './api';
+
+export type AtsCompatibilityEvidence = {
+  id: string;
+  source: string;
+  sha256: string;
+};
+
+export type AtsCompatibilityRule = {
+  id: string;
+  scope: 'GENERIC' | 'PROVIDER';
+  evaluator: string;
+  confidence: number;
+  explanation: string;
+  evidence_refs: string[];
+};
+
+export type AtsCompatibilityProfile = {
+  ats_profile_id: string;
+  provider: string | null;
+  applicability: string;
+  version: string;
+  effective_from: string;
+  expires_on: string;
+  validity: string;
+  rules: AtsCompatibilityRule[];
+  evidence: AtsCompatibilityEvidence[];
+  limitations: string[];
+};
+
+export type AtsCompatibilityProfilesResponse = {
+  owner_profile_id: string;
+  as_of: string | null;
+  profiles: AtsCompatibilityProfile[];
+};
+
+export type AtsCompatibilitySignal = {
+  id: string;
+  scope: string;
+  status: 'OBSERVED' | 'NOT_OBSERVED' | 'UNKNOWN';
+  reason: string;
+  applicability: string;
+  confidence: number;
+  explanation: string;
+  evidence_refs: string[];
+  applicability_evidence: unknown[];
+};
+
+export type AtsCompatibilityEvaluation = {
+  schema_version: number;
+  status: 'AVAILABLE' | 'UNKNOWN';
+  reason: string;
+  provider: string | null;
+  profile?: {version: string; effective_from: string; expires_on: string} | null;
+  owner_profile_id: string;
+  ats_profile_id: string | null;
+  requested_ats_provider: string | null;
+  profile_scope: string | null;
+  document_sha256: string;
+  input_sha256_after: string;
+  document_unchanged: boolean;
+  read_only: boolean;
+  signals: AtsCompatibilitySignal[];
+  score: null;
+  score_kind: null;
+  limitations: string[];
+};
+
+export type AtsCompatibilityDocument = {
+  id: string;
+  revision_id?: string;
+  label?: string;
+  filename?: string;
+  version?: number;
+  format?: string;
+  sha256: string;
+  document_kind?: string;
+};
+
+function documentKey(document: AtsCompatibilityDocument): string {
+  return document.revision_id || document.id;
+}
+
+function documentLabel(document: AtsCompatibilityDocument): string {
+  const name = document.label || document.filename || document.id;
+  const version = typeof document.version === 'number' ? ` v${document.version}` : '';
+  const format = document.format ? ` · ${document.format.toUpperCase()}` : '';
+  return `${name}${version}${format}`;
+}
+
+function profileLabel(profile: AtsCompatibilityProfile): string {
+  const provider = profile.provider || 'Generic local parser only';
+  return `${provider} · v${profile.version} (${profile.effective_from} to ${profile.expires_on})`;
+}
+
+function isValidProfile(value: unknown): value is AtsCompatibilityProfile {
+  if (!value || typeof value !== 'object') return false;
+  const profile = value as Partial<AtsCompatibilityProfile>;
+  return typeof profile.ats_profile_id === 'string'
+    && (profile.provider === null || typeof profile.provider === 'string')
+    && typeof profile.applicability === 'string'
+    && typeof profile.version === 'string'
+    && typeof profile.effective_from === 'string'
+    && typeof profile.expires_on === 'string'
+    && typeof profile.validity === 'string'
+    && Array.isArray(profile.rules)
+    && Array.isArray(profile.evidence)
+    && Array.isArray(profile.limitations);
+}
+
+function isValidEvaluation(value: unknown): value is AtsCompatibilityEvaluation {
+  if (!value || typeof value !== 'object') return false;
+  const result = value as Partial<AtsCompatibilityEvaluation>;
+  return (result.status === 'AVAILABLE' || result.status === 'UNKNOWN')
+    && typeof result.reason === 'string'
+    && (result.provider === null || typeof result.provider === 'string')
+    && typeof result.owner_profile_id === 'string'
+    && (result.ats_profile_id === null || typeof result.ats_profile_id === 'string')
+    && typeof result.document_sha256 === 'string'
+    && typeof result.input_sha256_after === 'string'
+    && typeof result.document_unchanged === 'boolean'
+    && result.read_only === true
+    && Array.isArray(result.signals)
+    && Array.isArray(result.limitations)
+    && result.score === null
+    && result.score_kind === null;
+}
+
+function profileListPath(profileId: string): string {
+  return `/profiles/${encodeURIComponent(profileId)}/ats-resume-compatibility/profiles`;
+}
+
+function evaluationPath(profileId: string, document: AtsCompatibilityDocument,
+                        atsProfileId: string): string {
+  const params = new URLSearchParams();
+  if (document.revision_id) params.set('revision_id', document.revision_id);
+  else params.set('resume_id', document.id);
+  params.set('ats_profile_id', atsProfileId);
+  return `/profiles/${encodeURIComponent(profileId)}/ats-resume-compatibility/evaluation?`
+    + params.toString();
+}
+
+export function AtsResumeCompatibility(props: {
+  profileId: string;
+  resumes: AtsCompatibilityDocument[];
+  disabled?: boolean;
+}) {
+  const [profiles, setProfiles] = useState<AtsCompatibilityProfile[]>([]);
+  const [profilesLoading, setProfilesLoading] = useState(false);
+  const [profilesError, setProfilesError] = useState<string | null>(null);
+  const [selectedDocumentId, setSelectedDocumentId] = useState('');
+  const [selectedProfileId, setSelectedProfileId] = useState('');
+  const [evaluating, setEvaluating] = useState(false);
+  const [evaluation, setEvaluation] = useState<AtsCompatibilityEvaluation | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(true);
+  const loadSequence = useRef(0);
+  const evaluationSequence = useRef(0);
+
+  const documents = useMemo(
+    () => (props.resumes || []).filter(document => document && typeof document.sha256 === 'string'),
+    [props.resumes],
+  );
+  const selectedDocument = documents.find(
+    document => documentKey(document) === selectedDocumentId,
+  ) || null;
+  const selectedProfile = profiles.find(
+    profile => profile.ats_profile_id === selectedProfileId,
+  ) || null;
+  const scopeKey = JSON.stringify([
+    props.profileId, selectedDocumentId, selectedProfileId,
+    selectedDocument?.sha256 || null,
+  ]);
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      loadSequence.current += 1;
+      evaluationSequence.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    const sequence = ++loadSequence.current;
+    evaluationSequence.current += 1;
+    setProfiles([]);
+    setSelectedProfileId('');
+    setSelectedDocumentId('');
+    setEvaluation(null);
+    setError(null);
+    setProfilesError(null);
+    setEvaluating(false);
+    if (!props.profileId) {
+      setProfilesLoading(false);
+      return;
+    }
+    setProfilesLoading(true);
+    void (async () => {
+      try {
+        const response = await api<AtsCompatibilityProfilesResponse>(
+          profileListPath(props.profileId),
+        );
+        if (!mounted.current || sequence !== loadSequence.current) return;
+        if (!response || response.owner_profile_id !== props.profileId
+            || !Array.isArray(response.profiles)
+            || !response.profiles.every(isValidProfile)) {
+          throw new Error('Compatibility profiles belong to another profile or are malformed.');
+        }
+        setProfiles(response.profiles);
+      } catch (failure) {
+        if (!mounted.current || sequence !== loadSequence.current) return;
+        setProfilesError(
+          failure instanceof Error
+            ? failure.message
+            : 'ATS compatibility profiles could not be loaded.',
+        );
+      } finally {
+        if (mounted.current && sequence === loadSequence.current) {
+          setProfilesLoading(false);
+        }
+      }
+    })();
+  }, [props.profileId]);
+
+  useEffect(() => {
+    evaluationSequence.current += 1;
+    setEvaluation(null);
+    setError(null);
+    setEvaluating(false);
+  }, [scopeKey]);
+
+  const canEvaluate = Boolean(
+    props.profileId && selectedDocument && selectedProfile
+    && !props.disabled && !evaluating && !profilesLoading,
+  );
+
+  async function evaluate() {
+    if (!canEvaluate || !selectedDocument || !selectedProfile) return;
+    const requestScope = scopeKey;
+    const sequence = ++evaluationSequence.current;
+    setEvaluating(true);
+    setError(null);
+    setEvaluation(null);
+    try {
+      const response = await api<AtsCompatibilityEvaluation>(
+        evaluationPath(props.profileId, selectedDocument, selectedProfile.ats_profile_id),
+      );
+      if (!mounted.current || sequence !== evaluationSequence.current
+          || scopeKeyRef.current !== requestScope) return;
+      if (!isValidEvaluation(response)
+          || response.owner_profile_id !== props.profileId
+          || response.ats_profile_id !== selectedProfile.ats_profile_id
+          || response.document_sha256 !== selectedDocument.sha256
+          || response.input_sha256_after !== selectedDocument.sha256
+          || response.document_unchanged !== true) {
+        throw new Error(
+          'ATS compatibility readback did not match the selected profile and unchanged document.',
+        );
+      }
+      setEvaluation(response);
+    } catch (failure) {
+      if (!mounted.current || sequence !== evaluationSequence.current
+          || scopeKeyRef.current !== requestScope) return;
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : 'ATS compatibility observations could not be loaded.',
+      );
+    } finally {
+      if (mounted.current && sequence === evaluationSequence.current
+          && scopeKeyRef.current === requestScope) {
+        setEvaluating(false);
+      }
+    }
+  }
+
+  return <section className="panel" aria-label="ATS resume compatibility"
+    data-profile-id={props.profileId}>
+    <h2>ATS resume compatibility</h2>
+    <p>Select a stored resume document and an ATS compatibility profile to review local
+      format and parse observations with their evidence and limitations. This is not an
+      employer hiring score and it does not edit your document or career facts.</p>
+    {!props.profileId && <p className="muted">Select a profile to check ATS resume compatibility.</p>}
+    {props.profileId && <>
+      {profilesLoading && <p role="status">Loading ATS compatibility profiles…</p>}
+      {profilesError && <p role="alert">{profilesError}</p>}
+      {!documents.length && <p className="muted">Upload a resume document before checking ATS compatibility.</p>}
+      {!profilesLoading && !profilesError && !profiles.length
+        && <p className="muted">No ATS compatibility profiles are registered in this workspace.</p>}
+      <div className="two-col">
+        <label>Resume document
+          <select aria-label="Resume document" value={selectedDocumentId}
+            disabled={!!props.disabled || evaluating}
+            onChange={event => setSelectedDocumentId(event.target.value)}>
+            <option value="">Select a stored resume</option>
+            {documents.map(document => {
+              const key = documentKey(document);
+              return <option key={key} value={key}>{documentLabel(document)}</option>;
+            })}
+          </select>
+        </label>
+        <label>ATS compatibility profile
+          <select aria-label="ATS compatibility profile" value={selectedProfileId}
+            disabled={!!props.disabled || evaluating}
+            onChange={event => setSelectedProfileId(event.target.value)}>
+            <option value="">Select an ATS profile</option>
+            {profiles.map(profile => <option key={profile.ats_profile_id}
+              value={profile.ats_profile_id}>{profileLabel(profile)}</option>)}
+          </select>
+        </label>
+      </div>
+      <button type="button" disabled={!canEvaluate} onClick={() => void evaluate()}>
+        {evaluating ? 'Checking ATS compatibility…' : 'Check ATS compatibility'}
+      </button>
+      {error && <p role="alert">{error}</p>}
+      {profiles.length > 0 && <details>
+        <summary>Registered compatibility profiles, rules and evidence references</summary>
+        <ul>
+          {profiles.map(profile => <li key={profile.ats_profile_id}>
+            <strong>{profileLabel(profile)}</strong>
+            {' · '}{profile.applicability.replaceAll('_', ' ').toLowerCase()}
+            {' · '}validity {profile.validity.replaceAll('_', ' ').toLowerCase()}
+            <ul aria-label={`Evidence for ${profile.ats_profile_id}`}>
+              {profile.evidence.map(evidence => <li key={evidence.id}>
+                <code>{evidence.id}</code> · {evidence.source} · SHA-256 {evidence.sha256}
+              </li>)}
+            </ul>
+            <ul aria-label={`Rules for ${profile.ats_profile_id}`}>
+              {profile.rules.map(rule => <li key={rule.id}>
+                <code>{rule.id}</code> · {rule.scope} · {rule.evaluator} ·
+                {' '}confidence {rule.confidence} · {rule.explanation} ·
+                {' '}evidence {rule.evidence_refs.join(', ')}
+              </li>)}
+            </ul>
+            {profile.limitations.length > 0 && <p className="muted">{profile.limitations.join(' ')}</p>}
+          </li>)}
+        </ul>
+      </details>}
+      {evaluation && selectedDocument && selectedProfile && <section aria-label="ATS compatibility result"
+        data-status={evaluation.status}>
+        <h3>Compatibility observations: {evaluation.status}</h3>
+        <p>Reason: <code>{evaluation.reason}</code></p>
+        <p>Selected ATS profile: <code>{evaluation.ats_profile_id || 'none'}</code>
+          {evaluation.profile && <> · version {evaluation.profile.version}
+            {' '}({evaluation.profile.effective_from} to {evaluation.profile.expires_on})</>}</p>
+        <p>Requested ATS provider: {evaluation.requested_ats_provider || 'not specified'}
+          {' '}· provider applicability: {evaluation.provider || 'UNKNOWN'}</p>
+        <p>Original document SHA-256: <code style={{overflowWrap: 'anywhere'}}>
+          {evaluation.document_sha256}</code></p>
+        <p>{evaluation.document_unchanged
+          && evaluation.input_sha256_after === evaluation.document_sha256
+          ? 'Original document hash unchanged after read-only evaluation.'
+          : 'Original document hash changed; do not trust this result.'}</p>
+        <p className="muted">No employer hiring score is produced. Compatibility is reported
+          only as local format and parse observations with evidence and limitations, and
+          evaluation does not modify your resume document.</p>
+        {evaluation.signals.length > 0 ? <ol aria-label="Compatibility signals">
+          {evaluation.signals.map(signal => <li key={signal.id} data-signal-id={signal.id}
+            data-status={signal.status}>
+            <strong>{signal.id}</strong> · {signal.status} · scope {signal.scope}
+            {' '}· applicability {signal.applicability} · confidence {signal.confidence}
+            <p>{signal.explanation}</p>
+            <p>Reason: <code>{signal.reason}</code></p>
+            <p>Evidence refs: <code>{signal.evidence_refs.join(', ') || 'none'}</code></p>
+          </li>)}
+        </ol> : <p>No evaluable compatibility signals are available; the result remains UNKNOWN.</p>}
+        <h4>Limitations</h4>
+        <ul aria-label="Compatibility limitations">
+          {evaluation.limitations.map((limitation, index) => <li key={`${index}-${limitation}`}>
+            {limitation}
+          </li>)}
+        </ul>
+      </section>}
+    </>}
+  </section>;
+}

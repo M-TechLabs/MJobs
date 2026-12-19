@@ -1098,6 +1098,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_resume_outcomes_router(store))
     from apps.api.resume_impact_analysis import create_resume_impact_analysis_router
     app.include_router(create_resume_impact_analysis_router(store))
+    from apps.api.ats_resume_compatibility import create_ats_resume_compatibility_router
+    app.include_router(create_ats_resume_compatibility_router(store, output_dir))
     from apps.api.company_context_refresh import create_company_context_refresh_router
     app.include_router(create_company_context_refresh_router(
         store,
