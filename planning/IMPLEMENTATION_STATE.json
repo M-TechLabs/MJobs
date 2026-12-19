@@ -6763,6 +6763,29 @@
     "evidence": "docs/evidence/2026-12-06-mj-req-199-automation-screen.json",
     "scope": "Read-only Automation Screen with exact profile-scoped queue and pending counts. Focused API/UI checks pass; full unit suite has Windows-specific failures and test_host_release_deploy.py is NOT_RUN (fcntl). Acceptance remains NOT_RUN pending independent review and protected delivery."
   },
+  "automation_global_switches_campaign": {
+    "issue": 153,
+    "requirement_id": "MJ-REQ-152",
+    "status": "IN_PROGRESS",
+    "branch": "copilot/mj-req-152-automation-global-switches",
+    "base_sha": "834cbd2c8ce506b1658ca2dc8af9c5a79d0e8898",
+    "started_at": "2026-12-19T00:44:11Z",
+    "scope": "Profile-scoped six-switch settings, prominent Automation screen, and fail-closed admission for discovery, company discovery (profile_id now required; unknown or missing profile rejected, OFF refused, cross-profile isolated), AI evaluation (AI Processing defaults OFF), document generation, and application preparation. External submission remains OFF; Auto Submit is subordinate to that gate.",
+    "validation": {
+      "focused_python_unit": "python -m pytest -q tests/unit/test_automation_global_switches_152.py: 3 passed",
+      "focused_python_integration": "tests/integration/test_automation_global_switches_152.py, test_discovery_request_api.py, test_company_discovery_idempotency.py, test_durable_ai_evaluation.py, test_selected_search_ai.py: PASS except 3 skipped (require disposable PostgreSQL URL)",
+      "affected_python_integration": "python -m pytest -q tests/unit/test_ai_failure_behavior.py tests/unit/test_automation_global_switches_152.py plus 23 company-discovery, discovery-request, AI, reprepare, ATS admission integration files: 321 passed, 6 skipped (disposable PostgreSQL/Redis or explicit live gates)",
+      "focused_browser": "NOT_RUN",
+      "focused_web": "npm --prefix apps/web run test -- --run src/company-discovery.test.tsx src/navigation.test.tsx src/automation-global-switches.test.tsx: 15 passed",
+      "web_lint": "npm --prefix apps/web run lint: PASS (426 files)",
+      "web_build": "npm --prefix apps/web run build: PASS (TypeScript check and production build; Vite chunk-size advisory)",
+      "repository_validation": "python -m tools.verification.catalogue: PASS; progress validate: PASS; progress_dashboard --check: CURRENT; git diff --check: clean",
+      "full_unit_suite": "python -m pytest -q tests/unit (before final AI-test fixes): 10651 passed, 67 skipped, 2 xfailed, 17 failed; failures in test_rq_target_trace.py (RQ version environment) and test_sqlite_shared_budget_admission.py (AI_SHARED_ADMISSION_UNAVAILABLE) are unrelated to the switch slice and NOT verified against main; test_ai_failure_behavior.py fixed afterwards and rerun green",
+      "hosted_ci": "PENDING",
+      "independent_review": "PENDING",
+      "external_submission": "OFF"
+    }
+  },
   "job_detail_campaign": {
     "requirement_id": "MJ-REQ-188",
     "issue_number": 189,

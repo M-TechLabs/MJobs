@@ -30,6 +30,10 @@ from packages.persistence import models as m
 from packages.persistence.store import ProfileVersionConflict, Store, identity, now
 from packages.domain.operation_mode import parse_operation_mode, operation_mode_from_env
 from packages.domain.profile import ContactDetails, JobPreferences
+from apps.api.automation_global_switches import (
+    create_automation_global_switches_router,
+    require_profile_automation_switch,
+)
 from services.career_profile.durable_extraction import (
     DurableExtractionError, OPERATION_KIND as DURABLE_RESUME_EXTRACT_KIND,
     read_extraction as read_durable_extraction, queue_extraction as queue_durable_extraction,
@@ -761,7 +765,7 @@ class CompanyDiscoveryInput(BaseModel):
     reason: Literal["PREVIOUSLY_UNSEEN_COMPANY", "HIGH_MATCH_JOB", "USER_SAVED_COMPANY",
                     "USER_PREFERRED_COMPANY", "USER_ADDED_COMPANY", "NEW_ATS_TENANT",
                     "REPEATED_AGGREGATOR_APPEARANCE", "KNOWN_SOURCE_BROKEN"]
-    profile_id: str | None = Field(default=None, max_length=128)
+    profile_id: str = Field(min_length=1, max_length=128)
 
     request_id: str | None = Field(default=None, min_length=1, max_length=128)
 
@@ -1092,6 +1096,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_application_attempt_history_router(store))
     from apps.api.application_automation_modes import create_application_automation_modes_router
     app.include_router(create_application_automation_modes_router(store))
+    app.include_router(create_automation_global_switches_router(store))
     from apps.api.daily_review_inbox_routes import create_daily_review_inbox_router
     app.include_router(create_daily_review_inbox_router(store))
     from apps.api.resume_outcomes import create_resume_outcomes_router
@@ -1543,6 +1548,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     @app.post('/profiles/{profile_id}/ai-cost-plan/evaluate/queued', status_code=202)
     def queue_ai_cost_evaluation(profile_id: str, value: AIEvaluationRequest):
         from services.ai.durable_evaluation import queue_evaluation, DurableEvaluationError
+        require_profile_automation_switch(
+            store.profile(profile_id), "ai_processing_enabled",
+        )
         try:
             return queue_evaluation(store, profile_id, value.request_id,
                                     value.search_profile_id, value.preview_fingerprint)
@@ -1613,6 +1621,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if ('preferences' in payload
                 and 'form_preparation_enabled' not in value.preferences.model_fields_set):
             payload['preferences'].pop('form_preparation_enabled')
+        if ('preferences' in payload
+                and 'automation_switches' not in value.preferences.model_fields_set):
+            payload['preferences'].pop('automation_switches')
         try:
             version = store.save_profile(payload, expected_version=value.expected_version,
                                          require_expected_version=True)
@@ -1749,6 +1760,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         if operation_mode != "FIXTURE":
             raise HTTPException(409, "Fictional discovery is available only in verification mode")
         profile = store.profile(value.profile_id)
+        require_profile_automation_switch(profile, "discovery_enabled")
         params = {"profile_version": profile["version"], "request_id": value.request_id}
         bounded_collection = value.max_pages is not None
         if bounded_collection != (value.source_id is not None):
@@ -1854,8 +1866,13 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
 
     @app.post("/companies/discovery", status_code=202)
     def company_discovery(value: CompanyDiscoveryInput):
-        if value.profile_id:
-            store.profile(value.profile_id)
+        try:
+            profile = store.profile(value.profile_id)
+        except NoResultFound:
+            raise HTTPException(404, {"code": "PROFILE_NOT_FOUND"}) from None
+        require_profile_automation_switch(
+            profile, "company_discovery_enabled",
+        )
         candidate = value.model_dump(exclude={"reason", "profile_id", "request_id"})
         try:
             return queue_company_discovery(store, candidate, value.reason, value.profile_id, public=operation_mode == "PERSONAL", request_id=value.request_id)
@@ -1984,6 +2001,26 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     @app.post('/company-discovery/requests/{request_id}/review', status_code=202)
     def review_discovery_request(request_id: str, value: DiscoveryRequestReviewInput):
         from services.company_discovery.requests import approve_discovery_request
+        if operation_mode != 'PERSONAL':
+            raise HTTPException(409, 'Company website review requires a personal workspace')
+        with store.engine.connect() as connection:
+            request_profile = connection.execute(select(
+                m.company_discovery_requests.c.profile_id,
+            ).where(
+                m.company_discovery_requests.c.id == request_id,
+            )).one_or_none()
+        if request_profile is None:
+            raise HTTPException(404, {"code": "DISCOVERY_REQUEST_NOT_FOUND"})
+        profile_id = request_profile[0]
+        if not profile_id:
+            raise HTTPException(409, {
+                "code": "AUTOMATION_COMPANY_DISCOVERY_PROFILE_REQUIRED",
+            })
+        try:
+            profile = store.profile(profile_id)
+        except NoResultFound:
+            raise HTTPException(404, {"code": "PROFILE_NOT_FOUND"}) from None
+        require_profile_automation_switch(profile, "company_discovery_enabled")
         return review_request_action(approve_discovery_request, request_id, **value.model_dump())
 
     @app.post('/company-discovery/requests/{request_id}/dismiss')
@@ -2202,6 +2239,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     @app.post("/sources/{source_id}/collect", status_code=202)
     def source_collect(source_id: str, value: DiscoveryBaseInput):
         profile = store.profile(value.profile_id)
+        require_profile_automation_switch(profile, "discovery_enabled")
         with store.engine.connect() as connection:
             connection.execute(select(m.job_sources.c.id).where(m.job_sources.c.id == source_id)).one()
             saved_search = None
@@ -2793,6 +2831,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.documents.tailor import eligible_rows, select_resume_rows, validate_user_rewrites
         from services.documents.errors import PreparationError
         profile = store.profile(value.profile_id)
+        require_profile_automation_switch(profile, "application_prep_enabled")
+        require_profile_automation_switch(profile, "document_generation_enabled")
         if value.ai_evaluation_run_id:
             try:
                 store.require_reviewed_ai_document_candidate(
@@ -2906,6 +2946,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 or application_row["state"] != value.expected_state):
             raise HTTPException(409, {"code": "APPLICATION_REPREPARE_STALE"})
         profile = store.profile(profile_id)
+        require_profile_automation_switch(profile, "application_prep_enabled")
+        require_profile_automation_switch(profile, "document_generation_enabled")
         if profile["version"] != value.expected_profile_version:
             raise HTTPException(409, {"code": "APPLICATION_REPREPARE_STALE"})
         try:

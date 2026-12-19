@@ -251,6 +251,38 @@ class DiscoveryRequestApiTests(unittest.TestCase):
         self.assertEqual(request["state"], "QUEUED")
         self.assertEqual(request["revision"], 2)
 
+    def test_company_discovery_off_blocks_review_before_queue_side_effects(self):
+        with self._client() as client:
+            current = client.get(
+                "/profiles/fixture/automation-switches",
+            ).json()
+            switches = {
+                **current["switches"], "company_discovery_enabled": False,
+            }
+            saved = client.put(
+                "/profiles/fixture/automation-switches",
+                json={
+                    "expected_version": current["version"],
+                    "switches": switches,
+                },
+            )
+            self.assertEqual(saved.status_code, 200, saved.text)
+            before = self.store.count("worker_operations")
+
+            response = client.post(
+                f"/company-discovery/requests/{self.request_id}/review",
+                json={"website": "https://employer.example", "revision": 1},
+            )
+
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("AUTOMATION_COMPANY_DISCOVERY_DISABLED", response.text)
+        self.assertEqual(self.store.count("worker_operations"), before)
+        with self.store.engine.connect() as connection:
+            request = connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == self.request_id)).mappings().one()
+        self.assertEqual(request["state"], "NEEDS_ORIGIN_REVIEW")
+        self.assertEqual(request["revision"], 1)
+
     def test_explicit_identity_confirmation_is_strict_and_queues_request_company(self):
         with self._client() as client:
             invalid = client.post(

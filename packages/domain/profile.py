@@ -70,6 +70,18 @@ class CompanyDiscoveryPreferences(BaseModel):
         return self
 
 
+class AutomationGlobalSwitches(BaseModel):
+    """Profile-scoped global admission controls for automation workflows."""
+
+    model_config = ConfigDict(strict=True, extra='forbid')
+    discovery_enabled: bool = True
+    company_discovery_enabled: bool = True
+    ai_processing_enabled: bool = False
+    document_generation_enabled: bool = True
+    application_prep_enabled: bool = True
+    auto_submit_enabled: bool = False
+
+
 class JobPreferences(BaseModel):
     model_config = ConfigDict(strict=True, extra='forbid', allow_inf_nan=False)
     desired_roles: list[ShortText] = Field(default_factory=list, max_length=30)
@@ -88,6 +100,7 @@ class JobPreferences(BaseModel):
         default_factory=dict, max_length=6,
     )
     company_discovery: CompanyDiscoveryPreferences = Field(default_factory=CompanyDiscoveryPreferences)
+    automation_switches: AutomationGlobalSwitches = Field(default_factory=AutomationGlobalSwitches)
     application_route_preference: Literal['PREFER_VERIFIED', 'USER_CHOICE'] = 'PREFER_VERIFIED'
     form_preparation_enabled: bool = True
 
