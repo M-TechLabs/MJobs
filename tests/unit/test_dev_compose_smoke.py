@@ -359,7 +359,7 @@ class ComposeSmokeSafetyTests(unittest.TestCase):
 
     def test_watchdog_token_is_passed_only_in_argv_not_environment(self):
         project = self.PROJECT
-        token = "0123456789abcdef0123456789abcdef"
+        token = "abc"
         expiry = 1234567890
         seen = {}
 
