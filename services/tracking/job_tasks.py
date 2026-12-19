@@ -146,7 +146,7 @@ def list_job_tasks(store, profile_id: str, job_id: str, *, connection=None,
 
 
 def _append(store, profile_id: str, job_id: str, task_id: str,
-            request_id: str, action: str, values: dict) -> None:
+            request_id: str, action: str, values: dict, authorize=None) -> None:
     if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 200:
         raise ValueError("Request identifier is required")
     store.profile(profile_id)
@@ -160,6 +160,7 @@ def _append(store, profile_id: str, job_id: str, task_id: str,
             connection.exec_driver_sql("BEGIN IMMEDIATE")
         connection.execute(select(m.profiles.c.id).where(
             m.profiles.c.id == profile_id).with_for_update()).one()
+        _authorize_job(connection, profile_id, job_id, authorize)
         existing = connection.execute(select(m.audit).where(
             m.audit.c.id == event_id)).mappings().one_or_none()
         if existing is not None:
@@ -182,11 +183,11 @@ def _append(store, profile_id: str, job_id: str, task_id: str,
 
 def create_job_task(store, profile_id: str, job_id: str, title: str,
                     due_local: str, timezone_name: str, request_id: str,
-                    fold: int | None = None) -> dict:
+                    fold: int | None = None, authorize=None) -> dict:
     task = _normalize_task(title, due_local, timezone_name, fold)
     task_id = identity("job-task", profile_id, job_id, request_id)
     _append(store, profile_id, job_id, task_id, request_id, "JOB_TASK_CREATED",
-            {"task": task})
+            {"task": task}, authorize)
     return next(item for item in list_job_tasks(store, profile_id, job_id)
                 if item["id"] == task_id)
 
@@ -204,7 +205,7 @@ def _require_open_task(store, profile_id: str, job_id: str, task_id: str) -> dic
 def edit_job_task(store, profile_id: str, job_id: str, task_id: str,
                   request_id: str, *, title: str | None = None,
                   due_local: str | None = None, timezone_name: str | None = None,
-                  fold: int | None = None) -> dict:
+                  fold: int | None = None, authorize=None) -> dict:
     current = _require_open_task(store, profile_id, job_id, task_id)
     next_due_local = current["due_local"] if due_local is None else due_local
     next_timezone = current["timezone"] if timezone_name is None else timezone_name
@@ -217,14 +218,14 @@ def edit_job_task(store, profile_id: str, job_id: str, task_id: str,
         fold if fold is not None else (None if schedule_changed else current["fold"]),
     )
     _append(store, profile_id, job_id, task_id, request_id, "JOB_TASK_EDITED",
-            {"task": updated})
+            {"task": updated}, authorize)
     return next(item for item in list_job_tasks(store, profile_id, job_id)
                 if item["id"] == task_id)
 
 
 def snooze_job_task(store, profile_id: str, job_id: str, task_id: str,
                     until_local: str, timezone_name: str, request_id: str,
-                    fold: int | None = None) -> dict:
+                    fold: int | None = None, authorize=None) -> dict:
     task = _require_open_task(store, profile_id, job_id, task_id)
     until, resolved_fold = _resolve_local(until_local, timezone_name, fold)
     if until <= datetime.now(timezone.utc).isoformat():
@@ -233,13 +234,13 @@ def snooze_job_task(store, profile_id: str, job_id: str, task_id: str,
         raise ValueError("Snooze time must be after the task due time")
     _append(store, profile_id, job_id, task_id, request_id, "JOB_TASK_SNOOZED",
             {"snoozed_until": until, "snoozed_local": until_local,
-             "snoozed_timezone": timezone_name, "snooze_fold": resolved_fold})
+             "snoozed_timezone": timezone_name, "snooze_fold": resolved_fold}, authorize)
     return next(item for item in list_job_tasks(store, profile_id, job_id)
                 if item["id"] == task_id)
 
 
 def complete_job_task(store, profile_id: str, job_id: str, task_id: str,
-                      request_id: str) -> dict:
+                      request_id: str, authorize=None) -> dict:
     entity = _task_entity(profile_id, job_id)
     event_id = identity("job-task-event", profile_id, job_id, request_id)
     with store.engine.connect() as connection:
@@ -253,7 +254,7 @@ def complete_job_task(store, profile_id: str, job_id: str, task_id: str,
                     if item["id"] == task_id)
     _require_open_task(store, profile_id, job_id, task_id)
     _append(store, profile_id, job_id, task_id, request_id,
-            "JOB_TASK_COMPLETED", {})
+            "JOB_TASK_COMPLETED", {}, authorize)
     return next(item for item in list_job_tasks(store, profile_id, job_id)
                 if item["id"] == task_id)
 

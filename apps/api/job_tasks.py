@@ -13,6 +13,10 @@ from packages.persistence import models as m
 from services.notifications.quiet_hours import QuietHoursPolicy
 from services.tracking.job_tasks import (
     acknowledge_job_task_reminder,
+    complete_job_task,
+    create_job_task,
+    edit_job_task,
+    snooze_job_task,
     list_job_tasks,
     pending_job_task_reminders,
     queue_due_job_task_reminders,
@@ -28,6 +32,28 @@ class ReminderAcknowledgeInput(BaseModel):
         if self.request_id != self.request_id.strip():
             raise ValueError("Reminder request identifier cannot have surrounding whitespace")
         return self
+
+
+class _TaskInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    request_id: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def bounded_request_id(self):
+        if self.request_id != self.request_id.strip():
+            raise ValueError("Task request identifier cannot have surrounding whitespace")
+        return self
+
+
+class TaskWriteInput(_TaskInput):
+    title: str = Field(min_length=1, max_length=200)
+    due_local: str = Field(min_length=1, max_length=32)
+    timezone: str = Field(min_length=1, max_length=128)
+
+
+class TaskSnoozeInput(_TaskInput):
+    until_local: str = Field(min_length=1, max_length=32)
+    timezone: str = Field(min_length=1, max_length=128)
 
 
 def _not_found():
@@ -163,5 +189,45 @@ def create_job_tasks_router(
             raise HTTPException(status_code=409,
                                 detail="Reminder could not be acknowledged") from None
         return {"acknowledged": True, "reminder_id": reminder_id}
+
+    def write(profile_id: str, job_id: str, operation):
+        """Authorize first (404 without side effects), then write under the same authority."""
+        try:
+            with store.engine.begin() as connection:
+                begin_immediate(connection)
+                authorize(connection, profile_id, job_id)
+            return operation()
+        except (NoResultFound, PermissionError, LookupError):
+            _not_found()
+        except ValueError:
+            raise HTTPException(status_code=422,
+                                detail="Task request is invalid") from None
+
+    base = "/profiles/{profile_id}/jobs/{job_id}/tasks"
+
+    @router.post(base)
+    def job_task_create(profile_id: str, job_id: str, value: TaskWriteInput):
+        return write(profile_id, job_id, lambda: create_job_task(
+            store, profile_id, job_id, value.title, value.due_local, value.timezone,
+            value.request_id, authorize=job_authority))
+
+    @router.post(base + "/{task_id}/edit")
+    def job_task_edit(profile_id: str, job_id: str, task_id: str, value: TaskWriteInput):
+        return write(profile_id, job_id, lambda: edit_job_task(
+            store, profile_id, job_id, task_id, value.request_id, title=value.title,
+            due_local=value.due_local, timezone_name=value.timezone,
+            authorize=job_authority))
+
+    @router.post(base + "/{task_id}/snooze")
+    def job_task_snooze(profile_id: str, job_id: str, task_id: str, value: TaskSnoozeInput):
+        return write(profile_id, job_id, lambda: snooze_job_task(
+            store, profile_id, job_id, task_id, value.until_local, value.timezone,
+            value.request_id, authorize=job_authority))
+
+    @router.post(base + "/{task_id}/complete")
+    def job_task_complete(profile_id: str, job_id: str, task_id: str, value: _TaskInput):
+        return write(profile_id, job_id, lambda: complete_job_task(
+            store, profile_id, job_id, task_id, value.request_id,
+            authorize=job_authority))
 
     return router

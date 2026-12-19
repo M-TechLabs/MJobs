@@ -246,6 +246,10 @@ class JobTasksRoutes458Tests(unittest.TestCase):
 
             allowed_paths = {
                 ("/profiles/{profile_id}/jobs/{job_id}/tasks", "GET"),
+                ("/profiles/{profile_id}/jobs/{job_id}/tasks", "POST"),
+                ("/profiles/{profile_id}/jobs/{job_id}/tasks/{task_id}/edit", "POST"),
+                ("/profiles/{profile_id}/jobs/{job_id}/tasks/{task_id}/snooze", "POST"),
+                ("/profiles/{profile_id}/jobs/{job_id}/tasks/{task_id}/complete", "POST"),
                 ("/profiles/{profile_id}/task-reminders", "GET"),
                 ("/profiles/{profile_id}/task-reminders/scan", "POST"),
                 ("/profiles/{profile_id}/task-reminders/{reminder_id}/ack", "POST"),
@@ -277,6 +281,55 @@ class JobTasksRoutes458Tests(unittest.TestCase):
                     "/profiles/other/task-reminders").json(), [other.json()[0]])
         finally:
             reopened.engine.dispose()
+
+    def test_write_routes_lifecycle_and_negative_controls(self):
+        body = {"title": "Prepare interview", "due_local": "2999-03-10T09:00",
+                "timezone": "America/New_York", "request_id": "w-create"}
+        with self.client(lambda _p: QuietHoursPolicy()) as client:
+            base = "/profiles/fixture/jobs/job-current/tasks"
+            created = client.post(base, json=body)
+            self.assertEqual(created.status_code, 200, created.text)
+            task_id = created.json()["id"]
+            # duplicate delivery of the same request is idempotent
+            again = client.post(base, json=body)
+            self.assertEqual(again.json()["id"], task_id)
+            self.assertEqual(len(client.get(base).json()), 1)
+            edited = client.post(f"{base}/{task_id}/edit", json={
+                **body, "title": "Prepare final interview", "request_id": "w-edit"})
+            self.assertEqual(edited.json()["title"], "Prepare final interview")
+            snoozed = client.post(f"{base}/{task_id}/snooze", json={
+                "until_local": "2999-03-11T09:00", "timezone": "America/New_York",
+                "request_id": "w-snooze"})
+            self.assertEqual(snoozed.status_code, 200, snoozed.text)
+            done = client.post(f"{base}/{task_id}/complete", json={"request_id": "w-done"})
+            self.assertEqual(done.json()["status"], "COMPLETED")
+            self.assertEqual(len(done.json()["completion_history"]), 1)
+            # completed tasks cannot be edited
+            self.assertEqual(client.post(f"{base}/{task_id}/edit", json={
+                **body, "request_id": "w-edit2"}).status_code, 422)
+            # foreign profile / unauthorized job / unknown task: 404, nothing written
+            before = self.row_count(m.audit)
+            for path in ("/profiles/other/jobs/job-current/tasks",
+                         "/profiles/fixture/jobs/job-other/tasks",
+                         "/profiles/fixture/jobs/job-stale-match/tasks"):
+                self.assertEqual(client.post(path, json={**body, "request_id": "x"}).status_code, 404, path)
+            self.assertEqual(client.post(f"{base}/missing/complete",
+                                         json={"request_id": "m"}).status_code, 404)
+            self.assertEqual(self.row_count(m.audit), before)
+            # malformed fields are rejected before any write
+            for bad in ({**body, "title": ""}, {**body, "due_local": "tomorrow"},
+                        {**body, "timezone": "Mars/Base"}, {**body, "request_id": " pad "},
+                        {**body, "extra": 1}, {**body, "title": 5}):
+                self.assertIn(client.post(base, json=bad).status_code, (422,), bad)
+            self.assertEqual(self.row_count(m.audit), before)
+            self.assertEqual(self.row_count(m.applications), 1)
+
+    def test_write_routes_fail_closed_without_authority(self):
+        with self.client(None, authority=None) as client:
+            response = client.post("/profiles/fixture/jobs/job-current/tasks", json={
+                "title": "t", "due_local": "2999-03-10T09:00", "timezone": "UTC",
+                "request_id": "r"})
+            self.assertEqual(response.status_code, 503)
 
 
 if __name__ == "__main__":
