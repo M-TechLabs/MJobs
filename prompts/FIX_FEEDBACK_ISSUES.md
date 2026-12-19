@@ -22,7 +22,7 @@ Do not blindly follow issue number order or choose cosmetic work because it is e
 
 ## Budget boundary
 
-GitHub Actions run as non-blocking PR checks; the required status is MJobs / local change validation. Cloud agents remain off. Independent AI review is DeepSeek Flash High, which may run in parallel with a Codex or Claude reviewer; no other AI reviewer sessions. Bot comments are never approval. Do not change required checks, workflows or settings from a task. Do not buy credits, raise spending limits, start Codespaces, or substitute paid provider/model calls.
+The required status is CI / required (MJobs / local change validation is retired; no merge queue). Cloud agents remain off. Independent AI review is DeepSeek Flash High, which may run in parallel with a Codex or Claude reviewer; no other AI reviewer sessions. Bot comments are never approval. Do not change required checks, workflows or settings from a task. Do not buy credits, raise spending limits, start Codespaces, or substitute paid provider/model calls.
 
 Use explicit deterministic local tests/builds and isolated synthetic browser/database acceptance. Missing hosted/independent checks remain NOT_RUN rather than being relabeled PASS.
 
