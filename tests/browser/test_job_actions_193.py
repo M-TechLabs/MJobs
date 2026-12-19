@@ -131,6 +131,7 @@ class JobActions193BrowserTests(unittest.TestCase):
                         context = browser.new_context()
                         context.add_init_script(
                             "localStorage.setItem('mjobs-profile', 'fixture')")
+                        negative_probe_request_ids = set()
 
                         def safe_local_requests(route):
                             request = route.request
@@ -194,7 +195,17 @@ class JobActions193BrowserTests(unittest.TestCase):
                                     not request_parts.fragment and
                                     not request.post_data
                                 )
-                                if not (allowed_preference_write or allowed_job_view):
+                                allowed_conflict_probe = (
+                                    request.method == "PUT" and
+                                    request_parts.path == expected_preference_path and
+                                    not request_parts.query and
+                                    not request_parts.fragment and
+                                    isinstance(payload, dict) and
+                                    set(payload) == {"status", "request_id"} and
+                                    payload.get("request_id") in negative_probe_request_ids
+                                )
+                                if not (allowed_preference_write or allowed_job_view or
+                                        allowed_conflict_probe):
                                     unexpected_mutations.append(
                                         (request.method, request.url))
                                     route.abort()
@@ -264,6 +275,19 @@ class JobActions193BrowserTests(unittest.TestCase):
                         self.assertEqual(payload["job_id"], job["id"])
                         self.assertTrue(payload["request_id"].strip())
                         expect(preference).to_contain_text("Preference saved and read back")
+
+                        negative_probe_request_ids.add(payload["request_id"])
+                        conflict = page.request.put(
+                            origin + expected_preference_path,
+                            data={"status": "PREFERRED",
+                                  "request_id": payload["request_id"]})
+                        self.assertEqual(conflict.status, 409, conflict.text())
+                        self.assertEqual(
+                            conflict.json()["detail"]["code"],
+                            "COMPANY_PREFERENCE_REQUEST_CONFLICT")
+                        replayed = page.request.get(origin + expected_preference_path)
+                        self.assertEqual(replayed.status, 200, replayed.text())
+                        self.assertEqual(replayed.json()["status"], "BLACKLISTED")
 
                         page.reload(wait_until="domcontentloaded")
                         expect(page.locator(".job-list .job-card").filter(

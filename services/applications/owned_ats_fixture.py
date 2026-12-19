@@ -134,6 +134,24 @@ def _template_digest(template):
     return hashlib.sha256(template).hexdigest()
 
 
+def _live_template_digest(page):
+    """Fingerprint form structure while excluding browser-edited control values."""
+    template = page.evaluate("""() => {
+      const root = document.documentElement.cloneNode(true);
+      for (const node of root.querySelectorAll('input')) {
+        const value = node.defaultValue;
+        if (value) node.setAttribute('value', value); else node.removeAttribute('value');
+        if (node.defaultChecked) node.setAttribute('checked', ''); else node.removeAttribute('checked');
+      }
+      for (const node of root.querySelectorAll('textarea')) node.textContent = node.defaultValue;
+      for (const node of root.querySelectorAll('option')) {
+        if (node.defaultSelected) node.setAttribute('selected', ''); else node.removeAttribute('selected');
+      }
+      return '<!DOCTYPE html>' + root.outerHTML;
+    }""")
+    return _template_digest(template)
+
+
 def _origin(origin, page_url):
     try:
         if (not isinstance(origin, str) or origin != origin.strip()
@@ -393,7 +411,7 @@ def _prepare_fixture(page, contract, *, current, check, reviewed):
         validate_fixture(contract, **current)
         if (page.url != contract.page_url or page.context.pages != [page]
                 or page.frames != [page.main_frame]
-                or _template_digest(page.content()) != contract.template_sha256):
+                or _live_template_digest(page) != contract.template_sha256):
             _fail("OWNED_ATS_REVIEW_STALE")
 
     remaining = getattr(check, "remaining_seconds", None)
