@@ -173,3 +173,19 @@ def test_cancel_sensitive_pr_workflows_do_not_rerun_when_draft_becomes_ready():
             Loader=yaml.BaseLoader,
         )["on"]["pull_request"]
         assert "ready_for_review" not in events.get("types", [])
+
+
+def test_startup_requires_win32_skips_are_registered_under_their_exact_marker_reason():
+    # Every @_REQUIRES_WIN32 startup test must be allowed with the marker's exact skip reason.
+    from xml.etree.ElementTree import Element, SubElement
+    import importlib
+    import tools.ci.junit_identity as ji
+    startup = importlib.import_module("tests.unit.test_mjobs_user_startup_397")
+    reason = startup._REQUIRES_WIN32.kwargs["reason"]
+    allowed = load_hosted_skips(ROOT, "unit")
+    watchdog = [n for n in allowed if "test_mjobs_user_startup_397" in n and "watchdog" in n]
+    assert len(watchdog) == 6
+    for nodeid in watchdog:
+        case = Element("testcase")
+        SubElement(case, "skipped", {"type": "pytest.skip", "message": reason})
+        ji.verify_hosted_skip(nodeid, case, allowed)  # raises on a reason mismatch

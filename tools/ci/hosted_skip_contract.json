@@ -41,7 +41,13 @@
           "tests/unit/test_mjobs_user_startup_397.py::test_second_owned_entry_under_another_name_is_refused",
           "tests/unit/test_mjobs_user_startup_397.py::test_status_reports_pending_state_without_mutating",
           "tests/unit/test_mjobs_user_startup_397.py::test_truncated_newer_generation_is_ignored_and_superseded_record_still_governs",
-          "tests/unit/test_mjobs_user_startup_397.py::test_unreferenced_stage_and_unverifiable_record_are_left_untouched_and_never_adopted"
+          "tests/unit/test_mjobs_user_startup_397.py::test_unreferenced_stage_and_unverifiable_record_are_left_untouched_and_never_adopted",
+          "tests/unit/test_mjobs_user_startup_397.py::test_default_opt_in_has_no_watchdog_line",
+          "tests/unit/test_mjobs_user_startup_397.py::test_include_watchdog_adds_user_session_line_and_opt_out_removes_it",
+          "tests/unit/test_mjobs_user_startup_397.py::test_include_watchdog_refuses_unsafe_or_missing_python_and_writes_nothing[relative-python.exe]",
+          "tests/unit/test_mjobs_user_startup_397.py::test_include_watchdog_refuses_unsafe_or_missing_python_and_writes_nothing[C:/nope/missing-python.exe]",
+          "tests/unit/test_mjobs_user_startup_397.py::test_include_watchdog_refuses_unsafe_or_missing_python_and_writes_nothing[C:/x&calc/python.exe]",
+          "tests/unit/test_mjobs_user_startup_397.py::test_include_watchdog_rejects_invalid_project_and_port"
         ]
       },
       {
@@ -285,13 +291,7 @@
           "tests/unit/test_mjobs_user_startup_397.py::test_redirected_startup_junction_is_used_and_contained",
           "tests/unit/test_mjobs_user_startup_397.py::test_redirected_state_junction_is_refused_before_any_write",
           "tests/unit/test_mjobs_user_startup_397.py::test_entry_directory_junction_is_foreign_and_target_untouched",
-          "tests/unit/test_mjobs_user_startup_397.py::test_fixed_stage_positively_owned_by_pending_identity_is_rolled_back_by_handle",
-          "tests/unit/test_mjobs_user_startup_397.py::test_default_opt_in_has_no_watchdog_line",
-          "tests/unit/test_mjobs_user_startup_397.py::test_include_watchdog_adds_user_session_line_and_opt_out_removes_it",
-          "tests/unit/test_mjobs_user_startup_397.py::test_include_watchdog_refuses_unsafe_or_missing_python_and_writes_nothing[relative-python.exe]",
-          "tests/unit/test_mjobs_user_startup_397.py::test_include_watchdog_refuses_unsafe_or_missing_python_and_writes_nothing[C:/nope/missing-python.exe]",
-          "tests/unit/test_mjobs_user_startup_397.py::test_include_watchdog_refuses_unsafe_or_missing_python_and_writes_nothing[C:/x&calc/python.exe]",
-          "tests/unit/test_mjobs_user_startup_397.py::test_include_watchdog_rejects_invalid_project_and_port"
+          "tests/unit/test_mjobs_user_startup_397.py::test_fixed_stage_positively_owned_by_pending_identity_is_rolled_back_by_handle"
         ]
       }
     ],
