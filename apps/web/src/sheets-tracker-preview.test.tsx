@@ -145,6 +145,7 @@ describe('SheetsTrackerPreview', () => {
     expect(client.readTarget).toHaveBeenCalledExactlyOnceWith('profile-A');
     expect(client.previewPlan).not.toHaveBeenCalled();
     expect(client.executeSync).not.toHaveBeenCalled();
+    expect(container!.querySelectorAll('fieldset.fact')).toHaveLength(0);
     expect(ui.getByRole('status').textContent).toContain('No tracker target configured');
 
     fireEvent.change(ui.getByLabelText('Spreadsheet ID'), {target: {value: 'sheet-1'}});

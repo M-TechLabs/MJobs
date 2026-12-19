@@ -306,8 +306,8 @@ export function SheetsTrackerPreview({
     {!profileId && <p role="status">Select a profile to configure an optional tracker target.</p>}
     {profileId && loading && <p role="status">Loading tracker target…</p>}
     {profileId && !loading && <>
-      <fieldset className="fact" disabled={isBusy}>
-        <legend>Optional connection</legend>
+      <section className="fact" aria-label="Optional connection">
+        <h3>Optional connection</h3>
         <p role="status">{target?.configured
           ? `Saved target: ${target.spreadsheet_id} · ${target.sheet_name} · ${target.enabled ? 'enabled' : 'disabled'}.`
           : 'No tracker target configured. Default: disabled, no network.'}</p>
@@ -315,18 +315,21 @@ export function SheetsTrackerPreview({
           type="checkbox"
           aria-label="Enable append-only tracker sync"
           checked={draft.enabled}
+          disabled={isBusy}
           onChange={event => setDraft(current => ({...current, enabled: event.target.checked}))}
         /> Enable append-only tracker sync</label>
         <label>Spreadsheet ID<input
           aria-label="Spreadsheet ID"
           maxLength={128}
           value={draft.spreadsheet_id}
+          disabled={isBusy}
           onChange={event => setDraft(current => ({...current, spreadsheet_id: event.target.value}))}
         /></label>
         <label>Sheet name<input
           aria-label="Sheet name"
           maxLength={128}
           value={draft.sheet_name}
+          disabled={isBusy}
           onChange={event => setDraft(current => ({...current, sheet_name: event.target.value}))}
         /></label>
         <button
@@ -335,7 +338,7 @@ export function SheetsTrackerPreview({
           onClick={() => void saveTarget()}
         >{working === 'saving' ? 'Saving target…' : 'Save tracker target'}</button>
         <p className="muted">Only the target spreadsheet ID and sheet name are stored. No credentials are accepted or stored here, and saving makes no network call.</p>
-      </fieldset>
+      </section>
       <section className="fact" aria-label="Compare sheet snapshot">
         <h3>Preview new rows</h3>
         <p className="muted">Provide the existing sheet headers and rows as local JSON. Preview performs no network call and no writes.</p>
