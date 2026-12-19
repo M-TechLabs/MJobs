@@ -143,3 +143,36 @@ class WorkdayApplicationAdapterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkdayAdapterGateWiringTests(unittest.TestCase):
+    """The adapter exposes the fail-closed gate classifier without new capability."""
+
+    def setUp(self):
+        self.adapter = WorkdayApplicationAdapter()
+
+    def test_default_state_is_unknown_answer_human_review(self):
+        self.assertEqual(self.adapter.classify_gate(), {
+            "status": "HUMAN_REVIEW_REQUIRED", "reason": "UNKNOWN_ANSWER"})
+
+    def test_authentication_gate_wins_and_does_not_authorize_actions(self):
+        self.assertEqual(
+            self.adapter.classify_gate(authentication_required=True, answer_known=True),
+            {"status": "AUTHENTICATION_REQUIRED", "reason": "USER_AUTHENTICATION_REQUIRED"})
+        caps = self.adapter.capabilities()
+        self.assertIs(caps["live_form_interaction"], False)
+        self.assertIs(caps["submission"], False)
+
+    def test_ready_for_review_never_enables_submission(self):
+        self.assertEqual(self.adapter.classify_gate(answer_known=True),
+                         {"status": "READY_FOR_REVIEW", "reason": "SUPPORTED_KNOWN_ANSWER"})
+        self.assertIs(self.adapter.capabilities()["submission"], False)
+
+    def test_malformed_and_unknown_inputs_fail_closed(self):
+        self.assertEqual(self.adapter.classify_gate(answer_known="yes"),
+                         {"status": "HUMAN_REVIEW_REQUIRED", "reason": "INVALID_GATE_STATE"})
+        with self.assertRaises(TypeError):
+            self.adapter.classify_gate(password="x")
+
+    def test_capabilities_unchanged_by_gate_wiring(self):
+        self.assertNotIn("classify_gate", self.adapter.capabilities())

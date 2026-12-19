@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 from services.applications.adapters.lever import LeverApplicationAdapter
+from services.applications.adapters.workday_gates import classify_workday_gate
 
 
 _HOST = re.compile(
@@ -69,6 +70,14 @@ class WorkdayApplicationAdapter(LeverApplicationAdapter):
         if check is not None:
             check()
         raise ValueError("WORKDAY_FIXTURE_UPLOAD_UNAVAILABLE")
+
+    def classify_gate(self, **gate_state) -> dict[str, str]:
+        """Classify authentication/answer gates; never logs in, fills or submits.
+
+        Delegates to the pure fail-closed classifier. Unknown keyword names
+        raise TypeError and malformed flag values hold for human review.
+        """
+        return classify_workday_gate(**gate_state)
 
     def normalize_route(self, route: Mapping) -> dict | None:
         """Accept only strict tenant.wdN.myworkdayjobs.com job routes."""
