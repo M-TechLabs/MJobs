@@ -30,11 +30,17 @@ def require_profile_automation_switch(profile: dict, switch_name: str) -> None:
 
 
 def require_company_discovery_profile(store, profile_id: str) -> dict:
-    """Load the named profile and refuse when its Company Discovery switch is OFF."""
+    """Load the named profile and refuse when its Company Discovery switch is OFF.
+
+    An unknown profile keeps the monitoring contract's existing 409
+    MONITOR_PROFILE_REQUIRED (verify tests and the service already return it), so
+    it is never confused with an existing profile that is unassociated (409
+    MONITOR_VERIFY_SOURCE_OUT_OF_SCOPE) or switched OFF (409 AUTOMATION_*_DISABLED).
+    """
     try:
         profile = store.profile(profile_id)
     except NoResultFound:
-        raise HTTPException(404, {"code": "PROFILE_NOT_FOUND"}) from None
+        raise HTTPException(409, {"code": "MONITOR_PROFILE_REQUIRED"}) from None
     require_profile_automation_switch(profile, "company_discovery_enabled")
     return profile
 

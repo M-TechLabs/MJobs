@@ -1,6 +1,7 @@
 """MJ-REQ-152: Company Discovery OFF fail-closed on monitoring admission and scheduling."""
 import os
 import unittest
+from copy import deepcopy
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -11,6 +12,7 @@ from packages.persistence import models as m
 from services.company_discovery.monitoring import schedule_company_sources, source_version
 from services.company_discovery.public_client import PublicCompanyClient
 from tests.integration.test_company_monitoring_recovery import MonitoringFixture
+from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
 
@@ -84,12 +86,38 @@ class AutomationCompanySwitchMonitoringTests(unittest.TestCase):
                 self.assertIn("AUTOMATION_COMPANY_DISCOVERY_DISABLED", response.text)
         self.assertEqual(self.operation_count(), before)
 
-    def test_monitoring_admission_refuses_unknown_profile(self):
+    def test_monitoring_admission_refuses_unknown_profile_with_existing_contract(self):
         self.configure_monitoring()
         before = self.operation_count()
-        response = self.client.post(f"/company-sources/{self.source_id}/refresh",
-                                    json={"profile_id": "missing-profile"})
-        self.assertEqual(response.status_code, 404, response.text)
+        body = {
+            "profile_id": "missing-profile",
+            "source_version": source_version(self.fixture.source),
+            "monitoring_revision": 1,
+            "request_id": "automation-switch-unknown-0001",
+        }
+        for path, request in (("refresh", {"profile_id": "missing-profile"}),
+                              ("rediscover", body), ("verify", body)):
+            with self.subTest(path=path):
+                response = self.client.post(f"/company-sources/{self.source_id}/{path}", json=request)
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertIn("MONITOR_PROFILE_REQUIRED", response.text)
+        self.assertEqual(self.operation_count(), before)
+
+    def test_verify_distinguishes_unassociated_existing_profile_from_switch_off(self):
+        self.configure_monitoring()
+        stranger = deepcopy(PROFILE) | {"id": "stranger-profile"}
+        self.store.save_profile(stranger)
+        before = self.operation_count()
+        body = {
+            "profile_id": "stranger-profile",
+            "source_version": source_version(self.fixture.source),
+            "monitoring_revision": 1,
+            "request_id": "automation-switch-stranger-0001",
+        }
+        response = self.client.post(f"/company-sources/{self.source_id}/verify", json=body)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("MONITOR_VERIFY_SOURCE_OUT_OF_SCOPE", response.text)
+        self.assertNotIn("AUTOMATION_COMPANY_DISCOVERY_DISABLED", response.text)
         self.assertEqual(self.operation_count(), before)
 
     def test_refresh_is_admitted_when_company_discovery_is_on(self):
