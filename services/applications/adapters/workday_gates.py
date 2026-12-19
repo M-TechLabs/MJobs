@@ -53,3 +53,38 @@ def classify_workday_gate(
             return {"status": "HUMAN_REVIEW_REQUIRED", "reason": "USER_RESUME_UNCONFIRMED"}
         return {"status": "SESSION_RESUMED", "reason": "USER_AUTHENTICATION_COMPLETED"}
     return {"status": "READY_FOR_REVIEW", "reason": "SUPPORTED_KNOWN_ANSWER"}
+
+
+_CLEARED_STATUSES = frozenset({"READY_FOR_REVIEW", "SESSION_RESUMED"})
+
+
+def evaluate_workday_gate(observation, signals=None) -> dict:
+    """Map existing Workday signals to gate flags, failing closed on anything unclear.
+
+    ``observation`` is a navigation observation as accepted by
+    ``workday_navigation.classify_step``. A page that is not a single KNOWN
+    step maps to an unsupported question and a stale page to a changed
+    question. ``signals`` is an optional mapping of explicit caller
+    attestations: ``authentication_required``, ``authentication_was_required``,
+    ``user_completed_authentication``, ``answer_known`` and ``sensitive``.
+    Missing, non-bool or non-mapping signals are never assumed safe: absent
+    authentication state means authentication is required, an answer is
+    unknown unless ``answer_known is True``, and it is sensitive unless
+    ``sensitive is False``. ``cleared`` only means no gate blocks further
+    analysis; it never enables live interaction or submission.
+    """
+    from services.applications.adapters.workday_navigation import classify_step
+
+    signals = signals if isinstance(signals, dict) else {}
+    classified = classify_step(observation)
+    flags = {
+        "authentication_required": signals.get("authentication_required") is not False,
+        "authentication_was_required": signals.get("authentication_was_required") is True,
+        "user_completed_authentication": signals.get("user_completed_authentication") is True,
+        "answer_known": signals.get("answer_known") is True,
+        "sensitive": signals.get("sensitive") is not False,
+        "question_changed": classified["stale"] is True,
+        "question_supported": classified["status"] == "KNOWN",
+    }
+    result = classify_workday_gate(**flags)
+    return {**result, "cleared": result["status"] in _CLEARED_STATUSES}
