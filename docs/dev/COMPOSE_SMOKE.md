@@ -1,0 +1,106 @@
+# Local disposable Compose mock end-to-end smoke
+
+`python -m tools.dev.compose_smoke --yes` runs the repository's hosted-CI
+disposable Compose mock end-to-end check on local Docker. It reuses the same
+`python -m cli.mock_e2e` entrypoint that
+[`connected-acceptance.yml`](../../.github/workflows/connected-acceptance.yml)
+runs in its **Disposable Compose / mock end-to-end** job, plus the existing
+disposable fixture overlay and lifecycle guard in
+[`tools/dev_fixture_guard.py`](../../tools/dev_fixture_guard.py).
+
+## Usage
+
+Run from the repository root with Python 3.12, project dependencies (the host
+`cli.mock_e2e` imports `httpx`), and a reachable local Docker daemon with
+Compose v2:
+
+```powershell
+python -m tools.dev.compose_smoke --yes
+```
+
+The runner prints the Compose project name, the loopback API port, the evidence
+path, and the wall-clock runtime. On success it exits `0` and writes fictional
+evidence JSON under `outputs/dev-compose-smoke/<project>.json` (ignored by
+Git); override with `--evidence <path>`.
+
+Options:
+
+| Option | Meaning |
+| --- | --- |
+| `--yes` | **Required.** Confirms starting a disposable local Docker fixture; without it the command refuses before any subprocess. |
+| `--project-name NAME` | Use an explicit project name. It must match `mjobs-fixture-<12 lowercase hex>`; otherwise refused. Default: freshly generated name. Inherited `COMPOSE_PROJECT_NAME` is ignored. |
+| `--port PORT` | Use an explicit loopback API port (`1024-65535`). Reserved MJobs default/live ports `18700`, `18701`, and `18801` are refused. Default: a free ephemeral loopback port outside the reserved list. |
+| `--evidence PATH` | Evidence JSON destination (default `outputs/dev-compose-smoke/<project>.json`; relative paths resolve from the repository root). |
+| `--ttl-minutes N` | Disposable guard lease and watchdog TTL, `1-240` minutes (default `60`). |
+| `--no-build` | Reuse the existing disposable image instead of building. Hosted CI builds, so the default builds. |
+
+## What it runs
+
+1. Validates the project allowlist and port, and requires `--yes`. It refuses
+   `mjobs-micro`, `mjobs`, `mjobs-personal`, and every non-allowlisted project
+   name before touching Docker. It never adopts an inherited
+   `COMPOSE_PROJECT_NAME`.
+2. Preflights `docker info` and `docker compose version`. If Docker is
+   unavailable or the current user lacks permission, it refuses before
+   starting any container.
+3. Refuses to reuse an existing project with containers, volumes, or networks.
+4. Builds/starts the same fixture profile as hosted CI using
+   [`compose.yml`](../../compose.yml) and
+   [`compose.dev-fixture.yml`](../../compose.dev-fixture.yml) with
+   `MJOBS_OPERATION_MODE=FIXTURE`, `MJOBS_COMPOSE_MOCK=1`,
+   `COMPOSE_PROFILES=fixture`, and `MJOBS_PORT=<free port>` on loopback. The
+   disposable overlay supplies guard ownership labels, `restart: "no"`, and
+   per-service CPU caps. The runner uses the dedicated local image tag
+   `mjobs-local:dev-compose-smoke` rather than any live `mjobs-micro` image tag.
+5. Runs `python -m cli.mock_e2e --api http://127.0.0.1:<port> --evidence
+   <path>` against the stack, then verifies ownership labels and runs
+   `docker compose ... --project-name <project> ... down --remove-orphans
+   --volumes` for that one project in a `finally` block. Cleanup is skipped if
+   ownership is ambiguous and reports `MANUAL_REVIEW_REQUIRED`; it never runs
+   global `docker prune`, never removes unrelated volumes, and never targets
+   the live project.
+6. Starts the existing guard watchdog for the TTL so an abandoned or
+   hard-killed shell can be reaped later. Per-run `POSTGRES_PASSWORD`,
+   `MJOBS_CREDENTIAL_ENCRYPTION_KEY`, and guard token are generated in process
+   environment only; they are never written to `.env`, passed in command
+   arguments, or printed, and captured subprocess output is redacted.
+
+Exit codes: `0` pass; `1` run failure or Docker unavailable; `2` refused/usage
+(including missing `--yes`, invalid project name, or reserved/invalid port);
+`3` cleanup could not be proven (`MANUAL_REVIEW_REQUIRED`).
+
+## Limitations
+
+- This covers the hosted job's **mock end-to-end** step only. It does not run
+  the hosted browser/UI suites, restart recovery (`cli.compose_recovery`), or
+  fresh-project backup/restore (`cli.backup_acceptance`). Use the full hosted
+  workflow or the existing guarded runbook for those checks.
+- Docker Desktop/Linux engine and local build capacity are required. Building
+  the image can take several minutes; `--no-build` reuses the dedicated local
+  image if it already exists. If the daemon is unavailable or permission is
+  denied, the check is **NOT_RUN** rather than passed.
+- The stack is synthetic and loopback-only; external submission stays off and
+  no live provider websites are contacted. Do not use this for persistent user
+  data or real applications.
+- The disposable overlay disables container restarts and caps combined CPU
+  usage, so it is not suitable for restart-recovery validation; follow
+  [`EPHEMERAL_FIXTURES.md`](../runbooks/EPHEMERAL_FIXTURES.md) for those
+  boundaries and for auditing or sweeping expired fixtures (`python -m
+  tools.dev_fixture_guard audit` / `sweep --apply`).
+- Relative `--evidence` paths resolve from the repository root. Custom paths
+  outside the repository are the caller's responsibility to keep private.
+
+## Tests
+
+The safety rails are covered without Docker by mocked subprocess tests:
+
+```powershell
+python -m pytest -q tests/unit/test_dev_compose_smoke.py
+```
+
+The tests cover explicit `--yes`, live/non-allowlisted project refusal,
+reserved port refusal, Docker-unavailable refusal, existing-project refusal,
+cleanup on success and failure, ownership-mismatch fail-closed behavior,
+allowlisted project/volume scoping, and secret redaction. When local Docker is
+unavailable, the actual containerized smoke is reported as **NOT_RUN**; only
+the mocked safety-rail tests pass.
