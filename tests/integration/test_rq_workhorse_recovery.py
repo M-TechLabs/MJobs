@@ -30,7 +30,7 @@ import httpx
 import pytest
 from redis import Redis
 from rq import Queue, Worker
-from rq.exceptions import InvalidJobOperation
+from rq.exceptions import InvalidJobOperation, NoSuchJobError
 from rq.job import Job
 from rq.registry import DeferredJobRegistry, ScheduledJobRegistry, StartedJobRegistry
 from rq.results import Result
@@ -114,6 +114,46 @@ class WorkhorseFixtureAdmissionTests(unittest.TestCase):
             with self.subTest(pttl=pttl), self.assertRaisesRegex(RuntimeError, "TTL"):
                 redis.pttl.return_value = pttl
                 workhorse_fixture.redelivery_seconds(redis, job)
+
+    def test_capture_horse_retries_transient_missing_job_hash_and_remains_bounded(self):
+        fixture = OwnedWorker(None, Mock(), "redis://127.0.0.1:6379/0",
+                              "http://127.0.0.1:1", Path("."), "capture-retry")
+        fixture.identity = ProcessIdentity(100, 50, 100, 100, 1000)
+        fixture.process = SimpleNamespace(pid=100)
+        horse = ProcessIdentity(200, 100, 200, 100, 2000)
+        worker = SimpleNamespace(name="replacement-worker",
+                                 get_current_job_id=Mock(return_value="owned-job"))
+        execution = SimpleNamespace(id="replacement-execution", job_id="owned-job",
+                                    worker_name=worker.name)
+        job = SimpleNamespace(id="owned-job", worker_name=worker.name, refresh=Mock(),
+                              get_status=Mock(side_effect=[InvalidJobOperation("transient missing hash"),
+                                                           "started"]),
+                              get_executions=Mock(return_value=[execution]))
+
+        with patch.object(fixture, "registered", return_value=worker), patch(
+                "tests.integration.rq_workhorse_fixture.descendants", side_effect=[[horse], []]):
+            captured = until(lambda: fixture.capture_horse(job),
+                             "Replacement execution did not appear after transient missing hash", seconds=.5)
+
+        self.assertIs(captured, execution)
+        self.assertEqual(job.get_status.call_count, 2)
+        self.assertEqual(fixture.horse, horse)
+
+        job.get_status.side_effect = None
+        job.get_status.return_value = "started"
+        job.refresh.side_effect = [NoSuchJobError("transient missing hash"), None]
+        with patch.object(fixture, "registered", return_value=worker), patch(
+                "tests.integration.rq_workhorse_fixture.descendants", side_effect=[[horse], []]):
+            captured = until(lambda: fixture.capture_horse(job),
+                             "Replacement execution did not survive transient refresh gap", seconds=.5)
+        self.assertIs(captured, execution)
+
+        job.refresh.side_effect = None
+        job.get_status.side_effect = InvalidJobOperation("job hash remains absent")
+        with patch.object(fixture, "registered", return_value=worker):
+            with self.assertRaisesRegex(AssertionError, "replacement job hash stayed unavailable"):
+                until(lambda: fixture.capture_horse(job),
+                      "replacement job hash stayed unavailable", seconds=.1)
 
     def test_cleanup_only_prunes_captured_expired_references_after_complete_tree_death(self):
         redis, worker = Mock(), Mock(spec=OwnedWorker)
