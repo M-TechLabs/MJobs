@@ -153,6 +153,7 @@ import { ResumeWorkspaceConnected } from './resume-workspace-connected';
 import { ResumeImpactAnalysisConnected } from './resume-impact-analysis';
 import { SettingsTransfer } from './settings-transfer';
 import { DataExport } from './data-export';
+import { SheetsTrackerPreview } from './sheets-tracker-preview';
 import { SourceRelationshipGraph } from './source-relationship-graph';
 import { RetentionActivity } from './feature-connections';
 import { OperationNotifications } from './operation-notifications';
@@ -2777,6 +2778,7 @@ function App() {
         </>}
       </section>}
       {contentTab==='Profile'&&profileId&&editor.id===profileId&&<DataExport profileId={profileId} busy={!!busy}/>}
+      {contentTab==='Profile'&&profileId&&editor.id===profileId&&<SheetsTrackerPreview profileId={profileId} busy={!!busy}/>}
       {contentTab==='Profile'&&<ProfileRestore profileId={profileId} onRestored={id=>{setProfileId(id);void refresh(id).catch(e=>setError(String(e)));setNotice('Profile recovered. Review the imported facts before using them.');}}/>}
       {contentTab==='Contacts'&&<ProfessionalContacts profileId={profileId}/>}
       {contentTab==='Career Stories'&&profileId&&editor.id===profileId&&<CareerStoryBankConnected
