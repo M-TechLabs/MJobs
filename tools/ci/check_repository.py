@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+from typing import Iterable
 from urllib.parse import unquote, urlsplit
 import yaml
 
@@ -48,6 +49,163 @@ FORK_GUARD = (
     'github.event.pull_request.head.repo.fork == false && '
     "github.event.pull_request.user.type != 'Bot'")
 
+# Stage 1 local runner policy. This is a reviewed lint/reviewer aid, not a
+# runtime security control: workflow files in a PR are PR-controlled code.
+# GitHub's fork-approval setting and the operator rule remain the real boundary.
+LOCAL_RUNNER_RUNS_ON = ['self-hosted', 'mjobs-local']
+LOCAL_RUNNER_GUARD = (
+    "github.event_name == 'workflow_dispatch' || "
+    "(github.event_name == 'pull_request' && "
+    "github.event.pull_request.head.repo.full_name == github.repository && "
+    "github.event.pull_request.user.type != 'Bot' && "
+    "github.actor == github.repository_owner)"
+)
+LOCAL_RUNNER_ALLOWLIST = frozenset({
+    ('ci-local-advisory.yml', 'local-python'),
+    ('ci-local-advisory.yml', 'local-web'),
+    ('ci-local-advisory.yml', 'local-repository'),
+})
+LOCAL_RUNNER_ALLOWED_TRIGGERS = frozenset({'pull_request', 'workflow_dispatch'})
+LOCAL_RUNNER_BANNED_TRIGGERS = frozenset({
+    'pull_request_target', 'workflow_run', 'merge_group', 'issue_comment', 'schedule',
+})
+LOCAL_RUNNER_FORBIDDEN_JOB_KEYS = ('container', 'services', 'environment')
+# Fixed GitHub-hosted labels only. Lists, mappings, matrix/expressions and
+# custom labels are denied by default.
+HOSTED_RUNS_ON = frozenset({
+    'ubuntu-24.04', 'ubuntu-22.04', 'windows-latest', 'windows-2022',
+    'macos-latest', 'macos-14',
+})
+SECRETS_EXPRESSION = re.compile(r'\bsecrets\s*[.\[]')
+
+
+def _iter_strings(value: object) -> Iterable[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(key, str):
+                yield key
+            yield from _iter_strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _iter_strings(item)
+
+
+def _has_secrets_reference(value: object) -> bool:
+    if any(SECRETS_EXPRESSION.search(text) for text in _iter_strings(value)):
+        return True
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(key, str) and key.strip().lower() == 'secrets':
+                return True
+            if _has_secrets_reference(item):
+                return True
+    elif isinstance(value, (list, tuple)):
+        return any(_has_secrets_reference(item) for item in value)
+    return False
+
+
+def _job_permissions_write(job: dict) -> bool:
+    permissions = job.get('permissions')
+    if permissions is None:
+        return False
+    if isinstance(permissions, str):
+        return permissions.strip().lower() not in {'read-all'}
+    if isinstance(permissions, dict):
+        return any(
+            str(value).strip().lower() not in {'read', 'none'}
+            for value in permissions.values()
+        )
+    return True
+
+
+def _use_is_cache_action(action: str) -> bool:
+    target = action.split('@', 1)[0].strip().lower()
+    if target.startswith('actions/cache'):
+        return True
+    parts = [part for part in target.split('/') if part]
+    return len(parts) >= 2 and 'cache' in parts[-1]
+
+
+def _trigger_names(triggers: object) -> set[str]:
+    if isinstance(triggers, str):
+        return {triggers}
+    if isinstance(triggers, (list, tuple, dict)):
+        return {str(item) for item in triggers}
+    return set()
+
+
+def _workflow_run_names(parsed: list[tuple[Path, dict]]) -> set[str]:
+    names: set[str] = set()
+    for _path, doc in parsed:
+        triggers = doc.get('on')
+        if not isinstance(triggers, dict):
+            continue
+        configured = triggers.get('workflow_run')
+        if isinstance(configured, dict):
+            workflows = configured.get('workflows', [])
+            if isinstance(workflows, str):
+                names.add(workflows)
+            elif isinstance(workflows, (list, tuple)):
+                names.update(str(item) for item in workflows)
+    return names
+
+
+def _local_job_errors(
+    file_name: str,
+    job_id: str,
+    job: dict,
+    triggers: set[str],
+    workflow_name: str,
+    workflow_run_names: set[str],
+    workflow: dict,
+) -> list[str]:
+    where = f'{file_name}/{job_id}'
+    errors: list[str] = []
+    if job.get('runs-on') != LOCAL_RUNNER_RUNS_ON:
+        errors.append(
+            f'{where}: local runner runs-on must equal parsed label list '
+            f'{LOCAL_RUNNER_RUNS_ON!r}'
+        )
+    actual_guard = ' '.join(str(job.get('if', '')).split())
+    if actual_guard != LOCAL_RUNNER_GUARD:
+        errors.append(
+            f'{where}: local runner requires the exact same-repository owner/bot guard'
+        )
+    if not triggers or not triggers <= LOCAL_RUNNER_ALLOWED_TRIGGERS:
+        errors.append(
+            f'{where}: local runner triggers must be limited to '
+            f'{sorted(LOCAL_RUNNER_ALLOWED_TRIGGERS)}'
+        )
+    if triggers & LOCAL_RUNNER_BANNED_TRIGGERS:
+        errors.append(f'{where}: banned trigger in local runner workflow')
+    for key in LOCAL_RUNNER_FORBIDDEN_JOB_KEYS:
+        if key in job:
+            errors.append(f'{where}: local runner job must not define {key}')
+    if _job_permissions_write(job):
+        errors.append(f'{where}: local runner job must not have write permissions')
+    if _has_secrets_reference(job):
+        errors.append(f'{where}: local runner job must not reference secrets')
+    if _has_secrets_reference(workflow.get('env')):
+        errors.append(f'{where}: local runner workflow must not reference secrets in env')
+    if workflow.get('permissions') != {'contents': 'read'}:
+        errors.append(f'{where}: local runner workflow permissions must be contents: read only')
+    if workflow_name == 'CI - fast' or workflow_name in workflow_run_names:
+        errors.append(
+            f'{where}: local runner workflow name must not match CI - fast or a workflow_run list'
+        )
+    for step in job.get('steps', []):
+        if not isinstance(step, dict):
+            continue
+        action = str(step.get('uses', '') or '')
+        if action and _use_is_cache_action(action):
+            errors.append(f'{where}: local runner must not use cache actions ({action})')
+        with_values = step.get('with')
+        if isinstance(with_values, dict) and 'cache' in with_values and str(with_values['cache']).strip():
+            errors.append(f'{where}: local runner must not enable action cache inputs')
+    return errors
+
 
 def _comment_only_review_errors(file_name: str, job_name: str, job: dict, writes: set) -> list[str]:
     where = f'{file_name}/{job_name}'
@@ -61,16 +219,21 @@ def _comment_only_review_errors(file_name: str, job_name: str, job: dict, writes
 
 def check_workflows(root: Path) -> list[str]:
     errors = []
+    parsed: list[tuple[Path, dict]] = []
     for path in sorted((root / '.github/workflows').glob('*.yml')):
         doc = yaml.load(path.read_text('utf-8'), Loader=yaml.BaseLoader)
         if not isinstance(doc, dict):
             errors.append(f'{path.name}: invalid YAML')
             continue
+        parsed.append((path, doc))
+    workflow_run_names = _workflow_run_names(parsed)
+    local_job_ids: set[str] = set()
+    for path, doc in parsed:
         triggers = doc.get('on', {})
         if not isinstance(triggers, (str, list, dict)):
             errors.append(f'{path.name}: missing triggers')
             continue
-        names = {triggers} if isinstance(triggers, str) else set(triggers)
+        names = _trigger_names(triggers)
         if 'pull_request_target' in names:
             errors.append(f'{path.name}: privileged PR event is forbidden')
         pull_request = triggers.get('pull_request') if isinstance(triggers, dict) else None
@@ -82,14 +245,43 @@ def check_workflows(root: Path) -> list[str]:
                 f'{path.name}: ready_for_review must not cancel an in-progress PR validation run')
         if doc.get('permissions') != {'contents': 'read'}:
             errors.append(f'{path.name}: default token permissions must be contents: read')
+        workflow_name = str(doc.get('name') or '')
+        workflow_has_local_job = False
         for name, job in doc.get('jobs', {}).items():
-            if 'uses' in job:
+            if not isinstance(job, dict):
+                errors.append(f'{path.name}/{name}: job must be a mapping')
                 continue
-            if 'self-hosted' in str(job.get('runs-on', '')):
-                errors.append(f'{path.name}/{name}: public CI must not use a personal runner')
+            if 'uses' in job:
+                uses = str(job.get('uses') or '')
+                if not uses.startswith('./'):
+                    errors.append(
+                        f'{path.name}/{name}: external reusable workflow job-calls are forbidden '
+                        '(only local ./ calls are allowed)'
+                    )
+                continue
+            local_allowed = (path.name, name) in LOCAL_RUNNER_ALLOWLIST
+            runs_on = job.get('runs-on')
+            if local_allowed:
+                workflow_has_local_job = True
+                local_job_ids.add(name)
+                errors.extend(_local_job_errors(
+                    path.name, name, job, names, workflow_name,
+                    workflow_run_names, doc,
+                ))
+            elif not (isinstance(runs_on, str) and runs_on in HOSTED_RUNS_ON):
+                errors.append(
+                    f'{path.name}/{name}: public CI must not use a personal runner; '
+                    f'runs-on must be an exact hosted label from {sorted(HOSTED_RUNS_ON)} '
+                    'or an allowlisted local-runner job'
+                )
             if not str(job.get('timeout-minutes', '')).isdigit():
                 errors.append(f'{path.name}/{name}: explicit timeout required')
-            writes = {k for k, v in job.get('permissions', {}).items() if v == 'write'}
+            job_permissions = job.get('permissions')
+            writes = (
+                {k for k, v in job_permissions.items() if v == 'write'}
+                if isinstance(job_permissions, dict)
+                else set()
+            )
             if 'pull_request' in names and writes:
                 if (path.name, name) == COMMENT_ONLY_PR_JOB:
                     errors.extend(_comment_only_review_errors(path.name, name, job, writes))
@@ -110,6 +302,26 @@ def check_workflows(root: Path) -> list[str]:
                 if action and action.startswith('actions/checkout@'):
                     if step.get('with', {}).get('persist-credentials') != 'false':
                         errors.append(f'{path.name}/{name}: checkout must not persist credentials')
+        if workflow_has_local_job:
+            # A local job must be non-required; keep it out of the required
+            # aggregator's needs even if a future edit adds another local job.
+            required_needs = set()
+            ci_path = root / '.github/workflows/ci.yml'
+            if ci_path.is_file():
+                try:
+                    ci_doc = yaml.load(ci_path.read_text('utf-8'), Loader=yaml.BaseLoader)
+                    required = (ci_doc.get('jobs') or {}).get('required', {})
+                    needs = required.get('needs', []) if isinstance(required, dict) else []
+                    if isinstance(needs, str):
+                        required_needs = {needs}
+                    elif isinstance(needs, (list, tuple)):
+                        required_needs = {str(item) for item in needs}
+                except yaml.YAMLError:
+                    required_needs = set()
+            if local_job_ids & required_needs:
+                errors.append(
+                    f'{path.name}: local runner jobs must not be in ci.yml required needs'
+                )
     return errors
 
 

@@ -191,6 +191,21 @@ class PublicCITests(unittest.TestCase):
         self.assertTrue(any('SHA-pinned' in error for error in errors))
         self.assertTrue(any('personal runner' in error for error in errors))
 
+    def test_self_hosted_ban_is_deny_by_default_allowlist(self):
+        folder = self.root / '.github/workflows'
+        folder.mkdir(parents=True)
+        for runs_on in ('mjobs-local', 'self-hosted', '[Linux, X64]', '${{ matrix.os }}'):
+            with self.subTest(runs_on=runs_on):
+                (folder / 'bad.yml').write_text(
+                    'on: pull_request\npermissions: {contents: read}\njobs:\n'
+                    '  bad:\n'
+                    f'    runs-on: {runs_on}\n'
+                    '    timeout-minutes: 5\n'
+                    '    steps:\n      - run: echo bad\n'
+                )
+                errors = check_workflows(self.root)
+                self.assertTrue(any('personal runner' in error for error in errors), errors)
+
     def test_workflow_run_cannot_load_pull_request_code_or_artifacts(self):
         folder = self.root / '.github/workflows'
         folder.mkdir(parents=True)

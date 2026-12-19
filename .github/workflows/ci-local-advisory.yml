@@ -1,0 +1,119 @@
+name: Local CPU runner advisory
+# NON-REQUIRED Stage 1 advisory workflow. Required CI / required stays hosted
+# ubuntu-24.04. This workflow is same-repository owner-only, pull_request +
+# workflow_dispatch only (no push/merge_group/schedule/workflow_run), has no
+# secret expressions, no deployment targets, no cache, no artifacts consumed by privileged gates,
+# and its name is not listed by any workflow_run workflow. Do not add it to the
+# ruleset, CI / required, sibling gates, or any required-check aggregator.
+#
+# The allow-list in tools/ci/check_repository.py is a lint/reviewer aid, not a
+# runtime security boundary; the fork-approval setting and operator review are.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: local-advisory-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  local-python:
+    name: Local advisory / Python unit and integrity
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.actor == github.repository_owner)
+    runs-on: [self-hosted, mjobs-local]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Fail closed on dependency drift against baked runner image
+        run: python /opt/mjobs/check_dependency_drift.py --lock /opt/mjobs/versions.lock --root .
+      # Python 3.12, Node 24 and hash-pinned Python deps are baked into the
+      # read-only image; setup-python/setup-node/cache steps are intentionally absent.
+      - name: Build browser companion package for unit contract tests
+        run: |
+          npm run build --prefix apps/browser-companion
+          python apps/browser-companion/package.py
+      - name: Check bounded Python quality
+        run: |
+          python -m ruff check apps/api/application_multipage_state.py services/operations/pipeline_workbench.py services/operations/pipeline_actions.py
+          python -m mypy --config-file pyproject.toml
+      - name: Execute complete unit inventory once
+        env:
+          PYTEST_PLUGINS: tools.ci.unit_shard_selection
+          MJOBS_CI_UNIT_SHARD_INDEX: '0'
+          MJOBS_CI_UNIT_SHARD_COUNT: '1'
+        run: python -m pytest -q tests/unit --junitxml=outputs/ci/unit.xml
+      - name: Reconcile complete unit inventory
+        run: python -m tools.ci.unit_shard_evidence --directory outputs/ci --count 1 --output outputs/ci/unit.xml --single --hosted
+      - name: Enforce scoped Python coverage (synthetic AI fixtures only)
+        run: |
+          python -m coverage run --branch --source=services/ai -m pytest -q tests/unit/test_ai_prompt_versioning.py tests/unit/test_ai_providers.py tests/unit/test_ai_structured_output.py tests/unit/test_ai_task_configuration.py tests/unit/test_ci_coverage_gate.py
+          python -m coverage json -o outputs/ci/backend-coverage.json
+          python -m tools.ci.coverage_gate --kind backend --report outputs/ci/backend-coverage.json --output outputs/ci/backend-coverage-gate.json
+      - name: Enforce provider-task prompt/schema fixture matrix (offline)
+        run: python -m tools.ci.provider_task_matrix --output outputs/ci/provider-task-matrix.json
+      - name: Validate acceptance catalogues and contribution skills
+        run: |
+          python -m tools.verification.agent_skills
+          python -m tools.verification.catalogue
+          python -m tools.verification.progress validate
+          python -m tools.verification.progress_dashboard --check
+          python -m tools.verification.reference_provenance
+      - name: Test summary
+        if: always()
+        run: python -m tools.ci.test_summary outputs/ci/unit.xml
+  local-web:
+    name: Local advisory / Web Vitest and production build
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.actor == github.repository_owner)
+    runs-on: [self-hosted, mjobs-local]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Fail closed on dependency drift against baked runner image
+        run: python /opt/mjobs/check_dependency_drift.py --lock /opt/mjobs/versions.lock --root .
+      # Node 24/npm and Python 3.12 are baked into the image; npm ci verifies
+      # package-lock integrity hashes and uses per-job cache under HOME.
+      - run: npm ci --prefix apps/web --no-audit --no-fund
+      - name: Lint frontend source policy
+        run: npm run lint --prefix apps/web
+      - name: Check frontend formatter and quality-tool rejection cases
+        run: |
+          npm run format:check --prefix apps/web
+          npm run quality:test --prefix apps/web
+      - name: Type-check frontend
+        run: npm run typecheck --prefix apps/web
+      - name: Test trusted automated-review policy and rejection cases
+        run: node --test tests/ci/verified_review.test.cjs
+      - name: Test frontend with scoped V8 coverage
+        run: npm test --prefix apps/web
+      - name: Enforce frontend coverage floor
+        run: python -m tools.ci.coverage_gate --kind frontend --report apps/web/coverage/coverage-summary.json --output outputs/ci/frontend-coverage-gate.json
+      - run: npm run build --prefix apps/web
+  local-repository:
+    name: Local advisory / Repository policy and docs
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' && github.actor == github.repository_owner)
+    runs-on: [self-hosted, mjobs-local]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Fail closed on dependency drift against baked runner image
+        run: python /opt/mjobs/check_dependency_drift.py --lock /opt/mjobs/versions.lock --root .
+      - run: python -m tools.ci.check_repository
+      - run: python -m tools.site.build
+      - name: Whitespace check
+        run: git diff --check HEAD^ HEAD
+      - name: Check unresolved conflict markers
+        if: always()
+        run: |
+          if git grep -n -E '^(<<<<<<< |=======|>>>>>>> )' -- ':!docs/evidence/*'; then
+            echo 'Unresolved merge-conflict marker found.'
+            exit 1
+          fi

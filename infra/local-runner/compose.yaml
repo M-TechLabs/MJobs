@@ -1,0 +1,116 @@
+name: mjobs-local-runner
+
+# Stage 1 default: one runner (supervisor config stage1_single, --cpus=2).
+# The supervisor launches ephemeral runners via attached `docker run -i`;
+# this compose file defines the networks and the allow-list forward proxy.
+# `runner` is a reference/manual service only (profile manual-runner) and
+# expects a JIT config on stdin; never start it without an explicit operator
+# decision and never run it on a service/scheduled-task/autostart path.
+
+networks:
+  mjobs-runners-internal:
+    name: mjobs-runners-internal
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.240.0/24
+    labels:
+      mjobs.local-runner: "1"
+  mjobs-runners-egress:
+    name: mjobs-runners-egress
+    driver: bridge
+    labels:
+      mjobs.local-runner: "1"
+
+services:
+  egress-proxy:
+    build:
+      context: ./proxy
+      dockerfile: Dockerfile
+    image: ${MJOBS_PROXY_IMAGE:-mjobs-local-egress-proxy:local}
+    container_name: mjobs-egress-proxy
+    init: true
+    read_only: true
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+      - /var/log/squid:rw,noexec,nosuid,size=16m
+      - /var/spool/squid:rw,noexec,nosuid,size=16m
+      - /run:rw,noexec,nosuid,size=8m
+    networks:
+      - mjobs-runners-internal
+      - mjobs-runners-egress
+    # No ports are published to the host or LAN.
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      mjobs.proxy: "1"
+      mjobs.local-runner: "1"
+
+  runner:
+    profiles: ["manual-runner"]
+    image: ${MJOBS_RUNNER_IMAGE:-mjobs-ci-runner:local}
+    init: true
+    stdin_open: true
+    tty: false
+    read_only: true
+    restart: "no"
+    pull_policy: never
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 2048
+    shm_size: 512m
+    mem_limit: 4g
+    memswap_limit: 4g
+    cpus: 2
+    ulimits:
+      nofile:
+        soft: 4096
+        hard: 4096
+      core:
+        soft: 0
+        hard: 0
+    environment:
+      HOME: /var/lib/mjobs-runner/home
+      HTTPS_PROXY: http://mjobs-egress-proxy:3128
+      HTTP_PROXY: http://mjobs-egress-proxy:3128
+      https_proxy: http://mjobs-egress-proxy:3128
+      http_proxy: http://mjobs-egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1,::1
+      no_proxy: localhost,127.0.0.1,::1
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=512m
+      - /run:rw,noexec,nosuid,size=16m
+    volumes:
+      - type: volume
+        source: mjobs-runner-manual-workspace
+        target: /var/lib/mjobs-runner
+    networks:
+      - mjobs-runners-internal
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      replicas: 1
+    labels:
+      mjobs.runner: "1"
+    # No ports, no host bind mounts, no Docker socket, no privileged mode.
+
+volumes:
+  mjobs-runner-manual-workspace:
+    labels:
+      mjobs.runner: "1"

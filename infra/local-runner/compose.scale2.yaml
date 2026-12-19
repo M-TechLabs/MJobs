@@ -1,0 +1,14 @@
+# Stage 1 scale-to-2 override (use with explicit operator action only):
+#   1) separate supervisor profile: MJOBS_RUNNER_SLOTS=2 or
+#      `python scripts/runner_supervisor.py --profile stage1_dual ...`
+#   2) this override sets each runner to --cpus=3 with the same 4g memory,
+#      4g memory-swap, 2048 pids, 512m shm limits as stage1_dual.
+# No .wslconfig or Docker Desktop settings change is required.
+#
+# For the reference manual compose runner:
+#   docker compose -f compose.yaml -f compose.scale2.yaml --profile manual-runner config
+services:
+  runner:
+    cpus: 3
+    deploy:
+      replicas: 2

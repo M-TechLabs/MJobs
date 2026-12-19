@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "repo": "MulattoTech/MJobs",
+  "runner_prefix": "mjobs-local-",
+  "labels": ["mjobs-local"],
+  "runner_group_id": 1,
+  "work_folder": "_work",
+  "image": "mjobs-ci-runner:local",
+  "networks": {
+    "internal": "mjobs-runners-internal",
+    "egress": "mjobs-runners-egress",
+    "proxy_container": "mjobs-egress-proxy",
+    "proxy_url": "http://mjobs-egress-proxy:3128"
+  },
+  "default_profile": "stage1_single",
+  "profiles": {
+    "stage1_single": {
+      "slots": 1,
+      "cpus": 2,
+      "memory": "4g",
+      "memory_swap": "4g",
+      "pids_limit": 2048,
+      "shm_size": "512m",
+      "ulimit_nofile": "4096:4096",
+      "tmpfs": [
+        "/tmp:rw,noexec,nosuid,size=512m",
+        "/run:rw,noexec,nosuid,size=16m"
+      ],
+      "log_driver": "local",
+      "log_max_size": "10m",
+      "log_max_file": 3
+    },
+    "stage1_dual": {
+      "slots": 2,
+      "cpus": 3,
+      "memory": "4g",
+      "memory_swap": "4g",
+      "pids_limit": 2048,
+      "shm_size": "512m",
+      "ulimit_nofile": "4096:4096",
+      "tmpfs": [
+        "/tmp:rw,noexec,nosuid,size=512m",
+        "/run:rw,noexec,nosuid,size=16m"
+      ],
+      "log_driver": "local",
+      "log_max_size": "10m",
+      "log_max_file": 3
+    }
+  },
+  "container_env": {
+    "HOME": "/var/lib/mjobs-runner/home",
+    "HTTPS_PROXY": "http://mjobs-egress-proxy:3128",
+    "HTTP_PROXY": "http://mjobs-egress-proxy:3128",
+    "https_proxy": "http://mjobs-egress-proxy:3128",
+    "http_proxy": "http://mjobs-egress-proxy:3128",
+    "NO_PROXY": "localhost,127.0.0.1,::1",
+    "no_proxy": "localhost,127.0.0.1,::1"
+  },
+  "watchdog": {
+    "poll_interval_seconds": 15,
+    "workspace_hard_limit_bytes": 8589934592,
+    "vm_free_floor_bytes": 10737418240,
+    "host_free_floor_bytes": 107374182400,
+    "idle_ttl_seconds": 900,
+    "busy_max_seconds": 1500,
+    "startup_timeout_seconds": 180,
+    "api_reconcile_interval_seconds": 30
+  },
+  "log": {
+    "max_bytes": 10485760,
+    "backup_count": 3
+  }
+}

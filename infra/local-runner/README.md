@@ -1,0 +1,187 @@
+# MJobs Stage 1 local CPU runners (MulattoTechBox) — runbook
+
+**Status: implementation files only. NO runners are registered, NO runner containers have been built or started, and NO Windows service / scheduled task / autostart / Docker or WSL settings were created or changed. Do not register a runner or start any container until Dylan gives an explicit yes.**
+
+This directory implements Phase 3 Stage 1 (item 63): a hosted-canonical, local-optional advisory path for the CI-fast jobs only. Required `CI / required` and its `python`, `web`, `repository` jobs remain on hosted `ubuntu-24.04`. The separate non-required workflow [`.github/workflows/ci-local-advisory.yml`](../../.github/workflows/ci-local-advisory.yml) is pull_request/workflow_dispatch only and excludes fork/bot/non-owner actors. Do not add its checks to rulesets, `CI / required`, sibling gates, or any aggregator.
+
+The policy allow-list in `tools/ci/check_repository.py` is a **lint/reviewer aid, not a runtime security control**: a fork PR's workflow file is PR-controlled code. The actual fork boundary is GitHub's fork-PR approval policy plus the operator review rule in [R1 operator rule](#r1-fork-approval-and-operator-rule).
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `config/runner.json` | Stage 1 profiles, limits, watchdog values, network/proxy env. |
+| `compose.yaml`, `compose.scale2.yaml` | Internal runner network, allow-list proxy, reference manual runner service; scale-to-2 override. |
+| `image/Dockerfile`, `image/entrypoint.sh`, `image/normalize_jit.py` | Pinned Ubuntu 24.04 / Python 3.12 / Node 24.24.0 / actions-runner 2.339.1 image and stdin-JIT entrypoint. |
+| `image/requirements.lock.txt`, `versions.lock` | Hash-pinned Python lock and dependency-drift/version manifest. |
+| `proxy/Dockerfile`, `proxy/squid.conf`, `proxy/allowlist.py` | Allow-list Squid CONNECT gateway on the `--internal` runner network + normal bridge. |
+| `keys/node-release-keyring.kbx.b64` | Pinned Node.js release-key keyring (public key material, not a secret). |
+| `scripts/runner_supervisor.py` | Foreground supervisor: JIT launch, attach, watchdogs, cleanup, offline reconcile by prefix. |
+| `scripts/Start-LocalRunner.ps1`, `scripts/Set-LocalRunnerPat.ps1` | Windows Credential Manager PAT storage and stdin handoff (no PAT in argv/logs). |
+| `scripts/check_dependency_drift.py` | Fail-closed PR dependency hash check against baked `versions.lock` (baked at `/opt/mjobs/`). |
+| `scripts/check_image_staleness.py`, `scripts/Invoke-ImageScan.ps1` | 25-day staleness alarm and Trivy/Grype HIGH/CRITICAL scan gate. |
+
+## Stage 1 decisions implemented
+
+- **Topology:** one ephemeral JIT runner by default at `--cpus=2` (profile `stage1_single`); optional scale to 2 × (`--cpus=3 --memory=4g --memory-swap=4g --pids-limit=2048 --shm-size=512m`, profile `stage1_dual` / `MJOBS_RUNNER_SLOTS=2`). No `.wslconfig` or Docker Desktop setting change is required or made.
+- **Runner auth (R2):** no reusable registration token. The supervisor calls `POST /repos/MulattoTech/MJobs/actions/runners/generate-jitconfig` at each launch using a dedicated fine-grained PAT (repo `MulattoTech/MJobs`, Administration read/write only, stored in Windows Credential Manager target `mjobs-local-runner-pat`; env/stdin are supported explicit alternatives). The single-use JIT config is passed to the attached `docker run -i` container on stdin, never argv/env files/logs. The entrypoint normalizes `.runner` to `disableUpdate=true`/`ephemeral=true` and launches `exec ./run.sh` via `ACTIONS_RUNNER_INPUT_JITCONFIG`. The supervisor removes the JIT runner by ID and reconciles offline `mjobs-local-*` entries by prefix only.
+- **Egress/LAN (R4):** `mjobs-runners-internal` is an `--internal` bridge with no external route; the allow-list Squid proxy is attached to it and to normal `mjobs-runners-egress` with no published ports. Runner/job env sets `HTTPS_PROXY`/`HTTP_PROXY` and `NO_PROXY=localhost,127.0.0.1,::1`. Squid denies link-local/RFC1918/loopback/host-gateway destinations after DNS resolution (`dst` ACLs, IPv4+IPv6) and allows CONNECT only to the listed GitHub/artifact/npm/PyPI domains on 443. Runtime verification is still required before go-live.
+- **Hardening:** read-only rootfs, non-root UID/GID 1001, `--init` (Docker's tini PID1; entrypoint `exec`s `run.sh`), `--cap-drop=ALL`, `no-new-privileges:true`, default seccomp, no Docker socket, no privileged, no host bind mounts/H: mounts, per-launch labeled named volume at `/var/lib/mjobs-runner`, `HOME=/var/lib/mjobs-runner/home`, no repository secrets/environment/write permissions, no `actions/cache`, no published ports. Rootfs has baked dependencies; per-job writes live in the ephemeral volume and die with it.
+- **Supply chain:** digest-pinned `ubuntu:24.04@sha256:b70dd…` base, Node 24.24.0 `SHASUMS256.txt` verified with detached `SHASUMS256.txt.sig` via pinned Node release keyring (fingerprint `5be8a3f6c8a5c01d106c0ad820b1a390b168d356`) plus tarball SHA-256, actions-runner v2.339.1 SHA-256 verified, `pip install --require-hashes`, auto-update disabled by JIT normalization, apt manifest baked to `/opt/mjobs/apt-manifest.txt` and combined `/opt/mjobs/manifest.txt`. Image scan/rebuild owner is **MWorker/agents**.
+- **Dependency drift (R8):** local Python and Repository advisory jobs run the baked `/opt/mjobs/check_dependency_drift.py --lock /opt/mjobs/versions.lock --root .` step before tests; any changed/new/missing `requirements*`, `.github/*requirements*`, `pyproject.toml`, or image lock hash fails closed.
+- **Disk watchdog (R5):** supervisor polls workspace usage and Docker VM free space every 15s; workspace hard limit is 8 GiB (config range 8–10 GiB), VM free-space floor is 10 GiB (inside Docker VM via `df`/`du` in container, not only H:), host H: floor is 100 GiB. Exceeding workspace limit kills and removes container/volume/runner; low VM/host space refuses new launches and logs `ALERT:` lines. A fixed-size backing store is listed as a future improvement.
+
+## Safety constraints (do not bypass)
+
+- **NO registration, runner container start, Windows service, scheduled task, autostart, or host Docker/WSL/Windows setting change until Dylan explicitly says yes.** All commands below are operator procedures; this implementation PR did not run them.
+- No runner labels other than `mjobs-local`; the runner selector is exactly `[self-hosted, mjobs-local]`.
+- Never run two supervisor instances at once; offline reconciliation and per-prefix cleanup assume one owner.
+- Never run broad `docker system prune`/`image prune`/`volume prune`; clean only named `mjobs-local-*` containers, `mjobs-ws-*` volumes, and `mjobs-ci-runner:*` tags you created.
+- Never approve a fork pull-request run that touches `.github/`, `tools/ci/`, `package*.json`, lockfiles, `requirements*`, or `pyproject.toml` (R1 operator rule).
+
+## R1 fork approval and operator rule
+
+- **Required repo setting:** fork-PR contributor approval is **`all_external_contributors`** (changed/verified by MWorker per Dylan's decision). Verify read-only before any go-live:
+  ```powershell
+  gh api repos/MulattoTech/MJobs/actions/permissions/fork-pr-contributor-approval
+  # expect approval_policy == "all_external_contributors"
+  ```
+- **Operator rule:** never approve a fork PR workflow run touching `.github/`, `tools/ci/`, `package*.json`, lockfiles, `requirements*`, or `pyproject.toml`. Review workflow/tooling/lockfile diffs before any approval. When an unreviewed fork PR is pending approval, optionally stop the supervisor first (there is no autostart to disable).
+- Same-repo branches remain PR-controlled code; the `if:` guard excludes forks, bots and non-owner actors as accident/automation hygiene, not as a security boundary.
+
+## Pre-registration checklist (all must be true; none are claimed by this PR)
+
+- [ ] Dylan's explicit **yes** to register/build/start runners.
+- [ ] Fork approval confirmed `all_external_contributors`; R1 operator rule acknowledged.
+- [ ] Independent DeepSeek GO + Claude security review of the concrete compose/workflow/checker changes before merge.
+- [ ] Image built from `infra/local-runner/image/Dockerfile` and scanned with Trivy or Grype; zero HIGH/CRITICAL (or documented accepted exception); image age <25 days; manifest recorded.
+- [ ] Proxy built from `infra/local-runner/proxy/Dockerfile`; runtime smoke proves allowed GitHub/npm/PyPI egress and denial of `host.docker.internal`, `gateway.docker.internal`, raw private IPs, RFC1918/LAN/host gateway and all non-listed domains.
+- [ ] Docker Desktop `tcp://localhost:2375` without TLS is verified OFF/absent; published port audit reviewed and accepted.
+- [ ] Pre-registration host checks: Docker Desktop WSL2 engine, H: free >=100 GiB, Docker VM free >=10 GiB, no conflicting supervisor/runner.
+- [ ] Disk watchdog smoke: workspace-in-container limit and VM-free-floor refusal verified; `--init`, PID1 `exec run.sh`, non-root UID 1001, read-only rootfs and HOME-on-volume verified.
+- [ ] JIT flow smoke with mocked/real API confirms no PAT/JIT in argv/env files/logs and JIT runner cleanup works.
+- [ ] Dependency drift step fails on a changed `requirements.txt` and passes on matching main.
+- [ ] `CI / required` remains hosted and local advisory checks are absent from ruleset/sibling/verified-review lists.
+- [ ] Explicit go-live decision recorded; rollback procedure reviewed.
+
+## Build image, proxy, and networks (after Dylan's explicit yes)
+
+Run from the repository root. The runner and proxy `docker build` commands were validated in this implementation as build-only checks (no container was started and no runner was registered); the `docker compose`, manifest-extraction, runner start, and registration commands have **not** been executed:
+
+```powershell
+# Build the pinned runner image (no container is started by build).
+docker build -f infra/local-runner/image/Dockerfile -t mjobs-ci-runner:local .
+
+# Scan and fail on HIGH/CRITICAL findings; record the apt/pip manifest too.
+.\infra\local-runner\scripts\Invoke-ImageScan.ps1 -Image mjobs-ci-runner:local
+docker run --rm --pull=never --network none --read-only --cap-drop=ALL `
+  --security-opt no-new-privileges:true --entrypoint /bin/cat `
+  mjobs-ci-runner:local /opt/mjobs/manifest.txt > H:\MJobs-Local\runner\reports\manifest.txt
+
+# Build/start only the proxy and networks first (compose has no published ports).
+Set-Location infra\local-runner
+docker compose build egress-proxy
+docker compose up -d egress-proxy
+```
+
+The image bakes `/opt/mjobs/versions.lock`, `/opt/mjobs/check_dependency_drift.py`, `/opt/mjobs/manifest.txt` and `/opt/mjobs/apt-manifest.txt`. Rebuild when base/Node/runner/security updates or Python dependency files change; **cadence: monthly, at most 30 days; HIGH/CRITICAL advisory rebuild within 7 days**. Owner: **MWorker/agents**. **25-day staleness alarm plan:** run read-only
+```powershell
+python infra\local-runner\scripts\check_image_staleness.py --image mjobs-ci-runner:local
+```
+weekly or before use; it exits non-zero at >=25 days (hard limit 30 days). Creating a Windows scheduled task/autostart is explicitly not done here and requires separate Dylan approval.
+
+## Start/stop the supervisor (manual foreground only)
+
+Store the dedicated fine-grained PAT (Administration: read/write on `MulattoTech/MJobs` only, no other repo permissions, short expiry) into Windows Credential Manager target `mjobs-local-runner-pat` using the secure prompt:
+
+```powershell
+.\infra\local-runner\scripts\Set-LocalRunnerPat.ps1
+```
+
+Never use the broad `gh` keyring token (`repo`/`workflow`/`gist`) for the supervisor. Rotation: store a new PAT with the same script before expiry; the supervisor reads it at next start. If a PAT is exposed, remove/replace the credential, stop the supervisor/containers, inspect runners/actions audit log, delete only unexpected `mjobs-local-*` runner IDs, and investigate before restarting.
+
+Start (foreground; default 1 runner, `--cpus=2`):
+
+```powershell
+.\infra\local-runner\scripts\Start-LocalRunner.ps1 -LogFile H:\MJobs-Local\runner\logs\launcher.log
+```
+
+Scale to two runners (`--cpus=3` each; still no `.wslconfig` change):
+
+```powershell
+$env:MJOBS_RUNNER_SLOTS = '2'
+.\infra\local-runner\scripts\Start-LocalRunner.ps1 -LogFile H:\MJobs-Local\runner\logs\launcher.log
+# or: .\infra\local-runner\scripts\Start-LocalRunner.ps1 -Slots 2 -Profile stage1_dual
+```
+
+The supervisor refuses to start if the image is absent, `mjobs-runners-internal` is missing/not internal, or `mjobs-egress-proxy` is not running. It refuses new launches below VM/host free-space floors. Ctrl-C requests stop: no new launches, active containers stopped with 30s timeout, per-launch volumes removed, own JIT runner IDs deleted, offline `mjobs-local-*` entries reconciled by prefix. Verify read-only:
+
+```powershell
+gh api repos/MulattoTech/MJobs/actions/runners --jq '{total_count, runners: [.runners[] | {id,name,status,busy,labels:[.labels[].name]}]}'
+docker ps --filter label=mjobs.runner=1
+docker volume ls -q --filter label=mjobs.runner=1
+```
+
+The launcher status log is `H:\MJobs-Local\runner\logs\launcher.log` (rotating max 10 MB × 3; status only; never PAT/JIT/job output). Container logs use Docker `local` driver 10 MB × 3; GitHub job logs/artifacts stay on GitHub (artifact retention 7 days; advisory workflow uploads no artifacts).
+
+## Stop / update / remove / rollback
+
+1. **Stop:** Ctrl-C in the supervisor; wait for cleanup. If wedged, inspect exact names first (`docker ps --filter label=mjobs.runner=1`) and `docker stop -t 30 <mjobs-local-...>`; then supervisor cleanup or `docker rm -f <mjobs-local-...>` only for verified local names. Remove only labeled `mjobs-ws-*` volumes after containers are gone. Reconcile offline runners via read-only listing + DELETE only IDs whose names start `mjobs-local-`.
+2. **Update image:** build a new tagged image `mjobs-ci-runner:YYYYMMDD-<shortsha>`, scan, record manifest, stop supervisor, start supervisor with the new `-Image` tag; keep the previous tag for rollback; remove only the superseded `mjobs-ci-runner:<old>` tag.
+3. **Remove fully:** stop supervisor/containers, remove labeled volumes, unregister any `mjobs-local-*` runner leftovers by exact ID, `docker image rm mjobs-ci-runner:<tag>`, `docker compose down` (only this project; proxy removal), `docker network rm mjobs-runners-internal mjobs-runners-egress` only when unused by this project. Never prune unrelated Docker resources.
+4. **Rollback to hosted:** stop supervisor and containers; unregister leftover `mjobs-local-*` runners; cancel/re-run any queued advisory runs if desired. Required PR checks were never routed locally; confirm a PR shows hosted `CI / required` from hosted `python`/`web`/`repository`. No workflow revert is required for rollback of advisory runs; if the advisory workflow itself must be removed, revert its PR normally.
+
+## Disk watchdog, log redaction, and incident response
+
+- Watchdog: every 15s the supervisor measures workspace usage (`docker exec <name> du -sk /var/lib/mjobs-runner`) and Docker VM free space (`docker exec <name> df -Pk /var/lib/mjobs-runner`); prelaunch VM free uses a read-only throwaway `df -P /` container. Workspace >8 GiB (configurable 8–10 GiB) → `docker kill` + remove + delete runner + `ALERT:` log. Free space below VM floor 10 GiB or H: floor 100 GiB → refuse launches and alert; low free during a run logs an `ALERT:` line. Fixed-size backing store (loop-mounted ext4 or xfs quota) is a future improvement requiring host-side change/review.
+- Idle vs busy: status is polled from the Actions runners API; online idle runners recycle after 15 min (`--ephemeral` still waits for a job), busy runners max 25 min, and never-connected runners expire after 3 min startup timeout.
+- Log redaction: entrypoint never uses `set -x`; JIT config arrives only on stdin and is normalized in memory; supervisor passes JIT only to container stdin; PAT arrives only from credential storage/env/stdin; error paths are generic/redacted and never include headers/bodies. No host job-output log is written; container logs are bounded as above.
+- **Incident cleanup/unregister:** stop supervisor immediately; `docker ps --filter label=mjobs.runner=1` then remove only verified `mjobs-local-*` containers/labeled volumes; list `gh api repos/MulattoTech/MJobs/actions/runners` and DELETE only unexpected `mjobs-local-*` IDs; review recent Actions runs/audit log; rotate the dedicated PAT if exposure is possible (never host gh auth in containers); rebuild image/proxy and purge any host artifacts after review; do not restart until Dylan/coordinator approves and root cause is fixed. Preserve sanitized evidence outside the repo.
+
+## Egress proxy allow-list maintenance
+
+- `proxy/squid.conf` is the runtime control; `proxy/allowlist.py` mirrors the intended policy for static tests. Current CONNECT allow-list (port 443 only): `.github.com`, `github.com`, `api.github.com`, `codeload.github.com`, `.actions.githubusercontent.com`, `pipelines.actions.githubusercontent.com`, `results-receiver.actions.githubusercontent.com`, `.githubusercontent.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`, `.blob.core.windows.net`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`.
+- Private/link-local/loopback/CGNAT/benchmark/multicast/reserved IPv4/IPv6 destinations are denied by `dst` ACLs (including Docker Desktop host gateway ranges); raw IPs and non-listed names hit `http_access deny all`. The proxy has no published host port; source is restricted to the internal subnet `172.30.240.0/24`.
+- To change the allow-list: edit `squid.conf` and `allowlist.py`, add/update unit tests in `tests/unit/test_local_runner.py`, rebuild/restart only `egress-proxy` with Dylan's approval, then smoke-test allowed and denied domains from a temporary runner/network check. Never add private IPs, wildcards broader than a reviewed suffix, or host gateway names.
+
+## Port audit and `tcp://localhost:2375` verification (read-only commands; no host changes)
+
+Run before go-live and record results (do not modify Docker/WSL/Windows settings without Dylan's approval):
+
+```powershell
+# Docker Desktop: Settings > General > "Expose daemon on tcp://localhost:2375 without TLS" must be OFF.
+# Read-only absence checks:
+Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalPort -eq 2375
+docker -H tcp://localhost:2375 version   # must fail; if it succeeds, stop and review with Dylan
+Get-Content "$env:APPDATA\Docker\settings-store.json" | Select-String -Pattern '2375|ExposeDaemon|TLS' -SimpleMatch
+
+# Published port inventory and listener review (no firewall/config changes):
+docker ps --format '{{.Names}}\t{{.Ports}}'
+Get-NetTCPConnection -State Listen | Sort-Object LocalPort | Select-Object LocalAddress,LocalPort,OwningProcess
+docker network inspect mjobs-runners-internal --format '{{json .}}'
+```
+
+Review every published service reachable on LAN/loopback; the proxy is the runner's only intended egress path. Do not assume `host.docker.internal` alone is a boundary (the proxy/RFC1918 deny is the control).
+
+## Policy checker and non-blocking guarantees
+
+- `tools/ci/check_repository.py` is deny-by-default: every job's `runs-on` must be an exact fixed hosted label or an exact `(workflow file, job id)` allow-list entry. Allow-listed local jobs require exact parsed `[self-hosted, mjobs-local]`, exact owner/bot guard text, restricted triggers (`pull_request`/`workflow_dispatch`; `push` only if a future Option E is explicitly allowlisted), no banned triggers (`pull_request_target`, `workflow_run`, `merge_group`, `issue_comment`, `schedule`), no external reusable `uses:` job calls (only `./`), no secrets/environment/write job permissions, no `container`/`services`, no cache actions/cache inputs, and a workflow name that is neither `CI - fast` nor in any `workflow_run.workflows` list. This is a **lint/reviewer aid, not a runtime security control**.
+- `.github/CODEOWNERS` assigns `.github/workflows/**`, `tools/ci/**`, and `infra/local-runner/**` to `@MulattoTech`.
+- Required checks are untouched: `ci.yml`'s `required` job needs only `python`, `web`, `repository`; all run on hosted `ubuntu-24.04`; `CI / required` remains the single ruleset-required status. `verified_review.cjs` checks only its listed five exact check names (`CI / required`, integration, Compose, dependency review, secret scan) and does not list the local advisory workflow/jobs. An unlisted pending local advisory check therefore cannot block the required check or the listed verification path; it can be left pending/cancelled and is never acceptance evidence.
+
+## Residual risks and NOT_RUN / unverified items
+
+Residual risks accepted only for the advisory stage after review:
+1. Same-repo write access (Dylan/agents/bots with push) is code execution on the Docker Desktop VM; prompt-injected bots/Copilot branches are same-repo.
+2. Kernel/container escape is mitigated (non-root, cap-drop ALL, no socket, no-new-privileges, default seccomp) but not impossible; the WSL2 distro shares a VM with other Desktop containers and auto-mounted Windows drives. Dedicated VM/Enhanced Container Isolation is a later phase.
+3. Egress/LAN risk remains non-zero until the proxy's CONNECT/DNS-private-denial behavior is smoke-tested; the internal network removes routing but the proxy is the enforcement point.
+4. Resource/disk contention remains bounded-but-nonzero; workspace hard limit kills after exceedance, VM disk fill is not a fixed-size backing store.
+5. GitHub platform limits: no self-hosted→hosted fallback; advisory checks can stay pending up to 24h; required path stays hosted.
+6. actions-runner tarball is checksum-verified only (no release signature); apt packages are version-locked in the build manifest but not bit-reproducible. Node is checksum + GPG signature verified.
+7. Advisory results are PR-controlled and never acceptance evidence.
+
+**Validated / NOT_RUN in this implementation:**
+- **PASS (build-only):** local `docker build` of the pinned runner image (Ubuntu 24.04 digest, hash-locked Python install + `pip check`, signed Node SHASUMS256 GPG verification, Node 24.24.0, actions-runner v2.339.1 SHA-256 + `ldd` no-missing-library check, apt/pip manifest file creation) and local `docker build` of the proxy image with `squid -k parse` validating `squid.conf`. No container was started and no runner was registered; validation tags were local only.
+- **NOT_RUN / unverified:** container start, Docker Compose proxy/network start, live `--init`/PID1, read-only rootfs volume copy-up ownership, HOME-on-volume, `/tmp` `noexec` compatibility with temp-script tests, npm cold-cache timing, memory/CPU peaks, disk watchdog inside Docker VM, proxy CONNECT/DNS denial runtime smoke, host port audit, `tcp://localhost:2375` absence, and runner registration/JIT launch (no Dylan yes for containers/registration).
+- **Trivy/Grype image scan is NOT_RUN** because neither scanner is installed and no host package install was authorized; `Invoke-ImageScan.ps1` fails HIGH/CRITICAL when the owner runs it. The validation build image creation time is 2026-12-19 (<25 days); production image scan/age/provenance checks remain required after Dylan's explicit yes and before go-live.
+- Independent DeepSeek GO + Claude security review of this concrete PR and Dylan's explicit registration yes are **pending**.
