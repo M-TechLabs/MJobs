@@ -15,9 +15,9 @@ class JobTasksMount458Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="mjobs-task-mount-458-") as directory:
             store = Store(f"sqlite:///{(Path(directory) / 'mount.db').as_posix()}")
             store.migrate()
-            store.save_profile(dict(PROFILE))
             try:
                 client = TestClient(create_app(store, "http://127.0.0.1:1", directory))
+                store.save_profile(dict(PROFILE))
                 paths = client.get("/openapi.json").json()["paths"]
                 self.assertIn("/profiles/{profile_id}/jobs/{job_id}/tasks", paths)
                 self.assertIn("/profiles/{profile_id}/task-reminders/scan", paths)
