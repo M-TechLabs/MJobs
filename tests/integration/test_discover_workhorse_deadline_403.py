@@ -127,7 +127,13 @@ class TestDiscoverWorkhorseDeadline(unittest.TestCase):
                 self.assertLessEqual(observed_seconds, observation_limit)
                 self.assertEqual(result.type, Result.Type.SUCCESSFUL)
                 self.assertIsNone(result.exc_string)
-                self.assertFalse(recovery.workhorse_fixture.running(worker.horse))
+                # RQ 2.12 commits the finished result before perform_job
+                # returns to main_work_horse, which then calls os._exit(0).
+                # Wait for the natural exit instead of racing that commit.
+                recovery.until(
+                    lambda: not recovery.workhorse_fixture.running(worker.horse),
+                    "DISCOVER workhorse did not exit within 5s after result", seconds=5,
+                )
                 self.assertEqual(result.return_value, {
                     "operation_id": identifier,
                     "status": "DEAD_LETTERED",
