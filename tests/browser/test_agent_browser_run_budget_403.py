@@ -26,7 +26,7 @@ from services.discovery.sources.registry import (
     DEFAULT_SOURCE_ADAPTER_REGISTRY, SourceAdapterRegistry,
 )
 from tests.integration.test_spine import PROFILE
-from workers.operations import OperationCancelled
+from workers.operations import OperationCancelled, OperationTimedOut
 from workers.tasks import execute_operation
 
 
@@ -328,7 +328,12 @@ class _FixturePage:
 
     def locator(self, selector):
         if selector == 'script[type="application/ld+json"]':
-            return SimpleNamespace(all_text_contents=lambda: self.current["json_ld"])
+            def all_text_contents():
+                hook = getattr(self.context, "after_json_ld_read", None)
+                if hook is not None:
+                    hook()
+                return self.current["json_ld"]
+            return SimpleNamespace(all_text_contents=all_text_contents)
         if selector == 'a[rel="next"]':
             locator = _FixtureLocator(
                 self.current.get("next"),
@@ -356,6 +361,7 @@ class _FixtureContext:
         self.subframe_document_request = False
         self.duplicate_main_frame_request = False
         self.stale_document_request = False
+        self.after_json_ld_read = None
         self.close_count = 0
         self.browser_close_count = 0
 
@@ -513,6 +519,36 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
             )).mappings().one())
             jobs = list(connection.execute(select(m.jobs.c.id)))
         return operation, terminal, jobs
+
+    def test_deadline_is_rechecked_after_browser_output_extraction(self):
+        class _Check:
+            expired = False
+
+            def __call__(self):
+                if self.expired:
+                    raise OperationTimedOut("OPERATION_TIMEOUT")
+
+            def consume_page(self):
+                pass
+
+            def remaining_seconds(self):
+                return 5
+
+        check = _Check()
+        context = _FixtureContext(self.fixture_pages)
+        context.after_json_ld_read = lambda: setattr(check, "expired", True)
+        source = BrowserCollection("fixture", check=check, trusted_origin=ORIGIN)
+
+        with patch(
+                "playwright.sync_api.sync_playwright",
+                side_effect=lambda: _fixture_playwright(context)), patch.object(
+                    BrowserCollection, "_fetch_document",
+                    return_value=(b"<html></html>", "text/html")):
+            with self.assertRaises(OperationTimedOut):
+                source.search()
+
+        self.assertEqual(context.close_count, 1)
+        self.assertEqual(context.browser_close_count, 1)
 
     def test_default_browser_provider_is_disabled_without_server_origin_config(self):
         with patch.dict(os.environ, {}, clear=False):
