@@ -1,12 +1,14 @@
+#Requires -Version 7.3
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$Sha,
-    [string]$Project = 'mjobs-micro',
+    [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,62}$')][string]$Project = 'mjobs-micro',
     [ValidateRange(1024,65535)][int]$Port = 18801,
     [Parameter(Mandatory=$true)][string]$ReleaseRoot,
     [Parameter(Mandatory=$true)][string]$BaseDir,
     [Parameter(Mandatory=$true)][string]$ArchiveRoot,
     [Parameter(Mandatory=$true)][string]$EnvSource,
+    [Parameter(Mandatory=$true)][string]$PythonExe,
     [switch]$DryRun
 )
 
@@ -61,13 +63,39 @@ function ConvertFrom-JsonMap {
     return ConvertTo-HashtableValue (ConvertFrom-Json -InputObject $Json)
 }
 
+function ConvertTo-UtcDateTimeOffset {
+    param([Parameter(Mandatory=$true)]$Value)
+    if ($Value -is [DateTimeOffset]) { return $Value.ToUniversalTime() }
+    if ($Value -is [DateTime]) {
+        if ($Value.Kind -eq [DateTimeKind]::Utc) { return [DateTimeOffset]::new($Value) }
+        if ($Value.Kind -eq [DateTimeKind]::Local) { return ([DateTimeOffset]$Value).ToUniversalTime() }
+        throw 'Timestamp has no explicit timezone'
+    }
+    $parsed = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse([string]$Value,[Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::RoundtripKind,[ref]$parsed)) { throw 'Timestamp is invalid' }
+    return $parsed.ToUniversalTime()
+}
+
+function Protect-FailureMessage {
+    param([string]$Message)
+    if ([string]::IsNullOrWhiteSpace($Message)) { return 'Operation failed without a diagnostic message' }
+    $safe = $Message -replace '(?i)(password|passwd|secret|token|api[_-]?key|credential)(\s*[:=]\s*)[^\s;,]+', '$1$2[REDACTED]'
+    $safe = $safe -replace '(?i)([?&](?:code|token|key|secret|state)=)[^&\s]+', '$1[REDACTED]'
+    if ($safe.Length -gt 500) { $safe = $safe.Substring(0,500) }
+    return $safe
+}
+
 function Parse-IcaclsAcl {
-    param([string[]]$Lines, [string]$Principal=$script:Owner, [switch]$Directory)
-    # icacls also emits a filename header and a success summary. Parse only ACL-shaped lines,
-    # so C:\Users\Dylan in the path can never be mistaken for a Users ACL entry.
+    param([string[]]$Lines, [string]$Path, [string]$Principal=$script:Owner, [switch]$Directory)
+    # icacls puts its first ACE on the path line; strip that exact prefix before parsing.
     $entries = @()
-    foreach ($line in @($Lines)) {
-        $match = [regex]::Match($line, '^\s*(?<identity>.+?):(?<rights>(?:\([A-Z,]+\))+?)\s*$')
+    for ($index = 0; $index -lt @($Lines).Count; $index++) {
+        $line = [string]$Lines[$index]
+        if ($index -eq 0 -and $Path -and $line.StartsWith($Path, [StringComparison]::OrdinalIgnoreCase)) {
+            $line = $line.Substring($Path.Length)
+        }
+        $match = [regex]::Match($line, '^\s*(?<identity>[^:]+):(?<rights>(?:\([A-Z,]+\))+)\s*$')
         if ($match.Success) {
             $entries += [pscustomobject]@{ Identity=$match.Groups['identity'].Value.Trim(); Rights=$match.Groups['rights'].Value }
         }
@@ -80,17 +108,49 @@ function Parse-IcaclsAcl {
 
 function Set-PrivateAcl {
     param([string]$Path, [switch]$Directory)
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Protected path cannot be a link or reparse point' }
+    $Path = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $Path).Path)
     $grant = if ($Directory) { "$script:Owner`:(OI)(CI)F" } else { "$script:Owner`:(F)" }
     [void](Invoke-Native 'icacls.exe' @($Path, '/reset'))
     [void](Invoke-Native 'icacls.exe' @($Path, '/inheritance:r', '/grant:r', $grant))
     $acl = Invoke-Native 'icacls.exe' @($Path)
-    if (-not (Parse-IcaclsAcl -Lines $acl -Directory:$Directory)) { throw 'Owner-only ACL verification failed' }
+    if (-not (Parse-IcaclsAcl -Lines $acl -Path $Path -Directory:$Directory)) { throw 'Owner-only ACL verification failed' }
 }
 
 function Assert-PrivateAcl {
     param([string]$Path, [switch]$Directory)
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Protected path cannot be a link or reparse point' }
+    $Path = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $Path).Path)
     $acl = Invoke-Native 'icacls.exe' @($Path)
-    if (-not (Parse-IcaclsAcl -Lines $acl -Directory:$Directory)) { throw 'Protected path ACL is not Dylan-only' }
+    if (-not (Parse-IcaclsAcl -Lines $acl -Path $Path -Directory:$Directory)) { throw 'Protected path ACL is not Dylan-only' }
+}
+
+function Ensure-PrivateDirectory {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    if (Test-Path -LiteralPath $Path) {
+        $item = Get-Item -LiteralPath $Path -Force
+        if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Protected directory cannot be a file or link' }
+        Assert-PrivateAcl -Path $Path -Directory
+        return
+    }
+    New-Item -ItemType Directory -Path $Path -Force | Out-Null
+    Set-PrivateAcl -Path $Path -Directory
+}
+
+function Assert-DeploymentTarget {
+    param([string]$ProjectName, [int]$TargetPort)
+    if ($ProjectName -notmatch '^[a-z0-9][a-z0-9_-]{0,62}$') { throw 'Compose project name is invalid' }
+    if ($ProjectName -eq 'mjobs-micro') {
+        if ($TargetPort -ne 18801) { throw 'The live project is fixed to port 18801' }
+        return 'live'
+    }
+    if ($ProjectName.StartsWith('mjobs-micro', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'A rehearsal project must never use an mjobs-micro project name'
+    }
+    if ($ProjectName -eq 'mjobs-deploy-rehearsal' -and $TargetPort -eq 18901) { return 'rehearsal' }
+    throw 'Only the protected live target or the isolated mjobs-deploy-rehearsal target is accepted'
 }
 
 function Parse-PsqlRows {
@@ -112,12 +172,19 @@ function Parse-PsqlRows {
 }
 
 function Test-AccessRedirect {
-    param([int]$StatusCode, [string]$Location)
+    param([int]$StatusCode, [string]$Location, [string]$PublicHost)
     if ($StatusCode -ne 302 -or [string]::IsNullOrWhiteSpace($Location)) { return $false }
+    if (-not (Test-PublicDnsName $PublicHost)) { return $false }
     try { $uri = [Uri]$Location } catch { return $false }
     return ($uri.Scheme -eq 'https' -and [string]::IsNullOrEmpty($uri.UserInfo) -and $uri.Port -eq 443 -and
         $uri.DnsSafeHost -match '(^|\.)[a-z0-9-]+\.cloudflareaccess\.com$' -and
-        $uri.AbsolutePath -match '^/cdn-cgi/access/login/[^/?#]+$')
+        [string]::Equals($uri.AbsolutePath, "/cdn-cgi/access/login/$PublicHost", [StringComparison]::OrdinalIgnoreCase))
+}
+
+function Test-PublicDnsName {
+    param([string]$Name)
+    if ([string]::IsNullOrWhiteSpace($Name) -or $Name.Length -gt 253) { return $false }
+    return $Name -match '^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$'
 }
 
 function Get-AccessStatus {
@@ -132,7 +199,8 @@ function Get-AccessStatus {
     try {
         $status = [int]$response.StatusCode
         $location = [string]$response.Headers['Location']
-        if (-not (Test-AccessRedirect $status $location)) { throw 'Public URL is not a Cloudflare Access 302' }
+        $expectedHost = ([Uri]$Url).DnsSafeHost
+        if (-not (Test-AccessRedirect $status $location $expectedHost)) { throw 'Public URL is not a matching Cloudflare Access 302' }
         return @{status=$status; destination='cloudflare-access-login'}
     } finally { $response.Close() }
 }
@@ -158,6 +226,47 @@ function Get-DatabaseInventory {
         $counts[$table] = [long]$countRows[0][0]
     }
     return @{head=[string]$head[0][0]; table_count=$tables.Count; row_counts=$counts}
+}
+
+function Get-DatabaseSnapshot {
+    param([string]$ProjectName,[string]$WorkingDirectory)
+    $inventory = Get-DatabaseInventory $ProjectName
+    $python = Get-PythonExecutable
+    $lines = Invoke-Native $python @('-m','cli.database_fingerprint','--project',$ProjectName) -WorkingDirectory $WorkingDirectory
+    if ($lines.Count -ne 1 -or $lines[0] -notmatch '^[0-9a-f]{64}$') { throw 'Database data fingerprint is invalid' }
+    $inventory.data_sha256 = $lines[0]
+    return $inventory
+}
+
+function Test-DatabaseSnapshotEqual {
+    param([hashtable]$Left,[hashtable]$Right)
+    if ($null -eq $Left -or $null -eq $Right -or $Left.head -ne $Right.head -or
+        $Left.table_count -ne $Right.table_count -or $Left.data_sha256 -ne $Right.data_sha256) { return $false }
+    if ($Left.row_counts.Count -ne $Right.row_counts.Count) { return $false }
+    foreach ($table in $Left.row_counts.Keys) {
+        if (-not $Right.row_counts.Contains($table) -or $Left.row_counts[$table] -ne $Right.row_counts[$table]) { return $false }
+    }
+    return $true
+}
+
+function Get-TargetMigrationHead {
+    param([string]$Commit,[string]$SourcePath=$null)
+    $python = Get-PythonExecutable
+    if ($SourcePath) {
+        $lines = Invoke-Native $python @('-m','cli.target_migration_head','--source',$SourcePath) -WorkingDirectory $SourcePath
+    } else {
+        $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
+        $lines = Invoke-Native $python @('-m','cli.target_migration_head','--repo',$repoRoot,'--sha',$Commit) -WorkingDirectory $repoRoot
+    }
+    if ($lines.Count -ne 1 -or $lines[0] -notmatch '^[A-Za-z0-9_-]{1,64}$') { throw 'Target Alembic head is invalid or ambiguous' }
+    return $lines[0]
+}
+
+function Get-MigrationPlan {
+    param([string]$LiveHead,[string]$TargetHead)
+    if (-not $LiveHead -or -not $TargetHead) { throw 'Live and target migration heads are required' }
+    if ($LiveHead -eq $TargetHead) { return 'no_migration' }
+    return 'guarded_migration'
 }
 
 function Get-QueueLengths {
@@ -227,6 +336,7 @@ function Assert-TargetEnvironment {
         }
     }
     if (-not $Variables.MJOBS_PUBLIC_HOST) { throw 'MJOBS_PUBLIC_HOST is missing from protected environment' }
+    if (-not (Test-PublicDnsName ([string]$Variables.MJOBS_PUBLIC_HOST))) { throw 'MJOBS_PUBLIC_HOST is not a valid DNS name' }
     return [string]$Variables.MJOBS_PUBLIC_HOST
 }
 
@@ -256,15 +366,30 @@ function Get-WriterContainerIds {
 }
 
 function Get-StatefulContainerIds {
+    param([string]$ProjectName=$Project)
     $facts = @{}
-    foreach ($name in @('mjobs-micro-postgres-1','mjobs-micro-redis-1','mjobs-micro-cloudflared')) {
+    foreach ($name in @("$ProjectName-postgres-1","$ProjectName-redis-1")) {
         $inspect = Invoke-Native 'docker.exe' @('inspect','--format','{{.Id}}|{{.State.Status}}|{{.RestartCount}}',$name)
         if ($inspect.Count -ne 1) { throw "Stateful container inspection failed: $name" }
         $parts = $inspect[0] -split '\|',3
         if ($parts.Count -ne 3 -or $parts[1] -ne 'running') { throw "Stateful service is not running: $name" }
         $facts[$name] = @{id=$parts[0]; restart_count=[int]$parts[2]}
     }
+    $tunnelName = "$ProjectName-cloudflared"
+    if (Test-ContainerPresent $tunnelName) {
+        $inspect = Invoke-Native 'docker.exe' @('inspect','--format','{{.Id}}|{{.State.Status}}|{{.RestartCount}}',$tunnelName)
+        if ($inspect.Count -ne 1) { throw "Optional tunnel inspection failed: $tunnelName" }
+        $parts = $inspect[0] -split '\|',3
+        if ($parts.Count -ne 3 -or $parts[1] -ne 'running') { throw "Optional tunnel is not running: $tunnelName" }
+        $facts[$tunnelName] = @{id=$parts[0]; restart_count=[int]$parts[2]}
+    }
     return $facts
+}
+
+function Test-ContainerPresent {
+    param([string]$Name)
+    $null = & docker.exe inspect $Name 2>$null
+    return ($LASTEXITCODE -eq 0)
 }
 
 function Assert-AppContainerHealth {
@@ -293,7 +418,8 @@ function Assert-StatefulContainersUnchanged {
 }
 
 function Assert-RollbackHealth {
-    param([string]$ProjectName, [string]$ExpectedSha, [string]$ExpectedHead, [string]$Url)
+    param([string]$ProjectName, [string]$ExpectedSha, [string]$ExpectedHead, [string]$Url,
+          [string]$FingerprintSourcePath,[hashtable]$ExpectedSnapshot)
     $deployment = Invoke-HttpJson ($Url.TrimEnd('/') + '/__deployment')
     if ($deployment.status -ne 200 -or $deployment.body.commit -ne $ExpectedSha -or
         $deployment.body.operation_mode -ne 'PERSONAL') { throw 'Rollback deployment identity verification failed' }
@@ -309,8 +435,64 @@ function Assert-RollbackHealth {
         $settings.body.notifications.enabled -ne $false -or $workers.status -ne 200) {
         throw 'Rollback safety endpoint verification failed'
     }
-    $database = Get-DatabaseInventory $ProjectName
-    if ($database.head -ne $ExpectedHead) { throw 'Rollback database head verification failed' }
+    $database = Get-DatabaseSnapshot $ProjectName $FingerprintSourcePath
+    if ($database.head -ne $ExpectedHead -or
+        ($ExpectedSnapshot -and -not (Test-DatabaseSnapshotEqual $database $ExpectedSnapshot))) {
+        throw 'Rollback database snapshot verification failed'
+    }
+}
+
+function Get-PostDeployVerification {
+    param([string]$TargetSha,[string]$TargetHead,[string]$Url,
+          [hashtable]$PostMigrationBaseline,[hashtable]$StatefulBefore,[string]$WorkingDirectory)
+    $endpoints = [ordered]@{}
+    foreach ($path in @('/__deployment','/ready','/health','/settings','/worker-health')) {
+        $response = Invoke-HttpJson ($Url.TrimEnd('/') + $path)
+        if ($response.status -ne 200) { throw "Post-deploy local endpoint failed: $path" }
+        $endpoints[$path] = $response.body
+    }
+    if ($endpoints['/__deployment'].commit -ne $TargetSha -or
+        $endpoints['/__deployment'].operation_mode -ne 'PERSONAL') { throw 'Post-deploy source SHA or operation mode is wrong' }
+    if ($endpoints['/ready'].status -ne 'ready' -or $endpoints['/ready'].checks.schema -ne $true) { throw 'Post-deploy readiness or schema is not ready' }
+    foreach ($path in @('/health','/settings')) {
+        if ($endpoints[$path].external_submission_enabled -ne $false) { throw 'External submission must remain disabled after deployment' }
+    }
+    if ($endpoints['/settings'].notifications.enabled -ne $false) { throw 'Notifications must remain disabled after deployment' }
+    $workerQueues = @($endpoints['/worker-health'].queues)
+    $expectedQueues = @($script:Queues | Sort-Object)
+    $reportedQueues = @($workerQueues | ForEach-Object { [string]$_.name } | Sort-Object)
+    if ($workerQueues.Count -ne $expectedQueues.Count -or (@(Compare-Object $reportedQueues $expectedQueues).Count -gt 0) -or
+        @($workerQueues | Where-Object { $_.active_workers -lt 1 -or $_.stale_workers -gt 0 }).Count -gt 0) {
+        throw 'Post-deploy worker health is incomplete'
+    }
+    $database = Get-DatabaseSnapshot $Project $WorkingDirectory
+    if ($database.head -ne $TargetHead) { throw 'Post-deploy database head differs from the candidate migration head' }
+    if (-not (Test-DatabaseSnapshotEqual $database $PostMigrationBaseline)) { throw 'Post-deploy database data changed during verification' }
+    Assert-AppContainerHealth $Project
+    Assert-StatefulContainersUnchanged $StatefulBefore
+    if ((Get-HttpStatus ($Url.TrimEnd('/') + '/')) -ne 200) { throw 'SPA root did not return HTTP 200' }
+    return @{live_sha=$endpoints['/__deployment'].commit; target_head=$TargetHead; local_endpoints=@($endpoints.Keys);
+             worker_queues=$workerQueues; database=$database; stateful_after=(Get-StatefulContainerIds $Project)}
+}
+
+function Get-RollbackDecision {
+    param([hashtable]$Current,[hashtable]$Before,[hashtable]$PostMigrationBaseline,
+          [string]$TargetHead,[bool]$GuardedArchiveValid)
+    if (Test-DatabaseSnapshotEqual $Current $Before) { return 'R1' }
+    if ($Current.head -eq $TargetHead -and $GuardedArchiveValid -and $null -ne $PostMigrationBaseline -and
+        (Test-DatabaseSnapshotEqual $Current $PostMigrationBaseline)) { return 'R2' }
+    return 'MANUAL_REQUIRED_DATA_CHANGE'
+}
+
+function Get-ExistingContainerIds {
+    param([string[]]$Ids)
+    return ,@($Ids | Where-Object { Test-ContainerPresent $_ })
+}
+
+function Assert-RunningImageId {
+    param([string]$ContainerName,[string]$ExpectedImageId)
+    $image = Invoke-Native 'docker.exe' @('inspect','--format','{{.Image}}',$ContainerName)
+    if ($image.Count -ne 1 -or $image[0] -ne $ExpectedImageId) { throw 'Rollback app container is not using the saved old image ID' }
 }
 
 function Get-HttpStatus {
@@ -330,11 +512,8 @@ function Ensure-MigrateContainer {
 }
 
 function Get-PythonExecutable {
-    $known = 'C:\Tools\Dev\MJobs\.venv\Scripts\python.exe'
-    if (Test-Path -LiteralPath $known) { return $known }
-    $command = Get-Command python.exe -ErrorAction SilentlyContinue
-    if (-not $command) { throw 'Python executable is unavailable' }
-    return $command.Source
+    if (-not (Test-Path -LiteralPath $PythonExe -PathType Leaf)) { throw 'Explicit Python executable is unavailable' }
+    return [IO.Path]::GetFullPath($PythonExe)
 }
 
 function Set-ComposeContext {
@@ -357,12 +536,16 @@ function Verify-BackupAndRestoreProof {
     param([string]$Archive, [string]$ReleasePath)
     $manifestPath = Join-Path $Archive 'manifest.json'
     $manifest = ConvertFrom-JsonMap (Get-Content -LiteralPath $manifestPath -Raw)
-    $created = [DateTimeOffset]::Parse($manifest.created_at)
+    $created = ConvertTo-UtcDateTimeOffset $manifest.created_at
     if (([DateTimeOffset]::UtcNow - $created).TotalHours -gt 24 -or $created -gt [DateTimeOffset]::UtcNow) {
         throw 'Database backup must be within 24 hours'
     }
     $python = Get-PythonExecutable
-    [void](Invoke-Native $python @('-m','cli.local_backup','verify','--archive',$Archive) -WorkingDirectory $ReleasePath)
+    $workingDirectory = $ReleasePath
+    if (-not (Test-Path -LiteralPath $workingDirectory -PathType Container)) {
+        $workingDirectory = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
+    }
+    [void](Invoke-Native $python @('-m','cli.local_backup','verify','--archive',$Archive) -WorkingDirectory $workingDirectory)
     $manifestHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $proofPath = Join-Path $ArchiveRoot 'restore-proof.json'
     if (-not (Test-Path -LiteralPath $proofPath)) { throw 'Restore proof evidence is missing' }
@@ -374,23 +557,58 @@ function Verify-BackupAndRestoreProof {
     return @{created_at=$created.ToString('o'); manifest_sha256=$manifestHash; restore_proof='PASS'; archive=$Archive}
 }
 
+function Assert-ExistingRelease {
+    param([string]$Commit,[string]$ReleasePath,[string]$RepoRoot)
+    if (-not (Test-Path -LiteralPath $ReleasePath -PathType Container)) { throw 'Verified prior release directory is missing' }
+    Assert-PrivateAcl -Path $ReleasePath -Directory
+    [void](Assert-ReleaseSourceTree $Commit $ReleasePath $RepoRoot)
+    $envPath = Join-Path $ReleasePath '.env'
+    Assert-PrivateAcl -Path $envPath
+    $expectedOverlay = (Invoke-Native 'git.exe' @('-C',$RepoRoot,'rev-parse',"$Commit`:infra/deploy/windows/compose.micro.yml"))[0].Trim()
+    if ((Get-GitBlobHash (Join-Path $ReleasePath 'compose.micro.yml')) -ne $expectedOverlay) {
+        throw 'Prior release overlay does not match its deployment SHA'
+    }
+    $vars = @{}
+    foreach ($line in Get-Content -LiteralPath $envPath) {
+        if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { $vars[$Matches[1]] = $Matches[2].Trim('"').Trim("'") }
+    }
+    if ($vars.MJOBS_DEPLOY_SHA -ne $Commit -or $vars.MJOBS_IMAGE -ne "mjobs-micro:sha-$Commit") {
+        throw 'Prior protected release environment does not bind to its deployment SHA'
+    }
+    return $vars
+}
+
+function Assert-DataBearingProof {
+    param([string]$DatabaseMode,[string]$TargetSha,[string]$ProofPath)
+    if ($DatabaseMode -eq 'baseline') { return 'baseline_restore_proof_only' }
+    if ($DatabaseMode -ne 'data-bearing') { throw 'Database mode is unknown' }
+    if (-not (Test-Path -LiteralPath $ProofPath -PathType Leaf)) { throw 'Data-bearing database rehearsal proof is missing' }
+    Assert-PrivateAcl -Path $ProofPath
+    $proof = ConvertFrom-JsonMap (Get-Content -LiteralPath $ProofPath -Raw)
+    if ($proof.database_mode -ne 'data-bearing' -or $proof.target_sha -ne $TargetSha -or
+        $proof.restore_result -ne 'PASS' -or $proof.migration_rehearsal -ne 'PASS' -or
+        $proof.lossy_migration_rehearsal -ne 'PASS') {
+        throw 'Data-bearing database requires matching restore and lossy-migration rehearsal evidence'
+    }
+    return 'data_bearing_restore_and_migration_proofs'
+}
+
 function Test-DeploymentRateLimit {
-    $statePath = Join-Path $BaseDir 'deploy-state.json'
+    $statePath = Join-Path $BaseDir ("deploy-state-$Project.json")
     if (-not (Test-Path -LiteralPath $statePath)) { return }
     Assert-PrivateAcl -Path $statePath
     $state = ConvertFrom-JsonMap (Get-Content -LiteralPath $statePath -Raw)
     $timestamp = if ($state.last_attempt_utc) { $state.last_attempt_utc } else { $state.last_success_utc }
     if ($timestamp) {
-        $last = [DateTimeOffset]::Parse($timestamp)
+        $last = ConvertTo-UtcDateTimeOffset $timestamp
         if (([DateTimeOffset]::UtcNow - $last).TotalHours -lt 6) { throw 'One deployment per six-hour window is enforced' }
     }
 }
 
 function Write-DeploymentState {
     param([string]$Commit, [string]$AttemptUtc=$null, [string]$SuccessUtc=$null)
-    New-Item -ItemType Directory -Path $BaseDir -Force | Out-Null
-    Set-PrivateAcl -Path $BaseDir -Directory
-    $statePath = Join-Path $BaseDir 'deploy-state.json'
+    Ensure-PrivateDirectory -Path $BaseDir
+    $statePath = Join-Path $BaseDir ("deploy-state-$Project.json")
     $state = @{sha=$Commit}
     if ($AttemptUtc) { $state.last_attempt_utc = $AttemptUtc }
     if ($SuccessUtc) { $state.last_success_utc = $SuccessUtc }
@@ -399,6 +617,41 @@ function Write-DeploymentState {
     Set-PrivateAcl -Path $temporary
     Move-Item -LiteralPath $temporary -Destination $statePath -Force
     Set-PrivateAcl -Path $statePath
+}
+
+function Enter-DeployLock {
+    Ensure-PrivateDirectory -Path $BaseDir
+    $path = Join-Path $BaseDir ("deploy-lock-$Project.lck")
+    try {
+        $create = [IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::ReadWrite)
+        $create.Dispose()
+    }
+    catch { throw 'Another deploy operation is active or a protected stale lock needs operator review' }
+    $stream = $null
+    try {
+        Set-PrivateAcl -Path $path
+        $stream = [IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        $bytes = [Text.Encoding]::UTF8.GetBytes(([ordered]@{project=$Project;sha=$Sha;started_utc=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json -Compress))
+        $stream.Write($bytes,0,$bytes.Length)
+        $stream.Flush()
+        return @{path=$path;stream=$stream}
+    } catch {
+        if ($stream) { $stream.Dispose() }
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+        throw
+    }
+}
+
+function Exit-DeployLock {
+    param([hashtable]$Lease)
+    if (-not $Lease) { return }
+    $root = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $BaseDir).Path).TrimEnd('\')
+    $path = [IO.Path]::GetFullPath($Lease.path)
+    if ([IO.Path]::GetDirectoryName($path) -ne $root -or [IO.Path]::GetFileName($path) -ne "deploy-lock-$Project.lck") {
+        throw 'Refusing to remove an unexpected deploy lock path'
+    }
+    $Lease.stream.Dispose()
+    Remove-Item -LiteralPath $path -Force
 }
 
 function Test-UpdaterDisabled {
@@ -447,76 +700,173 @@ function Get-Preflight {
     }
     $queues = Get-QueueLengths $Project
     if (@($queues.Values | Where-Object { $_ -ne 0 }).Count -gt 0) { throw 'Live queues are not quiescent' }
-    $public = Get-AccessStatus "https://$PublicHost/"
+    $public = if ($Project -eq 'mjobs-micro') { Get-AccessStatus "https://$PublicHost/" } else { @{status='NOT_PROBED'; destination='isolated-rehearsal'} }
     return @{checks=$checks; live_sha=$endpoints['/__deployment'].commit; endpoints=@($endpoints.Keys);
              updater=$updater; database=$database; database_mode=$(if ($baseline) {'baseline'} else {'data-bearing'});
              queues=$queues; public=$public}
 }
 
+function Get-DockerImageIdentity {
+    param([string]$Tag)
+    $lines = & docker.exe image inspect $Tag --format '{{.Id}}|{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>$null
+    if ($LASTEXITCODE -ne 0) { return @{found=$false} }
+    $lines = @($lines | ForEach-Object { [string]$_ })
+    if ($lines.Count -ne 1) { throw 'Docker image identity response is invalid' }
+    $parts = $lines[0] -split '\|',2
+    if ($parts.Count -ne 2 -or $parts[0] -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Docker image identity response is invalid' }
+    return @{found=$true; image_id=$parts[0]; revision=$parts[1]}
+}
+
 function Get-ImageForSha {
     param([string]$Commit, [string]$ReleasePath, [switch]$NoBuild)
     $tag = "mjobs-micro:sha-$Commit"
-    $inspect = & docker.exe image inspect $tag --format '{{.Id}}|{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        $parts = [string]$inspect -split '\|',2
-        if ($parts.Count -ne 2 -or $parts[1] -ne $Commit) { throw 'Existing SHA-tagged image has no matching revision label; refusing silent rebuild' }
-        return @{tag=$tag; image_id=$parts[0]}
+    $identity = Get-DockerImageIdentity $tag
+    if ($identity.found) {
+        if ($identity.revision -ne $Commit) { throw 'Existing SHA-tagged image has no matching revision label; refusing silent rebuild' }
+        return @{tag=$tag; image_id=$identity.image_id}
     }
     if ($NoBuild) { throw 'Exact-SHA image is absent or lacks its immutable revision label' }
     $imageArchive = Join-Path (Join-Path $BaseDir 'images') "$Commit.tar"
     if (Test-Path -LiteralPath $imageArchive) {
         [void](Invoke-Native 'docker.exe' @('load','-i',$imageArchive))
-        $loaded = Invoke-Native 'docker.exe' @('image','inspect',$tag,'--format','{{.Id}}|{{index .Config.Labels "org.opencontainers.image.revision"}}')
-        $loadedParts = [string]$loaded[0] -split '\|',2
-        if ($loadedParts.Count -ne 2 -or $loadedParts[1] -ne $Commit) { throw 'Loaded image does not bind to exact source SHA' }
-        return @{tag=$tag; image_id=$loadedParts[0]; source='archive'}
+        $loaded = Get-DockerImageIdentity $tag
+        if ($loaded.revision -ne $Commit) { throw 'Loaded image does not bind to exact source SHA' }
+        return @{tag=$tag; image_id=$loaded.image_id; source='archive'}
     }
     $dockerfile = Join-Path $ReleasePath 'infra\docker\Dockerfile'
     [void](Invoke-Native 'docker.exe' @('build','--label',"org.opencontainers.image.revision=$Commit",'-t',$tag,'-f',$dockerfile,$ReleasePath))
-    $inspect = Invoke-Native 'docker.exe' @('image','inspect',$tag,'--format','{{.Id}}|{{index .Config.Labels "org.opencontainers.image.revision"}}')
-    $parts = [string]$inspect[0] -split '\|',2
-    if ($parts.Count -ne 2 -or $parts[1] -ne $Commit) { throw 'Built image does not bind to exact source SHA' }
-    return @{tag=$tag; image_id=$parts[0]}
+    $inspect = Get-DockerImageIdentity $tag
+    if ($inspect.revision -ne $Commit) { throw 'Built image does not bind to exact source SHA' }
+    return @{tag=$tag; image_id=$inspect.image_id}
+}
+
+function Get-ImagePlan {
+    param([string]$Commit)
+    $tag = "mjobs-micro:sha-$Commit"
+    $identity = Get-DockerImageIdentity $tag
+    if ($identity.found) {
+        if ($identity.revision -ne $Commit) { throw 'Existing SHA-tagged image has a mismatched revision label' }
+        return @{tag=$tag; image_id=$identity.image_id; action='use_existing'}
+    }
+    $archive = Join-Path (Join-Path $BaseDir 'images') "$Commit.tar"
+    if (Test-Path -LiteralPath $archive) {
+        Assert-PrivateAcl -Path $archive
+        return @{tag=$tag; action='would_load'; archive_name="$Commit.tar"}
+    }
+    return @{tag=$tag; action='would_build'; source_sha=$Commit}
+}
+
+function Get-GitBlobHash {
+    param([string]$Path)
+    $stream = [IO.File]::OpenRead($Path)
+    $sha1 = [Security.Cryptography.SHA1]::Create()
+    try {
+        $prefix = [Text.Encoding]::ASCII.GetBytes("blob $($stream.Length)")
+        $nul = [byte[]]@(0)
+        [void]$sha1.TransformBlock($prefix,0,$prefix.Length,$prefix,0)
+        [void]$sha1.TransformBlock($nul,0,1,$nul,0)
+        $buffer = New-Object byte[] 65536
+        while (($read = $stream.Read($buffer,0,$buffer.Length)) -gt 0) {
+            [void]$sha1.TransformBlock($buffer,0,$read,$buffer,0)
+        }
+        [void]$sha1.TransformFinalBlock([byte[]]@(),0,0)
+        return ([BitConverter]::ToString($sha1.Hash)).Replace('-','').ToLowerInvariant()
+    } finally { $stream.Dispose(); $sha1.Dispose() }
+}
+
+function Assert-ReleaseSourceTree {
+    param([string]$Commit,[string]$ReleasePath,[string]$RepoRoot)
+    $root = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $ReleasePath).Path).TrimEnd('\')
+    $rootPrefix = $root + '\'
+    $manifestLines = Invoke-Native 'git.exe' @('-C',$RepoRoot,'ls-tree','-r','--full-tree',"--format=%(objectmode)|%(objectname)|%(path)",$Commit)
+    $expectedPaths = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($manifestLine in $manifestLines) {
+        $parts = ([string]$manifestLine) -split '\|',3
+        if ($parts.Count -ne 3 -or $parts[0] -notin @('100644','100755') -or $parts[1] -notmatch '^[0-9a-f]{40}$') {
+            throw 'Release source contains an unsupported Git tree entry'
+        }
+        $relative = $parts[2].Replace('/','\')
+        if ([IO.Path]::IsPathRooted($relative) -or $relative.Split('\') -contains '..') { throw 'Release source path escapes its root' }
+        $filePath = [IO.Path]::GetFullPath((Join-Path $root $relative))
+        if (-not $filePath.StartsWith($rootPrefix,[StringComparison]::OrdinalIgnoreCase)) { throw 'Release source path escapes its root' }
+        $item = Get-Item -LiteralPath $filePath -Force -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Release source contains an unsupported link or directory entry' }
+        if ((Get-GitBlobHash $filePath) -ne $parts[1]) { throw "Release source hash mismatch: $relative" }
+        [void]$expectedPaths.Add($relative)
+    }
+    if ($expectedPaths.Count -eq 0) { throw 'Release Git tree is empty' }
+    foreach ($item in Get-ChildItem -LiteralPath $root -File -Recurse -Force) {
+        $relative = $item.FullName.Substring($rootPrefix.Length)
+        if ($relative -in @('.env','compose.micro.yml')) { continue }
+        if (-not $expectedPaths.Contains($relative)) { throw 'Release contains an untracked file' }
+    }
+    return $expectedPaths.Count
+}
+
+function Remove-StageDirectory {
+    param([string]$Path,[string]$Commit)
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $root = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $ReleaseRoot).Path).TrimEnd('\')
+    $target = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $Path).Path).TrimEnd('\')
+    if ([IO.Path]::GetDirectoryName($target) -ne $root -or
+        [IO.Path]::GetFileName($target) -notmatch ('^\.stage-' + [regex]::Escape($Commit) + '-[0-9a-f]{32}$')) {
+        throw 'Refusing to remove a staging directory outside its generated release-root child'
+    }
+    Remove-Item -LiteralPath $target -Recurse -Force
 }
 
 function Stage-Release {
-    param([string]$Commit)
-    if (-not (Test-Path -LiteralPath $EnvSource -PathType Leaf)) { throw 'Protected environment file is missing' }
-    Assert-PrivateAcl -Path $EnvSource
+    param([string]$Commit,[string]$EnvFile=$EnvSource)
+    if (-not (Test-Path -LiteralPath $EnvFile -PathType Leaf)) { throw 'Protected environment file is missing' }
+    Assert-PrivateAcl -Path $EnvFile
     $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
     $resolved = (Invoke-Native 'git.exe' @('-C',$repoRoot,'rev-parse',"$Commit^{commit}"))[0].Trim()
     if ($resolved -ne $Commit) { throw 'Git did not resolve the requested full commit' }
+    Ensure-PrivateDirectory -Path $ReleaseRoot
     $releasePath = Join-Path $ReleaseRoot $Commit
-    if (Test-Path -LiteralPath $releasePath) { throw 'Release directory already exists; refusing overwrite' }
-    New-Item -ItemType Directory -Path $ReleaseRoot -Force | Out-Null
-    Set-PrivateAcl -Path $ReleaseRoot -Directory
-    New-Item -ItemType Directory -Path $releasePath | Out-Null
-    Set-PrivateAcl -Path $releasePath -Directory
-    $tarPath = Join-Path $releasePath 'source.tar'
-    [void](Invoke-Native 'git.exe' @('-C',$repoRoot,'archive','--format=tar','-o',$tarPath,$Commit))
-    [void](Invoke-Native 'tar.exe' @('-xf',$tarPath,'-C',$releasePath))
-    Remove-Item -LiteralPath $tarPath -Force
-    if ((Test-Path -LiteralPath (Join-Path $releasePath '.env')) -or
-        (Test-Path -LiteralPath (Join-Path $releasePath 'compose.micro.yml'))) {
-        throw 'Release source contains a protected or conflicting root-level deployment file'
+    $sourceEnvHash = (Get-FileHash -LiteralPath $EnvFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    if (Test-Path -LiteralPath $releasePath) {
+        Assert-PrivateAcl -Path $releasePath -Directory
+        [void](Assert-ReleaseSourceTree $Commit $releasePath $repoRoot)
+        $targetEnv = Join-Path $releasePath '.env'
+        Assert-PrivateAcl -Path $targetEnv
+        $stagedEnvHash = (Get-FileHash -LiteralPath $targetEnv -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($stagedEnvHash -ne $sourceEnvHash) { throw 'Existing release environment hash mismatch' }
+        $expectedOverlay = (Invoke-Native 'git.exe' @('-C',$repoRoot,'rev-parse',"$Commit`:infra/deploy/windows/compose.micro.yml"))[0].Trim()
+        $overlayPath = Join-Path $releasePath 'compose.micro.yml'
+        if ((Get-GitBlobHash $overlayPath) -ne $expectedOverlay) { throw 'Existing release overlay hash mismatch' }
+        $composeHash = (Invoke-Native 'git.exe' @('-C',$repoRoot,'rev-parse',"$Commit`:compose.yml"))[0].Trim()
+        return @{path=$releasePath; compose_blob=$composeHash; overlay_sha256=(Get-FileHash $overlayPath -Algorithm SHA256).Hash.ToLowerInvariant(); env_sha256=$stagedEnvHash; sha=$Commit; reused=$true}
     }
-    $composeOverlay = Join-Path $releasePath 'infra\deploy\windows\compose.micro.yml'
-    $expectedOverlay = (Invoke-Native 'git.exe' @('-C',$repoRoot,'rev-parse',"$Commit`:infra/deploy/windows/compose.micro.yml"))[0].Trim()
-    $actualOverlay = (Invoke-Native 'git.exe' @('-C',$repoRoot,'hash-object',$composeOverlay))[0].Trim()
-    if ($expectedOverlay -ne $actualOverlay) { throw 'Staged production overlay differs from requested SHA' }
-    $overlaySourceHash = (Get-FileHash -LiteralPath $composeOverlay -Algorithm SHA256).Hash.ToLowerInvariant()
-    Copy-Item -LiteralPath $composeOverlay -Destination (Join-Path $releasePath 'compose.micro.yml')
-    $sourceEnvHash = (Get-FileHash -LiteralPath $EnvSource -Algorithm SHA256).Hash.ToLowerInvariant()
-    Copy-Item -LiteralPath $EnvSource -Destination (Join-Path $releasePath '.env')
-    Set-PrivateAcl -Path (Join-Path $releasePath '.env')
-    $stagedEnvHash = (Get-FileHash -LiteralPath (Join-Path $releasePath '.env') -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($stagedEnvHash -ne $sourceEnvHash) { throw 'Protected environment copy hash mismatch' }
-    $expected = (Invoke-Native 'git.exe' @('-C',$repoRoot,'rev-parse',"$Commit`:compose.yml"))[0].Trim()
-    $actual = (Invoke-Native 'git.exe' @('-C',$repoRoot,'hash-object',(Join-Path $releasePath 'compose.yml')))[0].Trim()
-    if ($expected -ne $actual) { throw 'Staged compose.yml blob differs from requested SHA' }
-    $overlayHash = (Get-FileHash -LiteralPath (Join-Path $releasePath 'compose.micro.yml') -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($overlayHash -ne $overlaySourceHash) { throw 'Staged production overlay hash differs from source' }
-    return @{path=$releasePath; compose_blob=$actual; overlay_sha256=$overlayHash; env_sha256=$stagedEnvHash; sha=$Commit}
+    $stagePath = Join-Path $ReleaseRoot ('.stage-' + $Commit + '-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $stagePath | Out-Null
+    Set-PrivateAcl -Path $stagePath -Directory
+    try {
+        $tarPath = Join-Path $stagePath 'source.tar'
+        [void](Invoke-Native 'git.exe' @('-C',$repoRoot,'-c','core.autocrlf=false','archive','--format=tar','-o',$tarPath,$Commit))
+        [void](Invoke-Native 'tar.exe' @('-xf',$tarPath,'-C',$stagePath))
+        Remove-Item -LiteralPath $tarPath -Force
+        if ((Test-Path -LiteralPath (Join-Path $stagePath '.env')) -or
+            (Test-Path -LiteralPath (Join-Path $stagePath 'compose.micro.yml'))) {
+            throw 'Release source contains a protected or conflicting root-level deployment file'
+        }
+        [void](Assert-ReleaseSourceTree $Commit $stagePath $repoRoot)
+        $composeOverlay = Join-Path $stagePath 'infra\deploy\windows\compose.micro.yml'
+        $expectedOverlay = (Invoke-Native 'git.exe' @('-C',$repoRoot,'rev-parse',"$Commit`:infra/deploy/windows/compose.micro.yml"))[0].Trim()
+        if ((Get-GitBlobHash $composeOverlay) -ne $expectedOverlay) { throw 'Staged production overlay differs from requested SHA' }
+        $overlaySourceHash = (Get-FileHash -LiteralPath $composeOverlay -Algorithm SHA256).Hash.ToLowerInvariant()
+        Copy-Item -LiteralPath $composeOverlay -Destination (Join-Path $stagePath 'compose.micro.yml')
+        Copy-Item -LiteralPath $EnvFile -Destination (Join-Path $stagePath '.env')
+        Set-PrivateAcl -Path (Join-Path $stagePath '.env')
+        $stagedEnvHash = (Get-FileHash -LiteralPath (Join-Path $stagePath '.env') -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($stagedEnvHash -ne $sourceEnvHash) { throw 'Protected environment copy hash mismatch' }
+        [void](Assert-ReleaseSourceTree $Commit $stagePath $repoRoot)
+        $composeHash = (Invoke-Native 'git.exe' @('-C',$repoRoot,'rev-parse',"$Commit`:compose.yml"))[0].Trim()
+        $overlayHash = (Get-FileHash -LiteralPath (Join-Path $stagePath 'compose.micro.yml') -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($overlayHash -ne $overlaySourceHash) { throw 'Staged production overlay hash differs from source' }
+        [IO.Directory]::Move($stagePath,$releasePath)
+        return @{path=$releasePath; compose_blob=$composeHash; overlay_sha256=$overlayHash; env_sha256=$stagedEnvHash; sha=$Commit; reused=$false}
+    } finally { Remove-StageDirectory $stagePath $Commit }
 }
 
 function Get-ComposeFiles([string]$ReleasePath) {
@@ -524,10 +874,11 @@ function Get-ComposeFiles([string]$ReleasePath) {
 }
 
 function Invoke-DeploySha {
-    if ($Project -ne 'mjobs-micro') { throw 'Deployment project must be mjobs-micro' }
+    $targetMode = Assert-DeploymentTarget $Project $Port
+    $script:Evidence.steps.target_mode = $targetMode
+    Ensure-PrivateDirectory -Path $BaseDir
     Test-DeploymentRateLimit
-    if (-not (Test-Path -LiteralPath $ArchiveRoot)) { New-Item -ItemType Directory -Path $ArchiveRoot -Force | Out-Null; Set-PrivateAcl -Path $ArchiveRoot -Directory }
-    else { Assert-PrivateAcl -Path $ArchiveRoot -Directory }
+    Ensure-PrivateDirectory -Path $ArchiveRoot
     $staged = Stage-Release $Sha
     $script:Evidence.steps.staging = @{sha=$staged.sha; compose_blob=$staged.compose_blob; overlay_sha256=$staged.overlay_sha256}
     $script:Evidence.steps.env_sha256 = $staged.env_sha256
@@ -542,43 +893,25 @@ function Invoke-DeploySha {
     $preflight = Get-Preflight $Sha "http://127.0.0.1:$Port" $publicHost
     $backup = Find-BackupArchive $ArchiveRoot
     $backupProof = Verify-BackupAndRestoreProof $backup $releasePath
-    if ($preflight.database_mode -eq 'data-bearing') {
-        $proof = ConvertFrom-JsonMap (Get-Content (Join-Path $ArchiveRoot 'restore-proof.json') -Raw)
-        if ($proof.database_mode -ne 'data-bearing' -or $proof.target_sha -ne $Sha -or
-            $proof.restore_result -ne 'PASS' -or $proof.migration_rehearsal -ne 'PASS' -or
-            $proof.lossy_migration_rehearsal -ne 'PASS') {
-            throw 'Data-bearing DB requires matching restore and lossy-migration rehearsal evidence'
-        }
-    }
+    $dataProof = Assert-DataBearingProof $preflight.database_mode $Sha (Join-Path $ArchiveRoot 'restore-proof.json')
     $script:Evidence.steps.preflight = $preflight
     $script:Evidence.steps.image = $image
     $script:Evidence.steps.backup = $backupProof
-    $before = Get-DatabaseInventory $Project
+    $script:Evidence.steps.database_proof = $dataProof
+    $before = Get-DatabaseSnapshot $Project $releasePath
+    $targetHead = Get-TargetMigrationHead $Sha $releasePath
+    $migrationPlan = Get-MigrationPlan $before.head $targetHead
+    $script:Evidence.steps.database_plan = @{live_head=$before.head; target_head=$targetHead; action=$migrationPlan}
     $oldWriterIds = Get-WriterContainerIds $Project
-    $statefulBefore = Get-StatefulContainerIds
+    $statefulBefore = Get-StatefulContainerIds $Project
     $script:Evidence.steps.stateful_before = $statefulBefore
     $oldSha = $preflight.live_sha
     $oldRelease = Join-Path $ReleaseRoot $oldSha
-    if (-not (Test-Path -LiteralPath $oldRelease) -or -not (Test-Path -LiteralPath (Join-Path $oldRelease '.env'))) {
-        throw 'Verified old release and protected environment are required before stopping writers'
-    }
-    Assert-PrivateAcl -Path (Join-Path $oldRelease '.env')
-    Assert-PrivateAcl -Path $oldRelease -Directory
     $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
-    foreach ($relative in @('compose.yml','infra/deploy/windows/compose.micro.yml')) {
-        $expectedBlob = (Invoke-Native 'git.exe' @('-C',$repoRoot,'rev-parse',"$oldSha`:$relative"))[0].Trim()
-        $releaseFile = if ($relative -eq 'compose.yml') { Join-Path $oldRelease 'compose.yml' } else { Join-Path $oldRelease 'compose.micro.yml' }
-        $actualBlob = (Invoke-Native 'git.exe' @('-C',$repoRoot,'hash-object',$releaseFile))[0].Trim()
-        if ($expectedBlob -ne $actualBlob) { throw 'Old release compose source does not match its deployment SHA' }
-    }
-    $oldEnvValues = @{}
-    foreach ($line in Get-Content -LiteralPath (Join-Path $oldRelease '.env')) {
-        if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { $oldEnvValues[$Matches[1]] = $Matches[2].Trim('"').Trim("'") }
-    }
-    if ($oldEnvValues.MJOBS_DEPLOY_SHA -ne $oldSha -or $oldEnvValues.MJOBS_IMAGE -ne "mjobs-micro:sha-$oldSha") {
-        throw 'Old protected release environment does not bind to the running SHA'
-    }
-    [void](Invoke-Native 'docker.exe' @('image','inspect',"mjobs-micro:sha-$oldSha"))
+    $oldEnvValues = Assert-ExistingRelease $oldSha $oldRelease $repoRoot
+    $oldImageInspect = Invoke-Native 'docker.exe' @('image','inspect',"mjobs-micro:sha-$oldSha",'--format','{{.Id}}')
+    if ($oldImageInspect.Count -ne 1 -or $oldImageInspect[0] -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Old rollback image identity is invalid' }
+    $oldImageId = $oldImageInspect[0]
     $archive = Join-Path $ArchiveRoot ("deploy-" + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + $oldSha.Substring(0,8))
     if (Test-Path $archive) { throw 'Guarded migration archive destination exists' }
     $files = Get-ComposeFiles $releasePath
@@ -589,33 +922,71 @@ function Invoke-DeploySha {
     $priorEnv = @{}
     foreach ($name in $composeEnv.Keys) { $priorEnv[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
     foreach ($entry in $composeEnv.GetEnumerator()) { [Environment]::SetEnvironmentVariable($entry.Key,$entry.Value,'Process') }
+    $mutationStarted = $false
     try {
-        $services = Invoke-Compose $releasePath $Project $envPath $files @('ps','--all','--services')
-        if (Ensure-MigrateContainer $releasePath $Project $envPath $files $services) {
-            $script:Evidence.steps.migrate_container = 'created_stopped'
-        } else { $script:Evidence.steps.migrate_container = 'already_present' }
+        if ($migrationPlan -eq 'guarded_migration') {
+            $services = Invoke-Compose $releasePath $Project $envPath $files @('ps','--all','--services')
+            if (Ensure-MigrateContainer $releasePath $Project $envPath $files $services) {
+                $script:Evidence.steps.migrate_container = 'created_stopped'
+            } else { $script:Evidence.steps.migrate_container = 'already_present' }
+        } else { $script:Evidence.steps.migrate_container = 'not_required_no_schema_change' }
         Write-DeploymentState $Sha -AttemptUtc ([DateTime]::UtcNow.ToString('o'))
+        $mutationStarted = $true
         [void](Invoke-Compose $releasePath $Project $envPath $files (@('stop') + $script:Writers))
-        $python = Get-PythonExecutable
-        [void](Invoke-Native $python @('-m','cli.guarded_migration','--project',$Project,'--archive',$archive) -WorkingDirectory $releasePath)
-        if (-not (Test-Path (Join-Path $archive 'manifest.json'))) { throw 'Guarded migration did not retain its archive' }
-        [void](Invoke-Native $python @('-m','cli.local_backup','verify','--archive',$archive) -WorkingDirectory $releasePath)
+        $script:Evidence.steps.writers_stopped = $true
+        if ($migrationPlan -eq 'guarded_migration') {
+            $python = Get-PythonExecutable
+            [void](Invoke-Native $python @('-m','cli.guarded_migration','--project',$Project,'--archive',$archive) -WorkingDirectory $releasePath)
+            if (-not (Test-Path (Join-Path $archive 'manifest.json'))) { throw 'Guarded migration did not retain its archive' }
+            [void](Invoke-Native $python @('-m','cli.local_backup','verify','--archive',$archive) -WorkingDirectory $releasePath)
+        } else { $script:Evidence.steps.migration = 'skipped_target_head_already_current' }
+        $postMigrationBaseline = Get-DatabaseSnapshot $Project $releasePath
+        if ($postMigrationBaseline.head -ne $targetHead) { throw 'Database head after migration does not match candidate head' }
+        $script:Evidence.steps.post_migration_database = $postMigrationBaseline
         [void](Invoke-Compose $releasePath $Project $envPath $files (@('up','-d','--no-build','--no-deps','--wait','--wait-timeout','150') + $script:Services))
-        $verified = Get-Preflight $Sha "http://127.0.0.1:$Port" $publicHost
-        if ($verified.live_sha -ne $Sha) { throw 'Post-deploy endpoint reports the wrong SHA' }
-        if ((Get-HttpStatus "http://127.0.0.1:$Port/") -ne 200) { throw 'SPA root did not return HTTP 200' }
-        Assert-AppContainerHealth $Project
-        Assert-StatefulContainersUnchanged $statefulBefore
-        $script:Evidence.steps.stateful_after = Get-StatefulContainerIds
+        $verified = Get-PostDeployVerification $Sha $targetHead "http://127.0.0.1:$Port" $postMigrationBaseline $statefulBefore $releasePath
+        $script:Evidence.steps.stateful_after = $verified.stateful_after
         $script:Evidence.steps.post_deploy = $verified
         $script:Evidence.result = 'PASS'
         Write-DeploymentState $Sha -AttemptUtc ([DateTime]::UtcNow.ToString('o')) -SuccessUtc ([DateTime]::UtcNow.ToString('o'))
         return
     } catch {
-        $script:Evidence.failure = $_.Exception.Message
-        $rollbackArchive = if (Test-Path (Join-Path $archive 'manifest.json')) { $archive } else { $backup }
-        try { Invoke-AutomaticRollback -ProjectName $Project -OldSha $oldSha -OldRelease $oldRelease -EnvFile $envPath -ComposeFiles $files -Archive $rollbackArchive -OldHead $before.head -PublicHost $publicHost -OldWriterIds $oldWriterIds -RestoreRelease $releasePath -RestoreImage $image.tag }
-        catch { $script:Evidence.rollback = 'FAILED'; $script:Evidence.rollback_error = $_.Exception.Message; throw 'Deployment failed and automatic rollback failed; inspect protected evidence' }
+        $script:Evidence.failure = Protect-FailureMessage $_.Exception.Message
+        if (-not $mutationStarted) { throw }
+        try {
+            [void](Invoke-Compose $releasePath $Project $envPath $files (@('stop') + $script:Writers))
+            $script:Evidence.writers_stopped_after_failure = $true
+        } catch {
+            $script:Evidence.rollback = 'MANUAL_REQUIRED_WRITER_STOP_FAILED'
+            $script:Evidence.rollback_error = 'Candidate writers could not be confirmed stopped; preserve database and request operator intervention.'
+            throw 'Deployment failed; automatic rollback was refused because writers could not be stopped.'
+        }
+        try {
+            $currentSnapshot = Get-DatabaseSnapshot $Project $releasePath
+            $guardedArchiveValid = $false
+            if (Test-Path -LiteralPath (Join-Path $archive 'manifest.json')) {
+                $python = Get-PythonExecutable
+                [void](Invoke-Native $python @('-m','cli.local_backup','verify','--archive',$archive) -WorkingDirectory $releasePath)
+                $guardedArchiveValid = $true
+            }
+            $decision = Get-RollbackDecision $currentSnapshot $before $postMigrationBaseline $targetHead $guardedArchiveValid
+            $script:Evidence.rollback_decision = $decision
+            if ($decision -eq 'MANUAL_REQUIRED_DATA_CHANGE') {
+                $script:Evidence.rollback = $decision
+                $script:Evidence.requires_operator = $true
+                $script:Evidence.rollback_error = 'Database differs from the pre-deploy and verified post-migration snapshots; automatic restore could discard writes.'
+                throw 'Automatic rollback refused because database data changed; writers are stopped and operator intervention is required.'
+            }
+            Invoke-AutomaticRollback -Decision $decision -ProjectName $Project -OldSha $oldSha -OldRelease $oldRelease `
+                -Archive $archive -OldSnapshot $before -OldHead $before.head -OldWriterIds $oldWriterIds `
+                -OldImageId $oldImageId -RestoreRelease $releasePath -RestoreImage $image.tag
+        } catch {
+            if ($script:Evidence.rollback -notmatch '^(R1|R2)_PASS$|MANUAL_REQUIRED') {
+                $script:Evidence.rollback = 'FAILED'
+                $script:Evidence.rollback_error = $_.Exception.Message
+            }
+            throw 'Deployment failed; inspect protected evidence and follow its rollback decision.'
+        }
         throw
     } finally {
         foreach ($name in $composeEnv.Keys) { [Environment]::SetEnvironmentVariable($name,$priorEnv[$name],'Process') }
@@ -623,57 +994,74 @@ function Invoke-DeploySha {
 }
 
 function Invoke-AutomaticRollback {
-    param([string]$ProjectName,[string]$OldSha,[string]$OldRelease,[string]$EnvFile,[string[]]$ComposeFiles,
-          [string]$Archive,[string]$OldHead,[string]$PublicHost,[string[]]$OldWriterIds,
-          [string]$RestoreRelease,[string]$RestoreImage)
-    $current = Get-DatabaseInventory $ProjectName
-    if ($current.head -eq $OldHead) {
-        $existing = @()
-        foreach ($id in $OldWriterIds) {
-            $probe = & docker.exe inspect --format '{{.State.Status}}' $id 2>$null
-            if ($LASTEXITCODE -eq 0) { $existing += $id }
-        }
+    param([string]$Decision,[string]$ProjectName,[string]$OldSha,[string]$OldRelease,
+          [string]$Archive,[hashtable]$OldSnapshot,[hashtable]$PostMigrationBaseline,[string]$OldHead,
+          [string[]]$OldWriterIds,[string]$OldImageId,[string]$RestoreRelease,[string]$RestoreImage)
+    if ($Decision -eq 'R1') {
+        $current = Get-DatabaseSnapshot $ProjectName $RestoreRelease
+        if (-not (Test-DatabaseSnapshotEqual $current $OldSnapshot)) { throw 'R1 database changed after the rollback decision; preserving the stack stopped' }
+        $existing = Get-ExistingContainerIds $OldWriterIds
         if ($existing.Count -eq $OldWriterIds.Count -and $existing.Count -gt 0) {
             [void](Invoke-Native 'docker.exe' (@('start') + $existing))
         } elseif (Test-Path -LiteralPath $OldRelease) {
             $oldEnv = Join-Path $OldRelease '.env'
-            $oldFiles = @((Join-Path $OldRelease 'compose.yml'),(Join-Path $OldRelease 'compose.micro.yml'))
+            $oldFiles = Get-ComposeFiles $OldRelease
             $oldSettings = @{MJOBS_IMAGE="mjobs-micro:sha-$OldSha";MJOBS_DEPLOY_SHA=$OldSha;
                              MJOBS_PORT=[string]$Port;MJOBS_OPERATION_MODE='PERSONAL';
                              MJOBS_COMPOSE_MOCK='0';MJOBS_NOTIFICATIONS_ENABLED='0'}
             [void](Invoke-Compose $OldRelease $ProjectName $oldEnv $oldFiles (@('up','-d','--no-build','--no-deps','--wait','--wait-timeout','150') + $script:Services) -Environment $oldSettings)
         } else { throw 'R1 could not restart old containers and old release is unavailable' }
-        Assert-RollbackHealth $ProjectName $OldSha $OldHead "http://127.0.0.1:$Port"
+        Assert-RunningImageId "$ProjectName-api-1" $OldImageId
+        Assert-AppContainerHealth $ProjectName
+        Assert-RollbackHealth $ProjectName $OldSha $OldHead "http://127.0.0.1:$Port" $RestoreRelease $OldSnapshot
+        if ((Get-HttpStatus "http://127.0.0.1:$Port/") -ne 200) { throw 'R1 SPA verification failed' }
         $script:Evidence.rollback = 'R1_PASS'
         return
     }
+    if ($Decision -ne 'R2') { throw 'Rollback decision is not an automatic rollback case' }
+    if (-not (Test-Path -LiteralPath (Join-Path $Archive 'manifest.json'))) { throw 'R2 guarded migration archive is missing; refusing older-backup fallback' }
+    $python = Get-PythonExecutable
+    [void](Invoke-Native $python @('-m','cli.local_backup','verify','--archive',$Archive) -WorkingDirectory $RestoreRelease)
+    $current = Get-DatabaseSnapshot $ProjectName $RestoreRelease
+    if (-not (Test-DatabaseSnapshotEqual $current $PostMigrationBaseline)) { throw 'R2 database changed after the rollback decision; preserving the stack stopped' }
     $rollbackEnv = Join-Path $OldRelease '.env'
     $rollbackOverlay = Join-Path $ArchiveRoot 'override.rollback-prod.yml'
-    if (-not (Test-Path $rollbackEnv) -or -not (Test-Path $rollbackOverlay)) { throw 'R2 rollback release or validated override is missing' }
+    if (-not (Test-Path $rollbackEnv)) { throw 'R2 rollback release is missing' }
     Assert-PrivateAcl -Path $rollbackEnv
-    Assert-PrivateAcl -Path $rollbackOverlay
-    $expectedOverlayHash = '4dea643dc4bad090201fad2903a0ca4cc3d0c58234d13e9ddc65a02c69547203'
-    if ((Get-FileHash $rollbackOverlay -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedOverlayHash) { throw 'R2 rollback override hash mismatch' }
-    if ($Port -ne 18801) { throw 'Validated R2 override only supports the production port 18801' }
-    [void](Invoke-Compose $RestoreRelease $ProjectName (Join-Path $RestoreRelease '.env') (Get-ComposeFiles $RestoreRelease) (@('stop') + $script:Writers))
-    $rbProject = 'mjobs-micro-rb'
-    $rbPort = $Port
-    $python = Get-PythonExecutable
-    $restoreFiles = @((Join-Path $RestoreRelease 'compose.yml'),(Join-Path $RestoreRelease 'compose.micro.yml'),$rollbackOverlay)
+    $rbProject = "$Project-rb"
+    if ($rbProject.Length -gt 63) { throw 'Rollback project name exceeds Docker Compose limits' }
+    $restoreFiles = @((Join-Path $RestoreRelease 'compose.yml'),(Join-Path $RestoreRelease 'compose.micro.yml'))
+    $oldFiles = @((Join-Path $OldRelease 'compose.yml'),(Join-Path $OldRelease 'compose.micro.yml'))
+    if ($Project -eq 'mjobs-micro') {
+        if (-not (Test-Path $rollbackOverlay)) { throw 'R2 validated production override is missing' }
+        Assert-PrivateAcl -Path $rollbackOverlay
+        $expectedOverlayHash = '4dea643dc4bad090201fad2903a0ca4cc3d0c58234d13e9ddc65a02c69547203'
+        if ((Get-FileHash $rollbackOverlay -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedOverlayHash) { throw 'R2 rollback override hash mismatch' }
+        $restoreFiles += $rollbackOverlay
+        $oldFiles += $rollbackOverlay
+        $rbPort = $Port
+    } else {
+        $rbPort = $Port + 1
+        $restoreFiles += @()
+        $oldFiles += @()
+    }
     $restoreEnv = @{COMPOSE_FILE=($restoreFiles -join ';');COMPOSE_ENV_FILES=(Join-Path $RestoreRelease '.env');
                     MJOBS_IMAGE=$RestoreImage;MJOBS_DEPLOY_SHA=$OldSha;MJOBS_PORT=[string]$rbPort;
                     MJOBS_OPERATION_MODE='PERSONAL';MJOBS_COMPOSE_MOCK='0';MJOBS_NOTIFICATIONS_ENABLED='0'}
     [void](Invoke-Native $python @('-m','cli.local_backup','restore','--archive',$Archive,'--target-project',$rbProject,
         '--port',[string]$rbPort,'--image',$RestoreImage,'--leave-stopped') -WorkingDirectory $RestoreRelease -Environment $restoreEnv)
-    $oldFiles = @((Join-Path $OldRelease 'compose.yml'),(Join-Path $OldRelease 'compose.micro.yml'),$rollbackOverlay)
     $oldSettings = @{MJOBS_IMAGE="mjobs-micro:sha-$OldSha";MJOBS_DEPLOY_SHA=$OldSha;MJOBS_PORT=[string]$rbPort;
                      MJOBS_OPERATION_MODE='PERSONAL';MJOBS_COMPOSE_MOCK='0';MJOBS_NOTIFICATIONS_ENABLED='0'}
     [void](Invoke-Compose $OldRelease $rbProject $rollbackEnv $oldFiles (@('up','-d','--no-build','--no-deps','--wait','--wait-timeout','150') + $script:Services) -Environment $oldSettings)
-    Assert-RollbackHealth $rbProject $OldSha $OldHead "http://127.0.0.1:$rbPort"
+    Assert-RunningImageId "$rbProject-api-1" $OldImageId
+    Assert-AppContainerHealth $rbProject
+    Assert-RollbackHealth $rbProject $OldSha $OldHead "http://127.0.0.1:$rbPort" $RestoreRelease $OldSnapshot
+    if ((Get-HttpStatus "http://127.0.0.1:$rbPort/") -ne 200) { throw 'R2 SPA verification failed' }
     $script:Evidence.rollback = 'R2_PASS'
 }
 
 function Invoke-DryRun {
+    $targetMode = Assert-DeploymentTarget $Project $Port
     $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
     $check = (Invoke-Native 'git.exe' @('-C',$repoRoot,'rev-parse',"$Sha^{commit}"))[0].Trim()
     if ($check -ne $Sha) { throw 'Git did not resolve requested SHA' }
@@ -685,38 +1073,62 @@ function Invoke-DryRun {
     }
     $publicHost = Assert-TargetEnvironment $vars $Sha $Port
     $preflight = Get-Preflight $Sha "http://127.0.0.1:$Port" $publicHost
-    $image = Get-ImageForSha $Sha '' -NoBuild
+    $backup = Find-BackupArchive $ArchiveRoot
+    $backupProof = Verify-BackupAndRestoreProof $backup ''
+    $dataProof = Assert-DataBearingProof $preflight.database_mode $Sha (Join-Path $ArchiveRoot 'restore-proof.json')
+    $targetHead = Get-TargetMigrationHead $Sha
+    $migrationPlan = Get-MigrationPlan $preflight.database.head $targetHead
+    $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
+    $oldRelease = Join-Path $ReleaseRoot $preflight.live_sha
+    [void](Assert-ExistingRelease $preflight.live_sha $oldRelease $repoRoot)
+    $image = Get-ImagePlan $Sha
     $script:Evidence.result = 'PLAN_ONLY'
+    $script:Evidence.steps.target_mode = $targetMode
     $script:Evidence.steps.preflight = $preflight
+    $script:Evidence.steps.backup = $backupProof
+    $script:Evidence.steps.database_proof = $dataProof
+    $script:Evidence.steps.database_plan = @{live_head=$preflight.database.head; target_head=$targetHead; action=$migrationPlan}
     $script:Evidence.steps.image = $image
-    $script:Evidence.steps.plan = @('private release staging','exact-SHA image build/load',
-        'stopped migration identity','guarded migration','explicit no-deps app start',
-        'health checks and automatic R1/R2 rollback')
+    $script:Evidence.steps.plan = @('stage or verify exact git archive release','load or build exact-SHA image',
+        $(if ($migrationPlan -eq 'guarded_migration') {'stop writers and run guarded migration'} else {'skip guarded migration because database already has target head'}),
+        'start explicit app service list with --no-deps','verify local endpoints, database snapshot and rollback conditions')
 }
 
 function Write-Evidence {
     $script:Evidence.finished_utc = [DateTime]::UtcNow.ToString('o')
+    Ensure-PrivateDirectory -Path $BaseDir
     $reportDir = Join-Path $BaseDir 'reports'
-    New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
-    Set-PrivateAcl -Path $reportDir -Directory
+    Ensure-PrivateDirectory -Path $reportDir
     $path = Join-Path $reportDir ("deploy-$Sha-" + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '.json')
+    if (Test-Path -LiteralPath $path) { $path = Join-Path $reportDir ("deploy-$Sha-" + [Guid]::NewGuid().ToString('N') + '.json') }
     $script:Evidence | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $path -Encoding utf8
     Set-PrivateAcl -Path $path
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
+    $script:DeployLock = $null
     try {
         if ($DryRun) {
             Invoke-DryRun
             $script:Evidence.finished_utc = [DateTime]::UtcNow.ToString('o')
             $script:Evidence | ConvertTo-Json -Depth 16
-        } else { Invoke-DeploySha }
+        } else {
+            $script:DeployLock = Enter-DeployLock
+            Invoke-DeploySha
+        }
     } catch {
         $script:Evidence.result = 'FAIL'
-        $script:Evidence.failure = $_.Exception.Message
-        Write-Error 'Deploy operation refused or failed; inspect the owner-only evidence report.'
+        $script:Evidence.failure = Protect-FailureMessage $_.Exception.Message
+        if ($DryRun) {
+            $script:Evidence.finished_utc = [DateTime]::UtcNow.ToString('o')
+            $script:Evidence | ConvertTo-Json -Depth 16
+        } else { Write-Error 'Deploy operation refused or failed; inspect the owner-only evidence report.' }
         exit 1
     } finally {
+        if ($script:DeployLock) {
+            try { Exit-DeployLock $script:DeployLock }
+            catch { $script:Evidence.lock_release_error = 'Protected deployment lock could not be released; operator cleanup is required.' }
+        }
         if (-not $DryRun) { Write-Evidence }
     }
 }

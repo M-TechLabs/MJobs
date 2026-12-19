@@ -1,43 +1,32 @@
-"""Guarded, exact-SHA MJobs deployment and isolated copy rehearsal.
+"""Deprecated read-only go-live planner and parsing regression utilities.
 
-The live project is intentionally not accepted by rehearsal.  Production use is
-an explicit operator action after exact-SHA gates and a reviewed evidence file.
+Deployment execution is owned by infra/deploy/windows/deploy_sha.ps1. This
+module intentionally exposes no Docker, staging, ACL mutation, or deploy mode.
 """
 from __future__ import annotations
 
 import argparse
-import datetime as dt
-import hashlib
 import json
-import os
-from pathlib import Path
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
-import urllib.error
-import urllib.request
-import uuid
+from urllib.parse import urlsplit
 
-REPO = "MulattoTech/MJobs"
-LIVE_PROJECT = "mjobs-micro"
-WRITERS = ("api", "worker", "source-worker", "company-discovery-worker",
-           "ai-worker", "document-worker", "scheduler", "migrate")
-APP_SERVICES = ("api", "worker", "scheduler", "source-worker",
-                "company-discovery-worker", "ai-worker", "document-worker", "migrate")
-REQUIRED_CHECKS = ("CI / required", "MJobs deployment candidate")
+REQUIRED_CHECKS = ("CI / required", "Deployment / candidate")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
-def parse_icacls_acl(output: str, principal: str = r"MULATTECHBOX\Dylan") -> bool:
-    """Require a matching file header and exactly one explicit Dylan grant line."""
+def parse_icacls_acl(output: str, principal: str = r"MULATTOTECHBOX\Dylan") -> bool:
+    """Require exactly one owner ACE, including when icacls joins it to the path."""
     if not isinstance(output, str):
         return False
-    lines = [line.strip() for line in output.splitlines() if line.strip()]
-    grants = [line for line in lines if re.match(r"^[^:]+:\([^)]*\)$", line)]
-    allowed = re.compile(r"^" + re.escape(principal) + r":\((?:F|OI\)\(CI\)F)\)$", re.I)
-    return len(grants) == 1 and bool(allowed.fullmatch(grants[0]))
+    ace = re.compile(r"(?:^|\s)(?P<identity>[A-Za-z0-9_. -]+\\[A-Za-z0-9_$ .-]+):(?P<rights>(?:\([A-Z,]+\))+)$", re.I)
+    grants = []
+    for line in output.splitlines():
+        match = ace.search(line.rstrip())
+        if match:
+            grants.append((match.group("identity").strip(), match.group("rights")))
+    allowed = re.compile(r"^(?:\(F\)|\(OI\)\(CI\)\(F\))$", re.I)
+    return len(grants) == 1 and grants[0][0].casefold() == principal.casefold() and bool(allowed.fullmatch(grants[0][1]))
 
 
 def parse_psql_tuples(output: str, expected_columns: int | None = None) -> list[list[str]]:
@@ -58,13 +47,21 @@ def parse_psql_tuples(output: str, expected_columns: int | None = None) -> list[
     return rows
 
 
-def parse_redirect(status: int, headers) -> str:
+def parse_redirect(status: int, headers, public_host: str) -> str:
     """Accept only an Access login redirect; never follow it."""
     location = headers.get("Location", "") if hasattr(headers, "get") else ""
-    if status != 302 or not isinstance(location, str):
+    if status != 302 or not isinstance(location, str) or not isinstance(public_host, str):
         raise ValueError("Public endpoint is not an Access redirect")
-    match = re.match(r"^https://[^/]+/cdn-cgi/access/login/[^/?#]+(?:[?#].*)?$", location, re.I)
-    if not match:
+    if not re.fullmatch(r"(?i)(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?", public_host):
+        raise ValueError("Public host is not a valid DNS name")
+    try:
+        target = urlsplit(location)
+        port = target.port
+    except ValueError:
+        raise ValueError("Public redirect URL is invalid") from None
+    if (target.scheme.lower() != "https" or target.username or target.password or port not in (None, 443)
+            or not re.fullmatch(r"(?:[a-z0-9-]+\.)+cloudflareaccess\.com", target.hostname or "", re.I)
+            or target.path.casefold() != f"/cdn-cgi/access/login/{public_host}".casefold()):
         raise ValueError("Public redirect does not target Cloudflare Access login")
     return "access-302"
 
@@ -90,70 +87,8 @@ def require_data_safety(mode: str, *, fresh_backup: bool, restore_proof: bool,
         raise ValueError("Data-bearing deployment requires fresh backup and both copy rehearsals")
 
 
-def run(args, *, cwd=None, env=None, check=True, timeout=180):
-    result = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True,
-                            timeout=timeout, check=False, shell=False)
-    if check and result.returncode:
-        raise RuntimeError(f"Command failed ({result.returncode}): {Path(args[0]).name}")
-    return result
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def private_acl(path: Path, principal: str) -> None:
-    run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{principal}:(OI)(CI)F" if path.is_dir() else f"{principal}:(F)"], timeout=30)
-    result = run(["icacls", str(path)], timeout=30)
-    if not parse_icacls_acl(result.stdout, principal):
-        raise RuntimeError("Owner-only ACL verification failed")
-
-
-def stage_release(repo: Path, sha: str, root: Path, env_source: Path, principal: str) -> Path:
-    if not SHA_RE.fullmatch(sha):
-        raise ValueError("SHA must be a full lowercase commit hash")
-    root.mkdir(parents=True, exist_ok=False)
-    private_acl(root, principal)
-    target = root / sha
-    # Use git's archive file mode to avoid buffering binary archive bytes in memory.
-    archive_file = root / "source.tar"
-    run(["git", "archive", "--format=tar", "-o", str(archive_file), sha], cwd=repo, timeout=180)
-    target.mkdir()
-    run(["tar", "-xf", str(archive_file), "-C", str(target)], timeout=180)
-    archive_file.unlink()
-    overlay = target / "compose.micro.yml"
-    shutil.copy2(repo / "infra/deploy/windows/compose.micro.yml", overlay)
-    shutil.copy2(env_source, target / ".env")
-    private_acl(target, principal)
-    private_acl(target / ".env", principal)
-    expected = run(["git", "rev-parse", f"{sha}:compose.yml"], cwd=repo, timeout=30).stdout.strip()
-    blob = run(["git", "hash-object", str(target / "compose.yml")], cwd=repo, timeout=30).stdout.strip()
-    if blob != expected:
-        raise RuntimeError("Staged compose hash mismatch")
-    if sha256(overlay) != sha256(repo / "infra/deploy/windows/compose.micro.yml"):
-        raise RuntimeError("Staged production compose overlay mismatch")
-    return target
-
-
-def access_probe(url: str) -> str:
-    request = urllib.request.Request(url, method="GET")
-    class NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, req, fp, code, msg, headers, newurl):
-            return None
-    opener = urllib.request.build_opener(NoRedirect)
-    try:
-        response = opener.open(request, timeout=15)
-    except urllib.error.HTTPError as error:
-        return parse_redirect(error.code, error.headers)
-    return parse_redirect(response.status, response.headers)
-
-
 def inspect_plan(sha: str) -> dict:
-    return {"sha": sha, "project": LIVE_PROJECT, "mode": "read-only plan",
+    return {"sha": sha, "mode": "read-only plan", "controller": "infra/deploy/windows/deploy_sha.ps1",
             "steps": ["exact-SHA CI and Deployment candidate gates",
                       "stage protected release and verify compose hashes/ACL",
                       "verify live endpoints, updater, database, queues and backup",
@@ -162,98 +97,19 @@ def inspect_plan(sha: str) -> dict:
             "live_mutation": False}
 
 
-def compose(project: str, release: Path, *args, env: dict) -> subprocess.CompletedProcess:
-    if project == LIVE_PROJECT:
-        raise ValueError("Live project requires the separate production command")
-    return run(["docker", "compose", "-p", project, "--env-file", str(release / ".env"),
-                "-f", str(release / "compose.yml"), "-f", str(release / "compose.micro.yml"), *args],
-               env=env, cwd=release, timeout=7200)
-
-
-def ensure_migrate_identity(project: str, release: Path, env: dict) -> bool:
-    """Create the stopped one-shot service identity before guarded migration."""
-    result = compose(project, release, "ps", "--all", "--services", env=env)
-    services = {line.strip() for line in result.stdout.splitlines() if line.strip()}
-    if "migrate" in services:
-        return False
-    compose(project, release, "up", "--no-start", "--no-deps", "migrate", env=env)
-    return True
-
-
-def rehearsal(args) -> dict:
-    """Create a uniquely named copy stack, exercise explicit start/stop and always clean it."""
-    token = uuid.uuid4().hex[:10]
-    project = f"mjobs-golive-copy-{token}"
-    if project == LIVE_PROJECT or not project.startswith("mjobs-golive-copy-"):
-        raise RuntimeError("Unsafe rehearsal project name")
-    principal = args.owner
-    temp_root = Path(tempfile.mkdtemp(prefix=f"mjobs-golive-copy-{token}-", dir=args.temp_parent))
-    private_acl(temp_root, principal)
-    release = None
-    cleanup = "NOT_RUN"
-    try:
-        release = stage_release(args.repo, args.sha, temp_root / "release-root", args.env_file, principal)
-        env = os.environ.copy()
-        env.update({"MJOBS_PORT": str(args.port), "MJOBS_OPERATION_MODE": "FIXTURE",
-                    "MJOBS_COMPOSE_MOCK": "1", "MJOBS_PUBLIC_HOST": "localhost",
-                    "MJOBS_NOTIFICATIONS_ENABLED": "0", "MJOBS_DEPLOY_SHA": args.sha,
-                    "MJOBS_IMAGE": f"mjobs-micro:sha-{args.sha}"})
-        compose(project, release, "config", "--quiet", env=env)
-        # Copy-only rehearsal uses a bounded disposable project, and never overlays notifications.
-        migrate_created = ensure_migrate_identity(project, release, env)
-        compose(project, release, "up", "-d", "--no-build", "--no-deps", "--wait",
-                "--wait-timeout", "150", *APP_SERVICES, env=env)
-        result = {"result": "PASS", "project": project, "sha": args.sha,
-                  "release_compose_sha256": sha256(release / "compose.yml"),
-                  "migrate_identity_created": migrate_created, "port": args.port, "cleanup": "pending"}
-    finally:
-        try:
-            if release:
-                # Project-scoped cleanup only; no global prune or live project reference.
-                run(["docker", "compose", "-p", project, "-f", str(release / "compose.yml"),
-                     "-f", str(release / "compose.micro.yml"), "down", "--volumes", "--remove-orphans"],
-                    cwd=release, timeout=600, check=True)
-            cleanup = "PASS"
-        finally:
-            if temp_root.exists():
-                shutil.rmtree(temp_root)
-    result["cleanup"] = cleanup
-    return result
-
-
-def production_guard(args) -> None:
-    if args.project != LIVE_PROJECT:
-        raise ValueError("Production deployment requires project mjobs-micro")
-    raise RuntimeError("Production execution is disabled in this tool build; use --plan or --rehearsal")
-
-
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--plan", action="store_true")
-    mode.add_argument("--rehearsal", action="store_true")
-    mode.add_argument("--deploy", action="store_true")
+    parser.add_argument("--plan", action="store_true", required=True,
+                        help="print a read-only outline; execution is handled by deploy_sha.ps1")
     parser.add_argument("--sha", required=True)
-    parser.add_argument("--repo", type=Path, default=Path.cwd())
-    parser.add_argument("--env-file", type=Path, default=Path(r"H:\MJobs-Local\secrets\mjobs-micro-NEW-env"))
-    parser.add_argument("--temp-parent", type=Path, default=Path(tempfile.gettempdir()))
-    parser.add_argument("--owner", default=r"MULATTECHBOX\Dylan")
-    parser.add_argument("--port", type=int, default=18961)
-    parser.add_argument("--project", default=LIVE_PROJECT)
-    parser.add_argument("--evidence", type=Path)
     args = parser.parse_args(argv)
     if not SHA_RE.fullmatch(args.sha):
         parser.error("--sha must be a full lowercase commit hash")
     try:
-        result = inspect_plan(args.sha) if args.plan else rehearsal(args) if args.rehearsal else production_guard(args)
-        encoded = json.dumps(result, indent=2, sort_keys=True) + "\n"
-        if args.evidence:
-            args.evidence.parent.mkdir(parents=True, exist_ok=True)
-            args.evidence.write_text(encoded, encoding="utf-8")
-        print(encoded, end="")
+        print(json.dumps(inspect_plan(args.sha), indent=2, sort_keys=True))
         return 0
     except Exception as error:
-        print(f"DEPLOY_REFUSED {type(error).__name__}: {error}", file=sys.stderr)
+        print(f"PLAN_REFUSED {type(error).__name__}: {error}", file=sys.stderr)
         return 2
 
 
