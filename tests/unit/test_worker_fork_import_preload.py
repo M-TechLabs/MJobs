@@ -23,6 +23,19 @@ class WorkerForkImportPreloadTests(unittest.TestCase):
             from workers.operations import CATEGORIES
 
             lazy = list(entry._DISPATCHER_LAZY_IMPORTS)
+            expected = (
+                "workers.browser_quiet_hours",
+                "services.matching.preparation_priority",
+                "services.company_discovery.monitoring",
+                "services.company_discovery.fixture_monitoring",
+                "services.applications.run_requests",
+                "services.applications.supporting_documents",
+                "services.applications.state_machine",
+                "services.documents.archive_store",
+                "services.ai.durable_evaluation",
+                "workers.retries",
+                "workers.application_form_review",
+            )
             observed = []
 
             class RecordingThread:
@@ -31,7 +44,10 @@ class WorkerForkImportPreloadTests(unittest.TestCase):
                     self.daemon = daemon
 
                 def start(self):
-                    observed.append({name: name in sys.modules for name in lazy})
+                    observed.append({
+                        "declared": {name: name in sys.modules for name in lazy},
+                        "required": {name: name in sys.modules for name in expected},
+                    })
 
                 def join(self, timeout=None):
                     pass
@@ -78,13 +94,21 @@ class WorkerForkImportPreloadTests(unittest.TestCase):
                          completed.stdout + completed.stderr)
         result = json.loads(completed.stdout.strip().splitlines()[-1])
         self.assertEqual(len(result["observed"]), 1)
-        self.assertEqual(result["observed"][0], {
-            name: True for name in (
-                "workers.browser_quiet_hours",
-                "services.matching.preparation_priority",
-                "services.company_discovery.monitoring",
-            )
-        })
+        expected = {
+            "workers.browser_quiet_hours": True,
+            "services.matching.preparation_priority": True,
+            "services.company_discovery.monitoring": True,
+            "services.company_discovery.fixture_monitoring": True,
+            "services.applications.run_requests": True,
+            "services.applications.supporting_documents": True,
+            "services.applications.state_machine": True,
+            "services.documents.archive_store": True,
+            "services.ai.durable_evaluation": True,
+            "workers.retries": True,
+            "workers.application_form_review": True,
+        }
+        self.assertEqual(result["observed"][0]["declared"], expected)
+        self.assertEqual(result["observed"][0]["required"], expected)
         self.assertEqual(result["work_called"], 1)
 
 

@@ -23,17 +23,31 @@ from services.discovery.sources.registry import (
 
 _WORKER_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 
-# Modules the outbox dispatcher thread lazily imports on its first sweep after
-# Redis becomes reachable. RQ forks its work horse from the main thread, so a
-# module import lock held by the dispatcher thread at fork time stays locked in
-# the child (the owning thread does not exist there). Preload every one of them
-# on the main thread before the dispatcher thread or RQ worker starts; see
-# workers.browser_quiet_hours (claim), services.matching.preparation_priority
-# (dispatch ordering) and services.company_discovery.monitoring (recovery sweep).
+# Modules the outbox dispatcher thread lazily imports on its sweeps after Redis
+# becomes reachable, including recovery of expired operations. RQ forks its work
+# horse from the main thread, so a module import lock held by the dispatcher
+# thread at fork time stays locked in the child (the owning thread does not
+# exist there). Preload every one of them on the main thread before the
+# dispatcher thread or RQ worker starts: workers.browser_quiet_hours and
+# services.matching.preparation_priority (dispatch._pending_operations/claim),
+# services.company_discovery.monitoring and fixture_monitoring
+# (operations.recover_expired and company_refresh_saved),
+# services.applications.run_requests plus its supporting_documents/archive_store
+# helpers and state_machine (APPLY_MOCK recovery), services.ai.durable_evaluation
+# and workers.retries (AI_EVALUATE_QUEUED recovery), and
+# workers.application_form_review (APPLICATION_FORM_REVIEW recovery).
 _DISPATCHER_LAZY_IMPORTS = (
     "workers.browser_quiet_hours",
     "services.matching.preparation_priority",
     "services.company_discovery.monitoring",
+    "services.company_discovery.fixture_monitoring",
+    "services.applications.run_requests",
+    "services.applications.supporting_documents",
+    "services.applications.state_machine",
+    "services.documents.archive_store",
+    "services.ai.durable_evaluation",
+    "workers.retries",
+    "workers.application_form_review",
 )
 
 
