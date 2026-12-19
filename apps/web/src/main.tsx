@@ -164,6 +164,7 @@ import { ApplicationRehearsal } from './application-rehearsal';
 import { ControlledApplicationDryRun } from './controlled-application-dry-run';
 import { ProfileRestore } from './profile-restore';
 import { PipelineWorkbench } from './pipeline-workbench';
+import { ApplicationHistory, applicationHistoryClient, loadApplicationHistorySummary, type ApplicationHistoryRow } from './application-history';
 import { EmailStatusReview } from './email-status-review';
 import { ErrorManagementDiagnostics } from './error-management';
 
@@ -822,6 +823,12 @@ function App() {
         if(restoreClaim&&pendingApplicationRestore.current===restoreClaim&&navigation===navigationSequence.current&&applicationRestoreProfile.current!==id){
           const summary=a.applications.find(row=>row.id===restoreApplication);
           if(summary){setTabState('Applications');await showApp(restoreApplication!,summary,false);}
+          else {
+            const olderSummary=await loadApplicationHistorySummary(applicationHistoryClient,id,restoreApplication!);
+            if(id===profileRef.current&&navigation===navigationSequence.current){
+              setTabState('Applications');await showApp(restoreApplication!,olderSummary,false);
+            }
+          }
           if(pendingApplicationRestore.current===restoreClaim&&id===profileRef.current&&navigation===navigationSequence.current)applicationRestoreProfile.current=id;
         }
       }
@@ -1798,7 +1805,7 @@ function App() {
       setDetail(current=>current?.id===detail.id?{...current,tracking:result}:current);setJobNoteDraft('');setJobNoteRequestId(crypto.randomUUID());
     });
   }
-  async function showApp(id:string,summary?:Application,navigate=true) {
+  async function showApp(id:string,summary?:Pick<Application,'id'|'profile_id'|'title'|'company'>,navigate=true) {
     const sequence=++appSequence.current;const trackingSequence=++applicationTrackingSequence.current;const selected=profileRef.current;
     if(!selected)return;
     // A new readback invalidates advisory matches, even when the same application returns.
@@ -2481,7 +2488,7 @@ function App() {
         <ApplicationReviewQueue applications={reviewQueueApplications} profileId={profileId} operationMode={operationMode} loading={reviewQueueLoading} loadError={reviewQueueLoadError} onReview={applicationId=>void showApp(applicationId).catch(e=>setError(String(e)))}/>
         {profileId&&<DailyReviewInboxConnected profileId={profileId}/>}
       </>}
-      {contentTab==='Pipeline'&&<PipelineWorkbench profileId={profileId} onOpenApplication={id=>void showApp(id).catch(e=>setError(String(e)))}/>}
+      {contentTab==='Pipeline'&&<><PipelineWorkbench profileId={profileId} onOpenApplication={id=>void showApp(id).catch(e=>setError(String(e)))}/><ApplicationHistory profileId={profileId} onOpenApplication={(id,row:ApplicationHistoryRow)=>void showApp(id,row).catch(e=>setError(String(e)))}/></>}
       {contentTab==='Learning'&&<>
         {!profileId?<section className="panel"><h2>Learning and match insights</h2><p>Select a profile to view profile-scoped match evidence.</p></section>:<SkillGapHeatmap status={skillGapStatus} data={skillGapData} error={skillGapError} onRetry={()=>void loadSkillGapHeatmap(profileId)} learningPlanStatus={skillGapLearningPlan.status==='idle'?undefined:skillGapLearningPlan.status} learningPlan={skillGapLearningPlan.plan} onGenerateLearningPlan={learningPlanProfileVersion?()=>void skillGapLearningPlan.requestLearningPlan():undefined}/>}
       </>}

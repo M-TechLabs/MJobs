@@ -1,0 +1,115 @@
+"""Mounted, read-only Application Kit manifest endpoint for MJ-REF-054 / #465."""
+from __future__ import annotations
+
+import unittest
+import uuid
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from apps.api.main import create_app
+from packages.persistence import models as m
+from packages.persistence.store import Store, upsert
+from tests.integration.test_spine import PROFILE
+
+URL = "/profiles/{}/applications/{}/application-kit-manifest"
+
+
+class ApplicationKitManifestRouteTests(unittest.TestCase):
+    def setUp(self):
+        self.database = Path.cwd() / f".mjobs-kit-manifest-{uuid.uuid4().hex}.db"
+        self.store = Store(f"sqlite:///{self.database.as_posix()}")
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        self.store.save_profile(dict(PROFILE))
+        self.store.save_profile(dict(PROFILE, id="other-profile", name="Other",
+                                     email="other@example.invalid"))
+        self.version = self.store.profile("fixture")["version"]
+        with self.store.engine.begin() as c:
+            upsert(c, m.companies, {"id": "co", "name": "Synthetic Co", "domain": "example.invalid"})
+            upsert(c, m.jobs, {"id": "job", "company_id": "co", "requisition": "r",
+                               "title": "Engineer", "description": "Synthetic role",
+                               "skills": [], "location": "Remote", "remote_type": "REMOTE"})
+            upsert(c, m.routes, {"id": "route", "job_id": "job", "company_id": "co",
+                                 "provider": "workday", "tenant": "t", "requisition": "r",
+                                 "url": "https://jobs.example.invalid/r"})
+            c.execute(m.applications.insert().values(
+                id="app", job_id="job", route_id="route", profile_id="fixture",
+                profile_version=self.version, state="PREPARED", target="REAL",
+                fact_ids=[], trace=[], created_at="2026-12-18T00:00:00Z"))
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", Path.cwd(), "redis://127.0.0.1:1/0",
+            operation_mode="FIXTURE"))
+
+    def tearDown(self):
+        self.client.close()
+        self.store.engine.dispose()
+        self.database.unlink(missing_ok=True)
+
+    def _document(self, kind, *, fact_ids=("python",), profile_version=None, context=None):
+        with self.store.engine.begin() as c:
+            c.execute(m.documents.insert().values(
+                id=f"doc-{kind}", application_id="app", kind=kind, version=1,
+                profile_version=profile_version or self.version, files={},
+                fact_ids=list(fact_ids), sha256={}, template="t",
+                created_at="2026-12-18T00:00:00Z", generation_context=context))
+
+    def _get(self, profile="fixture", application="app"):
+        return self.client.get(URL.format(profile, application))
+
+    def test_no_documents_reports_required_artifacts_missing_and_never_authorizes(self):
+        response = self._get()
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["review_required"])
+        for name in ("tailored_resume", "cover_letter", "draft_answers"):
+            self.assertEqual(body["artifacts"][name]["state"], "missing")
+        self.assertIs(body["submission_authorized"], False)
+        self.assertIs(body["send_authorized"], False)
+        self.assertEqual(body["mode"], "PREPARATION_ONLY")
+
+    def test_saved_documents_without_recorded_job_fingerprint_are_unsupported(self):
+        self._document("resume")
+        artifact = self._get().json()["artifacts"]["tailored_resume"]
+        self.assertEqual(artifact["state"], "review_required")
+        self.assertIn("unsupported", artifact["states"])
+
+    def test_bound_document_with_verified_facts_is_ready_and_read_only(self):
+        fingerprint = self._get().json()["job"]["fingerprint"]
+        self._document("cover-letter", fact_ids=("python", "sql"),
+                       context={"job_fingerprint": fingerprint})
+        before = self._get().json()
+        artifact = before["artifacts"]["cover_letter"]
+        self.assertEqual(artifact["state"], "ready")
+        self.assertEqual([f["fact_id"] for f in artifact["source_facts"]], ["python", "sql"])
+        # Idempotent: identical inputs give an identical manifest id; no row written.
+        self.assertEqual(self._get().json()["manifest_id"], before["manifest_id"])
+        with self.store.engine.connect() as c:
+            self.assertEqual(c.execute(m.documents.select()).fetchall().__len__(), 1)
+
+    def test_stale_profile_version_and_pending_or_absent_facts_require_review(self):
+        fingerprint = self._get().json()["job"]["fingerprint"]
+        self._document("resume", fact_ids=("python", "ghost"),
+                       profile_version="0" * 64, context={"job_fingerprint": fingerprint})
+        states = self._get().json()["artifacts"]["tailored_resume"]["states"]
+        self.assertIn("stale", states)
+        self.assertIn("missing_source", states)
+
+    def test_unapproved_fact_is_pending_and_review_required(self):
+        self.store.save_profile(dict(PROFILE, facts=[
+            dict(PROFILE["facts"][0], user_approved=False), PROFILE["facts"][1]]))
+        profile_version = self.store.profile("fixture")["version"]
+        fingerprint = self._get().json()["job"]["fingerprint"]
+        self._document("resume", profile_version=profile_version,
+                       context={"job_fingerprint": fingerprint})
+        artifact = self._get().json()["artifacts"]["tailored_resume"]
+        self.assertIn("pending_fact", artifact["states"])
+        self.assertTrue(artifact["review_required"])
+
+    def test_foreign_profile_or_unknown_application_is_404(self):
+        self.assertEqual(self._get(profile="other-profile").status_code, 404)
+        self.assertEqual(self._get(application="nope").status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()
