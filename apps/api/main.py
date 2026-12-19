@@ -1126,6 +1126,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_company_discovery_activity_router(store))
     from apps.api.company_discovery_queue import create_company_discovery_queue_router
     app.include_router(create_company_discovery_queue_router(store))
+    from apps.api.company_search_intent import create_company_search_intent_router
+    app.include_router(create_company_search_intent_router(store))
     from apps.api.company_route_discovery import create_company_route_discovery_router
     app.include_router(create_company_route_discovery_router(store))
     from apps.api.skill_gap_heatmap import create_skill_gap_heatmap_router
