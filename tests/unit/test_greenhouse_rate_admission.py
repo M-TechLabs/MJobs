@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import httpx
 
-from services.discovery.sources import greenhouse
+from services.discovery.sources import greenhouse, http_client
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.lever import Lever
 from workers.operations import OperationCancelled, OperationControlUnavailable, OperationTimedOut
@@ -41,8 +41,8 @@ class GreenhouseRateAdmissionTests(unittest.TestCase):
         transport = httpx.MockTransport(handler)
         board = greenhouse.Greenhouse("example", rate_limit=600)
         lever = Lever("global:example", rate_limit=600)
-        with patch.object(greenhouse, "time", clock), patch.object(
-                greenhouse, "SourceTransport", side_effect=lambda _check: transport):
+        with patch.object(http_client, "time", clock), patch.object(
+                http_client, "SourceTransport", side_effect=lambda _check: transport):
             with self.assertRaises(SourceError) as raised:
                 board._request("/jobs")
 
@@ -77,7 +77,7 @@ class GreenhouseRateAdmissionTests(unittest.TestCase):
                     return httpx.Response(status, headers=headers, json={"error": "fixture"})
 
                 adapter = greenhouse.Greenhouse("example", rate_limit=600)
-                with patch.object(greenhouse, "SourceTransport",
+                with patch.object(http_client, "SourceTransport",
                                   side_effect=lambda _check: httpx.MockTransport(handler)):
                     with self.assertRaises(SourceError) as raised:
                         adapter._request("/jobs")
@@ -118,8 +118,8 @@ class GreenhouseRateAdmissionTests(unittest.TestCase):
             return client
 
         adapter = greenhouse.Greenhouse("example", rate_limit=600)
-        with patch.object(greenhouse, "time", clock), patch.object(
-                greenhouse, "SourceTransport",
+        with patch.object(http_client, "time", clock), patch.object(
+                http_client, "SourceTransport",
                 side_effect=lambda check: httpx.MockTransport(handler)), patch.object(
                 greenhouse.httpx, "Client", side_effect=delayed_client):
             adapter._request("/jobs")
@@ -158,8 +158,8 @@ class GreenhouseRateAdmissionTests(unittest.TestCase):
             return client
 
         adapter = greenhouse.Greenhouse("example", rate_limit=600, check=check)
-        with patch.object(greenhouse, "time", clock), patch.object(
-                greenhouse, "SourceTransport",
+        with patch.object(http_client, "time", clock), patch.object(
+                http_client, "SourceTransport",
                 side_effect=lambda check: httpx.MockTransport(handler)), patch.object(
                 greenhouse.httpx, "Client", side_effect=capture_client):
             adapter._request("/jobs")
@@ -183,7 +183,7 @@ class GreenhouseRateAdmissionTests(unittest.TestCase):
         adapter = greenhouse.Greenhouse("example", rate_limit=600)
         adapter._last_request = 0.0
         clock_binding = SimpleNamespace(monotonic=clock.monotonic, sleep=late_sleep)
-        with patch.object(greenhouse, "time", clock_binding):
+        with patch.object(http_client, "time", clock_binding):
             adapter._wait_for_rate_limit()
             first_admission = clock.now
             adapter._wait_for_rate_limit()
@@ -223,8 +223,8 @@ class GreenhouseRateAdmissionTests(unittest.TestCase):
         adapter = greenhouse.Greenhouse("example", rate_limit=600, check=check)
         adapter._last_request = 0.0
         clock_binding = SimpleNamespace(monotonic=clock.monotonic, sleep=sleep)
-        with patch.object(greenhouse, "time", clock_binding), patch.object(
-                greenhouse, "SourceTransport",
+        with patch.object(http_client, "time", clock_binding), patch.object(
+                http_client, "SourceTransport",
                 side_effect=lambda check: httpx.MockTransport(handler)), patch.object(
                 greenhouse.httpx, "Client", side_effect=capture_client), \
                 self.assertRaisesRegex(RuntimeError, "CANCEL_REQUESTED"):
@@ -262,8 +262,8 @@ class GreenhouseRateAdmissionTests(unittest.TestCase):
                 adapter = greenhouse.Greenhouse("example", rate_limit=600, check=check)
                 adapter._last_request = 0.0
                 expected = type(failure) if failure is not None else OperationTimedOut
-                with patch.object(greenhouse, "time", clock), patch.object(
-                        greenhouse, "SourceTransport",
+                with patch.object(http_client, "time", clock), patch.object(
+                        http_client, "SourceTransport",
                         side_effect=lambda check: httpx.MockTransport(handler)), patch.object(
                         greenhouse.httpx, "Client", side_effect=capture_client), \
                         self.assertRaises(expected) as raised:
@@ -301,8 +301,8 @@ class GreenhouseRateAdmissionTests(unittest.TestCase):
         adapter = greenhouse.Greenhouse(
             "example", rate_limit=600, request_timeout=10, check=check)
         adapter._last_request = 0.95
-        with patch.object(greenhouse, "time", clock), patch.object(
-                greenhouse, "SourceTransport",
+        with patch.object(http_client, "time", clock), patch.object(
+                http_client, "SourceTransport",
                 side_effect=lambda check: httpx.MockTransport(handler)), patch.object(
                 greenhouse.httpx, "Client", side_effect=delayed_client):
             adapter._request("/jobs")
@@ -358,12 +358,14 @@ class GreenhouseTimeoutOriginTests(unittest.TestCase):
 
         # Preserve real Event/Lock primitives; only watcher scheduling is held.
         threading_binding = SimpleNamespace(
-            Event=greenhouse.threading.Event, Thread=PendingWatcher)
+            Event=http_client.threading.Event, Lock=http_client.threading.Lock,
+            BoundedSemaphore=http_client.threading.BoundedSemaphore,
+            local=http_client.threading.local, Thread=PendingWatcher)
         adapter = greenhouse.Greenhouse("example", check=check, request_timeout=2)
         outcome = None
-        with patch.object(greenhouse, "time", clock), patch.object(
-                greenhouse, "threading", threading_binding), patch.object(
-                greenhouse, "SourceTransport",
+        with patch.object(http_client, "time", clock), patch.object(
+                http_client, "threading", threading_binding), patch.object(
+                http_client, "SourceTransport",
                 side_effect=lambda check: httpx.MockTransport(handler)), patch.object(
                 greenhouse.httpx, "Client", side_effect=capture_client):
             try:
@@ -439,8 +441,8 @@ class GreenhouseTimeoutOriginTests(unittest.TestCase):
             return httpx.Response(200, json={"jobs": []})
 
         adapter = greenhouse.Greenhouse("example", check=check, request_timeout=2)
-        with patch.object(greenhouse, "time", clock), patch.object(
-                greenhouse, "SourceTransport",
+        with patch.object(http_client, "time", clock), patch.object(
+                http_client, "SourceTransport",
                 side_effect=lambda check: httpx.MockTransport(handler)):
             adapter._get("/jobs")
 

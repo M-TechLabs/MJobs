@@ -69,12 +69,19 @@ def _validate_preview(result, profile_id, job_id, request):
     return result
 
 
-def create_resume_workspace_preview_router(store, *, preview_builder: Callable | None = None):
+DEFAULT_PREVIEW_PATH = "/profiles/{profile_id}/jobs/{job_id}/resume-workspace/preview"
+# The mounted editor router owns POST .../resume-workspace/preview (unsaved draft body),
+# so the app mounts this saved-revision route at a non-colliding sibling path.
+REVISION_PREVIEW_PATH = "/profiles/{profile_id}/jobs/{job_id}/resume-workspace/revision-preview"
+
+
+def create_resume_workspace_preview_router(store, *, preview_builder: Callable | None = None,
+                                           path: str = DEFAULT_PREVIEW_PATH):
     """Create a read-only preview route over an exact saved workspace revision."""
     preview_builder = preview_builder or _default_preview_builder
     router = APIRouter()
 
-    @router.post("/profiles/{profile_id}/jobs/{job_id}/resume-workspace/preview")
+    @router.post(path)
     def preview_resume_workspace(profile_id: str, job_id: str,
                                  value: ResumeWorkspacePreviewInput):
         if (not profile_id.strip() or not job_id.strip() or len(profile_id) > 128 or

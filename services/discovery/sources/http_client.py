@@ -13,6 +13,8 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Callable, Optional
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 
 import httpx
@@ -72,6 +74,56 @@ class _RequestCheckContext:
                 self.local.check = previous
 
 
+class RateGate:
+    """Request-spacing state that several short-lived clients may share.
+
+    An adapter that builds a fresh client for each request (or inventory scope)
+    passes one gate to all of them so provider pacing survives client turnover.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.last_request = None
+
+
+@dataclass(frozen=True)
+class RequestPolicy:
+    """Opt-in adapter contract differences on top of the shared request path.
+
+    Every field defaults to the shared behaviour used by the other adapters.
+    Values are trusted adapter constants or callables; they never receive and
+    must never log provider input beyond the response status/headers.
+
+    status_error: called with the response for any non-redirect, non-200 status
+        (including 429 and 5xx) and returns the SourceError to raise.
+    content_type_error_code / invalid_json_error_code: stable codes raised for a
+        wrong media type or an unparsable JSON body.
+    raw_transport_errors: let httpx transport errors propagate unchanged
+        (cancellation still wins) instead of SOURCE_TIMEOUT/SOURCE_NETWORK_ERROR.
+    late_rate_admission: reserve request spacing only after the client, the
+        cancellation watcher and the worker-budget refresh are ready, so slow
+        local setup cannot consume the provider spacing.
+    close_response_first: on cancellation, release the active response before the
+        per-request transport instead of after it. Choose per adapter: a
+        transport whose close blocks must not hold a blocked body read, while a
+        body read that holds response cleanup needs the transport torn down first.
+    pool_injected_transport: with pool=True, also pool an injected transport
+        (closed once with the client) instead of one client per request.
+    budget_exhausted_error: zero-argument factory for the exception raised when
+        the worker budget is spent before dispatch or when a budget-limited
+        transport timeout fires (requires raw_transport_errors for the latter).
+    """
+
+    status_error: Optional[Callable] = None
+    content_type_error_code: str = "SOURCE_PAYLOAD_INVALID"
+    invalid_json_error_code: str = "SOURCE_PAYLOAD_INVALID"
+    raw_transport_errors: bool = False
+    late_rate_admission: bool = False
+    close_response_first: bool = False
+    pool_injected_transport: bool = False
+    budget_exhausted_error: Optional[Callable] = None
+
+
 def _trusted_header(value, code):
     if (not isinstance(value, str) or not value or len(value) > _MAX_HEADER_VALUE_CHARS
             or any(ord(character) < 32 or ord(character) == 127 for character in value)):
@@ -87,7 +139,7 @@ class SourceHttpClient:
                  identity_encoding_only=False,
                  max_body_bytes=MAX_BODY_BYTES,
                  watcher_name="mjobs-source-http-cancellation", log_label="source", pool=False,
-                 admit_rate_limit=True):
+                 admit_rate_limit=True, rate_gate=None, policy=None):
         if type(request_timeout) is not int or not 2 <= request_timeout <= 60:
             raise ValueError("SOURCE_INVALID_REQUEST_TIMEOUT")
         if type(rate_limit) is not int or not 1 <= rate_limit <= 600:
@@ -111,8 +163,8 @@ class SourceHttpClient:
         self.watcher_name = watcher_name
         self.log_label = log_label
         self.pool = pool
-        self._last_request = None
-        self._rate_lock = threading.Lock()
+        self._rate_gate = rate_gate if rate_gate is not None else RateGate()
+        self.policy = policy if policy is not None else RequestPolicy()
         self._pool_check_context = _RequestCheckContext(self.check)
         # Keep this client's active requests bounded while SourceTransport
         # owns its separately bounded HTTPX connection pool.
@@ -121,6 +173,18 @@ class SourceHttpClient:
         self._pool_close_lock = threading.Lock()
         self._pool_client = None
         self._pool_closed = False
+
+    @property
+    def _last_request(self):
+        return self._rate_gate.last_request
+
+    @_last_request.setter
+    def _last_request(self, value):
+        self._rate_gate.last_request = value
+
+    @property
+    def _rate_lock(self):
+        return self._rate_gate.lock
 
     def _request_headers(self):
         headers = {"User-Agent": self.user_agent, "Accept": self.accept}
@@ -133,7 +197,10 @@ class SourceHttpClient:
             if self._pool_closed:
                 raise SourceError("SOURCE_HTTP_CLIENT_CLOSED")
             if self._pool_client is None:
-                transport = SourceTransport(self._pool_check_context)
+                # An injected transport (deterministic tests) is pooled as is and
+                # closed once with the client; otherwise own a bounded transport.
+                transport = (self.transport if self.transport is not None
+                             else SourceTransport(self._pool_check_context))
                 self._pool_client = httpx.Client(
                     transport=transport, timeout=self.request_timeout,
                     follow_redirects=False, trust_env=False,
@@ -152,9 +219,13 @@ class SourceHttpClient:
                     raise SourceError("SOURCE_HTTP_CLIENT_CLOSED")
             return
 
+    def _uses_pool(self, transport):
+        # An injected transport is per-request unless the adapter opts in.
+        return self.pool and (transport is None or self.policy.pool_injected_transport)
+
     @contextmanager
     def _request_client(self, transport, request_timeout, check):
-        if self.pool and transport is None:
+        if self._uses_pool(transport):
             self._acquire_pool_slot(check)
             try:
                 client = self._get_pool_client()
@@ -223,16 +294,28 @@ class SourceHttpClient:
             self.check()
             time.sleep(min(wait, poll_interval))
             wait = scheduled - time.monotonic()
+        # A late wake must not leave an expired reservation that lets the next
+        # caller dispatch back-to-back: rebase spacing on actual admission.
+        with self._rate_lock:
+            self._last_request = max(self._last_request, time.monotonic())
         self.check()
+
+    def _budget_exhausted(self):
+        factory = self.policy.budget_exhausted_error
+        return factory() if factory is not None else SourceError("SOURCE_TIME_LIMIT")
 
     def get_json(self, url, *, params=None, poll_interval=CANCELLATION_POLL_INTERVAL,
                  content_type=None, parse_constant=None, parse_float=None,
-                 absolute_deadline=None):
+                 absolute_deadline=None, response_chunk_size=None):
         """Return one parsed JSON payload or a stable SourceError."""
+        if response_chunk_size is not None and (type(response_chunk_size) is not int
+                                                 or response_chunk_size <= 0):
+            raise ValueError("SOURCE_INVALID_RESPONSE_CHUNK_SIZE")
         return self._request("GET", url, params=params, poll_interval=poll_interval,
                              content_type=content_type, decode_json=True,
                              parse_constant=parse_constant, parse_float=parse_float,
-                             absolute_deadline=absolute_deadline)
+                             absolute_deadline=absolute_deadline,
+                             response_chunk_size=response_chunk_size)
 
     def get_bytes(self, url, *, params=None, poll_interval=CANCELLATION_POLL_INTERVAL,
                   content_type=None, absolute_deadline=None,
@@ -260,7 +343,9 @@ class SourceHttpClient:
         if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
             raise SourceError("SOURCE_TIME_LIMIT")
         transport = self.transport
-        if transport is None and self.admit_rate_limit:
+        policy = self.policy
+        admit = transport is None and self.admit_rate_limit
+        if admit and not policy.late_rate_admission:
             self._wait_for_rate_limit(poll_interval)
 
         def request_check():
@@ -277,7 +362,7 @@ class SourceHttpClient:
         if absolute_deadline is not None:
             request_timeout = min(request_timeout, max(0.001, absolute_deadline - time.monotonic()))
 
-        pooled = self.pool and transport is None
+        pooled = self._uses_pool(transport)
         with self._request_client(transport, request_timeout, request_check) as client:
             stop_watcher = threading.Event()
             cancellation_errors = []
@@ -287,16 +372,23 @@ class SourceHttpClient:
                 # Close a per-request transport before response cleanup: a blocked
                 # body read can hold the response's cleanup, so the transport must
                 # be torn down first (restores the ordering from d52630068, #770).
-                if not pooled:
-                    try:
-                        client.close()
-                    except Exception:
-                        pass
-                if active_response:
-                    try:
-                        active_response[0].close()
-                    except Exception:
-                        pass
+                def close_client():
+                    if not pooled:
+                        try:
+                            client.close()
+                        except Exception:
+                            pass
+
+                def close_response():
+                    if active_response:
+                        try:
+                            active_response[0].close()
+                        except Exception:
+                            pass
+
+                for close in ((close_response, close_client) if policy.close_response_first
+                              else (close_client, close_response)):
+                    close()
 
             def watch_cancellation():
                 while not stop_watcher.wait(poll_interval):
@@ -310,8 +402,35 @@ class SourceHttpClient:
             watcher = threading.Thread(target=watch_cancellation,
                                        name=self.watcher_name, daemon=True)
             watcher.start()
+            budget_deadline = None
+            budget_limited_timeout = False
             try:
                 try:
+                    if policy.late_rate_admission:
+                        # Local setup and the budget refresh may read durable
+                        # control state; finish both before pacing admission.
+                        # The callback returns time remaining after its own
+                        # read, so its latency is not subtracted twice.
+                        if callable(remaining_budget):
+                            remaining = remaining_budget()
+                            budget_deadline = time.monotonic() + remaining
+                        if admit:
+                            self._wait_for_rate_limit(poll_interval)
+                        else:
+                            request_check()
+                        request_timeout = float(self.request_timeout)
+                        if budget_deadline is not None:
+                            available = budget_deadline - time.monotonic()
+                            if available <= 0:
+                                # Preserve an authoritative local stop first;
+                                # this path never dispatches a request.
+                                request_check()
+                                raise self._budget_exhausted()
+                            budget_limited_timeout = available <= request_timeout
+                            request_timeout = min(request_timeout, available)
+                        if absolute_deadline is not None:
+                            request_timeout = min(request_timeout, max(
+                                0.001, absolute_deadline - time.monotonic()))
                     request_check()
                     if absolute_deadline is not None and time.monotonic() >= absolute_deadline:
                         raise SourceError("SOURCE_TIME_LIMIT")
@@ -324,6 +443,10 @@ class SourceHttpClient:
                             self._log(redirect_error_code, response.status_code)
                             raise SourceError(redirect_error_code,
                                               retry_seconds=300 if redirect_error_code == "SOURCE_UNAVAILABLE" else 60)
+
+                        if policy.status_error is not None and response.status_code != 200:
+                            self._log("SOURCE_PROVIDER_STATUS", response.status_code)
+                            raise policy.status_error(response)
 
                         if response.status_code == 429:
                             retry_seconds = retry_after_seconds(
@@ -354,7 +477,7 @@ class SourceHttpClient:
                             media_type = response.headers.get("content-type", "").partition(";")[0].strip().casefold()
                             if media_type != content_type:
                                 self._log("SOURCE_PAYLOAD_INVALID", response.status_code)
-                                raise SourceError("SOURCE_PAYLOAD_INVALID")
+                                raise SourceError(policy.content_type_error_code)
 
                         content = bytearray()
                         body_budget = max(5, min(120, self.request_timeout * 2))
@@ -393,19 +516,33 @@ class SourceHttpClient:
                                                      parse_float=parse_float)
                             except Exception as exc:
                                 self._log("SOURCE_PAYLOAD_INVALID", response.status_code)
-                                raise SourceError("SOURCE_PAYLOAD_INVALID") from exc
+                                raise SourceError(policy.invalid_json_error_code) from exc
                         else:
                             payload = bytes(content)
                         enforce_body_deadline()
                 except httpx.TimeoutException as exc:
                     if cancellation_errors:
                         raise cancellation_errors[0]
+                    if policy.raw_transport_errors:
+                        if budget_limited_timeout:
+                            # A worker-budget cutoff can beat the watcher; keep
+                            # its authoritative local stop before any provider
+                            # fault. A shorter provider cap stays a provider
+                            # failure and never acquires a later worker stop.
+                            request_check()
+                            if cancellation_errors:
+                                raise cancellation_errors[0]
+                            if time.monotonic() >= budget_deadline:
+                                raise self._budget_exhausted() from exc
+                        raise
                     request_check()
                     self._log("SOURCE_TIMEOUT", retry_seconds=120)
                     raise SourceError("SOURCE_TIMEOUT", retry_seconds=120) from exc
                 except httpx.HTTPError as exc:
                     if cancellation_errors:
                         raise cancellation_errors[0]
+                    if policy.raw_transport_errors:
+                        raise
                     request_check()
                     self._log("SOURCE_NETWORK_ERROR", retry_seconds=120)
                     raise SourceError("SOURCE_NETWORK_ERROR", retry_seconds=120) from exc
