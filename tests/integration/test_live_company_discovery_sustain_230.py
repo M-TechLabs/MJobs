@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
 
@@ -46,6 +47,7 @@ def test_live_company_discovery_persists_first_party_ats_and_current_job_after_r
         store.migrate()
         store.bind_workspace_mode("PERSONAL")
         assert store.count("companies") == 0, "test store must start without a known employer"
+        store.save_profile(dict(PROFILE))
 
         # Only this local API call is POST. The external career/ATS requests are
         # performed by the real production worker and public GET clients below.
@@ -61,6 +63,7 @@ def test_live_company_discovery_persists_first_party_ats_and_current_job_after_r
                 "company_name": LIVE_COMPANY_NAME,
                 "company_website": LIVE_CAREER_URL,
                 "reason": "PREVIOUSLY_UNSEEN_COMPANY",
+                "profile_id": "fixture",
             })
         assert response.status_code == 202, "local discovery admission did not queue"
         queued = response.json()
