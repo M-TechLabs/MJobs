@@ -7,8 +7,9 @@ name: DeepSeek first-pass review
 # replaces an older pending run with a newer one while the running review continues
 # (cancel-in-progress: false). Reviews are therefore serialized one at a time rather than run
 # in parallel per PR; a burst beyond one pending run supersedes older queued runs.
-# The repository owner must set the DEEPSEEK_REVIEW_MODEL repository variable to a verified
-# model id; when it is unset or empty the script warns and uses an unverified fallback.
+# DEEPSEEK_REVIEW_MODEL is a required repository variable set by the owner to a verified
+# model id (currently deepseek-flash); when it is unset or empty the script fails the check
+# clearly instead of using an unverified fallback.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]

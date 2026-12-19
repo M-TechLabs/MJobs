@@ -61,13 +61,13 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
    `pull_request` only for same-repository PRs (fork PRs never receive the secret),
    never approves, labels, merges or sets a status, is not part of **CI / required**,
    and does not replace independent non-author review, owner approval or required
-   checks. Its model defaults to `deepseek-v4-flash` with reasoning effort `high`
-   (an assumption: no approved API model name is recorded elsewhere in this repository);
-   the owner sets the exact API model ID in the `DEEPSEEK_REVIEW_MODEL` repository variable (unset at review time), and the default is only an unverified fallback that is logged as such. A missing
-   `DEEPSEEK_API_KEY` is a clean skip.
-   Until the owner sets `DEEPSEEK_REVIEW_MODEL` to a verified model id, every log and
-   comment carries an explicit fallback-model warning; changing repository variables is
-   owner-only and is never done by the workflow or a worker. The workflow uses one
+   checks. `DEEPSEEK_REVIEW_MODEL` is a required repository variable holding a
+   verified API model ID (the owner verified `deepseek-flash` against the provider's
+   model list on 2026-12-19; `deepseek-v4-flash` was not a valid model ID) with
+   reasoning effort `high`; the workflow passes `vars.DEEPSEEK_REVIEW_MODEL`, and when
+   it is unset or empty the script fails clearly with a non-zero exit instead of using
+   an unverified fallback. Changing repository variables is owner-only and is never
+   done by the workflow or a worker. A missing `DEEPSEEK_API_KEY` is a clean skip. The workflow uses one
    workflow-level concurrency group (`deepseek-first-pass-review-global`,
    `cancel-in-progress: false`) shared by all PR runs, so GitHub keeps at most one
    running and one pending review and a PR burst is serialized rather than running in
@@ -77,10 +77,15 @@ requires a backlog/CI/conflict report and an explicit bounded publication scope.
    420-second total DeepSeek time cap (configurable by environment for tests). Only HTTP
    429, 5xx, timeouts/network errors, and empty or unreadable HTTP 200 responses are
    retried (plus one compatibility request without `reasoning_effort` after HTTP 400);
-   other 4xx responses fail immediately. After retries are exhausted the script still
-   posts one sanitized failure comment stating the sanitized cause (status code or
-   empty/unreadable content), then exits non-zero so the job fails instead of reporting
-   a misleading green check. It keeps the same comment-only permissions and triggers.
+   other 4xx responses fail immediately. Every DeepSeek response logs `finish_reason`
+   and whether `reasoning_content` is present plus content/reasoning lengths only,
+   never content; when `finish_reason` is `length` the script raises `max_tokens`
+   (default 4096, doubling up to a 16384 ceiling, configurable) and retries instead
+   of repeating the same request. After retries are exhausted the script still posts
+   one sanitized failure comment stating the sanitized cause (status code,
+   empty/unreadable content or truncation), then exits non-zero so the job fails
+   instead of reporting a misleading green check. It keeps the same comment-only
+   permissions and triggers.
 
 ## Read-only preflight and classification
 
