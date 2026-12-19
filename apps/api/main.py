@@ -1088,6 +1088,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_application_multipage_state_router(store))
     from apps.api.application_supporting_documents import create_application_supporting_documents_router
     app.include_router(create_application_supporting_documents_router(store))
+    from apps.api.application_kit_manifest_routes import create_application_kit_manifest_router
+    app.include_router(create_application_kit_manifest_router(store))
     from apps.api.application_attempt_history import create_application_attempt_history_router
     app.include_router(create_application_attempt_history_router(store))
     from apps.api.application_automation_modes import create_application_automation_modes_router
