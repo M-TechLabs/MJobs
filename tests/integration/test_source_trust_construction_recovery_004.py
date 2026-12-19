@@ -9,6 +9,7 @@ cooperative cancellation inside the operation.
 from datetime import datetime
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -62,6 +63,12 @@ def _install_child_hooks():
 
     def stalled_ssl_context(*_args, **_kwargs):
         constructor_entered.write_text("entered\n", encoding="ascii")
+        # Model a non-Python-interruptible stall: block RQ's in-horse SIGALRM
+        # death penalty (rq 2.12 raises JobTimeoutException at job.timeout in
+        # the horse, which would otherwise finish the job at ~30s and never
+        # reach the parent monitor's hard kill). SIGKILL from the parent
+        # monitor cannot be blocked, so only the bounded hard kill ends this.
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
         # This intentionally ignores the operation callback. RQ's own bounded
         # workhorse timeout must kill this child. The fallback is a second,
         # finite safety bound; if reached it raises without returning a live
@@ -215,7 +222,8 @@ class SourceTrustConstructionRecovery004Tests(unittest.TestCase):
             # must terminate the deliberately non-cooperative constructor.
             until(worker.monitor_kill_logged,
                   "RQ did not record its bounded hard workhorse timeout", seconds=125)
-            self.assertEqual(job.get_status(refresh=True), "failed")
+            until(lambda: job.get_status(refresh=True) == "failed",
+                  "Hard-killed job did not record failed status after the monitor kill", seconds=10)
             still_running = fixture.read(operation_id)
             self.assertEqual(still_running["attempt_count"], 1)
             self.assertFalse(still_running["cancel_requested"])
