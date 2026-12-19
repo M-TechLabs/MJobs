@@ -10,11 +10,11 @@ ISSUE_RULES = [
     {"id": "remote", "field": "remote", "op": "is_true"},
     {"id": "salary", "field": "salary", "op": "salary_minimum", "value": 100000,
      "allow_unknown": True},
-    {"id": "level", "field": "experience_level", "op": "level_below", "value": "senior"},
+    {"id": "level", "field": "experience_level", "op": "level_below", "value": "SENIOR"},
     {"id": "blacklist", "field": "blacklisted_company", "op": "is_false"},
     {"id": "clearance", "field": "clearance_required", "op": "is_false"},
 ]
-GOOD = {"match_score": 90, "remote": True, "salary": 120000, "experience_level": "mid",
+GOOD = {"match_score": 90, "remote": True, "salary": 120000, "experience_level": "MID",
         "blacklisted_company": False, "clearance_required": False}
 
 
@@ -32,7 +32,7 @@ class RuleEngineTests(unittest.TestCase):
     def test_each_rule_can_fail_independently(self):
         cases = {
             "score": {"match_score": 84.9}, "remote": {"remote": False},
-            "salary": {"salary": 99999}, "level": {"experience_level": "senior"},
+            "salary": {"salary": 99999}, "level": {"experience_level": "SENIOR"},
             "blacklist": {"blacklisted_company": True},
             "clearance": {"clearance_required": True},
         }
@@ -58,7 +58,7 @@ class RuleEngineTests(unittest.TestCase):
 
     def test_malformed_facts_fail_closed_not_coerced(self):
         for patch in ({"match_score": "99"}, {"match_score": True}, {"remote": "true"},
-                      {"remote": 1}, {"experience_level": "SENIOR"},
+                      {"remote": 1}, {"experience_level": "senior"},
                       {"match_score": float("nan")}, {"salary": "120000"}):
             with self.subTest(patch):
                 self.assertFalse(evaluate_rules(ISSUE_RULES, {**GOOD, **patch}).allowed)
@@ -86,12 +86,18 @@ class RuleEngineTests(unittest.TestCase):
             [{"id": "a", "field": "f", "op": "is_true", "x": 1}],
             [{"id": "a", "field": "f", "op": "is_true"}, {"id": "a", "field": "g", "op": "is_true"}],
             [{"id": "", "field": "f", "op": "is_true"}],
+            [{"id": "a b", "field": "f", "op": "is_true"}],
         ]
         for rules in bad:
             with self.subTest(rules=rules), self.assertRaises(RuleConfigurationError):
                 evaluate_rules(rules, {})
         with self.assertRaises(RuleConfigurationError):
             evaluate_rules(ISSUE_RULES, [])
+
+    def test_validation_is_idempotent(self):
+        once = re_.validate_rules(ISSUE_RULES)
+        self.assertEqual(re_.validate_rules(once), once)
+        self.assertTrue(evaluate_rules(once, GOOD).allowed)
 
     def test_inputs_not_mutated_and_deterministic(self):
         rules, facts = copy.deepcopy(ISSUE_RULES), copy.deepcopy(GOOD)

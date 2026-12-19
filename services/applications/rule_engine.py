@@ -13,11 +13,15 @@ sets ``allow_unknown`` (e.g. ``salary >= minimum OR salary unknown``).
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 
 from services.applications.eligibility import evaluate_salary_minimum
 
-EXPERIENCE_LEVELS = ("intern", "junior", "mid", "senior", "staff", "principal", "executive")
+# Ordered lowest to highest; matches the discovery vocabulary (UNKNOWN is not a level:
+# it must reach the engine as a missing fact).
+EXPERIENCE_LEVELS = ("INTERNSHIP", "ENTRY", "JUNIOR", "ASSOCIATE", "MID", "SENIOR",
+                     "LEAD", "MANAGER", "DIRECTOR", "EXECUTIVE")
 
 RULE_FACT_UNKNOWN = "RULE_FACT_UNKNOWN"
 RULE_FACT_MALFORMED = "RULE_FACT_MALFORMED"
@@ -33,6 +37,7 @@ _OPS = frozenset(_NUMERIC_OPS) | {"eq", "ne", "is_true", "is_false", "in", "not_
                                   "level_below", "salary_minimum"}
 _NO_VALUE_OPS = frozenset({"is_true", "is_false"})
 _MAX_RULES = 50
+_RULE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 class RuleConfigurationError(ValueError):
@@ -73,8 +78,8 @@ def validate_rules(rules) -> tuple[dict, ...]:
         if extra:
             raise RuleConfigurationError(f"unknown rule keys: {sorted(extra)}")
         rid, field, op = rule.get("id"), rule.get("field"), rule.get("op")
-        if not isinstance(rid, str) or not rid or rid in seen:
-            raise RuleConfigurationError("rule id must be a unique non-empty string")
+        if not isinstance(rid, str) or not _RULE_ID.match(rid) or rid in seen:
+            raise RuleConfigurationError("rule id must be a unique [A-Za-z0-9_-]{1,64} string")
         if not isinstance(field, str) or not field:
             raise RuleConfigurationError("rule field must be a non-empty string")
         if op not in _OPS:
@@ -99,13 +104,15 @@ def validate_rules(rules) -> tuple[dict, ...]:
         elif "value" not in rule:
             raise RuleConfigurationError(f"op {op} needs a value")
         seen.add(rid)
-        clean.append({"id": rid, "field": field, "op": op, "value": value,
-                      "allow_unknown": allow_unknown})
+        normal = {"id": rid, "field": field, "op": op, "allow_unknown": allow_unknown}
+        if op not in _NO_VALUE_OPS:
+            normal["value"] = value
+        clean.append(normal)
     return tuple(clean)
 
 
 def _check(rule: dict, fact) -> tuple[bool, str | None]:
-    op, value = rule["op"], rule["value"]
+    op, value = rule["op"], rule.get("value")
     if op == "salary_minimum":
         return evaluate_salary_minimum(fact, value)
     if op in _NUMERIC_OPS:
