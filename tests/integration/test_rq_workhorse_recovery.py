@@ -307,6 +307,35 @@ class WorkhorseFixtureAdmissionTests(unittest.TestCase):
         with patch.object(Path, "read_text", side_effect=ProcessLookupError(3, "No such process")):
             self.assertFalse(workhorse_fixture.running(owned))
 
+    def test_bounded_workhorse_exit_wait_tolerates_result_commit_and_times_out(self):
+        owned = ProcessIdentity(123, 100, 100, 100, 87654)
+        message = "DISCOVER workhorse did not exit within 5s after result"
+        clock = [0.0]
+        outcomes = iter([True, False])
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with patch("tests.integration.rq_workhorse_fixture.time.monotonic",
+                   side_effect=lambda: clock[0]), patch(
+                "tests.integration.rq_workhorse_fixture.time.sleep", side_effect=sleep), patch(
+                "tests.integration.rq_workhorse_fixture.running",
+                side_effect=lambda _owned: next(outcomes)):
+            self.assertTrue(workhorse_fixture.until(
+                lambda: not workhorse_fixture.running(owned), message, seconds=5))
+        self.assertEqual(clock[0], 0.05)
+
+        clock[0] = 0.0
+        with patch("tests.integration.rq_workhorse_fixture.time.monotonic",
+                   side_effect=lambda: clock[0]), patch(
+                "tests.integration.rq_workhorse_fixture.time.sleep", side_effect=sleep), patch(
+                "tests.integration.rq_workhorse_fixture.running", return_value=True):
+            with self.assertRaisesRegex(AssertionError, "did not exit within 5s"):
+                workhorse_fixture.until(
+                    lambda: not workhorse_fixture.running(owned), message, seconds=5)
+        self.assertGreaterEqual(clock[0], 5)
+        self.assertLess(clock[0], 5.1)
+
     def test_reused_pid_or_changed_session_is_never_signalled(self):
         owned = ProcessIdentity(123, 100, 100, 100, 87654)
         for changed in (replace(owned, started=87655), replace(owned, session=999),

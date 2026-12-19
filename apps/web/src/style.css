@@ -46,6 +46,11 @@
 .operation{gap:12px;flex-wrap:wrap}
 .operation>div{min-width:0;flex:1 1 12rem;overflow-wrap:anywhere}
 .operation>button{flex-shrink:0}
+/* Unbroken worker identifiers and audit event types must wrap on narrow screens. */
+.worker-health,.worker-health ul,.worker-health li{min-width:0}
+.worker-health li strong,.worker-health li p{overflow-wrap:anywhere;word-break:break-word}
+.panel[aria-label="Audit history"],.panel[aria-label="Audit history"] ol,.panel[aria-label="Audit history"] li{min-width:0;overflow-wrap:anywhere;word-break:break-word}
+.panel[aria-label="Audit history"] li strong{overflow-wrap:anywhere;word-break:break-word}
 
 a {color:var(--info)}
 a:visited {color:var(--info)}

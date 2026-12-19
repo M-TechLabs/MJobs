@@ -52,6 +52,31 @@ class ContactDetails(BaseModel):
         return value
 
 
+class CompanySearchApprovalIntent(BaseModel):
+    """Non-secret user intent for one configured company-search provider.
+
+    This is persisted preference data only. It does not carry a profile version,
+    provider configuration, credentials, endpoint, or authority to execute work.
+    The trusted current profile version must be read from persistence by any
+    future admission path.
+    """
+
+    model_config = ConfigDict(strict=True, extra='forbid')
+    schema_version: Literal[1] = 1
+    status: Literal['APPROVED', 'REVOKED']
+    provider_id: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
+    config_revision: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
+
+    @model_validator(mode='after')
+    def validate_intent_scope(self):
+        if self.status == 'APPROVED':
+            if self.provider_id is None or self.config_revision is None:
+                raise ValueError('Company search approval requires provider and config revision')
+        elif self.provider_id is not None or self.config_revision is not None:
+            raise ValueError('Revoked company search intent cannot retain provider binding')
+        return self
+
+
 class CompanyDiscoveryPreferences(BaseModel):
     """Profile-owned limits for automatically prioritizing new employer discovery."""
 
@@ -60,6 +85,7 @@ class CompanyDiscoveryPreferences(BaseModel):
     minimum_match_for_discovery: int = Field(default=60, ge=0, le=100)
     priority_match_for_discovery: int = Field(default=80, ge=0, le=100)
     max_new_company_discoveries_per_hour: int = Field(default=12, ge=1, le=100)
+    company_search_approval: CompanySearchApprovalIntent | None = None
     employer_verification: EmployerVerificationPreference = Field(default_factory=EmployerVerificationPreference)
     lever_employer_verification: LeverEmployerVerificationPreference = Field(default_factory=LeverEmployerVerificationPreference)
 
@@ -68,6 +94,18 @@ class CompanyDiscoveryPreferences(BaseModel):
         if self.priority_match_for_discovery < self.minimum_match_for_discovery:
             raise ValueError('Priority match threshold must be at least the minimum discovery score')
         return self
+
+
+class AutomationGlobalSwitches(BaseModel):
+    """Profile-scoped global admission controls for automation workflows."""
+
+    model_config = ConfigDict(strict=True, extra='forbid')
+    discovery_enabled: bool = True
+    company_discovery_enabled: bool = True
+    ai_processing_enabled: bool = False
+    document_generation_enabled: bool = True
+    application_prep_enabled: bool = True
+    auto_submit_enabled: bool = False
 
 
 class JobPreferences(BaseModel):
@@ -82,12 +120,20 @@ class JobPreferences(BaseModel):
     salary_expectations: ShortText = ''
     work_authorization: ShortText = ''
     sponsorship_needs: Literal['NOT_SPECIFIED', 'REQUIRED', 'NOT_REQUIRED'] = 'NOT_SPECIFIED'
+    # MJ-REQ-107: explicit user-entered legal/attestation values. Empty means
+    # unknown; MJobs never infers or invents any of these (fail-closed preflight).
+    criminal_history_attestation: ShortText = ''
+    minimum_age_attestation: ShortText = ''
+    conflict_of_interest_disclosure: ShortText = ''
+    legal_certifications: ShortText = ''
+    non_compete_obligations: ShortText = ''
     career_goals: str = Field(default='', max_length=3000)
     avoid_terms: list[AvoidTerm] = Field(default_factory=list, max_length=50)
     sensitive_answer_policies: dict[SensitiveAnswerCategory, 'SensitiveAnswerPolicy'] = Field(
         default_factory=dict, max_length=6,
     )
     company_discovery: CompanyDiscoveryPreferences = Field(default_factory=CompanyDiscoveryPreferences)
+    automation_switches: AutomationGlobalSwitches = Field(default_factory=AutomationGlobalSwitches)
     application_route_preference: Literal['PREFER_VERIFIED', 'USER_CHOICE'] = 'PREFER_VERIFIED'
     form_preparation_enabled: bool = True
 

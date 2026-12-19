@@ -345,10 +345,27 @@ class NonFiniteMatchScoreMigrationTests(unittest.TestCase):
         self.assertEqual(version, PARENT_REVISION)
 
     def test_single_head_is_new_revision(self):
-        heads = ScriptDirectory.from_config(self.config).get_heads()
-        self.assertEqual(heads, [TARGET_REVISION])
-        module = ScriptDirectory.from_config(self.config).get_revision(TARGET_REVISION).module
+        scripts = ScriptDirectory.from_config(self.config)
+        heads = scripts.get_heads()
+        self.assertEqual(len(heads), 1, f"expected one Alembic head, found {heads}")
+        # Later migrations may extend the chain; this revision must stay on it.
+        lineage = {revision.revision for revision in scripts.walk_revisions(base="base", head=heads[0])}
+        self.assertIn(TARGET_REVISION, lineage)
+        module = scripts.get_revision(TARGET_REVISION).module
         self.assertEqual(module.down_revision, PARENT_REVISION)
+        # Later migrations may extend the chain; fs01 must remain an ancestor of
+        # the single current head without changing its exact parent.
+        ancestors = set()
+        pending = [heads[0]]
+        while pending:
+            revision_id = pending.pop()
+            if revision_id is None or revision_id in ancestors:
+                continue
+            ancestors.add(revision_id)
+            parents = scripts.get_revision(revision_id).down_revision
+            pending.extend((parents,) if isinstance(parents, str) else parents or ())
+        self.assertIn(TARGET_REVISION, ancestors,
+                      f"{TARGET_REVISION} is not an ancestor of {heads[0]}")
 
 
 # PostgreSQL accepts NaN and Infinity in double precision columns, so the non-finite

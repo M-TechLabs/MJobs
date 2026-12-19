@@ -1180,6 +1180,56 @@ def wait_for_fixture_collection_ui_idle(page):
     wait_for_ui_action_idle(page, "Refresh matches")
 
 
+ACTIVITY_READY_REGIONS = (
+    "Worker health",
+    "Saved operation progress",
+    "Transient data retention",
+    "Search history",
+    "Company discovery activity",
+    "Company discovery queue",
+    "Audit history",
+)
+
+ACTIVITY_LOADING_MESSAGES = (
+    "Loading operations…",
+    "Loading worker health…",
+    "Loading retention status and cleanup preview…",
+    "Loading retention settings",
+    "Loading search history…",
+    "Loading company discovery activity…",
+    "Loading audit history…",
+)
+
+
+def wait_for_activity_ready(page, *, timeout=None):
+    """Wait for every async Activity panel to finish its initial data load."""
+    for name in ACTIVITY_READY_REGIONS:
+        expect(page.get_by_role("region", name=name, exact=True)).to_have_attribute(
+            "aria-busy", "false", timeout=timeout)
+    for message in ACTIVITY_LOADING_MESSAGES:
+        expect(page.get_by_text(message, exact=True)).to_have_count(0, timeout=timeout)
+    expect(page.get_by_role("region", name="Retention settings", exact=True)).to_be_visible(
+        timeout=timeout)
+
+
+def activity_mobile_overflow(page):
+    """Measure Activity horizontal overflow and identify elements outside the viewport."""
+    return page.evaluate("""() => {
+        const width = window.innerWidth;
+        const outside = [...document.querySelectorAll('body *')].map(el => {
+            const rect = el.getBoundingClientRect();
+            return {
+                tag: el.tagName,
+                className: typeof el.className === 'string' ? el.className : '',
+                text: (el.textContent || '').trim().slice(0, 120),
+                right: Math.round(rect.right * 10) / 10,
+                width: Math.round(rect.width * 10) / 10,
+            };
+        }).filter(item => item.right > width + 0.5).slice(0, 12);
+        return {width, scrollWidth: document.documentElement.scrollWidth, outside};
+    }""")
+
+
 def _source_binding():
     def git_value(*args):
         result = subprocess.run(
@@ -3404,10 +3454,16 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
             else:
                 assert {row['fact_id'] for row in request('/profiles/'+profile_id)['facts']}=={'python','sql'}
             actions.append({'action':'Typed document library stores/downloads checksum-backed certification without adding resume-import entries or career facts','result':'PASS'})
-            navigation("Activity")
+            audit_path = f"/profiles/{quote(profile_id, safe='')}/audit-history"
+            with page.expect_response(lambda response:
+                    response.request.method == "GET" and response.url == base_url + audit_path) as loaded_audit:
+                navigation("Activity")
+            assert loaded_audit.value.ok
             expect(page.get_by_role("heading", name="Service health", exact=True)).to_be_visible()
             page.set_viewport_size({"width": 390, "height": 844})
-            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile overflow"
+            wait_for_activity_ready(page)
+            overflow = activity_mobile_overflow(page)
+            assert overflow["scrollWidth"] <= overflow["width"], f"Mobile overflow: {overflow}"
             capture_redacted_screenshot(page, artifacts / "activity-mobile.png")
             assert not failures, failures
             assert not unsafe_requests, unsafe_requests

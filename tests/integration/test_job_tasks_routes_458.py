@@ -1,0 +1,364 @@
+"""Local-only job-task API seam authorization and reminder persistence tests."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+
+from apps.api.job_tasks import create_job_tasks_router, profile_job_authority
+from packages.persistence import models as m
+from packages.persistence.store import Store
+from services.notifications.quiet_hours import QuietHoursPolicy
+from services.tracking.job_tasks import create_job_task
+from tests.integration.test_spine import PROFILE
+
+_DEFAULT_AUTHORITY = object()
+
+
+class JobTasksRoutes458Tests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix="mjobs-task-routes-458-")
+        self.url = f"sqlite:///{(Path(self.directory.name) / 'routes.db').as_posix()}"
+        self.store = Store(self.url)
+        self.store.migrate()
+        self.store.save_profile(dict(PROFILE))
+        self.store.save_profile({**PROFILE, "id": "other", "name": "Other Synthetic Applicant",
+                                 "email": "other@example.test"})
+        fixture_version = self.store.profile("fixture")["version"]
+        other_version = self.store.profile("other")["version"]
+        with self.store.engine.begin() as connection:
+            for company_id, name in (("fixture-company", "Synthetic Employer"),
+                                     ("other-company", "Other Synthetic Employer")):
+                connection.execute(m.companies.insert().values(
+                    id=company_id, name=name, domain=f"{company_id}.example.test"))
+            for job_id, company_id in (
+                    ("job-current", "fixture-company"),
+                    ("job-application", "fixture-company"),
+                    ("job-stale-match", "fixture-company"),
+                    ("job-other", "other-company")):
+                connection.execute(m.jobs.insert().values(
+                    id=job_id, company_id=company_id, requisition=f"REQ-{job_id}",
+                    title=f"Synthetic {job_id}", description="Synthetic fixture role.",
+                    skills=[], location="Remote", remote_type="REMOTE_US", attributes={}))
+                connection.execute(m.routes.insert().values(
+                    id=f"route-{job_id}", job_id=job_id, company_id=company_id,
+                    provider="greenhouse", tenant=job_id, requisition=f"REQ-{job_id}",
+                    url=f"https://apply.example.test/{job_id}"))
+            connection.execute(m.matches.insert().values(
+                id="match-fixture-current", job_id="job-current", profile_id="fixture",
+                profile_version=fixture_version, score=90, missing=[], components={}))
+            connection.execute(m.matches.insert().values(
+                id="match-fixture-stale", job_id="job-stale-match", profile_id="fixture",
+                profile_version="stale-profile-version", score=90, missing=[], components={}))
+            connection.execute(m.matches.insert().values(
+                id="match-other-current", job_id="job-other", profile_id="other",
+                profile_version=other_version, score=90, missing=[], components={}))
+            connection.execute(m.applications.insert().values(
+                id="application-fixture", job_id="job-application",
+                route_id="route-job-application", profile_id="fixture",
+                profile_version=fixture_version, state="DRAFT", target="MOCK",
+                fact_ids=[], trace={}, document_version=1, confirmation=None,
+                created_at="2026-12-14T12:00:00+00:00", submitted_at=None))
+
+    def tearDown(self):
+        self.store.engine.dispose()
+        self.directory.cleanup()
+
+    def client(self, resolver=None, authority=_DEFAULT_AUTHORITY):
+        app = FastAPI()
+        if authority is _DEFAULT_AUTHORITY:
+            authority = self.job_authority
+        app.include_router(create_job_tasks_router(self.store, resolver, authority))
+        return TestClient(app)
+
+    def job_authority(self, connection, profile_id, job_id):
+        version = connection.execute(select(m.profiles.c.version).where(
+            m.profiles.c.id == profile_id).with_for_update()).scalar_one_or_none()
+        if version is None:
+            return False
+        if job_id is None:
+            return True
+        current_match = connection.execute(select(m.matches.c.id).where(
+            m.matches.c.profile_id == profile_id,
+            m.matches.c.job_id == job_id,
+            m.matches.c.profile_version == version,
+        ).limit(1)).first()
+        owned_application = connection.execute(select(m.applications.c.id).where(
+            m.applications.c.profile_id == profile_id,
+            m.applications.c.job_id == job_id,
+        ).limit(1)).first()
+        return current_match is not None or owned_application is not None
+
+    def create_task(self, profile_id, job_id, request_id):
+        return create_job_task(
+            self.store, profile_id, job_id, f"Synthetic task {request_id}",
+            "2000-01-01T12:00", "UTC", request_id,
+        )
+
+    def row_count(self, table, **where):
+        statement = select(func.count()).select_from(table)
+        for field, value in where.items():
+            statement = statement.where(getattr(table.c, field) == value)
+        with self.store.engine.connect() as connection:
+            return int(connection.execute(statement).scalar_one())
+
+    def test_job_task_read_requires_current_match_or_owned_application(self):
+        current = self.create_task("fixture", "job-current", "current-task")
+        application = self.create_task("fixture", "job-application", "application-task")
+        with self.client() as client:
+            with patch("apps.api.job_tasks.list_job_tasks") as task_read:
+                foreign = client.get("/profiles/fixture/jobs/job-other/tasks")
+                stale = client.get("/profiles/fixture/jobs/job-stale-match/tasks")
+                wrong_profile = client.get("/profiles/other/jobs/job-current/tasks")
+                self.assertEqual(foreign.status_code, 404)
+                self.assertEqual(stale.status_code, 404)
+                self.assertEqual(wrong_profile.status_code, 404)
+                task_read.assert_not_called()
+
+            matched = client.get("/profiles/fixture/jobs/job-current/tasks")
+            owned = client.get("/profiles/fixture/jobs/job-application/tasks")
+            self.assertEqual(matched.status_code, 200, matched.text)
+            self.assertEqual([row["id"] for row in matched.json()], [current["id"]])
+            self.assertEqual(owned.status_code, 200, owned.text)
+            self.assertEqual([row["id"] for row in owned.json()], [application["id"]])
+
+    def test_scan_resolves_exact_profile_quiet_hours_and_fails_closed(self):
+        self.create_task("fixture", "job-current", "quiet-task")
+        queue_count = self.row_count(m.audit, action="JOB_TASK_REMINDER_QUEUED")
+        seen_profiles = []
+
+        def resolver(profile_id):
+            seen_profiles.append(profile_id)
+            return QuietHoursPolicy()
+
+        with self.client(resolver) as client:
+            response = client.post("/profiles/fixture/task-reminders/scan")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(seen_profiles, ["fixture"])
+
+        for missing in (None, lambda _profile_id: None,
+                        lambda _profile_id: (_ for _ in ()).throw(ValueError("unavailable")),
+                        lambda _profile_id: {"enabled": False}):
+            with self.client(missing) as client:
+                response = client.post("/profiles/fixture/task-reminders/scan")
+            self.assertEqual(response.status_code, 503, response.text)
+            self.assertEqual(self.row_count(m.audit, action="JOB_TASK_REMINDER_QUEUED"),
+                             queue_count + 1)
+
+    def test_scan_and_pending_read_reject_profile_tasks_for_unowned_jobs(self):
+        self.create_task("fixture", "job-stale-match", "stale-task")
+        queue_count = self.row_count(m.audit, action="JOB_TASK_REMINDER_QUEUED")
+        with self.client(lambda _profile_id: QuietHoursPolicy()) as client:
+            pending = client.get("/profiles/fixture/task-reminders")
+            scan = client.post("/profiles/fixture/task-reminders/scan")
+        self.assertEqual(pending.status_code, 404)
+        self.assertEqual(scan.status_code, 404)
+        self.assertEqual(self.row_count(m.audit, action="JOB_TASK_REMINDER_QUEUED"),
+                         queue_count)
+
+    def test_writer_rechecks_authority_inside_transaction_and_rolls_back_scan(self):
+        self.create_task("fixture", "job-current", "stale-at-writer")
+        before = self.row_count(m.audit)
+        calls = {"job": 0}
+
+        def authority(connection, profile_id, job_id):
+            if job_id is None:
+                return self.job_authority(connection, profile_id, job_id)
+            calls["job"] += 1
+            if calls["job"] >= 3:
+                return False
+            return self.job_authority(connection, profile_id, job_id)
+
+        with self.client(lambda _profile_id: QuietHoursPolicy(), authority) as client:
+            response = client.post("/profiles/fixture/task-reminders/scan")
+        self.assertEqual(response.status_code, 404)
+        self.assertGreaterEqual(calls["job"], 3)
+        self.assertEqual(self.row_count(m.audit), before)
+        self.assertEqual(self.row_count(m.audit, action="JOB_TASK_REMINDER_QUEUED"), 0)
+
+    def test_missing_authority_and_missing_policy_leave_audit_unchanged(self):
+        self.create_task("fixture", "job-current", "closed-by-default")
+        before = self.row_count(m.audit)
+        with self.client(lambda _profile_id: QuietHoursPolicy(), authority=None) as client:
+            response = client.post("/profiles/fixture/task-reminders/scan")
+        self.assertEqual(response.status_code, 503)
+        with self.client(lambda _profile_id: None) as client:
+            response = client.post("/profiles/fixture/task-reminders/scan")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.row_count(m.audit), before)
+
+    def test_quiet_policy_defers_queue_and_preserves_existing_pending_reminders(self):
+        task = self.create_task("fixture", "job-current", "quiet-window-task")
+        quiet_policy = QuietHoursPolicy(enabled=True, time_zone="UTC",
+                                        start_local="00:00", end_local="23:59")
+        with self.client(lambda _profile_id: quiet_policy) as client:
+            with patch.object(QuietHoursPolicy, "is_quiet", return_value=True):
+                quiet_scan = client.post("/profiles/fixture/task-reminders/scan")
+            self.assertEqual(quiet_scan.status_code, 200, quiet_scan.text)
+            self.assertEqual(quiet_scan.json(), [])
+            self.assertEqual(self.row_count(m.audit, action="JOB_TASK_REMINDER_QUEUED"), 0)
+
+            with patch.object(QuietHoursPolicy, "is_quiet", return_value=False):
+                normal_scan = client.post("/profiles/fixture/task-reminders/scan")
+            self.assertEqual(normal_scan.status_code, 200, normal_scan.text)
+            self.assertEqual([item["task_id"] for item in normal_scan.json()], [task["id"]])
+            queued_before_quiet = self.row_count(m.audit, action="JOB_TASK_REMINDER_QUEUED")
+            with patch.object(QuietHoursPolicy, "is_quiet", return_value=True):
+                later_quiet_scan = client.post("/profiles/fixture/task-reminders/scan")
+            self.assertEqual(later_quiet_scan.status_code, 200, later_quiet_scan.text)
+            self.assertEqual(later_quiet_scan.json(), normal_scan.json())
+            self.assertEqual(self.row_count(m.audit, action="JOB_TASK_REMINDER_QUEUED"),
+                             queued_before_quiet)
+
+    def test_duplicate_scan_reopened_readback_profile_scope_and_local_only_surface(self):
+        fixture_task = self.create_task("fixture", "job-current", "fixture-due")
+        other_task = self.create_task("other", "job-other", "other-due")
+        policies = {"fixture": QuietHoursPolicy(), "other": QuietHoursPolicy()}
+        resolver_calls = []
+
+        def resolver(profile_id):
+            resolver_calls.append(profile_id)
+            return policies[profile_id]
+
+        operation_count = self.row_count(m.operations)
+        application_count = self.row_count(m.applications)
+        with self.client(resolver) as client:
+            first = client.post("/profiles/fixture/task-reminders/scan")
+            repeated = client.post("/profiles/fixture/task-reminders/scan")
+            other = client.post("/profiles/other/task-reminders/scan")
+            fixture_read = client.get("/profiles/fixture/task-reminders")
+            self.assertEqual(first.status_code, 200, first.text)
+            self.assertEqual(repeated.status_code, 200, repeated.text)
+            self.assertEqual(other.status_code, 200, other.text)
+            self.assertEqual([item["reminder_id"] for item in first.json()],
+                             [item["reminder_id"] for item in repeated.json()])
+            self.assertEqual([item["task_id"] for item in fixture_read.json()],
+                             [fixture_task["id"]])
+            self.assertEqual([item["task_id"] for item in other.json()], [other_task["id"]])
+            ack = client.post(
+                f"/profiles/fixture/task-reminders/{first.json()[0]['reminder_id']}/ack",
+                json={"request_id": "fixture-reminder-ack"})
+            self.assertEqual(ack.status_code, 200, ack.text)
+            self.assertEqual(client.get("/profiles/fixture/task-reminders").json(), [])
+
+            allowed_paths = {
+                ("/profiles/{profile_id}/jobs/{job_id}/tasks", "GET"),
+                ("/profiles/{profile_id}/jobs/{job_id}/tasks", "POST"),
+                ("/profiles/{profile_id}/jobs/{job_id}/tasks/{task_id}/edit", "POST"),
+                ("/profiles/{profile_id}/jobs/{job_id}/tasks/{task_id}/snooze", "POST"),
+                ("/profiles/{profile_id}/jobs/{job_id}/tasks/{task_id}/complete", "POST"),
+                ("/profiles/{profile_id}/task-reminders", "GET"),
+                ("/profiles/{profile_id}/task-reminders/scan", "POST"),
+                ("/profiles/{profile_id}/task-reminders/{reminder_id}/ack", "POST"),
+            }
+            paths = client.get("/openapi.json").json()["paths"]
+            exposed = {(path, method.upper()) for path, item in paths.items()
+                       for method in item if path.startswith("/profiles/")}
+            self.assertEqual(exposed, allowed_paths)
+
+        self.assertEqual(resolver_calls, ["fixture", "fixture", "other"])
+        self.assertEqual(self.row_count(m.operations), operation_count)
+        self.assertEqual(self.row_count(m.applications), application_count)
+        self.assertEqual(self.row_count(m.audit, action="JOB_TASK_REMINDER_QUEUED"), 2)
+        with self.store.engine.connect() as connection:
+            audit_actions = set(connection.execute(select(m.audit.c.action).distinct()).scalars())
+        self.assertLessEqual(audit_actions, {
+            "PROFILE_SAVED", "JOB_TASK_CREATED", "JOB_TASK_REMINDER_QUEUED",
+            "JOB_TASK_REMINDER_ACKNOWLEDGED",
+        })
+
+        reopened = Store(self.url)
+        try:
+            reopened_app = FastAPI()
+            reopened_app.include_router(create_job_tasks_router(
+                reopened, lambda _profile_id: QuietHoursPolicy(),
+                self.job_authority))
+            with TestClient(reopened_app) as reopened_client:
+                self.assertEqual(reopened_client.get(
+                    "/profiles/other/task-reminders").json(), [other.json()[0]])
+        finally:
+            reopened.engine.dispose()
+
+    def test_write_routes_lifecycle_and_negative_controls(self):
+        body = {"title": "Prepare interview", "due_local": "2999-03-10T09:00",
+                "timezone": "America/New_York", "request_id": "w-create"}
+        with self.client(lambda _p: QuietHoursPolicy()) as client:
+            base = "/profiles/fixture/jobs/job-current/tasks"
+            created = client.post(base, json=body)
+            self.assertEqual(created.status_code, 200, created.text)
+            task_id = created.json()["id"]
+            # duplicate delivery of the same request is idempotent
+            again = client.post(base, json=body)
+            self.assertEqual(again.json()["id"], task_id)
+            self.assertEqual(len(client.get(base).json()), 1)
+            edited = client.post(f"{base}/{task_id}/edit", json={
+                **body, "title": "Prepare final interview", "request_id": "w-edit"})
+            self.assertEqual(edited.json()["title"], "Prepare final interview")
+            snoozed = client.post(f"{base}/{task_id}/snooze", json={
+                "until_local": "2999-03-11T09:00", "timezone": "America/New_York",
+                "request_id": "w-snooze"})
+            self.assertEqual(snoozed.status_code, 200, snoozed.text)
+            done = client.post(f"{base}/{task_id}/complete", json={"request_id": "w-done"})
+            self.assertEqual(done.json()["status"], "COMPLETED")
+            self.assertEqual(len(done.json()["completion_history"]), 1)
+            # completed tasks cannot be edited
+            self.assertEqual(client.post(f"{base}/{task_id}/edit", json={
+                **body, "request_id": "w-edit2"}).status_code, 422)
+            # foreign profile / unauthorized job / unknown task: 404, nothing written
+            before = self.row_count(m.audit)
+            for path in ("/profiles/other/jobs/job-current/tasks",
+                         "/profiles/fixture/jobs/job-other/tasks",
+                         "/profiles/fixture/jobs/job-stale-match/tasks"):
+                self.assertEqual(client.post(path, json={**body, "request_id": "x"}).status_code, 404, path)
+            self.assertEqual(client.post(f"{base}/missing/complete",
+                                         json={"request_id": "m"}).status_code, 404)
+            self.assertEqual(self.row_count(m.audit), before)
+            # malformed fields are rejected before any write
+            for bad in ({**body, "title": ""}, {**body, "due_local": "tomorrow"},
+                        {**body, "timezone": "Mars/Base"}, {**body, "request_id": " pad "},
+                        {**body, "extra": 1}, {**body, "title": 5}):
+                self.assertIn(client.post(base, json=bad).status_code, (422,), bad)
+            self.assertEqual(self.row_count(m.audit), before)
+            self.assertEqual(self.row_count(m.applications), 1)
+
+    def test_write_routes_fail_closed_without_authority(self):
+        with self.client(None, authority=None) as client:
+            response = client.post("/profiles/fixture/jobs/job-current/tasks", json={
+                "title": "t", "due_local": "2999-03-10T09:00", "timezone": "UTC",
+                "request_id": "r"})
+            self.assertEqual(response.status_code, 503)
+
+    def test_production_profile_job_authority_over_routes(self):
+        body = {"title": "Follow up", "due_local": "2999-03-10T09:00",
+                "timezone": "UTC", "request_id": "prod-auth"}
+        with self.client(lambda _p: QuietHoursPolicy(),
+                         authority=profile_job_authority) as client:
+            for job_id in ("job-current", "job-application"):  # current match / owned application
+                response = client.post(f"/profiles/fixture/jobs/{job_id}/tasks", json=body)
+                self.assertEqual(response.status_code, 200, (job_id, response.text))
+                self.assertEqual(len(client.get(f"/profiles/fixture/jobs/{job_id}/tasks").json()), 1)
+            before = self.row_count(m.audit)
+            for profile_id, job_id in (("fixture", "job-stale-match"),  # stale profile version
+                                       ("fixture", "job-other"),        # another profile's match
+                                       ("other", "job-current"),        # foreign profile
+                                       ("missing", "job-current")):     # unknown profile
+                path = f"/profiles/{profile_id}/jobs/{job_id}/tasks"
+                self.assertEqual(client.get(path).status_code, 404, path)
+                self.assertEqual(client.post(path, json={**body, "request_id": "n"}).status_code,
+                                 404, path)
+            self.assertEqual(client.get("/profiles/missing/task-reminders").status_code, 404)
+            self.assertEqual(self.row_count(m.audit), before)
+
+    def test_malformed_reminder_ack_is_rejected(self):
+        with self.client(lambda _p: QuietHoursPolicy()) as client:
+            for bad in ({}, {"request_id": ""}, {"request_id": " pad "},
+                        {"request_id": 5}, {"request_id": "ok", "extra": True}):
+                response = client.post("/profiles/fixture/task-reminders/any/ack", json=bad)
+                self.assertEqual(response.status_code, 422, bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

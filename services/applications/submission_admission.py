@@ -18,6 +18,7 @@ from packages.domain.safety import Decision, Policy, SubmissionContext, evaluate
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
 from services.applications.configuration import configured_submission_policy
+from services.applications.rule_gate import evaluate_application_rules
 from services.applications.state_machine import is_transition_allowed
 from services.applications.submission_windows import company_submission_reserves_capacity
 from services.company_discovery.public_client import _parse_url
@@ -887,6 +888,11 @@ def _authorize_transaction(
             decision = Decision(False, (*decision.reasons, intent_error))
         if not decision.allowed:
             return decision
+        # Optional MJ-REQ-149 rules: disabled by default (returns None); when enabled
+        # they can only refuse and never replace the gates above or below.
+        rule_decision = evaluate_application_rules(connection, application, job, match)
+        if rule_decision is not None and not rule_decision.allowed:
+            return rule_decision
         route_reservations, route_digest = _route_limit_history(
             connection, application, job, active_attempt_id=active_attempt_id)
         if route_reservations is None or route_digest is None:
