@@ -622,10 +622,100 @@ def test_finish_reason_length_raises_max_tokens_and_retries(tmp_path):
     assert calls[1][2]["max_tokens"] == dr.DEFAULT_MAX_TOKENS * 2
     assert calls[1][2]["reasoning_effort"] == "high"
     joined = "\n".join(logs)
-    assert "raising max_tokens to 8192" in joined and "finish_reason=length" in joined
+    assert (f"raising max_tokens to {dr.DEFAULT_MAX_TOKENS * 2}" in joined
+            and "finish_reason=length" in joined)
     assert "r" * 400 not in joined
     body = next(b for m, u, b, _h in transport.calls if m == "POST" and "/comments" in u)["body"]
     assert review_text in body and "No review was produced" not in body
+
+
+def test_default_token_budget_is_16384_with_32768_ceiling(tmp_path):
+    assert dr.DEFAULT_MAX_TOKENS == 16384
+    assert dr.DEFAULT_MAX_TOKENS_CEILING == 32768
+    config = dr.retry_config_from_env({})
+    assert config.max_tokens == 16384 and config.max_tokens_ceiling == 32768
+    transport = Transport(deepseek=(200, deepseek_response(
+        "No findings.\nPreliminary disposition: no blocking findings")))
+    code, _logs = run(tmp_path, event(), transport)
+    assert code == 0
+    assert transport.deepseek_calls()[0][2]["max_tokens"] == 16384
+
+
+def test_workflow_passes_the_default_token_budget_and_ceiling():
+    text = WORKFLOW.read_text("utf-8")
+    doc = workflow()
+    env = doc["jobs"]["review"]["steps"][1]["env"]
+    assert env["DEEPSEEK_REVIEW_MAX_TOKENS"] == "16384"
+    assert env["DEEPSEEK_REVIEW_MAX_TOKENS_CEILING"] == "32768"
+    assert 'DEEPSEEK_REVIEW_MAX_TOKENS: "16384"' in text
+    assert 'DEEPSEEK_REVIEW_MAX_TOKENS_CEILING: "32768"' in text
+
+
+def test_finish_reason_length_escalates_default_budget_to_ceiling_then_fails_clearly(tmp_path):
+    transport = Transport(deepseek=(200, deepseek_response("", "length", "r" * 10)))
+    code, logs = run(tmp_path, event(), transport)
+    assert code == 1
+    calls = transport.deepseek_calls()
+    assert [call[2]["max_tokens"] for call in calls] == [16384, 32768]
+    body = next(b for m, u, b, _h in transport.calls if m == "POST" and "/comments" in u)["body"]
+    assert "finish_reason=length" in body and "max_tokens=32768" in body
+    assert "DEEPSEEK_REVIEW_MAX_TOKENS_CEILING" in body
+    assert not any("still truncated" in line for line in logs)
+    assert "r" * 10 not in "\n".join(logs) and "r" * 10 not in body
+
+
+@pytest.mark.parametrize("extra", [
+    {"DEEPSEEK_REVIEW_MAX_TOKENS": "32769"},
+    {"DEEPSEEK_REVIEW_MAX_TOKENS_CEILING": "32769"},
+    {"DEEPSEEK_REVIEW_MAX_TOKENS": "65536"},
+    {"DEEPSEEK_REVIEW_MAX_TOKENS_CEILING": "131072"},
+    {"DEEPSEEK_REVIEW_MAX_TOKENS": "0"},
+    {"DEEPSEEK_REVIEW_MAX_TOKENS": "-1"},
+    {"DEEPSEEK_REVIEW_MAX_TOKENS": "255"},
+    {"DEEPSEEK_REVIEW_MAX_TOKENS_CEILING": "100"},
+    {"DEEPSEEK_REVIEW_MAX_TOKENS": "abc"},
+    {"DEEPSEEK_REVIEW_MAX_TOKENS": "16384.5"},
+    {"DEEPSEEK_REVIEW_MAX_TOKENS": "16384", "DEEPSEEK_REVIEW_MAX_TOKENS_CEILING": "8192"},
+])
+def test_invalid_or_over_ceiling_token_budget_is_rejected_without_any_request(tmp_path, extra):
+    transport = Transport()
+    code, logs = run(tmp_path, event(), transport, extra=extra)
+    assert code == 1
+    assert transport.calls == []
+    joined = "\n".join(logs)
+    assert "ERROR" in joined
+    assert "DEEPSEEK_REVIEW_MAX_TOKENS" in joined
+    assert ("outside the allowed range" in joined or "invalid value" in joined
+            or "exceeds" in joined)
+    assert KEY not in joined
+
+
+def test_configured_ceiling_32768_is_accepted_and_reachable(tmp_path):
+    transport = Transport(deepseek=[
+        (200, deepseek_response("", "length", "r")),
+        (200, deepseek_response("No findings.\nPreliminary disposition: no blocking findings", "stop")),
+    ])
+    code, logs = run(tmp_path, event(), transport, extra={
+        "DEEPSEEK_REVIEW_MAX_TOKENS": "16384",
+        "DEEPSEEK_REVIEW_MAX_TOKENS_CEILING": "32768",
+    })
+    assert code == 0
+    assert [call[2]["max_tokens"] for call in transport.deepseek_calls()] == [16384, 32768]
+    assert any("raising max_tokens to 32768" in line for line in logs)
+
+
+def test_token_budget_boundary_values_are_accepted():
+    config = dr.retry_config_from_env({
+        "DEEPSEEK_REVIEW_MAX_TOKENS": "256",
+        "DEEPSEEK_REVIEW_MAX_TOKENS_CEILING": "32768",
+    })
+    assert config.max_tokens == 256 and config.max_tokens_ceiling == 32768
+    config = dr.retry_config_from_env({
+        "DEEPSEEK_REVIEW_MAX_TOKENS": "32768",
+        "DEEPSEEK_REVIEW_MAX_TOKENS_CEILING": "32768",
+    })
+    assert config.max_tokens == 32768 and config.max_tokens_ceiling == 32768
+    assert dr.retry_config_from_env({"DEEPSEEK_REVIEW_MAX_TOKENS": "   "}).max_tokens == 16384
 
 
 def test_finish_reason_length_with_partial_content_retries_with_larger_budget(tmp_path):

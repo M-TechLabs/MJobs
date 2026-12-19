@@ -1,5 +1,13 @@
 import { withRequestDeadline } from './api';
 import {
+  deleteInterviewFeedbackEntry, reconcileInterviewFeedbackHistory, saveInterviewFeedbackEntry,
+  type InterviewFeedbackHistoryEntry,
+} from './interview-feedback-history';
+import {
+  evaluateSessionInterviewFeedback, LOCAL_INTERVIEW_RUBRIC_ID, LOCAL_INTERVIEW_RUBRIC_VERSION,
+  sessionFeedbackSegments, sessionFeedbackVersion,
+} from './interview-feedback-session';
+import {
   deleteMockInterviewSession, loadMockInterviewSessions, mockInterviewExportFilename,
   saveMockInterviewSession, type MockInterviewSession, type SessionStorage,
 } from './mock-interview-history';
@@ -252,6 +260,41 @@ function shortDate(value: string) {
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
 }
 
+function SessionFeedback({session, entry, onEvaluate, onDelete}: {
+  session: MockInterviewSession;
+  entry: InterviewFeedbackHistoryEntry | undefined;
+  onEvaluate: (session: MockInterviewSession) => void;
+  onDelete: (session: MockInterviewSession) => void;
+}) {
+  const current = entry && entry.sessionVersion === sessionFeedbackVersion(session) ? entry : null;
+  const segments = sessionFeedbackSegments(session);
+  return <section aria-label={`Local delivery and content feedback ${session.startedAt}`}>
+    <h6>Local delivery and content feedback</h6>
+    <p>Evaluated in this browser from the saved response text and a fixed local rubric. Typed responses carry no reliable timing, so pace and filler-word measurements are reported unavailable. No audio is transcribed, uploaded, or analysed; no personality or hiring inference is made. Feedback history shares this session's profile and job retention and is deleted with the session.</p>
+    <button type="button" disabled={!segments.length} onClick={() => onEvaluate(session)}>Evaluate local feedback</button>
+    {!segments.length && <p>Add at least one text response before evaluating local feedback.</p>}
+    {current && <div>
+      <p>Recorded {shortDate(current.recordedAt)} · rubric {current.rubricId} version {current.rubricVersion} · session version {current.sessionVersion}</p>
+      <p>Evidence segments: {segments.map(segment => `${segment.id} → ${segment.prompt || segment.questionId}`).join(' · ')}</p>
+      <ul>{current.result.observations.map((observation, index) => <li key={`${observation.kind}-${observation.criterionId ?? index}`}>
+        <strong>{observation.kind === 'RUBRIC_LEXICAL_EVIDENCE'
+          ? `${observation.criterionId ?? 'rubric'} lexical evidence` : observation.kind.toLowerCase()}</strong>{' '}
+        {observation.status === 'AVAILABLE'
+          ? `${observation.value} ${observation.unit}`
+          : observation.status === 'UNAVAILABLE'
+            ? `unavailable${observation.uncertainty ? ` — ${observation.uncertainty}` : ''}`
+            : 'observed'}
+        {observation.rubricId ? ` · rubric ${observation.rubricId} version ${observation.rubricVersion}` : ''}
+        {` · segments ${observation.segmentIds.length ? observation.segmentIds.join(', ') : 'none'}`}
+        {observation.timings?.length ? ` · timings ${observation.timings.map(timing => `${timing.segmentId} ${timing.startMs}-${timing.endMs}ms`).join(', ')}` : ''}
+      </li>)}</ul>
+      <p>Rubric observations show exact whole-word answer terms only; they are not scores or judgments.</p>
+      <button type="button" onClick={() => onDelete(session)}>Delete local feedback</button>
+    </div>}
+    {!current && segments.length > 0 && <p>No saved local feedback matches this session version.</p>}
+  </section>;
+}
+
 export function InterviewPreparation(props: InterviewPreparationProps) {
   return <ScopedInterviewPreparation key={JSON.stringify([props.profileId, props.jobId])} {...props} />;
 }
@@ -272,6 +315,7 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState(initial.error);
   const [sessions, setSessions] = useState<MockInterviewSession[]>([]);
+  const [feedbackHistory, setFeedbackHistory] = useState<InterviewFeedbackHistoryEntry[]>([]);
   const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [retentionDays, setRetentionDays] = useState<number | null>(90);
@@ -406,11 +450,20 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     advanceSessionIdentity(null);
     setSavedAudio({});
     setUnknownAudio({});
+    setFeedbackHistory([]);
     try {
       const saved = loadMockInterviewSessions(profileId, jobId, sessionStorage);
       setSessions(saved);
       setActiveSessionId(saved.find(session => !session.stoppedAt)?.id ?? null);
       activeSessionIdRef.current = saved.find(session => !session.stoppedAt)?.id ?? null;
+      try {
+        const feedback = reconcileInterviewFeedbackHistory(profileId, jobId, saved, sessionStorage, Date.now());
+        setFeedbackHistory(feedback.entries);
+        if (feedback.error) setError(feedback.error);
+      } catch (feedbackFailure) {
+        setFeedbackHistory([]);
+        setError(feedbackFailure instanceof Error ? feedbackFailure.message : 'Private interview feedback history is unavailable.');
+      }
       // Expired or deleted text sessions also drop their durable audio; a failed store leaves text untouched.
       void privateAudio.reconcile(profileId, jobId, new Set(saved.map(session => session.id)), Date.now())
         .then(metas => {
@@ -638,6 +691,38 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
     }
   }
 
+  function evaluateLocalFeedback(session: MockInterviewSession) {
+    try {
+      const result = evaluateSessionInterviewFeedback(session);
+      if (result.sessionId !== session.id || !result.sessionVersion) {
+        throw new Error('This session cannot be evaluated because its identifiers are invalid.');
+      }
+      const entry: InterviewFeedbackHistoryEntry = {
+        profileId, jobId, sessionId: session.id, sessionVersion: result.sessionVersion,
+        rubricId: LOCAL_INTERVIEW_RUBRIC_ID, rubricVersion: LOCAL_INTERVIEW_RUBRIC_VERSION,
+        sessionStartedAt: session.startedAt, retentionDays: session.retentionDays,
+        recordedAt: new Date().toISOString(), result,
+      };
+      const saved = saveInterviewFeedbackEntry(entry, sessionStorage);
+      if (!saved.some(row => row.sessionId === entry.sessionId && row.sessionVersion === entry.sessionVersion)) {
+        throw new Error('Local interview feedback could not be verified after saving.');
+      }
+      setFeedbackHistory(saved);
+      setError('');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not save local interview feedback.');
+    }
+  }
+
+  function removeLocalFeedback(session: MockInterviewSession) {
+    try {
+      setFeedbackHistory(deleteInterviewFeedbackEntry(profileId, jobId, session.id, sessionStorage));
+      setError('');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not delete local interview feedback.');
+    }
+  }
+
   function stopMockSession(session: MockInterviewSession) {
     if (recording.current?.request.sessionId === session.id) {
       setRecordingNotice('Stop audio recording first. Your text responses remain saved.', recording.current.request);
@@ -791,13 +876,19 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
       return;
     }
     invalidateAudio(session.id);
+    let feedbackError = '';
     try {
       setSessions(deleteMockInterviewSession(profileId, jobId, session.id, sessionStorage));
-      if (recordingRequest.current?.sessionId === session.id || recordingBlob?.sessionId === session.id
-          || activeSessionIdRef.current === session.id) advanceSessionIdentity(null);
-      if (activeSessionId === session.id) setActiveSessionId(null);
-      setError('');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not delete the private session.'); return; }
+    try {
+      setFeedbackHistory(deleteInterviewFeedbackEntry(profileId, jobId, session.id, sessionStorage));
+    } catch (failure) {
+      feedbackError = failure instanceof Error ? failure.message : 'Could not delete local interview feedback.';
+    }
+    if (recordingRequest.current?.sessionId === session.id || recordingBlob?.sessionId === session.id
+        || activeSessionIdRef.current === session.id) advanceSessionIdentity(null);
+    if (activeSessionId === session.id) setActiveSessionId(null);
+    setError(feedbackError ? `The session was deleted, but its local feedback history could not be removed: ${feedbackError}` : '');
     // Deleting the session also deletes its durable audio. In-flight writes for it become non-live and compensate by version.
     const owner = {profileId, jobId, sessionId: session.id};
     setAudioState(session.id, null);
@@ -1004,6 +1095,8 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
             && <p role="status">No audio is saved in this browser for this session.</p>}
           <button type="button" onClick={() => exportMockSession(session)}>Export private session</button>
           <button type="button" onClick={() => removeMockSession(session)}>Delete session</button>
+          <SessionFeedback session={session} entry={feedbackHistory.find(entry => entry.sessionId === session.id)}
+            onEvaluate={evaluateLocalFeedback} onDelete={removeLocalFeedback}/>
         </article>)}
       </section>
     </article>}

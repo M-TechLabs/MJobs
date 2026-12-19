@@ -129,7 +129,7 @@ export function SearchHistoryPanelView({
     </section>;
   }
 
-  return <section aria-labelledby="search-history-heading">
+  return <section aria-labelledby="search-history-heading" aria-busy={state.status === 'loading'}>
     <h3 id="search-history-heading">Search history</h3>
     <p className="muted">Profile: <code>{profileId}</code></p>
     <p className="muted"><strong>Read-only search history.</strong> This view does not rerun searches, change criteria, or interact with employers.</p>
