@@ -32,6 +32,7 @@ from packages.domain.operation_mode import parse_operation_mode, operation_mode_
 from packages.domain.profile import ContactDetails, JobPreferences
 from apps.api.automation_global_switches import (
     create_automation_global_switches_router,
+    require_company_discovery_profile,
     require_profile_automation_switch,
 )
 from services.career_profile.durable_extraction import (
@@ -2058,11 +2059,15 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     @app.post('/company-sources/{source_id}/refresh', status_code=202)
     def company_source_refresh(source_id: str, value: CompanyRefreshInput):
         from services.company_discovery.monitoring import queue_refresh
+        if operation_mode == 'PERSONAL':
+            require_company_discovery_profile(store, value.profile_id)
         return review_request_action(queue_refresh, source_id, profile_id=value.profile_id)
 
     @app.post('/company-sources/{source_id}/rediscover', status_code=202)
     def company_source_rediscover(source_id: str, value: CompanyRediscoveryInput):
         from services.company_discovery.monitoring import queue_rediscovery
+        if operation_mode == 'PERSONAL':
+            require_company_discovery_profile(store, value.profile_id)
         return review_request_action(queue_rediscovery, source_id, profile_id=value.profile_id,
             expected_source_version=value.source_version, monitoring_revision=value.monitoring_revision,
             request_id=value.request_id)
@@ -2070,6 +2075,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     @app.post('/company-sources/{source_id}/verify', status_code=202)
     def company_source_verify(source_id: str, value: CompanyVerifyInput):
         from services.company_discovery.monitoring import queue_verify
+        if operation_mode == 'PERSONAL':
+            require_company_discovery_profile(store, value.profile_id)
         response = review_request_action(queue_verify, source_id, profile_id=value.profile_id,
             expected_source_version=value.source_version, monitoring_revision=value.monitoring_revision,
             request_id=value.request_id)

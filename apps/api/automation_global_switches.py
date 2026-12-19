@@ -29,6 +29,16 @@ def require_profile_automation_switch(profile: dict, switch_name: str) -> None:
         raise HTTPException(409, {"code": error.code}) from None
 
 
+def require_company_discovery_profile(store, profile_id: str) -> dict:
+    """Load the named profile and refuse when its Company Discovery switch is OFF."""
+    try:
+        profile = store.profile(profile_id)
+    except NoResultFound:
+        raise HTTPException(404, {"code": "PROFILE_NOT_FOUND"}) from None
+    require_profile_automation_switch(profile, "company_discovery_enabled")
+    return profile
+
+
 def _profile_save_payload(profile: dict) -> dict:
     facts = [{
         "id": row.get("fact_id", row.get("id")),

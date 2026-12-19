@@ -10,6 +10,15 @@ class GlobalAutomationSwitchDisabled(ValueError):
         super().__init__(code)
 
 
+def company_discovery_profile_enabled(profile: dict) -> bool:
+    """Fail-closed predicate used by schedulers that must skip OFF profiles."""
+    try:
+        require_global_switch(profile, "company_discovery_enabled")
+    except GlobalAutomationSwitchDisabled:
+        return False
+    return True
+
+
 def require_global_switch(profile: dict, switch_name: str) -> None:
     if switch_name not in _SWITCH_NAMES:
         raise ValueError(f"Unknown automation switch: {switch_name}")
