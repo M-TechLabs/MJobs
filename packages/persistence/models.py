@@ -165,6 +165,21 @@ answer_confidence_policies = table(
                      "minimum_question_match_confidence >= 0.75 AND minimum_question_match_confidence <= 1.0",
                      name="ck_profile_answer_confidence_policy_bounds")),
 )
+sheets_tracker_targets = table(
+    "sheets_tracker_targets",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("enabled", Boolean, nullable=False),
+    Column("spreadsheet_id", String(128), nullable=False),
+    Column("sheet_name", String(128), nullable=False),
+    Column("updated_at", String(64), nullable=False),
+    constraints=(
+        UniqueConstraint("profile_id", name="uq_sheets_tracker_target_profile"),
+        CheckConstraint("length(spreadsheet_id) BETWEEN 1 AND 128",
+                        name="ck_sheets_tracker_target_spreadsheet_id"),
+        CheckConstraint("length(sheet_name) BETWEEN 1 AND 128",
+                        name="ck_sheets_tracker_target_sheet_name"),
+    ),
+)
 ai_evaluation_runs = table(
     "ai_evaluation_runs",
     Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
