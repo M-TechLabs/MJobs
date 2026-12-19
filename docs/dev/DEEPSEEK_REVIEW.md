@@ -7,7 +7,7 @@ module's API endpoint, authentication, redaction, retry-header parsing and model
 
 This page covers only the local review helper. The broader local development workflow is owned by a
 separate document, `docs/dev/LOCAL_WORKFLOW.md`; see that page for the overall pre-commit/pre-push
-workflow once available.
+workflow and its companion Compose smoke runner (`docs/dev/COMPOSE_SMOKE.md`).
 
 > This is an advisory local review only. It is **not** a GitHub review, approval, GO, label, merge or
 > required status. Independent non-author review and hosted `CI / required` remain the merge gates

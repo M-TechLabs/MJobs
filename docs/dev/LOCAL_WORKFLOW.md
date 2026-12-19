@@ -95,6 +95,21 @@ and not hosted CI.
 
 Use `--skip-web` or `--budget-seconds` to match prepush options.
 
+### Optional local DeepSeek diff review
+
+After prepush passes on a committed branch, you can run the optional local
+DeepSeek branch-diff review helper:
+
+```powershell
+python -m tools.dev.deepseek_review --dry-run
+python -m tools.dev.deepseek_review
+```
+
+See `docs/dev/DEEPSEEK_REVIEW.md` for configuration (`DEEPSEEK_API_KEY`),
+chunking, report location and offline fixture usage. Its output is advisory
+only: it is not the independent non-author review, a GitHub review/GO, or a
+required status. Commit first; uncommitted changes are not included.
+
 ## 4. Commit and open a draft PR
 
 Commit with valid trailers in the final paragraph (for AI-authored source
@@ -176,6 +191,11 @@ work.
   and E2E checks, connected acceptance and the guarded fixture stack
   (`python -m tools.dev_fixture_guard run ...`) are not run by prepush. Run the
   affected checks separately as described in `docs/USER_TESTING.md`.
+- To run the hosted-CI disposable Compose mock end-to-end check locally, use
+  `python -m tools.dev.compose_smoke --yes` as documented in
+  `docs/dev/COMPOSE_SMOKE.md`. It requires a reachable local Docker daemon with
+  Compose v2, starts only an allowlisted disposable `mjobs-fixture-*` project,
+  cleans up that project, and reports **NOT_RUN** when Docker is unavailable.
 - `review` is deterministic local pre-flight; it is not the required independent
   non-author review (DeepSeek Flash High or a human reviewer) and does not
   approve, merge, label, or post statuses. Hosted CI and the PR publication
