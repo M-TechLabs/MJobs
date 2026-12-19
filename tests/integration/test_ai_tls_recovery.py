@@ -132,16 +132,28 @@ class DurableTLSRecoveryTests(unittest.TestCase):
     def test_rolled_back_cancellation_does_not_interrupt_inflight_tls(self):
         provider_type = next(provider for provider in HTTPS_PROVIDERS
                              if provider.name == 'openai')
+        # #1773: a 1s provider deadline raced the cancellation rollback and
+        # the post-rollback observation under CI load. Keep a measured margin
+        # between the rollback observation and the legitimate deadline close.
+        provider_budget = 3.0
+        timing_margin = 1.0
         with stalled_tls_peer() as (origin, started, closed), recorded_duplicates() as duplicates:
-            client = httpx.Client(trust_env=False, timeout=1.5)
+            client = httpx.Client(trust_env=False, timeout=provider_budget + 1)
             self.addCleanup(client.close)
             provider = provider_type(base_url=origin, client_factory=lambda **_kwargs: client)
+            provider_entered = threading.Event()
+            release_tls = threading.Event()
+            provider_started_at = []
 
             class BoundedProvider:
                 capabilities = provider.capabilities
 
                 def generate(self, **kwargs):
-                    kwargs['timeout_seconds'] = 1
+                    kwargs['timeout_seconds'] = provider_budget
+                    provider_entered.set()
+                    if not release_tls.wait(3):
+                        raise AssertionError('TLS call was not released')
+                    provider_started_at.append(time.monotonic())
                     return provider.generate(**kwargs)
 
             self.router = lambda configuration: AITaskRouter(
@@ -155,29 +167,67 @@ class DurableTLSRecoveryTests(unittest.TestCase):
             operation_id = admitted.json()['operation_id']
             path = '/profiles/fixture/ai-cost-plan/operations/' + operation_id
             original_audit = self.store._audit
+            cancel_reached_audit = threading.Event()
+            release_rollback = threading.Event()
 
             def reject_cancellation_audit(connection, entity_id, action, payload):
                 if action == 'CANCELLATION_REQUESTED':
+                    cancel_reached_audit.set()
+                    if not release_rollback.wait(3):
+                        raise RuntimeError('cancellation rollback was not released')
                     raise RuntimeError('synthetic cancellation rollback')
                 return original_audit(connection, entity_id, action, payload)
 
             with ThreadPoolExecutor(max_workers=2) as pool:
-                work = pool.submit(self.run_worker, operation_id)
-                self.assertTrue(started.wait(3), 'TLS ClientHello never reached the peer')
-                with mock.patch.object(
-                        self.store, '_audit', side_effect=reject_cancellation_audit):
-                    cancelling = pool.submit(self.client.post, path + '/cancel')
-                    with self.assertRaisesRegex(RuntimeError, 'synthetic cancellation rollback'):
-                        cancelling.result(timeout=1)
-                self.assertFalse(closed.wait(.2),
-                                 'rolled-back cancellation interrupted the TLS call')
-                self.assertFalse(work.done(),
-                                 'rolled-back cancellation terminally failed the worker')
-                result = work.result(timeout=2)
+                try:
+                    work = pool.submit(self.run_worker, operation_id)
+                    self.assertTrue(provider_entered.wait(3),
+                                    'worker never entered the provider call')
+                    with mock.patch.object(
+                            self.store, '_audit', side_effect=reject_cancellation_audit):
+                        cancelling = pool.submit(self.client.post, path + '/cancel')
+                        self.assertTrue(cancel_reached_audit.wait(3),
+                                        'cancellation did not reach the audit boundary')
+                        release_tls.set()
+                        self.assertTrue(started.wait(3), 'TLS ClientHello never reached the peer')
+                        release_rollback.set()
+                        with self.assertRaisesRegex(
+                                RuntimeError, 'synthetic cancellation rollback'):
+                            cancelling.result(timeout=2)
+                    closed_early = closed.wait(.2)
+                    self.assertFalse(
+                        closed_early,
+                        f'rolled-back cancellation interrupted the TLS call at '
+                        f'{(time.monotonic() - provider_started_at[0]) * 1000:.1f}ms '
+                        f'after provider start (budget {provider_budget:.1f}s)',
+                    )
+                    premature = work.result(timeout=0) if work.done() else None
+                    self.assertFalse(
+                        work.done(),
+                        f'rolled-back cancellation terminally failed the worker at '
+                        f'{(time.monotonic() - provider_started_at[0]) * 1000:.1f}ms: '
+                        f'result={premature} '
+                        f'error_category={premature.get("error_category") if premature else None}',
+                    )
+                    observed_ms = (time.monotonic() - provider_started_at[0]) * 1000
+                    self.assertLess(
+                        observed_ms, (provider_budget - timing_margin) * 1000,
+                        f'rollback observation completed at {observed_ms:.1f}ms of the '
+                        f'{provider_budget:.1f}s provider budget; keep '
+                        f'{timing_margin:.1f}s before the legitimate deadline',
+                    )
+                    result = work.result(timeout=5)
+                finally:
+                    release_rollback.set()
+                    release_tls.set()
 
             self.assertEqual(result['status'], 'BLOCKED', result)
             self.assertEqual(result['error_category'], 'AI_ERROR')
-            self.assertTrue(closed.wait(.4), 'provider timeout did not close the TLS peer')
+            self.assertTrue(
+                closed.wait(3.5),
+                f'provider timeout did not close the TLS peer: result={result} '
+                f'elapsed_ms={(time.monotonic() - provider_started_at[0]) * 1000:.1f}',
+            )
             self.assertEqual(len(duplicates), 1)
             self.assertEqual(duplicates[0].fileno(), -1)
             self.assertEqual(self.store.ai_evaluation_history('fixture'), [])
