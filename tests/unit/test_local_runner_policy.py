@@ -1,13 +1,22 @@
 """Deny-by-default policy tests for the Stage 1 local advisory runner."""
 from __future__ import annotations
 
+import contextlib
+import io
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import yaml
 
 from tools.ci.check_repository import (
+    LOCAL_RUNNER_ACTIVE_WORKFLOW,
     LOCAL_RUNNER_ALLOWLIST,
     LOCAL_RUNNER_GUARD,
+    LOCAL_RUNNER_TEMPLATE,
+    check_local_runner_template,
     check_workflows,
 )
 
@@ -68,6 +77,7 @@ class LocalRunnerPolicyTests(unittest.TestCase):
 
     def test_repository_advisory_workflow_passes_policy(self):
         self.assertEqual(check_workflows(ROOT), [])
+        self.assertEqual(check_local_runner_template(ROOT), [])
         from tools.ci import check_repository as policy
 
         self.assertEqual(
@@ -80,7 +90,8 @@ class LocalRunnerPolicyTests(unittest.TestCase):
         )
         self.assertIn('github.event.pull_request.user.type != \'Bot\'', LOCAL_RUNNER_GUARD)
         self.assertIn('github.actor == github.repository_owner', LOCAL_RUNNER_GUARD)
-        self.assertTrue((ROOT / '.github/workflows/ci-local-advisory.yml').is_file())
+        self.assertTrue((ROOT / LOCAL_RUNNER_TEMPLATE).is_file())
+        self.assertFalse((ROOT / LOCAL_RUNNER_ACTIVE_WORKFLOW).exists())
         codeowners = (ROOT / '.github/CODEOWNERS').read_text(encoding='utf-8')
         self.assertRegex(codeowners, r'(?m)^\.github/workflows/\*\*\s+@MulattoTech$')
         self.assertRegex(codeowners, r'(?m)^tools/ci/\*\*\s+@MulattoTech$')
@@ -93,6 +104,58 @@ class LocalRunnerPolicyTests(unittest.TestCase):
         self.assertNotIn('ci-local-advisory', ci)
         self.assertNotIn('local-python', ci)
         self.assertTrue(policy.LOCAL_RUNNER_ALLOWED_TRIGGERS == {'pull_request', 'workflow_dispatch'})
+
+    def test_current_repository_has_no_active_local_runner_workflow(self):
+        active_files = sorted((ROOT / '.github/workflows').glob('*.yml')) + sorted(
+            (ROOT / '.github/workflows').glob('*.yaml')
+        )
+        self.assertTrue(active_files)
+        for path in active_files:
+            text = path.read_text(encoding='utf-8')
+            self.assertNotIn('self-hosted', text, path.name)
+            self.assertNotIn('mjobs-local', text, path.name)
+            doc = yaml.load(text, Loader=yaml.BaseLoader)
+            if isinstance(doc, dict):
+                for job_id, job in (doc.get('jobs') or {}).items():
+                    if isinstance(job, dict):
+                        runs_on = job.get('runs-on')
+                        self.assertIsInstance(runs_on, str, f'{path.name}/{job_id}')
+                        self.assertNotIn('self-hosted', runs_on)
+                        self.assertNotIn('mjobs-local', runs_on)
+        template = (ROOT / LOCAL_RUNNER_TEMPLATE).read_text(encoding='utf-8')
+        self.assertIn('[self-hosted, mjobs-local]', template)
+        self.assertIn('TEMPLATE', template.splitlines()[0])
+
+    def test_current_repository_check_repository_passes(self):
+        from tools.ci import check_repository
+        out = io.StringIO()
+        with mock.patch('sys.argv', ['check_repository']):
+            with contextlib.redirect_stdout(out):
+                code = check_repository.main()
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn('Public repository policy: PASS (0 errors)', out.getvalue())
+
+    def test_deferred_template_activation_copy_passes_and_drift_is_rejected(self):
+        template = ROOT / LOCAL_RUNNER_TEMPLATE
+        self.assertTrue(template.is_file())
+        self.assertTrue(any('missing' in e for e in check_local_runner_template(self.root)))
+        dest = self.root / LOCAL_RUNNER_TEMPLATE
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(template, dest)
+        self.assertEqual(check_local_runner_template(self.root), [])
+        # Deferred: no active workflow in .github/workflows -> no local jobs.
+        self.assertEqual(check_workflows(self.root), [])
+        active = self.root / LOCAL_RUNNER_ACTIVE_WORKFLOW
+        active.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(template, active)
+        self.assertEqual(check_local_runner_template(self.root), [])
+        # Activation after registration needs no checker/allow-list change.
+        self.assertEqual(check_workflows(self.root), [])
+        active.write_text(active.read_text(encoding='utf-8') + '\n# drift\n', encoding='utf-8')
+        errors = check_local_runner_template(self.root)
+        self.assertTrue(any('must match' in e for e in errors), errors)
+        active.write_text(minimal_workflow(job_id='not-allowed'), encoding='utf-8')
+        self.assertTrue(check_workflows(self.root))
 
     def test_minimal_allowlisted_workflow_is_accepted(self):
         self.write('ci-local-advisory.yml', minimal_workflow())

@@ -1,3 +1,7 @@
+# TEMPLATE — activate only after explicit Dylan registration yes and runners online;
+# copy/symlink to .github/workflows/ci-local-advisory.yml after registration.
+# While deferred this file lives outside .github/workflows, so no local-runner
+# jobs can queue on PR #1783 or any other PR before runners are registered.
 name: Local CPU runner advisory
 # NON-REQUIRED Stage 1 advisory workflow. Required CI / required stays hosted
 # ubuntu-24.04. This workflow is same-repository owner-only, pull_request +

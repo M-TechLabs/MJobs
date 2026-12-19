@@ -848,9 +848,13 @@ class DriftAndHygieneTests(unittest.TestCase):
         self.assertNotIn('\\$Pat', windows)
         self.assertNotIn('Write-Host', windows)
 
-    def test_local_advisory_workflow_is_non_required_and_has_drift_step(self):
+    def test_local_advisory_workflow_template_is_non_required_and_has_drift_step(self):
+        self.assertFalse(
+            (ROOT / '.github/workflows/ci-local-advisory.yml').exists(),
+            'advisory workflow must stay deferred outside .github/workflows until activation',
+        )
         workflow = yaml.load(
-            (ROOT / '.github/workflows/ci-local-advisory.yml').read_text(encoding='utf-8'),
+            (ROOT / 'infra/local-runner/workflows/ci-local-advisory.yml').read_text(encoding='utf-8'),
             Loader=yaml.BaseLoader,
         )
         self.assertEqual(workflow['name'], 'Local CPU runner advisory')

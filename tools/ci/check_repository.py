@@ -60,11 +60,16 @@ LOCAL_RUNNER_GUARD = (
     "github.event.pull_request.user.type != 'Bot' && "
     "github.actor == github.repository_owner)"
 )
+# Kept ready (dormant) for post-registration activation. While deferred there is
+# no active .github/workflows/ci-local-advisory.yml; check_local_runner_template
+# requires the template below to exist and any activated copy to match it.
 LOCAL_RUNNER_ALLOWLIST = frozenset({
     ('ci-local-advisory.yml', 'local-python'),
     ('ci-local-advisory.yml', 'local-web'),
     ('ci-local-advisory.yml', 'local-repository'),
 })
+LOCAL_RUNNER_TEMPLATE = 'infra/local-runner/workflows/ci-local-advisory.yml'
+LOCAL_RUNNER_ACTIVE_WORKFLOW = '.github/workflows/ci-local-advisory.yml'
 LOCAL_RUNNER_ALLOWED_TRIGGERS = frozenset({'pull_request', 'workflow_dispatch'})
 LOCAL_RUNNER_BANNED_TRIGGERS = frozenset({
     'pull_request_target', 'workflow_run', 'merge_group', 'issue_comment', 'schedule',
@@ -214,6 +219,34 @@ def _comment_only_review_errors(file_name: str, job_name: str, job: dict, writes
         errors.append(f'{where}: comment-only review may write only pull-requests')
     if ' '.join(str(job.get('if', '')).split()) != FORK_GUARD:
         errors.append(f'{where}: comment-only review requires exactly the same-repository fork guard')
+    return errors
+
+
+def check_local_runner_template(root: Path) -> list[str]:
+    """Keep the local advisory workflow deferred until explicit activation.
+
+    The template must exist outside .github/workflows. If an active copy exists
+    after registration, it must match the template byte-for-byte (copy/symlink),
+    so activation is deliberate and cannot drift from the reviewed template.
+    STRICT deny-by-default workflow validation for active files remains in
+    check_workflows(); the dormant allow-list entries above stay ready.
+    """
+    template = root / LOCAL_RUNNER_TEMPLATE
+    active = root / LOCAL_RUNNER_ACTIVE_WORKFLOW
+    errors: list[str] = []
+    template_text = None
+    if not template.is_file():
+        errors.append(
+            f'{LOCAL_RUNNER_TEMPLATE}: deferred local-runner workflow template is missing'
+        )
+    else:
+        template_text = template.read_text('utf-8')
+    if active.exists() and template_text is not None:
+        if active.read_text('utf-8') != template_text:
+            errors.append(
+                f'{LOCAL_RUNNER_ACTIVE_WORKFLOW}: active local-runner workflow must match '
+                f'{LOCAL_RUNNER_TEMPLATE} (copy/symlink the template after registration)'
+            )
     return errors
 
 
@@ -645,6 +678,7 @@ def main() -> int:
     from tools.ownership_index import check_index
     ownership_current, ownership_message = check_index(root)
     errors = (check_markdown(root, DOCS) + check_workflows(root)
+              + check_local_runner_template(root)
               + check_required_ci(root) + check_acceptance_dashboard_gate(root)
               + check_private_paths(root)
               + ([] if ownership_current else [ownership_message]))
