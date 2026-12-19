@@ -19,6 +19,9 @@ const offlineSaveButton = byId('offline-save-button');
 const offlineLoadButton = byId('offline-load-button');
 const offlineClearButton = byId('offline-clear-button');
 const offlineStatus = byId('offline-status');
+const draftReviewButton = byId('draft-review-button');
+const draftReviewStatus = byId('draft-review-status');
+const draftReviewResult = byId('draft-review-result');
 const MAX_RESCANS = 2;
 const RESCAN_DELAY_MS = 250;
 
@@ -42,6 +45,7 @@ let profiles = [];
 let capture = null;
 let captureRequestId = '';
 let matchState = 'NOT_CHECKED';
+let matchedJob = null;
 let connectionRevision = 0;
 let contactRevision = 0;
 let contactScope = null;
@@ -389,9 +393,18 @@ function readCaptureForm() {
   };
 }
 
+function resetDraftReview(message = 'Match this page to a saved job to enable review.') {
+  draftReviewResult.hidden = true;
+  for (const id of ['draft-review-before', 'draft-review-after', 'draft-review-facts']) byId(id).textContent = '';
+  draftReviewButton.disabled = !(matchState === 'MATCH' && matchedJob && selectedProfileId());
+  draftReviewStatus.textContent = message;
+}
+
 function invalidateMatch() {
   captureRevision += 1;
   matchState = 'NOT_CHECKED';
+  matchedJob = null;
+  resetDraftReview();
   matchButton.disabled = false;
   saveButton.disabled = true;
   saveButton.textContent = 'Save reviewed capture to MJobs';
@@ -1009,6 +1022,8 @@ async function findExistingJob() {
     if (!captureScopeIsCurrent(scope)) return;
     const resolved = core.resolveCanonicalJob(current, result.jobs);
     matchState = resolved.status;
+    matchedJob = resolved.status === 'MATCH' ? resolved.job : null;
+    resetDraftReview();
     if (resolved.status === 'MATCH') {
       resolution.textContent = `Exact canonical match: ${resolved.job.title} · ${resolved.job.company || resolved.job.company_name} · ID ${resolved.job.id}. Use this existing MJobs job; no duplicate was saved.`;
     } else if (resolved.status === 'AMBIGUOUS') {
@@ -1024,10 +1039,121 @@ async function findExistingJob() {
   } catch {
     if (!captureScopeIsCurrent(scope)) return;
     matchState = 'ERROR';
+    matchedJob = null;
+    resetDraftReview();
     matchButton.disabled = false;
     saveButton.disabled = true;
     resolution.textContent = 'Could not check for an existing job. The capture was not saved.';
     setStatus('MJobs job lookup failed.');
+  }
+}
+
+// Review contract (MJ-REF-057): the latest saved resume workspace revision N is the
+// reviewed text and revision N-1 (or N itself for a first revision) is the previously
+// saved baseline. Both come from the saved-revision preview route, never from page
+// content. Approved-fact authority is recomputed here from GET /profiles/{id} and the
+// same canonical-JSON SHA-256 the API uses, so the adapter checks facts independently.
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function factFingerprint(row) {
+  // Keys in sorted order with compact separators match services.documents.tailor.source_fact_fingerprint.
+  return sha256Hex(JSON.stringify({
+    confidence: row.confidence, fact_id: row.fact_id, kind: row.kind, source: row.source,
+    text: row.text, user_approved: row.user_approved, verified: row.verified,
+  }));
+}
+
+async function reviewSavedDraft() {
+  const adapter = window.MJobsCompanionDraftReview;
+  // Guard: an explicit click on an exact canonical MATCH only; nothing is requested otherwise.
+  if (!adapter || !capture || !backendOrigin || matchState !== 'MATCH' || !matchedJob
+      || typeof matchedJob.id !== 'string' || !selectedProfileId()) {
+    resetDraftReview('Match this page to a saved job before reviewing a draft.');
+    return;
+  }
+  const scope = currentCaptureScope();
+  const job = matchedJob;
+  const base = `/profiles/${encodeURIComponent(scope.profileId)}/jobs/${encodeURIComponent(job.id)}`;
+  draftReviewButton.disabled = true;
+  draftReviewResult.hidden = true;
+  draftReviewStatus.textContent = 'Reading the saved resume workspace…';
+  const stop = message => {
+    if (!captureScopeIsCurrent(scope)) return;
+    draftReviewButton.disabled = false;
+    draftReviewStatus.textContent = message;
+  };
+  try {
+    const workspace = await apiRequest(`${base}/resume-workspace`);
+    if (!captureScopeIsCurrent(scope)) return;
+    const current = workspace && workspace.current;
+    if (!current || !Number.isSafeInteger(current.version) || current.version < 1) {
+      stop('No saved resume workspace exists for this job yet. Prepare one in MJobs first.');
+      return;
+    }
+    const templates = await apiRequest('/resume-workspace/templates');
+    if (!captureScopeIsCurrent(scope)) return;
+    const template = (Array.isArray(templates.templates) ? templates.templates : [])
+      .find(row => row && row.template_id === current.template_id);
+    if (!template) { stop('The saved template is not available. Review in MJobs.'); return; }
+    const previewBody = version => JSON.stringify({
+      workspace_version: version,
+      expected_profile_version: current.profile_version,
+      expected_job_fingerprint: current.job_fingerprint,
+      expected_template_version: template.version,
+    });
+    const preview = version => apiRequest(`${base}/resume-workspace/revision-preview`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: previewBody(version),
+    });
+    const response = await preview(current.version);
+    if (!captureScopeIsCurrent(scope)) return;
+    const beforePreview = current.version > 1 ? await preview(current.version - 1) : response;
+    if (!captureScopeIsCurrent(scope)) return;
+    const profile = await apiRequest(`/profiles/${encodeURIComponent(scope.profileId)}`);
+    if (!captureScopeIsCurrent(scope)) return;
+    const approvedFacts = [];
+    for (const row of Array.isArray(profile.facts) ? profile.facts : []) {
+      // Same eligibility as the API: verified, user-approved, confidence >= 80, with a source.
+      if (!row || row.verified !== true || row.user_approved !== true
+          || !(row.confidence >= 80) || typeof row.source !== 'string' || !row.source.trim()) continue;
+      approvedFacts.push({
+        fact_id: row.fact_id || row.id, source: row.source, kind: row.kind,
+        profile_version: profile.version, fact_fingerprint: await factFingerprint({ ...row, fact_id: row.fact_id || row.id }),
+        verified: true, user_approved: true, confidence: row.confidence,
+      });
+    }
+    if (!captureScopeIsCurrent(scope)) return;
+    const identity = {
+      canonicalJobId: job.id, profileId: scope.profileId, workspaceVersion: current.version,
+      profileVersion: profile.version, jobFingerprint: current.job_fingerprint,
+      templateVersion: template.version, captureRequestId, captureRevision: scope.revision,
+      connectionRevision: scope.connection, backendOrigin: scope.origin,
+    };
+    const reviewed = adapter.adaptResumeDraftReview({
+      action: 'REVIEW_DRAFT',
+      response,
+      context: {
+        capture: { status: 'MATCH', canonicalJobId: job.id, requestId: captureRequestId, revision: scope.revision },
+        profileId: scope.profileId, workspaceVersion: current.version, profileVersion: profile.version,
+        jobFingerprint: current.job_fingerprint, templateVersion: template.version,
+        connectionRevision: scope.connection, backendOrigin: scope.origin,
+      },
+      authority: { status: 'CHECKED_LOCAL_API', identity, beforePreview, approvedFacts },
+    });
+    if (reviewed.status !== 'READY_FOR_USER_REVIEW') {
+      stop('The saved draft could not be verified against your approved facts, so it is not shown. Review it in MJobs.');
+      return;
+    }
+    byId('draft-review-before').textContent = reviewed.beforeText;
+    byId('draft-review-after').textContent = reviewed.afterText;
+    byId('draft-review-facts').textContent = `${reviewed.factEvidence.length} approved fact${reviewed.factEvidence.length === 1 ? '' : 's'} verified for revision ${reviewed.identity.artifactRevision}. Read-only: nothing was edited, saved or submitted.`;
+    draftReviewResult.hidden = false;
+    draftReviewButton.disabled = false;
+    draftReviewStatus.textContent = 'Draft ready for your review.';
+  } catch {
+    stop('Could not read the saved resume draft. Nothing was changed.');
   }
 }
 
@@ -1087,6 +1213,7 @@ offlineClearButton.addEventListener('click', () => { void clearOfflineFieldCache
 byId('capture-button').addEventListener('click', () => { void captureCurrentPage(); });
 matchButton.addEventListener('click', () => { void findExistingJob(); });
 saveButton.addEventListener('click', () => { void saveCapture(); });
+draftReviewButton.addEventListener('click', () => { void reviewSavedDraft(); });
 profileSelect.addEventListener('change', () => {
   void chrome.storage.local.set({ profileId: selectedProfileId() });
   rememberedProfileId = selectedProfileId();

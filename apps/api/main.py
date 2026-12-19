@@ -1078,6 +1078,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_recently_viewed_router(store))
     from apps.api.resume_workspace_editor import create_resume_workspace_editor_router
     app.include_router(create_resume_workspace_editor_router(store))
+    from apps.api.resume_workspace_preview import (
+        REVISION_PREVIEW_PATH, create_resume_workspace_preview_router)
+    app.include_router(create_resume_workspace_preview_router(store, path=REVISION_PREVIEW_PATH))
     from apps.api.job_risk_signals import create_job_risk_signals_router
     app.include_router(create_job_risk_signals_router(store))
     from apps.api.recruiter_classification import create_recruiter_classification_router
