@@ -345,9 +345,13 @@ class NonFiniteMatchScoreMigrationTests(unittest.TestCase):
         self.assertEqual(version, PARENT_REVISION)
 
     def test_single_head_is_new_revision(self):
-        heads = ScriptDirectory.from_config(self.config).get_heads()
-        self.assertEqual(heads, [TARGET_REVISION])
-        module = ScriptDirectory.from_config(self.config).get_revision(TARGET_REVISION).module
+        script = ScriptDirectory.from_config(self.config)
+        heads = script.get_heads()
+        self.assertEqual(len(heads), 1)
+        # Later migrations may extend the chain; this revision must stay on it.
+        lineage = {revision.revision for revision in script.walk_revisions(base="base", head=heads[0])}
+        self.assertIn(TARGET_REVISION, lineage)
+        module = script.get_revision(TARGET_REVISION).module
         self.assertEqual(module.down_revision, PARENT_REVISION)
 
 
