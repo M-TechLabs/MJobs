@@ -52,7 +52,7 @@ def _operation_timed_out():
 _HTTP_POLICY = RequestPolicy(
     status_error=_status_error, content_type_error_code="SOURCE_INVALID_CONTENT_TYPE",
     invalid_json_error_code="SOURCE_INVALID_JSON", raw_transport_errors=True,
-    late_rate_admission=True, close_response_first=True, budget_exhausted_error=_operation_timed_out)
+    late_rate_admission=True, close_response_first=True, pool_injected_transport=True, budget_exhausted_error=_operation_timed_out)
 
 
 

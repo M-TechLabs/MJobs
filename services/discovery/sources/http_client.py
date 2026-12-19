@@ -107,6 +107,8 @@ class RequestPolicy:
         per-request transport instead of after it. Choose per adapter: a
         transport whose close blocks must not hold a blocked body read, while a
         body read that holds response cleanup needs the transport torn down first.
+    pool_injected_transport: with pool=True, also pool an injected transport
+        (closed once with the client) instead of one client per request.
     budget_exhausted_error: zero-argument factory for the exception raised when
         the worker budget is spent before dispatch or when a budget-limited
         transport timeout fires (requires raw_transport_errors for the latter).
@@ -118,6 +120,7 @@ class RequestPolicy:
     raw_transport_errors: bool = False
     late_rate_admission: bool = False
     close_response_first: bool = False
+    pool_injected_transport: bool = False
     budget_exhausted_error: Optional[Callable] = None
 
 
@@ -216,9 +219,13 @@ class SourceHttpClient:
                     raise SourceError("SOURCE_HTTP_CLIENT_CLOSED")
             return
 
+    def _uses_pool(self, transport):
+        # An injected transport is per-request unless the adapter opts in.
+        return self.pool and (transport is None or self.policy.pool_injected_transport)
+
     @contextmanager
     def _request_client(self, transport, request_timeout, check):
-        if self.pool:
+        if self._uses_pool(transport):
             self._acquire_pool_slot(check)
             try:
                 client = self._get_pool_client()
@@ -355,7 +362,7 @@ class SourceHttpClient:
         if absolute_deadline is not None:
             request_timeout = min(request_timeout, max(0.001, absolute_deadline - time.monotonic()))
 
-        pooled = self.pool
+        pooled = self._uses_pool(transport)
         with self._request_client(transport, request_timeout, request_check) as client:
             stop_watcher = threading.Event()
             cancellation_errors = []

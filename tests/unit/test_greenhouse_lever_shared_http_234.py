@@ -220,12 +220,26 @@ class SharedClientPolicyNegativeControlTests(unittest.TestCase):
 
         client = SourceHttpClient(
             transport=Tracking(lambda request: httpx.Response(200, json=[], request=request)),
-            pool=True)
+            pool=True, policy=RequestPolicy(pool_injected_transport=True))
         client.get_json("https://example.invalid/a")
         client.get_json("https://example.invalid/b")
         self.assertEqual(closes, [])
         client.close()
         self.assertEqual(closes, [1])
+
+    def test_pool_ignores_injected_transport_by_default(self):
+        closes = []
+
+        class Tracking(httpx.MockTransport):
+            def close(self):
+                closes.append(1)
+
+        client = SourceHttpClient(
+            transport=Tracking(lambda request: httpx.Response(200, json=[], request=request)),
+            pool=True)
+        client.get_json("https://example.invalid/a")
+        client.get_json("https://example.invalid/b")
+        self.assertEqual(closes, [1, 1])
 
 
 if __name__ == "__main__":
