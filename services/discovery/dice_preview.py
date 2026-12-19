@@ -365,7 +365,9 @@ def search_dice_jobs(
     """Run an ephemeral read-only Dice MCP ``search_jobs`` preview query.
 
     Returns up to 10 sanitized job dicts with exact keys ``title``, ``company``,
-    and ``url``.
+    and ``url``. This protocol intentionally keeps its dedicated HTTPX stream:
+    it requires a two-step JSON-RPC POST exchange and parses bounded JSON/SSE
+    streams, which the shared source client does not currently support.
     """
     clean_keyword = _sanitize_input_text(keyword, required=True)
     clean_location = _sanitize_input_text(location, required=False)

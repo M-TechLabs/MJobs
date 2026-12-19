@@ -333,10 +333,26 @@ class SourceHttpClient:
                              redirect_error_code=redirect_error_code,
                              response_chunk_size=response_chunk_size)
 
+    def get_bytes_with_content_type(self, url, *, params=None,
+                                    poll_interval=CANCELLATION_POLL_INTERVAL,
+                                    content_type=None, absolute_deadline=None,
+                                    redirect_error_code="SOURCE_REDIRECT_BLOCKED",
+                                    response_chunk_size=None):
+        """Return bounded response bytes and the validated media type."""
+        if response_chunk_size is not None and (type(response_chunk_size) is not int
+                                                 or response_chunk_size <= 0):
+            raise ValueError("SOURCE_INVALID_RESPONSE_CHUNK_SIZE")
+        return self._request("GET", url, params=params, poll_interval=poll_interval,
+                             content_type=content_type, decode_json=False,
+                             absolute_deadline=absolute_deadline,
+                             redirect_error_code=redirect_error_code,
+                             response_chunk_size=response_chunk_size,
+                             include_content_type=True)
+
     def _request(self, method, url, *, params, poll_interval, content_type=None,
                  decode_json, parse_constant=None, parse_float=None,
                  absolute_deadline=None, redirect_error_code="SOURCE_REDIRECT_BLOCKED",
-                 response_chunk_size=None):
+                 response_chunk_size=None, include_content_type=False):
         if self.is_closed:
             raise SourceError("SOURCE_HTTP_CLIENT_CLOSED")
         self.check()
@@ -367,6 +383,7 @@ class SourceHttpClient:
             stop_watcher = threading.Event()
             cancellation_errors = []
             active_response = []
+            response_content_type = None
 
             def interrupt_request():
                 # Close a per-request transport before response cleanup: a blocked
@@ -475,9 +492,23 @@ class SourceHttpClient:
 
                         if content_type is not None:
                             media_type = response.headers.get("content-type", "").partition(";")[0].strip().casefold()
-                            if media_type != content_type:
+                            accepted_types = ((content_type,) if isinstance(content_type, str)
+                                              else tuple(content_type))
+                            if media_type not in accepted_types:
                                 self._log("SOURCE_PAYLOAD_INVALID", response.status_code)
                                 raise SourceError(policy.content_type_error_code)
+                            response_content_type = media_type
+
+                        lengths = response.headers.get_list("content-length")
+                        if lengths:
+                            if (len(lengths) != 1 or not lengths[0].isascii()
+                                    or not lengths[0].isdigit()):
+                                self._log("SOURCE_PAYLOAD_INVALID", response.status_code)
+                                raise SourceError("SOURCE_PAYLOAD_INVALID")
+                            if (len(lengths[0]) > 12
+                                    or int(lengths[0]) > self.max_body_bytes):
+                                self._log("SOURCE_PAYLOAD_LIMIT", response.status_code)
+                                raise SourceError("SOURCE_PAYLOAD_LIMIT")
 
                         content = bytearray()
                         body_budget = max(5, min(120, self.request_timeout * 2))
@@ -561,4 +592,4 @@ class SourceHttpClient:
                 raise cancellation_errors[0]
             request_check()
             self._log("ok", 200)
-            return payload
+            return (payload, response_content_type) if include_content_type else payload
