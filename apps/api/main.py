@@ -1243,6 +1243,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_source_relationship_graph_router(store))
     from apps.api.data_export import create_data_export_router
     app.include_router(create_data_export_router(store, output_dir=output_dir))
+    from apps.api.sheets_tracker import create_sheets_tracker_router
+    app.include_router(create_sheets_tracker_router(store))
     from apps.api.transient_retention import create_transient_retention_router
     app.include_router(create_transient_retention_router(store=store))
     from apps.api.operation_progress import create_operation_progress_router
