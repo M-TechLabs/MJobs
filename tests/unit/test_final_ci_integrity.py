@@ -151,7 +151,7 @@ def test_hosted_skip_ignores_pytest_xfail_but_rejects_unknown_skip_type():
 
 
 def test_all_hosted_workflows_enforce_skip_contract():
-    for suite,count in (("unit",103),("browser",5),("integration",80)):
+    for suite,count in (("unit",110),("browser",5),("integration",80)):
         assert len(load_hosted_skips(ROOT,suite))==count
     unit_skips=load_hosted_skips(ROOT,"unit")
     assert unit_skips.get("tests/unit/test_e2e_quality_monitor.py::test_windows_monitor_private_diagnostics_do_not_inherit_run_root_acl") == "Windows ACL integration"
@@ -173,3 +173,19 @@ def test_cancel_sensitive_pr_workflows_do_not_rerun_when_draft_becomes_ready():
             Loader=yaml.BaseLoader,
         )["on"]["pull_request"]
         assert "ready_for_review" not in events.get("types", [])
+
+
+def test_startup_requires_win32_skips_are_registered_under_their_exact_marker_reason():
+    # Every @_REQUIRES_WIN32 startup test must be allowed with the marker's exact skip reason.
+    from xml.etree.ElementTree import Element, SubElement
+    import importlib
+    import tools.ci.junit_identity as ji
+    startup = importlib.import_module("tests.unit.test_mjobs_user_startup_397")
+    reason = startup._REQUIRES_WIN32.kwargs["reason"]
+    allowed = load_hosted_skips(ROOT, "unit")
+    watchdog = [n for n in allowed if "test_mjobs_user_startup_397" in n and "watchdog" in n]
+    assert len(watchdog) == 6
+    for nodeid in watchdog:
+        case = Element("testcase")
+        SubElement(case, "skipped", {"type": "pytest.skip", "message": reason})
+        ji.verify_hosted_skip(nodeid, case, allowed)  # raises on a reason mismatch

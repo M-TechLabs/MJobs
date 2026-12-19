@@ -65,6 +65,8 @@ import {
   type ReviewedAnswer,
 } from './application-review-answers';
 import { ApplicationStoryReferenceWorkspace, type ApplicationStoryCitation } from './application-story-reference-workspace';
+import { JobTasks } from './job-tasks';
+import { jobTasksClient } from './job-tasks-client';
 import { JobRiskSignalsPanel, type JobRiskSignalsResponse } from './job-risk-signals';
 import { RecruiterClassificationCard, type RecruiterClassification } from './recruiter-classification';
 import {
@@ -110,6 +112,7 @@ import { ProfileSectionRecommendationsConnected } from './profile-section-recomm
 import { InterviewPreparationConnected } from './interview-preparation-connected';
 import { NetworkingOutreachConnected } from './networking-outreach-connected';
 import { ProfessionalContacts } from './professional-contacts';
+import { ContactProposals } from './contact-proposals';
 import { CoverLetterStorySelection } from './cover-letter-story-selection';
 import { CoverLetterReviewPreview } from './cover-letter-review-preview';
 import { ApplicationCoverLetterReview } from './application-cover-letter-review';
@@ -154,6 +157,7 @@ import { ResumeImpactAnalysisConnected } from './resume-impact-analysis';
 import { AtsResumeCompatibility } from './ats-resume-compatibility';
 import { SettingsTransfer } from './settings-transfer';
 import { DataExport } from './data-export';
+import { SheetsTrackerPreview } from './sheets-tracker-preview';
 import { SourceRelationshipGraph } from './source-relationship-graph';
 import { RetentionActivity } from './feature-connections';
 import { OperationNotifications } from './operation-notifications';
@@ -501,6 +505,7 @@ function App() {
   const [deadLetterCount,setDeadLetterCount] = useState(0);
   const [deadLettersProfileId,setDeadLettersProfileId] = useState<string|null>(null);
   const [auditEvents,setAuditEvents] = useState<AuditEvent[]>([]);
+  const [auditHistoryLoading,setAuditHistoryLoading] = useState(false);
   const [companyDiscoveryActivity,setCompanyDiscoveryActivity] = useState<DiscoveryActivity[]>([]);
   const [companyDiscoveryActivityLoading,setCompanyDiscoveryActivityLoading] = useState(false);
   const [companyDiscoveryActivityError,setCompanyDiscoveryActivityError] = useState(false);
@@ -881,9 +886,14 @@ function App() {
     if(id===profileRef.current){setDeadLetters(response.operations);setDeadLetterCount(response.count);setDeadLettersProfileId(id);}
   }
   async function loadAuditHistory(id=profileId) {
-    if(!id){setAuditEvents([]);return;}
-    const response=await api<{events:AuditEvent[]}>('/profiles/'+encodeURIComponent(id)+'/audit-history');
-    if(id===profileRef.current)setAuditEvents(response.events);
+    if(!id){setAuditEvents([]);setAuditHistoryLoading(false);return;}
+    if(id===profileRef.current)setAuditHistoryLoading(true);
+    try {
+      const response=await api<{events:AuditEvent[]}>('/profiles/'+encodeURIComponent(id)+'/audit-history');
+      if(id===profileRef.current)setAuditEvents(response.events);
+    } finally {
+      if(id===profileRef.current)setAuditHistoryLoading(false);
+    }
   }
   async function loadCompanyDiscoveryActivity(id=profileId) {
     const sequence=++companyDiscoveryActivitySequence.current;
@@ -1319,7 +1329,7 @@ function App() {
   }
   useEffect(() => {void api<{skills:SearchSkill[]}>('/search-skills').then(r=>setSkillOptions(r.skills)).catch(e=>setError(String(e)));void api<{operation_mode:OperationMode;notifications?:{enabled:boolean}}>('/settings').then(s=>{setOperationMode(s.operation_mode);setNotificationsEnabled(s.notifications?.enabled===true);}).catch(e=>setError(String(e)));void readiness();const timer=setInterval(()=>void readiness(),15000);return()=>{clearInterval(timer);readinessRequest.current?.abort();readinessRequest.current=null;};},[]);
   // Invalidate the prior profile before starting reads for the current one.
-  useEffect(()=>{setDeadLetters([]);setDeadLetterCount(0);setAuditEvents([]);setCompanyDiscoveryActivity([]);setCompanyDiscoveryActivityError(false);setCompanyDiscoveryActivityLoading(false);++companyDiscoveryActivitySequence.current;setCompanyDiscoveryQueueItems([]);setCompanyDiscoveryQueueCounts({total:0,queued:0,running:0,succeeded:0,needs_review:0,cancelled:0,unknown:0});setCompanyDiscoveryQueueError(false);setCompanyDiscoveryQueueLoading(false);++companyDiscoveryQueueSequence.current;},[profileId]);
+  useEffect(()=>{setDeadLetters([]);setDeadLetterCount(0);setAuditEvents([]);setAuditHistoryLoading(false);setCompanyDiscoveryActivity([]);setCompanyDiscoveryActivityError(false);setCompanyDiscoveryActivityLoading(false);++companyDiscoveryActivitySequence.current;setCompanyDiscoveryQueueItems([]);setCompanyDiscoveryQueueCounts({total:0,queued:0,running:0,succeeded:0,needs_review:0,cancelled:0,unknown:0});setCompanyDiscoveryQueueError(false);setCompanyDiscoveryQueueLoading(false);++companyDiscoveryQueueSequence.current;},[profileId]);
   useEffect(()=>{if(contentTab==='Activity'||contentTab==='Diagnostics'){void loadDeadLetters(profileId).catch(e=>setError(String(e)));void loadCompanyDiscoveryActivity(profileId);if(contentTab==='Activity'){void loadAuditHistory(profileId).catch(e=>setError(String(e)));void loadCompanyDiscoveryQueue(profileId);}}},[tab,profileId]);
   useEffect(()=>{
     let current=true;
@@ -1537,10 +1547,10 @@ function App() {
       setBusy('');setActiveOp('');
     }
   }
-  async function discoverCompany(companyName:string, companyWebsite:string) {
+  async function discoverCompany(selectedProfileId:string, companyName:string, companyWebsite:string) {
     const result = await api<{status:string;operation_id:string|null}>('/companies/discovery', {
       method:'POST', body:JSON.stringify({company_name:companyName,company_website:companyWebsite,
-        reason:'USER_ADDED_COMPANY',request_id:crypto.randomUUID(),...(profileId?{profile_id:profileId}:{})})
+        reason:'USER_ADDED_COMPANY',request_id:crypto.randomUUID(),profile_id:selectedProfileId})
     });
     if (result.status === 'ALREADY_MONITORED') {
       setNotice('This company is already being monitored. Its saved source information is unchanged.');
@@ -2601,6 +2611,7 @@ function App() {
               <RoleLensSelectionLoader key={`role-lens:${profileId}:${detail.id}`} api={api} profileId={profileId} jobId={detail.id} onSelectionChange={choice=>setRoleLensSelection(choice?{...choice,profileId,jobId:detail.id}:null)}/>
             </div>}
            {profileId&&<ApplicationPriorityPanel key={`priority:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} getApplicationPriority={getApplicationPriority}/>}
+           {profileId&&<JobTasks key={`tasks:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} client={jobTasksClient}/>}
            {profileId&&<JobRiskSignalsPanel key={`risk:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} client={jobRiskSignalsClient}/>}
            {profileId&&<RecruiterClassificationCard key={`classification:${profileId}:${detail.id}`} jobId={detail.id} client={recruiterClassificationClient}/>}
            {profileId&&<MatchFeedback key={`feedback:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} client={matchFeedbackClient}/>}
@@ -2786,8 +2797,12 @@ function App() {
         </>}
       </section>}
       {contentTab==='Profile'&&profileId&&editor.id===profileId&&<DataExport profileId={profileId} busy={!!busy}/>}
+      {contentTab==='Profile'&&profileId&&editor.id===profileId&&<SheetsTrackerPreview profileId={profileId} busy={!!busy}/>}
       {contentTab==='Profile'&&<ProfileRestore profileId={profileId} onRestored={id=>{setProfileId(id);void refresh(id).catch(e=>setError(String(e)));setNotice('Profile recovered. Review the imported facts before using them.');}}/>}
-      {contentTab==='Contacts'&&<ProfessionalContacts profileId={profileId}/>}
+      {contentTab==='Contacts'&&<>
+        <ProfessionalContacts profileId={profileId}/>
+        {profileId&&<ContactProposals profileId={profileId}/>}
+      </>}
       {contentTab==='Career Stories'&&profileId&&editor.id===profileId&&<CareerStoryBankConnected
         key={`${profileId}:${editor.version||'unversioned'}`}
         profileId={profileId}
@@ -2800,6 +2815,8 @@ function App() {
         api={api}
       />}
       {contentTab==='Automation'&&<AutomationScreen
+        profileId={profileId}
+        busy={!!busy}
         schedulerReady={ready?.checks.scheduler??null}
         queueDepth={automationCounts?.profileId===profileId?automationCounts.queueDepth:null}
         pendingApplications={automationCounts?.profileId===profileId?automationCounts.pendingApplications:null}
@@ -2905,7 +2922,7 @@ function App() {
             await api('/company-discovery/requests/'+encodeURIComponent(row.id)+'/dismiss',{method:'POST',body:JSON.stringify({revision:row.revision})});
             setNotice('Company discovery request dismissed.');
           })}/>}
-        {operationMode==='PERSONAL'&&<CompanyDiscovery busy={!!busy} onDiscover={(companyName,companyWebsite)=>action('Discovering company jobs',()=>discoverCompany(companyName,companyWebsite))}/>}
+        {operationMode==='PERSONAL'&&<CompanyDiscovery profileId={profileId||null} busy={!!busy} onDiscover={(selectedProfileId,companyName,companyWebsite)=>action('Discovering company jobs',()=>discoverCompany(selectedProfileId,companyName,companyWebsite))}/>}
         <section className="panel">
           <h2>Public job sources</h2>
           <p>Reads supported public job listings. Greenhouse uses an employer board token; Lever uses its company site name and global or Europe region. Remotive, RemoteOK, and We Work Remotely use one global feed each. Arbeitnow reads the latest page of a Europe-focused public feed; coverage is incomplete and remote labels do not confirm country eligibility. USAJOBS reads up to 25 recent federal IT announcements opened in the last seven calendar days; it does not cover every government job. Source policies and provider cooldowns apply to every collection. Aggregator listings are discovery evidence; they do not verify an employer’s application provider. No login or application submission is performed.</p>
@@ -3184,7 +3201,7 @@ function App() {
           await Promise.all([loadDeadLetters(profileId),loadCompanyDiscoveryActivity(profileId)]);
         })}
       />}
-      {contentTab==='Activity'&&<><div id="dashboard"><OperationProgressConnected profileId={profileId||null}/><WorkerHealthConnected/><RetentionActivity/></div><section className="panel"><div className="toolbar"><h2>Service health</h2><button onClick={()=>{void readiness();void refresh().catch(e=>setError(String(e)));void loadDeadLetters().catch(e=>setError(String(e)));void loadAuditHistory().catch(e=>setError(String(e)));void loadCompanyDiscoveryActivity().catch(()=>setCompanyDiscoveryActivityError(true));void loadCompanyDiscoveryQueue().catch(()=>setCompanyDiscoveryQueueError(true));}}>Refresh activity</button></div>{ready&&Object.entries(ready.checks).map(([name,ok])=><p key={name}><span className={'status '+(ok?'good':'warn')}>{ok?'Ready':'Unavailable'}</span> {name}</p>)}<p className="muted">Queued work is durable. A browser interruption before submission requires review; uncertain submission outcomes require reconciliation.</p></section>{profileId&&<section className="panel"><SearchHistoryPanel profileId={profileId} loadHistory={searchHistoryClient.loadHistory} searchProfiles={searchProfiles} onReviewJobs={reviewSavedSearchJobs}/></section>}{!profileId?<section className="panel"><p>Select a profile to view company discovery activity.</p></section>:<CompanyDiscoveryActivity rows={companyDiscoveryActivity} loading={companyDiscoveryActivityLoading} error={companyDiscoveryActivityError} onRetry={()=>void loadCompanyDiscoveryActivity().catch(()=>setCompanyDiscoveryActivityError(true))}/>}<CompanyDiscoveryQueue profileId={profileId} items={companyDiscoveryQueueItems} counts={companyDiscoveryQueueCounts} loading={companyDiscoveryQueueLoading} error={companyDiscoveryQueueError} onRefresh={()=>loadCompanyDiscoveryQueue()}/><section className="panel" aria-label="Audit history"><h2>Audit history</h2>{!profileId?<p>Select a profile to view its history.</p>:auditEvents.length?<ol aria-label="Audit history">{auditEvents.map(event=><li key={event.id} data-audit-event-id={event.id}><time>{stamp(event.timestamp)}</time> · <strong>{event.summary}</strong>{event.subject&&event.subject!=='Profile'?` · ${event.subject}`:''}{event.company?` at ${event.company}`:''}<span className="muted"> · {event.type}</span></li>)}</ol>:<p>No user-facing audit history is available yet.</p>}<p className="muted">History summaries are profile-scoped. Employer receipt is never inferred from a local or mock event.</p></section><section className="panel" aria-label="Dead-letter queue"><div className="toolbar"><div><h2>Dead-letter queue</h2><p>{deadLetterCount} task{deadLetterCount===1?'':'s'} {deadLetterCount===1?'needs':'need'} operator review.</p></div></div>{!profileId?<p>Select a profile to view its dead-lettered tasks.</p>:deadLetters.map(op=><div className="operation" key={op.id}><div><strong>{op.kind}</strong><p>{op.error||'No failure reason recorded'} · {op.attempt_count} attempt(s)</p><p>Last attempt: {stamp(op.last_attempt_at)} · Dead-lettered: {stamp(op.dead_lettered_at)}</p>{op.error==='DOCUMENT_GENERATION_FAILED'&&<DocumentGenerationFailure/>}{op.retry_blocked_reason&&<p className="safety">Retry unavailable: {op.retry_blocked_reason}</p>}<code>{op.id.slice(0,16)}</code></div><div><button disabled={!!busy||op.retryable===false} onClick={()=>void action('Retrying failed task',async()=>{await api('/operations/'+op.id+'/retry',{method:'POST'});await loadDeadLetters();setNotice('Task queued for an explicit retry.');})}>Retry task</button>{' '}<button className="quiet" disabled={!!busy} onClick={()=>{if(window.confirm('Discard this task? Its failure and audit history will be retained.'))void action('Discarding failed task',async()=>{await api('/operations/'+op.id+'/discard',{method:'POST'});await loadDeadLetters();setNotice('Task discarded; its audit history was retained.');});}}>Discard</button></div></div>)}{profileId&&deadLetterCount===0&&<p>No tasks are dead-lettered.</p>}{deadLetterCount>deadLetters.length&&<p className="muted">Showing the 100 most recent tasks. The count includes all matching tasks.</p>}</section><section className="panel"><h2>Background operations</h2>{ops.map(op=><div className="operation" key={op.id}><div><strong>{op.kind}</strong><p>{op.state} · {op.attempt_count} attempt(s) · {stamp(op.updated_at)}</p>{op.error&&<p className="error-text">{op.error}</p>}<code>{op.id.slice(0,16)}</code></div>{!terminal.has(op.state)&&<button onClick={()=>void api('/operations/'+op.id+'/cancel',{method:'POST'}).then(()=>refresh()).catch(e=>setError(String(e)))}>{op.cancel_requested?'Cancellation requested':'Cancel'}</button>}</div>)}{!ops.length&&<p>No operations for this profile yet.</p>}</section></>}
+      {contentTab==='Activity'&&<><div id="dashboard"><OperationProgressConnected profileId={profileId||null}/><WorkerHealthConnected/><RetentionActivity/></div><section className="panel"><div className="toolbar"><h2>Service health</h2><button onClick={()=>{void readiness();void refresh().catch(e=>setError(String(e)));void loadDeadLetters().catch(e=>setError(String(e)));void loadAuditHistory().catch(e=>setError(String(e)));void loadCompanyDiscoveryActivity().catch(()=>setCompanyDiscoveryActivityError(true));void loadCompanyDiscoveryQueue().catch(()=>setCompanyDiscoveryQueueError(true));}}>Refresh activity</button></div>{ready&&Object.entries(ready.checks).map(([name,ok])=><p key={name}><span className={'status '+(ok?'good':'warn')}>{ok?'Ready':'Unavailable'}</span> {name}</p>)}<p className="muted">Queued work is durable. A browser interruption before submission requires review; uncertain submission outcomes require reconciliation.</p></section>{profileId&&<section className="panel"><SearchHistoryPanel profileId={profileId} loadHistory={searchHistoryClient.loadHistory} searchProfiles={searchProfiles} onReviewJobs={reviewSavedSearchJobs}/></section>}{!profileId?<section className="panel"><p>Select a profile to view company discovery activity.</p></section>:<CompanyDiscoveryActivity rows={companyDiscoveryActivity} loading={companyDiscoveryActivityLoading} error={companyDiscoveryActivityError} onRetry={()=>void loadCompanyDiscoveryActivity().catch(()=>setCompanyDiscoveryActivityError(true))}/>}<CompanyDiscoveryQueue profileId={profileId} items={companyDiscoveryQueueItems} counts={companyDiscoveryQueueCounts} loading={companyDiscoveryQueueLoading} error={companyDiscoveryQueueError} onRefresh={()=>loadCompanyDiscoveryQueue()}/><section className="panel" aria-label="Audit history" aria-busy={auditHistoryLoading}><h2>Audit history</h2>{!profileId?<p>Select a profile to view its history.</p>:auditHistoryLoading?<p role="status">Loading audit history…</p>:auditEvents.length?<ol aria-label="Audit history">{auditEvents.map(event=><li key={event.id} data-audit-event-id={event.id}><time>{stamp(event.timestamp)}</time> · <strong>{event.summary}</strong>{event.subject&&event.subject!=='Profile'?` · ${event.subject}`:''}{event.company?` at ${event.company}`:''}<span className="muted"> · {event.type}</span></li>)}</ol>:<p>No user-facing audit history is available yet.</p>}<p className="muted">History summaries are profile-scoped. Employer receipt is never inferred from a local or mock event.</p></section><section className="panel" aria-label="Dead-letter queue"><div className="toolbar"><div><h2>Dead-letter queue</h2><p>{deadLetterCount} task{deadLetterCount===1?'':'s'} {deadLetterCount===1?'needs':'need'} operator review.</p></div></div>{!profileId?<p>Select a profile to view its dead-lettered tasks.</p>:deadLetters.map(op=><div className="operation" key={op.id}><div><strong>{op.kind}</strong><p>{op.error||'No failure reason recorded'} · {op.attempt_count} attempt(s)</p><p>Last attempt: {stamp(op.last_attempt_at)} · Dead-lettered: {stamp(op.dead_lettered_at)}</p>{op.error==='DOCUMENT_GENERATION_FAILED'&&<DocumentGenerationFailure/>}{op.retry_blocked_reason&&<p className="safety">Retry unavailable: {op.retry_blocked_reason}</p>}<code>{op.id.slice(0,16)}</code></div><div><button disabled={!!busy||op.retryable===false} onClick={()=>void action('Retrying failed task',async()=>{await api('/operations/'+op.id+'/retry',{method:'POST'});await loadDeadLetters();setNotice('Task queued for an explicit retry.');})}>Retry task</button>{' '}<button className="quiet" disabled={!!busy} onClick={()=>{if(window.confirm('Discard this task? Its failure and audit history will be retained.'))void action('Discarding failed task',async()=>{await api('/operations/'+op.id+'/discard',{method:'POST'});await loadDeadLetters();setNotice('Task discarded; its audit history was retained.');});}}>Discard</button></div></div>)}{profileId&&deadLetterCount===0&&<p>No tasks are dead-lettered.</p>}{deadLetterCount>deadLetters.length&&<p className="muted">Showing the 100 most recent tasks. The count includes all matching tasks.</p>}</section><section className="panel"><h2>Background operations</h2>{ops.map(op=><div className="operation" key={op.id}><div><strong>{op.kind}</strong><p>{op.state} · {op.attempt_count} attempt(s) · {stamp(op.updated_at)}</p>{op.error&&<p className="error-text">{op.error}</p>}<code>{op.id.slice(0,16)}</code></div>{!terminal.has(op.state)&&<button onClick={()=>void api('/operations/'+op.id+'/cancel',{method:'POST'}).then(()=>refresh()).catch(e=>setError(String(e)))}>{op.cancel_requested?'Cancellation requested':'Cancel'}</button>}</div>)}{!ops.length&&<p>No operations for this profile yet.</p>}</section></>}
       <footer>MJobs · Your data stays in this local workspace. User-testing milestone; broader integrations and automation are still in development.</footer>
     </main>
   </div>;
