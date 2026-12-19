@@ -82,6 +82,13 @@ class JobPreferences(BaseModel):
     salary_expectations: ShortText = ''
     work_authorization: ShortText = ''
     sponsorship_needs: Literal['NOT_SPECIFIED', 'REQUIRED', 'NOT_REQUIRED'] = 'NOT_SPECIFIED'
+    # MJ-REQ-107: explicit user-entered legal/attestation values. Empty means
+    # unknown; MJobs never infers or invents any of these (fail-closed preflight).
+    criminal_history_attestation: ShortText = ''
+    minimum_age_attestation: ShortText = ''
+    conflict_of_interest_disclosure: ShortText = ''
+    legal_certifications: ShortText = ''
+    non_compete_obligations: ShortText = ''
     career_goals: str = Field(default='', max_length=3000)
     avoid_terms: list[AvoidTerm] = Field(default_factory=list, max_length=50)
     sensitive_answer_policies: dict[SensitiveAnswerCategory, 'SensitiveAnswerPolicy'] = Field(
