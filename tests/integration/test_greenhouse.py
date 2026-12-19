@@ -512,7 +512,7 @@ class GreenhouseTests(unittest.TestCase):
             self.assertEqual(len(accepted_ports), 1)
             self.assertTrue(closed.wait(2))
             self.assertIn(first_inventory_port, closed_ports)
-            self.assertIsNone(adapter._scoped_request_client)
+            self.assertIsNone(adapter._scoped_http_client)
 
             closed.clear()
             fail_jobs[0] = True
@@ -529,7 +529,7 @@ class GreenhouseTests(unittest.TestCase):
             self.assertEqual(len(accepted_ports), 2)
             self.assertTrue(closed.wait(2))
             self.assertIn(second_inventory_port, closed_ports)
-            self.assertIsNone(adapter._scoped_request_client)
+            self.assertIsNone(adapter._scoped_http_client)
         finally:
             server.shutdown()
             server_thread.join(timeout=2)
@@ -1031,8 +1031,8 @@ class GreenhouseTests(unittest.TestCase):
             return httpx.Response(200, json={"jobs": []})
 
         module_clock = SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)
-        with patch("services.discovery.sources.greenhouse.time", module_clock), \
-                patch("services.discovery.sources.greenhouse.SourceTransport",
+        with patch("services.discovery.sources.http_client.time", module_clock), \
+                patch("services.discovery.sources.http_client.SourceTransport",
                       return_value=httpx.MockTransport(handler)), \
                 self.assertRaisesRegex(RuntimeError, "CANCEL_REQUESTED"):
             adapter._request("/jobs")
@@ -1051,7 +1051,7 @@ class GreenhouseTests(unittest.TestCase):
         adapter = Greenhouse("example", check=check, rate_limit=1)
         adapter._last_request = 0.0
         with patch("services.discovery.sources.collect.source_adapter", return_value=adapter), \
-                patch("services.discovery.sources.greenhouse.time",
+                patch("services.discovery.sources.http_client.time",
                       SimpleNamespace(monotonic=lambda: 0.0, sleep=Mock())) as clock, \
                 self.assertRaises(stop_type):
             collect_source(self.store, source_id, "fixture", check=check)
@@ -1105,10 +1105,12 @@ class GreenhouseTests(unittest.TestCase):
             check=check, request_timeout=2, rate_limit=600)
         expected = OperationTimedOut if worker_budget < 2 else SourceError
         with patch("services.discovery.sources.collect.source_adapter", return_value=adapter), \
-                patch("services.discovery.sources.greenhouse.time",
+                patch("services.discovery.sources.http_client.time",
                       SimpleNamespace(monotonic=lambda: clock[0], sleep=Mock())), \
-                patch("services.discovery.sources.greenhouse.threading",
-                      SimpleNamespace(Event=threading.Event, Thread=PendingWatcher)), \
+                patch("services.discovery.sources.http_client.threading",
+                      SimpleNamespace(Event=threading.Event, Lock=threading.Lock,
+                                      BoundedSemaphore=threading.BoundedSemaphore,
+                                      local=threading.local, Thread=PendingWatcher)), \
                 self.assertRaises(expected) as raised:
             collect_source(self.store, source_id, "fixture", check=check)
 

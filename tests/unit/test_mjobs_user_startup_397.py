@@ -1224,3 +1224,45 @@ def test_script_source_is_record_bound_ordered_and_has_no_pathname_mutation_or_b
     for banned in ("HKCU", "HKLM", "schtasks", "Register-ScheduledTask", "Start-Process", "Invoke-Item",
                    "New-Service", "Set-ItemProperty", "WScript.Shell"):
         assert not re.search(re.escape(banned), text, re.IGNORECASE), banned
+
+
+# MJ-REF-027: optional per-user desktop watchdog line (default OFF).
+@_REQUIRES_WIN32
+def test_default_opt_in_has_no_watchdog_line(sandbox, root, state, checkout):
+    assert _run("OptIn", sandbox, root, state, checkout).returncode == 0
+    assert "desktop_watchdog" not in (root / ENTRY).read_text(encoding="ascii")
+
+
+@_REQUIRES_WIN32
+def test_include_watchdog_adds_user_session_line_and_opt_out_removes_it(sandbox, root, state, checkout):
+    py = Path(sys.executable)
+    result = _run("OptIn", sandbox, root, state, checkout, "-IncludeWatchdog", "-WatchdogPython", str(py))
+    assert result.returncode == 0, result.stderr
+    body = (root / ENTRY).read_text(encoding="ascii")
+    lines = body.splitlines()
+    assert "tools.maintenance.desktop_watchdog run --project mjobs --port 18700" in body
+    assert str(py) in body and str(checkout) in body
+    assert body.index("Start-MJobs.ps1") < body.index("desktop_watchdog")
+    assert "ExecutionPolicy" not in body and "runas" not in body.lower() and "schtasks" not in body.lower()
+    assert len(lines) == 4 and lines[-1].startswith('start "" /D ')
+    assert _names(root) == {ENTRY}
+    assert _latest_record(state)["committed"]["sha"] == _sha((root / ENTRY).read_bytes())
+    assert _run("OptOut", sandbox, root, state, checkout).returncode == 0
+    assert _names(root) == set()
+
+
+@_REQUIRES_WIN32
+@pytest.mark.parametrize("bad", ["relative-python.exe", "C:/nope/missing-python.exe", "C:/x&calc/python.exe"])
+def test_include_watchdog_refuses_unsafe_or_missing_python_and_writes_nothing(sandbox, root, state, checkout, bad):
+    result = _run("OptIn", sandbox, root, state, checkout, "-IncludeWatchdog", "-WatchdogPython", bad)
+    assert result.returncode != 0
+    assert list(root.iterdir()) == []
+
+
+@_REQUIRES_WIN32
+def test_include_watchdog_rejects_invalid_project_and_port(sandbox, root, state, checkout):
+    py = str(Path(sys.executable))
+    for extra in (("-WatchdogProject", "Bad;Project"), ("-WatchdogPort", "80")):
+        result = _run("OptIn", sandbox, root, state, checkout, "-IncludeWatchdog", "-WatchdogPython", py, *extra)
+        assert result.returncode != 0
+    assert list(root.iterdir()) == []

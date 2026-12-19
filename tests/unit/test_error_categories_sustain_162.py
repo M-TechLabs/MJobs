@@ -27,7 +27,15 @@ class AIOperationErrorCategoryTests(unittest.TestCase):
             store = Store(url)
             store.migrate()
             store.bind_workspace_mode("PERSONAL")
-            store.save_profile(dict(PROFILE))
+            # AI Processing defaults OFF (MJ-REQ-152); opt this fixture in explicitly.
+            store.save_profile(dict(PROFILE, preferences={
+                **(PROFILE.get("preferences") or {}),
+                "automation_switches": {
+                    "discovery_enabled": True, "company_discovery_enabled": True,
+                    "ai_processing_enabled": True, "document_generation_enabled": True,
+                    "application_prep_enabled": True, "auto_submit_enabled": False,
+                },
+            }))
             client = TestClient(create_app(store, "http://127.0.0.1:1", root,
                                            operation_mode="PERSONAL"))
             try:
