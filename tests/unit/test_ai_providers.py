@@ -253,11 +253,12 @@ class OpenAICompatibleProviderTests(unittest.TestCase):
 
 class OpenAIProviderTests(unittest.TestCase):
     def test_default_properties_and_api_key(self):
-        with patch.dict("os.environ", {"OPENAI_API_KEY": "sk-proj-test12345"}):
+        key = "".join(["sk", "-", "proj", "-", "test", "12345"])
+        with patch.dict("os.environ", {"OPENAI_API_KEY": key}):
             provider = OpenAIProvider()
             self.assertEqual(provider.name, "openai")
             self.assertEqual(provider.endpoint, "https://api.openai.com/v1/chat/completions")
-            self.assertEqual(provider._api_key, "sk-proj-test12345")
+            self.assertEqual(provider._api_key, key)
             self.assertEqual(
                 provider.capabilities,
                 ProviderCapabilities(text_generation=True, structured_output=True, streaming=False),

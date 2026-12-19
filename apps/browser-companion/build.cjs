@@ -14,7 +14,7 @@ if (manifest.manifest_version !== 3 || manifest.background?.service_worker !== '
 }
 fs.rmSync(output, { recursive: true, force: true });
 fs.mkdirSync(output, { recursive: true });
-for (const file of ['manifest.json', 'service-worker.js', 'sidepanel.html', 'sidepanel.css', 'sidepanel.js', 'core.js']) {
+for (const file of ['manifest.json', 'service-worker.js', 'sidepanel.html', 'sidepanel.css', 'sidepanel.js', 'core.js', 'draft-review.js']) {
   fs.copyFileSync(path.join(root, file), path.join(output, file));
 }
 // Embed the shared semantic field contract read-only at the top of the

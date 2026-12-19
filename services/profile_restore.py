@@ -316,6 +316,7 @@ def _version_snapshots(versions, current_version):
         except (ValidationError, TypeError, ValueError):
             _fail("RESTORE_PROFILE_INVALID")
         preferences["company_discovery"]["company_discovery_enabled"] = False
+        preferences["company_discovery"]["company_search_approval"] = None
         preferences["application_route_preference"] = "USER_CHOICE"
         preferences["sensitive_answer_policies"] = {
             category: {"mode": "ALWAYS_REQUIRE_REVIEW", "response": None}
@@ -1176,6 +1177,7 @@ def _validated(payload):
     generated_documents = history["documents"]
 
     preferences["company_discovery"]["company_discovery_enabled"] = False
+    preferences["company_discovery"]["company_search_approval"] = None
     preferences["application_route_preference"] = "USER_CHOICE"
     preferences["sensitive_answer_policies"] = {
         category: {"mode": "ALWAYS_REQUIRE_REVIEW", "response": None}

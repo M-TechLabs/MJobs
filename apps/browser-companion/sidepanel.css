@@ -46,3 +46,5 @@ button.primary { background: #2548a8; border-color: #2548a8; color: #fff; }
   .boundary { background: #3b311c; border-color: #d29a35; color: #f4d99b; }
   .status, .eyebrow { color: #9bb4ff; }
 }
+
+pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }
