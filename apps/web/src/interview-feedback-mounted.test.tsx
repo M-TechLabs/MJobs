@@ -117,7 +117,7 @@ describe('mounted local interview feedback', () => {
     } finally { await act(async () => root.unmount()); container.remove(); }
   });
 
-  it('keeps saved sessions readable when stored feedback is corrupt', async () => {
+  it('keeps saved sessions readable when stored feedback is corrupt, clears it, and recovers on evaluation', async () => {
     const container = document.createElement('div'); document.body.append(container);
     const root = createRoot(container);
     const answer = 'I led the migration because outages mattered.';
@@ -130,8 +130,62 @@ describe('mounted local interview feedback', () => {
       const reloaded = createRoot(container);
       await act(async () => reloaded.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={fetcher}/>));
       await waitFor(() => expect(getByRole(container, 'alert').textContent).toContain('Saved interview feedback could not be read.'));
+      expect(localStorage.getItem(feedbackKey)).toBeNull();
       expect((getByRole(container, 'textbox') as HTMLTextAreaElement).value).toBe(answer);
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Evaluate local feedback'})));
+      expect(container.textContent).toContain('structure:answer-1 lexical evidence');
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(localStorage.getItem(feedbackKey)).not.toBeNull();
       await act(async () => reloaded.unmount());
     } finally { container.remove(); }
+  });
+
+  it('clears invalid stored feedback on load and deletes the session cleanly', async () => {
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    const answer = 'I led the migration because outages mattered.';
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={fetcher}/>));
+      await startSession(container);
+      await answerAndStop(container, answer);
+      localStorage.setItem(feedbackKey, JSON.stringify([{profileId: 'other'}]));
+      await act(async () => root.unmount());
+      const reloaded = createRoot(container);
+      await act(async () => reloaded.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={fetcher}/>));
+      await waitFor(() => expect(getByRole(container, 'alert').textContent).toContain('Saved interview feedback has invalid or mismatched data.'));
+      expect(localStorage.getItem(feedbackKey)).toBeNull();
+      expect((getByRole(container, 'textbox') as HTMLTextAreaElement).value).toBe(answer);
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Delete session'})));
+      expect(localStorage.getItem(sessionsKey)).toBeNull();
+      expect(localStorage.getItem(feedbackKey)).toBeNull();
+      expect(container.textContent).not.toContain('Saved interview feedback has invalid or mismatched data.');
+      expect(container.textContent).not.toContain('local feedback history could not be removed');
+      await act(async () => reloaded.unmount());
+    } finally { container.remove(); }
+  });
+
+  it('clears corrupt stored feedback during feedback deletion and session-deletion cleanup', async () => {
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<InterviewPreparation profileId="profile" jobId="job" packs={[pack]} sessionStorage={localStorage} fetcher={fetcher}/>));
+      await startSession(container);
+      await answerAndStop(container, 'I led the migration because outages mattered.');
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Evaluate local feedback'})));
+      expect(localStorage.getItem(feedbackKey)).not.toBeNull();
+      localStorage.setItem(feedbackKey, '{');
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Delete local feedback'})));
+      expect(localStorage.getItem(feedbackKey)).toBeNull();
+      expect(container.textContent).not.toContain('structure:answer-1 lexical evidence');
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Evaluate local feedback'})));
+      expect(localStorage.getItem(feedbackKey)).not.toBeNull();
+      localStorage.setItem(feedbackKey, '{');
+      await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Delete session'})));
+      expect(localStorage.getItem(sessionsKey)).toBeNull();
+      expect(localStorage.getItem(feedbackKey)).toBeNull();
+      expect(container.textContent).not.toContain('local feedback history could not be removed');
+      expect(container.textContent).not.toContain('Saved interview feedback');
+    } finally { await act(async () => root.unmount()); container.remove(); }
   });
 });

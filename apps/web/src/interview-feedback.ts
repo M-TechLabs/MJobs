@@ -163,6 +163,7 @@ function rubricObservations(input: InterviewFeedbackInput, segments: InterviewTr
       .map(id => segmentsById.get(id) as InterviewTranscriptSegment)
       .filter(segment => signal.evidenceTerms.some(term => exactTermPresent(segment.text, term as string)));
     if (matched.length === 0) continue;
+    const timings = timingEvidence(matched);
     observations.push({
       kind: 'RUBRIC_LEXICAL_EVIDENCE',
       status: 'OBSERVED',
@@ -172,9 +173,7 @@ function rubricObservations(input: InterviewFeedbackInput, segments: InterviewTr
       rubricVersion: rubric.version,
       criterionId: signal.criterionId,
       segmentIds: matched.map(segment => segment.id),
-      timings: matched.every(segment => segment.startMs !== undefined && segment.endMs !== undefined)
-        ? matched.map(segment => ({segmentId: segment.id, startMs: segment.startMs as number, endMs: segment.endMs as number}))
-        : undefined,
+      timings: timings ?? undefined,
     });
   }
   return observations;
@@ -224,8 +223,9 @@ export function evaluateInterviewFeedback(input: InterviewFeedbackInput): Interv
   }
   const fillerMatches = segments.map(segment => ({
     segment,
-    count: words(segment.text).filter(word => FILLER_WORDS.has(word.toLocaleLowerCase())).length,
+    count: words(segment.text).filter(word => FILLER_WORDS.has(word.toLowerCase())).length,
   })).filter(row => row.count > 0);
+  const fillerTimings = timingEvidence(fillerMatches.map(row => row.segment));
   result.observations.push({
     kind: 'PACE', status: 'AVAILABLE', sessionId: input.sessionId, sessionVersion: input.sessionVersion,
     value: Math.round(allWords.length * 60_000 / durationMs), unit: 'WORDS_PER_MINUTE',
@@ -235,9 +235,7 @@ export function evaluateInterviewFeedback(input: InterviewFeedbackInput): Interv
     kind: 'FILLER', status: 'AVAILABLE', sessionId: input.sessionId, sessionVersion: input.sessionVersion,
     value: fillerMatches.reduce((sum, row) => sum + row.count, 0), unit: 'COUNT',
     segmentIds: fillerMatches.map(row => row.segment.id),
-    timings: fillerMatches.every(row => row.segment.startMs !== undefined && row.segment.endMs !== undefined)
-      ? fillerMatches.map(row => ({segmentId: row.segment.id, startMs: row.segment.startMs as number, endMs: row.segment.endMs as number}))
-      : undefined,
+    timings: fillerTimings ?? undefined,
   });
   return result;
 }

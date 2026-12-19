@@ -65,10 +65,17 @@ export function sessionFeedbackVersion(session: MockInterviewSession): string {
   return `sv1-${stableHash(canonicalSession(session))}`;
 }
 
-function segmentIdForQuestion(questionId: string, questionIndex: number): string {
+function segmentIdForQuestion(questionId: string, questionIndex: number, used: ReadonlySet<string>): string {
   const direct = `response:${questionId}`;
-  if (direct.length <= MAX_SEGMENT_ID_LENGTH) return direct;
-  return `response:q${questionIndex + 1}-${stableHash(questionId)}`;
+  if (direct.length <= MAX_SEGMENT_ID_LENGTH && !used.has(direct)) return direct;
+  const base = `response:q${questionIndex + 1}-${stableHash(questionId)}`;
+  let candidate = base;
+  let suffix = 1;
+  while (used.has(candidate)) {
+    candidate = `${base}-${suffix}`;
+    suffix += 1;
+  }
+  return candidate;
 }
 
 export type SessionFeedbackSegment = {id: string; questionId: string; prompt: string};
@@ -76,10 +83,13 @@ export type SessionFeedbackSegment = {id: string; questionId: string; prompt: st
 /** Stable evidence-segment links for each saved text response, without its text. */
 export function sessionFeedbackSegments(session: MockInterviewSession): SessionFeedbackSegment[] {
   const result: SessionFeedbackSegment[] = [];
+  const used = new Set<string>();
   session.questions.forEach((question, questionIndex) => {
     const response = session.responses.find(row => row.questionId === question.id);
     if (!response?.text.length) return;
-    result.push({id: segmentIdForQuestion(question.id, questionIndex), questionId: question.id, prompt: question.prompt});
+    const id = segmentIdForQuestion(question.id, questionIndex, used);
+    used.add(id);
+    result.push({id, questionId: question.id, prompt: question.prompt});
   });
   return result;
 }

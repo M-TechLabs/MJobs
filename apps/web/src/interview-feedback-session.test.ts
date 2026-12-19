@@ -125,6 +125,37 @@ describe('session interview feedback adapter', () => {
     }));
   });
 
+  it('avoids segment identifier collisions between direct and bounded question identifiers', () => {
+    const longId = `question-${'y'.repeat(160)}`;
+    const longSession = session({
+      questions: [{id: longId, prompt: 'Describe a challenge.'}],
+      responses: [{questionId: longId, text: 'I led the fix.', updatedAt: '2026-12-18T12:02:00.000Z'}],
+    });
+    const bounded = buildInterviewFeedbackInputForSession(longSession).segments[0].id;
+    const collisionQuestionId = bounded.replace(/^response:/, '');
+    const collision = session({
+      questions: [
+        {id: longId, prompt: 'Describe a challenge.'},
+        {id: collisionQuestionId, prompt: 'Describe another challenge.'},
+      ],
+      responses: [
+        {questionId: longId, text: 'I led the fix.', updatedAt: '2026-12-18T12:02:00.000Z'},
+        {questionId: collisionQuestionId, text: 'I led the second fix.', updatedAt: '2026-12-18T12:03:00.000Z'},
+      ],
+    });
+    const segments = sessionFeedbackSegments(collision);
+    expect(segments).toHaveLength(2);
+    expect(new Set(segments.map(segment => segment.id)).size).toBe(2);
+    expect(segments[0].id).toBe(bounded);
+    expect(segments[1].id).not.toBe(bounded);
+    expect(segments[1].id).toMatch(/^response:q2-[0-9a-f]+$/);
+    const result = evaluateSessionInterviewFeedback(collision);
+    expect(result.observations.filter(row => row.kind === 'RUBRIC_LEXICAL_EVIDENCE')).toEqual(expect.arrayContaining([
+      expect.objectContaining({criterionId: 'structure:answer-1', segmentIds: [segments[0].id]}),
+      expect.objectContaining({criterionId: 'structure:answer-2', segmentIds: [segments[1].id]}),
+    ]));
+  });
+
   it('keeps the generated rubric within the evaluator signal bound for many answered questions', () => {
     const questions = Array.from({length: 50}, (_, index) => ({id: `q${index + 1}`, prompt: 'Describe a challenge.'}));
     const responses = questions.map((question, index) => ({

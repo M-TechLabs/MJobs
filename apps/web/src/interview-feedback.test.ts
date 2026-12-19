@@ -118,6 +118,34 @@ describe('evaluateInterviewFeedback', () => {
     ]));
   });
 
+  it('orders rubric evidence timings by segment time and omits overlapping timing evidence', () => {
+    const rubric = (evidenceSegmentIds: string[]) => ({
+      id: 'answer-rubric', version: '3', sessionId: 'session-1', sessionVersion: 'session-v2',
+      signals: [{criterionId: 'action', kind: 'STRUCTURE' as const, evidenceTerms: ['led', 'results'], evidenceSegmentIds}],
+    });
+    const ordered = evaluateInterviewFeedback({
+      ...baseInput,
+      segments: [
+        {id: 'later', text: 'I led delivery.', startMs: 15_000, endMs: 30_000},
+        {id: 'earlier', text: 'I reported results.', startMs: 0, endMs: 15_000},
+      ],
+      rubric: rubric(['later', 'earlier']),
+    });
+    expect(ordered.observations.find(row => row.kind === 'RUBRIC_LEXICAL_EVIDENCE')?.timings).toEqual([
+      {segmentId: 'earlier', startMs: 0, endMs: 15_000},
+      {segmentId: 'later', startMs: 15_000, endMs: 30_000},
+    ]);
+    const overlapping = evaluateInterviewFeedback({
+      ...baseInput,
+      segments: [
+        {id: 'a', text: 'I led delivery.', startMs: 0, endMs: 10_000},
+        {id: 'b', text: 'I reported results.', startMs: 9_000, endMs: 20_000},
+      ],
+      rubric: rubric(['a', 'b']),
+    });
+    expect(overlapping.observations.find(row => row.kind === 'RUBRIC_LEXICAL_EVIDENCE')?.timings).toBeUndefined();
+  });
+
   it('rejects oversized transcript, identifiers, rubric, evidence lists, and terms', () => {
     const oversizedText = evaluateInterviewFeedback({...baseInput, segments: [
       {id: 'segment', text: 'x'.repeat(12_001), startMs: 0, endMs: 10_000},

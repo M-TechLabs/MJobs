@@ -457,7 +457,9 @@ function ScopedInterviewPreparation({profileId, jobId, jobTitle, companyName, av
       setActiveSessionId(saved.find(session => !session.stoppedAt)?.id ?? null);
       activeSessionIdRef.current = saved.find(session => !session.stoppedAt)?.id ?? null;
       try {
-        setFeedbackHistory(reconcileInterviewFeedbackHistory(profileId, jobId, saved, sessionStorage, Date.now()));
+        const feedback = reconcileInterviewFeedbackHistory(profileId, jobId, saved, sessionStorage, Date.now());
+        setFeedbackHistory(feedback.entries);
+        if (feedback.error) setError(feedback.error);
       } catch (feedbackFailure) {
         setFeedbackHistory([]);
         setError(feedbackFailure instanceof Error ? feedbackFailure.message : 'Private interview feedback history is unavailable.');

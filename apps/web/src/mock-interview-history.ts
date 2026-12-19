@@ -19,6 +19,12 @@ const PREFIX = 'mjobs.mock-interview.v1';
 const MAX_SESSIONS = 100;
 const MAX_COLLECTION_CHARS = 1_000_000;
 const MAX_RESPONSE_CHARS = 20_000;
+export const INTERVIEW_RETENTION_DAY_OPTIONS = [30, 90, 365] as const;
+
+export function validRetentionDays(value: unknown): value is number | null {
+  return value === null || (typeof value === 'number'
+    && (INTERVIEW_RETENTION_DAY_OPTIONS as readonly number[]).includes(value));
+}
 
 function key(profileId: string, jobId: string) {
   return `${PREFIX}:${encodeURIComponent(profileId)}:${encodeURIComponent(jobId)}`;
@@ -38,7 +44,7 @@ function validSession(value: unknown, profileId: string, jobId: string): value i
     && Number.isSafeInteger(row.packVersion) && row.packVersion > 0
     && typeof row.startedAt === 'string' && Number.isFinite(Date.parse(row.startedAt))
     && (row.stoppedAt === null || (typeof row.stoppedAt === 'string' && Number.isFinite(Date.parse(row.stoppedAt))))
-    && (row.retentionDays === null || [30, 90, 365].includes(row.retentionDays))
+    && validRetentionDays(row.retentionDays)
     && (row.audioPersistence === undefined || row.audioPersistence === 'volatile' || row.audioPersistence === 'local')
     && new Set(row.questions.map(q => q.id)).size === row.questions.length
     && new Set(row.responses.map(r => r.questionId)).size === row.responses.length
