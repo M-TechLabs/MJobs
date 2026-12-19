@@ -49,12 +49,12 @@ class LLMTelemetryUnitTests(unittest.TestCase):
             prompt_tokens=1500,
             completion_tokens=0,
             error_code="RATE_LIMIT_429",
-            fallback_reason="HTTP 429 received from OpenAI; falling back to Claude",
+            fallback_reason="RATE_LIMIT_FALLBACK",
         )
 
         self.assertEqual(att1["status"], "RATE_LIMITED")
         self.assertEqual(att1["error_code"], "RATE_LIMIT_429")
-        self.assertIn("falling back to Claude", att1["fallback_reason"])
+        self.assertEqual(att1["fallback_reason"], "RATE_LIMIT_FALLBACK")
 
         # Attempt 2: fallback provider succeeded
         att2 = engine.record_attempt(
@@ -155,6 +155,20 @@ class LLMTelemetryUnitTests(unittest.TestCase):
         self.assertEqual(summary["total_tokens"], 25)  # Known lower bound includes partial prompt usage.
         self.assertEqual(summary["by_provider"]["openai"]["total_tokens"], 25)
         self.assertEqual(summary["by_task"]["scoring"]["total_tokens"], 25)
+
+    def test_attempt_telemetry_discards_free_form_prompt_text(self):
+        engine = LLMTelemetryEngine(budget_ceiling_usd=None)
+        canary = "PRIVATE CANDIDATE PROMPT dylan@example.invalid"
+        attempt = engine.record_attempt(
+            task="scoring", provider="openai", model=canary,
+            latency_ms=2, status="FAILED", error_code=canary,
+            fallback_reason=canary,
+        )
+
+        self.assertEqual(attempt["model"], "unknown")
+        self.assertIsNone(attempt["error_code"])
+        self.assertIsNone(attempt["fallback_reason"])
+        self.assertNotIn(canary, repr(engine.get_summary()))
 
     def test_default_engine_has_no_implicit_budget_stop(self):
         self.assertIsNone(get_default_telemetry_engine().get_summary()["budget_ceiling_usd"])
