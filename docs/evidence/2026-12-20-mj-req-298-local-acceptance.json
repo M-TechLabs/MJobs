@@ -1,0 +1,66 @@
+{
+  "requirement_id": "MJ-REQ-298",
+  "issue": 299,
+  "result": "LOCAL_ACCEPTANCE_VERIFIED",
+  "observed_at_utc": "2026-12-20T07:51:36Z",
+  "scope": "Focused local evidence for the connected core design flow, application persistence and recovery, scheduler/worker lifecycle, and supported application adapter contracts. This records local test evidence only.",
+  "source": {
+    "base_commit": "2d933329d70057c9fcc43e17e81668d6d2da4170",
+    "test_file": "tests/integration/test_core_design_principle_flow.py",
+    "test_file_sha256": "fc589a196302c1ea4ab2b1df555dd85d2b03e2f820e1507c5dcac121823a2c08"
+  },
+  "environment": {
+    "python": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe",
+    "host": "Windows",
+    "inherited_mjobs_test_postgres_url": "unset",
+    "postgres": "Guarded disposable PostgreSQL profile; pinned postgres:17 image; fixture cleanup verified"
+  },
+  "checks": [
+    {
+      "scope": "Architecture flow, mock submission receipt durability, scheduler/worker lifecycle, and restart/recovery tests",
+      "result": "PASS",
+      "command": "python -m pytest -q tests/unit/test_work_history_sources.py tests/unit/test_saved_search_scheduler.py tests/unit/test_source_adapter_contract_223.py tests/unit/test_company_discovery_worker.py tests/unit/test_dedupe_sustain_216.py tests/unit/test_application_state_machine_137.py tests/unit/test_matching_explainable_breakdown.py tests/unit/test_answer_reuse_sensitive_boundary.py tests/integration/test_core_design_principle_flow.py tests/integration/test_continuous_pipeline_scheduler_155.py tests/integration/test_process_restart_recovery_sustain_275.py tests/integration/test_worker_lifecycle.py tests/integration/test_mock_worker_process_reuse.py tests/integration/test_native_mock_ats_fixture.py tests/integration/test_application_confirmation_recovery.py tests/integration/test_application_confirmation_recovered_attempt.py tests/integration/test_application_state_machine_postgres.py tests/integration/test_application_worker_crash_postgres.py",
+      "passed": 175,
+      "skipped": 10,
+      "subtests_passed": 747
+    },
+    {
+      "scope": "Application adapter contracts and provider controlled-flow tests",
+      "result": "PASS",
+      "command": "python -m pytest -q tests/unit/test_application_adapter_contract.py tests/unit/test_application_adapter_safety_225.py tests/unit/test_application_adapter_registry_parity_225.py tests/unit/test_application_adapter_inspection_failure_225.py tests/unit/test_application_adapter_contract_sustain_225.py tests/unit/test_application_adapter_contract_matrix_225.py tests/unit/test_ashby_application_adapter.py tests/unit/test_breezy_application_adapter.py tests/unit/test_bamboohr_application_adapter.py tests/unit/test_greenhouse_application_adapter.py tests/unit/test_generic_html_application_adapter.py tests/unit/test_icims_application_adapter.py tests/unit/test_lever_application_adapter.py tests/unit/test_recruitee_application_adapter.py tests/unit/test_smartrecruiters_application_adapter.py tests/unit/test_teamtailor_application_adapter.py tests/unit/test_workday_application_adapter.py tests/unit/test_workable_application_adapter.py tests/integration/test_ashby_owned_dry_run_225.py tests/integration/test_bamboohr_adapter_354.py tests/integration/test_greenhouse_controlled_flow_225.py tests/integration/test_cross_provider_lifecycle.py tests/integration/test_lever_form_review_flow.py tests/integration/test_lever_form_review_security.py tests/integration/test_workable_adapter_350.py tests/integration/test_supported_provider_collection.py",
+      "passed": 283,
+      "skipped": 9,
+      "subtests_passed": 371
+    },
+    {
+      "scope": "SQLite and guarded PostgreSQL connected-flow/application recovery tests",
+      "result": "PASS",
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 30 -- python -m pytest -q tests/integration/test_core_design_principle_flow.py tests/integration/test_application_state_machine_postgres.py tests/integration/test_application_worker_crash_postgres.py",
+      "passed": 13,
+      "skipped": 3,
+      "subtests_passed": 18,
+      "fixture_cleanup": "verified"
+    },
+    {
+      "scope": "Repository catalogue",
+      "result": "PASS",
+      "command": "python -m tools.verification.catalogue"
+    },
+    {
+      "scope": "Diff whitespace",
+      "result": "PASS",
+      "command": "git diff --check"
+    }
+  ],
+  "not_run_or_not_proven": [
+    "Uninterrupted production runtime and installed deployment observations",
+    "Authenticated Cloudflare Access checks and HAR captures",
+    "Real-provider credentials and employer-side submission acceptance",
+    "Whole-product release acceptance and hosted CI"
+  ],
+  "limitations": [
+    "All submissions in these tests use owned synthetic fixtures; no real employer was contacted.",
+    "Local test evidence does not prove uninterrupted production uptime, universal ATS compatibility, or employer-side acceptance.",
+    "Live-only items above are coordinator-tracked and are not 1.0 blockers under the 2026-12-20 Definition of Done."
+  ]
+}
