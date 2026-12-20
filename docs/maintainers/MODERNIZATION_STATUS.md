@@ -20,6 +20,7 @@ The six-stage implementation is tracked in [PR #528](https://github.com/MulattoT
 
 ## Public entry points
 
+- [Current MJobs repository](https://github.com/M-TechLabs/MJobs)
 - [Reviewable modernization PR](https://github.com/MulattoTech/MJobs/pull/528)
 - [Delivery Project](https://github.com/users/MulattoTech/projects/1)
 - [GitHub Actions](https://github.com/MulattoTech/MJobs/actions)
