@@ -2,7 +2,7 @@ name: CI - fast
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
   push:
     branches: [main]
@@ -10,11 +10,26 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: fast-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('fast-pr-{0}', github.event.pull_request.number) || format('fast-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
 jobs:
+  changes:
+    name: Scope / heavy jobs needed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      heavy: ${{ steps.scope.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: scope
+        run: python -m tools.ci.changed_scope
   python:
     name: Python / unit and integrity
+    needs: changes
+    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -82,6 +97,8 @@ jobs:
           if-no-files-found: error
   web:
     name: Web / Vitest and production build
+    needs: changes
+    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -149,7 +166,7 @@ jobs:
     # gates succeeded and every sibling hosted gate for the exact head succeeded
     # or was legitimately skipped (documentation-only change).
     name: CI / required
-    needs: [python, web, repository]
+    needs: [changes, python, web, repository]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -160,28 +177,34 @@ jobs:
       RESULTS: ${{ toJSON(needs) }}
       GH_TOKEN: ${{ github.token }}
       GATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      IS_DRAFT: ${{ github.event.pull_request.draft }}
+      HEAVY: ${{ needs.changes.outputs.heavy }}
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 2
       - name: Require every local gate to have actually succeeded
         run: |
           python - <<'PY'
           import json,os
+          from tools.ci.changed_scope import fast_gate_skip_allowed
           results=json.loads(os.environ['RESULTS'])
-          if set(results) != {'python','web','repository'}:
+          if set(results) != {'changes','python','web','repository'}:
               raise SystemExit('Required fast gate inventory mismatch')
-          failures={name:job['result'] for name,job in results.items() if job['result']!='success'}
+          draft=os.environ['IS_DRAFT']=='true'
+          heavy=os.environ['HEAVY']=='true'
+          failures={name:job['result'] for name,job in results.items()
+                    if job['result']!='success' and not (job['result']=='skipped' and
+                    fast_gate_skip_allowed(name,draft=draft,heavy=heavy))}
           if failures:raise SystemExit('Required gates failed, skipped or cancelled: '+str(failures))
           print('All required fast gates passed.')
           PY
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        with:
-          persist-credentials: false
-          fetch-depth: 2
       - name: Compute changed scope for this exact head
         id: scope
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: python -m tools.ci.changed_scope
       - name: Require sibling hosted gates (integration, Compose, dependencies, secret scan)
         # Pull-request and merge-queue runs only; post-merge main CI and security checks are verified by the deployment gate.
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group'
         run: python -m tools.ci.sibling_gates --sha "$GATE_SHA" --heavy "${{ steps.scope.outputs.heavy }}" --timeout-seconds 4200
