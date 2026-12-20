@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "recorded_at_utc": "2026-12-20T16:38:45Z",
+  "recorded_at_utc": "2026-12-20T16:49:27Z",
   "requirement_id": "MJ-REQ-299",
   "issue": 300,
   "result": "PASS",
   "source_pr": 1859,
   "tested": {
-    "revision": "50ac7715f2fa89e14d0c3f5b1c15dfe4f37e8eff",
-    "tree": "c44d7a9c89d490f369ffed66eae9dec4d5271dab",
-    "merged_main": "f549d11ead44d776f398216338aafb71fb03d3b7",
+    "revision": "97ef4773968389208bcc480fd485a04a343c515e",
+    "tree": "8c806688737ce70e898107be5e3377e50b5f70c0",
+    "merged_main": "074e923bc0614d5209026dfb816bc8b8e54b15e5",
     "runs": [
       {
         "kind": "local synthetic product and employer-continuity integration",
@@ -39,13 +39,19 @@
       {
         "kind": "guarded disposable Docker Compose mock E2E",
         "result": "PASS",
-        "timestamp_utc": "2026-12-20T16:38:19Z",
+        "timestamp_utc": "2026-12-20T16:47:15Z",
         "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.dev_fixture_guard run --build --ttl-minutes 60 --port 18741 -- H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m cli.mock_e2e --api http://127.0.0.1:18741 --evidence outputs/mock-ephemeral-mjreq299.json",
         "observations": [
           "Disposable PostgreSQL, Redis, RQ worker, API and mock ATS reached synthetic confirmation.",
           "External submission flag was false; the single confirmation was against the local mock ATS.",
           "The fixture guard verified project-scoped cleanup."
         ]
+      },
+      {
+        "kind": "merged-main owned-adapter regression unit tests",
+        "result": "PASS",
+        "tests": 46,
+        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest tests/unit/test_application_adapter_contract_matrix_225.py -q"
       }
     ],
     "source_sha256": {
