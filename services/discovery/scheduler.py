@@ -483,7 +483,15 @@ def schedule_due_search_profiles(store, at=None, global_limits=None):
                                     "search_profile_id": search_profile["id"],
                                     "reason": "PROFILE_NOT_DUE", "due_at": due_at.isoformat()})
                     continue
-                source_minimum = source_due_at(source)
+                try:
+                    source_minimum = source_due_at(source)
+                except (OverflowError, TypeError, ValueError):
+                    # Preserve invalid persisted evidence and isolate this source;
+                    # never reset its cadence to manufacture a due admission.
+                    skipped.append({"source_id": source_id,
+                                    "search_profile_id": search_profile["id"],
+                                    "reason": "SOURCE_SCHEDULE_INVALID"})
+                    continue
                 if source_minimum > at:
                     skipped.append({"source_id": source_id,
                                     "search_profile_id": search_profile["id"],
@@ -628,7 +636,11 @@ def schedule_due_sources(store, at=None, global_limits=None):
             skipped.append({"source_id": source["id"], "reason": "AMBIGUOUS_PRIMARY_PROFILE"})
             continue
         primary_profile_id = profile_ids[0]
-        due_at = source_due_at(source)
+        try:
+            due_at = source_due_at(source)
+        except (OverflowError, TypeError, ValueError):
+            skipped.append({"source_id": source["id"], "reason": "SOURCE_SCHEDULE_INVALID"})
+            continue
         if source["id"] in active_sources:
             skipped.append({"source_id": source["id"], "reason": "ACTIVE_OPERATION"})
             continue
