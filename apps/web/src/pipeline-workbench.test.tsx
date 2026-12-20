@@ -12,6 +12,7 @@ import {
   type PipelineWorkbenchResponse,
   type PipelineWorkbenchItem,
 } from './pipeline-workbench';
+import { Button } from './ui/components';
 
 const item = (overrides:Partial<PipelineWorkbenchItem> = {}):PipelineWorkbenchItem => ({
   job_id:'private-job-a',title:'Systems Administrator',company:'Northwind Systems',score:91,
@@ -40,7 +41,11 @@ function findElement(node:React.ReactNode,predicate:(element:TestElement)=>boole
   if(!React.isValidElement(node))return null;
   const element=node as TestElement;
   if(predicate(element))return element;
-  return findElement(element.props.children,predicate);
+  return findElement(element.props.action,predicate)||findElement(element.props.children,predicate);
+}
+
+function isButton(element:TestElement,label:string):boolean {
+  return (element.type==='button'||element.type===Button)&&String(element.props.children||'').trim()===label;
 }
 
 describe('PipelineWorkbenchView',()=>{
@@ -48,8 +53,8 @@ describe('PipelineWorkbenchView',()=>{
     const response={...workbench,scoring_operation:{operation_id:'private-score-op',state:'RUNNING' as const}};
     const tree=PipelineWorkbenchView({profileId:'profile-a',workbench:response,loading:false,error:false,
       onRetry:vi.fn(),onPrepare:vi.fn(),onRefreshScores:vi.fn()});
-    const refresh=findElement(tree,element=>element.type==='button'&&element.props.children==='Refresh all scores for this profile');
-    const prepare=findElement(tree,element=>element.type==='button'&&element.props.children==='Prepare application documents');
+    const refresh=findElement(tree,element=>isButton(element,'Refresh all scores for this profile'));
+    const prepare=findElement(tree,element=>isButton(element,'Prepare application documents'));
     expect(refresh?.props.disabled).toBe(true);
     expect(prepare?.props.disabled).toBe(true);
     const html=renderToStaticMarkup(tree);
@@ -118,10 +123,8 @@ describe('PipelineWorkbenchView',()=>{
         onRetry:vi.fn(),onPrepare:vi.fn(),onOpenApplication});
       const html=renderToStaticMarkup(tree);
       expect(html).toContain(message);
-      expect(findElement(tree,element=>element.type==='button'&&
-        element.props.children==='Prepare application documents')).toBeNull();
-      const open=findElement(tree,element=>element.type==='button'&&
-        element.props.children==='Open existing application');
+      expect(findElement(tree,element=>isButton(element,'Prepare application documents'))).toBeNull();
+      const open=findElement(tree,element=>isButton(element,'Open existing application'));
       if(applicationId) {
         expect(open).not.toBeNull();
         open?.props.onClick();
@@ -140,7 +143,7 @@ describe('PipelineWorkbenchView',()=>{
     const response={...workbench,items:[{...ready,application_id:'private-app-1'}]};
     const tree=PipelineWorkbenchView({profileId:'profile-a',workbench:response,loading:false,error:false,
       onRetry:vi.fn(),onPrepare:vi.fn(),onOpenApplication});
-    const openButton=findElement(tree,element=>element.type==='button'&&element.props.children==='Open existing application');
+    const openButton=findElement(tree,element=>isButton(element,'Open existing application'));
     expect(openButton).not.toBeNull();
     openButton?.props.onClick();
     expect(onOpenApplication).toHaveBeenCalledExactlyOnceWith('private-app-1');
@@ -151,12 +154,28 @@ describe('PipelineWorkbenchView',()=>{
       <PipelineWorkbenchView profileId="profile-a" workbench={null} loading={false} error={false}
         onRetry={vi.fn()} onPrepare={vi.fn()} onOpenApplication={vi.fn()} {...props}/>);
     expect(render({loading:true})).toContain('Loading pipeline readiness');
+    expect(render({loading:true})).toContain('skeleton-rows');
     expect(render({error:true})).toContain('role="alert"');
+    expect(render({error:true})).toContain('error-state');
     expect(render({error:true})).not.toContain('secret backend error');
     expect(render({profileId:null})).toContain('Select a profile to view its pipeline');
     expect(render({workbench:{...workbench,profile_id:'profile-b'}})).toContain('does not match the selected profile');
     expect(render({workbench:{...workbench,items:[],counts:{total:0,by_stage:{}}}})).toContain('No jobs are available in this profile’s pipeline yet');
+    expect(render({workbench:{...workbench,items:[],counts:{total:0,by_stage:{}}}})).toContain('empty-state');
+    expect(render({workbench,stageFilter:'PREPARED'})).toContain('No jobs match this readiness group');
     expect(render({workbench,notice:'Preparation queued. It has not been submitted.'})).toContain('Preparation queued. It has not been submitted.');
+  });
+
+  it('renders Career Ledger 3-step grade chip without percentages and preserves li.fact rows',()=>{
+    const html=renderToStaticMarkup(<PipelineWorkbenchView profileId="profile-a" workbench={workbench}
+      loading={false} error={false} onRetry={vi.fn()} onPrepare={vi.fn()} onOpenApplication={vi.fn()}/>);
+    expect(html).toContain('class="grade-meter"');
+    expect(html).toContain('aria-label="Grade level 3 of 3"');
+    expect(html).toContain('Strong match');
+    expect(html).toContain('Score 91');
+    expect(html).not.toContain('91%');
+    expect(html).toContain('class="fact pipeline-record-row"');
+    expect(html).not.toContain('<h1');
   });
 
   it('requires profile version, readiness fingerprint, and an explicit prepare-ready item',async()=>{

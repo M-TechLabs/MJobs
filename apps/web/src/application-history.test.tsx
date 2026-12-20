@@ -5,6 +5,7 @@ import { fireEvent, getByRole, queryByRole } from '@testing-library/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApplicationHistory,
+  ApplicationHistoryView,
   loadApplicationHistorySummary,
   parseApplicationHistoryPage,
   type ApplicationHistoryClient,
@@ -92,5 +93,26 @@ describe('bounded application history',()=>{
     }))};
     await expect(loadApplicationHistorySummary(foreignClient,'profile-a','foreign'))
       .rejects.toThrow('APPLICATION_HISTORY_SCOPE_MISMATCH');
+  });
+
+  it('renders Career Ledger loading, error, empty, and record-table states',async()=>{
+    await act(async()=>root.render(<ApplicationHistoryView profileId="profile-a" page={null} pageNumber={1}
+      loading={true} error={null} onRefresh={vi.fn()} onNext={vi.fn()} onPrevious={vi.fn()} onOpenApplication={vi.fn()}/>));
+    expect(container.querySelector('.skeleton-rows')).not.toBeNull();
+    expect(container.querySelector('h1')).toBeNull();
+
+    await act(async()=>root.render(<ApplicationHistoryView profileId="profile-a" page={null} pageNumber={1}
+      loading={false} error="Temporary read failure" onRefresh={vi.fn()} onNext={vi.fn()} onPrevious={vi.fn()} onRetry={vi.fn()} onOpenApplication={vi.fn()}/>));
+    expect(getByRole(container,'alert').textContent).toContain('Temporary read failure');
+    expect(getByRole(container,'button',{name:'Retry history'})).not.toBeNull();
+
+    await act(async()=>root.render(<ApplicationHistoryView profileId="profile-a" page={page('profile-a',[])} pageNumber={1}
+      loading={false} error={null} onRefresh={vi.fn()} onNext={vi.fn()} onPrevious={vi.fn()} onOpenApplication={vi.fn()}/>));
+    expect(container.querySelector('.empty-state')).not.toBeNull();
+
+    await act(async()=>root.render(<ApplicationHistoryView profileId="profile-a" page={page('profile-a',[row('app-1','profile-a','INTERVIEW')])} pageNumber={1}
+      loading={false} error={null} onRefresh={vi.fn()} onNext={vi.fn()} onPrevious={vi.fn()} onOpenApplication={vi.fn()}/>));
+    expect(container.querySelector('.record-table')).not.toBeNull();
+    expect(container.querySelector('.status-chip-current')).not.toBeNull();
   });
 });
