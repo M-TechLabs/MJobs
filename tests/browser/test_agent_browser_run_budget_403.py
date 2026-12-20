@@ -418,7 +418,18 @@ class _FixturePlaywright:
 
 @contextmanager
 def _fixture_playwright(context):
-    yield _FixturePlaywright(context)
+    # This semantic port has no Playwright coroutine bridge. Lifecycle bounds
+    # are exercised separately with native-shaped async ports and real Chromium.
+    def synthetic_call(budget, target, method, *args, cleanup=False, **kwargs):
+        if not cleanup:
+            budget.checkpoint()
+        result = getattr(target, method)(*args, **kwargs)
+        if not cleanup:
+            budget.checkpoint()
+        return result
+
+    with patch("services.discovery.sources.browser_bounds.BrowserBudget.call", synthetic_call):
+        yield _FixturePlaywright(context)
 
 
 class BrowserBudgetQueuedOperationTests(unittest.TestCase):
@@ -864,19 +875,19 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         response.is_redirect = True
         response.status_code = 302
         response.headers = httpx.Headers({"location": "https://outside.invalid/"})
-        response.iter_raw = Mock(side_effect=AssertionError("redirect body must not be read"))
+        response.iter_bytes = Mock(side_effect=AssertionError("redirect body must not be read"))
         client = Mock()
         client.__enter__ = Mock(return_value=client)
         client.__exit__ = Mock(return_value=False)
         client.stream.return_value = response
 
-        with patch("services.discovery.sources.browser.httpx.Client", return_value=client):
+        with patch("services.discovery.sources.http_client.httpx.Client", return_value=client):
             source = BrowserCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
             with self.assertRaises(SourceError) as failure:
                 source._fetch_document(ORIGIN + "/")
 
         self.assertEqual(failure.exception.code, "SOURCE_REDIRECT_BLOCKED")
-        response.iter_raw.assert_not_called()
+        response.iter_bytes.assert_not_called()
         response.__exit__.assert_called_once()
         client.__exit__.assert_called_once()
 
@@ -897,19 +908,19 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
             "content-type": "text/html",
             "content-length": str(MAX_DOCUMENT_BYTES + 1),
         })
-        response.iter_raw = Mock(side_effect=AssertionError("body must not be read"))
+        response.iter_bytes = Mock(side_effect=AssertionError("body must not be read"))
         client = Mock()
         client.__enter__ = Mock(return_value=client)
         client.__exit__ = Mock(return_value=False)
         client.stream.return_value = response
 
-        with patch("services.discovery.sources.browser.httpx.Client", return_value=client):
+        with patch("services.discovery.sources.http_client.httpx.Client", return_value=client):
             source = BrowserCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
             with self.assertRaises(SourceError) as failure:
                 source._fetch_document(ORIGIN + "/")
 
         self.assertEqual(failure.exception.code, "SOURCE_PAYLOAD_LIMIT")
-        response.iter_raw.assert_not_called()
+        response.iter_bytes.assert_not_called()
         response.__exit__.assert_called_once()
         client.__exit__.assert_called_once()
 
@@ -927,13 +938,13 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         response.is_redirect = False
         response.status_code = 200
         response.headers = httpx.Headers({"content-type": "text/html"})
-        response.iter_raw.return_value = iter((b"a" * MAX_DOCUMENT_BYTES, b"b"))
+        response.iter_bytes.return_value = iter((b"a" * MAX_DOCUMENT_BYTES, b"b"))
         client = Mock()
         client.__enter__ = Mock(return_value=client)
         client.__exit__ = Mock(return_value=False)
         client.stream.return_value = response
 
-        with patch("services.discovery.sources.browser.httpx.Client", return_value=client):
+        with patch("services.discovery.sources.http_client.httpx.Client", return_value=client):
             source = BrowserCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
             with self.assertRaises(SourceError) as failure:
                 source._fetch_document(ORIGIN + "/")

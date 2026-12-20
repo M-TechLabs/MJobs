@@ -156,7 +156,18 @@ class _Playwright:
 
 @contextmanager
 def _playwright_fixture(playwright):
-    yield playwright
+    # This semantic port has no Playwright coroutine bridge. Lifecycle bounds
+    # are exercised separately with native-shaped async ports and real Chromium.
+    def synthetic_call(budget, target, method, *args, cleanup=False, **kwargs):
+        if not cleanup:
+            budget.checkpoint()
+        result = getattr(target, method)(*args, **kwargs)
+        if not cleanup:
+            budget.checkpoint()
+        return result
+
+    with patch("services.discovery.sources.browser_bounds.BrowserBudget.call", synthetic_call):
+        yield playwright
 
 
 class BrowserSemanticFallbackTests(unittest.TestCase):
