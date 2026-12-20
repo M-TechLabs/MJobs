@@ -11,8 +11,8 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261220-mj-req-300-main-1834-revalidation",
-  "current_objective": "Keep PR #1857 synchronized with main and preserve canonical MJ-REQ-300 evidence and classifications.",
+  "current_milestone": "20261220-mj-req-300-main-1863-1865-revalidation",
+  "current_objective": "Publish PR #1857 after synchronizing current main and revalidating #301 against exact tested bytes.",
   "status": "PARTIAL",
   "current_task": {
     "status": "PROTECTED_INTEGRATION_PENDING",
@@ -4231,11 +4231,53 @@
         "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
       },
       "timestamp": "2026-12-20T17:06:24Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-main-1863-1865-revalidation",
+      "current_phase": "MJ-REQ-300 revalidated after main/#1863/#1865 synchronization",
+      "completed_steps": [
+        "Merged origin/main 3a1e6b7d55892d0df77da159fe2c3dd216a40a87, which contains #1863/#1865.",
+        "Regenerated the requirement index and dashboard from canonical matrices; row and summary counts agree at 316 PASS / 65 PARTIAL / 44 NOT_RUN.",
+        "Preserved MJ-REQ-001 PASS, MJ-REQ-294 PARTIAL, MJ-REQ-300 PASS and the MJ-REF-025/033/042 area overrides.",
+        "Focused start-execution suite passed 16 tests and 8 subtests with no skips; reconciler unit suite passed 8 tests.",
+        "Catalogue, progress, dashboard freshness, generator equality, provenance, and diff checks passed."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/REQUIREMENT_INDEX.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json"
+      ],
+      "tests_completed": [
+        "Focused MJ-REQ-300 journey: 16 passed, 8 subtests passed, 0 failures, 0 skips.",
+        "tests/unit/test_reconcile_planning.py: 8 passed.",
+        "Requirement index generator equality and classification/status/count checks: PASS.",
+        "Catalogue, progress validation, dashboard check, diff check: PASS."
+      ],
+      "tests_remaining": [
+        "Fresh exact-head independent audit and hosted checks pending."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "No whole-product release-readiness claim is made.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "f376654413e5f58ee2d9853a5e7bfb883f45cf35",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T19:57:46Z"
     }
   ],
-  "current_phase": "MJ-REQ-300 revalidated after main/#1834 synchronization",
+  "current_phase": "MJ-REQ-300 revalidated after main/#1863/#1865 synchronization",
   "last_safe_checkpoint": {
-    "git_commit": "274b12d274e5fa5c9c63f23ba1ebfad1b29a6244",
+    "git_commit": "f376654413e5f58ee2d9853a5e7bfb883f45cf35",
     "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
   },
   "live_integrations_tested": [
@@ -6405,7 +6447,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-20T17:06:24Z",
+  "updated_at": "2026-12-20T19:57:46Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [
