@@ -393,3 +393,75 @@ main:focus{outline:none}
   .setup-strip.is-expanded li>div+div{justify-content:flex-start;max-width:none}
   .setup-strip.is-expanded li>div+div button{min-height:var(--height-control-touch)}
 }
+
+/* Career Ledger Diagnostics screen (#1849): quiet summary strip, ruled workflow ledger, progressive failure detail. */
+.diagnostics-view .page-header{margin-top:var(--space-2);margin-bottom:var(--space-5)}
+.diagnostics-view .page-header h2{margin:0;font-size:var(--type-detail-heading);line-height:var(--line-heading);letter-spacing:-.015em}
+.diagnostics-view .page-header-action{flex:0 0 auto}
+.diagnostics-header-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.diagnostics-scope-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-4);margin:0 0 var(--space-3);padding:var(--space-3) 0;border-top:1px solid var(--color-border);border-bottom:1px solid var(--color-border)}
+.diagnostics-scope-strip>div{display:grid;gap:2px;min-width:0}
+.diagnostics-scope-strip dt{font-size:var(--type-xs);font-weight:var(--weight-label);color:var(--color-muted)}
+.diagnostics-scope-strip dd{margin:0;font-size:var(--type-sm);font-weight:var(--weight-label);color:var(--color-text);overflow-wrap:anywhere}
+.diagnostics-scope-strip dd.is-degraded{color:var(--color-danger)}
+.diagnostics-retention-note{margin:0 0 var(--space-6);font-size:var(--type-xs);max-width:78ch}
+.diagnostics-callout{margin:0 0 var(--space-6)}
+.diagnostics-loading{display:grid;gap:var(--space-2);margin:0 0 var(--space-6)}
+.diagnostics-loading p{margin:0;font-size:var(--type-sm)}
+.diagnostics-status-note{margin:0 0 var(--space-4);font-size:var(--type-xs)}
+.diagnostics-note{margin:var(--space-3) 0 0;font-size:var(--type-sm)}
+.diagnostics-categories{display:grid;gap:var(--space-6)}
+.diagnostics-category{min-width:0;padding-top:var(--space-4);border-top:1px solid var(--color-border)}
+.diagnostics-category:first-child{padding-top:0;border-top:0}
+.diagnostics-category-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-4);margin:0 0 var(--space-3)}
+.diagnostics-category-head h3{margin:0;font-size:var(--type-detail);font-weight:var(--weight-title);color:var(--color-text)}
+.diagnostics-category-head p{margin:2px 0 0;font-size:var(--type-xs);max-width:70ch}
+.diagnostics-view .record-table .record-row{padding-left:var(--space-3);padding-right:var(--space-3);align-items:center}
+.diagnostics-view .record-table .record-row:not(.record-header){padding-block:var(--space-3)}
+.diagnostics-view .record-table .diagnostics-failure-row{align-items:flex-start}
+/* Lock header and body column tracks together so labels stay aligned above values. */
+.diagnostics-summary-table .record-row>.record-cell:nth-child(1){flex:2 1 0}
+.diagnostics-summary-table .record-row>.record-cell:nth-child(2){flex:0 0 72px;justify-content:flex-end}
+.diagnostics-summary-table .record-row>.record-cell:nth-child(3){flex:0 0 156px}
+.diagnostics-summary-table .record-row>.record-cell:nth-child(4){flex:1.6 1 0}
+.diagnostics-operations-table .record-row>.record-cell:nth-child(1){flex:1.3 1 0}
+.diagnostics-operations-table .record-row>.record-cell:nth-child(2){flex:1.3 1 0}
+.diagnostics-operations-table .record-row>.record-cell:nth-child(3){flex:1.1 1 0}
+.diagnostics-operations-table .record-row>.record-cell:nth-child(4){flex:1.3 1 0;justify-content:flex-end}
+.diagnostics-sources-table .record-row>.record-cell:nth-child(1){flex:1.3 1 0}
+.diagnostics-sources-table .record-row>.record-cell:nth-child(2){flex:0 0 128px}
+.diagnostics-sources-table .record-row>.record-cell:nth-child(3){flex:1.3 1 0}
+.diagnostics-sources-table .record-row>.record-cell:nth-child(4){flex:1.1 1 0}
+.diagnostics-ats-table .record-row>.record-cell:nth-child(1){flex:1.2 1 0}
+.diagnostics-ats-table .record-row>.record-cell:nth-child(2){flex:2 1 0}
+.diagnostics-view .diagnostics-summary-row .diagnostics-cell-notes,.diagnostics-view .diagnostics-failure-row .diagnostics-cell-code{font-size:var(--type-sm);overflow-wrap:anywhere}
+.diagnostics-row-copy,.diagnostics-source-title,.diagnostics-code-meta{display:grid;gap:2px;min-width:0}
+.diagnostics-row-copy strong,.diagnostics-source-title strong{font-size:var(--type-sm);font-weight:var(--weight-label);color:var(--color-text)}
+.diagnostics-row-copy span,.diagnostics-source-title span,.diagnostics-code-meta span{font-size:var(--type-xs)}
+.diagnostics-row-title{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0}
+.diagnostics-row-title strong{font-size:var(--type-sm);font-weight:var(--weight-label);color:var(--color-text);overflow-wrap:anywhere}
+.diagnostics-code{font-size:var(--type-xs);color:var(--color-text);overflow-wrap:anywhere}
+.diagnostics-details{min-width:0;width:100%}
+.diagnostics-details summary{cursor:pointer;font-size:var(--type-sm);font-weight:var(--weight-control);color:var(--color-link)}
+.diagnostics-details dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--space-1) var(--space-3);margin:var(--space-2) 0 0;font-size:var(--type-xs)}
+.diagnostics-details dt{color:var(--color-muted);font-weight:var(--weight-label)}
+.diagnostics-details dd{margin:0;color:var(--color-text);overflow-wrap:anywhere}
+.diagnostics-row-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--space-2)}
+.diagnostics-muted-meta{font-size:var(--type-xs)}
+.diagnostics-embedded-requests{margin-top:var(--space-4)}
+@media(max-width:780px){
+  .diagnostics-view .page-header{flex-direction:column;gap:var(--space-3)}
+  .diagnostics-view .page-header-action,.diagnostics-header-actions{width:100%}
+  .diagnostics-header-actions .ui-button{flex:1 1 auto;min-height:var(--height-control-touch)}
+  .diagnostics-scope-strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3)}
+  .diagnostics-category-head{flex-direction:column;gap:var(--space-2)}
+  .diagnostics-view .record-table .record-row{align-items:flex-start;gap:var(--space-2) var(--space-3)}
+  .diagnostics-summary-table .record-row>.record-cell:nth-child(n),
+  .diagnostics-operations-table .record-row>.record-cell:nth-child(n),
+  .diagnostics-sources-table .record-row>.record-cell:nth-child(n),
+  .diagnostics-ats-table .record-row>.record-cell:nth-child(n){flex:1 1 100%;justify-content:flex-start}
+  .diagnostics-summary-table .diagnostics-summary-row>.record-cell:nth-child(2){flex:0 0 auto}
+  .diagnostics-summary-table .diagnostics-summary-row>.record-cell:nth-child(3){flex:1 1 auto}
+  .diagnostics-row-actions{justify-content:flex-start;width:100%}
+  .diagnostics-row-actions .ui-button{min-height:var(--height-control-touch)}
+}

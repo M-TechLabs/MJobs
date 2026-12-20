@@ -205,5 +205,64 @@ describe('ErrorManagementDiagnostics', () => {
     expect(noProfile).toContain('Select a profile to view saved operation failures.');
     const failedLoad = renderToStaticMarkup(<ErrorManagementDiagnostics {...baseProps()} loadError />);
     expect(failedLoad).toContain('Some diagnostic records could not be loaded.');
+    expect(failedLoad).toContain('role="alert"');
+  });
+
+  it('collapses healthy workflows into a single ruled status table without empty panel cards', () => {
+    const html = renderToStaticMarkup(<ErrorManagementDiagnostics {...baseProps()} />);
+    const rendered = new DOMParser().parseFromString(html, 'text/html');
+    const text = rendered.body.textContent || '';
+
+    expect(rendered.querySelectorAll('.panel').length).toBe(0);
+    expect(rendered.querySelectorAll('.diagnostic-grid').length).toBe(0);
+    expect(rendered.querySelectorAll('[role="table"]').length).toBe(1);
+    expect(rendered.querySelectorAll('.diagnostics-summary-row').length).toBe(7);
+    expect(text).toContain('Workflow health');
+    expect(text).toContain('6 of 6');
+    expect(text).toContain('Not retained');
+    expect(text).toContain('Clear');
+    expect(text).not.toContain('Needs attention');
+  });
+
+  it('separates failing workflows from clear workflows and renders safe Career Ledger states', async () => {
+    const props = baseProps();
+    props.operations = [{
+      id: 'ai-fail-one', entity_id: 'profile-one', kind: 'AI_EVALUATE', state: 'FAILED',
+      error: 'AI_PROVIDER_UNAVAILABLE', error_category: 'AI_PROVIDER_UNAVAILABLE', attempt_count: 2,
+      updated_at: '2026-12-02T00:00:00Z',
+    }];
+    const mixedHtml = renderToStaticMarkup(<ErrorManagementDiagnostics {...props} />);
+    const mixedDoc = new DOMParser().parseFromString(mixedHtml, 'text/html');
+    const mixedText = mixedDoc.body.textContent || '';
+    expect(mixedText).toContain('Needs attention');
+    expect(mixedText).toContain('Other workflows');
+    expect(mixedDoc.querySelectorAll('.diagnostics-category').length).toBe(1);
+    expect(mixedDoc.querySelectorAll('.diagnostics-summary-row').length).toBe(6);
+
+    const loadingHtml = renderToStaticMarkup(<ErrorManagementDiagnostics {...baseProps()} loading />);
+    expect(loadingHtml).toContain('Loading diagnostics…');
+    expect(loadingHtml).toContain('aria-label="Loading records"');
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      const errorProps = baseProps();
+      errorProps.loadError = true;
+      await act(async () => root.render(<ErrorManagementDiagnostics {...errorProps} />));
+      const refreshButtons = Array.from(container.querySelectorAll('button'))
+        .filter(button => button.textContent === 'Refresh diagnostics');
+      expect(refreshButtons.length).toBe(2);
+      await act(async () => refreshButtons[1].click());
+      const openSources = Array.from(container.querySelectorAll('button'))
+        .find(button => button.textContent === 'Open Sources')!;
+      await act(async () => openSources.click());
+      expect(errorProps.onRefresh).toHaveBeenCalledTimes(1);
+      expect(errorProps.onOpenSources).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toContain('Diagnostics never submits an application.');
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
   });
 });
