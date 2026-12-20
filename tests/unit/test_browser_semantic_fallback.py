@@ -303,6 +303,14 @@ class BrowserSemanticFallbackTests(unittest.TestCase):
         self.assertEqual(check.pages, 1)
         self.assertEqual((context.close_count, browser.close_count), (1, 1))
 
+    def test_uninterpretable_page_is_not_a_complete_empty_inventory(self):
+        failure, _, _, _, context, browser, _, _ = self._search(
+            '<main id="jobs"></main><script>renderJobs()</script>',
+        )
+        self.assertIsInstance(failure, SourceError)
+        self.assertEqual(failure.code, "SOURCE_PAYLOAD_INVALID")
+        self.assertEqual((context.close_count, browser.close_count), (1, 1))
+
 
 if __name__ == "__main__":
     unittest.main()

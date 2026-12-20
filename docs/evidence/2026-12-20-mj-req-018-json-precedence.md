@@ -29,3 +29,19 @@ Commands use H:\DEV\MJobs\.venv\Scripts\python.exe:
 - -m pytest -q tests/integration/test_browser_semantic_strategy_018.py --tb=short
 
 Remaining: general documented-feed provenance and an integrated necessary-only OCR stage. No Tesseract command is on PATH, and pytesseract, easyocr and rapidocr_onnxruntime are absent from the pinned venv. Existing browser collection deliberately disables JavaScript; arbitrary dynamic rendering is not demonstrated by these tests. No OCR runtime was installed, external OCR service called, or source safety setting relaxed. Full issue acceptance remains PARTIAL.
+
+## Provenance and unsupported rendering follow-up (2026-12-20 UTC)
+
+Feed enrollment now persists the declaring page, MIME type and selection basis in COMPANY_SOURCE_DISCOVERED audit history. An integration test reopens the database and reads back the explicit JSON Feed declaration. A title such as Documented Jobs cannot promote generic JSON or assert that endpoint documentation was independently verified. The legacy endpoint-list return shape is retained unless provenance is requested.
+
+An uninterpretable browser page now fails with SOURCE_PAYLOAD_INVALID instead of claiming a healthy complete empty inventory. Baseline regression observed SearchBatch(items=(), complete_inventory=True) for a script-only shell. Real Chromium now verifies refusal while preserving JavaScript-disabled, read-only routing. This intentionally also refuses plain empty pages without structured evidence; a future explicit empty-inventory contract is needed before such pages can retire known jobs. Existing lifecycle/pacing tests now use valid semantic job cards, retaining their original assertions.
+
+Final focused suite: 101 tests and 55 subtests PASS, zero skips. Includes 3 real Chromium cases, durable declaration readback, existing feed precedence/fallback, HTTP admission, crash recovery, and semantic negative cases. First expanded run had 2 failures in lifecycle fixtures using uninterpretable empty pages; fixture content was corrected without removing assertions, and the repeated suite passed.
+
+Command (pinned project interpreter): -m pytest -q tests/unit/test_browser_semantic_fallback.py tests/unit/test_browser_shared_http_234.py tests/unit/test_browser_discovery_page_crash_retry.py tests/integration/test_browser_discovery_crash_recovery_161.py tests/integration/test_browser_semantic_strategy_018.py tests/unit/test_company_job_endpoints.py tests/unit/test_company_source_choice_019.py tests/integration/test_mj_req_018_strategy_precedence.py tests/integration/test_public_company_discovery.py --tb=short
+
+Remaining acceptance boundaries:
+- OCR: BLOCKED_ENVIRONMENT. No installed Tesseract command/pytesseract/easyocr/rapidocr backend. Coordinator explicitly prohibits runtime/model/system-package installation and external OCR services for this campaign.
+- Dynamic JavaScript rendering: NOT_IMPLEMENTED under the current JavaScript-disabled, document-only browser contract. This change detects unsupported extraction safely; it does not relax that contract or claim dynamic rendering works.
+- Arbitrary documented feed preference: PARTIAL. MIME declaration provenance is durable; separate endpoint documentation verification/admission is not implemented and is explicitly false in the recorded declaration.
+- Live provider breadth, full CI locally, independent review, integration and deployment remain NOT_RUN by this worker. Draft PR #1831 remains Refs #19; the issue must remain open. No canonical acceptance matrices changed.

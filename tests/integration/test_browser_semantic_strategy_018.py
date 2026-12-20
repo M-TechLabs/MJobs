@@ -4,6 +4,7 @@ import json
 import pytest
 
 from services.discovery.sources.browser import BrowserCollection
+from services.discovery.sources.errors import SourceError
 from tests.unit.test_browser_semantic_fallback import ORIGIN, _card, _Check
 
 
@@ -39,3 +40,16 @@ def test_real_browser_keeps_structured_precedence_and_scoped_dom(monkeypatch, st
     expected = "json-2" if structured else "data-17"
     assert batch.items[0].raw["id"] == expected
     assert source.normalize(batch.items[0].raw)["application_url"] == ORIGIN + "/jobs/" + expected
+
+
+def test_real_browser_dynamic_shell_cannot_claim_complete_inventory(monkeypatch):
+    def document(self, url):
+        assert url == ORIGIN + "/"
+        return (b'<main id="jobs"></main><script>document.body.textContent="dynamic"</script>',
+                "text/html")
+
+    monkeypatch.setattr(BrowserCollection, "_fetch_document", document)
+    source = BrowserCollection("fixture", trusted_origin=ORIGIN, check=_Check())
+    with pytest.raises(SourceError, match="^SOURCE_PAYLOAD_INVALID$"):
+        source.search()
+    assert source.health() == "SOURCE_PAYLOAD_INVALID"

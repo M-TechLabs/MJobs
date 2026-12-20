@@ -458,6 +458,21 @@ def test_discovery_prefers_public_json_over_atom_and_falls_back_stably_without_b
         sources = list_company_job_sources(primary_store, primary["company"]["company_id"])
         primary_source = next(row for row in sources if row["endpoint"] == f"{origin}/jobs.json")
         assert primary_source["collection_strategy"] == "PUBLIC_JSON"
+        # The exact declaration behind preference survives database reopen;
+        # it does not fabricate independently verified endpoint documentation.
+        reopened = Store(str(primary_store.engine.url))
+        try:
+            with reopened.engine.connect() as connection:
+                audits = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+                )).scalars().all()
+            feed_audit = next(row for row in audits if row.get("endpoint") == f"{origin}/jobs.json")
+            assert feed_audit["feed_declaration"] == {
+                "page_url": f"{origin}/careers", "media_type": "application/feed+json",
+                "basis": "EXPLICIT_JSON_FEED", "endpoint_documentation_verified": False,
+            }
+        finally:
+            reopened.engine.dispose()
         assert primary_client.requests == [
             f"{origin}/",
             f"{origin}/careers",

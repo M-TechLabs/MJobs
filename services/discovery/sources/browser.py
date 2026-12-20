@@ -544,6 +544,12 @@ class BrowserCollection:
                                 page_postings = _semantic_job_postings(
                                     content, page_url, self.origin,
                                 )
+                            if not page_postings:
+                                # With scripts disabled, a dynamic shell (or an
+                                # unsupported document) is not evidence of an
+                                # empty inventory. Never retire known jobs on
+                                # the strength of an uninterpreted page.
+                                raise SourceError("SOURCE_PAYLOAD_INVALID")
                             if len(page_postings) > _MAX_ITEMS_PER_PAGE:
                                 raise SourceError("BROWSER_ITEM_LIMIT")
                             for posting in page_postings:

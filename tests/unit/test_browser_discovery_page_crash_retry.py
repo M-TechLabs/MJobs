@@ -24,6 +24,7 @@ from workers.operations import (
     MAX_ATTEMPTS, OperationCancelled, OperationTimedOut,
 )
 from workers.retries import discovery_retry_plan
+from tests.unit.test_browser_semantic_fallback import _card
 
 
 ORIGIN = "https://jobs.example.test"
@@ -235,8 +236,8 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
         raise AssertionError("synthetic browser search unexpectedly succeeded")
 
     def test_each_search_recycles_owned_browser_context_and_page(self):
-        first_page = _FreshFixturePage(authorized_routes=True)
-        second_page = _FreshFixturePage(authorized_routes=True)
+        first_page = _FreshFixturePage(authorized_routes=True, content=_card())
+        second_page = _FreshFixturePage(authorized_routes=True, content=_card())
         first_context = _Context(first_page)
         second_context = _Context(second_page)
         first_browser = _Browser(first_context)
@@ -309,7 +310,7 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
         check.remaining_seconds = lambda: max(0.0, 10.0 - clock["now"])
         source = BrowserCollection("fixture", check=check, trusted_origin=ORIGIN,
                                   rate_limit=60)
-        page = _Page(authorized_routes=True, paginate=True)
+        page = _Page(authorized_routes=True, paginate=True, content=_card())
         context = _Context(page)
         browser = _Browser(context)
         fetch_times = []

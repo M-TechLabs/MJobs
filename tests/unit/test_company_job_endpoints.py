@@ -8,6 +8,19 @@ from services.company_discovery.endpoints import (
 
 
 class CompanyJobEndpointTests(unittest.TestCase):
+    def test_provenance_distinguishes_format_declaration_from_endpoint_documentation(self):
+        for media_type, basis in (("application/json", "GENERIC_JSON"),
+                                  ("application/rss+xml", "RSS_ATOM"),
+                                  ("application/feed+json", "EXPLICIT_JSON_FEED")):
+            with self.subTest(media_type=media_type):
+                result = machine_readable_job_endpoints("https://employer.example/careers",
+                    f'<link rel="alternate" type="{media_type}" title="Documented Jobs" href="/jobs">',
+                    include_provenance=True)
+                self.assertEqual(result[0]["declaration"], {
+                    "page_url": "https://employer.example/careers", "media_type": media_type,
+                    "basis": basis, "endpoint_documentation_verified": False,
+                })
+
     def test_same_endpoint_uses_stronger_json_declaration_regardless_of_dom_order(self):
         declarations = (
             '<link rel="alternate" type="application/rss+xml" href="/careers/jobs">',
