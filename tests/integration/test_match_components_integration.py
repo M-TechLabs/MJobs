@@ -152,3 +152,42 @@ class MatchComponentsIntegrationTests(unittest.TestCase):
         self.assertIn("salary", result["unknown_dimensions"])
         salary_dim = next(d for d in result["dimensions"] if d["dimension"] == "salary")
         self.assertEqual(salary_dim["provenance"].get("reason"), "CURRENCY_MISMATCH")
+
+    def test_normalized_pipeline_attributes_drive_experience_and_negative_gates(self):
+        attrs = {
+            "required_skills": ["Python"],
+            "experience_requirements": {
+                "requirements": [{"minimum_years": 8.0, "requirement_strength": "REQUIRED"}],
+                "minimum_years": 8.0,
+                "maximum_years": None,
+                "preferred_years": None,
+                "equivalent_experience_accepted": False,
+            },
+            "clearance": {"level": "TS_SCI", "raw": "TS/SCI", "clause": "Must hold TS/SCI."},
+            "negative_conditions": {
+                "flags": ["CLEARANCE_REQUIRED"],
+                "travel_percent": None,
+                "evidence": [{"condition": "CLEARANCE_REQUIRED", "raw": "TS/SCI", "clause": "Must hold TS/SCI."}],
+            },
+            "polygraph_required": "true",
+        }
+        self._seed_job("job-norm-1", "Systems Platform Engineer", attrs)
+
+        with self.store.engine.connect() as connection:
+            job = dict(connection.execute(select(m.jobs).where(m.jobs.c.id == "job-norm-1")).mappings().one())
+
+        profile = deepcopy(PROFILE)
+        profile["id"] = "profile-norm-gate"
+        profile["preferences"]["avoid_terms"] = ["clearance", "polygraph"]
+        self.store.save_profile(profile)
+
+        saved_profile = self.store.profile("profile-norm-gate")
+        result = evaluate_match_components(job, saved_profile)
+
+        self.assertIn("clearance", result["negative_signals_triggered"])
+        self.assertIn("polygraph", result["negative_signals_triggered"])
+        self.assertEqual(result["score"], 0.0)
+        exp_dim = next(d for d in result["dimensions"] if d["dimension"] == "experience")
+        self.assertEqual(exp_dim["provenance"]["required_years"], 8.0)
+        self.assertIsNone(exp_dim["provenance"]["candidate_years"])
+        self.assertFalse(exp_dim["provenance"]["level_verified"])

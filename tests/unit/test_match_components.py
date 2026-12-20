@@ -371,3 +371,349 @@ def test_negative_requirements_title_skills_boundaries_and_false_flags():
     assert flagged_res["negative_signals_triggered"] == ["java", "cobol", "polygraph"]
     neg_dim = next(d for d in flagged_res["dimensions"] if d["dimension"] == "negative_requirements")
     assert neg_dim["provenance"]["gate_applied"] is True
+
+
+def test_negative_requirements_normalized_dicts_and_string_booleans():
+    profile = {
+        "preferences": {
+            "avoid_terms": ["polygraph", "clearance", "work authorization", "us citizenship", "on-call", "travel", "java,"],
+        }
+    }
+
+    # Unset / false-like normalized dicts and string flags must NOT false-trigger.
+    clean_job = {
+        "title": "Backend Engineer",
+        "description": "Build modern APIs.",
+        "attributes": {
+            "polygraph_required": "false",
+            "travel_required": "0",
+            "notes": "no",
+            "clearance": {"level": "NONE_STATED", "raw": None, "clause": None},
+            "work_authorization": {"flags": [], "statements": []},
+            "negative_conditions": {"flags": [], "travel_percent": None, "evidence": []},
+        },
+    }
+    assert evaluate_match_components(clean_job, profile)["negative_signals_triggered"] == []
+
+    # String-encoded true flags and string clearance attribute must trigger.
+    str_flag_job = {
+        "title": "Platform Engineer",
+        "description": "Standard infrastructure role.",
+        "attributes": {
+            "polygraph_required": "true",
+            "security_clearance": "SECRET",
+            "required_skills": ["Java"],
+        },
+    }
+    str_res = evaluate_match_components(str_flag_job, profile)
+    assert "polygraph" in str_res["negative_signals_triggered"]
+    assert "clearance" in str_res["negative_signals_triggered"]
+    assert "java," in str_res["negative_signals_triggered"]
+    assert str_res["score"] == 0.0
+
+    # Numeric "1" string-encoded boolean flag triggers.
+    one_flag_res = evaluate_match_components(
+        {"title": "Analyst", "attributes": {"polygraph_required": "1"}},
+        profile,
+    )
+    assert "polygraph" in one_flag_res["negative_signals_triggered"]
+
+    # Normalized dict attributes trigger even when description omits the key term.
+    dict_job = {
+        "title": "Systems Engineer",
+        "description": "Must hold TS/SCI.",
+        "attributes": {
+            "clearance": {"level": "TS_SCI", "raw": "TS/SCI", "clause": "Must hold TS/SCI."},
+            "work_authorization": {
+                "flags": ["US_CITIZENSHIP_REQUIRED"],
+                "statements": [
+                    {
+                        "flag": "US_CITIZENSHIP_REQUIRED",
+                        "raw": "U.S. citizenship required",
+                        "clause": "Must be a U.S. citizen.",
+                    }
+                ],
+            },
+            "negative_conditions": {
+                "flags": ["ON_CALL"],
+                "travel_percent": 0,
+                "evidence": [{"condition": "ON_CALL", "raw": "on-call", "clause": "On-call rotation."}],
+            },
+        },
+    }
+    dict_res = evaluate_match_components(dict_job, profile)
+    triggered = set(dict_res["negative_signals_triggered"])
+    assert {"clearance", "work authorization", "us citizenship", "on-call"} <= triggered
+    assert "travel" not in triggered
+    dict_neg = next(d for d in dict_res["dimensions"] if d["dimension"] == "negative_requirements")
+    assert dict_neg["raw_score"] == 0.0
+    assert dict_neg["provenance"]["gate_applied"] is True
+    # When at least one weighted dimension is known, the negative gate zeroes overall score.
+    dict_weighted_res = evaluate_match_components(
+        dict_job,
+        {**profile, "preferences": {**profile["preferences"], "desired_titles": ["Systems Engineer"]}},
+    )
+    assert dict_weighted_res["score"] == 0.0
+
+
+def test_experience_canonical_dict_empty_list_fallback_and_missing_tenure():
+    # Canonical dict shape produced by experience_requirement_summary()
+    dict_job = {
+        "title": "Platform Engineer",
+        "description": "",
+        "attributes": {
+            "experience_requirements": {
+                "requirements": [{"minimum_years": 10.0, "requirement_strength": "REQUIRED"}],
+                "minimum_years": 10.0,
+                "maximum_years": None,
+                "preferred_years": None,
+                "equivalent_experience_accepted": False,
+            }
+        },
+    }
+    exp_dict = next(d for d in evaluate_match_components(dict_job, PROFILE)["dimensions"] if d["dimension"] == "experience")
+    assert exp_dict["provenance"]["source"] == "EXPERIENCE_YEARS_COMPARISON"
+    assert exp_dict["provenance"]["required_years"] == 10.0
+    assert exp_dict["provenance"]["candidate_years"] == 5.0
+    assert exp_dict["raw_score"] == 50.0
+
+    # Empty list must NOT mask description parsing.
+    empty_list_job = {
+        "title": "Platform Engineer",
+        "description": "Minimum 10+ years of infrastructure engineering required.",
+        "attributes": {"experience_requirements": []},
+    }
+    exp_empty = next(d for d in evaluate_match_components(empty_list_job, PROFILE)["dimensions"] if d["dimension"] == "experience")
+    assert exp_empty["provenance"]["required_years"] == 10.0
+    assert exp_empty["raw_score"] == 50.0
+
+    # Preferred-only list must fall back to description for required years.
+    pref_list_job = {
+        "title": "Platform Engineer",
+        "description": "Minimum 10+ years required.",
+        "attributes": {"experience_requirements": [{"minimum_years": 12, "requirement_strength": "PREFERRED"}]},
+    }
+    exp_pref = next(d for d in evaluate_match_components(pref_list_job, PROFILE)["dimensions"] if d["dimension"] == "experience")
+    assert exp_pref["provenance"]["required_years"] == 10.0
+    assert exp_pref["raw_score"] == 50.0
+
+    # Lowercase requirement_strength is normalized.
+    lower_list_job = {
+        "title": "Platform Engineer",
+        "attributes": {"experience_requirements": [{"minimum_years": 10, "requirement_strength": "required"}]},
+    }
+    exp_lower = next(d for d in evaluate_match_components(lower_list_job, PROFILE)["dimensions"] if d["dimension"] == "experience")
+    assert exp_lower["provenance"]["required_years"] == 10.0
+    assert exp_lower["raw_score"] == 50.0
+
+    # Known required years + candidate facts without tenure discloses required_years.
+    no_tenure_profile = {
+        "facts": [
+            {"kind": "experience", "text": "Maintained Linux servers", "user_approved": True, "verified": True},
+            {"kind": "experience", "text": "Migrated app 3 years ago", "user_approved": True, "verified": True},
+            {"kind": "project", "text": "Refactored 10 years of legacy COBOL", "user_approved": True, "verified": True},
+        ]
+    }
+    exp_missing = next(
+        d for d in evaluate_match_components(
+            {"description": "Minimum 10+ years of experience required."},
+            no_tenure_profile,
+        )["dimensions"]
+        if d["dimension"] == "experience"
+    )
+    assert exp_missing["provenance"]["required_years"] == 10.0
+    assert exp_missing["provenance"]["candidate_years"] is None
+    assert exp_missing["provenance"]["level_verified"] is False
+    assert exp_missing["raw_score"] == 55.0
+    assert "10 year" in exp_missing["explanation"]
+
+
+def test_education_equivalent_experience_with_lower_degree():
+    assoc_with_exp = {
+        "facts": [
+            {"kind": "education", "text": "Associate of Science in IT", "user_approved": True, "verified": True},
+            {"kind": "experience", "text": "8 years running Linux infrastructure", "user_approved": True, "verified": True},
+        ]
+    }
+    edu_bach_equiv = next(
+        d for d in evaluate_match_components(
+            {"attributes": {"education_requirement": "BACHELORS_OR_EQUIVALENT"}},
+            assoc_with_exp,
+        )["dimensions"]
+        if d["dimension"] == "education"
+    )
+    assert edu_bach_equiv["raw_score"] == 80.0
+    assert edu_bach_equiv["provenance"]["source"] == "EXPERIENCE_SUBSTITUTION"
+    assert edu_bach_equiv["provenance"]["candidate_rank"] == 1
+    assert edu_bach_equiv["provenance"]["required_rank"] == 2
+
+    bach_with_exp = {
+        "facts": [
+            {"kind": "education", "text": "BS in CS", "user_approved": True, "verified": True},
+            {"kind": "experience", "text": "10 years leading platform teams", "user_approved": True, "verified": True},
+        ]
+    }
+    edu_masters_equiv = next(
+        d for d in evaluate_match_components(
+            {"attributes": {"education_requirement": "MASTERS_OR_EQUIVALENT"}},
+            bach_with_exp,
+        )["dimensions"]
+        if d["dimension"] == "education"
+    )
+    assert edu_masters_equiv["raw_score"] == 80.0
+    assert edu_masters_equiv["provenance"]["source"] == "EXPERIENCE_SUBSTITUTION"
+
+    # Unverified experience (missing verified key) must NOT grant substitution credit.
+    bach_with_unverified_exp = {
+        "facts": [
+            {"kind": "education", "text": "BS in CS", "user_approved": True, "verified": True},
+            {"kind": "experience", "text": "10 years leading platform teams", "user_approved": True},
+        ]
+    }
+    edu_no_sub = next(
+        d for d in evaluate_match_components(
+            {"attributes": {"education_requirement": "MASTERS_OR_EQUIVALENT"}},
+            bach_with_unverified_exp,
+        )["dimensions"]
+        if d["dimension"] == "education"
+    )
+    assert edu_no_sub["raw_score"] == 50.0
+
+
+@pytest.mark.parametrize(
+    ("degree_text", "edu_req", "expected_rank"),
+    [
+        ("MS in Computer Science", "MASTERS_REQUIRED", 3),
+        ("M.Sc. in CS", "MASTERS_REQUIRED", 3),
+        ("MA in Economics", "MASTERS_REQUIRED", 3),
+        ("BS in CS", "BACHELORS_REQUIRED", 2),
+        ("B.Sc. in CS", "BACHELORS_REQUIRED", 2),
+        ("B.Eng", "BACHELORS_REQUIRED", 2),
+        ("B.Tech", "BACHELORS_REQUIRED", 2),
+        ("Doctor of Philosophy", "PHD_REQUIRED", 4),
+    ],
+)
+def test_education_recognizes_common_degree_notations(degree_text, edu_req, expected_rank):
+    profile = {
+        "facts": [{"kind": "education", "text": degree_text, "user_approved": True, "verified": True}],
+    }
+    edu = next(
+        d for d in evaluate_match_components({"attributes": {"education_requirement": edu_req}}, profile)["dimensions"]
+        if d["dimension"] == "education"
+    )
+    assert edu["raw_score"] == 100.0
+    assert edu["provenance"]["candidate_rank"] == expected_rank
+
+
+@pytest.mark.parametrize(
+    "degree_text",
+    [
+        "Bachelor of Science (expected 2026)",
+        "Master of Science in progress",
+        "Pursuing B.S. in Computer Science",
+        "PhD candidate for 2027",
+    ],
+)
+def test_education_rejects_in_progress_and_expected_degrees(degree_text):
+    profile = {
+        "facts": [{"kind": "education", "text": degree_text, "user_approved": True, "verified": True}],
+    }
+    edu = next(
+        d for d in evaluate_match_components({"attributes": {"education_requirement": "BACHELORS_REQUIRED"}}, profile)["dimensions"]
+        if d["dimension"] == "education"
+    )
+    assert edu["raw_score"] == 20.0
+
+
+def test_education_state_abbreviation_and_required_mastery_do_not_false_match():
+    state_profile = {
+        "facts": [{"kind": "education", "text": "Massachusetts Institute of Technology, Cambridge, MA", "user_approved": True, "verified": True}],
+    }
+    edu_state = next(
+        d for d in evaluate_match_components({"attributes": {"education_requirement": "MASTERS_REQUIRED"}}, state_profile)["dimensions"]
+        if d["dimension"] == "education"
+    )
+    assert edu_state["raw_score"] == 40.0
+
+    mastery_edu = next(
+        d for d in evaluate_match_components(
+            {"attributes": {"education_requirement": "MASTERY_REQUIRED"}},
+            {"facts": [{"kind": "education", "text": "Associate of Science", "user_approved": True, "verified": True}]},
+        )["dimensions"]
+        if d["dimension"] == "education"
+    )
+    # "MASTERY" must not be parsed as required_rank=3 (MASTER).
+    assert mastery_edu["provenance"]["required_rank"] is None
+
+
+def test_verification_required_for_title_cert_and_explicit_education_values():
+    # Missing verified key must NOT verify title or certification facts.
+    missing_ver_profile = {
+        "facts": [
+            {"kind": "title", "text": "Staff Engineer", "user_approved": True},
+            {"kind": "certification", "text": "CKA", "user_approved": True},
+            {"kind": "education", "text": "Bachelor of Science in CS", "user_approved": True, "verified": None},
+        ]
+    }
+    job = {
+        "title": "Staff Engineer",
+        "attributes": {
+            "certifications": [{"name": "CKA", "strength": "REQUIRED"}],
+            "education_requirement": "BACHELORS_REQUIRED",
+        },
+    }
+    dims = {d["dimension"]: d for d in evaluate_match_components(job, missing_ver_profile)["dimensions"]}
+    assert dims["title_similarity"]["status"] == "UNKNOWN"
+    assert dims["certifications"]["raw_score"] == 0.0
+    assert dims["education"]["raw_score"] == 40.0
+
+    # Omitted verified key on education retains documented legacy exception with provenance disclosure.
+    legacy_edu_profile = {
+        "facts": [{"kind": "education", "text": "Bachelor of Science in CS", "user_approved": True}],
+    }
+    legacy_edu = next(
+        d for d in evaluate_match_components(
+            {"attributes": {"education_requirement": "BACHELORS_REQUIRED"}},
+            legacy_edu_profile,
+        )["dimensions"]
+        if d["dimension"] == "education"
+    )
+    assert legacy_edu["raw_score"] == 100.0
+    assert legacy_edu["provenance"]["verification_omitted"] is True
+
+
+def test_salary_period_unknown_and_non_annual_comparisons():
+    mismatch_cases = [
+        ({"salary_min": 40, "salary_max": 50, "salary_period": "HOUR"}, {"salary_min": 120000}),
+        ({"salary_min": 8000, "salary_max": 10000, "salary_period": "MONTH"}, {"salary_min": 120000}),
+        ({"salary_min": 8000, "salary_max": 10000, "salary_period": "MONTH"}, {"salary_min": 120000, "salary_period": "YEAR"}),
+        ({"salary_min": 40, "salary_max": 50}, {"salary_min": 120000, "salary_period": "YEAR"}),
+        ({"salary_min": -50000, "salary_max": 150000}, {"salary_min": 120000}),
+        ({"salary_min": "180000", "salary_max": "120000"}, {"salary_min": 120000}),
+    ]
+    for attrs, prefs in mismatch_cases:
+        sal = next(
+            d for d in evaluate_match_components({"attributes": attrs}, {"preferences": prefs})["dimensions"]
+            if d["dimension"] == "salary"
+        )
+        assert sal["status"] == "UNKNOWN", f"Expected UNKNOWN for {attrs} vs {prefs}, got {sal}"
+
+    hourly_ok = next(
+        d for d in evaluate_match_components(
+            {"attributes": {"salary_min": 60, "salary_max": 75, "salary_period": "HOURLY"}},
+            {"preferences": {"salary_min": 55, "salary_period": "HOUR"}},
+        )["dimensions"]
+        if d["dimension"] == "salary"
+    )
+    assert hourly_ok["status"] == "KNOWN"
+    assert hourly_ok["raw_score"] == 100.0
+
+    monthly_ok = next(
+        d for d in evaluate_match_components(
+            {"attributes": {"salary_min": 8000, "salary_max": 10000, "salary_period": "MONTH"}},
+            {"preferences": {"salary_min": 9000, "salary_period": "MONTHLY"}},
+        )["dimensions"]
+        if d["dimension"] == "salary"
+    )
+    assert monthly_ok["status"] == "KNOWN"
+    assert monthly_ok["raw_score"] == 80.0

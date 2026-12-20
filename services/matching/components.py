@@ -115,7 +115,7 @@ def _jaccard_similarity(set_a: set[str], set_b: set[str]) -> float:
 
 
 def _contains_bounded_term(text: str, term: str) -> bool:
-    cleaned = term.strip().casefold()
+    cleaned = term.strip().strip(",;:").casefold()
     if not cleaned:
         return False
     pattern = rf"(?<![a-z0-9]){re.escape(cleaned)}(?![a-z0-9])"
@@ -124,6 +124,147 @@ def _contains_bounded_term(text: str, term: str) -> bool:
 
 def _normalize_enum_token(value: Any) -> str:
     return re.sub(r"[\s\-]+", "_", str(value or "").strip().upper())
+
+
+_PERIOD_ALIASES: dict[str, str] = {
+    "YEAR": "YEAR",
+    "YEARS": "YEAR",
+    "YEARLY": "YEAR",
+    "ANNUAL": "YEAR",
+    "ANNUALLY": "YEAR",
+    "PER_YEAR": "YEAR",
+    "YR": "YEAR",
+    "YRS": "YEAR",
+    "HOUR": "HOUR",
+    "HOURS": "HOUR",
+    "HOURLY": "HOUR",
+    "PER_HOUR": "HOUR",
+    "HR": "HOUR",
+    "HRS": "HOUR",
+    "MONTH": "MONTH",
+    "MONTHS": "MONTH",
+    "MONTHLY": "MONTH",
+    "PER_MONTH": "MONTH",
+    "MO": "MONTH",
+    "WEEK": "WEEK",
+    "WEEKS": "WEEK",
+    "WEEKLY": "WEEK",
+    "PER_WEEK": "WEEK",
+    "WK": "WEEK",
+    "DAY": "DAY",
+    "DAYS": "DAY",
+    "DAILY": "DAY",
+    "PER_DAY": "DAY",
+    "UNKNOWN": "UNKNOWN",
+    "NONE": "UNKNOWN",
+    "": "UNKNOWN",
+}
+
+
+def _normalize_period_token(value: Any) -> str:
+    tok = _normalize_enum_token(value)
+    return _PERIOD_ALIASES.get(tok, tok)
+
+
+_FALSE_LIKE_ATTR_VALUES = frozenset({
+    "",
+    "false",
+    "0",
+    "no",
+    "none",
+    "none_stated",
+    "none_specified",
+    "n/a",
+    "na",
+    "unknown",
+})
+_TRUE_LIKE_ATTR_VALUES = frozenset({"true", "1", "yes"})
+
+
+def _collect_negative_attr_parts(key: str, value: Any) -> list[str]:
+    """Recursively flatten active job attribute keys/values for negative filtering.
+
+    Skips False, None, zero, empty containers, and false-like sentinel strings
+    (e.g. ``"false"``, ``"0"``, ``"NONE_STATED"``) so unset normalized metadata
+    does not false-trigger negative gates while active dict structures and
+    string-encoded booleans (e.g. ``"true"``, ``"1"``) are preserved.
+    """
+    key_text = str(key).replace("_", " ").strip()
+    if value is False or value is None:
+        return []
+    if value is True:
+        return [key_text] if key_text else []
+    if isinstance(value, (int, float)):
+        if not isfinite(value) or value == 0:
+            return []
+        return [p for p in (key_text, str(value)) if p]
+    if isinstance(value, str):
+        cleaned = value.strip()
+        folded = cleaned.casefold()
+        if folded in _FALSE_LIKE_ATTR_VALUES:
+            return []
+        if folded in _TRUE_LIKE_ATTR_VALUES:
+            return [key_text] if key_text else []
+        parts: list[str] = []
+        if key_text:
+            parts.append(key_text)
+        parts.append(cleaned)
+        if "_" in cleaned:
+            parts.append(cleaned.replace("_", " "))
+        return parts
+    if isinstance(value, Mapping):
+        nested: list[str] = []
+        for sub_k, sub_v in value.items():
+            nested.extend(_collect_negative_attr_parts(str(sub_k), sub_v))
+        if not nested:
+            return []
+        return ([key_text] if key_text else []) + nested
+    if isinstance(value, (list, tuple, set)):
+        nested = []
+        for item in value:
+            if isinstance(item, Mapping):
+                for sub_k, sub_v in item.items():
+                    nested.extend(_collect_negative_attr_parts(str(sub_k), sub_v))
+            elif isinstance(item, str):
+                cleaned = item.strip()
+                if cleaned and cleaned.casefold() not in _FALSE_LIKE_ATTR_VALUES:
+                    nested.append(cleaned)
+                    if "_" in cleaned:
+                        nested.append(cleaned.replace("_", " "))
+            elif isinstance(item, (list, tuple, set)):
+                nested.extend(_collect_negative_attr_parts("", item))
+            elif isinstance(item, (int, float)) and not isinstance(item, bool) and isfinite(item) and item != 0:
+                nested.append(str(item))
+        if not nested:
+            return []
+        return ([key_text] if key_text else []) + nested
+    return []
+
+
+def _required_years_from_entries(entries: Sequence[Any]) -> float | None:
+    """Extract maximum positive required minimum_years from structured entries.
+
+    Normalizes strength case/whitespace; absent or blank strength in structured
+    entries defaults to ``REQUIRED`` while explicit ``PREFERRED``/``UNKNOWN``
+    entries are excluded.
+    """
+    valid_mins: list[float] = []
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        raw_strength = entry.get("requirement_strength")
+        if raw_strength is None:
+            raw_strength = entry.get("strength")
+        if raw_strength is None or (isinstance(raw_strength, str) and not raw_strength.strip()):
+            strength = "REQUIRED"
+        else:
+            strength = str(raw_strength).strip().upper()
+        if strength != "REQUIRED":
+            continue
+        val = _finite_nonnegative_number(entry.get("minimum_years"))
+        if val is not None and val > 0:
+            valid_mins.append(val)
+    return max(valid_mins) if valid_mins else None
 
 
 def _finite_nonnegative_number(value: Any) -> float | None:
@@ -145,8 +286,14 @@ def _finite_nonnegative_number(value: Any) -> float | None:
 
 
 def _extract_candidate_years(facts: Sequence[str]) -> float | None:
+    """Extract maximum explicit years-of-experience value from tenure texts.
+
+    Excludes relative/age mentions such as "3 years ago" or "10 years old".
+    Callers should pass tenure-bearing fact kinds (``experience`` and
+    ``technology_experience``) rather than project/accomplishment blurbs.
+    """
     years_found: list[float] = []
-    pattern = re.compile(r"\b(\d+(?:\.\d+)?)\s*\+?\s*years?\b", re.I)
+    pattern = re.compile(r"\b(\d+(?:\.\d+)?)\s*\+?\s*years?\b(?!\s+(?:ago|old)\b)", re.I)
     for text in facts:
         for match in pattern.finditer(text):
             val = float(match.group(1))
@@ -155,17 +302,60 @@ def _extract_candidate_years(facts: Sequence[str]) -> float | None:
     return max(years_found) if years_found else None
 
 
+_IN_PROGRESS_DEGREE_RE = re.compile(
+    r"\b(?:"
+    r"incomplete|"
+    r"not\s+completed|"
+    r"in[\s\-]+progress|"
+    r"expected(?:\s+(?:in|graduation|\d{4}|spring|summer|fall|winter|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec))?|"
+    r"pursuing|"
+    r"candidate\s+for|"
+    r"abd|"
+    r"all\s+but\s+dissertation|"
+    r"anticipated|"
+    r"enrolled\s+in|"
+    r"currently\s+studying"
+    r")\b",
+    re.I,
+)
+
+
 def _degree_rank(text: str) -> int | None:
-    folded = text.casefold()
-    if "incomplete" in folded or "not completed" in folded:
+    raw = str(text or "").strip()
+    folded = raw.casefold()
+    if not folded or _IN_PROGRESS_DEGREE_RE.search(folded):
         return None
-    if re.search(r"\b(?:phd|ph\.d\.?|doctorate|doctoral)\b", folded):
+    normalized_dots = re.sub(r"\b([a-z])\.\s*([a-z])\.\s*([a-z])\.?(?=\s|,|\(|$)", r"\1\2\3", folded)
+    normalized_dots = re.sub(r"\b([a-z])\.\s*([a-z]{1,4})\.?(?=\s|,|\(|$)", r"\1\2", normalized_dots)
+
+    if re.search(
+        r"\b(?:phd|ph\.d\.?|doctor\s+of\s+philosophy|doctorate|doctoral|dphil|edd|scd|doctor\s+of\s+medicine|jd)\b",
+        normalized_dots,
+    ) or re.search(r"\b(?:d\.phil|ed\.d|sc\.d|j\.d|m\.d)\.?", folded):
         return 4
-    if re.search(r"\b(?:masters?|m\.s\.?|m\.a\.?|mba|msc)\b", folded):
+    if re.search(
+        r"\b(?:masters?|msc|meng|mtech|mba|mfa|mph)\b",
+        normalized_dots,
+    ) or re.search(r"\bm\.(?:s|a|ed)\.?(?=\s|,|\(|$)", folded) or re.search(
+        r"(?<!,\s)\b(?:ms|ma)\b(?:\s+(?:in|of)\b|\s*,|\s*$)",
+        folded,
+    ):
         return 3
-    if re.search(r"\b(?:bachelors?|b\.s\.?|b\.a\.?|bsc)\b", folded):
+    if re.search(
+        r"\b(?:bachelors?|bsc|beng|btech|bfa|bsw|barch)\b",
+        normalized_dots,
+    ) or re.search(r"\bb\.(?:s|a)\.?(?=\s|,|\(|$)", folded) or re.search(
+        r"(?<!,\s)\b(?:bs|ba)\b(?:\s+(?:in|of)\b|\s*,|\s*$)",
+        folded,
+    ):
         return 2
-    if re.search(r"\b(?:associates?|a\.s\.?|a\.a\.?)\b", folded):
+    if re.search(
+        r"\b(?:associates?|aas)\b",
+        normalized_dots,
+    ) or re.search(r"\ba\.(?:s|a)\.?(?=\s|,|\(|$)", folded) or re.search(
+        r"(?<!,\s)\b(?:as|aa)\b\s+(?:in|of)\b",
+        folded,
+    ):
         return 1
     if re.search(r"\bdegree\b", folded):
         return 2
@@ -173,14 +363,16 @@ def _degree_rank(text: str) -> int | None:
 
 
 def _required_degree_rank(edu_req: str) -> int | None:
-    upper = edu_req.upper()
-    if any(token in upper for token in ("PHD", "DOCTORATE", "DOCTORAL")):
+    cleaned = re.sub(r"[_\-]+", " ", str(edu_req or "")).strip()
+    upper = cleaned.upper()
+    tokens = set(upper.split())
+    if tokens & {"PHD", "DOCTORATE", "DOCTORAL"} or "DOCTOR OF PHILOSOPHY" in upper:
         return 4
-    if "MASTER" in upper:
+    if tokens & {"MASTER", "MASTERS", "MS", "MSC", "MA", "MBA", "MENG", "MTECH"}:
         return 3
-    if "BACHELOR" in upper:
+    if tokens & {"BACHELOR", "BACHELORS", "BS", "BSC", "BA", "BENG", "BTECH"}:
         return 2
-    if "ASSOCIATE" in upper:
+    if tokens & {"ASSOCIATE", "ASSOCIATES", "AAS"}:
         return 1
     return None
 
@@ -216,7 +408,7 @@ def _evaluate_title_similarity(job: Mapping[str, Any], profile: Mapping[str, Any
         for fact in facts:
             if not isinstance(fact, Mapping) or fact.get("user_approved") is not True:
                 continue
-            if fact.get("verified") is False:
+            if fact.get("verified") is not True:
                 continue
             text = fact.get("text")
             if not isinstance(text, str) or not text.strip():
@@ -348,6 +540,7 @@ def _evaluate_skills(job: Mapping[str, Any], profile: Mapping[str, Any], *, requ
 
 def _evaluate_experience(job: Mapping[str, Any], profile: Mapping[str, Any]) -> tuple[float | None, str, dict]:
     approved_experience: list[str] = []
+    tenure_facts: list[str] = []
     facts = profile.get("facts")
     if isinstance(facts, (list, tuple)):
         for fact in facts:
@@ -357,7 +550,10 @@ def _evaluate_experience(job: Mapping[str, Any], profile: Mapping[str, Any]) -> 
                 if fact.get("verified") is True and fact.get("user_approved") is True:
                     text = fact.get("text")
                     if isinstance(text, str) and text.strip():
-                        approved_experience.append(text.strip())
+                        cleaned = text.strip()
+                        approved_experience.append(cleaned)
+                        if fact.get("kind") in ("experience", "technology_experience"):
+                            tenure_facts.append(cleaned)
 
     if not approved_experience:
         return None, "Relevant experience is UNKNOWN: no verified, user-approved experience facts are available.", {"source": "UNKNOWN"}
@@ -366,49 +562,69 @@ def _evaluate_experience(job: Mapping[str, Any], profile: Mapping[str, Any]) -> 
     required_years: float | None = None
     for years_key in ("min_years", "minimum_years", "required_years"):
         val = _finite_nonnegative_number(attributes.get(years_key))
-        if val is not None:
-            required_years = val
-            break
+        if val is not None and val > 0:
+            required_years = val if required_years is None else max(required_years, val)
 
     if required_years is None:
         exp_reqs = attributes.get("experience_requirements")
-        if isinstance(exp_reqs, Sequence) and not isinstance(exp_reqs, (str, bytes)):
-            req_mins = [
-                _finite_nonnegative_number(entry.get("minimum_years"))
-                for entry in exp_reqs
-                if isinstance(entry, Mapping)
-                and (entry.get("requirement_strength") or entry.get("strength")) in (None, "REQUIRED")
-            ]
-            valid_mins = [m for m in req_mins if m is not None and m > 0]
-            if valid_mins:
-                required_years = max(valid_mins)
-        elif isinstance(job.get("description"), str) and job["description"].strip():
-            parsed_reqs = parse_experience_requirements(job["description"])
-            req_mins = [
-                _finite_nonnegative_number(entry.get("minimum_years"))
-                for entry in parsed_reqs
-                if isinstance(entry, Mapping)
-                and entry.get("requirement_strength") == "REQUIRED"
-            ]
-            valid_mins = [m for m in req_mins if m is not None and m > 0]
-            if valid_mins:
-                required_years = max(valid_mins)
+        candidates: list[float] = []
+        if isinstance(exp_reqs, Mapping):
+            direct_min = _finite_nonnegative_number(exp_reqs.get("minimum_years"))
+            if direct_min is not None and direct_min > 0:
+                candidates.append(direct_min)
+            req_entries = exp_reqs.get("requirements")
+            if isinstance(req_entries, Sequence) and not isinstance(req_entries, (str, bytes)):
+                entry_min = _required_years_from_entries(req_entries)
+                if entry_min is not None and entry_min > 0:
+                    candidates.append(entry_min)
+        elif isinstance(exp_reqs, Sequence) and not isinstance(exp_reqs, (str, bytes)):
+            entry_min = _required_years_from_entries(exp_reqs)
+            if entry_min is not None and entry_min > 0:
+                candidates.append(entry_min)
+        if candidates:
+            required_years = max(candidates)
 
-    candidate_years = _extract_candidate_years(approved_experience)
-    if required_years is not None and required_years > 0 and candidate_years is not None:
-        score = 100.0 if candidate_years >= required_years else round(100.0 * candidate_years / required_years, 2)
-        return (
-            score,
-            f"Candidate discloses {candidate_years:g} year(s) of approved experience against {required_years:g} required year(s).",
-            {
-                "source": "EXPERIENCE_YEARS_COMPARISON",
-                "candidate_years": candidate_years,
-                "required_years": required_years,
-                "fact_count": len(approved_experience),
-            },
-        )
+    if required_years is None and isinstance(job.get("description"), str) and job["description"].strip():
+        parsed_reqs = parse_experience_requirements(job["description"])
+        entry_min = _required_years_from_entries(parsed_reqs)
+        if entry_min is not None and entry_min > 0:
+            required_years = entry_min
 
     level = attributes.get("experience_level")
+    candidate_years = _extract_candidate_years(tenure_facts)
+    if required_years is not None and required_years > 0:
+        if candidate_years is not None:
+            score = 100.0 if candidate_years >= required_years else round(100.0 * candidate_years / required_years, 2)
+            return (
+                score,
+                f"Candidate discloses {candidate_years:g} year(s) of approved experience against {required_years:g} required year(s).",
+                {
+                    "source": "EXPERIENCE_YEARS_COMPARISON",
+                    "candidate_years": candidate_years,
+                    "required_years": required_years,
+                    "fact_count": len(approved_experience),
+                },
+            )
+        score = min(60.0, 40.0 + len(approved_experience) * 5.0)
+        provenance: dict[str, Any] = {
+            "source": "APPROVED_EXPERIENCE_FACTS",
+            "required_years": required_years,
+            "candidate_years": None,
+            "level_verified": False,
+            "fact_count": len(approved_experience),
+        }
+        if isinstance(level, str) and level.strip():
+            provenance["level"] = level.strip().upper()
+        return (
+            score,
+            (
+                f"Posting requires {required_years:g} year(s) of experience, but candidate's "
+                f"{len(approved_experience)} verified, user-approved experience fact(s) do not "
+                "specify comparable tenure."
+            ),
+            provenance,
+        )
+
     score = min(100.0, 50.0 + len(approved_experience) * 10.0)
     if isinstance(level, str) and level.strip():
         cleaned_level = level.strip().upper()
@@ -442,30 +658,42 @@ def _evaluate_education(job: Mapping[str, Any], profile: Mapping[str, Any]) -> t
     edu_upper = edu_req.strip().upper()
     required_rank = _required_degree_rank(edu_upper)
 
-    # Candidate education facts (reject explicitly unverified facts; allow omitted verified for legacy callers)
+    # Experience substitution strictly requires verified is True (matching _evaluate_experience).
+    # Education facts reject any explicit non-True ``verified`` value; omitted ``verified`` is
+    # retained as an explicit legacy exception for existing user_approved education records
+    # (see test_matching_requirements_sustain_219.py) and disclosed in provenance.
     degrees: list[str] = []
+    has_legacy_unverified_education = False
     has_approved_experience = False
     facts = profile.get("facts")
     if isinstance(facts, (list, tuple)):
         for fact in facts:
             if not isinstance(fact, Mapping) or fact.get("user_approved") is not True:
                 continue
-            if fact.get("verified") is False:
-                continue
             text = fact.get("text")
             if not isinstance(text, str) or not text.strip():
                 continue
             kind = fact.get("kind")
             if kind == "education":
-                degrees.append(text.casefold())
+                if "verified" in fact and fact.get("verified") is not True:
+                    continue
+                if "verified" not in fact:
+                    has_legacy_unverified_education = True
+                degrees.append(text.strip())
             elif kind in ("experience", "responsibility", "project", "technology_experience", "accomplishment"):
-                has_approved_experience = True
+                if fact.get("verified") is True:
+                    has_approved_experience = True
 
-    has_noncompletion = any("incomplete" in d or "not completed" in d for d in degrees)
+    has_noncompletion = any(_IN_PROGRESS_DEGREE_RE.search(d) for d in degrees)
     ranks = [rank for rank in (_degree_rank(d) for d in degrees) if rank is not None]
     highest_rank = max(ranks) if ranks else None
     has_degree = highest_rank is not None
     meets_required_rank = has_degree and (required_rank is None or highest_rank >= required_rank)
+
+    def _edu_prov(base: dict[str, Any]) -> dict[str, Any]:
+        if has_legacy_unverified_education:
+            base["verification_omitted"] = True
+        return base
 
     # A preferred degree is a bonus, not a mandatory qualification. Keep an
     # unmet preference neutral instead of applying the required-degree penalty.
@@ -474,29 +702,41 @@ def _evaluate_education(job: Mapping[str, Any], profile: Mapping[str, Any]) -> t
             return (
                 75.0,
                 "Candidate holds a degree below the preferred level; no required-qualification penalty applies.",
-                {"source": "EDUCATION_PREFERRED", "candidate_rank": highest_rank, "required_rank": required_rank},
+                _edu_prov({"source": "EDUCATION_PREFERRED", "candidate_rank": highest_rank, "required_rank": required_rank}),
             )
         return (
             60.0,
             "Candidate does not confirm a degree listed as preferred; "
             "no required-qualification penalty applies.",
-            {"source": "EDUCATION_PREFERRED"},
+            _edu_prov({"source": "EDUCATION_PREFERRED"}),
         )
 
-    if has_noncompletion and not has_degree:
-        return 20.0, "Candidate notes incomplete degree while posting specifies an education requirement.", {"source": "EDUCATION_FACTS"}
     if meets_required_rank:
-        return 100.0, "Candidate possesses approved degree meeting the education requirement.", {"source": "EDUCATION_FACTS", "candidate_rank": highest_rank, "required_rank": required_rank}
+        return (
+            100.0,
+            "Candidate possesses approved degree meeting the education requirement.",
+            _edu_prov({"source": "EDUCATION_FACTS", "candidate_rank": highest_rank, "required_rank": required_rank}),
+        )
+    if "EQUIVALENT" in edu_upper and has_approved_experience:
+        return (
+            80.0,
+            "Posting accepts equivalent experience; approved candidate experience facts substitute.",
+            {"source": "EXPERIENCE_SUBSTITUTION", "candidate_rank": highest_rank, "required_rank": required_rank},
+        )
+    if has_noncompletion and not has_degree:
+        return (
+            20.0,
+            "Candidate notes incomplete or in-progress degree while posting specifies an education requirement.",
+            _edu_prov({"source": "EDUCATION_FACTS"}),
+        )
     if has_degree and required_rank is not None and highest_rank < required_rank:
         return (
             50.0,
             "Candidate holds an approved degree below the level required by the posting.",
-            {"source": "EDUCATION_FACTS", "candidate_rank": highest_rank, "required_rank": required_rank},
+            _edu_prov({"source": "EDUCATION_FACTS", "candidate_rank": highest_rank, "required_rank": required_rank}),
         )
-    if "EQUIVALENT" in edu_upper and has_approved_experience:
-        return 80.0, "Posting accepts equivalent experience; approved candidate experience facts substitute.", {"source": "EXPERIENCE_SUBSTITUTION"}
 
-    return 40.0, "Candidate facts do not confirm a degree; requirement is not met.", {"source": "EDUCATION_FACTS"}
+    return 40.0, "Candidate facts do not confirm a degree; requirement is not met.", _edu_prov({"source": "EDUCATION_FACTS"})
 
 
 def _evaluate_certifications(job: Mapping[str, Any], profile: Mapping[str, Any]) -> tuple[float | None, str, dict]:
@@ -511,7 +751,7 @@ def _evaluate_certifications(job: Mapping[str, Any], profile: Mapping[str, Any])
         for fact in facts:
             if not isinstance(fact, Mapping) or fact.get("kind") != "certification":
                 continue
-            if fact.get("user_approved") is not True or fact.get("verified") is False:
+            if fact.get("user_approved") is not True or fact.get("verified") is not True:
                 continue
             text = fact.get("text")
             if isinstance(text, str) and text.strip():
@@ -621,7 +861,7 @@ def _evaluate_salary(job: Mapping[str, Any], profile: Mapping[str, Any]) -> tupl
     if target_min is None:
         target_min = preferences.get("minimum_salary")
 
-    pref_period = _normalize_enum_token(preferences.get("salary_period") or "UNKNOWN")
+    pref_period = _normalize_period_token(preferences.get("salary_period") or "UNKNOWN")
     pref_currency = str(preferences.get("salary_currency") or "USD").strip().upper() or "USD"
 
     if target_min is None and preferences.get("salary_expectations"):
@@ -629,8 +869,9 @@ def _evaluate_salary(job: Mapping[str, Any], profile: Mapping[str, Any]) -> tupl
         parsed = parse_salary(raw_exp)
         if parsed.get("salary_min") is not None:
             target_min = parsed["salary_min"]
-            if pref_period == "UNKNOWN" and parsed.get("salary_period") in ("HOUR", "YEAR"):
-                pref_period = parsed["salary_period"]
+            parsed_period = _normalize_period_token(parsed.get("salary_period") or "UNKNOWN")
+            if pref_period == "UNKNOWN" and parsed_period != "UNKNOWN":
+                pref_period = parsed_period
         else:
             m_sal = re.search(r"\b(\d{2,3})[kK]\b|\$?(\d[\d,]{3,})", raw_exp)
             if m_sal:
@@ -666,13 +907,38 @@ def _evaluate_salary(job: Mapping[str, Any], profile: Mapping[str, Any]) -> tupl
             {"source": "UNKNOWN", "reason": "CURRENCY_MISMATCH", "job_currency": job_currency, "preference_currency": pref_currency},
         )
 
-    job_period = _normalize_enum_token(attributes.get("salary_period") or "UNKNOWN")
-    if job_period in ("HOUR", "YEAR") and pref_period in ("HOUR", "YEAR") and job_period != pref_period:
+    job_period = _normalize_period_token(attributes.get("salary_period") or "UNKNOWN")
+    period_mismatch = False
+    period_assumed_comparable = False
+    if job_period != pref_period:
+        if job_period != "UNKNOWN" and pref_period != "UNKNOWN":
+            period_mismatch = True
+        elif job_period != "UNKNOWN" and job_period != "YEAR":
+            period_mismatch = True
+        elif pref_period != "UNKNOWN" and pref_period != "YEAR":
+            period_mismatch = True
+        else:
+            # One side is YEAR and the other is UNKNOWN: only compare when both
+            # amounts are plausibly annual magnitude (>= 1000).
+            if j_max < 1000.0 or t_min < 1000.0:
+                period_mismatch = True
+            else:
+                period_assumed_comparable = True
+
+    if period_mismatch:
         return (
             None,
             f"Salary match is UNKNOWN: pay period mismatch ({job_period} posting vs {pref_period} preference).",
             {"source": "UNKNOWN", "reason": "PERIOD_MISMATCH", "job_period": job_period, "preference_period": pref_period},
         )
+
+    salary_prov: dict[str, Any] = {"currency": job_currency}
+    if job_period != "UNKNOWN":
+        salary_prov["job_period"] = job_period
+    if pref_period != "UNKNOWN":
+        salary_prov["preference_period"] = pref_period
+    if period_assumed_comparable:
+        salary_prov["period_assumed_comparable"] = True
 
     unit_prefix = "$" if job_currency == "USD" else f"{job_currency} "
     if j_max >= t_min:
@@ -680,13 +946,13 @@ def _evaluate_salary(job: Mapping[str, Any], profile: Mapping[str, Any]) -> tupl
         return (
             score,
             f"Salary aligns: job max ({unit_prefix}{j_max:,.0f}) meets candidate target minimum ({unit_prefix}{t_min:,.0f}).",
-            {"source": "SALARY_OVERLAP", "currency": job_currency},
+            {"source": "SALARY_OVERLAP", **salary_prov},
         )
 
     return (
         20.0,
         f"Salary is below target: job max ({unit_prefix}{j_max:,.0f}) is below candidate minimum ({unit_prefix}{t_min:,.0f}).",
-        {"source": "SALARY_BELOW_TARGET", "currency": job_currency},
+        {"source": "SALARY_BELOW_TARGET", **salary_prov},
     )
 
 
@@ -770,16 +1036,7 @@ def _evaluate_negative_requirements(job: Mapping[str, Any], profile: Mapping[str
 
     attr_parts: list[str] = []
     for k, v in attributes.items():
-        if v is True:
-            # Explicit true boolean flag (e.g. polygraph_required: True) activates its key term.
-            attr_parts.append(str(k).replace("_", " "))
-        elif v is False or v is None:
-            # Never trigger negative requirements from false/unset attribute keys.
-            continue
-        elif isinstance(v, str):
-            attr_parts.append(v)
-        elif isinstance(v, (list, tuple, set)):
-            attr_parts.extend(str(item) for item in v if isinstance(item, str))
+        attr_parts.extend(_collect_negative_attr_parts(str(k), v))
     attr_text = " | ".join(attr_parts)
 
     searchable_text = " | ".join(part for part in (title_text, description_text, skills_text, attr_text) if part)
