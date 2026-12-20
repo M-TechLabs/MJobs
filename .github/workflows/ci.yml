@@ -29,7 +29,7 @@ jobs:
   python:
     name: Python / unit and integrity
     needs: changes
-    if: github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')
+    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -98,7 +98,7 @@ jobs:
   web:
     name: Web / Vitest and production build
     needs: changes
-    if: github.event_name != 'pull_request' || (github.event.pull_request.draft == false && needs.changes.outputs.heavy == 'true')
+    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || ((github.event_name == 'pull_request' && github.event.pull_request.draft == false || github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -180,6 +180,10 @@ jobs:
       IS_DRAFT: ${{ github.event.pull_request.draft }}
       HEAVY: ${{ needs.changes.outputs.heavy }}
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 2
       - name: Require every local gate to have actually succeeded
         run: |
           python - <<'PY'
@@ -196,11 +200,6 @@ jobs:
           if failures:raise SystemExit('Required gates failed, skipped or cancelled: '+str(failures))
           print('All required fast gates passed.')
           PY
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        with:
-          persist-credentials: false
-          fetch-depth: 2
       - name: Compute changed scope for this exact head
         id: scope
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'

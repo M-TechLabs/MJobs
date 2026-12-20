@@ -122,12 +122,10 @@ def _unconditional_failure_gate(item: object) -> bool:
 # pull-request/merge-queue scope (tools.ci.changed_scope) skips the heavy job, and a sibling
 # always-run aggregate job reports the stable required check name.
 SCOPE_JOB_CONDITION = "needs.changes.outputs.heavy == 'true'"
-FAST_SCOPE_JOB_CONDITION = ("github.event_name != 'pull_request' || "
-                            "(github.event.pull_request.draft == false && "
-                            "needs.changes.outputs.heavy == 'true')")
-HEAVY_SCOPE_JOB_CONDITION = ("github.event_name != 'pull_request' || "
-                             "(github.event.pull_request.draft == false && "
-                             "needs.changes.outputs.heavy == 'true')")
+FAST_SCOPE_JOB_CONDITION = ("(github.event_name != 'pull_request' && github.event_name != 'merge_group') || "
+                            "((github.event_name == 'pull_request' && github.event.pull_request.draft == false || "
+                            "github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')")
+HEAVY_SCOPE_JOB_CONDITION = FAST_SCOPE_JOB_CONDITION
 
 
 HEAVY_JOB_IDS = frozenset({'shard', 'full-stack'})
@@ -447,6 +445,14 @@ def check_fast_skip_contract(root: Path) -> list[str]:
                                  if isinstance(step, dict))
     if 'fast_gate_skip_allowed' not in required_script:
         errors.append('ci.yml: required skip acceptance must use the tested fast gate contract')
+    checkout_index = next((index for index, step in enumerate(required_steps)
+                           if isinstance(step, dict)
+                           and str(step.get('uses', '')).startswith('actions/checkout@')), None)
+    import_index = next((index for index, step in enumerate(required_steps)
+                         if isinstance(step, dict)
+                         and 'from tools.ci.changed_scope import' in str(step.get('run', ''))), None)
+    if checkout_index is None or import_index is None or checkout_index >= import_index:
+        errors.append('ci.yml: required gate must checkout source before importing repository modules')
     return errors
 
 
