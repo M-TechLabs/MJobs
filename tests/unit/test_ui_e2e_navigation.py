@@ -69,3 +69,26 @@ def test_navigate_to_tab_does_not_toggle_open_workspace_tools_closed():
     disclosure.click.assert_not_called()
     workspace_navigation.get_by_role.assert_called_once_with("button", name="Profile", exact=True)
     workspace_button.click.assert_called_once_with()
+
+
+def test_navigate_to_tab_uses_mobile_more_menu_for_workspace_profile():
+    page = Mock()
+    page.viewport_size = {"width": 390, "height": 844}
+    main_navigation = Mock()
+    main_button = Mock()
+    main_button.count.return_value = 0
+    main_navigation.get_by_role.return_value = main_button
+    page.get_by_role.return_value = main_navigation
+    mobile_more = Mock()
+    mobile_more.count.return_value = 1
+    mobile_profile = Mock()
+    page.locator.side_effect = [mobile_more, mobile_profile]
+
+    navigate_to_tab(page, "Profile")
+
+    page.locator.assert_has_calls([
+        call("nav.mobile-bottom-nav button[aria-expanded]"),
+        call('button[data-navigation-destination="Profile"]'),
+    ])
+    mobile_more.click.assert_called_once_with()
+    mobile_profile.click.assert_called_once_with()

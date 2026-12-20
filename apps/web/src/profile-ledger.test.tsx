@@ -243,6 +243,12 @@ describe('ProfileLedger (Career Ledger #1851)', () => {
     expect(html).toMatch(/id="profile-fact-fact-2-heading"[^>]*><h3>Fact 2<\/h3>[\s\S]*?Pending/);
   });
 
+  it('keeps the visible City label and the exact lowercase browser-acceptance name', () => {
+    const html = renderToStaticMarkup(<ProfileLedger {...makeProps()} />);
+    expect(html).toContain('<label for="profile-contact-city">City</label>');
+    expect(html).toContain('aria-label="city"');
+  });
+
   it('toggles accessible checkbox chips for employment types and work arrangements', () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const onPreferenceChange = vi.fn();

@@ -329,7 +329,7 @@ class ProfileImportBrowserTests(unittest.TestCase):
                         'middle_name': ('Middle name', 'Q'),
                         'last_name': ('Last name', 'Applicant'),
                         'preferred_name': ('Preferred name', 'Ori'),
-                        'city': ('City', 'Tulsa'),
+                        'city': ('city', 'Tulsa'),
                         'state': ('State or province', 'OK'),
                         'postal_code': ('Postal code', '74101'),
                         'country': ('Country', 'US'),

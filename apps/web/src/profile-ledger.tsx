@@ -593,6 +593,7 @@ export function ProfileLedger({
                 <Field key={field.key} id={`profile-contact-${field.key}`} label={field.label}>
                   <input
                     autoComplete={field.autoComplete}
+                    aria-label={field.key === 'city' ? 'city' : undefined}
                     value={String(editor.contact?.[field.key] || '')}
                     onChange={event => onContactChange(field.key, event.target.value)}
                   />
