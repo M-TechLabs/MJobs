@@ -5,6 +5,7 @@ from pathlib import Path
 
 from tools.ci.check_repository import (
     check_acceptance_dashboard_gate,
+    check_fast_skip_contract,
     check_markdown,
     check_required_ci,
     check_workflows,
@@ -233,7 +234,12 @@ class PublicCITests(unittest.TestCase):
             step += '        run: python -m tools.verification.progress_dashboard --check\n'
             steps.append(step)
         (folder / 'ci.yml').write_text(
-            'jobs:\n  python:\n    steps:\n' + ''.join(steps), encoding='utf-8'
+            "jobs:\n  changes:\n    outputs:\n      heavy: true\n"
+            "  python:\n    needs: changes\n"
+            "    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || "
+            "((github.event_name == 'pull_request' && github.event.pull_request.draft == false || "
+            "github.event_name == 'merge_group') && needs.changes.outputs.heavy == 'true')\n"
+            "    steps:\n" + ''.join(steps), encoding='utf-8'
         )
 
     def test_dashboard_freshness_workflow_gate_accepts_unconditional_check(self):
@@ -298,6 +304,15 @@ class PublicCITests(unittest.TestCase):
             '    steps:\n      - run: echo review\n', encoding='utf-8')
 
         self.assertEqual(check_workflows(self.root), [])
+
+    def test_fast_skip_contract_accepts_exact_head_draft_and_docs_scopes(self):
+        ci = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text('utf-8')
+        folder = self.root / '.github/workflows'
+        folder.mkdir(parents=True)
+        (folder / 'ci.yml').write_text(ci, encoding='utf-8')
+        self.assertEqual(check_fast_skip_contract(self.root), [])
+        (folder / 'ci.yml').write_text(ci.replace("needs.changes.outputs.heavy == 'true'", 'false', 1), encoding='utf-8')
+        self.assertTrue(check_fast_skip_contract(self.root))
 
     def test_comment_only_review_permission_exception_stays_narrow(self):
         folder = self.root / '.github/workflows'

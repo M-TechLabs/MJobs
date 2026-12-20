@@ -3985,12 +3985,13 @@
     },
     {
       "requirement_id": "MJ-REQ-300",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-12-13-mj-req-300-start-execution-evidence.json",
-        "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json"
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json",
+        "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json",
+        "docs/evidence/2026-12-13-mj-req-300-start-execution-evidence.json"
       ],
-      "note": "Workspace inspection, protected implementation and guarded local synthetic confirmation are linked in the implementation journal. Full deployment, live-provider execution and broader product recovery stay open.",
+      "note": "Start Execution was completed with current workspace/architecture inspection, canonical journal and queue updates, and an executed local synthetic discovery-to-application journey (16 tests and 8 subtests passed on the recorded source revision). Persistent-profile readmission/recovery, Compose/deployment, hosted checks and live-provider observations are tracked as non-blocking live verification items; this PASS does not claim whole-product release readiness.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"
