@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-19T23:12:20Z",
+  "reference_id": "MJ-REF-018",
+  "github_issue": 388,
+  "result": "PASS",
+  "closure_link": "Closes #388",
+  "tested_revision": "7971d97aece6f413b3a7b7a5ccfb8b77db0fbb2c",
+  "tested_tree": "fe1c8ad4f923959a43454f6f7b67cc6bfe025746",
+  "protected_prs": [
+    {
+      "number": 1153,
+      "merge_commit": "7479304c1a07da46f6ce3ec0ca742405346337ed",
+      "scope": "MV3 companion, explicit capture/review/save, canonical job lookup, material count summary, safe reviewed contact fill"
+    },
+    {
+      "number": 1687,
+      "merge_commit": "a142ff38e3c5c642d6ab67046d19992ab194eaf2",
+      "scope": "Offline opt-in/opt-out profile-isolated cached names and bundled-Chromium unpacked-extension proof"
+    },
+    {
+      "number": 1766,
+      "merge_commit": "e4675f9008ec3b3791e55b57e5abf060058e5ee3",
+      "scope": "Read-only saved resume draft review in the side panel with approved-fact verification"
+    }
+  ],
+  "criteria": {
+    "mv3_minimal_permissions_and_loopback_backend": {
+      "result": "PASS",
+      "evidence": "manifest.json is MV3 with activeTab, scripting, storage and sidePanel only; optional host permissions are limited to http://localhost/* and http://127.0.0.1/*; README documents permissions and local connection; core.js rejects non-loopback or malformed backend origins.",
+      "tests": [
+        "tests/unit/test_browser_companion_contract.py::test_browser_companion_manifest_uses_mv3_and_scoped_permissions",
+        "apps/browser-companion/test/core.test.cjs::backend origins are restricted to plain loopback origins"
+      ]
+    },
+    "explicit_user_action_before_capture": {
+      "result": "PASS",
+      "evidence": "The panel performs no tab scan, injection or backend request until the user presses Capture/Connect/Load/Review; capture reads only bounded JobPosting JSON-LD or user-selected text and stores page data locally until explicit review/save.",
+      "tests": [
+        "apps/browser-companion/test/sidepanel.test.cjs::side panel does not scan a tab or contact MJobs until the user acts",
+        "apps/browser-companion/test/sidepanel.test.cjs::explicit capture returns bounded structured fields without markup or script text",
+        "apps/browser-companion/test/core.test.cjs::manual capture payload is allowlisted, bounded, and keeps its retry key"
+      ]
+    },
+    "canonical_job_and_current_materials": {
+      "result": "PASS",
+      "evidence": "core.resolveCanonicalJob requires one exact title/company match and reports ambiguous/incomplete results honestly; the panel displays the matched canonical job ID, reads count-only profile materials from GET /profiles/{id}/document-library, and offers read-only saved resume draft N-1/N review with approved-fact verification for a matched job.",
+      "tests": [
+        "apps/browser-companion/test/core.test.cjs::canonical resolution requires one exact title and company match",
+        "apps/browser-companion/test/sidepanel.test.cjs::draft review is disabled and silent until an exact canonical match, and never auto-runs",
+        "apps/browser-companion/test/sidepanel.test.cjs::draft review shows saved revision N-1 versus N through the revision-preview route, read-only",
+        "tests/browser/test_browser_companion_contact_fill.py::test_reviewed_contact_values_only_fill_eligible_dom_fields"
+      ]
+    },
+    "safe_autofill_without_submission_or_sensitive_overflow": {
+      "result": "PASS",
+      "evidence": "Assisted fill requires explicit reviewed selection of blank standard contact inputs with supported autocomplete tokens and non-sensitive labels; it skips existing, readonly, hidden, disabled, unlabeled, sensitive/legal/credential and third-party contact prompts. No companion code calls form submission or clicks employer controls; the browser fixture asserts zero fixture submit events, zero external requests, and no answer/fact/document leakage.",
+      "tests": [
+        "apps/browser-companion/test/core.test.cjs::safe autofill maps only bounded profile contact fields",
+        "apps/browser-companion/test/sidepanel.test.cjs::profile contact fills only selected blank standard fields and never sensitive prompts",
+        "apps/browser-companion/test/sidepanel.test.cjs::contact fill skips unlabeled, third-party contact and oversized prompt contexts",
+        "tests/browser/test_browser_companion_contact_fill.py::test_reviewed_contact_values_only_fill_eligible_dom_fields"
+      ]
+    },
+    "separate_build_package_test_and_documented_install": {
+      "result": "PASS",
+      "evidence": "apps/browser-companion builds with node build.cjs and packages with package.py into a 7-file ZIP; README documents build, unpacked load, permission use and in-place rebuild/reload update path. Contract tests assert MV3 and exact packaged runtime assets.",
+      "tests": [
+        "tests/unit/test_browser_companion_contract.py::test_browser_companion_manifest_uses_mv3_and_scoped_permissions",
+        "tests/unit/test_browser_companion_contract.py::test_built_extension_zip_contains_only_runtime_assets",
+        "tests/integration/test_browser_companion_capture_api.py::BrowserCompanionCaptureApiTests::test_reviewed_capture_retries_idempotently_and_sanitizes_page_url"
+      ]
+    }
+  },
+  "runs": [
+    {
+      "kind": "browser companion Node tests",
+      "command": "node --test --test-isolation=none test/core.test.cjs test/offline.test.cjs test/sidepanel.test.cjs test/draft-review.test.cjs",
+      "cwd": "apps/browser-companion",
+      "tests": 76,
+      "passed": 76,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "kind": "separate build and package",
+      "commands": [
+        "node apps/browser-companion/build.cjs",
+        "python apps/browser-companion/package.py"
+      ],
+      "result": "Built unpacked extension in dist; Packaged 7 extension files as mjobs-browser-companion.zip"
+    },
+    {
+      "kind": "synthetic browser companion Playwright proofs",
+      "command": "python -m pytest -q -p no:cacheprovider tests/browser/test_browser_companion_contact_fill.py tests/browser/test_browser_companion_offline_proof.py",
+      "tests": 2,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "kind": "focused Python unit/integration regression",
+      "command": "python -m pytest -q -p no:cacheprovider --junitxml=<private-receipt> <focused selectors>",
+      "tests": 93,
+      "passed": 93,
+      "subtests": 103,
+      "failed": 0,
+      "junit_sha256": "C536C3B2F3902E06358760D31EC20744E19672D94A71072772D64851ED5AFEC9"
+    }
+  ],
+  "limits": [
+    "Browser proofs use bundled synthetic Chromium and mocked extension permission APIs or a scratch profile; live branded Chrome/Edge unpacked install, real employer pages and real multi-panel IndexedDB concurrency were NOT_RUN.",
+    "The extension never fills answers/documents, creates MJobs applications, clicks employer controls or submits applications; no live employer-site journey is claimed.",
+    "No reference implementation code or assets were copied; the companion implementation is clean-room per PR #1153.",
+    "Copilot inline completions: NOT_USED (no attached editor or inline-completion surface was available in this headless Orca worker; the installed copilot binary is chat CLI tooling only)."
+  ],
+  "executed_validation": {
+    "scope": "Local synthetic unit, integration, Node, Vitest and bundled-Chromium checks on current protected main; docs and planning validators on the evidence commit.",
+    "commands": [
+      "node --test --test-isolation=none test/core.test.cjs test/offline.test.cjs test/sidepanel.test.cjs test/draft-review.test.cjs",
+      "python -m pytest -q -p no:cacheprovider tests/browser/test_browser_companion_contact_fill.py tests/browser/test_browser_companion_offline_proof.py",
+      "python -m pytest -q -p no:cacheprovider <combined focused selectors>",
+      "python -m tools.verification.catalogue",
+      "python -m tools.verification.progress validate",
+      "python -m tools.verification.progress_dashboard --check",
+      "python -m tools.ci.check_repository",
+      "python -m tools.verification.agent_skills",
+      "python -m tools.verification.reference_provenance",
+      "python -m tools.verification.commit_provenance --commit HEAD",
+      "git diff --check"
+    ]
+  },
+  "provenance_note": "No source code is changed by this evidence record; it is documentation and planning data only. The companion implementation is merged on main through PRs #1153, #1687 and #1766."
+}

@@ -1,0 +1,158 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-19T23:23:43Z",
+  "reference_id": "MJ-REF-019",
+  "github_issue": 389,
+  "result": "PASS",
+  "closure_link": "Closes #389",
+  "tested_revision": "7971d97aece6f413b3a7b7a5ccfb8b77db0fbb2c",
+  "tested_tree": "fe1c8ad4f923959a43454f6f7b67cc6bfe025746",
+  "protected_prs": [
+    {
+      "number": 1152,
+      "merge_commit": "7479304c1a07da46f6ce3ec0ca742405346337ed",
+      "scope": "Versioned shared semantic field taxonomy, Python/TypeScript mapper, bounded offline resolver, sensitive-context exclusions, online answer-bank review gate retained"
+    },
+    {
+      "number": 1687,
+      "merge_commit": "a142ff38e3c5c642d6ab67046d19992ab194eaf2",
+      "scope": "Profile-isolated offline opt-in/opt-out cached names and bundled-Chromium unpacked-extension proof"
+    },
+    {
+      "number": 1766,
+      "merge_commit": "e4675f9008ec3b3791e55b57e5abf060058e5ee3",
+      "scope": "Read-only companion saved resume draft review with approved-fact verification"
+    }
+  ],
+  "criteria": {
+    "versioned_shared_taxonomy_reusable_by_extension_and_playwright": {
+      "result": "PASS",
+      "evidence": "contracts/semantic_field_taxonomy.v1.json (schema mjobs.semantic-field-taxonomy version 1) is loaded by services/applications/semantic_fields.py for form_analysis and Playwright adapters, imported by apps/web/src/semantic-form-mapper.ts, and embedded read-only by apps/browser-companion/build.cjs into the built core.js for extension offline eligibility.",
+      "tests": [
+        "tests/unit/test_semantic_form_taxonomy.py",
+        "tests/unit/test_application_form_analysis.py",
+        "tests/integration/test_application_form_analysis.py",
+        "apps/web/src/semantic-form-mapper.test.ts",
+        "apps/browser-companion/test/offline.test.cjs::the frozen embedded contract prelude used by the built core is accepted"
+      ]
+    },
+    "offline_opt_in_cache_bounded_safe_fields": {
+      "result": "PASS",
+      "evidence": "Offline name fill is opt-in, uses the extension-origin IndexedDB single consent authority, is bounded by the contract (24h, 32 entries, 64 KiB, 4096 chars), keeps only verified, approved, reviewed, unedited, non-sensitive offline_allowed standard fields (names only), fails closed in private/unknown contexts, and is profile/generation/revision bound.",
+      "tests": [
+        "apps/browser-companion/test/offline.test.cjs",
+        "apps/browser-companion/test/sidepanel.test.cjs",
+        "tests/browser/test_browser_companion_offline_proof.py::test_offline_opt_out_persists_per_profile_and_fails_closed"
+      ]
+    },
+    "conditional_fields_rescanned_after_fill": {
+      "result": "PASS",
+      "evidence": "After a fill changes a field, sidepanel.js rescans the same pinned document up to two more times, rechecks active tab/URL/visibility and blanks/sensitive rules, and offers only newly revealed eligible fields with reviewed values.",
+      "tests": [
+        "apps/browser-companion/test/sidepanel.test.cjs::fields revealed after a fill are rescanned within the same document and safety rules",
+        "apps/browser-companion/test/sidepanel.test.cjs::rescanning stops when the active tab changes after the first fill",
+        "apps/browser-companion/test/sidepanel.test.cjs::a durable opt-out committed during a post-fill rescan stops before revealed fields receive offline values"
+      ]
+    },
+    "backend_online_approved_answer_suggestions_through_review_gates": {
+      "result": "PASS",
+      "evidence": "The MJobs backend-online Answer Bank path provides only verified, user-approved saved-answer suggestions through explicit review gates: apps/api/application_answer_matching.py mounted on /profiles/{profile_id}/applications/{application_id}/answers/match, with sensitive questions refused/review-gated and stale/fingerprint scope checks; web UI apps/web/src/application-answer-matching.tsx and application-review-answers.tsx require explicit user review/selection and durable readback before saving to the Answer Bank. This criterion relies on the pre-existing MJobs web/API approved Answer Bank review path rather than a new companion-side online suggestion producer; no live LLM provider call is added or required.",
+      "tests": [
+        "tests/unit/test_answer_matching.py",
+        "tests/unit/test_answer_matching_acceptance.py",
+        "tests/unit/test_answer_matching_sustain_220.py",
+        "tests/integration/test_application_answer_matching_api.py",
+        "apps/web/src/answer-matching.test.ts",
+        "apps/web/src/application-answer-matching-client.test.ts",
+        "apps/web/src/application-answer-matching.test.tsx",
+        "apps/web/src/application-answer-matching-saved-prompts.test.tsx"
+      ]
+    },
+    "sensitive_fields_excluded_online_and_offline": {
+      "result": "PASS",
+      "evidence": "The shared taxonomy marks sensitive/credential contexts and fields; Python and browser mappers fail closed on unsafe/ambiguous/credential/sensitive context; offline eligibility is restricted to offline_allowed standard fields; assisted online contact fill skips sensitive/legal/password/third-party prompts; uncertain questions cannot receive reusable answer suggestions.",
+      "tests": [
+        "tests/unit/test_semantic_form_taxonomy.py",
+        "apps/web/src/semantic-form-mapper.test.ts",
+        "apps/browser-companion/test/offline.test.cjs",
+        "apps/browser-companion/test/sidepanel.test.cjs::profile contact fills only selected blank standard fields and never sensitive prompts",
+        "tests/browser/test_browser_companion_contact_fill.py::test_reviewed_contact_values_only_fill_eligible_dom_fields",
+        "tests/integration/test_application_answer_matching_api.py"
+      ]
+    }
+  },
+  "runs": [
+    {
+      "kind": "browser companion Node tests",
+      "command": "node --test --test-isolation=none test/core.test.cjs test/offline.test.cjs test/sidepanel.test.cjs test/draft-review.test.cjs",
+      "cwd": "apps/browser-companion",
+      "tests": 76,
+      "passed": 76,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "kind": "synthetic browser companion Playwright proofs",
+      "command": "python -m pytest -q -p no:cacheprovider tests/browser/test_browser_companion_contact_fill.py tests/browser/test_browser_companion_offline_proof.py",
+      "tests": 2,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "kind": "focused Python unit/integration regression",
+      "command": "python -m pytest -q -p no:cacheprovider --junitxml=<private-receipt> <focused selectors>",
+      "tests": 93,
+      "passed": 93,
+      "subtests": 103,
+      "failed": 0,
+      "junit_sha256": "C536C3B2F3902E06358760D31EC20744E19672D94A71072772D64851ED5AFEC9",
+      "per_file": {
+        "tests/unit/test_semantic_form_taxonomy.py": 12,
+        "tests/unit/test_application_form_analysis.py": 7,
+        "tests/integration/test_application_form_analysis.py": 2,
+        "tests/unit/test_answer_matching.py": 18,
+        "tests/unit/test_answer_matching_acceptance.py": 11,
+        "tests/unit/test_answer_matching_sustain_220.py": 14,
+        "tests/integration/test_application_answer_matching_api.py": 6,
+        "tests/unit/test_browser_companion_contract.py": 2,
+        "tests/integration/test_browser_companion_capture_api.py": 1
+      }
+    },
+    {
+      "kind": "web semantic mapper and online answer-bank review tests",
+      "command": "node node_modules/vitest/vitest.mjs run --no-cache --coverage.enabled=false src/semantic-form-mapper.test.ts src/answer-matching.test.ts src/application-answer-matching-client.test.ts src/application-answer-matching.test.tsx src/application-answer-matching-saved-prompts.test.tsx",
+      "cwd": "apps/web",
+      "files": 5,
+      "tests": 155,
+      "passed": 155,
+      "failed": 0,
+      "skipped": 0,
+      "notes": "Used a temporary junction to the local matching dependency cache (vitest 5.0.3); junction removed after run."
+    }
+  ],
+  "limits": [
+    "Browser proofs use bundled synthetic Chromium and mocked extension permission APIs or a scratch profile; live branded Chrome/Edge unpacked install, real employer pages and real multi-panel IndexedDB concurrency were NOT_RUN.",
+    "The backend-online suggestion path is the existing local MJobs approved Answer Bank flow; no live LLM provider call is implemented or claimed.",
+    "No reference implementation code or assets were copied; the implementation follows the issue and MJobs contracts.",
+    "Copilot inline completions: NOT_USED (no attached editor or inline-completion surface was available in this headless Orca worker; the installed copilot binary is chat CLI tooling only)."
+  ],
+  "executed_validation": {
+    "scope": "Local synthetic unit, integration, Node, Vitest and bundled-Chromium checks on current protected main; docs and planning validators on the evidence commit.",
+    "commands": [
+      "node --test --test-isolation=none test/core.test.cjs test/offline.test.cjs test/sidepanel.test.cjs test/draft-review.test.cjs",
+      "python -m pytest -q -p no:cacheprovider tests/browser/test_browser_companion_contact_fill.py tests/browser/test_browser_companion_offline_proof.py",
+      "python -m pytest -q -p no:cacheprovider <combined focused selectors>",
+      "node node_modules/vitest/vitest.mjs run --no-cache --coverage.enabled=false <five selectors>",
+      "python -m tools.verification.catalogue",
+      "python -m tools.verification.progress validate",
+      "python -m tools.verification.progress_dashboard --check",
+      "python -m tools.ci.check_repository",
+      "python -m tools.verification.agent_skills",
+      "python -m tools.verification.reference_provenance",
+      "python -m tools.verification.commit_provenance --commit HEAD",
+      "git diff --check"
+    ]
+  },
+  "provenance_note": "No source code is changed by this evidence record; it is documentation and planning data only. Implementation source is merged on main through PRs #1152, #1687 and #1766."
+}
