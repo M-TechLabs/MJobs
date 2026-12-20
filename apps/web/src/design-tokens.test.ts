@@ -50,6 +50,16 @@ describe('Career Ledger design tokens', () => {
     expect(css).toMatch(/\.application-tracking time/);
     expect(css).toMatch(/\.job-card-field-label/);
   });
+  it('drives page gutters from one token and never negates a CSS function directly',()=>{
+    expect(css).toMatch(/--page-gutter:\s*clamp\(24px,3\.2vw,48px\)/);
+    expect(css).toContain('margin:0 calc(-1 * var(--page-gutter)) 24px');
+    expect(css).not.toMatch(/[\s:]-(?:clamp|min|max|var)\(/);
+  });
+  it('defines the list/detail grid, its 1100px stack point and contained detail scrolling',()=>{
+    expect(css).toContain('.split-view{display:grid;grid-template-columns:minmax(0,1fr) minmax(var(--layout-detail-min),1.1fr)');
+    expect(css).toContain('overscroll-behavior:contain');
+    expect(css).toMatch(/@media\(max-width:1100px\)\{\.split-view\{grid-template-columns:minmax\(0,1fr\)\}/);
+  });
   it('gives quiet buttons explicit hover, active and disabled styles',()=>{
     expect(css).toContain('.ui-button-quiet,button.quiet');
     expect(css).toContain('.ui-button-quiet:hover:not(:disabled),button.quiet:hover:not(:disabled)');
@@ -76,6 +86,18 @@ describe('Career Ledger design tokens', () => {
       for (const state of ['success', 'warning', 'danger', 'info']) {
         expect(contrast(color(block, `color-${state}`), color(block, `color-${state}-bg`)), state).toBeGreaterThanOrEqual(4.5);
       }
+    });
+    it(`${theme} component pairs used by the shared layer meet WCAG 2.1 AA`,()=>{
+      const pairs:[string,string,number][]=[
+        ['color-text','color-surface',4.5],['color-muted','color-bg',4.5],['color-text','color-danger-bg',4.5],
+        ['color-selection-text','color-selection',4.5],['color-rail-muted','color-rail',4.5],['color-rail-text','color-rail-selected',4.5],
+        ['color-link','color-surface',4.5],['color-disabled-text','color-disabled',4.5],['color-accent','color-selection',3],
+        ['color-focus','color-surface',3],['color-border-control','color-bg',3],['color-error-border','color-surface',3],
+      ];
+      for (const [fg,bg,minimum] of pairs) expect(contrast(color(block,fg),color(block,bg)),`${fg} on ${bg}`).toBeGreaterThanOrEqual(minimum);
+    });
+    it(`${theme} declares one overlay elevation`,()=>{
+      expect(block).toMatch(/--elevation-overlay:\s*0 8px 24px rgba\(/);
     });
     it(`${theme} rail brand text meets normal-text contrast`,()=>{
       expect(css).toContain('.sidebar .brand span{color:var(--color-rail-text)}');

@@ -280,7 +280,7 @@ export function MainNavigation({
   const selectDestination=(item:Tab)=>{setMoreOpen(false);onNavigate(item,navigationAnchor(item));};
   return <>
   {!mobile&&<aside className="sidebar">
-    <a className="brand" href="/">M<span>Jobs</span><small>CAREER LEDGER</small></a>
+    <a className="brand" href="/">M<span>Jobs</span><small>Career ledger</small></a>
     <div className="workspace-name"><span>Local workspace</span><Icon name="chevron" size={15}/></div>
     <h2 className="nav-group-label">Daily work</h2>
     <nav aria-label="Main navigation">

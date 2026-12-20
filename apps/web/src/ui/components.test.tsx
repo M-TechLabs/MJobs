@@ -3,7 +3,7 @@ import React, {act} from 'react';
 import {createRoot} from 'react-dom/client';
 import {fireEvent, within} from '@testing-library/dom';
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {Button,Dialog,EmptyState,EvidenceBlock,JobsEmptyActions,RecordCell,RecordRow,RecordTable,SafetyCallout,SkeletonRows,StatusChip} from './components';
+import {Button,Dialog,EmptyState,ErrorState,EvidenceBlock,Field,JobsEmptyActions,LedgerSection,RecordCell,RecordHeader,RecordRow,RecordTable,SafetyCallout,SkeletonRows,SplitView,StatusChip} from './components';
 
 describe('shared Career Ledger primitives',()=>{
  it('renders named semantic chips and evidence state',()=>{
@@ -40,6 +40,37 @@ describe('shared Career Ledger primitives',()=>{
    const dialog=within(host).getByRole('dialog',{name:'More pages'}),closeButton=within(dialog).getByRole('button',{name:'Close'}),last=within(dialog).getByRole('button',{name:'Activity'});
    expect(document.activeElement).toBe(closeButton);last.focus();fireEvent.keyDown(dialog,{key:'Tab'});expect(document.activeElement).toBe(closeButton);closeButton.focus();fireEvent.keyDown(dialog,{key:'Tab',shiftKey:true});expect(document.activeElement).toBe(last);fireEvent.keyDown(dialog,{key:'Escape'});expect(close).toHaveBeenCalled();
    act(()=>root.render(<><button type="button">Open sheet</button><Dialog open={false} title="More pages" onClose={close}><button type="button">Activity</button></Dialog></>));expect(document.activeElement).toBe(opener);
+   act(()=>root.unmount());host.remove();
+ });
+
+ it('wires field labels, hints and errors to the control without replacing its own description',()=>{
+   const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+   act(()=>root.render(<><p id="external-note">Saved locally.</p><Field id="search-name" label="Search name" hint="Shown in the Jobs saved-search view." error="Enter a name to save this search."><input aria-describedby="external-note"/></Field><Field id="search-place" label="Location"><input/></Field></>));
+   const invalid=within(host).getByLabelText('Search name');
+   expect(invalid.getAttribute('aria-invalid')).toBe('true');
+   expect(invalid.getAttribute('aria-describedby')).toBe('external-note search-name-hint search-name-error');
+   expect(host.querySelector('#search-name-error')?.textContent).toBe('Enter a name to save this search.');
+   const valid=within(host).getByLabelText('Location');
+   expect(valid.hasAttribute('aria-invalid')).toBe(false);expect(valid.hasAttribute('aria-describedby')).toBe(false);
+   act(()=>root.unmount());host.remove();
+ });
+ it('announces errors with the problem, the recovery and a retry action',()=>{
+   const host=document.createElement('div');document.body.append(host);const root=createRoot(host);const retry=vi.fn();
+   act(()=>root.render(<ErrorState title="Could not load jobs" problem="The local API did not respond." recovery="Check Local services, then try again." action={<Button onClick={retry}>Try again</Button>}/>));
+   const alert=within(host).getByRole('alert');
+   expect(within(alert).getByRole('heading',{name:'Could not load jobs'})).toBeTruthy();
+   expect(within(alert).getByText('Check Local services, then try again.')).toBeTruthy();
+   fireEvent.click(within(alert).getByRole('button',{name:'Try again'}));expect(retry).toHaveBeenCalledOnce();
+   act(()=>root.unmount());host.remove();
+ });
+ it('names ruled sections, record column headers and the list/detail regions',()=>{
+   const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+   act(()=>root.render(<LedgerSection title="Recent source activity" description="Newest first." action={<Button size="small">Refresh</Button>}><SplitView detailLabel="Job detail" list={<RecordTable label="Jobs"><RecordHeader columns={['Role','Grade','Pay','Source']}/><RecordRow tabIndex={0}><RecordCell>Example role</RecordCell><RecordCell>Good</RecordCell><RecordCell>Unavailable</RecordCell><RecordCell>Fixture board</RecordCell></RecordRow></RecordTable>} detail={<p>Example detail</p>}/></LedgerSection>));
+   expect(within(host).getByRole('region',{name:'Recent source activity'})).toBeTruthy();
+   const table=within(host).getByRole('table',{name:'Jobs'});
+   expect(within(table).getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['Role','Grade','Pay','Source']);
+   expect(within(table).getAllByRole('row')).toHaveLength(2);
+   const detail=within(host).getByRole('region',{name:'Job detail'});expect(detail.getAttribute('tabindex')).toBe('-1');
    act(()=>root.unmount());host.remove();
  });
 });
