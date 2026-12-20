@@ -11,6 +11,10 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Protocol
 from urllib.parse import urlsplit
 
+from services.applications.application_adapter import (
+    ConfiguredPrivateBrowserProfile, OperationEphemeralBrowserProfile,
+)
+
 
 _TOOLS = {
     "mjobs.read": {"resource": {"type": "string", "enum": ["page_summary", "form_structure"]}},
@@ -91,12 +95,21 @@ class MockOwnedBrowserMcpAdapter:
     })
 
     def __init__(self, *, capabilities: frozenset[str] = frozenset(),
-                 policy: BrowserMcpPolicy | None = None):
+                 policy: BrowserMcpPolicy | None = None,
+                 browser_profile: OperationEphemeralBrowserProfile | ConfiguredPrivateBrowserProfile | None = None):
         if (not isinstance(capabilities, frozenset)
                 or not capabilities.issubset(self._ALLOWED_CAPABILITIES)):
             raise ValueError("BROWSER_MCP_CAPABILITIES_INVALID")
         self._capabilities = capabilities
+        if policy is not None and not isinstance(policy, BrowserMcpPolicy):
+            raise ValueError("BROWSER_MCP_POLICY_UNSAFE")
         self._policy = policy if policy is not None else BrowserMcpPolicy()
+        allowed_profiles = (OperationEphemeralBrowserProfile, ConfiguredPrivateBrowserProfile)
+        if browser_profile is not None and not isinstance(browser_profile, allowed_profiles):
+            raise ValueError("BROWSER_MCP_PROFILE_BINDING_INVALID")
+        if self._policy.enabled and browser_profile is None:
+            raise ValueError("BROWSER_MCP_PROFILE_BINDING_REQUIRED")
+        self._browser_profile = browser_profile
 
     @property
     def capabilities(self) -> frozenset[str]:

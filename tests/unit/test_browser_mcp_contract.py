@@ -5,6 +5,9 @@ from services.applications.browser_mcp_contract import (
     BrowserMcpPolicy, BrowserMcpRequest, InMemoryBrowserMcpTransport,
     MockOwnedBrowserMcpAdapter, tool_schemas, validate_tool_call,
 )
+from services.applications.application_adapter import (
+    ConfiguredPrivateBrowserProfile, OperationEphemeralBrowserProfile,
+)
 
 
 class BrowserMcpContractTests(unittest.TestCase):
@@ -99,6 +102,7 @@ class BrowserMcpContractTests(unittest.TestCase):
     def test_mock_adapter_requires_explicit_narrow_capability(self):
         adapter = MockOwnedBrowserMcpAdapter(
             capabilities=frozenset({"read_page_summary"}), policy=self.policy,
+            browser_profile=OperationEphemeralBrowserProfile("op-synthetic", "app-synthetic"),
         )
         proposal = adapter.propose("mjobs.read", {"resource": "page_summary"})
         self.assertEqual(proposal.operation, "read_fixture_summary")
@@ -114,6 +118,23 @@ class BrowserMcpContractTests(unittest.TestCase):
             with self.subTest(capabilities=capabilities), self.assertRaisesRegex(
                     ValueError, "^BROWSER_MCP_CAPABILITIES_INVALID$"):
                 MockOwnedBrowserMcpAdapter(capabilities=capabilities)
+
+    def test_enabled_adapter_requires_existing_typed_profile_binding(self):
+        with self.assertRaisesRegex(ValueError, "^BROWSER_MCP_PROFILE_BINDING_REQUIRED$"):
+            MockOwnedBrowserMcpAdapter(policy=self.policy)
+        with self.assertRaisesRegex(ValueError, "^BROWSER_MCP_PROFILE_BINDING_INVALID$"):
+            MockOwnedBrowserMcpAdapter(policy=self.policy, browser_profile="C:/profile")
+        for profile in (
+            OperationEphemeralBrowserProfile("op-synthetic", "app-synthetic"),
+            ConfiguredPrivateBrowserProfile("op-synthetic", "app-synthetic"),
+        ):
+            with self.subTest(profile=profile.scope):
+                adapter = MockOwnedBrowserMcpAdapter(
+                    policy=self.policy, browser_profile=profile,
+                    capabilities=frozenset({"read_page_summary"}),
+                )
+                proposal = adapter.propose("mjobs.read", {"resource": "page_summary"})
+                self.assertFalse(proposal.execution_available)
 
 
 if __name__ == "__main__":
