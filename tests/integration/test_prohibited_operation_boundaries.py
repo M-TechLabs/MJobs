@@ -23,6 +23,7 @@ from services.agents.registry import (
     AgentToolContext,
     PolicyDecision,
     ReviewDecision,
+    ToolCapability,
     ToolClass,
     ToolRegistry,
 )
@@ -124,6 +125,7 @@ class ProhibitedOperationBoundaryTests(unittest.TestCase):
             handler=submit,
             policy=submission_policy,
             execution_model=_SubmissionResult,
+            capabilities=frozenset({ToolCapability.MOCK_FIXTURE_ACTION}),
         ))
 
         def discover(args, context: AgentToolContext):

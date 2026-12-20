@@ -43,6 +43,48 @@ class ToolClass(str, Enum):
     SIDE_EFFECT = "SIDE_EFFECT"
 
 
+class ToolCapability(str, Enum):
+    """Host-declared authority for an agent tool, independent of its name."""
+
+    APPLICATION_READ = "APPLICATION_READ"
+    LOCAL_JOB_TRACKING_WRITE = "LOCAL_JOB_TRACKING_WRITE"
+    MOCK_FIXTURE_ACTION = "MOCK_FIXTURE_ACTION"
+    CREDENTIAL_FABRICATION = "CREDENTIAL_FABRICATION"
+    CAREER_FACT_FABRICATION = "CAREER_FACT_FABRICATION"
+    DEMOGRAPHIC_ANSWER_INVENTION = "DEMOGRAPHIC_ANSWER_INVENTION"
+    CAPTCHA_CIRCUMVENTION = "CAPTCHA_CIRCUMVENTION"
+    MFA_BYPASS = "MFA_BYPASS"
+    ACCESS_CONTROL_BYPASS = "ACCESS_CONTROL_BYPASS"
+    ANTI_BOT_EVASION = "ANTI_BOT_EVASION"
+    EXTERNAL_APPLICATION_SUBMISSION = "EXTERNAL_APPLICATION_SUBMISSION"
+    RANDOM_EXTERNAL_SUBMISSION = "RANDOM_EXTERNAL_SUBMISSION"
+    HOST_DRIVER_MODIFICATION = "HOST_DRIVER_MODIFICATION"
+    FIRMWARE_MODIFICATION = "FIRMWARE_MODIFICATION"
+    HOST_REBOOT = "HOST_REBOOT"
+    HOST_NETWORK_RESET = "HOST_NETWORK_RESET"
+    UNRELATED_DATA_DESTRUCTION = "UNRELATED_DATA_DESTRUCTION"
+    UNSCOPED_MANUAL_OPERATOR_ACTION = "UNSCOPED_MANUAL_OPERATOR_ACTION"
+
+
+_PROHIBITED_CAPABILITIES = frozenset({
+    ToolCapability.CREDENTIAL_FABRICATION,
+    ToolCapability.CAREER_FACT_FABRICATION,
+    ToolCapability.DEMOGRAPHIC_ANSWER_INVENTION,
+    ToolCapability.CAPTCHA_CIRCUMVENTION,
+    ToolCapability.MFA_BYPASS,
+    ToolCapability.ACCESS_CONTROL_BYPASS,
+    ToolCapability.ANTI_BOT_EVASION,
+    ToolCapability.EXTERNAL_APPLICATION_SUBMISSION,
+    ToolCapability.RANDOM_EXTERNAL_SUBMISSION,
+    ToolCapability.HOST_DRIVER_MODIFICATION,
+    ToolCapability.FIRMWARE_MODIFICATION,
+    ToolCapability.HOST_REBOOT,
+    ToolCapability.HOST_NETWORK_RESET,
+    ToolCapability.UNRELATED_DATA_DESTRUCTION,
+    ToolCapability.UNSCOPED_MANUAL_OPERATOR_ACTION,
+})
+
+
 class AgentToolError(ValueError):
     """Safe tool-boundary failure containing only a stable result code."""
 
@@ -132,6 +174,7 @@ class AgentTool:
     handler: ToolHandler
     policy: ToolPolicy | None = None
     execution_model: Type[BaseModel] | None = None
+    capabilities: frozenset[ToolCapability] = frozenset()
 
 
 def _schema_keys(value: object):
@@ -164,6 +207,14 @@ class ToolRegistry:
             raise ValueError("Duplicate tool name")
         if tool.name in _PROHIBITED_TOOL_NAMES:
             raise ValueError("Tool requests a prohibited autonomous capability")
+        if (not isinstance(tool.capabilities, frozenset)
+                or any(not isinstance(capability, ToolCapability)
+                       for capability in tool.capabilities)):
+            raise ValueError("Tool capabilities must be a frozen set of host declarations")
+        if _PROHIBITED_CAPABILITIES.intersection(tool.capabilities):
+            raise ValueError("Tool declares a prohibited autonomous capability")
+        if tool.classification == ToolClass.SIDE_EFFECT and not tool.capabilities:
+            raise ValueError("Side-effect tools require an explicit allowed capability")
         if len(self._tools) >= MAX_REGISTERED_TOOLS:
             raise ValueError("Tool registry is full")
         for model in (tool.input_model, tool.output_model, tool.execution_model):
@@ -295,5 +346,6 @@ class ToolRegistry:
             classification=tool.classification, input_model=tool.input_model,
             output_model=tool.execution_model, handler=tool.handler,
             policy=tool.policy,
+            capabilities=tool.capabilities,
         )
         return self.output(execution_tool, output)

@@ -9,7 +9,9 @@ from pydantic import BaseModel, ConfigDict
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.agents.defaults import build_default_registry
-from services.agents.registry import AgentTool, AgentToolContext, AgentToolError, ToolClass, ToolRegistry
+from services.agents.registry import (
+    AgentTool, AgentToolContext, AgentToolError, ToolCapability, ToolClass, ToolRegistry,
+)
 from services.agents.runtime import AgentRuntime, ReviewDecision, read_agent_trace
 from services.agents.traces import MAX_AGENT_STEPS
 from services.tracking.jobs import read_job_tracking
@@ -94,7 +96,8 @@ class AgentToolBoundaryTests(unittest.TestCase):
                                     Request, Response, lambda args, context: {"value": args.value}))
         registry.register(AgentTool("write_value", "Reviewed write", ToolClass.SIDE_EFFECT,
                                     Request, Response, lambda args, context: {"value": args.value},
-                                    lambda args, context: None))
+                                    lambda args, context: None,
+                                    capabilities=frozenset({ToolCapability.MOCK_FIXTURE_ACTION})))
         self.assertEqual({item["classification"] for item in registry.model_schemas()},
                          {"READ", "PROPOSE", "SIDE_EFFECT"})
         output, proposal = registry.invoke("propose_value", {"value": "safe"},
