@@ -160,6 +160,7 @@ import { SettingsTransfer } from './settings-transfer';
 import { DataExport } from './data-export';
 import { SheetsTrackerPreview } from './sheets-tracker-preview';
 import { SourceRelationshipGraph } from './source-relationship-graph';
+import { EnrolledPublicSourceRow, SourcesOverviewHeader, SourcesSectionAnchor } from './sources-overview';
 import { RetentionActivity } from './feature-connections';
 import { OperationNotifications } from './operation-notifications';
 import { DesktopNotifications } from './desktop-notifications';
@@ -185,7 +186,7 @@ import { createBrowserJobExtractionCaptureClient } from './browser-job-extractio
 import type { BrowserJobExtractionConfirmedPayload } from './browser-job-extraction-confirmation';
 import './style.css';
 import { Icon } from './icons';
-import { EmptyState, JobsEmptyActions } from './ui/components';
+import { Button, EmptyState, JobsEmptyActions, LedgerSection, RecordTable, StatusChip } from './ui/components';
 
 const sourceCandidateReviewClient = createSourceCandidateReviewClient();
 const applicationPriorityClient = createApplicationPriorityClient();
@@ -2884,20 +2885,119 @@ function App() {
         }}
         onRefresh={()=>{void refresh().catch(error=>setError(String(error)));void readiness();}}
       />}
-      {contentTab==='Sources'&&<>
-        <div id="sources"><SourceRelationshipGraph profileId={profileId||null}/><SourceHealthDashboard globalSources={sources} companySources={companySources} companyPagination={{
-          totalCount: companySourcesTotalCount,
-          pageNumber: companySourcesPageNumber,
-          hasMore: companySourcesHasMore,
-          loading: companySourcesLoading,
-          busy: !!busy,
-          pageError: companySourcesError,
-          canRetryPage: !!companySourcesFailedNavigation&&companySourcesFailedNavigation.profileId===profileId&&companySourcesFailedNavigation.fromPageNumber===companySourcesPageNumber,
-          retryPageLabel: companySourcesFailedNavigation&&companySourcesFailedNavigation.pageNumber<companySourcesPageNumber?'Retry previous page':'Retry next page',
-          onPreviousPage: ()=>void loadCompanySourcesPage(profileId,{cursor:companySourcesPageCursors.current[companySourcesPageNumber-2]??null,pageNumber:companySourcesPageNumber-1}),
-          onNextPage: ()=>{if(companySourcesNextCursor)void loadCompanySourcesPage(profileId,{cursor:companySourcesNextCursor,pageNumber:companySourcesPageNumber+1});},
-          onRetryPage: ()=>{if(companySourcesFailedNavigation)void loadCompanySourcesPage(profileId,{cursor:companySourcesFailedNavigation.cursor,pageNumber:companySourcesFailedNavigation.pageNumber});},
-        }}/></div>
+      {contentTab==='Sources'&&<div className="sources-ledger">
+        <SourcesOverviewHeader
+          publicSourcesCount={sources.length}
+          enabledPublicSourcesCount={sources.filter(source=>source.enabled).length}
+          companySourcesCount={typeof companySourcesTotalCount==='number'?companySourcesTotalCount:companySources.length}
+          candidateCount={sourceCandidates.length}
+          searchProfileCount={searchProfiles.length}
+          hasProfile={!!profileId}
+          onAddSource={()=>{
+            const section=document.getElementById('add-source');
+            section?.scrollIntoView({behavior:'smooth',block:'start'});
+            const select=document.getElementById('sources-provider-select');
+            if(select instanceof HTMLSelectElement)select.focus({preventScroll:true});
+          }}
+        />
+        <SourcesSectionAnchor
+          id="add-source"
+          title="Public job sources"
+          description="Reads supported public job listings. Source policies and provider cooldowns apply to every collection; aggregator listings are discovery evidence and do not verify an employer’s application provider. No login or application submission is performed."
+        >
+          <form className="sources-add-form" onSubmit={e=>{e.preventDefault();void action('Saving source',async()=>{
+            await api('/sources',{method:'PUT',body:JSON.stringify({provider:sourceProvider,tenant:sourceProvider==='lever'?`${leverRegion}:${tenant}`:sourceProvider==='greenhouse'?tenant:'default',enabled:true,poll_interval:sourceIntervalMinutes*60,concurrency:sourceConcurrency,request_timeout:sourceTimeout,rate_limit:sourceProvider==='yubhub'?Math.min(sourceRate,30):sourceRate,jitter_seconds:sourceJitter})});
+            setTenant('');setNotice('Source saved. Create a search profile below to enable scheduled discovery.');
+          });}}>
+            <div className="source-add sources-add-grid" data-first-run-anchor="enable-sources">
+              <label>Source provider<select id="sources-provider-select" aria-label="Source provider" value={sourceProvider} onChange={e=>selectSourceProvider(e.target.value)}><option value="greenhouse">Greenhouse employer board</option><option value="lever">Lever employer board</option><option value="remotive">Remotive</option><option value="remoteok">RemoteOK</option><option value="wwr">We Work Remotely</option><option value="arbeitnow">Arbeitnow (Europe)</option><option value="usajobs">USAJOBS (recent federal IT)</option><option value="yubhub">YubHub public backend jobs</option></select></label>
+              {sourceProvider==='lever'&&<><label>Lever region<select aria-label="Lever region" value={leverRegion} onChange={e=>setLeverRegion(e.target.value)}><option value="global">Global</option><option value="eu">Europe</option></select></label><label>Lever site<input required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" value={tenant} onChange={e=>setTenant(e.target.value)} placeholder="Company site name from its Lever URL"/></label></>}
+              {sourceProvider==='greenhouse'&&<label>Board token<input required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" value={tenant} onChange={e=>setTenant(e.target.value)} placeholder="e.g. greenhouse"/></label>}
+              <label>Interval (minutes)<input type="number" min={5} max={10080} required value={sourceIntervalMinutes} onChange={e=>setSourceIntervalMinutes(Number(e.target.value))}/></label>
+              <Button type="submit" disabled={!!busy}>{['greenhouse','lever'].includes(sourceProvider)?'Add board':'Add source'}</Button>
+            </div>
+            <details className="sources-inline-details sources-advanced-disclosure">
+              <summary>Request limits and schedule jitter</summary>
+              <div className="two-col sources-advanced-grid">
+                <label>Request timeout (seconds)<input type="number" min={2} max={60} value={sourceTimeout} onChange={e=>setSourceTimeout(Number(e.target.value))}/></label>
+                <label>Rate limit (requests/minute)<input type="number" min={1} max={sourceProvider==='yubhub'?30:600} value={sourceRate} onChange={e=>setSourceRate(Math.min(Number(e.target.value),sourceProvider==='yubhub'?30:600))}/></label>
+                <label>Source concurrency<input type="number" min={1} max={8} value={sourceConcurrency} onChange={e=>setSourceConcurrency(Number(e.target.value))}/></label>
+                <label>Schedule jitter (seconds)<input type="number" min={0} max={300} value={sourceJitter} onChange={e=>setSourceJitter(Number(e.target.value))}/></label>
+              </div>
+              <p className="muted sources-provider-note">Greenhouse uses an employer board token; Lever uses its company site name and region. Remotive, RemoteOK, and We Work Remotely use one global feed each. Arbeitnow reads the latest Europe-focused page (incomplete coverage). USAJOBS reads up to 25 recent federal IT announcements opened in the last seven calendar days.</p>
+            </details>
+          </form>
+          {sources.length===0?(
+            <EmptyState
+              title="No public job sources enrolled"
+              reason="Choose an authorized provider above and add it to start tracking source health and collecting jobs."
+            />
+          ):(
+            <div className="sources-enrolled-list">
+              <RecordTable label="Enrolled public job sources">
+                {sources.map(source=>(
+                  <EnrolledPublicSourceRow
+                    key={source.id}
+                    id={source.id}
+                    name={source.name}
+                    provider={source.provider}
+                    tenant={source.tenant}
+                    strategy={source.strategy}
+                    enabled={source.enabled}
+                    healthStatus={source.health_status}
+                    jobsSeen={source.jobs_seen}
+                    pollIntervalSeconds={source.poll_interval}
+                    requestTimeoutSeconds={source.request_timeout}
+                    rateLimit={source.rate_limit}
+                    concurrency={source.concurrency}
+                    jitterSeconds={source.jitter_seconds}
+                    capabilities={source.capabilities?.capabilities}
+                    lastSuccessLabel={stamp(source.last_success)}
+                    backoffUntilLabel={source.backoff_until?stamp(source.backoff_until):null}
+                    lastError={source.last_error}
+                    busy={!!busy}
+                    hasProfile={!!profileId}
+                    onCollect={()=>void action('Collecting public jobs',async()=>{await queue('/sources/'+source.id+'/collect',request());setTab('Jobs');})}
+                    onToggleEnabled={()=>void action('Updating source',async()=>{await api('/sources',{method:'PUT',body:JSON.stringify({provider:source.provider,tenant:source.tenant,enabled:!source.enabled,poll_interval:source.poll_interval,concurrency:source.concurrency,request_timeout:source.request_timeout,rate_limit:source.rate_limit,jitter_seconds:source.jitter_seconds})});})}
+                  />
+                ))}
+              </RecordTable>
+            </div>
+          )}
+        </SourcesSectionAnchor>
+        <div id="sources">
+          <SourceHealthDashboard globalSources={sources} companySources={companySources} companyPagination={{
+            totalCount: companySourcesTotalCount,
+            pageNumber: companySourcesPageNumber,
+            hasMore: companySourcesHasMore,
+            loading: companySourcesLoading,
+            busy: !!busy,
+            pageError: companySourcesError,
+            canRetryPage: !!companySourcesFailedNavigation&&companySourcesFailedNavigation.profileId===profileId&&companySourcesFailedNavigation.fromPageNumber===companySourcesPageNumber,
+            retryPageLabel: companySourcesFailedNavigation&&companySourcesFailedNavigation.pageNumber<companySourcesPageNumber?'Retry previous page':'Retry next page',
+            onPreviousPage: ()=>void loadCompanySourcesPage(profileId,{cursor:companySourcesPageCursors.current[companySourcesPageNumber-2]??null,pageNumber:companySourcesPageNumber-1}),
+            onNextPage: ()=>{if(companySourcesNextCursor)void loadCompanySourcesPage(profileId,{cursor:companySourcesNextCursor,pageNumber:companySourcesPageNumber+1});},
+            onRetryPage: ()=>{if(companySourcesFailedNavigation)void loadCompanySourcesPage(profileId,{cursor:companySourcesFailedNavigation.cursor,pageNumber:companySourcesFailedNavigation.pageNumber});},
+          }}/>
+        </div>
+        <LedgerSection
+          title="Discovered source candidates"
+          description="Review sites recorded from your captures. Recording a site does not inspect it, enable collection, or confirm it is a supported job source."
+          action={<StatusChip variant="attribute">{sourceCandidates.length} saved</StatusChip>}
+        >
+          <div className="sources-candidate-section" aria-label="Discovered source candidates">
+            <form className="sources-report-form" aria-label="Report a source site" onSubmit={event=>{event.preventDefault();void reportSourceCandidate();}}>
+              <p className="muted">Know the site but not the job title or employer? Record the URL and optional reported origin; MJobs will not open it.</p>
+              <div className="two-col"><label>Source site URL<input aria-label="Source site URL" type="url" maxLength={2000} required disabled={!!busy||!profileId} value={sourceReportUrl} onChange={event=>setSourceReportUrl(event.target.value)}/></label><label>Reported discovery origin<input aria-label="Reported discovery origin for source site" maxLength={253} disabled={!!busy||!profileId} value={sourceReportOrigin} onChange={event=>setSourceReportOrigin(event.target.value)} placeholder="For example, LinkedIn"/></label></div>
+              <Button type="submit" disabled={!!busy||!profileId||!sourceReportUrl.trim()}>Record source URL</Button>
+            </form>
+            <SourceCandidateReviewPanel profileId={profileId||null} client={sourceCandidateReviewClient}
+              refreshToken={sourceCandidates.map(candidate=>`${candidate.id}:${candidate.last_seen_at}:${candidate.state}`).join('|')}
+              onOpenJob={jobId=>{setTab('Jobs');void showJob(jobId).catch(error=>setError(String(error)));}}
+              onOpenApplication={applicationId=>{void showApp(applicationId).catch(error=>setError(String(error)));}}/>
+            <p className="safety sources-safety-note">Review status is not collection authorization. No source is enabled by capture or review.</p>
+          </div>
+        </LedgerSection>
         <div id="companies"><CompanySources rows={companySources} busy={!!busy} loading={companySourcesLoading}
           profileSelected={!!profileId} selectedProfileId={profileId || null}
           totalCount={companySourcesTotalCount} pageNumber={companySourcesPageNumber} hasMore={companySourcesHasMore}
@@ -2942,18 +3042,6 @@ function App() {
             setNotice('Company source preference saved.');
           });
         }}/></div>
-        <section className="panel" aria-label="Discovered source candidates"><div className="toolbar"><div><h2>Discovered source candidates</h2><p>Review sites recorded from your captures. Recording a site does not inspect it, enable collection, or confirm it is a supported job source.</p></div><span className="tag">{sourceCandidates.length} saved</span></div>
-          <form aria-label="Report a source site" onSubmit={event=>{event.preventDefault();void reportSourceCandidate();}}>
-            <p className="muted">Know the site but not the job title or employer? Record the URL and optional reported origin; MJobs will not open it.</p>
-            <div className="two-col"><label>Source site URL<input aria-label="Source site URL" type="url" maxLength={2000} required disabled={!!busy||!profileId} value={sourceReportUrl} onChange={event=>setSourceReportUrl(event.target.value)}/></label><label>Reported discovery origin<input aria-label="Reported discovery origin for source site" maxLength={253} disabled={!!busy||!profileId} value={sourceReportOrigin} onChange={event=>setSourceReportOrigin(event.target.value)} placeholder="For example, LinkedIn"/></label></div>
-            <button className="primary" disabled={!!busy||!profileId||!sourceReportUrl.trim()}>Record source URL</button>
-          </form>
-          <SourceCandidateReviewPanel profileId={profileId||null} client={sourceCandidateReviewClient}
-            refreshToken={sourceCandidates.map(candidate=>`${candidate.id}:${candidate.last_seen_at}:${candidate.state}`).join('|')}
-            onOpenJob={jobId=>{setTab('Jobs');void showJob(jobId).catch(error=>setError(String(error)));}}
-            onOpenApplication={applicationId=>{void showApp(applicationId).catch(error=>setError(String(error)));}}/>
-          <p className="safety">Review status is not collection authorization. No source is enabled by capture or review.</p>
-        </section>
         {operationMode==='PERSONAL'&&<CompanyDiscoveryRequests rows={discoveryRequests} busy={!!busy||companyRequestsLoading} loading={companyRequestsLoading}
           onReview={(row,website,confirmCompanyIdentity)=>action('Reviewing company website',async()=>{
             try {await queue('/company-discovery/requests/'+encodeURIComponent(row.id)+'/review',{website:website.trim(),revision:row.revision,confirm_company_identity:confirmCompanyIdentity});}
@@ -2964,126 +3052,116 @@ function App() {
             setNotice('Company discovery request dismissed.');
           })}/>}
         {operationMode==='PERSONAL'&&<CompanyDiscovery profileId={profileId||null} busy={!!busy} onDiscover={(selectedProfileId,companyName,companyWebsite)=>action('Discovering company jobs',()=>discoverCompany(selectedProfileId,companyName,companyWebsite))}/>}
-        <section className="panel">
-          <h2>Public job sources</h2>
-          <p>Reads supported public job listings. Greenhouse uses an employer board token; Lever uses its company site name and global or Europe region. Remotive, RemoteOK, and We Work Remotely use one global feed each. Arbeitnow reads the latest page of a Europe-focused public feed; coverage is incomplete and remote labels do not confirm country eligibility. USAJOBS reads up to 25 recent federal IT announcements opened in the last seven calendar days; it does not cover every government job. Source policies and provider cooldowns apply to every collection. Aggregator listings are discovery evidence; they do not verify an employer’s application provider. No login or application submission is performed.</p>
-          <form onSubmit={e=>{e.preventDefault();void action('Saving source',async()=>{
-            await api('/sources',{method:'PUT',body:JSON.stringify({provider:sourceProvider,tenant:sourceProvider==='lever'?`${leverRegion}:${tenant}`:sourceProvider==='greenhouse'?tenant:'default',enabled:true,poll_interval:sourceIntervalMinutes*60,concurrency:sourceConcurrency,request_timeout:sourceTimeout,rate_limit:sourceProvider==='yubhub'?Math.min(sourceRate,30):sourceRate,jitter_seconds:sourceJitter})});
-            setTenant('');setNotice('Source saved. Create a search profile below to enable scheduled discovery.');
-          });}}>
-            <div className="source-add" data-first-run-anchor="enable-sources">
-              <label>Source provider<select aria-label="Source provider" value={sourceProvider} onChange={e=>selectSourceProvider(e.target.value)}><option value="greenhouse">Greenhouse employer board</option><option value="lever">Lever employer board</option><option value="remotive">Remotive</option><option value="remoteok">RemoteOK</option><option value="wwr">We Work Remotely</option><option value="arbeitnow">Arbeitnow (Europe)</option><option value="usajobs">USAJOBS (recent federal IT)</option><option value="yubhub">YubHub public backend jobs</option></select></label>
-              {sourceProvider==='lever'&&<><label>Lever region<select aria-label="Lever region" value={leverRegion} onChange={e=>setLeverRegion(e.target.value)}><option value="global">Global</option><option value="eu">Europe</option></select></label><label>Lever site<input required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" value={tenant} onChange={e=>setTenant(e.target.value)} placeholder="Company site name from its Lever URL"/></label></>}
-              {sourceProvider==='greenhouse'&&<label>Board token<input required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,79}" value={tenant} onChange={e=>setTenant(e.target.value)} placeholder="e.g. greenhouse"/></label>}
-              <label>Interval (minutes)<input type="number" min={5} max={10080} required value={sourceIntervalMinutes} onChange={e=>setSourceIntervalMinutes(Number(e.target.value))}/></label>
-              <button disabled={!!busy}>{['greenhouse','lever'].includes(sourceProvider)?'Add board':'Add source'}</button>
-            </div>
-            <div className="two-col">
-              <label>Request timeout (seconds)<input type="number" min={2} max={60} value={sourceTimeout} onChange={e=>setSourceTimeout(Number(e.target.value))}/></label>
-              <label>Rate limit (requests/minute)<input type="number" min={1} max={sourceProvider==='yubhub'?30:600} value={sourceRate} onChange={e=>setSourceRate(Math.min(Number(e.target.value),sourceProvider==='yubhub'?30:600))}/></label>
-              <label>Source concurrency<input type="number" min={1} max={8} value={sourceConcurrency} onChange={e=>setSourceConcurrency(Number(e.target.value))}/></label>
-              <label>Schedule jitter (seconds)<input type="number" min={0} max={300} value={sourceJitter} onChange={e=>setSourceJitter(Number(e.target.value))}/></label>
-            </div>
-          </form>
-        </section>
-        {sources.map(source=><section className="panel" key={source.id}>
-          <div className="toolbar"><div><h2>{source.name}</h2><p>{source.provider} / {source.tenant} · {source.jobs_seen} jobs collected</p></div><span className="tag">{source.enabled?source.health_status:'DISABLED'}</span></div>
-          <p>{source.strategy} · every {source.poll_interval/60} minutes · timeout {source.request_timeout}s · rate {source.rate_limit}/min · concurrency {source.concurrency} · jitter ≤ {source.jitter_seconds}s</p>
-          <p className="muted">Capabilities: {source.capabilities?.capabilities?.join(', ')||'Not declared'}</p>
-          {source.provider==='arbeitnow'&&<p><a href="https://www.arbeitnow.com/" target="_blank" rel="noopener noreferrer">Jobs supplied by Arbeitnow</a>. Latest public page only; coverage is incomplete. Remote labels do not confirm country eligibility.</p>}
-          {source.provider==='usajobs'&&<p><a href="https://www.usajobs.gov/" target="_blank" rel="noopener noreferrer">USAJOBS federal announcements</a>. Unofficial MJobs integration; not operated or endorsed by OPM. Recent federal IT jobs only: up to 25 announcements from a seven-day opening window. Coverage is incomplete. Telework eligibility does not establish fully remote work.</p>}
-          {source.provider==='yubhub'&&<p><a href="https://yubhub.co" target="_blank" rel="noopener noreferrer">Data by YubHub</a>. Fixed public search for up to 10 US remote backend engineering jobs. No login, employer verification, or application submission.</p>}
-          <p>Last success: {stamp(source.last_success)}</p>
-          {source.backoff_until&&<p className="alert">Backoff until {stamp(source.backoff_until)}: {source.last_error}</p>}
-          <button disabled={!!busy||!profileId||!source.enabled} onClick={()=>void action('Collecting public jobs',async()=>{await queue('/sources/'+source.id+'/collect',request());setTab('Jobs');})}>Collect now</button>{' '}
-          <button className="quiet" disabled={!!busy} onClick={()=>void action('Updating source',async()=>{await api('/sources',{method:'PUT',body:JSON.stringify({provider:source.provider,tenant:source.tenant,enabled:!source.enabled,poll_interval:source.poll_interval,concurrency:source.concurrency,request_timeout:source.request_timeout,rate_limit:source.rate_limit,jitter_seconds:source.jitter_seconds})});})}>{source.enabled?'Disable':'Enable'}</button>
-        </section>)}
-        <section className="panel">
-          <div className="toolbar"><div><h2 id="automation" data-first-run-anchor="configure-desired-jobs">Scheduled search profiles</h2><p>Profiles are data-driven. The scheduler evaluates each enabled source independently and queues durable discovery work when it is due.</p></div><span className="tag">{searchProfiles.length} saved</span></div>
-          {collectionState.unavailable&&<p role="alert">{COLLECTION_STORAGE_ERROR}</p>}
-          {collectionState.intents.some(intent=>intent.profile_id!==profileId)&&<p role="status">Another profile has an unresolved collection. Select that profile to reconcile its original request before collecting again.</p>}
-          {collectionState.intents.filter(intent=>intent.profile_id===profileId).map(intent=><div role="status" aria-label="Unresolved saved-search collection" key={collectionStorageKey(intent)}>
-            <p>A collection for {searchProfiles.find(search=>search.id===intent.search_profile_id)?.name||'a saved search'} from {sources.find(source=>source.id===intent.source_id)?.name||'its saved source'} is unresolved. Reconcile its original request before starting another collection. Reconciliation only reads saved status.</p>
-            <button type="button" disabled={!!busy} onClick={()=>void runSavedSearchCollection(intent,false)}>Reconcile collection</button>
-          </div>)}
-          {!profileId?<p className="muted">Select or create a career profile before adding a scheduled search.</p>:<form onSubmit={e=>{e.preventDefault();void action(editingSearchId?'Updating search profile':'Saving search profile',async()=>{
-            const selected=searchProfiles.find(search=>search.id===editingSearchId&&search.profile_id===profileId);
-            const existingTitles=selected?.criteria.include_titles;
-            const titles=existingTitles&&searchTitles===existingTitles.join('\n')
-              ?existingTitles:searchTitles.split(/[\n,]+/).map(value=>value.trim()).filter(Boolean);
-            const residenceState=canUseSearchResidenceState?searchRemoteResidenceState.trim().toUpperCase()||null:null;
-            const employmentTypes=selected&&searchEmployment===(selected.criteria.employment_types[0]||'')
-              ?selected.criteria.employment_types:searchEmployment?[searchEmployment]:[];
-            const states=searchStates.split(/[\n,]+/).map(value=>value.trim().toUpperCase()).filter(Boolean);
-            const cities=searchCities.split(/[\n,]+/).map(value=>value.trim()).filter(Boolean);
-            const savedCriteria={include_titles:titles,optional_skills:searchOptionalSkills,remote:searchRemote,employment_types:employmentTypes,remote_residence_state:residenceState,states,cities,work_arrangements:searchWorkArrangements};
-            const creationDefaults=selected?{}:{enabled:true,scheduler:savedSearchSchedulerPayload(savedSearchScheduleValue())};
-            if(editingSearchId&&!selected)throw new Error('Reload the saved search before updating it.');
-            if(!campaignConfiguration)throw new Error('The saved campaign configuration could not be read.');
-            const campaignFields=!selected||currentCampaignOverride?{campaign_configuration:campaignConfiguration}:{};
-            const sourceIds=searchSource==='all'?[]:searchSource==='preserve'?selected?.source_ids||[]:[searchSource];
-            await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:selected?.id||crypto.randomUUID(),profile_id:profileId,name:searchName,...savedCriteria,source_ids:sourceIds,...creationDefaults,...campaignFields})});
-            if(profileRef.current!==profileId)return;
-            setCampaignOverride(null);
-            setSearchName('');setSearchTitles('');setSearchOptionalSkills([]);setSearchRemote('ANY');setSearchEmployment('FULL_TIME');setSearchRemoteResidenceState('');setSearchStates('');setSearchCities('');setSearchWorkArrangements([]);setSearchSource('all');setEditingSearchId('');setNotice(selected?`Updated ${searchName}.`:'Search saved. Its schedule is off until you enable it on the saved search.');
-          });}}>
-            <SearchProfileSeed disabled={!!busy} onApply={applySearchProfileSeed}/>
-            <TechnologySkillSeed values={searchOptionalSkills} disabled={!!busy} onChange={setSearchOptionalSkills}/>
-            <div className="two-col">
-              <label>Search name<input required maxLength={200} value={searchName} onChange={e=>setSearchName(e.target.value)} placeholder="Remote IT / Infrastructure"/></label>
-              <label>Source<select value={searchSource} onChange={e=>setSearchSource(e.target.value)}>{searchSource==='preserve'&&<option value="preserve">Keep selected sources</option>}<option value="all">All enabled sources</option>{sources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</select></label>
-              <label>Remote preference<select value={searchRemote} onChange={e=>setSearchRemote(e.target.value as 'ANY'|'REQUIRED'|'EXCLUDED')}><option value="ANY">Any</option><option value="REQUIRED">Remote required</option><option value="EXCLUDED">Exclude remote</option></select></label>
-              <label>Employment type<select value={searchEmployment} onChange={e=>setSearchEmployment(e.target.value)}><option value="">Any</option><option value="FULL_TIME">Full-time</option><option value="PART_TIME">Part-time</option><option value="CONTRACT">Contract</option><option value="CONTRACT_TO_HIRE">Contract-to-hire</option><option value="TEMPORARY">Temporary</option><option value="INTERNSHIP">Internship</option><option value="OTHER">Other</option></select></label>
-            </div>
-            <label>Include titles<textarea required={!editingSearchId} value={searchTitles} onChange={e=>setSearchTitles(e.target.value)} placeholder={"System Administrator\nInfrastructure Engineer\nNOC Engineer"}/></label>
-            {canUseSearchResidenceState&&<label>Remote work must allow this US state<input aria-label="Remote work eligible state" value={searchRemoteResidenceState} maxLength={2} onChange={e=>setSearchRemoteResidenceState(e.target.value.toUpperCase())} placeholder="OK"/><span className="muted">Leave blank when eligibility is unknown.</span></label>}
-            <label>Allowed states<textarea aria-label="Allowed states" value={searchStates} onChange={e=>setSearchStates(e.target.value)} placeholder="OK\nTX"/></label>
-            <label>Allowed cities<textarea aria-label="Allowed cities" value={searchCities} onChange={e=>setSearchCities(e.target.value)} placeholder="Durant\nDenison\nSherman"/></label>
-            <fieldset><legend>Work arrangement</legend>{(['REMOTE','HYBRID','ONSITE'] as const).map(value=><label key={value}><input type="checkbox" checked={searchWorkArrangements.includes(value)} onChange={e=>setSearchWorkArrangements(current=>e.target.checked?[...current,value]:current.filter(item=>item!==value))}/>{value==='REMOTE'?'Remote':value==='HYBRID'?'Hybrid':'On-site'}</label>)}</fieldset>
-            {campaignConfiguration?<CampaignConfigurationEditor value={campaignConfiguration} disabled={!!busy} onChange={value=>setCampaignOverride({profileId,searchId:editingSearchId,value})}/>:<p role="status">The saved campaign configuration is unavailable. Reload it before updating this search.</p>}
-            <button disabled={!!busy||!campaignConfiguration}>{editingSearchId?'Update search':'Save search'}</button>{editingSearchId&&<button type="button" className="quiet" disabled={!!busy} onClick={()=>{setEditingSearchId('');setCampaignOverride(null);setSearchName('');setSearchTitles('');setSearchOptionalSkills([]);setSearchRemote('ANY');setSearchEmployment('FULL_TIME');setSearchRemoteResidenceState('');setSearchStates('');setSearchCities('');setSearchWorkArrangements([]);setSearchSource('all');}}>Cancel editing</button>}
-            {sources.length===0&&<p className="muted">No sources enrolled yet. Save this search now and add sources next; scheduled discovery stays off.</p>}
-          </form>}
-          {searchProfiles.map(search=>{
-            const viewOnly=isJobsFilterSnapshot(search);
-            const savedSchedule=savedSearchScheduleValue(search.scheduler||search.criteria.scheduler);
-            const schedule=searchScheduleDrafts[search.id]||savedSchedule;
-            const collectionSources=enabledSourcesForSearch(search,sources);
-            const selectedCollectionSourceId=searchCollectionSourceIds[search.id]||'';
-            const collectionSource=sourceForSearchCollection(search,sources,profileId,selectedCollectionSourceId);
-            const collectionBackedOff=!!collectionSource&&sourceCollectionBackedOff(collectionSource);
-            const collectionUnavailableMessage=!search.enabled?'Resume this search to collect jobs with it.'
-              :search.profile_id!==profileId?'Select this search’s career profile before collecting.'
-              :!sources.some(source=>source.enabled)?'No enabled sources are enrolled. Enable an enrolled source in Sources, then try again.'
-              :!collectionSources.length?'No enabled source is allowed by this search. Enable one of its selected sources or edit the saved source selection.'
-              :collectionSources.length>1&&!collectionSource?'Choose an enabled source for this search.':'';
-            return <div className="document" key={search.id}>
-            <div className="toolbar"><div><strong>{search.name}</strong><p>{search.criteria.include_titles.join(', ')||'Any title'} · remote {search.criteria.remote.toLowerCase()} · {search.criteria.employment_types.join(', ')||'any employment type'}</p></div><span className="tag">{viewOnly?'View only':search.enabled?'Search enabled':'Search paused'}</span></div>
-            {(search.criteria.remote_residence_state||search.criteria.cities?.length||search.criteria.states?.length)&&<p className="muted">{search.criteria.remote_residence_state?`Remote eligibility: ${search.criteria.remote_residence_state}`:''}{search.criteria.cities?.length?` · Cities: ${search.criteria.cities.join(', ')}`:''}{search.criteria.states?.length?` · States: ${search.criteria.states.join(', ')}`:''}</p>}
-            {(search.criteria.optional_skills?.length||0)>0&&<p className="muted">Optional technology preferences: {displayTechnologySkillPreferences(search.criteria.optional_skills).join(', ')}</p>}
-            {viewOnly?<p className="muted">Shows jobs already in this workspace.</p>:<>
-            <p className="muted">{search.source_ids.length?(search.source_ids.length+' selected source(s)'):'All enabled sources'} · updated {stamp(search.updated_at)}</p>
-            {collectionSources.length>1&&<label>Collection source for {search.name}<select aria-label={`Collection source for ${search.name}`} value={selectedCollectionSourceId} disabled={!!busy||!search.enabled||search.profile_id!==profileId} onChange={event=>{const sourceId=event.currentTarget.value;setSearchCollectionSourceIds(current=>({...current,[search.id]:sourceId}));}}><option value="">Choose a source</option>{collectionSources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</select></label>}
-            {collectionUnavailableMessage&&<p className="muted" role="status">{collectionUnavailableMessage}</p>}
-            {collectionBackedOff&&<p role="status">This source is in backoff. Wait before collecting again.</p>}
-            <button type="button" disabled={!!busy||!profileId||!search.enabled||search.profile_id!==profileId||!collectionSource||collectionBackedOff||collectionState.unavailable||collectionState.intents.length>0} onClick={()=>{if(collectionSource)void collectSavedSearch(search,collectionSource.id);}}>{collectionSource?`Collect ${search.name} from ${collectionSource.name}`:'Collect for this search'}</button>
-            </>}
-            <button type="button" className="quiet" disabled={!!busy} onClick={()=>editSavedSearch(search)}>Edit search</button>
-            {!viewOnly&&<>
-            <button type="button" className="quiet" disabled={!!busy} onClick={()=>void action(search.enabled?'Pausing search':'Resuming search',async()=>{await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:search.id,profile_id:search.profile_id,name:search.name,enabled:!search.enabled})});})}>{search.enabled?'Pause search':'Resume search'}</button>
-            {search.profile_id===profileId&&<button type="button" className="quiet" aria-label={`Delete saved search ${search.name}`} disabled={!!busy} onClick={()=>void deleteSavedSearch(search)}>Delete search</button>}
-            <SavedSearchSchedule searchName={search.name} enabled={schedule.enabled} interval={schedule.interval} window={schedule.window} disabled={!!busy} onChange={next=>updateSearchScheduleDraft(search.id,savedSchedule,next)}/>
-            {searchScheduleDrafts[search.id]&&<button type="button" disabled={!!busy||!!schedule.window&&!isValidSavedSearchScheduleWindow(schedule.window)} onClick={()=>void action('Saving saved-search schedule',async()=>{
-              const latestSchedule=searchScheduleDraftsRef.current[search.id]||schedule;
-              if(latestSchedule.window&&!isValidSavedSearchScheduleWindow(latestSchedule.window))throw new Error('Enter a valid time zone, complete local times, and different start and end times before saving.');
-              await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:search.id,profile_id:search.profile_id,name:search.name,scheduler:savedSearchSchedulerPayload(latestSchedule)})});
-            })}>Save schedule</button>}
-            </>}
-          </div>})}
-          <CampaignAnalytics key={`campaigns:${profileId}`} profileId={profileId}/>
-        </section>
-        {operationMode==='FIXTURE'&&<section className="panel"><h2>Fictional local source</h2><p>Collect fictional jobs for your saved profile to test document preparation, dry-run, mock confirmation and tracking without contacting an employer.</p>{!activeSearchViewOnly&&<button type="button" disabled={!!busy||!profileId} onClick={()=>void action('Collecting local fixture jobs',collectLocalFixtureJobs)}>Collect local fixture jobs</button>}<p>The demo creates a separate fictional profile.</p><button disabled={!!busy} onClick={()=>void action('Loading fictional demo',demo)}>Load fictional demo</button></section>}
-      </>}
+        <LedgerSection
+          title="Scheduled search profiles"
+          description="Profiles are data-driven. The scheduler evaluates each enabled source independently and queues durable discovery work when it is due."
+          action={<StatusChip variant="attribute">{searchProfiles.length} saved</StatusChip>}
+        >
+          <div id="scheduled-search-profiles" data-first-run-anchor="configure-desired-jobs" className="sources-search-profiles">
+            {collectionState.unavailable&&<p role="alert">{COLLECTION_STORAGE_ERROR}</p>}
+            {collectionState.intents.some(intent=>intent.profile_id!==profileId)&&<p role="status">Another profile has an unresolved collection. Select that profile to reconcile its original request before collecting again.</p>}
+            {collectionState.intents.filter(intent=>intent.profile_id===profileId).map(intent=><div role="status" aria-label="Unresolved saved-search collection" key={collectionStorageKey(intent)}>
+              <p>A collection for {searchProfiles.find(search=>search.id===intent.search_profile_id)?.name||'a saved search'} from {sources.find(source=>source.id===intent.source_id)?.name||'its saved source'} is unresolved. Reconcile its original request before starting another collection. Reconciliation only reads saved status.</p>
+              <button type="button" disabled={!!busy} onClick={()=>void runSavedSearchCollection(intent,false)}>Reconcile collection</button>
+            </div>)}
+            {!profileId?<EmptyState title="No profile selected" reason="Select or create a career profile before adding a scheduled search." />:<form className="sources-search-form" onSubmit={e=>{e.preventDefault();void action(editingSearchId?'Updating search profile':'Saving search profile',async()=>{
+              const selected=searchProfiles.find(search=>search.id===editingSearchId&&search.profile_id===profileId);
+              const existingTitles=selected?.criteria.include_titles;
+              const titles=existingTitles&&searchTitles===existingTitles.join('\n')
+                ?existingTitles:searchTitles.split(/[\n,]+/).map(value=>value.trim()).filter(Boolean);
+              const residenceState=canUseSearchResidenceState?searchRemoteResidenceState.trim().toUpperCase()||null:null;
+              const employmentTypes=selected&&searchEmployment===(selected.criteria.employment_types[0]||'')
+                ?selected.criteria.employment_types:searchEmployment?[searchEmployment]:[];
+              const states=searchStates.split(/[\n,]+/).map(value=>value.trim().toUpperCase()).filter(Boolean);
+              const cities=searchCities.split(/[\n,]+/).map(value=>value.trim()).filter(Boolean);
+              const savedCriteria={include_titles:titles,optional_skills:searchOptionalSkills,remote:searchRemote,employment_types:employmentTypes,remote_residence_state:residenceState,states,cities,work_arrangements:searchWorkArrangements};
+              const creationDefaults=selected?{}:{enabled:true,scheduler:savedSearchSchedulerPayload(savedSearchScheduleValue())};
+              if(editingSearchId&&!selected)throw new Error('Reload the saved search before updating it.');
+              if(!campaignConfiguration)throw new Error('The saved campaign configuration could not be read.');
+              const campaignFields=!selected||currentCampaignOverride?{campaign_configuration:campaignConfiguration}:{};
+              const sourceIds=searchSource==='all'?[]:searchSource==='preserve'?selected?.source_ids||[]:[searchSource];
+              await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:selected?.id||crypto.randomUUID(),profile_id:profileId,name:searchName,...savedCriteria,source_ids:sourceIds,...creationDefaults,...campaignFields})});
+              if(profileRef.current!==profileId)return;
+              setCampaignOverride(null);
+              setSearchName('');setSearchTitles('');setSearchOptionalSkills([]);setSearchRemote('ANY');setSearchEmployment('FULL_TIME');setSearchRemoteResidenceState('');setSearchStates('');setSearchCities('');setSearchWorkArrangements([]);setSearchSource('all');setEditingSearchId('');setNotice(selected?`Updated ${searchName}.`:'Search saved. Its schedule is off until you enable it on the saved search.');
+            });}}>
+              <SearchProfileSeed disabled={!!busy} onApply={applySearchProfileSeed}/>
+              <TechnologySkillSeed values={searchOptionalSkills} disabled={!!busy} onChange={setSearchOptionalSkills}/>
+              <div className="two-col">
+                <label>Search name<input required maxLength={200} value={searchName} onChange={e=>setSearchName(e.target.value)} placeholder="Remote IT / Infrastructure"/></label>
+                <label>Source<select value={searchSource} onChange={e=>setSearchSource(e.target.value)}>{searchSource==='preserve'&&<option value="preserve">Keep selected sources</option>}<option value="all">All enabled sources</option>{sources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</select></label>
+                <label>Remote preference<select value={searchRemote} onChange={e=>setSearchRemote(e.target.value as 'ANY'|'REQUIRED'|'EXCLUDED')}><option value="ANY">Any</option><option value="REQUIRED">Remote required</option><option value="EXCLUDED">Exclude remote</option></select></label>
+                <label>Employment type<select value={searchEmployment} onChange={e=>setSearchEmployment(e.target.value)}><option value="">Any</option><option value="FULL_TIME">Full-time</option><option value="PART_TIME">Part-time</option><option value="CONTRACT">Contract</option><option value="CONTRACT_TO_HIRE">Contract-to-hire</option><option value="TEMPORARY">Temporary</option><option value="INTERNSHIP">Internship</option><option value="OTHER">Other</option></select></label>
+              </div>
+              <label>Include titles<textarea required={!editingSearchId} value={searchTitles} onChange={e=>setSearchTitles(e.target.value)} placeholder={"System Administrator\nInfrastructure Engineer\nNOC Engineer"}/></label>
+              {canUseSearchResidenceState&&<label>Remote work must allow this US state<input aria-label="Remote work eligible state" value={searchRemoteResidenceState} maxLength={2} onChange={e=>setSearchRemoteResidenceState(e.target.value.toUpperCase())} placeholder="OK"/><span className="muted">Leave blank when eligibility is unknown.</span></label>}
+              <label>Allowed states<textarea aria-label="Allowed states" value={searchStates} onChange={e=>setSearchStates(e.target.value)} placeholder="OK\nTX"/></label>
+              <label>Allowed cities<textarea aria-label="Allowed cities" value={searchCities} onChange={e=>setSearchCities(e.target.value)} placeholder="Durant\nDenison\nSherman"/></label>
+              <fieldset><legend>Work arrangement</legend>{(['REMOTE','HYBRID','ONSITE'] as const).map(value=><label key={value}><input type="checkbox" checked={searchWorkArrangements.includes(value)} onChange={e=>setSearchWorkArrangements(current=>e.target.checked?[...current,value]:current.filter(item=>item!==value))}/>{value==='REMOTE'?'Remote':value==='HYBRID'?'Hybrid':'On-site'}</label>)}</fieldset>
+              {campaignConfiguration?<CampaignConfigurationEditor value={campaignConfiguration} disabled={!!busy} onChange={value=>setCampaignOverride({profileId,searchId:editingSearchId,value})}/>:<p role="status">The saved campaign configuration is unavailable. Reload it before updating this search.</p>}
+              <div className="sources-form-actions">
+                <Button type="submit" disabled={!!busy||!campaignConfiguration}>{editingSearchId?'Update search':'Save search'}</Button>
+                {editingSearchId&&<Button type="button" variant="quiet" disabled={!!busy} onClick={()=>{setEditingSearchId('');setCampaignOverride(null);setSearchName('');setSearchTitles('');setSearchOptionalSkills([]);setSearchRemote('ANY');setSearchEmployment('FULL_TIME');setSearchRemoteResidenceState('');setSearchStates('');setSearchCities('');setSearchWorkArrangements([]);setSearchSource('all');}}>Cancel editing</Button>}
+              </div>
+              {sources.length===0&&<p className="muted">No sources enrolled yet. Save this search now and add sources next; scheduled discovery stays off.</p>}
+            </form>}
+            {searchProfiles.map(search=>{
+              const viewOnly=isJobsFilterSnapshot(search);
+              const savedSchedule=savedSearchScheduleValue(search.scheduler||search.criteria.scheduler);
+              const schedule=searchScheduleDrafts[search.id]||savedSchedule;
+              const collectionSources=enabledSourcesForSearch(search,sources);
+              const selectedCollectionSourceId=searchCollectionSourceIds[search.id]||'';
+              const collectionSource=sourceForSearchCollection(search,sources,profileId,selectedCollectionSourceId);
+              const collectionBackedOff=!!collectionSource&&sourceCollectionBackedOff(collectionSource);
+              const collectionUnavailableMessage=!search.enabled?'Resume this search to collect jobs with it.'
+                :search.profile_id!==profileId?'Select this search’s career profile before collecting.'
+                :!sources.some(source=>source.enabled)?'No enabled sources are enrolled. Enable an enrolled source in Sources, then try again.'
+                :!collectionSources.length?'No enabled source is allowed by this search. Enable one of its selected sources or edit the saved source selection.'
+                :collectionSources.length>1&&!collectionSource?'Choose an enabled source for this search.':'';
+              return <div className="document" key={search.id}>
+              <div className="toolbar"><div><strong>{search.name}</strong><p>{search.criteria.include_titles.join(', ')||'Any title'} · remote {search.criteria.remote.toLowerCase()} · {search.criteria.employment_types.join(', ')||'any employment type'}</p></div><StatusChip variant={viewOnly?'attribute':search.enabled?'current':'stale'} icon={viewOnly?'search':search.enabled?'check':'clock'}>{viewOnly?'View only':search.enabled?'Search enabled':'Search paused'}</StatusChip></div>
+              {(search.criteria.remote_residence_state||search.criteria.cities?.length||search.criteria.states?.length)&&<p className="muted">{search.criteria.remote_residence_state?`Remote eligibility: ${search.criteria.remote_residence_state}`:''}{search.criteria.cities?.length?` · Cities: ${search.criteria.cities.join(', ')}`:''}{search.criteria.states?.length?` · States: ${search.criteria.states.join(', ')}`:''}</p>}
+              {(search.criteria.optional_skills?.length||0)>0&&<p className="muted">Optional technology preferences: {displayTechnologySkillPreferences(search.criteria.optional_skills).join(', ')}</p>}
+              {viewOnly?<p className="muted">Shows jobs already in this workspace.</p>:<>
+              <p className="muted">{search.source_ids.length?(search.source_ids.length+' selected source(s)'):'All enabled sources'} · updated {stamp(search.updated_at)}</p>
+              {collectionSources.length>1&&<label>Collection source for {search.name}<select aria-label={`Collection source for ${search.name}`} value={selectedCollectionSourceId} disabled={!!busy||!search.enabled||search.profile_id!==profileId} onChange={event=>{const sourceId=event.currentTarget.value;setSearchCollectionSourceIds(current=>({...current,[search.id]:sourceId}));}}><option value="">Choose a source</option>{collectionSources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</select></label>}
+              {collectionUnavailableMessage&&<p className="muted" role="status">{collectionUnavailableMessage}</p>}
+              {collectionBackedOff&&<p role="status">This source is in backoff. Wait before collecting again.</p>}
+              <div className="sources-form-actions">
+                <Button type="button" size="small" disabled={!!busy||!profileId||!search.enabled||search.profile_id!==profileId||!collectionSource||collectionBackedOff||collectionState.unavailable||collectionState.intents.length>0} onClick={()=>{if(collectionSource)void collectSavedSearch(search,collectionSource.id);}}>{collectionSource?`Collect ${search.name} from ${collectionSource.name}`:'Collect for this search'}</Button>
+              </div>
+              </>}
+              <div className="sources-form-actions">
+                <Button type="button" variant="quiet" size="small" disabled={!!busy} onClick={()=>editSavedSearch(search)}>Edit search</Button>
+                {!viewOnly&&<>
+                <Button type="button" variant="quiet" size="small" disabled={!!busy} onClick={()=>void action(search.enabled?'Pausing search':'Resuming search',async()=>{await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:search.id,profile_id:search.profile_id,name:search.name,enabled:!search.enabled})});})}>{search.enabled?'Pause search':'Resume search'}</Button>
+                {search.profile_id===profileId&&<Button type="button" variant="quiet" size="small" aria-label={`Delete saved search ${search.name}`} disabled={!!busy} onClick={()=>void deleteSavedSearch(search)}>Delete search</Button>}
+                </>}
+              </div>
+              {!viewOnly&&<>
+              <SavedSearchSchedule searchName={search.name} enabled={schedule.enabled} interval={schedule.interval} window={schedule.window} disabled={!!busy} onChange={next=>updateSearchScheduleDraft(search.id,savedSchedule,next)}/>
+              {searchScheduleDrafts[search.id]&&<Button type="button" size="small" disabled={!!busy||!!schedule.window&&!isValidSavedSearchScheduleWindow(schedule.window)} onClick={()=>void action('Saving saved-search schedule',async()=>{
+                const latestSchedule=searchScheduleDraftsRef.current[search.id]||schedule;
+                if(latestSchedule.window&&!isValidSavedSearchScheduleWindow(latestSchedule.window))throw new Error('Enter a valid time zone, complete local times, and different start and end times before saving.');
+                await api('/search-profiles',{method:'PUT',body:JSON.stringify({id:search.id,profile_id:search.profile_id,name:search.name,scheduler:savedSearchSchedulerPayload(latestSchedule)})});
+              })}>Save schedule</Button>}
+              </>}
+            </div>})}
+            <CampaignAnalytics key={`campaigns:${profileId}`} profileId={profileId}/>
+          </div>
+        </LedgerSection>
+        <SourceRelationshipGraph profileId={profileId||null}/>
+        {operationMode==='FIXTURE'&&<LedgerSection
+          title="Fictional local source"
+          description="Collect fictional jobs for your saved profile to test document preparation, dry-run, mock confirmation and tracking without contacting an employer."
+        >
+          <div className="sources-form-actions">
+            {!activeSearchViewOnly&&<Button type="button" disabled={!!busy||!profileId} onClick={()=>void action('Collecting local fixture jobs',collectLocalFixtureJobs)}>Collect local fixture jobs</Button>}
+            <Button type="button" variant="secondary" disabled={!!busy} onClick={()=>void action('Loading fictional demo',demo)}>Load fictional demo</Button>
+          </div>
+          <p className="muted">The demo creates a separate fictional profile.</p>
+        </LedgerSection>}
+      </div>}
       {contentTab==='Applications'&&<><PipelineWorkbench profileId={profileId} onOpenApplication={id=>void showApp(id).catch(e=>setError(String(e)))}/><section className="panel" aria-label="Record external application"><h2>Log an application completed outside MJobs</h2><p>This records what you report. MJobs does not open the employer site, submit anything, or verify the employer received it.</p><label>Company<input aria-label="External application company" maxLength={200} value={externalCompany} disabled={!!busy} onChange={event=>{externalCaptureRequestId.current=crypto.randomUUID();setExternalCompany(event.target.value);}}/></label><label>Job title<input aria-label="External application title" maxLength={500} value={externalTitle} disabled={!!busy} onChange={event=>{externalCaptureRequestId.current=crypto.randomUUID();setExternalTitle(event.target.value);}}/></label><label>Application URL (needed when no matching job exists)<input aria-label="External application URL" type="url" maxLength={2000} value={externalUrl} disabled={!!busy} onChange={event=>{externalCaptureRequestId.current=crypto.randomUUID();setExternalUrl(event.target.value);}}/></label><div className="two-col"><label>Reported discovery origin<input aria-label="Reported discovery origin" maxLength={253} value={externalOrigin} disabled={!!busy} onChange={event=>{externalCaptureRequestId.current=crypto.randomUUID();setExternalOrigin(event.target.value);}} placeholder="For example, LinkedIn"/></label><label>Source URL, if known<input aria-label="External application source URL" type="url" maxLength={2000} value={externalSourceUrl} disabled={!!busy} onChange={event=>{externalCaptureRequestId.current=crypto.randomUUID();setExternalSourceUrl(event.target.value);}}/></label></div><label>Application source<select aria-label="External application source" value={externalSource} disabled={!!busy} onChange={event=>{externalCaptureRequestId.current=crypto.randomUUID();setExternalSource(event.target.value as 'MANUAL'|'REFERRAL'|'BROWSER'|'OTHER');}}><option value="MANUAL">Manual</option><option value="REFERRAL">Referral</option><option value="BROWSER">Browser</option><option value="OTHER">Other</option></select></label><label>When you applied<input aria-label="External application date and time" type="datetime-local" value={externalAppliedAt} disabled={!!busy} onChange={event=>{externalCaptureRequestId.current=crypto.randomUUID();setExternalAppliedAt(event.target.value);}}/></label><label>Job description, if available<textarea aria-label="External application job description" maxLength={50000} value={externalDescription} disabled={!!busy} onChange={event=>{externalCaptureRequestId.current=crypto.randomUUID();setExternalDescription(event.target.value);}}/></label><button type="button" className="primary" disabled={!!busy||!profileId||!externalCompany.trim()||!externalTitle.trim()||!externalAppliedAt} onClick={()=>void action('Recording external application',recordExternalApplication)}>Record external application</button></section><BulkApplicationActions selectedApplicationIds={apps.filter(application=>application.profile_id===profileId&&selectedApplicationIds.includes(application.id)).map(application=>application.id)} profileAvailable={!!profileId} disabled={!!busy} status={bulkApplicationStatus} onStatusChange={setBulkApplicationStatus} onGenerateDocuments={bulkGenerateDocuments} onChangeStatus={bulkChangeApplicationStatus}/><div className="application-layout"><section className="application-pipeline" aria-label="Application pipeline"><div className="toolbar"><div><h2>{apps.length} logged applications</h2><p>Stages below are manual reports. They do not verify activity on an employer’s site.</p></div></div><div className="pipeline-columns"><section className="pipeline-column" aria-label="Not tracked"><h3>Not tracked</h3>{apps.filter(application=>!application.pipeline_status).map(application=><SelectableCard company={application.company} title={application.title} badge={application.target==='MOCK'?'Fictional mock':application.external_reports?.length?'Externally reported':'Manual only'} badgeClassName="tag" summary={`${application.state} · documents v${application.document_version}`} key={application.id} bulkSelection={{id:application.id,selected:selectedApplicationIds.includes(application.id),disabled:!!busy||!profileId,onChange:selected=>toggleSelectedApplication(application.id,selected)}} onActivate={()=>void showApp(application.id).catch(e=>setError(String(e)))}/>)}</section>{applicationStages.map(stage=><section className="pipeline-column" key={stage} aria-label={applicationStageLabel(stage)}><h3>{applicationStageLabel(stage)}</h3>{apps.filter(application=>application.pipeline_status===stage).map(application=><SelectableCard company={application.company} title={application.title} badge={application.target==='MOCK'?'Fictional mock':application.external_reports?.length?'Externally reported':'Manual only'} badgeClassName="tag" summary={`${application.state} · documents v${application.document_version}`} key={application.id} bulkSelection={{id:application.id,selected:selectedApplicationIds.includes(application.id),disabled:!!busy||!profileId,onChange:selected=>toggleSelectedApplication(application.id,selected)}} onActivate={()=>void showApp(application.id).catch(e=>setError(String(e)))}/>)}</section>)}</div>{!apps.length&&<p className="empty">Record an external application or prepare documents for a job to start its history here.</p>}</section><section className="job-detail">{applicationLoading&&<p role="status" aria-label="Application loading">Loading the selected application. Review controls become available when its readback completes.</p>}{selectedApp?<fieldset disabled={applicationReadbackBlocked} style={{border:0,padding:0,minWidth:0}}><h2>Application details</h2><ApplicationReview application={selectedApp} documents={docs} answerExportText={answerExportText} issues={applicationReviewIssues} profileId={profileId}/>{selectedApp.profile_id===profileId&&selectedApp.target==='REAL'&&<ApplicationFormReviewCapabilityConnected key={`form-review:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id}/>}{selectedApp.profile_id===profileId&&<ApplicationAttemptHistory key={`attempts:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id}/>}{selectedApp.profile_id===profileId&&selectedApp.target==='MOCK'&&<ApplicationConfirmationRecovery key={`receipt:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id} state={selectedApp.state} onReconciled={()=>{if(selectedApp)void showApp(selectedApp.id).catch(e=>setError(String(e)));}}/>}{selectedApp.profile_id===profileId&&selectedApp.target==='MOCK'&&<ApplicationSupportingDocuments key={`supporting:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id} disabled={!!busy}/>}{selectedApp.state==='PREPARED'&&selectedApp.profile_id===profileId&&<><p className="muted">Enter only information you personally confirm. This local draft does not infer facts, autofill employer forms, or submit an application.</p><ApplicationMultipageWorkspace key={`multipage:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id} pages={multipageApplicationPages}/></>}{selectedApp.profile_id===profileId&&selectedApp.target==='MOCK'&&selectedApp.adapter_knowledge?.provider==='mock-ats'&&['PREPARED','REVIEW_REQUIRED'].includes(selectedApp.state)&&<DynamicApplicationFormConnected key={`dynamic:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id} provider={selectedApp.adapter_knowledge.provider}/>}<span className="tag" role="status" aria-label="Application state">{selectedApp.state}</span>{(applicationTracking?.external_reports||[]).length>0&&<span className="tag">Externally reported</span>}<p>Document revision {selectedApp.document_version} · {selectedApp.fact_ids.length} approved facts</p><section className="panel application-tracking" aria-label="Application tracking"><h3>Manual application tracking</h3><p>Statuses and notes are your reports. “Applied” does not confirm that an application reached the employer. MJobs will not submit anything from this tracker.</p><label>Manual application status<select aria-label="Manual application status" value={applicationStatusDraft} disabled={!!busy} onChange={event=>setApplicationStatusDraft(event.target.value)}><option value="">Not tracked</option>{applicationStages.map(stage=><option key={stage} value={stage}>{applicationStageLabel(stage)}</option>)}</select></label><button type="button" disabled={!!busy||(applicationStatusDraft||null)===(applicationTracking?.status||null)} onClick={()=>void updateApplicationStatus().catch(e=>setError(String(e)))}>Update status</button><label>Application note<textarea aria-label="Application note" maxLength={4000} value={applicationNoteDraft} disabled={!!busy} onChange={event=>{const value=event.target.value;setApplicationNoteDraft(value);if(value!==applicationNoteDraft)setApplicationNoteRequestId(crypto.randomUUID());}}/></label><button type="button" disabled={!!busy||!applicationNoteDraft.trim()} onClick={()=>void addApplicationNote().catch(e=>setError(String(e)))}>Add application note</button><h4>Application history</h4><ol aria-label="Application history">{applicationTracking?.history.map((event,index)=><li key={`${event.sequence}-${index}`}><time>{stamp(event.timestamp)}</time> · {event.type==='status'?`${applicationStageLabel(event.status)}${event.attribution==='EXTERNAL_USER_REPORTED'?' · external user report':''}`:event.type==='external_application'?`External application reported via ${event.source} · applied ${stamp(event.applied_at)}`:event.text}</li>)}</ol>{!applicationTracking?.history.length&&<p className="muted">No application tracking history yet.</p>}</section>{selectedApp.job_id&&<ResumePageFit key={`page-fit:${profileId}:${selectedApp.job_id}`} profileId={profileId} jobId={selectedApp.job_id} preview={pageFitPreview} generated={pageFitGenerated} busy={!!busy} error={pageFitError} onPreview={targetPages=>void previewResumePageFit(selectedApp.job_id,targetPages)} onGenerate={previewId=>void generateReviewedPageFit(selectedApp.job_id,previewId)}/>}<ApplicationFollowUpReadback profileId={profileId} applications={apps} selectedApplication={selectedApp} tracking={applicationTracking} requestedReadback={requestedApplicationReadback} successfulReadback={successfulApplicationReadback}/>{selectedApp.profile_id===profileId&&['PREPARED','DRY_RUN_COMPLETE','REVIEW_REQUIRED'].includes(selectedApp.state)&&<ApplicationCoverLetterReview key={`reviewed-letter:${profileId}:${selectedApp.id}:${selectedApp.document_version}:${selectedApp.profile_version}:${selectedApp.state}`} profileId={profileId} applicationId={selectedApp.id} jobId={selectedApp.job_id} api={api} disabled={!!busy||!!applicationLoading} isCurrentSelection={()=>hasCurrentApplicationReadback(profileId,selectedApp.id)} selectionVersion={()=>appSequence.current} onDocumentChange={(outcome,applicationId,version,selectionSequence)=>void refreshReviewedCoverLetter(outcome,applicationId,version,selectionSequence).catch(e=>setError(String(e)))}/>}<h3>Documents</h3><DocumentHistory documents={docs}/>
         <section className="panel" aria-label="Application answers">
           <div className="toolbar">

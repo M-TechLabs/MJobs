@@ -1,4 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Button, EmptyState, ErrorState, SkeletonRows, StatusChip } from './ui/components';
+import { Icon } from './icons';
+import { candidateStateChipVariant } from './sources-overview';
 
 export type SourceCandidateState =
   | 'DISCOVERED' | 'NEEDS_REVIEW' | 'INTEGRATION_QUEUED' | 'INTEGRATED' | 'BLOCKED' | 'REJECTED';
@@ -255,20 +258,25 @@ export function SourceCandidateReviewQueue({
     };
   }, [profileId]);
 
-  if (!profileId) return <section className="panel" aria-labelledby="source-candidate-review-heading">
+  if (!profileId) return <section className="source-candidate-review-queue" aria-labelledby="source-candidate-review-heading">
     <h2 id="source-candidate-review-heading">Source candidate review queue</h2>
-    <p>Select a profile to review its source candidates.</p>
+    <EmptyState title="No profile selected" reason="Select a profile to review its source candidates." />
   </section>;
 
-  if (loading && !candidates.some(candidate => candidate.profile_id === profileId)) return <section className="panel" aria-labelledby="source-candidate-review-heading" aria-busy="true">
+  if (loading && !candidates.some(candidate => candidate.profile_id === profileId)) return <section className="source-candidate-review-queue" aria-labelledby="source-candidate-review-heading" aria-busy="true">
     <h2 id="source-candidate-review-heading">Source candidate review queue</h2>
-    <p role="status">Loading source candidates…</p>
+    <SkeletonRows count={3} />
+    <p className="muted" role="status">Loading source candidates…</p>
   </section>;
 
-  if (error) return <section className="panel" aria-labelledby="source-candidate-review-heading">
+  if (error) return <section className="source-candidate-review-queue" aria-labelledby="source-candidate-review-heading">
     <h2 id="source-candidate-review-heading">Source candidate review queue</h2>
-    <p role="alert">{error}</p>
-    <button type="button" onClick={onRetry}>Retry loading candidates</button>
+    <ErrorState
+      title="Could not load source candidates"
+      problem={error}
+      recovery="Retry loading candidates for the selected profile."
+      action={<Button type="button" onClick={onRetry}>Retry loading candidates</Button>}
+    />
   </section>;
 
   const rows = candidates
@@ -307,12 +315,16 @@ export function SourceCandidateReviewQueue({
     }
   };
 
-  return <section className="panel source-candidate-review-queue" aria-labelledby="source-candidate-review-heading" aria-busy={loading}>
-    <div className="toolbar"><div><h2 id="source-candidate-review-heading">Source candidate review queue</h2>
-      <p>Review recorded evidence and source suitability. Reviewing a candidate does not inspect the site or enable collection.</p></div>
-      <span className="tag">{rows.length} candidate{rows.length === 1 ? '' : 's'}</span></div>
-    {loading && <p role="status">Refreshing source candidates… Your review notes remain available.</p>}
-    {rows.length === 0 ? <p className="empty">No source candidates need review for this profile.</p> :
+  return <section className="source-candidate-review-queue" aria-labelledby="source-candidate-review-heading" aria-busy={loading}>
+    <div className="source-candidate-queue-head">
+      <div>
+        <h2 id="source-candidate-review-heading">Source candidate review queue</h2>
+        <p className="muted">Review recorded evidence and source suitability. Reviewing a candidate does not inspect the site or enable collection.</p>
+      </div>
+      <StatusChip variant="attribute">{rows.length} candidate{rows.length === 1 ? '' : 's'}</StatusChip>
+    </div>
+    {loading && <p className="muted" role="status">Refreshing source candidates… Your review notes remain available.</p>}
+    {rows.length === 0 ? <EmptyState title="No candidates pending" reason="No source candidates need review for this profile." /> :
       <ul aria-label="Source candidates to review" className="source-candidate-review-list">
         {rows.map(candidate => {
           const draft = drafts[candidate.id] ?? initialDraft(candidate);
@@ -320,102 +332,126 @@ export function SourceCandidateReviewQueue({
           const failedState = failedStates[candidate.id];
           const pending = busy || pendingId !== null;
           const blockers = blockersFor(candidate);
+          const stateChip = candidateStateChipVariant(candidate.state);
           return <li key={candidate.id}>
-            <article className="fact source-candidate-review-card" aria-label={`Source candidate ${candidate.domain}`}>
-              <header className="toolbar"><div><h3>{candidate.display_name}</h3><p><code>{candidate.domain}</code></p></div>
-                <span className="tag">Review state: {candidate.state.replaceAll('_', ' ')}</span></header>
-              <dl className="source-candidate-summary">
-                <div><dt>Site type</dt><dd>{candidate.site_type.replaceAll('_', ' ')}</dd></div>
-                <div><dt>First seen</dt><dd><time dateTime={candidate.first_seen_at}>{displayTime(candidate.first_seen_at)}</time></dd></div>
-                <div><dt>Last seen</dt><dd><time dateTime={candidate.last_seen_at}>{displayTime(candidate.last_seen_at)}</time></dd></div>
-                <div><dt>Collection state</dt><dd>{candidate.collection_enabled ? 'Enabled outside this review' : 'Disabled'}</dd></div>
-              </dl>
-              {candidate.collection_enabled
-                ? <p className="alert">Collection is already enabled separately. Review actions here do not change collection state.</p>
-                : <p className="safety">Collection is disabled. Review does not enable collection.</p>}
-              {candidate.integration_issue === null
-                ? candidate.state === 'INTEGRATION_QUEUED'
-                  ? <p>Local integration task keyed by source candidate <code>{candidate.id}</code>. No integration issue is linked.</p>
-                  : <p>No integration task queued.</p>
-                : <p>Integration issue #{candidate.integration_issue} · user supplied; not externally verified ({candidate.integration_issue_status}).</p>}
-              <h4>Blockers and unknowns</h4>
-              {blockers.length ? <ul>{blockers.map((blocker, index) => <li key={`${index}-${blocker}`}>{blocker}</li>)}</ul> : <p>No recorded blockers.</p>}
-              <h4>Evidence and discovery history</h4>
-              {candidate.observations.length ? <ol className="source-candidate-observations">
-                {candidate.observations.map(observation => <li key={observation.id}>
-                  <p>{observation.capture_method.replaceAll('_', ' ')} · Evidence status: {observation.evidence_status} · <time dateTime={observation.observed_at}>{displayTime(observation.observed_at)}</time></p>
-                  <p>Discovery origin ({observation.origin_attribution.replaceAll('_', ' ').toLowerCase()}): {observation.discovery_origin || 'Unknown'}</p>
-                  <p>Source URL: <code>{observation.source_url || 'Unknown'}</code></p>
-                  <p>Application destination: <code>{observation.application_url || 'Unknown'}</code></p>
-                  <p>Observed hops: {observation.observed_hops.length ? observation.observed_hops.map(hopLabel).join(' → ') : 'Unknown hops'}</p>
-                  <p>Linked job: {observation.job_context
-                    ? `${observation.job_context.title} at ${observation.job_context.company} (${observation.job_context.id})`
-                    : observation.job_id || 'None'} · Linked posting: {observation.job_id && observation.posting_id
-                    ? observation.posting_id : 'Unknown'} · Linked application: {observation.application_context
-                    ? `${observation.application_context.state.replaceAll('_', ' ')} (user reported, ${observation.application_context.id})`
-                    : observation.application_id || 'None'}</p>
-                  {(observation.job_context && onOpenJob) ||
-                  (observation.application_context && onOpenApplication) ? <div className="toolbar" aria-label="Open linked records">
-                    {observation.job_context && onOpenJob && <button type="button"
-                      onClick={() => onOpenJob(observation.job_context!.id)}>
-                      Open job: {observation.job_context.title} at {observation.job_context.company}
-                    </button>}
-                    {observation.application_context && onOpenApplication && <button type="button"
-                      onClick={() => onOpenApplication(observation.application_context!.id)}>
-                      Open application: {observation.application_context.state.replaceAll('_', ' ')}
-                    </button>}
-                  </div> : null}
-                </li>)}
-              </ol> : <p>No evidence observations recorded.</p>}
-              {!!candidate.review_history.length && <details>
-                <summary>Review history ({candidate.review_history.length})</summary>
-                <ol>{candidate.review_history.map((review, index) => <li key={`${review.id}-${index}`}>
-                  <time dateTime={review.reviewed_at}>{displayTime(review.reviewed_at)}</time> · {review.state.replaceAll('_', ' ')} · {review.site_type.replaceAll('_', ' ')} · {review.api_feed_evidence_status.replaceAll('_', ' ')} · {review.reason}.
-                  {review.integration_issue === null
-                    ? review.state === 'INTEGRATION_QUEUED'
-                      ? ` Local task keyed by source candidate ${candidate.id}.`
-                      : ' No integration task queued.'
-                    : ` Integration issue #${review.integration_issue} is user supplied and unverified.`}
-                  {' '}Public API or feed reference: <code>{review.api_feed_evidence_reference ?? 'Unknown'}</code>.
-                  {' '}Evidence: {review.api_feed_evidence_note} Access and terms: {review.access_terms_note} Capabilities and limits: {review.capabilities_limits_note} Value and maintenance: {review.expected_value_maintenance_note}
-                </li>)}</ol>
-              </details>}
-              <div className="source-candidate-review-form">
-                <h4>Record review outcome</h4>
-                <p>Review records your assessment only. It does not authorize collection.</p>
-                <label>Reviewed source kind<select aria-label={`Site type assessment for ${candidate.domain}`} value={draft.site_type} disabled={pending}
-                  onChange={event => updateDraft(candidate, 'site_type', event.currentTarget.value as SourceCandidateSiteType)}>
-                  <option value="UNKNOWN">Unknown</option><option value="JOB_BOARD">Job board or aggregator</option>
-                  <option value="EMPLOYER">Employer source</option><option value="ATS">ATS or application destination</option>
-                </select></label>
-                <label>Review outcome reason<textarea aria-label={`Review reason for ${candidate.domain}`} maxLength={1000} value={draft.reason} disabled={pending}
-                  onChange={event => updateDraft(candidate, 'reason', event.currentTarget.value)} /></label>
-                <label>Existing provider issue number (optional)<input aria-label={`Integration task issue number for ${candidate.domain}`} type="number" min="1" max="2147483647" step="1" value={draft.integration_issue} disabled={pending}
-                  onChange={event => updateDraft(candidate, 'integration_issue', event.currentTarget.value)} /></label>
-                <p className="muted">Leave blank to create a local task keyed to this source candidate. A supplied issue number is user-provided and is not checked externally. This review never enables collection.</p>
-                <label>Public API or feed evidence status<select aria-label={`API or feed evidence status for ${candidate.domain}`} value={draft.api_feed_evidence_status} disabled={pending}
-                  onChange={event => updateDraft(candidate, 'api_feed_evidence_status', event.currentTarget.value as SourceCandidateEvidenceStatus)}>
-                  <option value="UNKNOWN">Unknown / not verified</option><option value="PUBLIC_DOCUMENTED">Public documented evidence</option><option value="BLOCKED">Blocked or access denied</option>
-                </select></label>
-                <label>Public documentation or feed reference<input aria-label={`API or feed evidence reference for ${candidate.domain}`} type="url" maxLength={2000} value={draft.api_feed_evidence_reference} disabled={pending}
-                  onChange={event => updateDraft(candidate, 'api_feed_evidence_reference', event.currentTarget.value)} /></label>
-                <label>Evidence note<textarea aria-label={`API or feed evidence note for ${candidate.domain}`} maxLength={1000} value={draft.api_feed_evidence_note} disabled={pending}
-                  onChange={event => updateDraft(candidate, 'api_feed_evidence_note', event.currentTarget.value)} /></label>
-                <label>Access and terms note<textarea aria-label={`Access and terms note for ${candidate.domain}`} maxLength={1000} value={draft.access_terms_note} disabled={pending}
-                  onChange={event => updateDraft(candidate, 'access_terms_note', event.currentTarget.value)} /></label>
-                <label>Capabilities and limits note<textarea aria-label={`Capabilities and limits note for ${candidate.domain}`} maxLength={1000} value={draft.capabilities_limits_note} disabled={pending}
-                  onChange={event => updateDraft(candidate, 'capabilities_limits_note', event.currentTarget.value)} /></label>
-                <label>Expected value and maintenance note<textarea aria-label={`Expected value and maintenance note for ${candidate.domain}`} maxLength={1000} value={draft.expected_value_maintenance_note} disabled={pending}
-                  onChange={event => updateDraft(candidate, 'expected_value_maintenance_note', event.currentTarget.value)} /></label>
-                {pending && <p role="status">Saving source candidate review…</p>}
-                {errorText && <p role="alert">{errorText}</p>}
-                <div className="toolbar">
-                  {failedState ? <button type="button" disabled={pending || loading || !completeDraft(draft, failedState)} onClick={() => void submitReview(candidate, failedState)}>Retry review</button> :
-                    reviewStates.map(option => <button key={option.state} type="button" disabled={pending || loading || !completeDraft(draft, option.state)}
-                      onClick={() => void submitReview(candidate, option.state)}>{option.label}</button>)}
+            <details className="source-candidate-disclosure">
+              <summary className="source-candidate-disclosure-summary">
+                <div className="source-candidate-disclosure-title">
+                  <h3>{candidate.display_name}</h3>
+                  <code>{candidate.domain}</code>
                 </div>
-              </div>
-            </article>
+                <div className="source-candidate-disclosure-meta">
+                  <StatusChip variant={stateChip.variant} icon={stateChip.icon}>{stateChip.label}</StatusChip>
+                  <span className="muted">{candidate.collection_enabled ? 'Enabled separately' : 'Disabled'}</span>
+                  <Icon name="chevron" size={16} className="sources-disclosure-chevron" />
+                </div>
+              </summary>
+              <article className="source-candidate-review-card" aria-label={`Source candidate ${candidate.domain}`}>
+                <header className="source-candidate-card-head">
+                  <div>
+                    <p className="muted"><code>{candidate.domain}</code></p>
+                  </div>
+                  <span className="tag">Review state: {candidate.state.replaceAll('_', ' ')}</span>
+                </header>
+                <dl className="source-candidate-summary">
+                  <div><dt>Site type</dt><dd>{candidate.site_type.replaceAll('_', ' ')}</dd></div>
+                  <div><dt>First seen</dt><dd><time dateTime={candidate.first_seen_at}>{displayTime(candidate.first_seen_at)}</time></dd></div>
+                  <div><dt>Last seen</dt><dd><time dateTime={candidate.last_seen_at}>{displayTime(candidate.last_seen_at)}</time></dd></div>
+                  <div><dt>Collection state</dt><dd>{candidate.collection_enabled ? 'Enabled outside this review' : 'Disabled'}</dd></div>
+                </dl>
+                {candidate.collection_enabled
+                  ? <p className="alert">Collection is already enabled separately. Review actions here do not change collection state.</p>
+                  : <p className="safety">Collection is disabled. Review does not enable collection.</p>}
+                {candidate.integration_issue === null
+                  ? candidate.state === 'INTEGRATION_QUEUED'
+                    ? <p>Local integration task keyed by source candidate <code>{candidate.id}</code>. No integration issue is linked.</p>
+                    : <p>No integration task queued.</p>
+                  : <p>Integration issue #{candidate.integration_issue} · user supplied; not externally verified ({candidate.integration_issue_status}).</p>}
+                <h4>Blockers and unknowns</h4>
+                {blockers.length ? <ul className="source-candidate-blockers">{blockers.map((blocker, index) => <li key={`${index}-${blocker}`}>{blocker}</li>)}</ul> : <p>No recorded blockers.</p>}
+                <h4>Evidence and discovery history</h4>
+                {candidate.observations.length ? <ol className="source-candidate-observations">
+                  {candidate.observations.map(observation => <li key={observation.id}>
+                    <p>{observation.capture_method.replaceAll('_', ' ')} · Evidence status: {observation.evidence_status} · <time dateTime={observation.observed_at}>{displayTime(observation.observed_at)}</time></p>
+                    <p>Discovery origin ({observation.origin_attribution.replaceAll('_', ' ').toLowerCase()}): {observation.discovery_origin || 'Unknown'}</p>
+                    <p>Source URL: <code>{observation.source_url || 'Unknown'}</code></p>
+                    <p>Application destination: <code>{observation.application_url || 'Unknown'}</code></p>
+                    <p>Observed hops: {observation.observed_hops.length ? observation.observed_hops.map(hopLabel).join(' → ') : 'Unknown hops'}</p>
+                    <p>Linked job: {observation.job_context
+                      ? `${observation.job_context.title} at ${observation.job_context.company} (${observation.job_context.id})`
+                      : observation.job_id || 'None'} · Linked posting: {observation.job_id && observation.posting_id
+                      ? observation.posting_id : 'Unknown'} · Linked application: {observation.application_context
+                      ? `${observation.application_context.state.replaceAll('_', ' ')} (user reported, ${observation.application_context.id})`
+                      : observation.application_id || 'None'}</p>
+                    {(observation.job_context && onOpenJob) ||
+                    (observation.application_context && onOpenApplication) ? <div className="source-candidate-linked-actions" aria-label="Open linked records">
+                      {observation.job_context && onOpenJob && <Button type="button" size="small"
+                        onClick={() => onOpenJob(observation.job_context!.id)}>
+                        Open job: {observation.job_context.title} at {observation.job_context.company}
+                      </Button>}
+                      {observation.application_context && onOpenApplication && <Button type="button" size="small"
+                        onClick={() => onOpenApplication(observation.application_context!.id)}>
+                        Open application: {observation.application_context.state.replaceAll('_', ' ')}
+                      </Button>}
+                    </div> : null}
+                  </li>)}
+                </ol> : <p>No evidence observations recorded.</p>}
+                {!!candidate.review_history.length && <details className="sources-inline-details">
+                  <summary>Review history ({candidate.review_history.length})</summary>
+                  <ol className="source-candidate-history-list">{candidate.review_history.map((review, index) => <li key={`${review.id}-${index}`}>
+                    <time dateTime={review.reviewed_at}>{displayTime(review.reviewed_at)}</time> · {review.state.replaceAll('_', ' ')} · {review.site_type.replaceAll('_', ' ')} · {review.api_feed_evidence_status.replaceAll('_', ' ')} · {review.reason}.
+                    {review.integration_issue === null
+                      ? review.state === 'INTEGRATION_QUEUED'
+                        ? ` Local task keyed by source candidate ${candidate.id}.`
+                        : ' No integration task queued.'
+                      : ` Integration issue #${review.integration_issue} is user supplied and unverified.`}
+                    {' '}Public API or feed reference: <code>{review.api_feed_evidence_reference ?? 'Unknown'}</code>.
+                    {' '}Evidence: {review.api_feed_evidence_note} Access and terms: {review.access_terms_note} Capabilities and limits: {review.capabilities_limits_note} Value and maintenance: {review.expected_value_maintenance_note}
+                  </li>)}</ol>
+                </details>}
+                <div className="source-candidate-review-form">
+                  <h4>Record review outcome</h4>
+                  <p className="muted">Review records your assessment only. It does not authorize collection.</p>
+                  <div className="source-candidate-form-grid">
+                    <label>Reviewed source kind<select aria-label={`Site type assessment for ${candidate.domain}`} value={draft.site_type} disabled={pending}
+                      onChange={event => updateDraft(candidate, 'site_type', event.currentTarget.value as SourceCandidateSiteType)}>
+                      <option value="UNKNOWN">Unknown</option><option value="JOB_BOARD">Job board or aggregator</option>
+                      <option value="EMPLOYER">Employer source</option><option value="ATS">ATS or application destination</option>
+                    </select></label>
+                    <label>Existing provider issue number (optional)<input aria-label={`Integration task issue number for ${candidate.domain}`} type="number" min="1" max="2147483647" step="1" value={draft.integration_issue} disabled={pending}
+                      onChange={event => updateDraft(candidate, 'integration_issue', event.currentTarget.value)} /></label>
+                  </div>
+                  <p className="muted">Leave blank to create a local task keyed to this source candidate. A supplied issue number is user-provided and is not checked externally. This review never enables collection.</p>
+                  <label>Review outcome reason<textarea aria-label={`Review reason for ${candidate.domain}`} maxLength={1000} value={draft.reason} disabled={pending}
+                    onChange={event => updateDraft(candidate, 'reason', event.currentTarget.value)} /></label>
+                  <div className="source-candidate-form-grid">
+                    <label>Public API or feed evidence status<select aria-label={`API or feed evidence status for ${candidate.domain}`} value={draft.api_feed_evidence_status} disabled={pending}
+                      onChange={event => updateDraft(candidate, 'api_feed_evidence_status', event.currentTarget.value as SourceCandidateEvidenceStatus)}>
+                      <option value="UNKNOWN">Unknown / not verified</option><option value="PUBLIC_DOCUMENTED">Public documented evidence</option><option value="BLOCKED">Blocked or access denied</option>
+                    </select></label>
+                    <label>Public documentation or feed reference<input aria-label={`API or feed evidence reference for ${candidate.domain}`} type="url" maxLength={2000} value={draft.api_feed_evidence_reference} disabled={pending}
+                      onChange={event => updateDraft(candidate, 'api_feed_evidence_reference', event.currentTarget.value)} /></label>
+                  </div>
+                  <div className="source-candidate-form-grid">
+                    <label>Evidence note<textarea aria-label={`API or feed evidence note for ${candidate.domain}`} maxLength={1000} value={draft.api_feed_evidence_note} disabled={pending}
+                      onChange={event => updateDraft(candidate, 'api_feed_evidence_note', event.currentTarget.value)} /></label>
+                    <label>Access and terms note<textarea aria-label={`Access and terms note for ${candidate.domain}`} maxLength={1000} value={draft.access_terms_note} disabled={pending}
+                      onChange={event => updateDraft(candidate, 'access_terms_note', event.currentTarget.value)} /></label>
+                    <label>Capabilities and limits note<textarea aria-label={`Capabilities and limits note for ${candidate.domain}`} maxLength={1000} value={draft.capabilities_limits_note} disabled={pending}
+                      onChange={event => updateDraft(candidate, 'capabilities_limits_note', event.currentTarget.value)} /></label>
+                    <label>Expected value and maintenance note<textarea aria-label={`Expected value and maintenance note for ${candidate.domain}`} maxLength={1000} value={draft.expected_value_maintenance_note} disabled={pending}
+                      onChange={event => updateDraft(candidate, 'expected_value_maintenance_note', event.currentTarget.value)} /></label>
+                  </div>
+                  {pending && <p role="status">Saving source candidate review…</p>}
+                  {errorText && <p role="alert" className="error-text">{errorText}</p>}
+                  <div className="source-candidate-review-actions">
+                    {failedState ? <Button type="button" disabled={pending || loading || !completeDraft(draft, failedState)} onClick={() => void submitReview(candidate, failedState)}>Retry review</Button> :
+                      reviewStates.map(option => <Button key={option.state} type="button" size="small" disabled={pending || loading || !completeDraft(draft, option.state)}
+                        onClick={() => void submitReview(candidate, option.state)}>{option.label}</Button>)}
+                  </div>
+                </div>
+              </article>
+            </details>
           </li>;
         })}
       </ul>}
