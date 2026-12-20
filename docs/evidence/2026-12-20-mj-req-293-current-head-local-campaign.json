@@ -6,11 +6,11 @@
   "tested": {
     "repository": "MulattoTech/MJobs",
     "branch": "MulattoTech/finish-294-impl",
-    "commit": "3aef49ecba33e02d3fe35a958e8a38b9ae294d98",
+    "commit": "9ebf76163921507c1c2b395cc5292bb03d116d75",
     "platform": "Windows",
     "python": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe",
     "web_build": "npm --prefix apps/web run build",
-    "source_state": "The current executable tree (apps/, services/, tests/) is byte-identical to the post-rebase tested source 517e0b924a355062b188a0cfe40fb7c1ef9177e2. The merge-based history preserves the original PR ancestry while merging origin/main 9134960ee9892c9dd3361af9f5596d8844f574ae; no executable files differ from that tested tree. Post-rebase exact-tree checks: 635 acceptance/Compose contracts with 116 subtests, frontend 2,522 tests, and nine repaired browser selectors all passed."
+    "source_state": "Latest test source is after merging origin/main through 29ccd2f95d32a6c9730b8518547c449b312a371b. Exact-head focused browser (2), unit setup selectors (2), frontend (2,538), production build, lint (448 files), and guarded route-save PostgreSQL suite (51 tests/29 subtests) passed. Full browser and full unit counts retained above are earlier evidence and were not rerun after this latest main merge."
   },
   "results": [
     {
@@ -322,6 +322,54 @@
       "failed": 0,
       "skipped": 0,
       "duration_seconds": 87.41
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short tests/browser/test_bulk_actions.py tests/browser/test_selected_search_ai.py",
+      "result": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 19.46
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short tests/unit/test_backup_config_snapshot.py::BackupConfigurationSnapshotTests::test_backup_preserves_pinned_selection_but_excludes_all_named_and_legacy_cookies tests/unit/test_browser_profile_acl.py::OperatorRecoveryGateTests::test_gate_stays_closed_until_recovery_verifies_clean",
+      "result": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 0.93
+    },
+    {
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS",
+      "notes": "TypeScript check and Vite production build passed; existing large-chunk advisory."
+    },
+    {
+      "command": "npm --prefix apps/web test",
+      "result": "PASS",
+      "test_files_passed": 238,
+      "tests_passed": 2538,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 35.33
+    },
+    {
+      "command": "npm --prefix apps/web run lint",
+      "result": "PASS",
+      "files_linted": 448
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 60 -- H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short tests/integration/test_reviewed_employer_route_save.py",
+      "result": "PASS",
+      "passed": 51,
+      "subtests_passed": 29,
+      "failed": 0,
+      "skipped": 0,
+      "fixture_disposed": true
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.verification.commit_provenance --commit HEAD; git diff --check",
+      "result": "PASS"
     }
   ],
   "blocked_or_not_run": [
@@ -359,6 +407,21 @@
       "result": "PARTIAL",
       "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q --tb=short --junitxml=outputs/mj294-manual-auth-isolated.xml tests/browser/test_manual_auth_close_lifecycle.py::test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_rerun tests/browser/test_manual_auth_isolated.py::ManualAuthIsolatedBrowserTests::test_native_sign_in_persists_for_separate_worker_dry_run_without_replay tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_lost_manual_resume_acknowledgement_keeps_pending_request_and_does_not_post_again tests/browser/test_manual_auth_worker_resume.py::ManualAuthWorkerResumeTests::test_separate_manual_sign_in_resumes_worker_in_new_dry_run_not_terminal_legacy_row",
       "reason": "Local Windows run logs BROWSER_PROFILE_METADATA_UNAVAILABLE for the expected synthetic temp profile metadata and BROWSER_PROFILE_UNSAFE for two worker-resume cases. Test and implementation files for these paths are unchanged vs origin/main fce48abde; no exact-head CI run was available. No real provider credentials, personal browser profile or interactive authentication was accessed; these failures remain unverified rather than claimed fixed."
+    },
+    {
+      "check": "Full browser matrix after latest main merge",
+      "result": "NOT_RUN",
+      "reason": "Prior 547 passed/5 failed/20 skipped/146 subtests run remains earlier evidence; the full browser suite was not rerun after the latest main merge. Focused bulk/selected-search tests pass 2/2."
+    },
+    {
+      "check": "Full unit matrix after latest main merge",
+      "result": "NOT_RUN",
+      "reason": "Prior full unit result 11,139 passed/2 failed/66 skipped/10,179 subtests was not rerun after latest main merge; two corrected setup selectors passed 2/2."
+    },
+    {
+      "check": "Full integration and seven-domain persistence",
+      "result": "NOT_RUN",
+      "reason": "Full 5,351-test integration suite and broader seven-domain inventory remain unrun. Guarded route-save file passed 51 tests and 29 subtests."
     }
   ],
   "acceptance_decision": "PARTIAL. The latest full browser matrix ran 547 passed, 5 failed, 20 skipped, and 146 subtests. Four unchanged manual-auth/profile cases fail on the local Windows host, and one job-blacklist route disposal race passed in isolation; the nine repaired local browser selectors passed with the rebuilt web bundle. Frontend tests passed 2,522/2,522, build passed, and guarded PostgreSQL/Redis (25 tests, 64 subtests) plus guarded Compose recovery remain PASS. Full tests/integration and the separate seven-domain local persistence inventory remain NOT_RUN; live/operator/release checks remain coordinator-maintained in verification.md.",
@@ -393,5 +456,15 @@
     "focused_browser_application_scheduler_recovery": "PASS; nine repaired selectors passed post-rebase, plus previously recorded connected journeys.",
     "guarded_postgres_redis": "25 tests + 64 subtests passed; disposable fixture cleaned.",
     "guarded_compose": "PASS: Redis outage discovery persistence, outbox/worker recovery, all 10 services healthy after restart, application/operation/receipt and public inventory survived; fixture cleaned."
+  },
+  "audit_follow_up": {
+    "browser_expectations": "Retained the live candidate-preview assertions for approved skill evidence coverage and the explicit not-qualification disclaimer. The persisted-history assertion intentionally checks its saved baseline and freshness warning; an inline comment records that this historical view is distinct from the live preview.",
+    "bulk_preview_identity": "Added a browser case that returns a mismatched job_id from the read-only resume-alignment preview and verifies no application is queued; corrected preview then permits retry. The missing-route neighbor remains independently isolated.",
+    "route_save_postgres": "Added a real guarded PostgreSQL route-save case proving source-route exclusive lock precedes match shared lock, and missing current match returns ineligible without MATCH_STALE exception.",
+    "earlier_guard_attempts": [
+      "First isolated guard attempt failed because Store.migrate is not supported for PostgreSQL; updated test setup to create an owned schema and use Alembic.",
+      "Second/third isolated attempts exposed test observer predicates using generic table names; corrected them to use models table names. The final guarded full route-save file then passed."
+    ],
+    "latest_status": "PASS"
   }
 }

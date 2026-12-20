@@ -3740,7 +3740,7 @@
         "MJ-REQ-293"
       ],
       "acceptance": "PASS for #294 locally buildable/testable DoD under Dylan 2026-12-20, not full-suite acceptance. The executable tree is identical to post-rebase tested source 517e0b924a355062b188a0cfe40fb7c1ef9177e2. Latest full browser: 547 passed/5 failed/20 skipped/146 subtests; four manual-auth/profile host failures on unchanged files vs origin/main (BROWSER_PROFILE_METADATA_UNAVAILABLE/UNSAFE), plus one isolated-passing browser-close response-disposal flake. Guarded PostgreSQL/Redis: 25 passed + 64 subtests. Guarded Compose: Redis outage discovery persistence, outbox/worker recovery, all 10 services healthy after restart, application/operation/receipt and public inventory survival. Post-rebase exact tree: 635 contract tests + 116 subtests, frontend 2,522, nine repaired browser selectors pass. Full unit latest before test setup fixes: 11,139 passed/2 failed/66 skipped/10,179 subtests; corrected two selectors passed 2/2. Full integration (5,351) and seven-domain persistence NOT_RUN. Live/operator/release observations remain coordinator verification.md.",
-      "source_commit": "3aef49ecba33e02d3fe35a958e8a38b9ae294d98",
+      "source_commit": "9ebf76163921507c1c2b395cc5292bb03d116d75",
       "evidence_paths": [
         "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
       ],
@@ -3760,7 +3760,10 @@
         "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
       ],
       "tests_completed": [
-        "Post-merge exact executable tree: 635 contracts/116 subtests; frontend 2,522; nine repaired browser selectors; repository catalogue/progress/dashboard/provenance/diff checks. Guarded PostgreSQL/Redis 25+64 and Compose recovery have executed evidence on byte-identical code/tests."
+        "Post-merge exact executable tree: 635 contracts/116 subtests; frontend 2,522; nine repaired browser selectors; repository catalogue/progress/dashboard/provenance/diff checks. Guarded PostgreSQL/Redis 25+64 and Compose recovery have executed evidence on byte-identical code/tests.",
+        "Post-latest-main merge: browser bulk/selected-search 2 passed; corrected unit selectors 2 passed; web build passed; frontend Vitest 2,538 passed; lint 448 files passed.",
+        "Guarded PostgreSQL route-save integration file: 51 passed, 29 subtests, 0 failures; fixture disposed. New tests cover source-route-before-match lock order and no-match ineligible behavior.",
+        "Catalogue, progress journal, dashboard, commit provenance and diff checks passed."
       ],
       "tests_remaining": [
         "Full browser matrix not green: 547 passed/5 failed/20 skipped/146 subtests; four manual-auth/profile host cases fail BROWSER_PROFILE_METADATA_UNAVAILABLE or BROWSER_PROFILE_UNSAFE; fifth browser-close response-disposal failure passes isolated.",
@@ -3775,17 +3778,19 @@
         "Four unchanged manual-auth/profile cases remain blocked on Windows; no real sign-in or profile data was inspected.",
         "Fifth browser failure is an isolated-passing Playwright response-disposal flake.",
         "Full integration and seven-domain persistence remain NOT_RUN.",
-        "Live installed deployment, continuous-operation, HAR, authenticated Cloudflare Access, production and live provider observations remain coordinator-maintained verification.md items."
+        "Live installed deployment, continuous-operation, HAR, authenticated Cloudflare Access, production and live provider observations remain coordinator-maintained verification.md items.",
+        "Full browser and unit suites were not rerun after latest origin/main merge; earlier red counts are retained as prior evidence, not current-head PASS/FAIL claims.",
+        "Full integration (5,351 collected) and seven-domain persistence remain NOT_RUN."
       ],
       "last_safe_checkpoint": {
-        "git_commit": "3aef49ecba33e02d3fe35a958e8a38b9ae294d98",
+        "git_commit": "9ebf76163921507c1c2b395cc5292bb03d116d75",
         "evidence_path": "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
       }
     }
   ],
   "current_phase": "LOCAL_DOD_PASS_WITH_BROAD_SUITE_LIMITS",
   "last_safe_checkpoint": {
-    "git_commit": "3aef49ecba33e02d3fe35a958e8a38b9ae294d98",
+    "git_commit": "9ebf76163921507c1c2b395cc5292bb03d116d75",
     "evidence_path": "docs/evidence/2026-12-20-mj-req-293-current-head-local-campaign.json"
   },
   "live_integrations_tested": [
