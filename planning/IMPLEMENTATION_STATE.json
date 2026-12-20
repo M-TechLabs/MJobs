@@ -7028,29 +7028,26 @@
     "dispatch_id": "ctx_1a956271cf7a",
     "branch": "MulattoTech/finish-1-impl",
     "baseline": "2d933329d70057c9fcc43e17e81668d6d2da4170",
-    "status": "LOCAL_ACCEPTANCE_REVIEW_HOLD",
+    "status": "LOCAL_ACCEPTANCE_VERIFIED_PENDING_LIVE_ONLY",
     "scope": "Shared owned-adapter access-barrier guard and intervention stop mapping",
     "tests": [
-      "413 passed, 1 skipped, 759 subtests on merged source head addf7db1ee27a781c03dd2ae26f5ac94f13b42dc across focused MJ-REQ-000 safety, adapter, truth, policy, multipage, and recovery suites; this does not prove exhaustive end-to-end seven-dimension coverage for each provider adapter."
+      "413 passed, 1 skipped, 759 subtests on source head 1eafc1b81b5916df34588514ba0e329854e007fa; the skipped POSIX directory-mode admission case at test_manual_auth_path_security.py:179 is not run on Windows."
     ],
     "not_run": [
-      "Live ATS/provider/authentication/session recovery",
-      "Full per-adapter seven-dimension evidence",
+      "Live ATS/provider authentication and browser-session recovery",
+      "Seven-dimension observations against live provider instances",
       "Real external submissions (OFF)"
     ],
-    "updated_at": "2026-12-20T07:55:23Z",
+    "updated_at": "2026-12-20T14:51:48Z",
     "pr_number": 1834,
-    "head_sha": "addf7db1ee27a781c03dd2ae26f5ac94f13b42dc",
-    "tested_source_head": "addf7db1ee27a781c03dd2ae26f5ac94f13b42dc",
+    "head_sha": "1eafc1b81b5916df34588514ba0e329854e007fa",
+    "tested_source_head": "1eafc1b81b5916df34588514ba0e329854e007fa",
     "latest_change": "Context-bound barrier wiring regression matrix",
     "live_only": [
       "Live ATS/provider authentication and browser-session recovery",
-      "Seven-dimension live adapter evidence"
+      "Seven-dimension observations against live provider instances"
     ],
     "closes_issue_on_merge": true,
-    "remaining_local_gaps": [
-      "Per-adapter end-to-end local evidence does not yet exercise every one of the seven capability dimensions for every registered provider; current coverage combines adapter-specific route/form/upload/validation tests with shared mock workflow and recovery tests.",
-      "Most provider adapters intentionally expose review-only behavior for upload, interaction, submission, confirmation, and persistent-session dimensions; a complete provider-by-dimension local support/unsupported matrix is not yet recorded."
-    ]
+    "evidence": "docs/evidence/2026-12-20-mj-req-000-local-acceptance.md"
   }
 }

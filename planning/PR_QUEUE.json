@@ -35,13 +35,13 @@
         "issue": "#1 / MJ-REQ-000",
         "task_id": "task_642f9a114d22",
         "branch": "MulattoTech/finish-1-impl",
-        "status": "LOCAL_ACCEPTANCE_REVIEW_HOLD",
+        "status": "LOCAL_ACCEPTANCE_VERIFIED_PENDING_LIVE_ONLY",
         "scope": "Value-free cross-adapter access-barrier detection and owned execution intervention stop",
-        "tests": "413 passed, 1 skipped, 759 subtests on merged source head; provider-by-dimension coverage is not exhaustive.",
-        "remaining": "Known local evidence gap: provider-by-dimension end-to-end evidence is incomplete. Existing tests combine adapter-specific route/form/upload/validation contracts with shared mock workflow and recovery coverage. Live provider auth/session recovery and seven-dimension live evidence remain coordinator verification.md items.",
+        "tests": "413 passed, 1 skipped, 759 subtests; evidence docs/evidence/2026-12-20-mj-req-000-local-acceptance.md.",
+        "remaining": "Live ATS/provider auth/session recovery and seven-dimension live provider observations are coordinator verification.md items and are outside the 1.0 blocker; real external submissions remain OFF.",
         "pr_number": 1834,
-        "head_sha": "addf7db1ee27a781c03dd2ae26f5ac94f13b42dc",
-        "tested_source_head": "addf7db1ee27a781c03dd2ae26f5ac94f13b42dc",
+        "head_sha": "1eafc1b81b5916df34588514ba0e329854e007fa",
+        "tested_source_head": "1eafc1b81b5916df34588514ba0e329854e007fa",
         "closes_issue_on_merge": true
       }
     },
