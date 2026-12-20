@@ -2,8 +2,8 @@
 import unittest
 
 from services.applications.browser_mcp_contract import (
-    BrowserMcpPolicy, BrowserMcpRequest, InMemoryBrowserMcpTransport, tool_schemas,
-    validate_tool_call,
+    BrowserMcpPolicy, BrowserMcpRequest, InMemoryBrowserMcpTransport,
+    MockOwnedBrowserMcpAdapter, tool_schemas, validate_tool_call,
 )
 
 
@@ -89,6 +89,31 @@ class BrowserMcpContractTests(unittest.TestCase):
             InMemoryBrowserMcpTransport().exchange(BrowserMcpRequest(
                 1, "mjobs.read", {"resource": "page_summary"},
             ))
+
+    def test_mock_adapter_is_disabled_and_has_no_capabilities_by_default(self):
+        adapter = MockOwnedBrowserMcpAdapter()
+        self.assertEqual(adapter.capabilities, frozenset())
+        with self.assertRaisesRegex(ValueError, "^BROWSER_MCP_DISABLED$"):
+            adapter.propose("mjobs.read", {"resource": "page_summary"})
+
+    def test_mock_adapter_requires_explicit_narrow_capability(self):
+        adapter = MockOwnedBrowserMcpAdapter(
+            capabilities=frozenset({"read_page_summary"}), policy=self.policy,
+        )
+        proposal = adapter.propose("mjobs.read", {"resource": "page_summary"})
+        self.assertEqual(proposal.operation, "read_fixture_summary")
+        self.assertFalse(proposal.execution_available)
+        with self.assertRaisesRegex(ValueError, "^BROWSER_MCP_CAPABILITY_DENIED$"):
+            adapter.propose("mjobs.read", {"resource": "form_structure"})
+
+    def test_mock_adapter_rejects_capabilities_outside_the_named_allowlist(self):
+        for capabilities in (
+            frozenset({"shell"}), frozenset({"evaluate_javascript"}),
+            frozenset({"filesystem_read"}), frozenset({"submit_application"}),
+        ):
+            with self.subTest(capabilities=capabilities), self.assertRaisesRegex(
+                    ValueError, "^BROWSER_MCP_CAPABILITIES_INVALID$"):
+                MockOwnedBrowserMcpAdapter(capabilities=capabilities)
 
 
 if __name__ == "__main__":

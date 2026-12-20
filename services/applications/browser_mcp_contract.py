@@ -64,6 +64,52 @@ class BrowserMcpTransport(Protocol):
     def exchange(self, request: BrowserMcpRequest) -> BrowserMcpReply: ...
 
 
+class BrowserMcpAdapter(Protocol):
+    """Proposal-only boundary for a future adapter over an owned browser operation."""
+
+    @property
+    def capabilities(self) -> frozenset[str]: ...
+
+    def propose(self, tool: object, arguments: object) -> BrowserMcpProposal: ...
+
+
+def _required_capability(tool: str, arguments: Mapping[str, Any]) -> str:
+    if tool == "mjobs.read":
+        return "read_" + arguments.get("resource", "")
+    if tool == "mjobs.navigate":
+        return "navigate_fixture"
+    if tool == "mjobs.fill":
+        return "propose_contact_fill"
+    return ""
+
+
+class MockOwnedBrowserMcpAdapter:
+    """Injected fixture adapter that can propose only explicitly granted capabilities."""
+
+    _ALLOWED_CAPABILITIES = frozenset({
+        "read_page_summary", "read_form_structure", "navigate_fixture", "propose_contact_fill",
+    })
+
+    def __init__(self, *, capabilities: frozenset[str] = frozenset(),
+                 policy: BrowserMcpPolicy | None = None):
+        if (not isinstance(capabilities, frozenset)
+                or not capabilities.issubset(self._ALLOWED_CAPABILITIES)):
+            raise ValueError("BROWSER_MCP_CAPABILITIES_INVALID")
+        self._capabilities = capabilities
+        self._policy = policy if policy is not None else BrowserMcpPolicy()
+
+    @property
+    def capabilities(self) -> frozenset[str]:
+        return self._capabilities
+
+    def propose(self, tool: object, arguments: object) -> BrowserMcpProposal:
+        proposal = validate_tool_call(tool, arguments, policy=self._policy)
+        capability = _required_capability(tool, arguments)
+        if capability not in self._capabilities:
+            raise ValueError("BROWSER_MCP_CAPABILITY_DENIED")
+        return proposal
+
+
 class InMemoryBrowserMcpTransport:
     """Test-only in-process stand-in; retains proposal metadata, never arguments."""
 
