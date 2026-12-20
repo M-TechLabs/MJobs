@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261215-mj-req-205-intention-api-acceptance",
+  "current_milestone": "20261220-mj-req-008-journal-recovery-audit",
   "current_objective": "Finish and qualify existing MJobs work, integrate reviewed source into protected main, preserve sessions and private state, then consolidate verified source folders for user cleanup.",
   "status": "PARTIAL",
   "current_task": {
@@ -3691,12 +3691,52 @@
         "evidence_path": "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json"
       },
       "timestamp": "2026-12-14T00:31:05Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-008-journal-recovery-audit",
+      "timestamp": "2026-12-20T06:45:31Z",
+      "current_phase": "MJ-REQ-008 recovery audit verified locally; PR review and unresolved host recovery boundary remain",
+      "completed_steps": [
+        "Audited all 29 current issue comments, requirement spec, current implementation, journal recovery tests, and retained browser/worker evidence.",
+        "Confirmed current main already implements durable journal append/resume and explicit recovery for interrupted two-file publication.",
+        "Recorded exact-source focused tests and remaining physical-host and guarded-browser limits."
+      ],
+      "files_added": [
+        "docs/evidence/2026-12-20-mj-req-008-implementation-journal.md"
+      ],
+      "files_modified": [
+        "planning/IMPLEMENTATION_STATE.json"
+      ],
+      "tests_completed": [
+        "python -m pytest -q tests/unit/test_progress_journal.py tests/unit/test_progress_journal_recovery.py: 28 passed, 31 subtests passed.",
+        "python -m pytest -q tests/unit/test_agent_context.py: 20 passed, 16 subtests passed.",
+        "python -m tools.verification.progress validate: PASS.",
+        "python -m tools.verification.catalogue: PASS.",
+        "python -m tools.verification.progress_dashboard --check: STALE after checkpoint update; derived dashboard refresh is outside owned paths."
+      ],
+      "tests_remaining": [
+        "Physical host restart/power-loss proof (NOT_RUN; workstation reboot not authorized).",
+        "Opt-in guarded Chromium crash test in coordinated browser slot (NOT_RUN).",
+        "Hosted CI and independent review on the published PR (pending)."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "MJ-REQ-008 remains PARTIAL; durable local process-interruption paths are proven by existing tests, while physical host restart/power-loss and broader Codex interruption remain unproven.",
+        "No software defect was demonstrated in this audit; no product code change is claimed.",
+        "The derived progress dashboard reports STALE after this journal-only checkpoint; dashboard refresh is outside the authorized path scope."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "a498343fc3e06873d8659590a6db9ac0025d4aa2",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-008-implementation-journal.md"
+      }
     }
   ],
-  "current_phase": "MJobs protected delivery and issue acceptance",
+  "current_phase": "MJ-REQ-008 recovery audit verified locally; PR review and unresolved host recovery boundary remain",
   "last_safe_checkpoint": {
-    "git_commit": "6dc46ff2617cb938aca7f0500cd1012d9f18e3a9",
-    "evidence_path": "docs/evidence/2026-12-13-mj-req-294-300-local-execution.json"
+    "git_commit": "a498343fc3e06873d8659590a6db9ac0025d4aa2",
+    "evidence_path": "docs/evidence/2026-12-20-mj-req-008-implementation-journal.md"
   },
   "live_integrations_tested": [
     "Public Greenhouse read-only scheduler: 21 jobs; three completed durable collections across two automatic five-minute intervals",
