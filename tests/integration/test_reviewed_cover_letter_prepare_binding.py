@@ -358,6 +358,37 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "COVER_LETTER_REVIEW_PATH_INVALID")
         read.assert_not_called()
 
+    def test_saved_artifact_validation_refuses_noncanonical_application_ids_on_every_platform(self):
+        record = self._synthetic_reviewed_files()
+        invalid_ids = (
+            None, 1, "", "a" * 63, "a" * 65, "g" * 64, "AB" * 32,
+            "../" + self.application_id, self.application_id + "/suffix",
+            "..\\" + self.application_id, "C:\\documents\\" + self.application_id,
+            "/" + self.application_id[1:], self.application_id + "\n",
+        )
+        for windows_reader in (False, True):
+            with (patch.object(reviewed_cover_letter, "_uses_windows_confined_reader",
+                               return_value=windows_reader),
+                  patch.object(reviewed_cover_letter, "_has_reparse_component",
+                               side_effect=AssertionError("path inspected")) as inspect,
+                  patch.object(reviewed_cover_letter, "_read_confined_artifact_posix",
+                               side_effect=AssertionError("POSIX reader called")) as posix,
+                  patch.object(reviewed_cover_letter, "_read_confined_artifact_windows",
+                               side_effect=AssertionError("Windows reader called")) as windows):
+                for invalid_id in invalid_ids:
+                    with self.subTest(windows_reader=windows_reader,
+                                      application_id=invalid_id):
+                        with self.assertRaises(
+                                reviewed_cover_letter.ReviewedCoverLetterError) as caught:
+                            reviewed_cover_letter._validate_saved_artifacts(
+                                self.output, invalid_id, record,
+                            )
+                        self.assertEqual(caught.exception.code,
+                                         "COVER_LETTER_REVIEW_PATH_INVALID")
+                inspect.assert_not_called()
+                posix.assert_not_called()
+                windows.assert_not_called()
+
     @unittest.skipUnless(os.name == "nt", "Windows handle cleanup check")
     def test_windows_reader_closes_handle_when_metadata_is_indeterminate(self):
         import ctypes
