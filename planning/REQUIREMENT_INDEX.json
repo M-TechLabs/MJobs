@@ -222,10 +222,9 @@
       "id": "MJ-REF-025",
       "issue": 395,
       "priority": "P3",
-      "area": "untriaged",
+      "area": "operations_ux_ci",
       "category": "subfeature",
-      "status": "PASS",
-      "triage_required": true
+      "status": "PASS"
     },
     {
       "id": "MJ-REF-026",
@@ -294,10 +293,9 @@
       "id": "MJ-REF-033",
       "issue": 403,
       "priority": "P3",
-      "area": "untriaged",
+      "area": "test_harness",
       "category": "subfeature",
-      "status": "PARTIAL",
-      "triage_required": true
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REF-034",
@@ -375,10 +373,9 @@
       "id": "MJ-REF-042",
       "issue": 426,
       "priority": "P3",
-      "area": "untriaged",
+      "area": "orchestration_data_security",
       "category": "subfeature",
-      "status": "PASS",
-      "triage_required": true
+      "status": "PASS"
     },
     {
       "id": "MJ-REF-043",
