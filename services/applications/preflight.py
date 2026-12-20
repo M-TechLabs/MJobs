@@ -433,7 +433,7 @@ def _legal_profile_value(profile, path):
         return False
     value = preferences.get(path.split(".", 1)[1])
     if path == "preferences.sponsorship_needs":
-        return value in {"REQUIRED", "NOT_REQUIRED"}
+        return isinstance(value, str) and value in {"REQUIRED", "NOT_REQUIRED"}
     if not isinstance(value, str):
         return False
     normalized = " ".join(value.split()).casefold()

@@ -13,6 +13,12 @@ CATEGORIES = (
     ("legal_certifications", "Do you certify that the information provided is true and complete?"),
     ("non_compete_obligations", "Are you currently subject to a non-compete agreement?"),
 )
+ALL_LEGAL_CATEGORIES = (
+    ("work_authorization", "Are you legally authorized to work in the United States?"),
+    ("sponsorship_needs", "Will you require sponsorship?"),
+    ("salary_expectations", "What are your salary expectations?"),
+    *CATEGORIES,
+)
 SECRET = "SYNTHETIC_LEGAL_VALUE_DO_NOT_ECHO"
 
 
@@ -32,7 +38,7 @@ class LegalCategoryTests(unittest.TestCase):
                 self.assertNotIn(SECRET, str(result))
 
     def test_absent_empty_or_ambiguous_value_fails_closed(self):
-        for field, label in CATEGORIES:
+        for field, label in ALL_LEGAL_CATEGORIES:
             path = f"preferences.{field}"
             for prefs in ({}, {field: ""}, {field: "  "}, {field: "I think so"},
                           {field: "prefer not to answer"}, {field: "N/A"}):
@@ -40,6 +46,16 @@ class LegalCategoryTests(unittest.TestCase):
                     result = run(prefs, question(label, path, "q"))
                     self.assertEqual(result["result"], "UNKNOWN")
                     self.assertEqual(result["reason"], "LEGAL_PROFILE_VALUE_UNAVAILABLE")
+
+    def test_non_string_explicit_values_fail_closed_for_every_legal_category(self):
+        for field, label in ALL_LEGAL_CATEGORIES:
+            path = f"preferences.{field}"
+            for value in (True, 0, ["yes"], {"value": "yes"}, None):
+                with self.subTest(field=field, value_type=type(value).__name__):
+                    result = run({field: value}, question(label, path, "invalid-value"))
+                    self.assertEqual(result["result"], "UNKNOWN")
+                    self.assertEqual(result["reason"], "LEGAL_PROFILE_VALUE_UNAVAILABLE")
+                    self.assertNotIn(SECRET, str(result))
 
     def test_mismapped_or_compound_questions_stay_unknown(self):
         for field, label in CATEGORIES:
