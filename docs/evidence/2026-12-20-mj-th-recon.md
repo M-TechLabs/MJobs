@@ -10,15 +10,17 @@ Checked 2026-12-20 against `main` at `a498343fc3e06873d8659590a6db9ac0025d4aa2` 
 - Current documentation explicitly says the existing signed-in UI audit was authorized and the previous denial is superseded. Do not present the old denial as current. The current unresolved capture blocker is tool capability, not authorization.
 - The public evidence does not establish resume generation/export, alert delivery, purchase/refund, deletion, or an employer application outcome. Real application submission remains outside this work. No TalentHop collector, private API integration, private account values, or raw traffic is present or authorized here.
 
-## Checks and remaining criteria
+## Local tooling and evidence boundaries
 
-On the exact inspected source revision `a498343fc3e06873d8659590a6db9ac0025d4aa2`, ran:
+On the assigned source revision, ran:
 
 ```text
 python -m pytest tests/unit/test_har_sanitize.py tests/unit/test_talenthop_catalog.py -q
-29 passed, 55 subtests passed
+37 passed, 55 subtests passed
 ```
 
-The sanitizer and catalog tests already cover synthetic nested JSON, form/multipart schema handling, secret-like values, malformed inputs, URL redaction, tampered derivative rejection, bounded input, and exclusive publication. This review did not find a concrete privacy-tooling defect that justified changing production code or adding a redundant test.
+The sanitizer and catalog tests cover synthetic nested JSON, form/multipart schema handling, secret-like values, malformed inputs, URL redaction, tampered derivative rejection, bounded input, exclusive publication, catalog evidence provenance, and attempts to inflate route, journey, or HAR claims. No real traffic or credentials are used. The catalog validator also rejects a claimed full HAR when capture evidence is absent.
 
-**Still PARTIAL / NOT RUN:** no supported full-content capture was available, so no real HAR can be privately retained, provenance-checked, sanitized, or reviewed. No current interactive session, external provider outcome, Project API access, or feature parity was re-tested. Those are not established by the offline tests. Keep issue #903 open until the full-HAR acceptance is met or the issue owner revises that criterion with evidence; do not change canonical acceptance matrices or original denominators in this slice.
+The local inventory, sanitizer, synthetic privacy tests, catalog validation, and evidence-boundary checks are buildable and pass. Under the 2026-12-20 Finish Line 1.0 DoD, that completes this issue's local deliverable; the absence of live evidence does not hold the issue open.
+
+**Live-only verification remains NOT RUN:** acquire a supported full-content HAR for authorized journeys; retain any raw capture in approved private storage and verify its provenance and disposition; review the privately sanitized derivative and capture completeness. No raw or partial HAR, capture hash/size, or derivative exists in this worktree. Current interactive sessions, external provider outcomes, Project API access, and feature parity were not re-tested. Keep these observations on the coordinator-owned verification checklist; do not change canonical acceptance matrices or original denominators here.
