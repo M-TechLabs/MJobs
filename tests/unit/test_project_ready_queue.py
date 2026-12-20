@@ -36,9 +36,9 @@ def snapshot():
         "issues_complete": True,
         "owners_complete": True,
         "project_items": [
-            {"issue_number": 12, "repository": "MulattoTech/MJobs", "status": "Ready",
+            {"issue_number": 12, "repository": "M-TechLabs/MJobs", "status": "Ready",
              "priority": "P1", "area": "matching", "category": "feature"},
-            {"issue_number": 10, "repository": "MulattoTech/MJobs", "status": "Ready",
+            {"issue_number": 10, "repository": "M-TechLabs/MJobs", "status": "Ready",
              "priority": "P0", "area": "data", "category": "feature"},
         ],
         "issues": [
@@ -367,7 +367,7 @@ class ProjectReadyQueueTests(unittest.TestCase):
                 {"name": "Area", "value": {"raw": "matching"}},
                 {"name": "Category", "value": {"raw": "feature"}},
             ]
-            content = {"number": number, "repository_url": "https://api.github.com/repos/MulattoTech/MJobs",
+            content = {"number": number, "repository_url": "https://api.github.com/repos/M-TechLabs/MJobs",
                        "state": "open", "title": f"Issue {number}", "body": "",
                        "labels": [{"name": "priority:P2"}]}
             item = {"id": f"PVTI_{number}", "content_type": "Issue", "content": content, "fields": fields}
@@ -413,7 +413,7 @@ class ProjectReadyQueueTests(unittest.TestCase):
             with self.assertRaisesRegex(SourceError, "100 reachable issue records"):
                 live_snapshot(pilot=True, pilot_issues={389})
         blockers.clear()
-        data["project_items"].append({"issue_number": archived_number, "repository": "MulattoTech/MJobs",
+        data["project_items"].append({"issue_number": archived_number, "repository": "M-TechLabs/MJobs",
             "status": "Ready", "archived_at": "2026-12-14T18:00:00Z"})
         result = evaluate(data, now=datetime.now(timezone.utc), pilot=True, pilot_issues={389})
         self.assertEqual([candidate["issue"] for candidate in result["candidates"]], [389])
@@ -975,7 +975,7 @@ class ProjectReadyQueueTests(unittest.TestCase):
     def test_deterministic_priority_then_issue_ranking_and_cap(self):
         data = snapshot()
         for n in range(13, 20):
-            data["project_items"].append({"issue_number": n, "repository": "MulattoTech/MJobs",
+            data["project_items"].append({"issue_number": n, "repository": "M-TechLabs/MJobs",
                 "status": "Ready", "priority": "P1", "area": "matching", "category": "feature"})
             data["issues"].append({"number": n, "state": "open", "title": str(n), "labels": ["priority:P1"], "blocked_by": [],
                 "sub_issues": [], "hierarchy_complete": True})

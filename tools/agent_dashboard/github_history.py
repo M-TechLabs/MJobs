@@ -11,7 +11,7 @@ import re
 import subprocess
 from typing import Any
 
-REPO = "MulattoTech/MJobs"
+REPO = "M-TechLabs/MJobs"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$", re.I)
 ISSUE_RE = re.compile(r"(?:#\d{1,6}|MJ-(?:REQ|REF)-\d{3}(?:\.[A-Za-z0-9_-]+)?)", re.I)
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)

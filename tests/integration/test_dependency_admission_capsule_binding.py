@@ -1036,7 +1036,7 @@ def _ord_config(workspace: str, schema_sha: str, capsule_sha: str) -> dict:
                     "producer_actor_id": "helper-agent", "content_sha256": capsule_sha,
                     "schema_id": ORD_SCHEMA_ID, "depends_on": ["capsule-schema"]}
     return {
-        "schema_version": 1, "project": "MulattoTech/MJobs", "repo_id": "id:repo_mjobs_80",
+        "schema_version": 1, "project": "M-TechLabs/MJobs", "repo_id": "id:repo_mjobs_80",
         "run_id": ORD_RUN, "item_number": 59, "campaign_id": "campaign-80", "coordinator_handle": "coordinator-80",
         "registrations": [
             registration(80, ORD_DEP, "dep-actor", "ordinary_local", [schema_pin, artifact_pin]),

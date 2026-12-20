@@ -7,6 +7,8 @@ from pathlib import Path, PurePosixPath
 import re
 import sys
 
+from tools.verification.repository_provenance import GITHUB_PROVENANCE_ROOTS, HISTORICAL_REPO_SLUGS
+
 DISCOVERY = {"OBSERVED", "PUBLICLY CLAIMED", "INACCESSIBLE / AUTHORIZATION REQUIRED", "NOT FOUND / UNKNOWN"}
 IMPLEMENTATION = {"ALREADY EXISTS", "PARTIAL", "MISSING", "BLOCKED", "VERIFIED IN TEST", "MERGED", "DEPLOYED", "ACCEPTED"}
 VERIFICATION_STATES = {"NOT_RUN", "PASS", "FAIL", "BLOCKED"}
@@ -14,8 +16,9 @@ SHA = re.compile(r"[0-9a-f]{40}\Z")
 EVIDENCE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 DELIVERY_EVIDENCE_KINDS = {"TEST_RUN", "PULL_REQUEST", "MERGE_COMMIT",
                            "DEPLOYMENT_READBACK", "PARITY_ACCEPTANCE"}
+PROVENANCE_ROOT_RE = "|".join(map(re.escape, (*GITHUB_PROVENANCE_ROOTS, "https://github.com/MulattoTech/Fleet-Control-Hub/")))
 GITHUB_DELIVERY_REFERENCE = re.compile(
-    r"https://github\.com/MulattoTech/(?:MJobs|Fleet-Control-Hub)/"
+    rf"(?:{PROVENANCE_ROOT_RE})"
     r"(?:actions/runs/[0-9]+|pull/[0-9]+(?:#issuecomment-[0-9]+)?|"
     r"issues/[0-9]+(?:#issuecomment-[0-9]+)?|commit/[0-9a-f]{40})\Z"
 )
@@ -128,7 +131,7 @@ def validate_catalog(data: object, root: Path) -> list[str]:
     errors = []
     if not isinstance(data, dict) or data.get("schema_version") != 1 or data.get("initiative_id") != "MJ-TH":
         return ["CATALOG_SCHEMA_INVALID"]
-    if data.get("repository") != "MulattoTech/MJobs" or not SHA.fullmatch(str(data.get("source_revision", ""))):
+    if data.get("repository") not in HISTORICAL_REPO_SLUGS or not SHA.fullmatch(str(data.get("source_revision", ""))):
         errors.append("CATALOG_PROVENANCE_INVALID")
     stamp = data.get("as_of")
     try:

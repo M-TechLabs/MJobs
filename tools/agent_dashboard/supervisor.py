@@ -304,11 +304,11 @@ class AgentSupervisor:
             return ""
         unavailable = (
             f"Issue #{issue} acceptance could not be injected. If needed, run "
-            f"'gh issue view {issue} --repo MulattoTech/MJobs' before coding."
+            f"'gh issue view {issue} --repo M-TechLabs/MJobs' before coding."
         )
         try:
             result = _run(
-                ["gh", "issue", "view", str(issue), "--repo", "MulattoTech/MJobs",
+                ["gh", "issue", "view", str(issue), "--repo", "M-TechLabs/MJobs",
                  "--json", "number,title,state,body"],
                 self.root,
                 timeout=12,

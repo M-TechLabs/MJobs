@@ -504,7 +504,7 @@ def bootstrap(root: Path, task: str | None = None, include_github: bool = False,
     if include_github:
         try:
             p = subprocess.run(
-                ["gh", "pr", "list", "--repo", "MulattoTech/MJobs", "--state", "open",
+                ["gh", "pr", "list", "--repo", "M-TechLabs/MJobs", "--state", "open",
                  "--limit", "20", "--json", "number,title,headRefName,isDraft"],
                 capture_output=True, text=True, timeout=10, check=False,
             )

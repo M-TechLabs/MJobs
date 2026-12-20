@@ -43,7 +43,7 @@ class MJobsVSCodeWorkspaceTests(unittest.TestCase):
         git(self.root, "add", "README.md")
         git(self.root, "commit", "-m", "feat: initial main")
         git(self.root, "remote", "add", "origin",
-            "https://github.com/MulattoTech/MJobs.git")
+            "https://github.com/M-TechLabs/MJobs.git")
         self.pinned = []
         for label, name in (
             ("codex", "MJobs-Codex-App"),
@@ -64,7 +64,7 @@ class MJobsVSCodeWorkspaceTests(unittest.TestCase):
         )
         self.assertEqual(clone.returncode, 0, clone.stderr)
         git(self.independent, "remote", "set-url", "origin",
-            "https://github.com/MulattoTech/MJobs.git")
+            "https://github.com/M-TechLabs/MJobs.git")
         self.other = self.parent / "MJobs-Foreign"
         self.other.mkdir()
         git(self.other, "init")
@@ -125,7 +125,7 @@ class MJobsVSCodeWorkspaceTests(unittest.TestCase):
         self.assertEqual(unsafe.read_text(encoding="utf-8"), "SAVED USER CONTENT")
 
     def test_rejects_other_remote_as_root(self):
-        with self.assertRaisesRegex(ValueError, "MulattoTech/MJobs"):
+        with self.assertRaisesRegex(ValueError, "M-TechLabs/MJobs"):
             create_workspace(self.other, self.output)
 
     def test_large_worktree_inventory_requires_explicit_override(self):

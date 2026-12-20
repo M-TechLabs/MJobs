@@ -14,7 +14,7 @@ PAGES = {'index': 'README.md', 'install': 'docs/INSTALLATION.md',
          'automation': 'docs/maintainers/AUTOMATION.md', 'releases': 'docs/maintainers/RELEASES.md',
          'security': 'SECURITY.md'}
 ASSETS = ['mjobs-pipeline-demo.png', 'mjobs-sources-demo.png', 'mjobs-dashboard-fixture.png']
-REPO = 'https://github.com/MulattoTech/MJobs'
+REPO = 'https://github.com/M-TechLabs/MJobs'
 LINK = re.compile(r'([!]?(?:\[[^\]\n]*\]))\(([^)\n]+)\)')
 STYLE = '''
 :root{color-scheme:light dark;font-family:system-ui,sans-serif;line-height:1.6}

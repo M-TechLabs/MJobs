@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-REPO = "MulattoTech/MJobs"
+REPO = "M-TechLabs/MJobs"
 ROOT = Path(__file__).resolve().parents[1]
 PALETTE = {
     **{f"priority:P{i}": (["b60205", "d93f0b", "ed902b", "fbca04", "c5def5", "c2e0c6", "eeeeee"][i], f"Priority P{i}") for i in range(7)},
