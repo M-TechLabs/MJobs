@@ -141,5 +141,34 @@
       "progress_dashboard_check": "PASS after refresh",
       "diff_check": "PASS"
     }
+  },
+  "index_summary_reconciliation": {
+    "recorded_at_utc": "2026-12-20T15:19:59Z",
+    "source_head": "0ac600c483ae0cf9b369827b9c9142aa37621b89",
+    "current_main_revision": "8ac68481ebec17702281e88f82caed70946de3d2",
+    "method": "Regenerated planning/REQUIREMENT_INDEX.json with tools.mjobs_reconcile_planning --apply; generator computes summary directly from requirement rows, so no generator code change was needed.",
+    "verified_index_counts": {
+      "PASS": 316,
+      "PARTIAL": 65,
+      "NOT_RUN": 44,
+      "total": 425
+    },
+    "preserved_statuses": {
+      "MJ-REQ-293": "PASS",
+      "MJ-REQ-294": "PARTIAL",
+      "MJ-REQ-300": "PASS"
+    },
+    "focused_test": {
+      "command": "$env:MJOBS_RUN_ENCRYPTED_MOCK_JOURNEY_295='1'; H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -ra --tb=short -o faulthandler_timeout=50 --junitxml=$env:TEMP\\mj-req-300-index-summary-junit.xml tests/integration/test_mock_fixture_context_boundary_295.py tests/integration/test_mock_browser_profile_refusal_172.py tests/integration/test_product_outcome_sustain_300.py tests/integration/test_source_ats_failure_continuity.py tests/browser/test_full_application_e2e_encrypted_session_295.py",
+      "result": "PASS: 16 passed, 8 subtests passed, 0 failed, 0 skipped in 34.81 seconds.",
+      "junit_sha256": "e803db05e3984d306ec48487c459539649a8f3b0b8d54987558ad9f0dfe0df57"
+    },
+    "validators": {
+      "requirement_index_generator_consistency": "PASS",
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "PASS",
+      "diff_check": "PASS"
+    }
   }
 }

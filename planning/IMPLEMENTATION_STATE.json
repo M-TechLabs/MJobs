@@ -11,8 +11,8 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261220-mj-req-300-main-1860-revalidation",
-  "current_objective": "Complete PR #1857 synchronization after merged #1860 and re-submit the refreshed exact head for audit review.",
+  "current_milestone": "20261220-mj-req-300-requirement-index-summary-reconciled",
+  "current_objective": "Keep PR #1857 canonical acceptance counts generated from rows, then submit refreshed head for audit review.",
   "status": "PARTIAL",
   "current_task": {
     "status": "PROTECTED_INTEGRATION_PENDING",
@@ -4100,11 +4100,57 @@
         "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
       },
       "timestamp": "2026-12-20T15:10:36Z"
+    },
+    {
+      "milestone_id": "20261220-mj-req-300-requirement-index-summary-reconciled",
+      "current_phase": "MJ-REQ-300 index summary reconciled to canonical rows",
+      "completed_steps": [
+        "Regenerated REQUIREMENT_INDEX from the canonical capability/reference matrices and verified its summary against all 425 rows.",
+        "Preserved the merged #293 PASS, #294 PARTIAL, and #300 PASS records and refreshed the generated dashboard.",
+        "Reran the focused #301 synthetic journey; all 16 tests and 8 subtests passed.",
+        "Reran the index consistency, catalogue, progress, dashboard, and diff checks."
+      ],
+      "files_added": [],
+      "files_modified": [
+        "planning/CAPABILITY_MATRIX.json",
+        "planning/GITHUB_ISSUE_MAP.json",
+        "planning/LABELS.json",
+        "planning/REQUIREMENT_INDEX.json",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json",
+        "docs/PROGRESS_CARD.json",
+        "docs/PROGRESS_CARD.svg",
+        "docs/PROGRESS_DASHBOARD.md",
+        "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      ],
+      "tests_completed": [
+        "Requirement index generator equality: PASS; rows and summary are 316 PASS / 65 PARTIAL / 44 NOT_RUN (425 total).",
+        "Focused MJ-REQ-300 journey: 16 passed, 8 subtests passed, 0 failures, 0 skips; JUnit SHA-256 e803db05e3984d306ec48487c459539649a8f3b0b8d54987558ad9f0dfe0df57.",
+        "tools.verification.catalogue — PASS.",
+        "tools.verification.progress validate — PASS.",
+        "tools.verification.progress_dashboard --check — PASS.",
+        "git diff --check — PASS."
+      ],
+      "tests_remaining": [
+        "Hosted checks and fresh exact-head audit re-review remain pending."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "No whole-product release-readiness claim is made.",
+        "No real employer application was submitted."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "0ac600c483ae0cf9b369827b9c9142aa37621b89",
+        "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
+      },
+      "timestamp": "2026-12-20T15:19:59Z"
     }
   ],
-  "current_phase": "MJ-REQ-300 revalidated after main/#1860 synchronization",
+  "current_phase": "MJ-REQ-300 index summary reconciled to canonical rows",
   "last_safe_checkpoint": {
-    "git_commit": "3d8103e8ed991843117a9583c47d0a2238eee16d",
+    "git_commit": "0ac600c483ae0cf9b369827b9c9142aa37621b89",
     "evidence_path": "docs/evidence/2026-12-20-mj-req-300-start-execution.json"
   },
   "live_integrations_tested": [
@@ -6274,7 +6320,7 @@
     "external_submission": "OFF",
     "original_pass_requires_all_criteria": true
   },
-  "updated_at": "2026-12-20T15:10:36Z",
+  "updated_at": "2026-12-20T15:19:59Z",
   "current_verified_local_state": "All72 original291 scenarios match65 passing exact-source selectors; native final deletion suite17PASS/19subtests/0SKIP. New publication proposed-merge/CI/deployment still required.",
   "current_verified_github_state": "PR890 protected merged/deployed at e67c5dfcb14bfb126a93170819e2f5bd875665ec. PR891 protected merged at821171122a44332853339a798d717c5c11dd9ad5 with exact proposed-tree equality; main/deployment verified separately.",
   "next_candidates": [
