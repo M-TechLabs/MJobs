@@ -143,7 +143,7 @@ export function CareerStoryBankConnected({profileId,facts,api}: {
   }
 
   return (
-    <div className="career-stories-screen" aria-label="Connected career story bank">
+    <div className="career-stories-screen">
       <CareerStoryBank
         key={profileId}
         stories={stories}

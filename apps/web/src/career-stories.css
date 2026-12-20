@@ -74,6 +74,12 @@
   flex: 2.2;
 }
 
+.career-stories-table .record-row > .career-story-cell-title {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
 .career-stories-table .record-header > .record-cell:nth-child(2),
 .career-stories-table .record-row > .career-story-cell-revisions {
   flex: 0.7;
@@ -91,11 +97,10 @@
 }
 
 .career-story-select-button {
-  display: grid;
-  gap: 2px;
+  display: inline-block;
   width: 100%;
   min-height: 0;
-  padding: var(--space-1) 0;
+  padding: var(--space-1) 0 0;
   border: 0;
   border-radius: var(--radius-row);
   background: transparent;

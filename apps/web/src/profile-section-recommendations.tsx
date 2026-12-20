@@ -248,7 +248,7 @@ function ProfileSectionRecommendationsForProfile({profileId,api,client:providedC
   },[actionIsCurrent,actionIsLive,client,load,profileId,saving,scopeMatches,versions]);
 
   return (
-    <div className="profile-recs-screen" aria-label="Profile section recommendations">
+    <div className="profile-recs-screen">
       <LedgerSection
         title="Profile section recommendations"
         description="Review your headline, about, experience, and skills sections against selected career goals. Suggestions quote only sourced, verified, approved profile facts. Accepting or editing a suggestion records your decision here; it never changes LinkedIn or any other external profile."

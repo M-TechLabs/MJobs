@@ -304,7 +304,7 @@ export function CareerStoryBank({ stories: initialStories, approvedFacts, onCrea
   }
 
   const listPane = (
-    <div className="career-stories-list-section" aria-label="Saved career stories" ref={listRef} onKeyDown={handleListKeyDown}>
+    <div className="career-stories-list-section" ref={listRef} onKeyDown={handleListKeyDown}>
       <div className="career-stories-list-head">
         <h3>Saved stories</h3>
         <span className="career-stories-count num">{stories.length} {stories.length === 1 ? 'story' : 'stories'}</span>
@@ -318,6 +318,7 @@ export function CareerStoryBank({ stories: initialStories, approvedFacts, onCrea
               if (!latest) return null;
               const selected = selectedStoryId === story.storyId;
               const reusable = isStoryRevisionReusable(latest, approvedFacts);
+              const metaId = `career-story-reuse-${story.storyId}`;
               return (
                 <RecordRow key={story.storyId} selected={selected}>
                   <RecordCell className="career-story-cell-title">
@@ -325,13 +326,14 @@ export function CareerStoryBank({ stories: initialStories, approvedFacts, onCrea
                       type="button"
                       className="career-story-select-button"
                       aria-pressed={selected}
+                      aria-describedby={metaId}
                       onClick={() => startRevision(story, latest)}
                     >
                       <strong>{latest.title}</strong>
-                      <span className="career-story-select-meta">
-                        {reusable ? 'Available for reuse' : 'Unavailable for reuse'}
-                      </span>
                     </button>
+                    <span id={metaId} className="career-story-select-meta">
+                      {reusable ? 'Available for reuse' : 'Unavailable for reuse'}
+                    </span>
                   </RecordCell>
                   <RecordCell className="career-story-cell-revisions">
                     <span className="num">{story.revisions.length} revision{story.revisions.length === 1 ? '' : 's'}</span>
@@ -348,7 +350,7 @@ export function CareerStoryBank({ stories: initialStories, approvedFacts, onCrea
         </div>
       ) : (
         <EmptyState
-          title="No career stories yet"
+          title="No career stories yet."
           reason="Write a user-authored STAR story and link it to verified, user-approved career facts."
           action={<Button type="button" variant="secondary" onClick={startNewStory}>Start a story</Button>}
         />

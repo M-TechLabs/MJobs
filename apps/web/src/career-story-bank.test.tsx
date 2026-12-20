@@ -94,6 +94,7 @@ describe('career story bank', () => {
     expect(populatedHtml).toContain('role="table"');
     expect(populatedHtml).toContain('aria-label="Saved career stories"');
     expect(populatedHtml).toContain('class="career-story-fingerprint"');
+    expect(populatedHtml).toMatch(/aria-describedby="career-story-reuse-story-1"[^>]*><strong>Improved service reliability<\/strong><\/button>/);
 
     const emptyHtml = renderToStaticMarkup(<CareerStoryBank
       stories={[]}
@@ -102,7 +103,7 @@ describe('career story bank', () => {
       onReviewRevision={async () => stories[0].revisions[1]}
     />);
     expect(emptyHtml).toContain('class="empty-state"');
-    expect(emptyHtml).toContain('No career stories yet');
+    expect(emptyHtml).toContain('No career stories yet.');
     expect(emptyHtml).toContain('Start a story');
   });
 
