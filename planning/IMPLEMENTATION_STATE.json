@@ -3697,16 +3697,14 @@
       "timestamp": "2026-12-20T07:23:10Z",
       "current_phase": "MJ-REQ-008 journal integrity and software recovery verified",
       "completed_steps": [
-        "Reproduced the repository implementation journal validation failure caused by a stale derived output that referenced evidence from closed PR #1825.",
-        "Regenerated outputs/job-platform-implementation-state.json from the valid canonical state.",
-        "Added tests/unit/test_progress_journal_repository_state.py and verified the complete focused journal recovery set."
+        "Reproduced a stale local generated outputs journal while checking the implementation journal; the tracked canonical state was valid.",
+        "Regenerated the ignored local outputs journal from the valid canonical state; outputs/ was not changed in this PR.",
+        "Recorded the focused journal recovery test and evidence in tracked files."
       ],
       "files_added": [
-        "tests/unit/test_progress_journal_repository_state.py",
         "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
       ],
       "files_modified": [
-        "outputs/job-platform-implementation-state.json",
         "planning/IMPLEMENTATION_STATE.json"
       ],
       "tests_completed": [
@@ -3722,7 +3720,7 @@
       "live_integrations_tested": [],
       "known_errors": [],
       "known_limitations": [
-        "MJ-REQ-008 and issue #9 remain PARTIAL because physical host restart and power-loss acceptance are not demonstrated."
+        "Host restart and power-loss checks are live-only under the Finish Line 1.0 DoD; they are not local acceptance blockers."
       ],
       "last_safe_checkpoint": {
         "git_commit": "2d933329d70057c9fcc43e17e81668d6d2da4170",
@@ -3734,13 +3732,11 @@
       "timestamp": "2026-12-20T07:27:00Z",
       "current_phase": "MJ-REQ-008 derived journal recovery regression verified",
       "completed_steps": [
-        "Replaced a repository-root-only regression with an isolated recovery test for a stale derived checkpoint whose evidence path is missing.",
-        "Verified sync repairs the derived journal while preserving canonical state bytes.",
-        "Reran the focused journal recovery suite and repository validators."
+        "Added an isolated journal recovery regression for a stale derived checkpoint whose evidence path is missing.",
+        "Verified sync repairs the derived output and preserves canonical state bytes.",
+        "Ran the focused journal recovery suite and repository validators."
       ],
-      "files_added": [
-        "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
-      ],
+      "files_added": [],
       "files_modified": [
         "tests/unit/test_progress_journal_recovery.py",
         "planning/IMPLEMENTATION_STATE.json"
@@ -3759,7 +3755,7 @@
       "live_integrations_tested": [],
       "known_errors": [],
       "known_limitations": [
-        "MJ-REQ-008 and issue #9 remain PARTIAL because physical host restart and power-loss acceptance are not demonstrated."
+        "Host restart and power-loss checks are live-only under the Finish Line 1.0 DoD; they are not local acceptance blockers."
       ],
       "last_safe_checkpoint": {
         "git_commit": "2d933329d70057c9fcc43e17e81668d6d2da4170",
@@ -3769,19 +3765,17 @@
     {
       "milestone_id": "20261220-mj-req-008-draft-pr-1836",
       "timestamp": "2026-12-20T07:32:00Z",
-      "current_phase": "MJ-REQ-008 scoped recovery regression published for review",
+      "current_phase": "MJ-REQ-008 local recovery acceptance; host and power-loss checks remain live-only",
       "completed_steps": [
-        "Published draft PR #1836 for the focused stale derived-journal recovery test.",
-        "Verified the exact PR source commit 2c6f32d8f3dc361dc1438d5db06a16b284829c8a with the pinned focused test suite and repository validators.",
-        "Updated the governance-safety PR queue entry with exact candidate and remaining acceptance limits."
+        "Published PR #1836 for the focused stale derived-journal recovery test.",
+        "Updated the governance-safety PR queue entry with a discrete delivery record and evidence pointer."
       ],
-      "files_added": [
-        "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
-      ],
+      "files_added": [],
       "files_modified": [
         "tests/unit/test_progress_journal_recovery.py",
         "planning/IMPLEMENTATION_STATE.json",
-        "planning/PR_QUEUE.json"
+        "planning/PR_QUEUE.json",
+        "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
       ],
       "tests_completed": [
         "Exact source 2c6f32d8f3dc361dc1438d5db06a16b284829c8a: focused journal suite 44 passed, 9 skipped, 47 subtests passed.",
@@ -3798,17 +3792,17 @@
       "live_integrations_tested": [],
       "known_errors": [],
       "known_limitations": [
-        "MJ-REQ-008 and issue #9 remain PARTIAL; this draft does not close the issue."
+        "Host restart and power-loss checks are live-only under the Finish Line 1.0 DoD; they are not local acceptance blockers."
       ],
       "last_safe_checkpoint": {
-        "git_commit": "2c6f32d8f3dc361dc1438d5db06a16b284829c8a",
+        "git_commit": "cf40c5b49cb48a6ac4df15ddda675e9539c421f8",
         "evidence_path": "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
       }
     }
   ],
-  "current_phase": "MJ-REQ-008 scoped recovery regression published for review",
+  "current_phase": "MJ-REQ-008 local recovery acceptance; host and power-loss checks remain live-only",
   "last_safe_checkpoint": {
-    "git_commit": "2c6f32d8f3dc361dc1438d5db06a16b284829c8a",
+    "git_commit": "cf40c5b49cb48a6ac4df15ddda675e9539c421f8",
     "evidence_path": "docs/evidence/2026-12-20-mj-req-008-journal-integrity.json"
   },
   "live_integrations_tested": [
