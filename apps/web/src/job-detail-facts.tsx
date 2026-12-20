@@ -64,25 +64,30 @@ export function JobDetailFacts({ job }: { job: JobDetailFactsData }) {
   const authorizationFlags = attributes.work_authorization?.flags || [];
   const authorizationFlagsWithoutStatements = authorizationFlags.filter(flag =>
     !authorizationStatements.some(statement => statement.flag === flag && !!statement.raw));
-  const hasRequirements = required.length > 0 || preferred.length > 0 || niceToHave.length > 0
-    || experience.length > 0 || !!educationRequirement || certifications.length > 0 || clearanceIsKnown
-    || authorizationStatements.some(statement => !!statement.raw) || authorizationFlags.length > 0;
+  const skillSet = new Set(skills);
+  const unshownRequired = required.filter(skill => !skillSet.has(skill));
+  const unshownPreferred = preferred.filter(skill => !skillSet.has(skill));
+  const unshownNice = niceToHave.filter(skill => !skillSet.has(skill));
+  const hasAdditionalRequirements = experience.length > 0 || !!educationRequirement || certifications.length > 0
+    || clearanceIsKnown || authorizationStatements.some(statement => !!statement.raw)
+    || authorizationFlagsWithoutStatements.length > 0
+    || unshownRequired.length > 0 || unshownPreferred.length > 0 || unshownNice.length > 0;
   const remoteRegions = attributes.remote_regions || [];
 
-  return <>
-    <section className="panel" aria-label="Job skills">
-      <h3>Skills</h3>
-      {skills.length ? <ul>{skills.map((skill, index) => {
-        const strength = required.includes(skill) ? 'Required'
-          : preferred.includes(skill) ? 'Preferred'
-            : niceToHave.includes(skill) ? 'Nice to have' : 'Requirement strength not recorded';
-        return <li key={`${skill}-${index}`}><strong>{skill}</strong> — {strength}</li>;
-      })}</ul> : <p className="muted">No skills were extracted from the saved job data.</p>}
-    </section>
-
-    <section className="panel" aria-label="Job requirements">
-      <h3>Requirements</h3>
-      {hasRequirements ? <ul>
+  return <div className="job-detail-facts">
+    <section className="job-detail-section" aria-label="Job requirements">
+      <h3>Skills and requirements</h3>
+      <div className="job-detail-subgroup" aria-label="Job skills">
+        {skills.length ? <ul className="job-detail-skill-list">{skills.map((skill, index) => {
+          const strength = required.includes(skill) ? 'Required'
+            : preferred.includes(skill) ? 'Preferred'
+              : niceToHave.includes(skill) ? 'Nice to have' : 'Requirement strength not recorded';
+          return <li key={`${skill}-${index}`} className="job-detail-skill-item">
+            <strong>{skill}</strong> — <span className="muted">{strength}</span>
+          </li>;
+        })}</ul> : <p className="muted">No skills were extracted from the saved job data.</p>}
+      </div>
+      {hasAdditionalRequirements ? <ul className="job-detail-requirement-list">
         {experience.map((item, index) => item.raw
           ? <li key={`experience-${index}`}>{item.raw}{item.requirement_strength
             ? ` — ${label(item.requirement_strength)}` : ''}</li> : null)}
@@ -96,18 +101,18 @@ export function JobDetailFacts({ job }: { job: JobDetailFactsData }) {
         {authorizationFlagsWithoutStatements.map((flag, index) => <li key={`authorization-flag-${flag}-${index}`}>
           {workAuthorizationFlagLabel(flag)}
         </li>)}
-        {required.map((skill, index) => <li key={`required-${index}`}>{skill} — Required</li>)}
-        {preferred.map((skill, index) => <li key={`preferred-${index}`}>{skill} — Preferred</li>)}
-        {niceToHave.map((skill, index) => <li key={`nice-${index}`}>{skill} — Nice to have</li>)}
+        {unshownRequired.map((skill, index) => <li key={`required-${index}`}>{skill} — Required</li>)}
+        {unshownPreferred.map((skill, index) => <li key={`preferred-${index}`}>{skill} — Preferred</li>)}
+        {unshownNice.map((skill, index) => <li key={`nice-${index}`}>{skill} — Nice to have</li>)}
       </ul> : <p className="muted">No structured requirements were extracted from the saved job data.</p>}
     </section>
 
-    <section className="panel" aria-label="Remote restrictions">
+    <section className="job-detail-section" aria-label="Remote restrictions">
       <h3>Remote restrictions</h3>
       <p>Work arrangement: {job.remote_type || 'Not specified in the saved job data.'}</p>
       <p>{remoteRegions.length
         ? `Remote work regions recorded by the source: ${remoteRegions.join(', ')}`
         : 'Remote work regions are not specified in the saved job data.'}</p>
     </section>
-  </>;
+  </div>;
 }

@@ -1,10 +1,11 @@
 import React from 'react';
+import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { JobDetailFacts, type JobDetailFactsData } from './job-detail-facts';
 
 describe('job detail requirements and restrictions', () => {
-  it('shows detected skills, structured requirements, and source-reported remote regions', () => {
+  it('shows detected skills once without duplicating them in structured requirements', () => {
     const job: JobDetailFactsData = {
       skills: ['Python', 'PostgreSQL'],
       remote_type: 'REMOTE',
@@ -23,16 +24,21 @@ describe('job detail requirements and restrictions', () => {
     };
 
     const html = renderToStaticMarkup(<JobDetailFacts job={job}/>);
+    const text = new JSDOM(html).window.document.body.textContent || '';
 
     expect(html).toContain('aria-label="Job skills"');
-    expect(html).toContain('Python — Required');
-    expect(html).toContain('PostgreSQL — Preferred');
-    expect(html).toContain('5+ years of backend experience');
-    expect(html).toContain('Bachelor&#x27;s degree required');
-    expect(html).toContain('AWS Certification — Preferred');
-    expect(html).toContain('No visa sponsorship is available');
+    expect(html).toContain('aria-label="Job requirements"');
+    expect(html).not.toContain('class="panel"');
+    expect(text).toContain('Python — Required');
+    expect(text.match(/Python — Required/g)).toHaveLength(1);
+    expect(text).toContain('PostgreSQL — Preferred');
+    expect(text.match(/PostgreSQL — Preferred/g)).toHaveLength(1);
+    expect(text).toContain('5+ years of backend experience');
+    expect(text).toContain("Bachelor's degree required");
+    expect(text).toContain('AWS Certification — Preferred');
+    expect(text).toContain('No visa sponsorship is available');
     expect(html).toContain('aria-label="Remote restrictions"');
-    expect(html).toContain('US, CA');
+    expect(text).toContain('US, CA');
   });
 
   it('reports missing parsed restrictions as unknown rather than claiming none exist', () => {

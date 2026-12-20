@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { formatJobSalarySummary, type JobSalaryData } from './job-salary';
-import { SelectableCard, type SelectableCardFooterItem, type SelectableCardProps } from './selectable-card';
-import type { JobRouteProvenanceProps } from './job-route-provenance';
+import { type SelectableCardFooterItem, type SelectableCardProps } from './selectable-card';
+import { JobRouteProvenance, type JobRouteProvenanceProps } from './job-route-provenance';
+import { BulkSelectCheckbox } from './bulk-actions';
+import { Icon } from './icons';
 import { matchCategory } from './match-category';
 import './job-card.css';
 
@@ -36,7 +38,7 @@ export type JobCardProps = {
   footerItems?: readonly SelectableCardFooterItem[];
   provenance?: JobRouteProvenanceProps;
   selected?: boolean;
-  bulkSelection?: SelectableCardProps["bulkSelection"];
+  bulkSelection?: SelectableCardProps['bulkSelection'];
   onActivate: () => void;
 };
 
@@ -97,21 +99,37 @@ function applicationCapability(routes: JobCardRoute[] = []): {label: string; sta
   return {label: statuses.map(status => labels[status]).join('; '), statuses};
 }
 
-function applicationStatusLabel(status: string | null | undefined): string {
-  if (!status) return 'Not tracked';
+function applicationStatusLabel(status: string | null | undefined): string | null {
+  if (!status) return null;
   const label = status === 'APPLIED'
     ? 'Applied'
     : status.split('_').map(word => word[0] + word.slice(1).toLowerCase()).join(' ');
-  return `${label} — reported by you`;
+  return `${label} (reported)`;
 }
 
-function verifiedATS(routes: JobCardRoute[] = []): string {
+function verifiedATS(routes: JobCardRoute[] = []): string | null {
   const providers = [...new Set(routes.filter(route => route.authority === 'VERIFIED_ATS')
     .map(route => route.adapter_knowledge?.provider || route.provider)
     .filter((provider): provider is string => typeof provider === 'string' && !!provider.trim()))];
-  if (!providers.length) return 'Not identified';
+  if (!providers.length) return null;
   return `${providers.map(provider => provider.split(/[-_]/).map(part =>
     part ? part[0].toUpperCase() + part.slice(1) : part).join(' ')).join(', ')} (verified)`;
+}
+
+export function matchGradeLevel(score: number | null | undefined): 0 | 1 | 2 | 3 {
+  if (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 100) return 0;
+  if (score >= 85) return 3;
+  if (score >= 65) return 2;
+  if (score >= 40) return 1;
+  return 0;
+}
+
+function formatCompactSalary(job: JobCardData): {text: string; title?: string; missing: boolean} {
+  const full = formatJobSalarySummary(job);
+  if (!full) return {text: 'Not reported', missing: true};
+  const colon = full.indexOf(':');
+  const concise = colon >= 0 ? full.slice(colon + 1).trim() : full;
+  return {text: concise, title: full, missing: false};
 }
 
 export function JobCard({
@@ -124,54 +142,96 @@ export function JobCard({
   bulkSelection,
   onActivate,
 }: JobCardProps) {
+  const rowId = useId();
+  const companyId = `${rowId}-company`;
+  const titleId = `${rowId}-title`;
+  const gradeId = `${rowId}-grade`;
+  const payId = `${rowId}-pay`;
+  const metaId = `${rowId}-meta`;
+  const provenanceId = `${rowId}-provenance`;
+
   const postedAge = formatPostedAge(job.attributes?.reported_posted_at, now);
   const recentPosting = isNewPosting(job.attributes?.reported_posted_at, now);
   const remote = displayRemote(job.remote_type);
+  const locationText = job.location?.trim() || 'Location unknown';
   const sourceTotal = sourceCount(job);
   const validScore = typeof job.match_score === 'number' && Number.isFinite(job.match_score)
     && job.match_score >= 0 && job.match_score <= 100;
   const category = validScore ? matchCategory(job.match_score!) : null;
+  const gradeLevel = matchGradeLevel(job.match_score);
   const score = validScore
-    ? `${Math.round(job.match_score!)}%${category ? ` · ${category} Match` : ''}`
+    ? `${Math.round(job.match_score!)}%${category ? ` · ${category}` : ''}`
     : 'Unscored';
+  const salary = formatCompactSalary(job);
   const capability = applicationCapability(job.routes);
   const hasDirectEmployer = (job.routes || []).some(route =>
     route.authority === 'VERIFIED_EMPLOYER' || route.authority === 'DIRECT_EMPLOYER');
-  const status = applicationStatusLabel(applicationStatus);
-  const badges = [
-    ...(recentPosting ? ['NEW'] : []),
-    ...(remote.startsWith('Remote') ? ['REMOTE'] : []),
-    ...(category === 'Excellent' || category === 'Exceptional' ? ['EXCELLENT MATCH'] : []),
-    ...(hasDirectEmployer ? ['DIRECT EMPLOYER'] : []),
-    ...(sourceTotal > 1 ? [`${sourceTotal} SOURCES`] : []),
-    ...(capability.statuses.includes('REVIEW_REQUIRED') ? ['REVIEW REQUIRED'] : []),
-    ...(applicationStatus ? [applicationStatus.replaceAll('_', ' ')] : []),
-  ];
-  const metadata = [
-    {label: 'Location', value: job.location?.trim() || 'Unknown'},
-    {label: 'Remote', value: remote},
-    {label: 'Salary', value: formatJobSalarySummary(job) || 'Not reported'},
-    {label: 'Posted Age', value: postedAge},
-    {label: 'Match Score', value: score},
-    {label: 'Source Count', value: String(sourceTotal)},
-    {label: 'ATS', value: verifiedATS(job.routes)},
-    {label: 'Application Capability', value: capability.label},
-    {label: 'Application Status', value: status},
-  ];
+  const atsLabel = verifiedATS(job.routes);
+  const statusLabel = applicationStatusLabel(applicationStatus);
 
-  return <SelectableCard
-    jobId={job.id}
-    company={job.company}
-    title={job.title}
-    badge={score}
-    badgeClassName="score"
-    summary=""
-    metadataFields={metadata}
-    badges={badges}
-    footerItems={footerItems}
-    provenance={provenance}
-    selected={selected}
-    bulkSelection={bulkSelection}
-    onActivate={onActivate}
-  />;
+  const chips: {text: string; tone: 'attribute' | 'current' | 'stale'}[] = [];
+  if (recentPosting) chips.push({text: 'New', tone: 'current'});
+  if (remote !== 'Unknown') chips.push({text: remote, tone: 'attribute'});
+  if (hasDirectEmployer) chips.push({text: 'Direct employer', tone: 'current'});
+  if (capability.statuses.includes('REVIEW_REQUIRED')) chips.push({text: 'Review required', tone: 'stale'});
+  if (atsLabel) chips.push({text: atsLabel, tone: 'current'});
+  if (statusLabel) chips.push({text: statusLabel, tone: 'attribute'});
+
+  const descriptionIds = [gradeId, payId, metaId];
+  if (provenance) descriptionIds.push(provenanceId);
+
+  const sourceLine = footerItems.length > 0
+    ? footerItems.map(item => item.text).join(' · ')
+    : `${sourceTotal} source${sourceTotal === 1 ? '' : 's'}`;
+
+  const rowButton = <button
+    type="button"
+    data-job-id={job.id}
+    className={`job-card job-ledger-row${selected ? ' selected is-selected' : ''}`}
+    aria-labelledby={`${companyId} ${titleId}`}
+    aria-describedby={descriptionIds.join(' ')}
+    aria-current={selected || undefined}
+    onClick={onActivate}
+  >
+    <span className="job-ledger-check" aria-hidden="true">
+      {selected ? <Icon name="check" size={15}/> : null}
+    </span>
+    <span className="job-ledger-cell job-ledger-primary">
+      <span className="job-card-company" id={companyId}>{job.company}</span>
+      <span className="job-card-title" id={titleId}>{job.title}</span>
+      <span className="job-ledger-location muted">{locationText}</span>
+      {chips.length > 0 && <span className="job-ledger-chips">
+        {chips.map(chip => <span className={`job-ledger-chip is-${chip.tone}`} key={chip.text}>{chip.text}</span>)}
+      </span>}
+    </span>
+    <span className="job-ledger-cell job-ledger-grade" id={gradeId}>
+      <span className="grade-meter" role="img" aria-label={`Grade level ${gradeLevel} of 3`}>
+        {[1, 2, 3].map(level => <i key={level} className={level <= gradeLevel ? 'is-filled' : undefined}/>)}
+      </span>
+      <span className={`score num${validScore ? '' : ' is-unscored'}`}>{score}</span>
+    </span>
+    <span className={`job-ledger-cell job-ledger-pay num${salary.missing ? ' is-missing' : ''}`} id={payId} title={salary.title}>
+      <span className="job-ledger-mobile-label">Pay</span>
+      <span>{salary.text}</span>
+    </span>
+    <span className="job-ledger-cell job-ledger-source" id={metaId}>
+      <span className="job-ledger-source-line">{sourceLine}</span>
+      <span className="job-ledger-age muted num">Posted {postedAge}</span>
+      {provenance && <span className="job-ledger-provenance" id={provenanceId}>
+        <JobRouteProvenance {...provenance} />
+      </span>}
+    </span>
+  </button>;
+
+  if (!bulkSelection) return rowButton;
+  return <div className={`bulk-selectable-card job-ledger-item${selected ? ' is-selected' : ''}`}>
+    <BulkSelectCheckbox
+      id={bulkSelection.id}
+      label={`${job.company} ${job.title}`}
+      selected={bulkSelection.selected}
+      disabled={bulkSelection.disabled}
+      onChange={(_, next) => bulkSelection.onChange(next)}
+    />
+    {rowButton}
+  </div>;
 }
