@@ -45,3 +45,21 @@ Remaining acceptance boundaries:
 - Dynamic JavaScript rendering: NOT_IMPLEMENTED under the current JavaScript-disabled, document-only browser contract. This change detects unsupported extraction safely; it does not relax that contract or claim dynamic rendering works.
 - Arbitrary documented feed preference: PARTIAL. MIME declaration provenance is durable; separate endpoint documentation verification/admission is not implemented and is explicitly false in the recorded declaration.
 - Live provider breadth, full CI locally, independent review, integration and deployment remain NOT_RUN by this worker. Draft PR #1831 remains Refs #19; the issue must remain open. No canonical acceptance matrices changed.
+
+## Current browser contract and status correction (2026-12-20 UTC)
+
+This section supersedes earlier statements in this file that browser collection disables JavaScript, dynamic rendering is not implemented, the issue must remain open, or PR #1831 is still a draft `Refs #19` slice. The source now executes page JavaScript in its isolated browser context so inline code can render structured job data. This does not grant page code source-network access: service workers remain blocked; every browser request is routed; only the one configured same-origin top-level document with its one-use permit reaches the bounded HTTP client; non-document requests and WebSockets are blocked; subframes, redirects and any unpermitted navigation fail closed. Dynamic page output is still subject to the existing structured JSON-LD and explicit microdata parsers and all item, time, byte, page, tenant and origin limits.
+
+The opt-in real Chromium loopback test proves that inline code can create a JSON-LD JobPosting which is collected and persisted, while the existing image fixture does not reach the source server. `test_hostile_inline_script_transports_are_blocked_before_source_io` models hostile script attempts as production browser route events: same-origin fetch and XHR are aborted; an iframe and a second main-frame navigation fail closed; a WebSocket is closed with policy code 1008; `_fetch_document` is called only for the initially admitted document. Separate real Chromium evidence covers dynamic extraction. The first combined Chromium attempt that also scheduled a top-level JavaScript navigation stalled in the harness and was interrupted; it is NOT counted as a passing test. The bounded route regression covers that navigation class directly.
+
+Focused verification with `H:\DEV\MJobs\.venv\Scripts\python.exe`:
+
+```text
+-m pytest -q tests/browser/test_agent_browser_run_budget_403.py::BrowserBudgetQueuedOperationTests::test_hostile_inline_script_transports_are_blocked_before_source_io tests/unit/test_browser_discovery_page_crash_retry.py tests/unit/test_browser_semantic_fallback.py tests/integration/test_mj_req_018_strategy_precedence.py --tb=short
+41 passed, 20 subtests passed
+
+MJOBS_BROWSER_BUDGET_403_LIVE=1 -m pytest -q tests/browser/test_agent_browser_run_budget_403.py::BrowserBudgetQueuedOperationTests::test_opt_in_real_playwright_default_registry_loopback_discovery --tb=short
+1 passed
+```
+
+PR #1831 is ready and its body says `Closes #19`; no merge, deployment or issue closure is claimed here. The current PR head remains `e945e5332c7bee9316106364723b99b8deb6e134`; this evidence/test update is a local successor pending the coordinator's publication slot. OCR runtime availability, independent verification of arbitrary endpoint documentation, and broader live provider availability are live/environment observations for the coordinator-maintained `verification.md`. No local runtime or external OCR was used. No canonical matrix or acceptance status was changed in this follow-up.
