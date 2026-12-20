@@ -423,7 +423,12 @@ def _fixture_playwright(context):
     def synthetic_call(budget, target, method, *args, cleanup=False, **kwargs):
         if not cleanup:
             budget.checkpoint()
-        result = getattr(target, method)(*args, **kwargs)
+        if method == "evaluate":
+            from services.discovery.sources.browser_runtime import CONTENT_SCRIPT
+            result = (target.content() if args[0] == CONTENT_SCRIPT else
+                      target.locator('script[type="application/ld+json"]').all_text_contents())
+        else:
+            result = getattr(target, method)(*args, **kwargs)
         if not cleanup:
             budget.checkpoint()
         return result
@@ -520,8 +525,8 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
             return self.fixture_pages[url]["html"].encode("utf-8"), "text/html"
 
         with patch.dict(os.environ, self.environment), patch(
-                "playwright.sync_api.sync_playwright",
-                side_effect=lambda: _fixture_playwright(self.browser_context)), patch.object(
+                "services.discovery.sources.browser_runtime.bounded_playwright",
+                side_effect=lambda _budget: _fixture_playwright(self.browser_context)), patch.object(
                     BrowserCollection, "_fetch_document", side_effect=fetch_fixture):
             result = execute_operation(operation_id, source_registry=self.registry)
         self.assertEqual(self.browser_context.close_count, 1)
@@ -565,8 +570,8 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
         source = BrowserCollection("fixture", check=check, trusted_origin=ORIGIN)
 
         with patch(
-                "playwright.sync_api.sync_playwright",
-                side_effect=lambda: _fixture_playwright(context)), patch.object(
+                "services.discovery.sources.browser_runtime.bounded_playwright",
+                side_effect=lambda _budget: _fixture_playwright(context)), patch.object(
                     BrowserCollection, "_fetch_document",
                     return_value=(b"<html></html>", "text/html")):
             with self.assertRaises(OperationTimedOut):
@@ -730,8 +735,8 @@ class BrowserBudgetQueuedOperationTests(unittest.TestCase):
                     return context.fixture_pages[url]["html"].encode("utf-8"), "text/html"
 
                 with patch(
-                        "playwright.sync_api.sync_playwright",
-                        side_effect=lambda: _fixture_playwright(context)), patch.object(
+                        "services.discovery.sources.browser_runtime.bounded_playwright",
+                        side_effect=lambda _budget: _fixture_playwright(context)), patch.object(
                             BrowserCollection, "_fetch_document",
                             side_effect=fetch_document):
                     with self.assertRaises(SourceError) as failure:

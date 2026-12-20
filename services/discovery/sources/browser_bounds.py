@@ -15,9 +15,14 @@ class BrowserBudget:
         self.check = check
         self.deadline = time.monotonic() + max(0, check.remaining_seconds())
         self.request_timeout = request_timeout
+        self.protocol_error = None
 
     def checkpoint(self):
         self.check()
+        if self.protocol_error is not None:
+            failure = self.protocol_error()
+            if failure is not None:
+                raise failure
         if time.monotonic() >= self.deadline:
             raise SourceError("SOURCE_TIME_LIMIT")
 

@@ -368,7 +368,10 @@ class BrowserCollection:
         if not callable(remaining):
             raise SourceError("TIME_BUDGET_REQUIRED")
         try:
-            from playwright.sync_api import sync_playwright
+            import playwright.sync_api  # Preserve the unavailable-runtime classification.
+            from services.discovery.sources.browser_runtime import (
+                bounded_playwright, CONTENT_SCRIPT, SCRIPTS_SCRIPT,
+            )
         except ImportError:
             self.status = "BROWSER_RUNTIME_UNAVAILABLE"
             raise SourceError(self.status) from None
@@ -401,7 +404,7 @@ class BrowserCollection:
                 raise SourceError(self.status)
 
         try:
-            with sync_playwright() as playwright:
+            with bounded_playwright(budget) as playwright:
                 call = budget.call
                 launch_timeout = max(1, min(
                     self.request_timeout * 1000, int(remaining() * 1000),
@@ -525,14 +528,14 @@ class BrowserCollection:
                             ))
                             page.set_default_timeout(timeout_ms)
                             page.set_default_navigation_timeout(timeout_ms)
-                            content = call(page, "content")
+                            content = call(page, "evaluate", CONTENT_SCRIPT, MAX_DOCUMENT_BYTES)
                             refuse_crashed_page()
                             if (not isinstance(content, str)
                                     or len(content.encode("utf-8")) > MAX_DOCUMENT_BYTES):
                                 raise SourceError("BROWSER_PAGE_TOO_LARGE")
-                            script_values = call(page.locator(
-                                'script[type="application/ld+json"]'
-                            ), "all_text_contents")
+                            script_values = call(page, "evaluate", SCRIPTS_SCRIPT, _MAX_JSON_LD_CHARS)
+                            if script_values is None:
+                                raise SourceError("BROWSER_ARTIFACT_TOO_LARGE")
                             self.check()
                             refuse_crashed_page()
                             page_postings = []

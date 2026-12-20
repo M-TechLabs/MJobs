@@ -139,8 +139,8 @@ def test_observed_page_crash_requeues_and_recovery_ingests_once(
 
     def execute():
         with patch(
-                "playwright.sync_api.sync_playwright",
-                side_effect=lambda: _fixture_playwright(context)), patch.object(
+                "services.discovery.sources.browser_runtime.bounded_playwright",
+                side_effect=lambda _budget: _fixture_playwright(context)), patch.object(
                     BrowserCollection, "_fetch_document", side_effect=fetch_document):
             return execute_operation(operation_id)
 
