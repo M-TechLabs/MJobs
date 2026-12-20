@@ -237,7 +237,18 @@
   border-top: 1px solid var(--color-border);
 }
 
-.profile-record-item {
+/* Transparent host wrapper preserves section.panel contract without adding card box chrome. */
+.profile-ledger > form section.panel.profile-section-host {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.profile-record-item,
+.profile-ledger .fact.profile-record-item {
   min-width: 0;
   margin: 0;
   padding: var(--space-5) 0;
@@ -574,6 +585,59 @@
   color: var(--color-text);
 }
 
+/* Keep default-open policy panels compact and calm inside the Career Ledger layout. */
+.profile-discovery-body > .panel {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.profile-discovery-body > .panel > label:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-control);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.profile-discovery-body > .panel > label:has(> input[type="checkbox"]) input[type="checkbox"] {
+  margin: 0;
+  flex: 0 0 auto;
+}
+
+.profile-discovery-body .two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.profile-discovery-body .muted {
+  margin: 0;
+  font-size: var(--type-xs);
+  font-weight: var(--weight-body);
+  color: var(--color-muted);
+}
+
+.profile-sensitive-body > section {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.profile-sensitive-body > section > p {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+}
+
+.profile-sensitive-body > section > fieldset {
+  margin: 0;
+}
+
 .ledger-disclosure-body .toolbar {
   flex-wrap: wrap;
   justify-content: flex-start;
@@ -636,7 +700,9 @@
   }
 
   .profile-field-grid,
-  .profile-resume-host .two-col {
+  .profile-resume-host .two-col,
+  .profile-discovery-body .two-col,
+  .profile-sensitive-body > section {
     grid-template-columns: minmax(0, 1fr);
   }
 

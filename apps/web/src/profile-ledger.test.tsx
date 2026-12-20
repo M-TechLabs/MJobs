@@ -175,7 +175,7 @@ describe('ProfileLedger (Career Ledger #1851)', () => {
     expect(newHtml.indexOf('id="profile-contact"')).toBeLessThan(newHtml.indexOf('id="profile-facts"'));
   });
 
-  it('preserves every first-run anchor and keeps secondary admin panels collapsed by default', () => {
+  it('preserves every first-run anchor, legacy test contracts, and keeps policy/admin disclosures open by default', () => {
     const html = renderToStaticMarkup(<ProfileLedger {...makeProps({ operationMode: 'FIXTURE' })} />);
     for (const anchor of [
       'create-profile',
@@ -186,6 +186,9 @@ describe('ProfileLedger (Career Ledger #1851)', () => {
     ]) {
       expect(html).toContain(`data-first-run-anchor="${anchor}"`);
     }
+    expect(html).toContain('Evidence / source');
+    expect(html).toContain('class="fact profile-record-item"');
+    expect(html).toContain('class="panel profile-section-host');
     expect(html).toContain('Company discovery policy');
     expect(html).toContain('Sensitive answer preferences');
     expect(html).toContain('Settings transfer');
@@ -193,7 +196,7 @@ describe('ProfileLedger (Career Ledger #1851)', () => {
     expect(html).toContain('Google Sheets tracker sync (append-only)');
     expect(html).toContain('Restore a profile backup');
     expect(html).toContain('Try the local demo');
-    expect(html).not.toMatch(/<details class="ledger-disclosure" open/);
+    expect((html.match(/<details class="ledger-disclosure" open=""/g) || [])).toHaveLength(7);
   });
 
   it('uses SkeletonRows while loading, ErrorState for fact errors, and StatusChip for review states', () => {
@@ -202,7 +205,7 @@ describe('ProfileLedger (Career Ledger #1851)', () => {
     );
     expect(loadingHtml).toContain('class="skeleton-rows"');
     expect(loadingHtml).toContain('aria-label="Loading records"');
-    expect(loadingHtml).toContain('Loading the selected profile before edits can be made.');
+    expect(loadingHtml).toContain('role="status">Loading the selected profile before edits can be made.');
 
     const errorHtml = renderToStaticMarkup(
       <ProfileLedger {...makeProps({ factRejectionError: 'Server rejected request.' })} />,
@@ -225,11 +228,19 @@ describe('ProfileLedger (Career Ledger #1851)', () => {
     expect(statusHtml).toContain('Approved');
   });
 
-  it('renders empty states cleanly when facts and answers are empty', () => {
+  it('renders empty states cleanly without duplicating Add fact or Add answer buttons', () => {
     const emptyEditor = makeProfile({ facts: [], answers: [] });
     const html = renderToStaticMarkup(<ProfileLedger {...makeProps({ editor: emptyEditor })} />);
     expect(html).toContain('No career facts yet');
     expect(html).toContain('No reusable answers yet');
+    expect((html.match(/>Add fact</g) || [])).toHaveLength(1);
+    expect((html.match(/>Add answer</g) || [])).toHaveLength(1);
+  });
+
+  it('includes fact and answer status inside the fieldset accessible label', () => {
+    const html = renderToStaticMarkup(<ProfileLedger {...makeProps()} />);
+    expect(html).toMatch(/id="profile-fact-fact-1-heading"[^>]*><h3>Fact 1<\/h3>[\s\S]*?Eligible/);
+    expect(html).toMatch(/id="profile-fact-fact-2-heading"[^>]*><h3>Fact 2<\/h3>[\s\S]*?Pending/);
   });
 
   it('toggles accessible checkbox chips for employment types and work arrangements', () => {

@@ -316,7 +316,6 @@ export function ProfileLedger({
           <EmptyState
             title="No career facts yet"
             reason="Add a sourced skill, accomplishment, or experience manually, or upload a resume below to review extracted suggestions."
-            action={<Button type="button" variant="secondary" disabled={busy || loadingSelected} onClick={onAddFact}>Add fact</Button>}
           />
         ) : (
           <div className="profile-record-list">
@@ -330,10 +329,10 @@ export function ProfileLedger({
               const baseId = `profile-fact-${fact.id}`;
               const headingId = `${baseId}-heading`;
               return (
-                <fieldset className="profile-record-item" key={fact.id} aria-labelledby={headingId}>
+                <fieldset className="fact profile-record-item" key={fact.id} aria-labelledby={headingId}>
                   <div className="profile-record-head">
-                    <div className="profile-record-title">
-                      <h3 id={headingId}>Fact {index + 1}</h3>
+                    <div id={headingId} className="profile-record-title">
+                      <h3>Fact {index + 1}</h3>{' '}
                       <StatusChip variant={chipVariant} icon={chipIcon}>{chipLabel}</StatusChip>
                     </div>
                     <Button
@@ -370,7 +369,7 @@ export function ProfileLedger({
                       onChange={event => onEditFact(index, { text: event.target.value })}
                     />
                   </Field>
-                  <Field id={`${baseId}-source`} label="Evidence or source">
+                  <Field id={`${baseId}-source`} label="Evidence / source">
                     <input
                       maxLength={1000}
                       value={fact.source}
@@ -414,7 +413,7 @@ export function ProfileLedger({
   );
 
   const answersSection = (
-    <div id="profile-answers" className="profile-anchor-wrap" tabIndex={-1}>
+    <section id="profile-answers" className="panel profile-section-host profile-anchor-wrap" tabIndex={-1}>
       <LedgerSection
         title="Reusable application answers"
         description="Matching methods only suggest saved answers. Any substantive edit resets approval."
@@ -424,7 +423,6 @@ export function ProfileLedger({
           <EmptyState
             title="No reusable answers yet"
             reason="Save vetted answers to recurring application questions. You still review every answer before use."
-            action={<Button type="button" variant="secondary" disabled={busy || loadingSelected} onClick={onAddAnswer}>Add answer</Button>}
           />
         ) : (
           <div className="profile-record-list">
@@ -433,10 +431,10 @@ export function ProfileLedger({
               const baseId = `profile-answer-${answer.id}`;
               const headingId = `${baseId}-heading`;
               return (
-                <fieldset className="profile-record-item" key={answer.id} aria-labelledby={headingId}>
+                <fieldset className="fact profile-record-item" key={answer.id} aria-labelledby={headingId}>
                   <div className="profile-record-head">
-                    <div className="profile-record-title">
-                      <h3 id={headingId}>Answer {index + 1}</h3>
+                    <div id={headingId} className="profile-record-title">
+                      <h3>Answer {index + 1}</h3>{' '}
                       <StatusChip variant={approved ? 'current' : 'stale'} icon={approved ? 'check' : 'clock'}>
                         {approved ? 'Approved' : 'Pending'}
                       </StatusChip>
@@ -513,7 +511,7 @@ export function ProfileLedger({
           </div>
         )}
       </LedgerSection>
-    </div>
+    </section>
   );
 
   const resumesSection = (
@@ -763,7 +761,7 @@ export function ProfileLedger({
           </div>
 
           <div className="profile-disclosures">
-            <details className="ledger-disclosure">
+            <details className="ledger-disclosure" open>
               <summary>
                 <span className="ledger-disclosure-summary-copy">
                   <strong>Company discovery policy</strong>
@@ -775,7 +773,7 @@ export function ProfileLedger({
                   </StatusChip>
                 </span>
               </summary>
-              <div className="ledger-disclosure-body">
+              <div className="ledger-disclosure-body profile-discovery-body">
                 <CompanyDiscoveryPolicy
                   value={editor.preferences?.company_discovery || {}}
                   onValueChange={policy => onPreferenceChange('company_discovery', policy)}
@@ -784,7 +782,7 @@ export function ProfileLedger({
               </div>
             </details>
 
-            <details className="ledger-disclosure">
+            <details className="ledger-disclosure" open>
               <summary>
                 <span className="ledger-disclosure-summary-copy">
                   <strong>Sensitive answer preferences</strong>
@@ -798,7 +796,7 @@ export function ProfileLedger({
                   </StatusChip>
                 </span>
               </summary>
-              <div className="ledger-disclosure-body">
+              <div className="ledger-disclosure-body profile-sensitive-body">
                 <SensitiveAnswerPolicy
                   value={editor.preferences?.sensitive_answer_policies || {}}
                   onValueChange={policies => onPreferenceChange('sensitive_answer_policies', policies)}
@@ -861,7 +859,7 @@ export function ProfileLedger({
 
         {loadingSelected && (
           <div className="profile-loading-banner">
-            <p>Loading the selected profile before edits can be made.</p>
+            <p role="status">Loading the selected profile before edits can be made.</p>
             <SkeletonRows count={4} />
           </div>
         )}
@@ -896,7 +894,7 @@ export function ProfileLedger({
         >
           <div className="profile-disclosures">
             {profileSaved && (
-              <details className="ledger-disclosure">
+              <details className="ledger-disclosure" open>
                 <summary>
                   <span className="ledger-disclosure-summary-copy">
                     <strong>Settings transfer</strong>
@@ -916,7 +914,7 @@ export function ProfileLedger({
             )}
 
             {canManageProfileData && (
-              <details className="ledger-disclosure">
+              <details className="ledger-disclosure" open>
                 <summary>
                   <span className="ledger-disclosure-summary-copy">
                     <strong>Data export</strong>
@@ -931,7 +929,7 @@ export function ProfileLedger({
             )}
 
             {canManageProfileData && (
-              <details className="ledger-disclosure">
+              <details className="ledger-disclosure" open>
                 <summary>
                   <span className="ledger-disclosure-summary-copy">
                     <strong>Google Sheets tracker sync (append-only)</strong>
@@ -945,7 +943,7 @@ export function ProfileLedger({
               </details>
             )}
 
-            <details className="ledger-disclosure">
+            <details className="ledger-disclosure" open>
               <summary>
                 <span className="ledger-disclosure-summary-copy">
                   <strong>Restore a profile backup</strong>
@@ -959,7 +957,7 @@ export function ProfileLedger({
             </details>
 
             {operationMode === 'FIXTURE' && (
-              <details className="ledger-disclosure">
+              <details className="ledger-disclosure" open>
                 <summary>
                   <span className="ledger-disclosure-summary-copy">
                     <strong>Try the local demo</strong>

@@ -9,6 +9,12 @@ def navigate_to_tab(page, name):
         main_button.click()
         return
 
+    mobile_more = page.locator("nav.mobile-bottom-nav button[aria-expanded]")
+    if mobile_more.count():
+        mobile_more.click()
+        page.locator(f'button[data-navigation-destination="{name}"]').click()
+        return
+
     workspace_tools = page.locator("details.workspace-tools")
     if not workspace_tools.evaluate("element => element.open"):
         workspace_tools.locator("summary").click()

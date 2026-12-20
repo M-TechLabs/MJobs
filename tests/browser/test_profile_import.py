@@ -324,11 +324,20 @@ class ProfileImportBrowserTests(unittest.TestCase):
                     page.get_by_label('Desired roles (one per line)').fill('Engineer\nConsultant')
                     page.get_by_label('Work authorization details').fill('Authorized in the United States')
                     page.get_by_label('Sponsorship needs').select_option('NOT_REQUIRED')
-                    contacts = {'first name':'Original', 'middle name':'Q', 'last name':'Applicant',
-                                'preferred name':'Ori', 'city':'Tulsa', 'state':'OK', 'postal code':'74101',
-                                'country':'US', 'linkedin':'https://linkedin.com/in/example',
-                                'github':'https://github.com/example', 'portfolio':'https://example.invalid'}
-                    for label, value in contacts.items():
+                    contacts = {
+                        'first_name': ('First name', 'Original'),
+                        'middle_name': ('Middle name', 'Q'),
+                        'last_name': ('Last name', 'Applicant'),
+                        'preferred_name': ('Preferred name', 'Ori'),
+                        'city': ('City', 'Tulsa'),
+                        'state': ('State or province', 'OK'),
+                        'postal_code': ('Postal code', '74101'),
+                        'country': ('Country', 'US'),
+                        'linkedin': ('LinkedIn', 'https://linkedin.com/in/example'),
+                        'github': ('GitHub', 'https://github.com/example'),
+                        'portfolio': ('Portfolio', 'https://example.invalid'),
+                    }
+                    for label, value in contacts.values():
                         page.get_by_label(label, exact=True).fill(value)
                     page.get_by_role('button', name='Save profile', exact=True).click()
                     expect(page.get_by_role('status').filter(has_text='Profile saved')).to_be_visible()
@@ -378,9 +387,9 @@ class ProfileImportBrowserTests(unittest.TestCase):
                     expect(page.get_by_label('Sponsorship needs')).to_have_value('NOT_REQUIRED')
                     expect(page.get_by_label('Work authorization details')).to_have_value('Authorized in the United States')
                     expect(phones).to_have_value('+1 202 555 0142')
-                    contacts['github'] = 'https://github.com/imported-example'
-                    expect(page.get_by_label('github', exact=True)).to_have_value(contacts['github'])
-                    expect(page.get_by_label('portfolio', exact=True)).to_have_value(contacts['portfolio'])
+                    contacts['github'] = ('GitHub', 'https://github.com/imported-example')
+                    expect(page.get_by_label('GitHub', exact=True)).to_have_value(contacts['github'][1])
+                    expect(page.get_by_label('Portfolio', exact=True)).to_have_value(contacts['portfolio'][1])
                     page.get_by_role('button', name='Save profile', exact=True).click()
                     expect(page.get_by_role('status').filter(has_text='Profile saved')).to_be_visible()
                     saved = store.profile(profile_id)
@@ -389,8 +398,8 @@ class ProfileImportBrowserTests(unittest.TestCase):
                     self.assertEqual(saved['preferences']['work_authorization'], 'Authorized in the United States')
                     self.assertEqual(saved['preferences']['sponsorship_needs'], 'NOT_REQUIRED')
                     self.assertEqual(saved['answers'], [])
-                    for label, value in contacts.items():
-                        self.assertEqual(saved['contact'][label.replace(' ', '_')], value)
+                    for key, (_label, value) in contacts.items():
+                        self.assertEqual(saved['contact'][key], value)
                     self.assertTrue(all(not f['verified'] and not f['user_approved'] for f in saved['facts']))
                     self.assertEqual(next(f for f in saved['facts'] if f['kind']=='responsibility')['text'],
                                      'Maintained support@example.invalid routing.')
