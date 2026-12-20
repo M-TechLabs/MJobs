@@ -3953,12 +3953,13 @@
     },
     {
       "requirement_id": "MJ-REQ-297",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-12-13-mj-req-297-autonomy-guards.json",
-        "docs/evidence/2026-12-14-mj-req-297-protected-autonomy-recheck.json"
+        "docs/evidence/2026-12-14-mj-req-297-protected-autonomy-recheck.json",
+        "docs/evidence/2026-12-20-mj-req-297/verification.md"
       ],
-      "note": "Selected automation and host-safety controls verified through 66 local synthetic test cases plus 35 subtests. Whole governance, live environment and future operator compliance remain open.\n\n2026-12-14. Exact protected 02947f6a repeats the six local autonomy selectors with 67 tests and 35 subtests, zero skips or errors. Operator and manual adherence remain outside the demonstrated contract.",
+      "note": "Local autonomy acceptance passed on PR source head e31c465bbd45636c414c1e0561974d24d942d575 after merging origin/main 074e923bc0614d5209026dfb816bc8b8e54b15e5. The five-file targeted suite passed 44 tests and 69 subtests; the broader ten-selector suite passed 106 tests and 91 subtests. Side-effect tools require host-declared allowed scope; prohibited capabilities are rejected even for renamed tools, and unscoped manual actions fail registration before schema exposure. Existing deterministic policy and human review remain required for allowed local writes. Live runtime refusal/audit observation is NOT_RUN and is not a 1.0 blocker under the current DoD; details and exact commands are in docs/evidence/2026-12-20-mj-req-297/verification.md. Manual operations outside the registered MJobs agent-tool boundary remain outside application control.",
       "priority": "P0",
       "area": "delivery_control",
       "category": "bookkeeping"

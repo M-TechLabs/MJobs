@@ -19,13 +19,30 @@ consent, operator rejection, and absent host operations.
 
 ## Validation
 
-Run from the assigned worktree with the pinned project interpreter:
+Run from the assigned worktree with the pinned project interpreter on source
+head `e31c465bbd45636c414c1e0561974d24d942d575` (base `074e923bc0614d5209026dfb816bc8b8e54b15e5`).
+
+The five-file targeted command was:
 
 ```powershell
 H:\DEV\MJobs\.venv\Scripts\python.exe -m pytest tests/unit/test_agent_prohibited_capabilities.py tests/integration/test_prohibited_operation_boundaries.py tests/integration/test_agent_tools.py tests/integration/test_agent_review_decisions.py tests/integration/test_agent_diagnostic_reruns.py -q
 ```
 
-Result on this source revision: 106 passed, 91 subtests passed in 26.87 seconds. The final PR head also contains documentation and planning acceptance updates.
+Result: **44 passed, 69 subtests passed** in 12.65 seconds.
+
+The broader command also included live submission intent, host and fixture
+safety, sensitive-answer, and AI task-setting selectors:
+
+```powershell
+H:\DEV\MJobs\.venv\Scripts\python.exe -m pytest tests/unit/test_agent_prohibited_capabilities.py tests/integration/test_prohibited_operation_boundaries.py tests/integration/test_agent_tools.py tests/integration/test_agent_review_decisions.py tests/integration/test_agent_diagnostic_reruns.py tests/integration/test_live_submission_intent_admission.py tests/unit/test_host_safety.py tests/unit/test_dev_fixture_guard.py tests/integration/test_sensitive_answer_policy.py::SensitiveAnswerPolicyIntegrationTests::test_configured_demographic_text_stays_out_of_answer_bank_and_requires_review_for_export tests/integration/test_ai_task_settings_api.py::AITaskSettingsApiTests::test_all_disabled_keeps_deterministic_matching_and_factual_documents_available -q
+```
+
+Result: **106 passed, 91 subtests passed** in 19.36 seconds.
+
+On the same source head, catalogue validation, progress validation, dashboard
+check, source commit provenance, and `git diff --check origin/main...HEAD` all
+passed. The follow-up acceptance-record corrections are documentation and
+planning only; the current source behavior is unchanged.
 
 ## Runtime observation
 

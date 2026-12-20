@@ -134,7 +134,7 @@
     },
     {
       "id": "MJ-PR-005",
-      "title": "Core Search Model: Domain Model \u00e2\u20ac\u201d Core Concepts; Global Job Sources",
+      "title": "Core Search Model: Domain Model â€” Core Concepts; Global Job Sources",
       "domain": "core_search_model",
       "requirements": [
         "MJ-REQ-015",
@@ -313,7 +313,7 @@
     },
     {
       "id": "MJ-PR-013",
-      "title": "Job Identity Dedupe: Deduplication \u00e2\u20ac\u201d Strong Signals; Deduplication \u00e2\u20ac\u201d Company Identity",
+      "title": "Job Identity Dedupe: Deduplication â€” Strong Signals; Deduplication â€” Company Identity",
       "domain": "job_identity_dedupe",
       "requirements": [
         "MJ-REQ-044",
@@ -436,7 +436,7 @@
       "status": "MERGED",
       "branch": "codex/mj-pr-017-company-ats-discovery",
       "draft_until_verified": true,
-      "notes": "GitHub reports MERGED. Exact head d93508f4da500e139c62eedc5171ff975ef70462 passed PR Verification run 36939463587 and push Verification run 36939459649; merge commit 5e66bfe7029698b590fb57987a7ac657a958b516. At that checkpoint MJ-REQ-058 and MJ-REQ-059 passed, while MJ-REQ-060 and MJ-REQ-061 were partial. Bounded #62 sitemap slice integrated locally on 2026-10-08 at d9f92cfdd9b9f5e1bc683004e2c713ac0a9c9d88; 49 focused discovery tests and connected synthetic browser proof PASS. That earlier sitemap slice left MJ-REQ-061 partial. Real-source, PostgreSQL and hosted verification were outside its local scope. Bounded #61 follow-up integrated locally on 2026-10-09: no-website discovery reuses a uniquely resolved company\u2019s persisted verified/evidenced domain before optional search, preserves original evidence precedence, and leaves same-tier conflicts ambiguous. 42 focused integration tests and validators PASS; evidence docs/evidence/2026-10-09-official-domain-evidence-order.json. MJ-REQ-060 remains PARTIAL; hosted/PostgreSQL/live-employer checks NOT_RUN.\n\n2026-12-13: MJ-REQ-061 authored scope verified in protected PR #1385. Evidence docs/evidence/2026-12-13-mj-req-061-career-page-discovery.json. Other queue requirements retain their own status.",
+      "notes": "GitHub reports MERGED. Exact head d93508f4da500e139c62eedc5171ff975ef70462 passed PR Verification run 36939463587 and push Verification run 36939459649; merge commit 5e66bfe7029698b590fb57987a7ac657a958b516. At that checkpoint MJ-REQ-058 and MJ-REQ-059 passed, while MJ-REQ-060 and MJ-REQ-061 were partial. Bounded #62 sitemap slice integrated locally on 2026-10-08 at d9f92cfdd9b9f5e1bc683004e2c713ac0a9c9d88; 49 focused discovery tests and connected synthetic browser proof PASS. That earlier sitemap slice left MJ-REQ-061 partial. Real-source, PostgreSQL and hosted verification were outside its local scope. Bounded #61 follow-up integrated locally on 2026-10-09: no-website discovery reuses a uniquely resolved company’s persisted verified/evidenced domain before optional search, preserves original evidence precedence, and leaves same-tier conflicts ambiguous. 42 focused integration tests and validators PASS; evidence docs/evidence/2026-10-09-official-domain-evidence-order.json. MJ-REQ-060 remains PARTIAL; hosted/PostgreSQL/live-employer checks NOT_RUN.\n\n2026-12-13: MJ-REQ-061 authored scope verified in protected PR #1385. Evidence docs/evidence/2026-12-13-mj-req-061-career-page-discovery.json. Other queue requirements retain their own status.",
       "pr_number": 444,
       "url": "https://github.com/MulattoTech/MJobs/pull/444",
       "head": "d93508f4da500e139c62eedc5171ff975ef70462",
@@ -2165,7 +2165,7 @@
     },
     {
       "id": "MJ-PR-047",
-      "title": "Orchestration Data Security: Security \u00e2\u20ac\u201d Pii; Security \u00e2\u20ac\u201d Web",
+      "title": "Orchestration Data Security: Security â€” Pii; Security â€” Web",
       "domain": "orchestration_data_security",
       "requirements": [
         "MJ-REQ-171",
@@ -2196,7 +2196,7 @@
     },
     {
       "id": "MJ-PR-048",
-      "title": "Orchestration Data Security: Security \u00e2\u20ac\u201d Secret Management; Audit Log",
+      "title": "Orchestration Data Security: Security â€” Secret Management; Audit Log",
       "domain": "orchestration_data_security",
       "requirements": [
         "MJ-REQ-175",
@@ -3338,7 +3338,7 @@
     },
     {
       "id": "MJ-PR-059",
-      "title": "Test Harness: Unit Tests \u00e2\u20ac\u201d Company Resolution; Unit Tests \u00e2\u20ac\u201d Ats Detection",
+      "title": "Test Harness: Unit Tests â€” Company Resolution; Unit Tests â€” Ats Detection",
       "domain": "test_harness",
       "requirements": [
         "MJ-REQ-216",
@@ -3358,7 +3358,7 @@
     },
     {
       "id": "MJ-PR-060",
-      "title": "Test Harness: Unit Tests \u00e2\u20ac\u201d Application State; Application Idempotency Test",
+      "title": "Test Harness: Unit Tests â€” Application State; Application Idempotency Test",
       "domain": "test_harness",
       "requirements": [
         "MJ-REQ-220",
@@ -3708,7 +3708,7 @@
           "At least three recent distinct source postings scoring in existing strong categories schedule sooner than the configured baseline.",
           "Six-month source history with no strong matches schedules less often.",
           "Insufficient evidence keeps the configured baseline.",
-          "Every interval is clamped to 300\u2013604800 seconds; failures retain existing bounded retry behavior.",
+          "Every interval is clamped to 300–604800 seconds; failures retain existing bounded retry behavior.",
           "Connected monitoring UI explains the learned interval and observed signal without claiming profile facts or changing the user-configured baseline."
         ],
         "status": "ACTIVE_IMPLEMENTATION",
@@ -5270,7 +5270,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-146-delivery-control",
       "draft_until_verified": true,
-      "notes": "Restores catalogued requirements omitted from the original queue; full acceptance remains required. webpro-20261103T031738Z-642e4b: MJ-REQ-295 complete 14-section report independently verified at 8ee14e8256596b39ffa3d0b25972856205680b0c; proposed PASS only for 295. Technical inventory 1350f398386d0be8c9555aa8ec565daf186b2b84; 2,874 files / 59 links. At that checkpoint, the other 294/296/297 requirements remained unaccepted, so umbrella stays QUEUED. Publication branch work/webpro-20261103T031738Z-642e4b-295.\n\n2026-12-13: MJ-REQ-296 scoped partial verification in protected PR #1310. Evidence docs/evidence/2026-12-13-protected-partial-workflow-slices.json.\n\n2026-12-13: MJ-REQ-297 bounded synthetic guards verified on protected snapshot from PR #1347. Evidence docs/evidence/2026-12-13-mj-req-297-autonomy-guards.json. Governance remains PARTIAL and the issue remains open.\n\n2026-12-13: MJ-REQ-296 bounded scope verified in protected PR #1362. Broader acceptance remains PARTIAL. Evidence docs/evidence/2026-12-13-protected-source-and-operation-verification.json.\n\n2026-12-13: MJ-REQ-296 protected scope verified in PR #1382. Broader acceptance remains PARTIAL. Evidence docs/evidence/2026-12-13-mj-req-296-json-rotation-review.json.\n\n2026-12-13: MJ-REQ-294 has a 70-deliverable crosswalk and a current local execution record. The original mounted fixture stopped before confirmation. Protected PR #1431 then verified one consented synthetic confirmation and reopened readback using the guarded ephemeral session. Complete end-to-end Compose and hosted proof remains outstanding. Evidence docs/evidence/2026-12-13-mj-req-294-300-local-execution.json.\n\n2026-12-14: MJ-REQ-296 passes the literal local source-failure rule on protected 32933a64. Guarded proof and scope are recorded in docs/evidence/2026-12-14-mj-req-296-source-failure-rule-acceptance.json. The umbrella still has independent requirements.\n\n2026-12-14: MJ-REQ-297 deterministic protected guard recheck passes. Governance remains PARTIAL. Evidence docs/evidence/2026-12-14-mj-req-297-protected-autonomy-recheck.json.\n\n2026-12-20: assigned #298 implementation slice blocks registration of explicit prohibited autonomous operation names in services/agents/registry.py. 7 focused tests and 24 subtests pass. Draft PR #1833 is open from source commit dfd2510c525914507f3e7b3cd2ff18c59a49b9ec. Universal operator-policy enforcement remains PARTIAL, including renamed capabilities and manual actions; do not close #298 from this slice.\\n\\n2026-12-20: Draft PR #1833 adds host-declared capability enforcement. Renamed prohibited capabilities and unscoped manual actions fail registration; side effects must declare allowed scope. The pinned local focused suite passes 106 tests and 91 subtests. Live runtime refusal/audit observation is NOT_RUN and nonblocking under the current DoD; see docs/evidence/2026-12-20-mj-req-297/verification.md.\n\n2026-12-20: Draft PR #1833 adds host-declared capability enforcement. Renamed prohibited capabilities and unscoped manual actions fail registration; side effects must declare allowed scope. The pinned local focused suite passes 106 tests and 91 subtests. Live runtime refusal/audit observation is NOT_RUN and nonblocking under the current DoD; see docs/evidence/2026-12-20-mj-req-297/verification.md."
+      "notes": "Restores catalogued requirements omitted from the original queue; full acceptance remains required. webpro-20261103T031738Z-642e4b: MJ-REQ-295 complete 14-section report independently verified at 8ee14e8256596b39ffa3d0b25972856205680b0c; proposed PASS only for 295. Technical inventory 1350f398386d0be8c9555aa8ec565daf186b2b84; 2,874 files / 59 links. At that checkpoint, the other 294/296/297 requirements remained unaccepted, so umbrella stays QUEUED. Publication branch work/webpro-20261103T031738Z-642e4b-295.\n\n2026-12-13: MJ-REQ-296 scoped partial verification in protected PR #1310. Evidence docs/evidence/2026-12-13-protected-partial-workflow-slices.json.\n\n2026-12-13: MJ-REQ-297 bounded synthetic guards verified on protected snapshot from PR #1347. Evidence docs/evidence/2026-12-13-mj-req-297-autonomy-guards.json. Governance remains PARTIAL and the issue remains open.\n\n2026-12-13: MJ-REQ-296 bounded scope verified in protected PR #1362. Broader acceptance remains PARTIAL. Evidence docs/evidence/2026-12-13-protected-source-and-operation-verification.json.\n\n2026-12-13: MJ-REQ-296 protected scoped proof in PR #1382. Broader acceptance remains PARTIAL. Evidence docs/evidence/2026-12-13-mj-req-296-json-rotation-review.json.\n\n2026-12-13: MJ-REQ-294 has a 70-deliverable crosswalk and a current local execution record. The original mounted fixture stopped before confirmation. Protected PR #1431 then verified one consented synthetic confirmation and reopened readback using the guarded ephemeral session. Complete end-to-end Compose and hosted proof remains outstanding. Evidence docs/evidence/2026-12-13-mj-req-294-300-local-execution.json.\n\n2026-12-14: MJ-REQ-296 passes the literal local source-failure rule on protected 32933a64. Guarded proof and scope are recorded in docs/evidence/2026-12-14-mj-req-296-source-failure-rule-acceptance.json. The umbrella still has independent requirements.\n\n2026-12-14: MJ-REQ-297 deterministic protected guard recheck passes. Governance remains PARTIAL. Evidence docs/evidence/2026-12-14-mj-req-297-protected-autonomy-recheck.json.\n\n2026-12-20: MJ-REQ-297 / issue #298 local acceptance PASS on PR #1833. The five-file autonomy suite passed 44 tests and 69 subtests; the broader ten-selector suite passed 106 tests and 91 subtests. Exact commands and dated results are in docs/evidence/2026-12-20-mj-req-297/verification.md. Live runtime refusal/audit observation is NOT_RUN and nonblocking under the current DoD."
     },
     {
       "id": "MJ-PR-147",
