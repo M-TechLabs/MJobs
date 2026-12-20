@@ -751,7 +751,8 @@ def verify_credential_recoverability(database_url: str) -> int:
         store.engine.dispose()
 
 
-def restore_backup(archive: Path, project: str, port: int) -> dict:
+def restore_backup(archive: Path, project: str, port: int,
+                   image: str = "mjobs-local:spine", *, start_application: bool = True) -> dict:
     """Pin verified bytes before Docker calls can race source-archive edits."""
     manifest = verify_backup(archive)
     archive = archive.resolve()
@@ -784,10 +785,12 @@ def restore_backup(archive: Path, project: str, port: int) -> dict:
                 raise BackupError("Backup metadata changed while preparing restore snapshot")
         except OSError:
             raise BackupError("Restore snapshot could not be prepared") from None
-        return _restore_verified_snapshot(snapshot, manifest, project, port)
+        return _restore_verified_snapshot(snapshot, manifest, project, port, image,
+                                          start_application=start_application)
 
 
-def _restore_verified_snapshot(archive: Path, manifest: dict, project: str, port: int) -> dict:
+def _restore_verified_snapshot(archive: Path, manifest: dict, project: str, port: int,
+                               image: str = "mjobs-local:spine", *, start_application: bool = True) -> dict:
     if checksum(ROOT / "compose.yml") != manifest["compose_sha256"]:
         raise BackupError("Compose configuration differs from the backup; use matching code")
     if not 1024 <= port <= 65535:
@@ -796,7 +799,9 @@ def _restore_verified_snapshot(archive: Path, manifest: dict, project: str, port
     containers = _compose(project, "ps", "-a", "-q", environment=environment,
                           action="Inspect restore target").decode("utf-8").splitlines()
     require_empty_target(project, manifest["source_project"], containers, _volumes())
-    _run(["docker", "image", "inspect", "mjobs-local:spine"], action="Check local application image")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,254}", image):
+        raise BackupError("Restore image reference is invalid")
+    _run(["docker", "image", "inspect", image], action="Check local application image")
     _compose(project, "up", "-d", "--wait", "--wait-timeout", "120", "postgres", environment=environment,
              timeout=180, action="Start fresh PostgreSQL")
     if _sql(project, "SELECT count(*) FROM pg_tables WHERE schemaname='public'", environment) != "0":
@@ -847,9 +852,10 @@ def _restore_verified_snapshot(archive: Path, manifest: dict, project: str, port
         _compose(project, "run", "--rm", "--no-deps", "--user", "root", "mock", "chown",
                  "10001:10001", "/data/receipts.json", environment=environment,
                  action="Restore fixture receipt ownership")
-    _compose(project, "up", "-d", "--no-build", "--wait", "--wait-timeout", "180",
-             environment=environment, timeout=240, action="Start restored application")
-    _wait_ready(port)
+    if start_application:
+        _compose(project, "up", "-d", "--no-build", "--wait", "--wait-timeout", "180",
+                 environment=environment, timeout=240, action="Start restored application")
+        _wait_ready(port)
     return manifest
 
 
@@ -986,6 +992,10 @@ def main() -> int:
     restore.add_argument("--archive", type=Path, required=True)
     restore.add_argument("--target-project", required=True)
     restore.add_argument("--port", type=int, required=True)
+    restore.add_argument("--image", default="mjobs-local:spine",
+                         help="Already-present image selected for the isolated restore")
+    restore.add_argument("--leave-stopped", action="store_true",
+                         help="Leave application services stopped after restoring the data")
     commands.add_parser("verify-credentials", help=argparse.SUPPRESS)
     commands.add_parser("verify-documents", help=argparse.SUPPRESS)
     commands.add_parser("prepare-upload-permissions", help=argparse.SUPPRESS)
@@ -1004,7 +1014,8 @@ def main() -> int:
             if PRIVATE_RETENTION_PATH in manifest["files"]:
                 print("Private retention configuration retained for manual review only; never applied")
         elif args.command == "restore":
-            manifest = restore_backup(args.archive, args.target_project, args.port)
+            manifest = restore_backup(args.archive, args.target_project, args.port, args.image,
+                                      start_application=not args.leave_stopped)
             print(f"Restored {manifest['operation_mode']} project {args.target_project} at 127.0.0.1:{args.port}")
             if manifest["schema_version"] == 2:
                 print("Configuration snapshot: configuration/runtime.json (manual review only; settings are not applied)")
