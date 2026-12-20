@@ -197,6 +197,31 @@ def test_first_feed_server_error_remains_fatal():
         store.engine.dispose()
 
 
+def test_job_labeled_generic_json_precedes_rss_and_malformed_json_falls_through(tmp_path):
+    store = Store(f"sqlite:///{(tmp_path / 'company-source-choice-generic-json.db').as_posix()}")
+    store.migrate()
+    generic_json_url = f"{CAREERS}/jobs.json"
+    client = RecordingClient()
+    client.bodies[CAREERS] = HTML.replace(
+        '<link rel="alternate" type="application/feed+json" href="'
+        + JSON_URL + '" title="Job openings">',
+        '<link rel="alternate" type="application/json" title="Employer jobs" href="'
+        + generic_json_url + '">',
+    )
+    client.bodies[generic_json_url] = '{malformed json'
+    try:
+        result = discover_company_source(store, {
+            "company_name": "Example Employer", "company_website": CAREERS,
+        }, client)
+
+        assert result["endpoint"] == RSS_URL
+        assert [row["endpoint"] for row in list_company_job_sources(
+            store, result["company"]["company_id"])] == [RSS_URL]
+        assert client.requests == [CAREERS, generic_json_url, RSS_URL]
+    finally:
+        store.engine.dispose()
+
+
 def test_cancellation_after_first_feed_success_is_not_downgraded_to_partial(tmp_path):
     store = Store(f"sqlite:///{(tmp_path / 'company-source-choice-cancel.db').as_posix()}")
     store.migrate()
